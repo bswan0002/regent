@@ -1,11 +1,11 @@
 /**
- * The live Adapters of Attached Threads, and the frames the Daemon pushes to them: deliveries
- * and interrupts (#1, "In Attached mode the Daemon delivers through the Adapter").
+ * The live adapters of attached Threads, and the frames the daemon pushes to them: deliveries
+ * and interrupts (#1, "In attached mode the daemon delivers through the adapter").
  *
- * An Adapter registers by subscribing to the `adapter.deliveries` stream. One Adapter per Thread
+ * An adapter registers by subscribing to the `adapter.deliveries` stream. One adapter per Thread
  * is live at a time: the newest registration wins, and an older one's stream ends (amendment 4
  * of #1). t3code pushes to its provider sessions through its own adapter objects and has no
- * in-harness Adapter to push to (prior-art comment on #1, section 11).
+ * in-harness adapter to push to (prior-art comment on #1, section 11).
  */
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -36,13 +36,13 @@ interface Registration {
 }
 
 export interface AdapterHub {
-  /** Makes this Adapter the Thread's live one until the scope closes. */
+  /** Makes this adapter the Thread's live one until the scope closes. */
   readonly register: (
     threadId: string,
   ) => Effect.Effect<Stream.Stream<AdapterFrame>, never, Scope.Scope>;
   /**
-   * Pushes a frame to the Thread's live Adapter. False when it has none. `handOver`, if given,
-   * runs immediately before the push, once an Adapter is there; when it fails, nothing is pushed.
+   * Pushes a frame to the Thread's live adapter. False when it has none. `handOver`, if given,
+   * runs immediately before the push, once an adapter is there; when it fails, nothing is pushed.
    */
   readonly push: <E = never>(
     threadId: string,
@@ -80,7 +80,7 @@ export const make = (): AdapterHub => {
     ) {
       if (!live.has(threadId)) return false;
       if (handOver !== undefined) yield* handOver;
-      // The Adapter may have gone while the send was recorded.
+      // The adapter may have gone while the send was recorded.
       const registration = live.get(threadId);
       if (registration === undefined) return false;
       return yield* Queue.offer(registration.queue, frame);

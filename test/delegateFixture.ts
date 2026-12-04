@@ -1,6 +1,6 @@
 /**
- * Delegate scenario: one Project (alpha) whose Threads default to pi, for Delegate and
- * implicit-Reply tests driven over the socket as the CLI and Adapters drive them (#48), with
+ * Delegate scenario: one project (alpha) whose Threads default to pi, for delegate and
+ * implicit-Reply tests driven over the socket as the CLI and adapters drive them (#48), with
  * helpers that play a Claude process's hooks and a pi turn.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures make real git repos and run the real hook script.
@@ -26,29 +26,29 @@ const TEST_PATH = process.env["PATH"] ?? "";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 export interface DelegateFixtureOptions {
-  /** Extra lines for alpha's Project file. */
+  /** Extra lines for alpha's project file. */
   readonly project?: string;
-  /** Other Projects' files, by name, each under its own directory beside alpha. */
+  /** Other projects' files, by name, each under its own directory beside alpha. */
   readonly projects?: Readonly<Record<string, string>>;
   /** Role files, by name. */
   readonly roles?: Readonly<Record<string, string>>;
   /** Extra lines for `config.toml`. */
   readonly config?: string;
-  /** Options for the fake pi Driver. */
+  /** Options for the fake pi driver. */
   readonly pi?: FakeDriverOptions;
   /**
-   * Make alpha a git repo with one commit, or with `repos`, a multi-repo Project: each named
+   * Make alpha a git repo with one commit, or with `repos`, a multi-repo project: each named
    * directory under alpha is its own repo with one commit.
    */
   readonly git?: boolean | { readonly repos: ReadonlyArray<string> };
-  /** The Workspaces module's command timeout and extra command environment. */
+  /** The workspaces module's command timeout and extra command environment. */
   readonly workspaces?: {
     readonly timeoutMs?: number;
     readonly commandEnv?: Record<string, string>;
   };
-  /** Runs Hooks for real (`world.ts`). */
+  /** Runs hooks for real (`world.ts`). */
   readonly hookRunner?: HookRunner;
-  /** Reuse these directories, to boot a second Daemon on the first one's database. */
+  /** Reuse these directories, to boot a second daemon on the first one's database. */
   readonly dirs?: { readonly root: string; readonly stateDir: string };
 }
 
@@ -82,20 +82,20 @@ export const field = (text: string, key: string) =>
     .find((line) => line.startsWith(`${key}: `))
     ?.slice(key.length + 2);
 
-/** A Delegate's result, the Daemon's or the verb's, known to have one target. */
+/** A delegate's result, the daemon's or the verb's, known to have one target. */
 export const single = <R extends AnyDelegate>(result: R): Exclude<R, { children: unknown }> => {
   if ("children" in result)
-    throw new Error(`Expected a single Child, got Batch ${result.batchId}.`);
+    throw new Error(`Expected a single child, got batch ${result.batchId}.`);
   return result as Exclude<R, { children: unknown }>;
 };
 
-/** A Delegate's result, the Daemon's or the verb's, known to be a Batch. */
+/** A delegate's result, the daemon's or the verb's, known to be a batch. */
 const batch = <R extends AnyDelegate>(result: R): Extract<R, { children: unknown }> => {
-  if (!("children" in result)) throw new Error("Expected a Batch, got a single Child.");
+  if (!("children" in result)) throw new Error("Expected a batch, got a single child.");
   return result as Extract<R, { children: unknown }>;
 };
 
-/** The Delegate verb's Batch, known to have started every target. */
+/** The delegate verb's batch, known to have started every target. */
 export const startedBatch = (result: FinishedDelegate) => {
   const found = batch(result);
   const children = found.children.map((child) => {
@@ -107,13 +107,13 @@ export const startedBatch = (result: FinishedDelegate) => {
 
 /** A lookup's result, known to be one Request. */
 const oneRequest = (view: RequestView | BatchView): RequestView => {
-  if ("requests" in view) throw new Error(`Expected a Request, got Batch ${view.batchId}.`);
+  if ("requests" in view) throw new Error(`Expected a Request, got batch ${view.batchId}.`);
   return view;
 };
 
-/** A lookup's result, known to be a Batch. */
+/** A lookup's result, known to be a batch. */
 const oneBatch = (view: RequestView | BatchView): BatchView => {
-  if (!("requests" in view)) throw new Error(`Expected a Batch, got Request ${view.id}.`);
+  if (!("requests" in view)) throw new Error(`Expected a batch, got Request ${view.id}.`);
   return view;
 };
 
@@ -143,7 +143,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
     const { pi, claude, codex, dispatch, query } = world;
 
     /**
-     * Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249): as the user,
+     * Queries, and the daemon commands no verb runs. Verbs run through `verbs` (#249): as the user,
      * `verbs.human`; as a Thread, `verbs.of(process)`.
      */
     const regent = {
@@ -155,11 +155,11 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       /** One Request, as `regent requests` shows it. */
       request: (requestId: string) =>
         query("request.get", { requestId }).pipe(Effect.map(oneRequest)),
-      /** One Batch, as `regent requests <batch>` shows it. */
+      /** One batch, as `regent requests <batch>` shows it. */
       batch: (batchId: string) =>
         query("request.get", { requestId: batchId }).pipe(Effect.map(oneBatch)),
       inbox: () => query("human.inbox", { all: true }).pipe(Effect.map((list) => list.messages)),
-      /** Waits until the Thread's Workspace is no longer being created or removed. */
+      /** Waits until the Thread's workspace is no longer being created or removed. */
       settled: (threadId: string) =>
         world.subscribe("workspace.settled", { threadId }).pipe(
           Stream.runHead,
@@ -222,7 +222,7 @@ const runHook = (
     Effect.map(({ stdout }) => stdout),
   );
 
-/** A Headless Claude process's hooks: one turn is `prompt`, `stop`, then the SDK `result`. */
+/** A headless Claude process's hooks: one turn is `prompt`, `stop`, then the SDK `result`. */
 export const hooksOf = (process: FakeProcess) => {
   const fire = (event: string, input: Record<string, unknown> = {}) =>
     runHook(

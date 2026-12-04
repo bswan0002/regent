@@ -2,7 +2,7 @@
 
 # regent requests
 
-List open Requests across the fleet: who asked whom, how long ago, the task's first line, and the Batch each was sent in.
+List open Requests across the fleet: who asked whom, how long ago, the task's first line, and the batch each was sent in.
 
 ```sh
 regent requests [flags] [<id>]
@@ -12,7 +12,7 @@ regent requests [flags] [<id>]
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `id` | `string, optional` | A Batch id: show that Batch, its Wake policy, and every Request in it. A Request id shows that Request. |
+| `id` | `string, optional` | A batch id: show that batch, its wake policy, and every Request in it. A Request id shows that Request. |
 
 ## Flags
 

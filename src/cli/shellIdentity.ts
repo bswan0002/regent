@@ -1,34 +1,34 @@
 /**
- * Who the CLI speaks for (ticket #7, from #6's review). A Harness's children inherit
+ * Who the CLI speaks for (ticket #7, from #6's review). A harness's children inherit
  * `REGENT_THREAD` and `REGENT_TOKEN`, so a `regent` run from an agent's shell must never speak
  * as `human`: the user speaking resets the Wake budget, and an agent could reset its own.
  *
  * - Neither variable set: the user's own shell, so the CLI is `human`.
- * - Both set, and the shell names its Harness session (the registry's `shellSession`): the CLI
- *   sends as that Thread, with the credentials an Adapter would use (`agentIdentity.ts`). A
- *   Harness of the same kind started inside the agent's shell names its own session, which the
- *   Daemon refuses (#234).
- * - Two Harnesses' sessions: one Harness started inside another's shell, such as a pi inside a
+ * - Both set, and the shell names its harness session (the registry's `shellSession`): the CLI
+ *   sends as that Thread, with the credentials an adapter would use (`agentIdentity.ts`). A
+ *   harness of the same kind started inside the agent's shell names its own session, which the
+ *   daemon refuses (#234).
+ * - Two harnesses' sessions: one harness started inside another's shell, such as a pi inside a
  *   Claude agent's, where pi leaves `CLAUDE_CODE_SESSION_ID` as it found it. It refuses.
  * - Otherwise (no session, or one variable alone): it cannot prove which Thread it is, so it
  *   refuses rather than fall back to `human`.
- * - A Hook's shell (ADR-0015) has the run's credential in `REGENT_HOOK_CREDENTIAL` and neither
- *   agent variable: the CLI sends the credential in its `hello`, and the Daemon takes its
+ * - A hook's shell (ADR-0015) has the run's credential in `REGENT_HOOK_CREDENTIAL` and neither
+ *   agent variable: the CLI sends the credential in its `hello`, and the daemon takes its
  *   commands as `hook:<name>`. A shell with the credential and an agent's variables refuses, so an
- *   agent's shell cannot pass for a Hook.
+ *   agent's shell cannot pass for a hook.
  *
- * Codex drops `*TOKEN*` variables from its shells, so the Codex Driver puts `REGENT_TOKEN` back
+ * Codex drops `*TOKEN*` variables from its shells, so the Codex driver puts `REGENT_TOKEN` back
  * with the thread's `shell_environment_policy.set`. Its `workspace-write` sandbox keeps the shell
- * off the Daemon's socket (Codex spike, Q1 #1j): only a `bypassPermissions` Thread, or a command
+ * off the daemon's socket (Codex spike, Q1 #1j): only a `bypassPermissions` Thread, or a command
  * the agent escalates out of the sandbox, gets here. regent leaves the sandbox closed, because an
  * open socket would also let the agent unset these variables and speak as `human`.
  *
  * This guards the user's own CLI from an agent's shell. It is not authentication: the socket accepts
  * anything the user's processes send, and a process that unsets the agent variables is `human`.
- * The proof covers the shells a Harness's own tools run. Gaps:
- * - A nested Harness's other children, such as a pi extension's subprocesses or a Codex hook,
+ * The proof covers the shells a harness's own tools run. Gaps:
+ * - A nested harness's other children, such as a pi extension's subprocesses or a Codex hook,
  *   inherit the parent's session variables unchanged.
- * - So do the shells of a Harness the registry does not know, or of a package's shell tool that
+ * - So do the shells of a harness the registry does not know, or of a package's shell tool that
  *   sets no session. Such a shell inside a Claude agent's shows only `CLAUDE_CODE_SESSION_ID`,
  *   and passes for the Claude Thread. regent's pi extension does not export its session to close
  *   this for pi: a nested pi whose shell tool sets none would then pass for the Thread.
@@ -41,7 +41,7 @@
  * Its latest main (fe0a648) reads `T3CODE_THREAD_ID`, which it puts in Codex shells with
  * `shell_environment_policy.set` as regent does `REGENT_TOKEN`, only to name the sender of a
  * `t3 workflow signal` (`apps/server/src/cli/workflow.ts:271`); it proves nothing.
- * Deviation: regent's agents can run `regent` from their shell, so the CLI reuses the Adapter's
+ * Deviation: regent's agents can run `regent` from their shell, so the CLI reuses the adapter's
  * credentials (`agentIdentity.ts`) rather than trust the shell.
  */
 import * as Effect from "effect/Effect";
@@ -52,7 +52,7 @@ import { BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
 import type { ShellSession } from "../harness/HarnessDefinition.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../hooks/HookRuns.ts";
 
-/** A command refused in an agent's shell, before anything reaches the Daemon. */
+/** A command refused in an agent's shell, before anything reaches the daemon. */
 export class AgentShellRefused extends Schema.TaggedError<AgentShellRefused>()(
   "AgentShellRefused",
   { reason: Schema.String },
@@ -62,7 +62,7 @@ export class AgentShellRefused extends Schema.TaggedError<AgentShellRefused>()(
   }
 }
 
-/** A shell's environment: the agent's and Hook's variables, and the Harnesses' sessions. */
+/** A shell's environment: the agent's and hook's variables, and the harnesses' sessions. */
 export type ShellEnv = Readonly<Record<string, string | undefined>>;
 
 export type ShellIdentity =
@@ -72,12 +72,12 @@ export type ShellIdentity =
   | { readonly kind: "refused"; readonly reason: string };
 
 const IN_AGENT_SHELL =
-  "This shell belongs to a regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so regent will not act for the human from it.";
+  "This shell belongs to a Regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so Regent will not act for the human from it.";
 const SHELL_SESSIONS: ReadonlyArray<ShellSession> = BUILT_IN_HARNESSES.flatMap((harness) =>
   harness.shellSession === undefined ? [] : [harness.shellSession],
 );
 
-const IN_HOOK_SHELL = `This shell belongs to a regent Hook (${HOOK_CREDENTIAL_VARIABLE} is set), so regent acts for the Hook, not the human.`;
+const IN_HOOK_SHELL = `This shell belongs to a Regent hook (${HOOK_CREDENTIAL_VARIABLE} is set), so Regent acts for the hook, not the human.`;
 
 export const shellIdentity = (env: ShellEnv): ShellIdentity => {
   const threadId = env.REGENT_THREAD ?? "";
@@ -88,7 +88,7 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
       ? { kind: "hook", credential: hook }
       : {
           kind: "refused",
-          reason: `${IN_AGENT_SHELL} It also holds a Hook's credential, which only a Hook's own shell may present.`,
+          reason: `${IN_AGENT_SHELL} It also holds a hook's credential, which only a hook's own shell may present.`,
         };
   }
   if (threadId === "" && token === "") return { kind: "human" };
@@ -98,7 +98,7 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
   if (present.length > 1) {
     return {
       kind: "refused",
-      reason: `${IN_AGENT_SHELL} It names the sessions of two Harnesses, so it belongs to one started inside another, which cannot act for the Thread.`,
+      reason: `${IN_AGENT_SHELL} It names the sessions of two harnesses, so it belongs to one started inside another, which cannot act for the Thread.`,
     };
   }
   const session = present[0] === undefined ? "" : (env[present[0].proof] ?? "");
@@ -122,7 +122,7 @@ export const humanOnly = (env: ShellEnv, what: string): string | undefined => {
 export const refuseUnless = (reason: string | undefined): Effect.Effect<void, AgentShellRefused> =>
   reason === undefined ? Effect.void : Effect.fail(new AgentShellRefused({ reason }));
 
-/** How this shell's CLI connects: as itself, with a Hook's credential when it has one. */
+/** How this shell's CLI connects: as itself, with a hook's credential when it has one. */
 export const cliConnectOptions = (env: ShellEnv): ConnectOptions => {
   const identity = shellIdentity(env);
   return identity.kind === "hook"

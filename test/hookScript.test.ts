@@ -1,6 +1,6 @@
 /**
- * The Adapter plugin's real hook script (`plugins/regent/hooks/regent-hook.pl`) against a socket
- * that plays the Daemon, so a test chooses when and in what order the frames come.
+ * The adapter plugin's real hook script (`plugins/regent/hooks/regent-hook.pl`) against a socket
+ * that plays the daemon, so a test chooses when and in what order the frames come.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the real hook script against a real socket.
@@ -54,8 +54,8 @@ const fakeHookDaemon = Effect.gen(function* () {
   };
 });
 
-describe("the Adapter plugin", () => {
-  it("speaks the Daemon's protocol version", () => {
+describe("the adapter plugin", () => {
+  it("speaks the daemon's protocol version", () => {
     const script = NodeFS.readFileSync(HOOK_SCRIPT, "utf8");
     expect(script).toContain(`my $PROTOCOL = ${PROTOCOL_VERSION};`);
   });
@@ -64,7 +64,7 @@ describe("the Adapter plugin", () => {
   // deadline's second began left no time at all for the result, however soon it followed. The
   // wall clock's second boundary is what this test is about, so it reads the real clock. Every
   // timing has slack: the fixed hook has about 0.8 s to spare whatever the runner's load.
-  it.live("waits its whole budget for the Daemon's answer, to the fraction of a second", () =>
+  it.live("waits its whole budget for the daemon's answer, to the fraction of a second", () =>
     Effect.gen(function* () {
       const daemon = yield* fakeHookDaemon;
       // The hook starts late in second s, with a 2 s budget, so its deadline is after s + 2.8.
@@ -86,9 +86,9 @@ describe("the Adapter plugin", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #81: the Daemon welcomes the hook after a query, and answers its call after a commit, so
+  // #81: the daemon welcomes the hook after a query, and answers its call after a commit, so
   // under load the answer can come first.
-  it.live("finds the Daemon's answer even when it comes before the welcome", () =>
+  it.live("finds the daemon's answer even when it comes before the welcome", () =>
     Effect.gen(function* () {
       const daemon = yield* fakeHookDaemon;
       const hook = yield* Effect.forkScoped(daemon.sessionStart());
@@ -99,7 +99,7 @@ describe("the Adapter plugin", () => {
     }).pipe(Effect.scoped),
   );
 
-  it("registers the hook script for every event the Daemon reads", () => {
+  it("registers the hook script for every event the daemon reads", () => {
     const hooks = JSON.parse(
       NodeFS.readFileSync(NodePath.join(NodePath.dirname(HOOK_SCRIPT), "hooks.json"), "utf8"),
     ).hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>;

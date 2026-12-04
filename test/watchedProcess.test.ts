@@ -1,5 +1,5 @@
 /**
- * The watched-process module that every Harness process runs under, against real small shell
+ * The watched-process module that every harness process runs under, against real small shell
  * children. These run on the live clock: they spawn real processes.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -120,7 +120,7 @@ describe("a watched process", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("is stopped, and its cleanup directory removed, when the Daemon dies", () =>
+  it.live("is stopped, and its cleanup directory removed, when the daemon dies", () =>
     Effect.gen(function* () {
       const directory = yield* tempStateDir;
       const holder = NodeChildProcess.spawn(

@@ -1,18 +1,18 @@
 /**
- * The prompt a delivery hands the Harness: its Messages, each with a sender envelope naming the
- * sending Thread and its Project, or `human` (#1, story 60).
+ * The prompt a delivery hands the harness: its Messages, each with a sender envelope naming the
+ * sending Thread and its project, or `human` (#1, story 60).
  *
  * Follows t3code's `withMessageSenderNote` (`packages/contracts/src/orchestrationV2.ts:698-728`,
  * commit 73c1866): an agent's Message gets a note before its text saying an agent sent it, not
  * the user, and text that starts with a slash command or a `$skill` mention is left as sent, so
- * the Harness still parses it. Deviations:
- * - The note names the sender by Thread name and Project, any Delivery mode other than `queue`
- *   (#1, "Adapters"), and how to answer (`regent_send`), where t3code names the thread id.
+ * the harness still parses it. Deviations:
+ * - The note names the sender by Thread name and project, any delivery mode other than `queue`
+ *   (#1, "adapters"), and how to answer (`regent_send`), where t3code names the thread id.
  * - Several Messages delivered together (story 76; t3code runs each on its own) are numbered, and
  *   each names its sender, `human` included.
  * - One Message from the user has no note, as t3code leaves text a person typed: it reads as if he
  *   typed it, and its turn counts as the user speaking.
- * - A Question (#51) tells the Parent how to answer it, and its answer names who answered.
+ * - A question (#51) tells the parent how to answer it, and its answer names who answered.
  * - A Request (#48) says who delegated it and that the final message is its Reply, so the
  *   responder never answers it with `regent_send`; its ending names the responder and the
  *   Request it answers, with the task's first line, so the requester can tell what came back
@@ -23,8 +23,8 @@
  *   result that does not fit for a pointer to `task_status`; regent splits it fairly between
  *   the endings (#145), so one long Reply cannot crowd out the rest, and keeps the part of each
  *   that fits, with a pointer to `regent_request`.
- * - The endings of a complete `all` Batch (#147) go out together, under one line that names the
- *   Batch, says it is complete, and says how many of its endings follow. t3code has no Batch.
+ * - The endings of a complete `all` batch (#147) go out together, under one line that names the
+ *   batch, says it is complete, and says how many of its endings follow. t3code has no batch.
  * - A quiet notice (#227) is regent's own note about its sender, so it has no sender note.
  * - A Message settling could not account for (#413, ADR-0017) says it may be a repeat, so the
  *   agent checks its own context before it acts on it. t3code never resends a prompt.
@@ -91,7 +91,7 @@ export interface EnvelopeMessage {
   /** `human`, or the sending Thread's id. */
   readonly sender: string;
   readonly body: string;
-  /** The Delivery mode the sender asked for. Named in the envelope unless it is `queue`. */
+  /** The delivery mode the sender asked for. Named in the envelope unless it is `queue`. */
   readonly requested_mode?: string;
   /** The Request it carries, if any (#48). */
   readonly request_id?: string | null;
@@ -108,14 +108,14 @@ export interface EnvelopeRequest {
   readonly state: "open" | "replied" | "failed" | "cancelled";
   /** Who ended it: its responder, regent, or whoever cancelled or answered it. */
   readonly ended_by?: string | null;
-  /** A Question's: the Request its asker serves, which the Question is about (#51). */
+  /** A question's: the Request its asker serves, which the question is about (#51). */
   readonly concerns?: { readonly request_id: string; readonly task: string };
-  /** The `all` Batch it was sent in, and how many Requests that Batch has (#147). */
+  /** The `all` batch it was sent in, and how many Requests that batch has (#147). */
   readonly batch?: { readonly batch_id: string; readonly size: number };
 }
 
 /**
- * One line per complete `all` Batch whose endings the prompt carries, in the order they first
+ * One line per complete `all` batch whose endings the prompt carries, in the order they first
  * appear. Endings its requester was not told of (its own cancels) are not in the prompt.
  */
 const batchNotes = (
@@ -136,7 +136,7 @@ const batchNotes = (
       count === size
         ? "Their endings follow."
         : `${count} ending${count === 1 ? " follows" : "s follow"}; you already know how the other ${size - count} ended.`;
-    return `[regent: Your Batch ${batchId} is complete: all ${size} of its Requests have ended. ${follow}]`;
+    return `[regent: Your batch ${batchId} is complete: all ${size} of its Requests have ended. ${follow}]`;
   });
 };
 
@@ -180,7 +180,7 @@ const requestNote = (
 };
 
 /**
- * A Question to a Parent, or its answer to the Child that asked (#51). Follows t3code's
+ * A question to a parent, or its answer to the child that asked (#51). Follows t3code's
  * `DelegatedTaskQuestionReactor` wake text: answer when it follows from the task, otherwise ask
  * the user first.
  */
@@ -191,12 +191,12 @@ const questionNote = (message: EnvelopeMessage, question: EnvelopeRequest, who: 
       question.concerns === undefined
         ? ""
         : ` while serving Request ${question.concerns.request_id} ("${firstLine(question.concerns.task)}")`;
-    return `[regent: ${who} asks you a Question (${id})${about}. If the answer follows from your task, answer it with regent_answer, question_id "${id}". Otherwise ask the human with regent_send to "human", then pass the answer on with regent_answer. Do not invent an answer. Your final message does not answer it.]`;
+    return `[regent: ${who} asks you a question (${id})${about}. If the answer follows from your task, answer it with regent_answer, question_id "${id}". Otherwise ask the human with regent_send to "human", then pass the answer on with regent_answer. Do not invent an answer. Your final message does not answer it.]`;
   }
   const task = firstLine(question.task);
   return question.state === "replied"
-    ? `[regent: ${who} answered your Question ${id} ("${task}"). The answer follows.]`
-    : `[regent: Your Question ${id} ("${task}") was ${question.state}.]`;
+    ? `[regent: ${who} answered your question ${id} ("${task}"). The answer follows.]`
+    : `[regent: Your question ${id} ("${task}") was ${question.state}.]`;
 };
 
 const answerWith = (reply: string | undefined) =>
@@ -211,11 +211,11 @@ export interface SenderLabel {
   readonly self?: boolean;
 }
 
-/** How the recipient addresses the sender: its name within one Project, else `project/name`. */
+/** How the recipient addresses the sender: its name within one project, else `project/name`. */
 const address = (sender: SenderLabel, recipientProject: string) =>
   sender.project === recipientProject ? sender.name : `${sender.project}/${sender.name}`;
 
-/** regent wrote it: a Continuation, or a quiet notice about its sender (#227). */
+/** regent wrote it: a continuation, or a quiet notice about its sender (#227). */
 const fromRegent = (message: EnvelopeMessage) => message.sender === "regent" || isQuiet(message);
 
 const describeSender = (
@@ -223,19 +223,19 @@ const describeSender = (
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
 ) => {
-  // The user's text reads as typed; a Continuation from regent, or regent's quiet notice (#227),
+  // The user's text reads as typed; a continuation from regent, or regent's quiet notice (#227),
   // carries its own note.
   if (message.sender === "human" || fromRegent(message)) return undefined;
   if (isHookSender(message.sender)) {
     const name = hookNameOf(message.sender);
-    return { who: `the human's Hook "${name}"`, reply: undefined };
+    return { who: `the human's hook "${name}"`, reply: undefined };
   }
   const sender = senders.get(message.sender);
   if (sender?.self === true) return { self: true as const };
   const mode =
     message.requested_mode === undefined || message.requested_mode === "queue"
       ? ""
-      : ` (Delivery mode ${message.requested_mode})`;
+      : ` (delivery mode ${message.requested_mode})`;
   if (sender === undefined) {
     return { who: `Thread ${message.sender}${mode}`, reply: message.sender };
   }
@@ -246,7 +246,7 @@ const describeSender = (
 };
 
 const REPEAT_NOTE =
-  "[regent: This Message may be a repeat. regent sent it before, and the process it went to ended before regent could tell whether you received it. If you already did, don't act on it twice.]";
+  "[regent: This Message may be a repeat. Regent sent it before, and the process it went to ended before Regent could tell whether you received it. If you already did, don't act on it twice.]";
 
 const isRepeat = (message: EnvelopeMessage) => message.possible_repeat === 1;
 
@@ -258,7 +258,7 @@ export const formatPrompt = (
 ): string => {
   const prompt = formatMessages(sent, senders, recipientProject, requests);
   if (sent.length !== 1 || !isRepeat(sent[0]!)) return prompt;
-  // A leading slash command or skill stays first, so the Harness still parses it.
+  // A leading slash command or skill stays first, so the harness still parses it.
   return LEADING_COMMAND.test(prompt)
     ? `${prompt}\n\n${REPEAT_NOTE}`
     : `${REPEAT_NOTE}\n\n${prompt}`;
@@ -277,7 +277,7 @@ const formatMessages = (
     const requestLine = requestNote(message, senders, recipientProject, requests);
     const note = requestLine === undefined ? undefined : [...batches, requestLine].join("\n");
     if (note !== undefined) {
-      // A leading slash command or skill stays first, so the Harness still parses it.
+      // A leading slash command or skill stays first, so the harness still parses it.
       return LEADING_COMMAND.test(message.body)
         ? `${message.body}\n\n${note}`
         : `${note}\n\n${message.body}`;
@@ -294,7 +294,7 @@ const formatMessages = (
     ...batches,
     ...messages.map((message, index) => {
       const repeat = isRepeat(message)
-        ? " (it may be a repeat: regent sent it before, and the process it went to ended before regent could tell whether you received it; if you did, don't act on it twice)"
+        ? " (it may be a repeat: Regent sent it before, and the process it went to ended before Regent could tell whether you received it; if you did, don't act on it twice)"
         : "";
       const note = requestNote(message, senders, recipientProject, requests);
       if (note !== undefined) return `[${index + 1}]${repeat} ${note}\n${message.body}`;

@@ -2,7 +2,7 @@
 
 # regent wait
 
-Wait until a Request ends, or every Request in a Batch, printing each ending as it arrives: the Reply, or why it failed or was cancelled. Exits 0 once all have ended, whatever the outcome, and 2 on --timeout. A Daemon restart does not end the wait. With --json, prints each ended Request as one JSON object per line. Refused in an agent's shell, whose Replies arrive as Messages.
+Wait until a Request ends, or every Request in a batch, printing each ending as it arrives: the Reply, or why it failed or was cancelled. Exits 0 once all have ended, whatever the outcome, and 2 on --timeout. A daemon restart does not end the wait. With --json, prints each ended Request as one JSON object per line. Refused in an agent's shell, whose Replies arrive as Messages.
 
 ```sh
 regent wait [flags] <id>
@@ -12,7 +12,7 @@ regent wait [flags] <id>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `id` | `string` | A Request id, or a Batch id to wait for every Request in it, as `regent delegate` prints them. |
+| `id` | `string` | A Request id, or a batch id to wait for every Request in it, as `regent delegate` prints them. |
 
 ## Flags
 

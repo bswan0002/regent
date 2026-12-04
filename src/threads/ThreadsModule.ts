@@ -6,51 +6,51 @@
  * section 5), so those follow #1's "Thread record". Archive follows t3code's order
  * (`apps/server/src/orchestration-v2/Orchestrator.ts:4704-4747`, commit 73c1866): refuse an already archived Thread, cancel
  * its unsettled effects in the same transaction, and refuse later commands on it. The archive
- * decider also calls Headless's `archiveContribution` to cancel deliveries, fail the Inbox, and
- * stop the process (ticket #4), so this module depends on Headless openly (ticket #27). It refuses
- * an Attached Thread, or one being Attached (#9). It fails the open Requests the Thread was to
- * answer (#48) and cancels the Questions it asked (#51) (`requests.ts` `endRequestsOnArchive`),
+ * decider also calls headless's `archiveContribution` to cancel deliveries, fail the inbox, and
+ * stop the process (ticket #4), so this module depends on headless openly (ticket #27). It refuses
+ * an attached Thread, or one being attached (#9). It fails the open Requests the Thread was to
+ * answer (#48) and cancels the questions it asked (#51) (`requests.ts` `endRequestsOnArchive`),
  * sparing the effects that deliver those endings, and asks for each archived Thread's own
- * isolated Workspace's cleanup (#53, `workspaces.ts` `archiveCleanup`).
- * It cascades to the Thread's live Children, depth first, in the same transaction (#50): each goes
+ * isolated workspace's cleanup (#53, `workspaces.ts` `archiveCleanup`).
+ * It cascades to the Thread's live children, depth first, in the same transaction (#50): each goes
  * through the one-Thread path, `archiveOne`, and the result lists every Thread archived, each
- * Child before its Parent. t3code archives one thread per command and stops a parent's delegates
+ * child before its parent. t3code archives one thread per command and stops a parent's delegates
  * with `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`); regent archives the subtree
- * in one transaction, so a restart never leaves a live Child under an archived Parent.
+ * in one transaction, so a restart never leaves a live child under an archived parent.
  *
  * `thread.delegate` (#48) is t3code's `delegate_task` (`apps/server/src/mcp/toolkits/orchestrator/tools.ts`,
- * `OrchestratorMcpService.ts`) as one engine command: resolve the Role, check the Permission cap
- * and the delegation limits, create the Child with Parent and Creator set, and open its Request,
- * whose delivery is an effect. It shares `thread.create`'s Role resolution and naming
- * (`planThread`). An isolated Child's Workspace is planned here (branch, base, path) and made by
+ * `OrchestratorMcpService.ts`) as one engine command: resolve the role, check the permission cap
+ * and the delegation limits, create the child with parent and creator set, and open its Request,
+ * whose delivery is an effect. It shares `thread.create`'s role resolution and naming
+ * (`planThread`). An isolated child's workspace is planned here (branch, base, path) and made by
  * an effect after commit, which sends the Request once it is ready (#53, `workspaces.ts`).
- * Deviation: the user's `--parent` makes the Parent the requester and the user the Creator, so the Reply
- * goes to the Parent while the user's Delegate stays uncapped. A Hook is the Creator of what it makes
- * (`hook:<name>`), capped by its principal's `cap`, and its Delegate counts against the Parent
- * it names as if that Parent had delegated (#187). An agent may name another Thread, in any
- * Project, as the Parent (#226): the Child is created in the Parent's Project from its Roles and
- * Workspace provider, the Parent is the requester and its limits apply, and the agent is the
- * Creator, capping the mode at the narrower of its own and the Role's default. t3code's nearest
+ * Deviation: the user's `--parent` makes the parent the requester and the user the creator, so the Reply
+ * goes to the parent while the user's delegate stays uncapped. A hook is the creator of what it makes
+ * (`hook:<name>`), capped by its principal's `cap`, and its delegate counts against the parent
+ * it names as if that parent had delegated (#187). An agent may name another Thread, in any
+ * project, as the parent (#226): the child is created in the parent's project from its roles and
+ * workspace provider, the parent is the requester and its limits apply, and the agent is the
+ * creator, capping the mode at the narrower of its own and the role's default. t3code's nearest
  * counterpart, `t3_thread_launch` (`apps/server/src/mcp/toolkits/project/handlers.ts`), launches
  * a top-level thread with nothing coming back, inherits the caller's model, and caps modes at the
- * caller's only; regent gives the Child a Parent that gets its Reply, takes the Parent Project's
- * defaults, and lets its Role's default cap too, so a caller cannot widen another Project's Role.
+ * caller's only; regent gives the child a parent that gets its Reply, takes the parent project's
+ * defaults, and lets its role's default cap too, so a caller cannot widen another project's role.
  *
- * Deviation from #1: a bare `name` outside any Project matches a live Thread of that name in
- * any Project when exactly one exists. #1 names only "`name` in the current Project", which
+ * Deviation from #1: a bare `name` outside any project matches a live Thread of that name in
+ * any project when exactly one exists. #1 names only "`name` in the current project", which
  * leaves this case open; an exact, unique match is not a fuzzy match.
  *
- * A Thread outside every Project's directories sits in the built-in `NO_PROJECT` (ADR-0016),
- * which counts as one more Project for #226 and #233. A caller outside any Project finds a bare
+ * A Thread outside every project's directories sits in the built-in `NO_PROJECT` (ADR-0016),
+ * which counts as one more project for #226 and #233. A caller outside any project finds a bare
  * name there first. Deviation: every t3code thread has a project, a folder added in its UI.
  *
- * `regent set` (ticket #12) changes a Thread's model and Permission mode. t3code changes them on a
+ * `regent set` (ticket #12) changes a Thread's model and permission mode. t3code changes them on a
  * live session with the Claude query's `setModel` and `setPermissionMode`
  * (`O2/Adapters/ClaudeAdapterV2.ts:2080-2113`) and pi's `set_model`; regent's decider records
- * them and calls Headless's `settingsContribution`, whose effect does the same for Claude.
+ * them and calls headless's `settingsContribution`, whose effect does the same for Claude.
  * Deviations: pi's process is restarted when idle for a new model instead of calling `set_model`,
- * which needs pi's provider and model split apart; and pi's Permission mode is recorded only
- * (#1, "Approvals and Attention"), so changing it alone never touches the process. Only the user may
+ * which needs pi's provider and model split apart; and pi's permission mode is recorded only
+ * (#1, "approvals and attention"), so changing it alone never touches the process. Only the user may
  * set them (`operations.ts` `ThreadSet` is user-only), so an agent cannot widen its own mode.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -166,8 +166,8 @@ import {
 type Where = { readonly cwd?: string; readonly project?: string };
 
 /**
- * Where a new Thread goes: a declared Project, or none (ADR-0016), with no config. `directory`
- * is where a Thread without a Parent starts: the Project's root, or where it was made.
+ * Where a new Thread goes: a declared project, or none (ADR-0016), with no config. `directory`
+ * is where a Thread without a parent starts: the project's root, or where it was made.
  */
 interface Home {
   readonly name: string;
@@ -181,37 +181,37 @@ const noProjectHome = (directory: string): Home => ({
   directory,
 });
 
-/** Why a Child outside any Project shares its Parent's directory (ADR-0016). */
-const NO_PROVIDER = "A Thread outside any Project has no Workspace provider";
+/** Why a child outside any project shares its parent's directory (ADR-0016). */
+const NO_PROVIDER = "A Thread outside any project has no workspace provider";
 
 /** Marks of committed events a `fleet` reader may fall behind by before a re-snapshot. */
 const FLEET_BUFFER = 1_000;
 
-/** What a Delegate tells its caller to do next (#44, story 3). */
+/** What a delegate tells its caller to do next (#44, story 3). */
 const DELEGATE_NEXT =
-  "Its Reply will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.";
+  "Its Reply will wake you. Do not poll or wait. Continue other work, and end your turn when none is left.";
 
-/** What a Delegate with several targets under `each` tells its caller (#144, story 53). */
+/** What a delegate with several targets under `each` tells its caller (#144, story 53). */
 const DELEGATE_EACH_NEXT =
-  "Each of their Replies will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.";
+  "Each of their Replies will wake you. Do not poll or wait. Continue other work, and end your turn when none is left.";
 
-/** What a Delegate with several targets under `all` tells its caller (#144, story 52). */
+/** What a delegate with several targets under `all` tells its caller (#144, story 52). */
 const delegateAllNext = (count: number) =>
-  `Their Replies Wake you once, when all ${count} have ended. Do not poll or wait. Continue other work, and end your turn when none is left.`;
+  `Their Replies wake you once, when all ${count} have ended. Do not poll or wait. Continue other work, and end your turn when none is left.`;
 
 const ELSEWHERE = "Nothing comes back to you; carry on with your own work.";
 
-/** What a Delegate under another Parent tells its caller (#226): the Parent gets the Replies. */
+/** What a delegate under another parent tells its caller (#226): the parent gets the Replies. */
 const underParentNext = (parent: string, count: number, wake: WakePolicy) =>
   count === 1
-    ? `Its Reply goes to ${parent}, its Parent, not to you. ${ELSEWHERE}`
+    ? `Its Reply goes to ${parent}, its parent, not to you. ${ELSEWHERE}`
     : wake === "all"
-      ? `Their Replies go to ${parent}, their Parent, once all ${count} have ended, not to you. ${ELSEWHERE}`
-      : `Each of their Replies goes to ${parent}, their Parent, as it comes, not to you. ${ELSEWHERE}`;
+      ? `Their Replies go to ${parent}, their parent, once all ${count} have ended, not to you. ${ELSEWHERE}`
+      : `Each of their Replies goes to ${parent}, their parent, as it comes, not to you. ${ELSEWHERE}`;
 
 /**
- * The quiet notice to a Parent of the Children another Thread created under it (#227): who, in
- * which Project, and each Child's task. It arrives with the Parent's next turn and needs nothing
+ * The quiet notice to a parent of the children another Thread created under it (#227): who, in
+ * which project, and each child's task. It arrives with the parent's next turn and needs nothing
  * from it now.
  */
 const parentNotice = (input: {
@@ -232,14 +232,14 @@ const parentNotice = (input: {
   if (batch === undefined) {
     const [child] = children as readonly [(typeof children)[number]];
     return `${note(
-      `created your Child "${child.name}" (Request ${child.requestId}). You are its Parent, so its Reply comes to you`,
+      `created your child "${child.name}" (Request ${child.requestId}). You are its parent, so its Reply comes to you`,
       "Its task follows.",
     )}\n\n${child.task}`;
   }
   const when = batch.wake === "all" ? `once all ${children.length} have ended` : "each as it comes";
   return [
     note(
-      `created ${children.length} Children under you, in Batch ${batch.batchId}. You are their Parent, so their Replies come to you, ${when}`,
+      `created ${children.length} children under you, in batch ${batch.batchId}. You are their parent, so their Replies come to you, ${when}`,
       "Their tasks follow.",
     ),
     ...children.map(
@@ -254,14 +254,14 @@ const targetLabel = (index: number, name: string | undefined) =>
   `targets[${index}]${name === undefined ? "" : ` ("${name}")`}`;
 
 /**
- * A Delegate's targets, each with the call's own fields as its defaults (#144, "Delegate with
- * several targets"). Without `targets`, the call is one target, as before Batches.
+ * A delegate's targets, each with the call's own fields as its defaults (#144, "delegate with
+ * several targets"). Without `targets`, the call is one target, as before batches.
  */
 const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
   const list = payload.targets ?? [payload.name === undefined ? {} : { name: payload.name }];
   if (list.length === 0) return { refused: "targets is empty. Give at least one target." };
   if (payload.targets !== undefined && list.length > 1 && payload.name !== undefined) {
-    return { refused: "name names one Child. Give each target its own name instead." };
+    return { refused: "name names one child. Give each target its own name instead." };
   }
   const seen = new Map<string, number>();
   const targets = [];
@@ -279,7 +279,7 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
       const first = seen.get(target.name);
       if (first !== undefined) {
         return {
-          refused: `${targetLabel(first, target.name)} and ${targetLabel(index, target.name)} share a name. Give each Child its own.`,
+          refused: `${targetLabel(first, target.name)} and ${targetLabel(index, target.name)} share a name. Give each child its own.`,
         };
       }
       seen.set(target.name, index);
@@ -319,7 +319,7 @@ export const ThreadCreated = eventDefinition("thread.created", {
 const ThreadRenamed = eventDefinition("thread.renamed", {
   payload: Schema.Struct({ name: Schema.String }),
 });
-/** The Workspaces module also archives a Child whose Workspace could not be made. */
+/** The workspaces module also archives a child whose workspace could not be made. */
 export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
 const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
   payload: Schema.Struct({ model: Schema.NullOr(Schema.String), permissionMode: PermissionMode }),
@@ -327,7 +327,7 @@ const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
 const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
 
-/** A created Thread's Layout as `threads.layout` keeps it: a JSON argv. */
+/** A created Thread's layout as `threads.layout` keeps it: a JSON argv. */
 const layoutJson = (layout: ReadonlyArray<string> | undefined) =>
   layout === undefined ? null : JSON.stringify(layout);
 
@@ -433,7 +433,7 @@ const isLiveNameConflict = (error: SqlError) =>
 
 export interface ThreadsModuleOptions {
   readonly configDir: string;
-  /** The Harnesses Threads may use. This module runs no Driver. */
+  /** The harnesses Threads may use. This module runs no driver. */
   readonly harnesses: HarnessRegistry;
 }
 
@@ -446,7 +446,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   const loadConfig = Effect.sync(() => Config.load(options.configDir));
 
-  /** The config with valid Daemon settings, or a rejection naming what is wrong with `config.toml`. */
+  /** The config with valid daemon settings, or a rejection naming what is wrong with `config.toml`. */
   const loadValidConfig = loadConfig.pipe(
     Effect.flatMap((config) => {
       const settings = config.settings;
@@ -623,10 +623,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * The fleet: Threads in Project order, then by creation, and every open Attention item. `regent
+   * The fleet: Threads in project order, then by creation, and every open attention item. `regent
    * list`, `regent_threads`, and the `fleet` stream all read it, so they never disagree (#44).
-   * Archived Threads are left out unless asked for, except one with an open Attention item, such
-   * as a kept Workspace (#53): what waits on the user stays in sight.
+   * Archived Threads are left out unless asked for, except one with an open attention item, such
+   * as a kept workspace (#53): what waits on the user stays in sight.
    */
   const fleetOf = Effect.fn("ThreadsModule.fleetOf")(function* (
     settings: Config.DaemonSettings,
@@ -674,13 +674,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     knownProjects(config).pipe(
       Effect.flatMap((known) =>
         reject(
-          `No Project named "${name}". Declare it in ${options.configDir}/projects/${name}.toml.${suggestionSuffix(didYouMean(name, known))}`,
+          `No project named "${name}". Declare it in ${options.configDir}/projects/${name}.toml.${suggestionSuffix(didYouMean(name, known))}`,
         ),
       ),
     );
 
   /**
-   * The Project a command applies to: `--project`, else the one whose directory holds the
+   * The project a command applies to: `--project`, else the one whose directory holds the
    * client's cwd. A name with only Threads and no config is still a scope for reads.
    */
   const currentProjectName = Effect.fn("ThreadsModule.currentProjectName")(function* (
@@ -698,8 +698,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * Where a new Thread goes: `--project`, else the Project whose directory holds the cwd, which
-   * must be declared and valid. Outside every Project's directories, none (ADR-0016), which
+   * Where a new Thread goes: `--project`, else the project whose directory holds the cwd, which
+   * must be declared and valid. Outside every project's directories, none (ADR-0016), which
    * `--project ~` cannot choose.
    */
   const homeForNewThread = Effect.fn("ThreadsModule.homeForNewThread")(function* (
@@ -708,7 +708,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   ) {
     if (where.project === NO_PROJECT) {
       return yield* reject(
-        "A Thread outside any Project is made by running regent outside every Project's directories, so --project ~ cannot choose it.",
+        "A Thread outside any project is made by running Regent outside every project's directories, so --project ~ cannot choose it.",
       );
     }
     const name =
@@ -727,7 +727,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       }
       return yield* unknownProject(config, name);
     }
-    if (where.cwd === undefined) return yield* reject("Name a Project with --project.");
+    if (where.cwd === undefined) return yield* reject("Name a project with --project.");
     const directory = Config.realDirectory(where.cwd);
     if (directory === undefined) {
       return yield* reject(
@@ -737,17 +737,17 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     return noProjectHome(directory);
   });
 
-  /** A Parent's Home: its Project's, or, outside any Project, its own directory. */
+  /** A parent's Home: its project's, or, outside any project, its own directory. */
   const homeOfParent = (config: Config.LoadedConfig, parent: ThreadRow) =>
     parent.project === NO_PROJECT
       ? Effect.succeed(noProjectHome(parent.cwd))
       : homeForNewThread(config, { project: parent.project });
 
   /**
-   * Resolves `ref` as an exact id, then `project/name`, then `name` in the current Project
+   * Resolves `ref` as an exact id, then `project/name`, then `name` in the current project
    * (#1, "Thread record"). Names match live Threads only; ids match archived ones too.
    * A miss fails with near names for the message; it never resolves to one. `~/name` names a
-   * Thread outside any Project, and a caller outside any Project finds a bare name there first
+   * Thread outside any project, and a caller outside any project finds a bare name there first
    * (ADR-0016).
    */
   const resolve = Effect.fn("ThreadsModule.resolve")(function* (
@@ -786,7 +786,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       const row = rows.find((candidate) => candidate.name === ref);
       if (row !== undefined) return row;
       return yield* reject(
-        `No live Thread named "${ref}" in Project "${current}".${suggestionSuffix(
+        `No live Thread named "${ref}" in project "${current}".${suggestionSuffix(
           didYouMean(
             ref,
             rows.map((candidate) => candidate.name),
@@ -821,10 +821,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   const nameTaken = (project: string, name: string) =>
     reject(
-      `${project === NO_PROJECT ? `A live Thread outside any Project is already named "${name}"` : `Project "${project}" already has a live Thread named "${name}"`}. Pick another name, or rename or archive that Thread first.`,
+      `${project === NO_PROJECT ? `A live Thread outside any project is already named "${name}"` : `Project "${project}" already has a live Thread named "${name}"`}. Pick another name, or rename or archive that Thread first.`,
     );
 
-  /** The Thread the credentials prove, with its record: the Creator of what it creates. */
+  /** The Thread the credentials prove, with its record: the creator of what it creates. */
   const callerOf = Effect.fn("ThreadsModule.callerOf")(function* (from: AgentCredentials) {
     const agent = yield* authenticateAgent(sql, from);
     return (yield* threadById(agent.thread_id))!;
@@ -845,21 +845,21 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * A new Thread from a Role, as `thread.create` and `thread.delegate` both make it: resolve the
-   * Role for its Creator (the caller, or the user), name it, and place it. A Child shares its Parent's
-   * Workspace.
+   * A new Thread from a role, as `thread.create` and `thread.delegate` both make it: resolve the
+   * role for its creator (the caller, or the user), name it, and place it. A child shares its parent's
+   * workspace.
    */
   const planThread = Effect.fn("ThreadsModule.planThread")(function* (input: {
     readonly settings: Config.DaemonSettings;
     readonly home: Home;
     readonly now: number;
     readonly roleName: string;
-    /** What a default name starts with; the Harness's name when undefined. */
+    /** What a default name starts with; the harness's name when undefined. */
     readonly nameStem: string | undefined;
     readonly name: string | undefined;
-    /** The agent creating it; undefined for the user or a Hook. */
+    /** The agent creating it; undefined for the user or a hook. */
     readonly caller: ThreadRow | undefined;
-    /** The Hook creating it (#187): its Creator, and its cap unless the user caused its event. */
+    /** The hook creating it (#187): its creator, and its cap unless the user caused its event. */
     readonly hook: HookPrincipal | undefined;
     readonly overrides: RoleOverrides;
     readonly overridesBy: "human" | "agent";
@@ -868,8 +868,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     readonly reserved?: ReadonlySet<string>;
   }) {
     const { home, caller, parent, hook } = input;
-    // Under another Parent (#226) or in another Project (#233), no Project counting as one more
-    // (ADR-0016), the caller only caps: the defaults are the Project's.
+    // Under another parent (#226) or in another project (#233), no project counting as one more
+    // (ADR-0016), the caller only caps: the defaults are the project's.
     const elsewhere =
       caller !== undefined &&
       ((parent !== undefined && parent.thread_id !== caller.thread_id) ||
@@ -899,8 +899,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     let name = input.name;
     const reserved = input.reserved ?? new Set<string>();
     if (name === undefined) {
-      // The Role's name plus the lowest free counter (#44, story 88). With no Role named,
-      // the Harness's, as before Roles.
+      // The role's name plus the lowest free counter (#44, story 88). With no role named,
+      // the harness's, as before roles.
       const stem = input.nameStem ?? harness;
       let counter = 1;
       while (taken.has(`${stem}-${counter}`) || reserved.has(`${stem}-${counter}`)) counter++;
@@ -917,7 +917,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       harness,
       ...(model === undefined ? {} : { model }),
       permissionMode,
-      // A Child works in its Parent's Workspace (a shared Workspace, #44, story 108).
+      // A child works in its parent's workspace (a shared workspace, #44, story 108).
       cwd: parent?.cwd ?? home.directory,
       role: role.name,
       ...(role.layout === undefined ? {} : { layout: role.layout }),
@@ -926,7 +926,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       creator: caller?.thread_id ?? (hook === undefined ? "human" : hookSenderOf(hook.name)),
       ...(parent === undefined ? {} : { parent: parent.thread_id }),
       workspaceProvider: "shared",
-      // A shared Child's own Delegates start from its Parent's checkouts.
+      // A shared child's own delegates start from its parent's checkouts.
       ...(parent?.workspace_checkouts == null
         ? {}
         : { workspaceCheckouts: decodeCheckouts(parent.workspace_checkouts) }),
@@ -965,7 +965,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   /**
    * Archives one Thread, for `thread.archive` to commit with the rest of its cascade (#50): its
-   * Headless part, the Requests it leaves open, and the Attention items it caused. `root` is the
+   * headless part, the Requests it leaves open, and the attention items it caused. `root` is the
    * Thread the user archived. It stages its events, so a later Thread's reads see a Request it ended
    * as ended. Each event and effect names its Thread.
    */
@@ -1010,7 +1010,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     );
     const stamp = <A extends { readonly threadId?: string | null }>(item: A): A =>
       item.threadId === undefined ? { ...item, threadId: id } : item;
-    // Its own isolated Workspace is removed if nothing would be lost, else kept (#53).
+    // Its own isolated workspace is removed if nothing would be lost, else kept (#53).
     const workspace = archiveCleanup(key, thread);
     yield* stage(
       [
@@ -1040,7 +1040,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         busy.push({ id, thread: name, kind, reason: `${name} ${what}.` });
       const turnState = yield* readModel.turnState(id);
       if (turnState === "working") add("working", "is mid-turn");
-      if (turnState === "blocked-on-approval") add("blocked-on-approval", "waits for an Approval");
+      if (turnState === "blocked-on-approval") add("blocked-on-approval", "waits for an approval");
       // A Message being delivered is the running turn's, and a quiet one never needs a turn.
       const waiting = (yield* readModel.inbox(id)).filter(
         (m) => m.status !== "delivering" && !isQuiet(m),
@@ -1053,14 +1053,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       if (outgoing > 0)
         add("outgoing-requests", `waits on ${count(outgoing, "open Request")} it sent`);
       const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${id}`;
-      if (attached.length > 0) add("attached", "is Attached");
+      if (attached.length > 0) add("attached", "is attached");
     }
     return busy;
   });
 
   type Planned = Effect.Success<ReturnType<typeof planThread>>;
 
-  /** A Child whose Role asked for an isolated Workspace, left in the shared one, and why. */
+  /** A child whose role asked for an isolated workspace, left in the shared one, and why. */
   const stillShared = (planned: Planned, note: string) => ({
     created: planned.created,
     result: planned.result,
@@ -1076,9 +1076,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * An isolated Workspace for a planned Child (#44, "Workspace providers"): the Project's
-   * provider, a free branch, and each Repo's start commit, read now; the Workspace itself is made
-   * by an effect (`workspaces.ts`). A `shared` provider leaves the Child in the shared Workspace.
+   * An isolated workspace for a planned child (#44, "workspace providers"): the project's
+   * provider, a free branch, and each repo's start commit, read now; the workspace itself is made
+   * by an effect (`workspaces.ts`). A `shared` provider leaves the child in the shared workspace.
    */
   const planIsolated = Effect.fn("ThreadsModule.planIsolated")(function* (input: {
     readonly project: Config.Project;
@@ -1091,17 +1091,17 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const resolved = resolveWorkspaceSettings(project);
     if ("problem" in resolved) {
       return yield* reject(
-        `Cannot create an isolated Workspace. Invalid config. ${resolved.problem}`,
+        `Cannot create an isolated workspace. Invalid config. ${resolved.problem}`,
       );
     }
     const settings = resolved.settings;
     if (settings.provider === "shared") {
       return stillShared(
         planned,
-        `Project ${project.name} uses workspace_provider = "shared", so the Child shares this Workspace.`,
+        `Project ${project.name} uses workspace_provider = "shared", so the child shares this workspace.`,
       );
     }
-    // The Creator's checkout of each Repo: its HEAD is the base. The user's is the Project's own.
+    // The creator's checkout of each repo: its HEAD is the base. The user's is the project's own.
     const creatorCheckouts =
       caller?.workspace_checkouts == null ? [] : decodeCheckouts(caller.workspace_checkouts);
     const claimed = yield* sql<{ readonly workspace_branch: string }>`
@@ -1122,7 +1122,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ],
     });
     if ("problem" in outcome) {
-      return yield* reject(`Cannot create an isolated Workspace. ${outcome.problem}`);
+      return yield* reject(`Cannot create an isolated workspace. ${outcome.problem}`);
     }
     const { plan } = outcome;
     const created = {
@@ -1134,7 +1134,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     };
     const from =
       settings.base === undefined
-        ? `${caller === undefined ? "the Project's" : "your Workspace's"} HEAD commit (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`
+        ? `${caller === undefined ? "the project's" : "your workspace's"} HEAD commit (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`
         : `${settings.base} (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`;
     return {
       created,
@@ -1193,44 +1193,44 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       [THREAD_DELEGATE]: command(ThreadDelegate, ({ threadId, payload, hook }, { now }) =>
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
-          // A Delegate runs under its Parent's lock: an agent's own, or the Thread it names
-          // (#226); the user's or a Hook's with no Parent, Daemon-wide.
+          // A delegate runs under its parent's lock: an agent's own, or the Thread it names
+          // (#226); the user's or a hook's with no parent, daemon-wide.
           const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
           if (caller !== undefined && threadId === undefined) {
-            return yield* reject("An agent's Delegate is addressed to its Parent's Thread.");
+            return yield* reject("An agent's delegate is addressed to its parent's Thread.");
           }
           const parent = threadId === undefined ? undefined : yield* threadById(threadId);
           if (threadId !== undefined && parent === undefined) {
-            return yield* reject(`No Thread has id ${threadId}, so it cannot be a Parent.`);
+            return yield* reject(`No Thread has id ${threadId}, so it cannot be a parent.`);
           }
           if (parent !== undefined && parent.archived_at !== null) {
             return yield* reject(
-              `${parent.project}/${parent.name} is archived, so it cannot be a Parent.`,
+              `${parent.project}/${parent.name} is archived, so it cannot be a parent.`,
             );
           }
-          // An agent naming another Thread as Parent (#226). The Parent is the Child's requester
-          // and its limits apply; the caller is only the Creator, which caps the Child's mode,
-          // and the Parent gets a quiet notice of who delegated (#227).
+          // An agent naming another Thread as parent (#226). The parent is the child's requester
+          // and its limits apply; the caller is only the creator, which caps the child's mode,
+          // and the parent gets a quiet notice of who delegated (#227).
           const underParent =
             caller !== undefined && parent !== undefined && parent.thread_id !== caller.thread_id
               ? parent
               : undefined;
-          // A Child belongs to its Parent's Project (#44, story 16), whichever Project its caller
-          // is in (#226), or to none, beside its Parent (ADR-0016).
+          // A child belongs to its parent's project (#44, story 16), whichever project its caller
+          // is in (#226), or to none, beside its parent (ADR-0016).
           const home =
             parent === undefined
               ? yield* homeForNewThread(config, payload)
               : yield* homeOfParent(config, parent);
           const targets = delegateTargets(payload);
           if ("refused" in targets) return yield* reject(targets.refused);
-          // A list of one is a single-target Delegate (#144, story 7): no Batch.
+          // A list of one is a single-target delegate (#144, story 7): no batch.
           const batched = targets.list.length > 1;
-          // Several targets Wake their sender once, when all have ended, unless it asks for each.
+          // Several targets wake their sender once, when all have ended, unless it asks for each.
           const wake = payload.wake ?? "all";
           const limits = { ...settings.limits, ...home.project?.limits };
-          // An agent's Delegate counts against its Parent: itself, or the Thread it names
-          // (#226). A Hook's counts against the Parent it names, as if that Parent had delegated
-          // (#187). The user's, and a Hook's with no Parent, are unlimited.
+          // An agent's delegate counts against its parent: itself, or the Thread it names
+          // (#226). A hook's counts against the parent it names, as if that parent had delegated
+          // (#187). The user's, and a hook's with no parent, are unlimited.
           const limited = caller === undefined ? (hook === undefined ? undefined : parent) : parent;
           const namedParent =
             limited === undefined || limited.thread_id === caller?.thread_id
@@ -1240,7 +1240,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             const depth = (yield* ancestorsOf(limited.thread_id)).length + 1;
             if (depth > limits.maxDelegateDepth) {
               return yield* reject(
-                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this Delegate: the Child would sit ${depth} levels below a Thread with no Parent. ${namedParent === undefined ? "Do the work yourself, or ask the human." : caller === undefined ? "Name a Parent higher up, or none." : "Name a Parent higher up, or leave parent out."}`,
+                `max_delegate_depth (${limits.maxDelegateDepth}) refuses this delegate: the child would sit ${depth} levels below a Thread with no parent. ${namedParent === undefined ? "Do the work yourself, or ask the human." : caller === undefined ? "Name a parent higher up, or none." : "Name a parent higher up, or leave parent out."}`,
               );
             }
           }
@@ -1271,21 +1271,21 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 reserved,
               });
               if (harnesses.get(planned.created.harness) === undefined) {
-                return yield* reject(`No Harness named ${planned.created.harness}.`);
+                return yield* reject(`No harness named ${planned.created.harness}.`);
               }
               if (home.project === undefined && target.isolation === "isolated") {
                 return yield* reject(
-                  `${NO_PROVIDER}, so its Child can only share its directory. Leave isolation out, or ask for shared.`,
+                  `${NO_PROVIDER}, so its child can only share its directory. Leave isolation out, or ask for shared.`,
                 );
               }
               const isolated =
                 planned.isolation !== "isolated"
                   ? undefined
                   : home.project === undefined
-                    ? stillShared(planned, `${NO_PROVIDER}, so the Child shares this directory.`)
+                    ? stillShared(planned, `${NO_PROVIDER}, so the child shares this directory.`)
                     : yield* planIsolated({
                         project: home.project,
-                        // Under another Parent, as under the user's --parent: from the Project's HEAD.
+                        // Under another parent, as under the user's --parent: from the project's HEAD.
                         caller: underParent === undefined ? caller : undefined,
                         planned,
                         claimedBranches,
@@ -1314,12 +1314,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ? `, and its ${plans.length} targets would make ${live.length + plans.length}`
                 : "";
               return yield* reject(
-                `max_live_children (${limits.maxLiveChildren}) refuses this Delegate: ${namedParent === undefined ? "you already have" : `${namedParent} already has`} ${live.length} live Children (${live.map((row) => row.name).join(", ")})${asked}. Archive finished Children (\`regent archive <name>\`) to make room.`,
+                `max_live_children (${limits.maxLiveChildren}) refuses this delegate: ${namedParent === undefined ? "you already have" : `${namedParent} already has`} ${live.length} live children (${live.map((row) => row.name).join(", ")})${asked}. Archive finished children (\`regent archive <name>\`) to make room.`,
               );
             }
           }
-          // The requester is always the Parent: the user without one. So a named Parent's Batch is
-          // its own, and Wakes it by its policy (#226).
+          // The requester is always the parent: the user without one. So a named parent's batch is
+          // its own, and wakes it by its policy (#226).
           const requester = parent?.thread_id ?? "human";
           const batchId = batched ? `batch-${SecureRandom.uuidV4Unsafe()}` : undefined;
           const events: Array<NewEvent> =
@@ -1337,7 +1337,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 task,
                 ...(batchId === undefined ? {} : { batchId }),
               },
-              // An isolated Child gets its Request once its Workspace is ready.
+              // An isolated child gets its Request once its workspace is ready.
               { deferSend: isolated?.effect !== undefined },
             );
             events.push(newEvent(ThreadCreated, created), ...opened.events);
@@ -1357,7 +1357,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 } satisfies DelegateWorkspace),
             } satisfies DelegatedChild;
           });
-          // The Parent learns of its new Children with its next turn, without a Wake (#227).
+          // The parent learns of its new children with its next turn, without a wake (#227).
           if (underParent !== undefined && caller !== undefined) {
             events.push(
               Inbox.quiet({
@@ -1413,7 +1413,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (threadId === undefined) return yield* reject("Rename needs a Thread.");
           const row = yield* threadById(threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          // The user and a Hook send no credentials, and may rename any Thread.
+          // The user and a hook send no credentials, and may rename any Thread.
           if (payload.from !== undefined) {
             yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "rename");
           }
@@ -1477,7 +1477,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             });
           }
           const updated = { ...row, model, permission_mode: permissionMode };
-          // A Harness with no permission prompts only records a new mode, so it never restarts.
+          // A harness with no permission prompts only records a new mode, so it never restarts.
           const enforces = harnesses.get(row.harness)?.enforcesPermissionModes !== false;
           const live = {
             ...(newModel === undefined ? {} : { model: newModel }),
@@ -1496,15 +1496,15 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               changed,
               ...(!enforces && payload.permissionMode !== undefined
                 ? {
-                    note: `${row.harness} records the Permission mode but does not enforce it: ${row.harness} has no permission prompts.`,
+                    note: `${row.harness} records the permission mode but does not enforce it: ${row.harness} has no permission prompts.`,
                   }
                 : {}),
             } satisfies SetResult,
           };
         }),
       ),
-      // Archive cascades (#44, story 61; #50): each live Child is archived, and so stopped,
-      // before its Parent, all in this one transaction, under every archived Thread's lock.
+      // Archive cascades (#44, story 61; #50): each live child is archived, and so stopped,
+      // before its parent, all in this one transaction, under every archived Thread's lock.
       [THREAD_ARCHIVE]: command(
         ThreadArchive,
         ({ commandId, threadId, payload }, { now }) =>
@@ -1518,7 +1518,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             }
             const empty = { archived: [], failedMessages: [], busy: [] };
             if (row.archived_at !== null) {
-              // A Hook runs at least once, so its replay finds the work done (ADR-0015).
+              // A hook runs at least once, so its replay finds the work done (ADR-0015).
               if (payload.ifIdle === true) {
                 return {
                   result: { outcome: "already-archived", ...empty } satisfies ArchiveResult,
@@ -1553,8 +1553,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 .map((thread) => `${thread.project}/${thread.name}`);
               return yield* reject(
                 attached.some((a) => a.thread_id === threadId)
-                  ? `Thread ${row.project}/${row.name} is Attached. Close its TUI, then archive it.`
-                  : `Archiving ${row.project}/${row.name} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} Attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.`,
+                  ? `Thread ${row.project}/${row.name} is attached. Close its TUI, then archive it.`
+                  : `Archiving ${row.project}/${row.name} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.`,
               );
             }
             const effects: Array<NewEffect> = [];
@@ -1570,8 +1570,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               cancelUnsettledEffects: {
                 reason: "Thread archived.",
                 threadIds: ids,
-                // A Workspace being made finishes, so its cleanup sees all of it (#53), and so
-                // does a pre-start Hook, as a post- Hook does.
+                // A workspace being made finishes, so its cleanup sees all of it (#53), and so
+                // does a pre-start hook, as a post- hook does.
                 spareEffectTypes: [
                   Requests.REQUEST_SEND_EFFECT,
                   WORKSPACE_START_EFFECT,

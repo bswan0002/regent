@@ -1,13 +1,13 @@
 /**
  * The Turn ledger (#95, #96, ADR-0012): every consequence of a turn starting, a turn ending, or
  * the session changing, decided from a small normalised vocabulary (`TurnInput`). Each source of
- * turns is a translator that turns what its Harness reports into that vocabulary and hands it
- * here: the Driver events of a Headless process (pi, Codex) in `HeadlessModule.ts`, the Attached
- * pi Adapter's events in `../adapters/pi/attachedTurns.ts`, and Claude's hooks and SDK result in
- * `../claude/turns.ts`. What a source's Harness does differently enters as a named fact on its
- * `TurnSource`, never as a branch on a Harness name.
+ * turns is a translator that turns what its harness reports into that vocabulary and hands it
+ * here: the driver events of a headless process (pi, Codex) in `HeadlessModule.ts`, the attached
+ * pi adapter's events in `../adapters/pi/attachedTurns.ts`, and Claude's hooks and SDK result in
+ * `../claude/turns.ts`. What a source's harness does differently enters as a named fact on its
+ * `TurnSource`, never as a branch on a harness name.
  *
- * Prior art, t3code at commit 73c1866: each provider Adapter (`O2/Adapters/*AdapterV2.ts`)
+ * Prior art, t3code at commit 73c1866: each provider adapter (`O2/Adapters/*AdapterV2.ts`)
  * translates its native stream into one runtime event vocabulary, and one place decides what an
  * event means (`O2/Orchestrator.ts`), which `O2/EventSink.ts` then commits and projects. regent
  * follows the split: translators, then one decider, then the existing projectors. Deviation:
@@ -50,22 +50,22 @@ import { isAccepted, type TurnRow } from "./readModel.ts";
 import type { TurnFailure } from "./turnFailure.ts";
 import * as WakeBudget from "./wakeBudget.ts";
 
-/** What a source's Harness does that the ledger cannot see, as facts about the source. */
+/** What a source's harness does that the ledger cannot see, as facts about the source. */
 export interface TurnSource {
   /**
-   * Once a turn ends, the Harness holds no prompt it accepted: one it accepted but started no
-   * turn for folded into the ending turn, which read it (a Headless pi). A source that cannot
-   * say this lists what its Harness read (`turn-ended.read`) or dropped (`turn-ended.dropped`).
+   * Once a turn ends, the harness holds no prompt it accepted: one it accepted but started no
+   * turn for folded into the ending turn, which read it (a headless pi). A source that cannot
+   * say this lists what its harness read (`turn-ended.read`) or dropped (`turn-ended.dropped`).
    */
   readonly idleHoldsNothing: boolean;
   /**
-   * The Harness settles every Approval still pending at a turn's end itself, or raises none, so
-   * the ledger leaves them be: Codex withdraws them and its Driver reports each one, and pi
-   * raises none. Otherwise a pending Approval expires with its turn (amendment 9 of #1).
+   * The harness settles every approval still pending at a turn's end itself, or raises none, so
+   * the ledger leaves them be: Codex withdraws them and its driver reports each one, and pi
+   * raises none. Otherwise a pending approval expires with its turn (amendment 9 of #1).
    */
   readonly settlesApprovals: boolean;
   /**
-   * A prompt the user typed reads the same as one the Harness started itself (an Attached Claude
+   * A prompt the user typed reads the same as one the harness started itself (an attached Claude
    * TUI's scheduled wakeup or Monitor event, amendment 7 of #1), so a turn read as the user's counts
    * as the user speaking only when it ends, and the source's `typedBy` confirms it (#10). Otherwise
    * the user speaks when their turn starts.
@@ -73,7 +73,7 @@ export interface TurnSource {
   readonly confirmsHumanAtEnd: boolean;
   /**
    * A second report of each turn's end follows (`turn-checked`) and may yet fail it, so the
-   * Reply waits for it (Headless Claude's SDK result after its hooks, amendment 7 of #1).
+   * Reply waits for it (headless Claude's SDK result after its hooks, amendment 7 of #1).
    */
   readonly endCheckedLater: boolean;
 }
@@ -82,7 +82,7 @@ export type TurnOutcome = "completed" | "interrupted" | "failed";
 export type TurnOrigin = TurnRow["origin"];
 
 /**
- * Who typed each prompt, by the Harness's own record, keyed by the source's prompt id: for a
+ * Who typed each prompt, by the harness's own record, keyed by the source's prompt id: for a
  * source that `confirmsHumanAtEnd`. A prompt it has no record of keeps the origin it read as.
  */
 export type TypedBy = Readonly<Record<string, "human" | "other">>;
@@ -100,7 +100,7 @@ export type TurnInput =
        * Otherwise the ledger derives it from the delivery and `byHuman`.
        */
       readonly origin?: TurnOrigin;
-      /** The Harness's id for the prompt, kept on the turn. */
+      /** The harness's id for the prompt, kept on the turn. */
       readonly promptId?: string;
       readonly typedBy?: TypedBy;
     }
@@ -109,15 +109,15 @@ export type TurnInput =
       readonly turnId: string;
       readonly outcome: TurnOutcome;
       readonly finalText?: string;
-      /** Why it failed, as the source classed its Harness's error. */
+      /** Why it failed, as the source classed its harness's error. */
       readonly failure?: TurnFailure;
       /** The user stopped it, in a TUI. */
       readonly humanStopped: boolean;
-      /** Deliveries the Harness accepted for the turn and dropped unread. */
+      /** Deliveries the harness accepted for the turn and dropped unread. */
       readonly dropped: ReadonlyArray<string>;
-      /** Deliveries the Harness says the turn read, for a source whose Harness may hold some. */
+      /** Deliveries the harness says the turn read, for a source whose harness may hold some. */
       readonly read?: ReadonlyArray<string>;
-      /** The Harness reported background work that holds the Reply (#48). */
+      /** The harness reported background work that holds the Reply (#48). */
       readonly backgroundPending?: boolean;
       readonly typedBy?: TypedBy;
       /**
@@ -141,22 +141,22 @@ export type TurnInput =
       readonly turnId: string;
       readonly outcome: TurnOutcome;
       readonly failure?: TurnFailure;
-      /** Deliveries the Harness says the turn read. */
+      /** Deliveries the harness says the turn read. */
       readonly read: ReadonlyArray<string>;
     }
   | { readonly type: "session-changed"; readonly sessionRef: string }
   | {
-      /** The Harness session ended: its process or TUI went away, or it was cleared. */
+      /** The harness session ended: its process or TUI went away, or it was cleared. */
       readonly type: "session-ended";
       /** The user stopped the running turn, in their TUI, before it closed. */
       readonly humanStopped: boolean;
       /**
-       * The TUI died mid-turn: the turn stays open, and Detach continues it Headless (#10).
+       * The TUI died mid-turn: the turn stays open, and detach continues it headless (#10).
        */
       readonly keepsTurnOpen: boolean;
       readonly typedBy?: TypedBy;
     }
-  /** The user typed into the Harness's TUI, before any turn it starts. */
+  /** The user typed into the harness's TUI, before any turn it starts. */
   | { readonly type: "human-spoke" };
 
 /**
@@ -201,7 +201,7 @@ export const make = (
   const deliveringOf = (deliveryId: string) =>
     inbox.unfinished(deliveryId).pipe(Effect.map((found) => found?.messages ?? []));
 
-  /** Who a turn a delivery started counts as: a Continuation, or regent delivering Messages. */
+  /** Who a turn a delivery started counts as: a continuation, or regent delivering Messages. */
   const deliveryOrigin = (deliveryId: string) =>
     deliveringOf(deliveryId).pipe(
       Effect.map((messages) =>
@@ -212,8 +212,8 @@ export const make = (
     );
 
   /**
-   * A Continuation's turn spends a Wake (#7), unless its delivery is free: a planned restart's
-   * Continuation, or one the user released, or one the Wake that sent it already paid for.
+   * A continuation's turn spends a wake (#7), unless its delivery is free: a planned restart's
+   * continuation, or one the user released, or one the wake that sent it already paid for.
    */
   const wakeSpendForContinuation = Effect.fn("TurnLedger.wakeSpendForContinuation")(function* (
     turnId: string,
@@ -225,14 +225,14 @@ export const make = (
   });
 
   /**
-   * The user spoke to the Thread: its Wake budget and its descendants' reset, and a hold on its Inbox
+   * The user spoke to the Thread: its Wake budget and its descendants' reset, and a hold on its inbox
    * is released (#7, amendment 11 of #1).
    */
   const humanSpoke = inbox.humanSpoke;
 
   /**
    * Turns ending that the source read as the user's (`confirmsHumanAtEnd`): one its `typedBy` says
-   * someone else typed becomes the Harness's; any other counts as the user speaking, once.
+   * someone else typed becomes the harness's; any other counts as the user speaking, once.
    */
   const confirmHuman = Effect.fn("TurnLedger.confirmHuman")(function* (
     threadId: string,
@@ -263,9 +263,9 @@ export const make = (
   });
 
   /**
-   * Deliveries the Harness read in the turn that are still unfinished: the ones it listed, or,
-   * for a source whose idle Harness holds nothing, every one it accepted. A delivery sent but not
-   * yet accepted may still be on its way to the Harness, so a turn end says nothing of it.
+   * Deliveries the harness read in the turn that are still unfinished: the ones it listed, or,
+   * for a source whose idle harness holds nothing, every one it accepted. A delivery sent but not
+   * yet accepted may still be on its way to the harness, so a turn end says nothing of it.
    */
   const readDeliveries = Effect.fn("TurnLedger.readDeliveries")(function* (
     threadId: string,
@@ -351,7 +351,7 @@ export const make = (
     const deliveryId =
       input.origin === undefined ? derived.deliveryId : yield* unfinishedDelivery(input.deliveryId);
     // Read before the start is staged: its projector marks the delivery done, and a free
-    // Continuation read after that would be charged a Wake.
+    // continuation read after that would be charged a wake.
     const wakeSpend =
       origin === "continuation" ? yield* wakeSpendForContinuation(input.turnId, deliveryId) : [];
     // The turn this one cuts short may have been the user's.
@@ -378,7 +378,7 @@ export const make = (
   });
 
   /**
-   * Stages what a turn's end does to its Account: a usage limit pauses it (#421), and a completed
+   * Stages what a turn's end does to its account: a usage limit pauses it (#421), and a completed
    * turn lifts its pause (#425). Returns the effects.
    */
   const staged = Effect.fn("TurnLedger.staged")(function* (
@@ -393,10 +393,10 @@ export const make = (
   });
 
   /**
-   * A turn that failed at its Account's usage limit pauses the Account (#421), unless `pauses`
+   * A turn that failed at its account's usage limit pauses the account (#421), unless `pauses`
    * is false because a later check decides the pause (#425), and stops a Thread that keeps
    * failing at it right after each reset (#426); one that failed in a way only the user can fix
-   * raises Attention (#427).
+   * raises attention (#427).
    */
   const turnFailed = Effect.fn("TurnLedger.turnFailed")(function* (
     commandId: string,
@@ -415,7 +415,7 @@ export const make = (
 
   /**
    * A turn completed, and no later report can fail it: what its failures raised resolves (#427),
-   * and its Account's pause lifts (#425).
+   * and its account's pause lifts (#425).
    */
   const turnCompleted = Effect.fn("TurnLedger.turnCompleted")(function* (
     commandId: string,
@@ -464,7 +464,7 @@ export const make = (
         prompt_id: started.promptId ?? null,
       };
     }
-    // A prompt the Harness accepted that folded into this turn was read in it, so this turn
+    // A prompt the harness accepted that folded into this turn was read in it, so this turn
     // serves its Request too. Read before a start recorded here marks its delivery done.
     const read =
       ending === undefined ? undefined : yield* readDeliveries(threadId, source, input.read);
@@ -482,7 +482,7 @@ export const make = (
             : { backgroundPending: input.backgroundPending }),
         }),
       ]);
-      // Before the delivery below, which then waits for the reset as the Account's do. A source
+      // Before the delivery below, which then waits for the reset as the account's do. A source
       // whose check follows may yet report the reset time, so with none the check pauses.
       if (input.outcome === "failed") {
         const checkPauses = source.endCheckedLater && input.failure?.resetsAt === undefined;
@@ -518,9 +518,9 @@ export const make = (
       yield* stage(expired.events);
       effects.push(...expired.effects);
     }
-    // Dropped unread, and the Harness holds nothing: back to the Inbox.
+    // Dropped unread, and the harness holds nothing: back to the inbox.
     yield* stage((yield* inbox.requeue("input-dropped", input.dropped)).events);
-    // The user's stop holds the Inbox until they next speak (amendment 11 of #1).
+    // The user's stop holds the inbox until they next speak (amendment 11 of #1).
     if (input.humanStopped) {
       yield* stage(yield* inbox.hold(threadId));
       return { effects };
@@ -535,7 +535,7 @@ export const make = (
    * The second report of an ended turn (`endCheckedLater`). The first report stands, with two
    * exceptions. Claude reports an API error, a 429 among them, as a success to its hooks, so a
    * check may fail a completed turn (amendment 7 of #1); the Reply waited for this. And a check
-   * may restate a failed turn's failure, with the reset time the hooks lack. The Account's
+   * may restate a failed turn's failure, with the reset time the hooks lack. The account's
    * pause, or its lift by a completed turn, waits for this report.
    */
   const turnChecked = Effect.fn("TurnLedger.turnChecked")(function* (
@@ -609,7 +609,7 @@ export const make = (
 
   /**
    * The session ended, so its open turn ended with it. Nothing is delivered: the session's
-   * process or TUI is going away, and its exit or Detach delivers what waited.
+   * process or TUI is going away, and its exit or detach delivers what waited.
    */
   const sessionEnded = Effect.fn("TurnLedger.sessionEnded")(function* (
     commandId: string,
@@ -635,7 +635,7 @@ export const make = (
       ),
       ...human.events,
     ]);
-    // The user's stop holds the Inbox until they next speak (amendment 11 of #1).
+    // The user's stop holds the inbox until they next speak (amendment 11 of #1).
     if (humanStopped) yield* stage(yield* inbox.hold(threadId));
     yield* stage(expired.events);
     return { effects: [...human.effects, ...expired.effects] };
@@ -677,7 +677,7 @@ export const make = (
   /**
    * A delivery settled as read whose turn the ledger never saw, because its process went first
    * (#413): the turn is recorded as started, which delivers its Messages, and cut, so a
-   * Continuation can finish it. Returns the events; the settle stages them.
+   * continuation can finish it. Returns the events; the settle stages them.
    */
   const readWhileGone = Effect.fn("TurnLedger.readWhileGone")(function* (
     threadId: string,
@@ -711,9 +711,9 @@ export interface TranslatorContext {
 }
 
 /**
- * A source of turns: the commands its Harness's reports arrive as, each translated into
- * `TurnInput` for the ledger. The Daemon composition hands them to the Headless module, which
- * so knows no Harness's reports.
+ * A source of turns: the commands its harness's reports arrive as, each translated into
+ * `TurnInput` for the ledger. The daemon composition hands them to the headless module, which
+ * so knows no harness's reports.
  */
 export type TurnTranslator = (
   context: TranslatorContext,

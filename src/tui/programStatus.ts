@@ -1,7 +1,7 @@
 /**
- * The TUI's Rex Program Status (OSC 7501, spec #156): `blocked` while Attention items are open in
- * its scope, so Rex's tab, Activity sidebar, and notifications say a Headless Thread needs the user.
- * Attached Harness TUIs report their own status, so this is the only report regent writes.
+ * The TUI's Rex Program Status (OSC 7501, spec #156): `blocked` while attention items are open in
+ * its scope, so Rex's tab, Activity sidebar, and notifications say a headless Thread needs the user.
+ * Attached harness TUIs report their own status, so this is the only report regent writes.
  */
 import { useStdout } from "ink";
 import { useEffect, useRef } from "react";

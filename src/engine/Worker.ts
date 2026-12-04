@@ -11,7 +11,7 @@
  * when a slot's claim starts or ends, not on the outbox's notification: that is a queue the slots
  * take from, so a drain waiting on it would take their wakeups.
  * regent also adds watches (#343): an effect that returns `Again` goes back to pending as a timer,
- * so a Daemon timer is an outbox row that drain reaches, where t3code sleeps in a fiber.
+ * so a daemon timer is an outbox row that drain reaches, where t3code sleeps in a fiber.
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -34,7 +34,7 @@ export const EFFECT_FAILED_COMMAND = "effect.failed";
 /** How many times an effect runs before it is failed for good. */
 export const MAX_EFFECT_ATTEMPTS = 5;
 
-/** A drain saw more effects run than its ceiling: the Daemon did not go idle. */
+/** A drain saw more effects run than its ceiling: the daemon did not go idle. */
 export class DrainCeilingReached extends Schema.TaggedError<DrainCeilingReached>()(
   "DrainCeilingReached",
   {
@@ -60,7 +60,7 @@ export interface DrainOptions {
   /** How many effects may run before the drain fails. */
   readonly maxEffects?: number;
   /**
-   * How many effects the caller holds running on purpose, such as a test whose fake Driver keeps
+   * How many effects the caller holds running on purpose, such as a test whose fake driver keeps
    * a steer waiting: the drain returns while that many claims stay in flight. Only rows on other
    * Threads can run meanwhile, since a Thread's running row blocks its later ones. The caller must
    * know the held effects are already running, or the drain may return while one is being claimed.
@@ -133,7 +133,7 @@ export const make = (engine: Engine, options: WorkerOptions) => {
                   reason: rejection.reason,
                 }),
               // The report's id derives from this effect's id, so a conflict means an earlier run of
-              // this same effect already reported, and the Daemon died before settling it. The first
+              // this same effect already reported, and the daemon died before settling it. The first
               // outcome stands, so settle this run as succeeded. Logged as a warning, because a
               // module whose re-runs report differently should know.
               CommandIdConflict: () =>
@@ -193,7 +193,7 @@ export const make = (engine: Engine, options: WorkerOptions) => {
 
     const handler = engine.effectHandler(row.effect_type);
     if (handler === undefined) {
-      const error = `This Daemon build has no executor for ${row.effect_type} effects.`;
+      const error = `This daemon build has no executor for ${row.effect_type} effects.`;
       yield* reportFinalFailure(row, error);
       yield* outbox.fail(row.effect_id, workerId, { error, now: yield* Clock.currentTimeMillis });
       return true;
@@ -336,7 +336,7 @@ export const make = (engine: Engine, options: WorkerOptions) => {
     ),
   );
 
-  /** Runs until interrupted. Fork it in the Daemon's scope. */
+  /** Runs until interrupted. Fork it in the daemon's scope. */
   const run: Effect.Effect<void, never, Scope.Scope> = Effect.gen(function* () {
     const scope = yield* Effect.scope;
     const livenessPollMs = options.livenessPollMs ?? 30_000;

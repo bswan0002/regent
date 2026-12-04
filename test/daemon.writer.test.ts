@@ -1,5 +1,5 @@
 /**
- * The Daemon ends when its database writer worker dies, instead of running on with every
+ * The daemon ends when its database writer worker dies, instead of running on with every
  * write failing. Kept apart because it records worker threads to kill the writer.
  */
 import type * as NodeWorkerThreads from "node:worker_threads";
@@ -24,7 +24,7 @@ vi.mock("node:worker_threads", async (importOriginal) => {
 });
 
 describe("Daemon database writer", () => {
-  it.live("ends the Daemon, naming the cause, when the writer worker dies", () =>
+  it.live("ends the daemon, naming the cause, when the writer worker dies", () =>
     Effect.gen(function* () {
       const daemon = yield* bootDaemon({ stateDir: yield* tempStateDir });
       const client = yield* connect(daemon.socketPath);
@@ -51,7 +51,7 @@ describe("Daemon database writer", () => {
           yield* daemon.untilStop;
         }),
       );
-      // A clean close leaves a Daemon that can start again on the same directory.
+      // A clean close leaves a daemon that can start again on the same directory.
       const again = yield* bootDaemon({ stateDir });
       const client = yield* connect(again.socketPath);
       expect(yield* client.status).toMatchObject({ type: "status" });

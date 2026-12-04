@@ -1,15 +1,15 @@
 /**
- * Attention items and the user's Inbox (ticket #6): the read models, `human` as a real recipient, and
+ * Attention items and the user's inbox (ticket #6): the read models, `human` as a real recipient, and
  * the queries behind `regent attention` and `regent inbox`.
  *
  * `human` is a real sender and recipient (#1, story 61): a Thread's Message to `human` is stored in
- * the user's Inbox and opens an Attention item at once, so an agent never sees the user as offline (the
+ * the user's inbox and opens an attention item at once, so an agent never sees the user as offline (the
  * relay spike's defect). The item resolves when the user reads the Message with `regent inbox`, or
  * when they send that Thread a Message, which answers it.
  *
  * t3code's nearest counterpart is `send_to_user` (`apps/server/src/mcp/toolkits/message/tools.ts`,
  * commit 73c1866), which shows the user a message in the caller's own thread. regent has no chat
- * UI (ADR-0001), so a Message to the user goes to an Inbox they read from any terminal.
+ * UI (ADR-0001), so a Message to the user goes to an inbox they read from any terminal.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -65,10 +65,10 @@ const HumanMessagesRead = eventDefinition("human.messages-read", {
   payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
 });
 
-/** The cause key of a Message to `human`'s Attention item. */
+/** The cause key of a Message to `human`'s attention item. */
 const humanMessageCause = (messageId: string) => `message-to-human:${messageId}`;
 
-/** At Daemon start: the previous run's Daemon-wide effect failures are behind it. */
+/** At daemon start: the previous run's daemon-wide effect failures are behind it. */
 const AttentionDaemonStarted = commandOperation(ATTENTION_DAEMON_STARTED, {
   payload: Schema.Struct({}),
   result: NoResult,
@@ -90,7 +90,7 @@ const iso = (millis: number | null) =>
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
 /**
- * A Message to the user's Inbox from a Thread, with its Attention item: what `human.receive` commits,
+ * A Message to the user's inbox from a Thread, with its attention item: what `human.receive` commits,
  * and what a Reply to one of the user's own Requests commits in the deciding command (#48). The
  * caller picks `messageId`, so a replay never stores two.
  */
@@ -201,14 +201,14 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
             ...(yield* resolveAttention(
               sql,
               { threadId: null, kinds: ["effect-failed"] },
-              "The Daemon restarted.",
+              "The daemon restarted.",
             )),
-            // A Hook's item can concern a Thread that will see no more events, such as an
+            // A hook's item can concern a Thread that will see no more events, such as an
             // archived one, so a restart is its way out.
             ...(yield* resolveAttention(
               sql,
               { kinds: ["hook-failed", "hook-chain"] },
-              "The Daemon restarted.",
+              "The daemon restarted.",
             )),
           ]);
           return {};
@@ -226,7 +226,7 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
     ).pipe(
       Effect.asVoid,
       Effect.catchCause((cause) =>
-        Effect.logWarning("Could not clear the previous run's Attention items", {
+        Effect.logWarning("Could not clear the previous run's attention items", {
           cause: String(cause),
         }),
       ),

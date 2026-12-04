@@ -2,7 +2,7 @@
 
 # regent stop
 
-Stop a Thread and every Thread below it, each Child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their Inboxes wait until you next message them.
+Stop a Thread and every Thread below it, each child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their inboxes wait until you next message them.
 
 ```sh
 regent stop [flags] <thread>
@@ -12,14 +12,14 @@ regent stop [flags] <thread>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
+| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
 
 ## Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--reason` | `string` | Why. The stopped Threads and their requesters are told. |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

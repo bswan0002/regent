@@ -1,25 +1,25 @@
 /**
- * The Layout executor port, regent's one port onto Rex: how an Attach opens the native TUI in
- * Rex, how a second Attach focuses it (#1, "Attach / Detach and the attached-run wrapper"), and
- * how `regent tui` opens Peek (#164). Tests swap in a fake that records the calls and plays
+ * The layout executor port, regent's one port onto Rex: how an attach opens the native TUI in
+ * Rex, how a second attach focuses it (#1, "attach / detach and the attached-run wrapper"), and
+ * how `regent tui` opens peek (#164). Tests swap in a fake that records the calls and plays
  * `regent attach --here`.
  *
- * A Layout is a command (ADR-0013): a Role's or Project's `layout`, an argv or a script path. It
- * gets the Layout request as JSON on stdin and must start `command` in some Rex block, in `cwd`.
- * Without one, the default Layout opens a new Rex tab named after the Thread, right after the
- * Origin's tab when the Origin is in the Project's Rex session (#159), otherwise at the end of the
- * Project's session, creating the session if it does not exist. A Thread outside any Project has
- * no session of its own: its tab goes right after the Origin's, in the Origin's session, or with
- * no Origin Rex can place, at the end of the session `regent` (#241). The new tab takes focus only
+ * A layout is a command (ADR-0013): a role's or project's `layout`, an argv or a script path. It
+ * gets the layout request as JSON on stdin and must start `command` in some Rex block, in `cwd`.
+ * Without one, the default layout opens a new Rex tab named after the Thread, right after the
+ * origin's tab when the origin is in the project's Rex session (#159), otherwise at the end of the
+ * project's session, creating the session if it does not exist. A Thread outside any project has
+ * no session of its own: its tab goes right after the origin's, in the origin's session, or with
+ * no origin Rex can place, at the end of the session `regent` (#241). The new tab takes focus only
  * when the request says to.
  *
  * t3code has no TUI handoff and no terminal multiplexer (ADR-0003); its counterpart of the
- * Origin is the `panelRef` a subagent opens beside. Deviation from #1: the request carries no
+ * origin is the `panelRef` a subagent opens beside. Deviation from #1: the request carries no
  * `env` and no credential. `command` is `regent attach <id> --here`, which makes its own token
- * and sends it to the Daemon over the socket, so the launch token never appears in a command
+ * and sends it to the daemon over the socket, so the launch token never appears in a command
  * line, a script's input, or a Rex block's env.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Runs short-lived `rex` and Layout command children with stdin input, as the notify port does.
+// @effect-diagnostics nodeBuiltinImport:off -- Runs short-lived `rex` and layout command children with stdin input, as the notify port does.
 import * as NodeChildProcess from "node:child_process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -30,8 +30,8 @@ import type { LayoutRequest } from "./operations.ts";
 export type { LayoutRequest };
 
 /**
- * The Project a Thread's TUI or Peek opens for: null outside any Project (ADR-0016), undefined
- * when the Thread's Project is not declared now.
+ * The project a Thread's TUI or peek opens for: null outside any project (ADR-0016), undefined
+ * when the Thread's project is not declared now.
  */
 export const projectFor = (
   config: Pick<LoadedConfig, "projects">,
@@ -45,14 +45,14 @@ export const requestProject = (project: Project | null): LayoutRequest["project"
     ? null
     : { name: project.name, root: project.root, rexSession: project.rexSession };
 
-/** A user Layout: an argv, a script path being a one-element argv. */
+/** A user layout: an argv, a script path being a one-element argv. */
 export type LayoutCommand = ReadonlyArray<string>;
 
 const decodeStoredLayout = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Array(Schema.String)),
 );
 
-/** A Thread's stored Layout (`threads.layout`, a JSON argv), or undefined for none. */
+/** A Thread's stored layout (`threads.layout`, a JSON argv), or undefined for none. */
 export const decodeLayout = (stored: string | null): LayoutCommand | undefined =>
   stored === null ? undefined : decodeStoredLayout(stored);
 
@@ -61,13 +61,13 @@ export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFail
   detail: Schema.String,
 }) {
   override get message(): string {
-    return `The Layout failed: ${this.detail}`;
+    return `The layout failed: ${this.detail}`;
   }
 }
 
 /**
- * What `config.toml`'s `peek_layout` gets on stdin when `v` in `regent tui` opens Peek (#164): the
- * Layout request's contract, for `regent peek`. Fields may be added.
+ * What `config.toml`'s `peek_layout` gets on stdin when `v` in `regent tui` opens peek (#164): the
+ * layout request's contract, for `regent peek`. Fields may be added.
  */
 export interface PeekRequest extends Pick<
   LayoutRequest,
@@ -79,18 +79,18 @@ export interface PeekRequest extends Pick<
 
 export interface LayoutExecutor {
   /**
-   * Runs the Layout to its exit. `layout`: the Thread's Role's or Project's Layout, or undefined
+   * Runs the layout to its exit. `layout`: the Thread's role's or project's layout, or undefined
    * for the default.
    */
   readonly open: (
     request: LayoutRequest,
     layout: LayoutCommand | undefined,
   ) => Effect.Effect<void, LayoutFailed>;
-  /** Focuses the Rex block an Attached Thread's TUI runs in. */
+  /** Focuses the Rex block an attached Thread's TUI runs in. */
   readonly focus: (block: string) => Effect.Effect<void, LayoutFailed>;
   /**
-   * Opens Peek: runs `peekLayout` to its exit, or, without one, starts `command` in a large
-   * floating layer over the Origin's window, which Rex closes when Peek exits.
+   * Opens peek: runs `peekLayout` to its exit, or, without one, starts `command` in a large
+   * floating layer over the origin's window, which Rex closes when peek exits.
    */
   readonly peek: (
     request: PeekRequest,
@@ -98,7 +98,7 @@ export interface LayoutExecutor {
   ) => Effect.Effect<void, LayoutFailed>;
 }
 
-/** Where the default Layout opens a Thread outside any Project that has no Origin to sit beside. */
+/** Where the default layout opens a Thread outside any project that has no origin to sit beside. */
 export const NO_PROJECT_REX_SESSION = "regent";
 
 const COMMAND_TIMEOUT_MS = 30_000;
@@ -171,7 +171,7 @@ export interface RexLayoutOptions {
   readonly rex?: string;
 }
 
-/** Runs a user Layout command with `request` as one line of JSON on stdin. */
+/** Runs a user layout command with `request` as one line of JSON on stdin. */
 const runCommand = (command: LayoutCommand, request: LayoutRequest | PeekRequest) =>
   encodeJson(request).pipe(
     Effect.orDie,
@@ -179,7 +179,7 @@ const runCommand = (command: LayoutCommand, request: LayoutRequest | PeekRequest
     Effect.asVoid,
   );
 
-/** The production executor: the `rex` CLI, or the Thread's Layout command. */
+/** The production executor: the `rex` CLI, or the Thread's layout command. */
 export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor => {
   const rex = options.rex ?? "rex";
   /** The session and window of a block. Scoped by the block itself, as `focus` is. */
@@ -189,12 +189,12 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         decodeBlockPlace(json).pipe(Effect.mapError(unexpectedJson("rex block inspect"))),
       ),
     );
-  /** Where the Origin is. An Origin that is gone, or that Rex cannot place, gives none. */
+  /** Where the origin is. An origin that is gone, or that Rex cannot place, gives none. */
   const originPlace = (block: string) =>
     placeOf(block).pipe(
       Effect.catch((error) =>
         Effect.as(
-          Effect.logWarning(`The default Layout could not place the Origin's tab: ${error.detail}`),
+          Effect.logWarning(`The default layout could not place the origin's tab: ${error.detail}`),
           undefined,
         ),
       ),
@@ -219,14 +219,14 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       ...request.command,
     ]);
     if (after === undefined) return;
-    // The tab is open and running the command: a tab left at the end beats a failed Attach.
+    // The tab is open and running the command: a tab left at the end beats a failed attach.
     yield* decodeWindow(created).pipe(
       Effect.mapError(unexpectedJson("rex window new")),
       Effect.flatMap((window) =>
         run(rex, ["window", "move", "-s", sessionId, window.window_id, "--after", after]),
       ),
       Effect.catch((error) =>
-        Effect.logWarning(`The default Layout left its tab at the end: ${error.detail}`),
+        Effect.logWarning(`The default layout left its tab at the end: ${error.detail}`),
       ),
     );
   });
@@ -234,7 +234,7 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
       if (layout !== undefined) return yield* runCommand(layout, request);
       const place = request.origin === null ? undefined : yield* originPlace(request.origin.block);
-      // Outside any Project, the Origin's own session holds the tab.
+      // Outside any project, the origin's own session holds the tab.
       if (request.project === null && place !== undefined) {
         return yield* newTab(request, place.session_id, place.block.window_id);
       }

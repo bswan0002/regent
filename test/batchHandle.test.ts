@@ -1,13 +1,13 @@
 /**
- * A Batch id on `regent_request`, `regent_cancel`, and `regent requests` (#148), driven over the
- * Daemon socket as the Adapters drive it, and through the CLI in-process, with fake pi Drivers.
+ * A batch id on `regent_request`, `regent_cancel`, and `regent requests` (#148), driven over the
+ * daemon socket as the adapters drive it, and through the CLI in-process, with fake pi drivers.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { makeCli } from "./cliInProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 
-/** A pi agent with a live process and Adapter, idle after its first turn. */
+/** A pi agent with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
@@ -27,7 +27,7 @@ const fields = (text: string, key: string) =>
     .filter((line) => line.startsWith(`${key}: `))
     .map((line) => line.slice(key.length + 2));
 
-/** `lead` delegates three targets as one Batch; each Child is mid-turn on its Request. */
+/** `lead` delegates three targets as one batch; each child is mid-turn on its Request. */
 const batchOfThree = (fixture: DelegateFixture) =>
   Effect.gen(function* () {
     const lead = yield* agent(fixture, "lead");
@@ -56,8 +56,8 @@ const batchOfThree = (fixture: DelegateFixture) =>
     return { lead, batchId, requestIds: [a!, b!, c!], children };
   });
 
-describe("regent_request with a Batch id", () => {
-  it.effect("shows its requester the Wake policy, whether it is complete, and every Request", () =>
+describe("regent_request with a batch id", () => {
+  it.effect("shows its requester the wake policy, whether it is complete, and every Request", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, batchId, requestIds, children } = yield* batchOfThree(fixture);
@@ -72,7 +72,7 @@ describe("regent_request with a Batch id", () => {
       expect(shown.isError, shown.text).toBe(false);
       const lines = shown.text.split("\n");
       expect(lines[0]).toBe(
-        `Batch ${batchId} from you, wake each: 2 of its 3 Requests are still open. Each Reply Wakes you; do not poll.`,
+        `Batch ${batchId} from you, wake each: 2 of its 3 Requests are still open. Each Reply wakes you; do not poll.`,
       );
       expect(shown.text).toContain(
         `Request ${requestIds[0]} (delegate) from alpha/lead to alpha/a: replied`,
@@ -85,7 +85,7 @@ describe("regent_request with a Batch id", () => {
         `Request ${requestIds[2]} (delegate) from alpha/lead to alpha/c: open`,
       );
 
-      // The human sees the same Batch as data.
+      // The human sees the same batch as data.
       const view = yield* fixture.regent.batch(batchId);
       expect(view).toMatchObject({
         batchId,
@@ -116,16 +116,16 @@ describe("regent_request with a Batch id", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is refused for an agent that did not send the Batch", () =>
+  it.effect("is refused for an agent that did not send the batch", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { batchId } = yield* batchOfThree(fixture);
       const other = yield* agent(fixture, "other");
       expect(yield* other.link.request({ request_id: batchId })).toEqual({
         isError: true,
-        text: `No Batch ${batchId} that you sent.`,
+        text: `No batch ${batchId} that you sent.`,
       });
-      // Not even a Child serving one of its Requests.
+      // Not even a child serving one of its Requests.
       const child = yield* fixture.regent.show("a");
       const process = yield* fixture.processOf(fixture.pi, child.id);
       const childLink = yield* fixture.linkOf(process);
@@ -133,7 +133,7 @@ describe("regent_request with a Batch id", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("lists each open Request with its Batch, and a single Delegate's with none", () =>
+  it.effect("lists each open Request with its batch, and a single delegate's with none", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, batchId, requestIds } = yield* batchOfThree(fixture);
@@ -142,17 +142,17 @@ describe("regent_request with a Batch id", () => {
 
       const listed = yield* lead.link.request({});
       expect(listed.text.split("\n")).toEqual([
-        "Your open outgoing Requests (each Reply Wakes you; do not poll):",
+        "Your open outgoing Requests (each Reply wakes you; do not poll):",
         expect.stringMatching(
-          new RegExp(`^- ${requestIds[0]} to alpha/a, in Batch ${batchId}, open \\d+s: Task A\\.$`),
+          new RegExp(`^- ${requestIds[0]} to alpha/a, in batch ${batchId}, open \\d+s: Task A\\.$`),
         ),
-        expect.stringMatching(new RegExp(`^- ${requestIds[1]} to alpha/b, in Batch ${batchId},`)),
-        expect.stringMatching(new RegExp(`^- ${requestIds[2]} to alpha/c, in Batch ${batchId},`)),
+        expect.stringMatching(new RegExp(`^- ${requestIds[1]} to alpha/b, in batch ${batchId},`)),
+        expect.stringMatching(new RegExp(`^- ${requestIds[2]} to alpha/c, in batch ${batchId},`)),
         expect.stringMatching(new RegExp(`^- ${singleId} to alpha/d, open \\d+s: Task D\\.$`)),
       ]);
       const open = yield* fixture.regent.requests();
       expect(open.map((request) => request.batchId)).toEqual([batchId, batchId, batchId, null]);
-      // One Request of a Batch, looked up by its own id, carries its Batch id.
+      // One Request of a batch, looked up by its own id, carries its batch id.
       expect(yield* fixture.regent.request(requestIds[1]!)).toMatchObject({
         id: requestIds[1],
         batchId,
@@ -161,9 +161,9 @@ describe("regent_request with a Batch id", () => {
   );
 });
 
-describe("regent_cancel with a Batch id", () => {
+describe("regent_cancel with a batch id", () => {
   it.effect(
-    "cancels only the open Requests, stops their Children, reports earlier endings, and does not Wake the canceller",
+    "cancels only the open Requests, stops their children, reports earlier endings, and does not wake the canceller",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
@@ -203,7 +203,7 @@ describe("regent_cancel with a Batch id", () => {
             outcome: expect.stringContaining("Enough."),
           });
         }
-        // The canceller is never Woken by its own cancel.
+        // The canceller is never woken by its own cancel.
         expect(lead.process.prompts).toHaveLength(2);
         expect(yield* fixture.regent.batch(batchId)).toMatchObject({ complete: true });
 
@@ -219,7 +219,7 @@ describe("regent_cancel with a Batch id", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("one Request id from a Batch cancels just that Request", () =>
+  it.effect("one Request id from a batch cancels just that Request", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, batchId, requestIds, children } = yield* batchOfThree(fixture);
@@ -243,14 +243,14 @@ describe("regent_cancel with a Batch id", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("only the Batch's requester may cancel it", () =>
+  it.effect("only the batch's requester may cancel it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { batchId, children } = yield* batchOfThree(fixture);
       const other = yield* agent(fixture, "other");
       expect(yield* other.link.cancel({ request_id: batchId })).toEqual({
         isError: true,
-        text: `No Batch ${batchId} that you sent. Only a Batch's requester may cancel it; regent_request lists yours.`,
+        text: `No batch ${batchId} that you sent. Only a batch's requester may cancel it; regent_request lists yours.`,
       });
       yield* fixture.drain();
       expect(children.map((child) => child.interrupts)).toEqual([0, 0, 0]);
@@ -260,7 +260,7 @@ describe("regent_cancel with a Batch id", () => {
 });
 
 describe("regent requests", () => {
-  it.effect("shows each Request's Batch, and one Batch by its id, with --json", () =>
+  it.effect("shows each Request's batch, and one batch by its id, with --json", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { batchId, requestIds } = yield* batchOfThree(fixture);

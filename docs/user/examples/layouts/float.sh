@@ -1,9 +1,9 @@
 #!/bin/sh
-# A Layout: float the Thread's TUI over the tab you asked from (the Origin).
+# A layout: float the Thread's TUI over the tab you asked from (the origin).
 set -eu
 request=$(cat)
 origin=$(printf '%s' "$request" | jq -er '.origin.block') || {
-  echo "No Origin: run regent attach in a Rex tab, or pass --rex-block." >&2
+  echo "No origin: run regent attach in a Rex tab, or pass --rex-block." >&2
   exit 1
 }
 window=$(rex block inspect -s "$origin" "$origin" --json | jq -r '.block.window_id')

@@ -1,13 +1,13 @@
 # Watch the fleet with `regent tui`
 
-See a Project's Threads at once, with who delegated to whom and what each one is doing, and open or look inside any of them. Opening a Thread is the only change `regent tui` makes.
+See a [project](../reference/glossary.md#project)'s Threads at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Opening a Thread is the only change `regent tui` makes.
 
 ## 1. Open the tree
 
-Run `regent tui` in a Rex pane inside a Project's directory. It shows that Project's Threads. `--project <name>` shows another Project, and `--all`, or running it outside any Project, shows every Project.
+Run `regent tui` in a Rex pane inside a project's directory. It shows that project's Threads. `--project <name>` shows another project, and `--all`, or running it outside any project, shows every project.
 
 ```text
-regent fleet · Project demo
+Regent fleet · Project demo
   THREAD          ROLE      HARNESS  MODE      STATE                INBOX       !   SERVING
 ▾ demo (3)
 › ▾ lead          general   claude   attached  working              0
@@ -17,18 +17,18 @@ regent fleet · Project demo
 Attention: 1 open  ·  ↑↓ move  ←→ collapse  space toggle  p scope  a archived  ⏎ open  v peek  q quit
 ```
 
-Each Project is a tree. A Child sits under its [Parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live.
+Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live.
 
 | Column      | What it shows                                                                                                                                     |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MODE`      | `headless`, `attached`, or `archived` when archived Threads are shown. See [Threads and Modes](../concepts/threads-and-modes.md)                  |
+| `MODE`      | `headless`, `attached`, or `archived` when archived Threads are shown. See [Threads and modes](../concepts/threads-and-modes.md)                  |
 | `STATE`     | `working`, `waiting`, `idle`, `cut-off`, or `blocked-on-approval`                                                                                 |
 | `INBOX`     | Messages waiting for the Thread, and how many its [Wake budget](../concepts/messages-and-delegation.md#the-wake-budget-stops-runaway-loops) holds |
-| `WORKSPACE` | The branch of an isolated Workspace, with its state, such as `(kept)`, unless it's ready. The column shows only when some Thread has one          |
-| `!`         | Open [Attention items](../concepts/attention-and-inbox.md) for the Thread                                                                         |
+| `WORKSPACE` | The branch of an isolated workspace, with its state, such as `(kept)`, unless it's ready. The column shows only when some Thread has one          |
+| `!`         | Open [attention items](../concepts/attention-and-inbox.md) for the Thread                                                                         |
 | `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                            |
 
-The footer shows how many Attention items are open in the Projects shown. While any are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
+The footer shows how many [attention items](../reference/glossary.md#attention-item) are open in the projects shown. While any are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
 In a narrow pane, such as a side pane beside your orchestrator, each Thread gets one line: its name, a mark for its state, and its `!` count.
 
@@ -42,37 +42,37 @@ regent · demo
 Attention: 1 open
 ```
 
-The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` blocked on an Approval. Widen the pane and the full table comes back.
+The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` blocked on an [approval](../reference/glossary.md#approval). Widen the pane and the full table comes back.
 
 ## 2. Move around
 
-| Key         | Action                                            |
-| ----------- | ------------------------------------------------- |
-| ↑ ↓, or k j | Select the previous or next Thread                |
-| ←, or h     | Collapse the selected Thread, or go to its Parent |
-| →, or l     | Expand the selected Thread                        |
-| Space       | Collapse or expand the selected Thread            |
-| p           | Switch between this Project and every Project     |
-| a           | Show or hide archived Threads                     |
-| Enter       | Open the selected Thread                          |
-| v           | Peek at the selected Thread                       |
-| q, or Esc   | Quit                                              |
+| Key         | Action                                                                               |
+| ----------- | ------------------------------------------------------------------------------------ |
+| ↑ ↓, or k j | Select the previous or next Thread                                                   |
+| ←, or h     | Collapse the selected Thread, or go to its [parent](../reference/glossary.md#parent) |
+| →, or l     | Expand the selected Thread                                                           |
+| Space       | Collapse or expand the selected Thread                                               |
+| p           | Switch between this project and every project                                        |
+| a           | Show or hide archived Threads                                                        |
+| Enter       | Open the selected Thread                                                             |
+| v           | [Peek](../reference/glossary.md#peek) at the selected Thread                         |
+| q, or Esc   | Quit                                                                                 |
 
-You can also click. A click on a Thread opens it, as Enter does, and a click on a Project collapses or expands it. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
+You can also click. A click on a Thread opens it, as Enter does, and a click on a project collapses or expands it. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
 
 ## 3. Open a Thread
 
-Select a Thread and press Enter, or click it. Its TUI opens through its [Layout](../reference/config.md#layouts), by default in a new Rex tab after the tree's tab, and takes the focus. If it's already open, it gets the focus instead. The line under the footer says what happened, or why the Thread didn't open. Close the Thread's TUI and it goes back to Headless.
+Select a Thread and press Enter, or click it. Its TUI opens through its [layout](../reference/config.md#layouts), by default in a new Rex tab after the tree's tab, and takes the focus. If it's already open, it gets the focus instead. The line under the footer says what happened, or why the Thread didn't open. Close the Thread's TUI and it goes back to [headless](../reference/glossary.md#headless).
 
 ## 4. Peek at a Thread
 
-Select a Thread and press `v`. Peek floats over the tree's tab and follows the Thread's turns and tool calls live. Press Ctrl-C to close it. To place Peek somewhere else, set [`peek_layout`](../reference/config.md#peek).
+Select a Thread and press `v`. Peek floats over the tree's tab and follows the Thread's turns and tool calls live. Press Ctrl-C to close it. To place peek somewhere else, set [`peek_layout`](../reference/config.md#peek).
 
-Outside Rex, the TUI can't float Peek. Run `regent peek <thread>` in another terminal instead.
+Outside Rex, the TUI can't float peek. Run `regent peek <thread>` in another terminal instead.
 
 ## 5. List the open Requests
 
-The tree shows the Request each Thread serves. To see every open Request in one list, including Questions, run:
+The tree shows the Request each Thread serves. To see every open Request in one list, including [questions](../reference/glossary.md#question), run:
 
 ```sh
 regent requests

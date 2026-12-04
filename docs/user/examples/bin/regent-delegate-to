@@ -1,9 +1,9 @@
 #!/bin/sh
-# regent delegate-to <project> <task...> [<regent delegate flags>]: Delegate under
-# that Project's orchestrator, <project>-main, and create it first if there is none.
+# regent delegate-to <project> <task...> [<regent delegate flags>]: delegate under
+# that project's orchestrator, <project>-main, and create it first if there is none.
 set -eu
 [ $# -ge 2 ] || {
-  echo "regent delegate-to: give a Project and a task." >&2
+  echo "regent delegate-to: give a project and a task." >&2
   exit 1
 }
 project=$1

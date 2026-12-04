@@ -1,6 +1,6 @@
 /**
- * Cancel, stop, and cascades (#50), driven over the Daemon socket as the CLI and the Adapters
- * drive them. Fake pi Drivers play every Thread.
+ * Cancel, stop, and cascades (#50), driven over the daemon socket as the CLI and the adapters
+ * drive them. Fake pi drivers play every Thread.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -31,7 +31,7 @@ const piTurn = (
     yield* process.handled;
   });
 
-/** A Thread with a live process and Adapter, idle after its first turn. */
+/** A Thread with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
@@ -42,7 +42,7 @@ const agent = (fixture: DelegateFixture, name: string) =>
     return { thread, process, link };
   });
 
-/** A Child that `parent` delegated to, with its Request delivered and its Adapter. */
+/** A child that `parent` delegated to, with its Request delivered and its adapter. */
 const childOf = (
   fixture: DelegateFixture,
   parent: Effect.Success<ReturnType<typeof agent>>,
@@ -59,7 +59,7 @@ const childOf = (
     return { thread, process, link, requestId: field(reply.text, "request_id")! };
   });
 
-/** lead → mid → leaf, each Child mid-turn on its Request. */
+/** lead → mid → leaf, each child mid-turn on its Request. */
 const tree = (fixture: DelegateFixture) =>
   Effect.gen(function* () {
     const lead = yield* agent(fixture, "lead");
@@ -80,7 +80,7 @@ const tree = (fixture: DelegateFixture) =>
 
 describe("stop", () => {
   it.effect(
-    "The user stopping a Parent stops its subtree depth first and cancels every Request in it",
+    "The user stopping a parent stops its subtree depth first and cancels every Request in it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
@@ -116,7 +116,7 @@ describe("stop", () => {
           outcome:
             "Cancelled: the human stopped alpha/leaf (with alpha/lead, above it): Plans changed.",
         });
-        // Everyone in the subtree stopped with it, so no one is told by a Wake.
+        // Everyone in the subtree stopped with it, so no one is told by a wake.
         expect(lead.process.prompts).toHaveLength(1);
         expect(mid.process.prompts).toHaveLength(1);
         expect(leaf.process.prompts).toHaveLength(1);
@@ -131,7 +131,7 @@ describe("stop", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("the stopped Thread's next Wake opens with a note saying who stopped it and why", () =>
+  it.effect("the stopped Thread's next wake opens with a note saying who stopped it and why", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid } = yield* tree(fixture);
@@ -139,7 +139,7 @@ describe("stop", () => {
       yield* fixture.drain();
       expect(mid.process.prompts).toHaveLength(1);
 
-      // Its Inbox waits for the user; their Message Wakes it, and the note comes first.
+      // Its inbox waits for the user; their Message wakes it, and the note comes first.
       const sent = (yield* fixture.verbs.human.send({
         to: { ref: mid.thread.id },
         body: "What were you doing?",
@@ -172,7 +172,7 @@ describe("stop", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Thread above in the Parent chain may stop, and its requester below hears", () =>
+  it.effect("a Thread above in the parent chain may stop, and its requester below hears", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid, leaf } = yield* tree(fixture);
@@ -182,19 +182,19 @@ describe("stop", () => {
       expect(stopped.text).toBe(
         `stopped: alpha/leaf (each stays live and idle)\ncancelled: ${leaf.requestId}`,
       );
-      // mid sent the Request lead cancelled: a notice Wakes it like a Reply, free.
+      // mid sent the Request lead cancelled: a notice wakes it like a Reply, free.
       yield* fixture.drain();
       expect(mid.process.prompts).toHaveLength(2);
       expect(mid.process.prompts[1]).toBe(
         `[regent: Your Request ${leaf.requestId} to Thread "leaf" ("Write the changelog.") was cancelled.]\n\nCancelled: alpha/lead stopped alpha/leaf: Not needed.`,
       );
       expect((yield* fixture.regent.show("mid")).wakeBudgetLeft).toBe(budget);
-      // lead stopped it, so lead is not Woken.
+      // lead stopped it, so lead is not woken.
       expect(lead.process.prompts).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("only the Parent chain or the user may stop a Thread", () =>
+  it.effect("only the parent chain or the user may stop a Thread", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid, leaf } = yield* tree(fixture);
@@ -203,7 +203,7 @@ describe("stop", () => {
       const sibling = yield* other.link.stop({ thread: "leaf" });
       expect(sibling.isError).toBe(true);
       expect(sibling.text).toBe(
-        "Only the human or a Thread above alpha/leaf in its Parent chain may stop it, and you are not above it.",
+        "Only the human or a Thread above alpha/leaf in its parent chain may stop it, and you are not above it.",
       );
       const upward = yield* leaf.link.stop({ thread: "mid" });
       expect(upward.isError).toBe(true);
@@ -220,7 +220,7 @@ describe("stop", () => {
 });
 
 describe("regent_cancel", () => {
-  it.effect("the requester cancels: its responder stops, and the requester is not Woken", () =>
+  it.effect("the requester cancels: its responder stops, and the requester is not woken", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const lead = yield* agent(fixture, "lead");
@@ -275,7 +275,7 @@ describe("regent_cancel", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("cancelling ends the responder's open Question too, quietly", () =>
+  it.effect("cancelling ends the responder's open question too, quietly", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const lead = yield* agent(fixture, "lead");
@@ -314,7 +314,7 @@ describe("regent_cancel", () => {
 });
 
 describe("archive", () => {
-  it.effect("archiving a Parent archives its Children first, and lists every Thread", () =>
+  it.effect("archiving a parent archives its children first, and lists every Thread", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid, leaf } = yield* tree(fixture);
@@ -336,7 +336,7 @@ describe("archive", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses, archiving nothing, when a Thread below is Attached", () =>
+  it.effect("refuses, archiving nothing, when a Thread below is attached", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, processOf, idleThread, attachRunning } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
@@ -354,7 +354,7 @@ describe("archive", () => {
       yield* attachRunning(result.thread.id);
       const refused = yield* rejected(regent.archive(lead.id));
       expect(refused.error.message).toMatch(
-        /^Archiving alpha\/\S+ archives the Threads below it, and alpha\/kid is Attached\. Close its TUI, then archive it\.$/,
+        /^Archiving alpha\/\S+ archives the Threads below it, and alpha\/kid is attached\. Close its TUI, then archive it\.$/,
       );
       expect((yield* regent.show(lead.id)).archivedAt).toBeNull();
     }).pipe(Effect.scoped),
@@ -423,7 +423,7 @@ describe("a dead responder fails its Request", () => {
   );
 });
 
-describe("a stop across a Daemon crash", () => {
+describe("a stop across a daemon crash", () => {
   it.effect("a requester stopped by someone else hears once, after the restart", () =>
     Effect.gen(function* () {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };

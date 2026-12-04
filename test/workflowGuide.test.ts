@@ -1,8 +1,8 @@
 /**
  * The workflow guide's examples (#168), run as the guide ships them from `docs/user/examples`, so
  * they can't drift from the regent they document. `defaultLayout.live.test.ts` and
- * `workflowGuide.live.test.ts` cover real Rex. A recipe runs end to end on one Harness only: the
- * Harness changes just the shell's session variable, which `shellIdentity.test.ts` covers (#323).
+ * `workflowGuide.live.test.ts` cover real Rex. A recipe runs end to end on one harness only: the
+ * harness changes just the shell's session variable, which `shellIdentity.test.ts` covers (#323).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the example scripts as processes and installs them in a config directory.
 import * as NodeChildProcess from "node:child_process";
@@ -39,7 +39,7 @@ interface ScriptOptions {
   readonly cwd?: string;
 }
 
-/** Runs an example script with `PATH` as given, as a Layout or Hook or custom subcommand runs. */
+/** Runs an example script with `PATH` as given, as a layout or hook or custom subcommand runs. */
 const runScript = (script: string, path: string, options: ScriptOptions = {}) =>
   Effect.promise(
     () =>
@@ -61,7 +61,7 @@ const runScript = (script: string, path: string, options: ScriptOptions = {}) =>
       }),
   );
 
-describe("the example Layout scripts", () => {
+describe("the example layout scripts", () => {
   const command = [
     "/usr/bin/env",
     "REGENT_STATE_DIR=/state dir",
@@ -105,7 +105,7 @@ describe("the example Layout scripts", () => {
       return { run: { code, stderr }, rex };
     });
 
-  /** The floating layer a float Layout asks for. It passes no PATH: regent gives the TUI one (#220). */
+  /** The floating layer a float layout asks for. It passes no PATH: regent gives the TUI one (#220). */
   const layer = (bounds: ReadonlyArray<number>, focus: boolean) => ({
     window_id: "window:origin",
     bounds,
@@ -119,7 +119,7 @@ describe("the example Layout scripts", () => {
     },
   });
 
-  it.effect("float.sh floats the TUI over the Origin's tab, focused when the request says", () =>
+  it.effect("float.sh floats the TUI over the origin's tab, focused when the request says", () =>
     Effect.gen(function* () {
       const { run, rex } = yield* layout("float.sh", "block:origin", true);
       expect(run).toEqual({ code: 0, stderr: "" });
@@ -131,7 +131,7 @@ describe("the example Layout scripts", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("float-minimized.sh floats it over the Origin's tab, then minimizes it", () =>
+  it.effect("float-minimized.sh floats it over the origin's tab, then minimizes it", () =>
     Effect.gen(function* () {
       const { run, rex } = yield* layout("float-minimized.sh", "block:origin", true);
       expect(run).toEqual({ code: 0, stderr: "" });
@@ -147,7 +147,7 @@ describe("the example Layout scripts", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("tab-after-origin.sh opens a tab in the Origin's session, right after its tab", () =>
+  it.effect("tab-after-origin.sh opens a tab in the origin's session, right after its tab", () =>
     Effect.gen(function* () {
       const { run, rex } = yield* layout("tab-after-origin.sh", "block:origin", false);
       expect(run).toEqual({ code: 0, stderr: "" });
@@ -171,7 +171,7 @@ describe("the example Layout scripts", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("split.sh splits the Origin, putting the TUI on its right", () =>
+  it.effect("split.sh splits the origin, putting the TUI on its right", () =>
     Effect.gen(function* () {
       const { run, rex } = yield* layout("split.sh", "block:origin", true);
       expect(run).toEqual({ code: 0, stderr: "" });
@@ -197,7 +197,7 @@ describe("the example Layout scripts", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("each opens a Thread outside any Project (project null) as it opens any other", () =>
+  it.effect("each opens a Thread outside any project (project null) as it opens any other", () =>
     Effect.gen(function* () {
       for (const name of ["float.sh", "float-minimized.sh", "tab-after-origin.sh", "split.sh"]) {
         const inAlpha = yield* layout(name, "block:origin", true);
@@ -209,13 +209,13 @@ describe("the example Layout scripts", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("each fails with a reason, and opens nothing, when there is no Origin", () =>
+  it.effect("each fails with a reason, and opens nothing, when there is no origin", () =>
     Effect.gen(function* () {
       for (const name of ["float.sh", "float-minimized.sh", "tab-after-origin.sh", "split.sh"]) {
         const { run, rex } = yield* layout(name, null, false);
         expect(run).toEqual({
           code: 1,
-          stderr: "No Origin: run regent attach in a Rex tab, or pass --rex-block.\n",
+          stderr: "No origin: run regent attach in a Rex tab, or pass --rex-block.\n",
         });
         expect(rex.argvs()).toEqual([]);
       }
@@ -226,9 +226,9 @@ describe("the example Layout scripts", () => {
 const GUIDE_LAYOUTS = "~/.config/regent/layouts/";
 
 /**
- * A config directory set up as the guide says: the example Roles in `roles/`, and the example
- * Hook scripts in `hooks/`. A Role's Layout is checked to exist, and the guide puts the Layouts
- * in the live config directory, so here a Role names them where the examples are.
+ * A config directory set up as the guide says: the example roles in `roles/`, and the example
+ * hook scripts in `hooks/`. A role's layout is checked to exist, and the guide puts the layouts
+ * in the live config directory, so here a role names them where the examples are.
  */
 const install = (configDir: string, roles: ReadonlyArray<string>) => {
   for (const dir of ["roles", "hooks"]) {
@@ -249,7 +249,7 @@ const install = (configDir: string, roles: ReadonlyArray<string>) => {
 };
 
 /**
- * A directory with a `regent` that runs the CLI in this process against the Daemon in `stateDir`,
+ * A directory with a `regent` that runs the CLI in this process against the daemon in `stateDir`,
  * as an installed regent would run it against the user's.
  */
 const regentOnPath = (stateDir: string) =>
@@ -260,8 +260,8 @@ const regentOnPath = (stateDir: string) =>
   });
 
 /**
- * Runs Hooks as real processes, with `bin`'s `regent` and the system's tools on their PATH, and
- * `env` on top of the Daemon's environment.
+ * Runs hooks as real processes, with `bin`'s `regent` and the system's tools on their PATH, and
+ * `env` on top of the daemon's environment.
  */
 const processHooksWith =
   (bin: string, env: Record<string, string> = {}): HookRunner =>
@@ -286,7 +286,7 @@ const againstFakes = (
 
 describe("follow-parent.sh, against a fake regent", () => {
   const RUNNING = { id: "a-0", requestedBy: "human", origin: null, block: "block:parent" };
-  /** The input a Hook reads, for the Child `t-1`, trimmed to what the recipe reads. */
+  /** The input a hook reads, for the child `t-1`, trimmed to what the recipe reads. */
   const input = (
     event: string,
     {
@@ -311,37 +311,37 @@ describe("follow-parent.sh, against a fake regent", () => {
 
   it.effect.each([
     {
-      when: "pre-start, with the Parent's TUI running",
+      when: "pre-start, with the parent's TUI running",
       input: input("pre-start", { parent: { attach: { ...RUNNING, status: "running" } } }),
-      does: "Attaches the Child beside the Parent",
+      does: "Attaches the child beside the parent",
       calls: ["attach t-1 --rex-block block:parent"],
     },
     {
-      when: "pre-start, with the Parent's TUI still opening",
+      when: "pre-start, with the parent's TUI still opening",
       input: input("pre-start", { parent: { attach: { ...RUNNING, status: "opening" } } }),
       does: "does nothing",
       calls: [],
     },
     {
-      when: "pre-start, with the Parent Headless",
+      when: "pre-start, with the parent headless",
       input: input("pre-start", { parent: { attach: null } }),
       does: "does nothing",
       calls: [],
     },
     {
-      when: "pre-start, with no Parent",
+      when: "pre-start, with no parent",
       input: input("pre-start"),
       does: "does nothing",
       calls: [],
     },
     {
-      when: "post-parent-attach, with the Child on its Request",
+      when: "post-parent-attach, with the child on its Request",
       input: input("post-parent-attach", { servedRequest: "r-1", attach: RUNNING }),
-      does: "Attaches the Child beside the Parent",
+      does: "Attaches the child beside the parent",
       calls: ["attach t-1 --rex-block block:parent"],
     },
     {
-      when: "post-parent-attach, with the Child's Request answered",
+      when: "post-parent-attach, with the child's Request answered",
       input: input("post-parent-attach", { attach: RUNNING }),
       does: "does nothing",
       calls: [],
@@ -349,13 +349,13 @@ describe("follow-parent.sh, against a fake regent", () => {
     {
       when: "post-parent-detach",
       input: input("post-parent-detach", { attach: RUNNING }),
-      does: "Detaches the Child",
+      does: "Detaches the child",
       calls: ["detach t-1"],
     },
     {
       when: "post-request-end",
       input: input("post-request-end"),
-      does: "Detaches the Child",
+      does: "Detaches the child",
       calls: ["detach t-1"],
     },
   ])("$does on $when", ({ input, calls }) =>
@@ -386,7 +386,7 @@ describe("follow-parent.sh, against a fake regent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("fails when its attach fails, so regent reports the Hook", () =>
+  it.effect("fails when its attach fails, so regent reports the hook", () =>
     Effect.gen(function* () {
       const { run } = yield* againstFakes(
         example("hooks", "follow-parent.sh"),
@@ -460,7 +460,7 @@ describe("nudge-stalled.sh, against a fake regent", () => {
       return { dir, calls, targets: calls.map((call) => call.split(" ").slice(0, 2)) };
     });
 
-  it.effect("nudges the responder, then tells its Parent, then does nothing more", () =>
+  it.effect("nudges the responder, then tells its parent, then does nothing more", () =>
     Effect.gen(function* () {
       const { targets } = yield* runAll([input("a-1"), input("a-2"), input("a-3")]);
       expect(targets).toEqual([
@@ -474,7 +474,7 @@ describe("nudge-stalled.sh, against a fake regent", () => {
     Effect.gen(function* () {
       const { dir, calls } = yield* runAll([input("a-1"), input("a-2")]);
       expect(calls[0]).toMatch(/^send t-1 Request r-1 has stalled: .* --mode queue$/);
-      expect(calls[1]).toMatch(/^send t-0 Your Child worker stalled again on Request r-1/);
+      expect(calls[1]).toMatch(/^send t-0 Your child worker stalled again on Request r-1/);
       expect(
         NodeFS.readFileSync(
           NodePath.join(dir, ".local/state/regent-examples/nudge-stalled/r-1"),
@@ -504,7 +504,7 @@ describe("nudge-stalled.sh, against a fake regent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("ignores any other item, and tells no one when there is no Parent", () =>
+  it.effect("ignores any other item, and tells no one when there is no parent", () =>
     Effect.gen(function* () {
       const { targets } = yield* runAll([
         input("a-1", { kind: "wake-budget-spent", request: false }),
@@ -600,7 +600,7 @@ describe("regent-delegate-to, against a fake regent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("creates beta-main first when the Project has none", () =>
+  it.effect("creates beta-main first when the project has none", () =>
     Effect.gen(function* () {
       const { run, regent } = yield* delegateTo(["beta", "Fix the bug."], {
         [LIST]: { stdout: threads("beta-helper") },
@@ -625,13 +625,13 @@ describe("regent-delegate-to, against a fake regent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses without a Project and a task, and calls nothing", () =>
+  it.effect("refuses without a project and a task, and calls nothing", () =>
     Effect.gen(function* () {
       const { run, regent } = yield* delegateTo(["beta"], {});
       expect(run).toEqual({
         code: 1,
         stdout: "",
-        stderr: "regent delegate-to: give a Project and a task.\n",
+        stderr: "regent delegate-to: give a project and a task.\n",
       });
       expect(regent.calls()).toEqual([]);
     }).pipe(Effect.scoped),
@@ -678,9 +678,9 @@ describe("regent-advisor, against a fake regent", () => {
   );
 });
 
-describe("the follow-the-Parent recipe, end to end", () => {
+describe("the follow-the-parent recipe, end to end", () => {
   it.effect(
-    "opens a new Child beside its Attached Parent, and closes it when the Parent closes",
+    "opens a new child beside its attached parent, and closes it when the parent closes",
     () =>
       Effect.gen(function* () {
         const stateDir = yield* tempStateDir;
@@ -693,7 +693,7 @@ describe("the follow-the-Parent recipe, end to end", () => {
         const { regent, verbs, layout, wrapperFor, drain } = fixture;
         install(fixture.configDir, ["reviewer"]);
 
-        // The user opens the implementor, which Delegates a review.
+        // The user opens the implementor, which delegates a review.
         const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
         yield* verbs.human.attach({ thread: { ref: lead.id } });
@@ -710,7 +710,7 @@ describe("the follow-the-Parent recipe, end to end", () => {
           })).delegated,
         );
 
-        // pre-start opens it beside the implementor, through the Role's Layout, without focus.
+        // pre-start opens it beside the implementor, through the role's layout, without focus.
         yield* layout.opened(2);
         expect(layout.opens).toHaveLength(2);
         expect(layout.opens[1]).toEqual({
@@ -739,7 +739,7 @@ describe("the follow-the-Parent recipe, end to end", () => {
 });
 
 describe("the nudge-a-stalled-Request recipe, end to end", () => {
-  it.effect("nudges a stalled Child once, tells its Parent when it stalls again, then stops", () =>
+  it.effect("nudges a stalled child once, tells its parent when it stalls again, then stops", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;
       const bin = yield* regentOnPath(stateDir);
@@ -782,7 +782,7 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
       yield* stall;
       expect(promptsOf(worker.id)).toHaveLength(2);
       expect(promptsOf(lead.id)).toHaveLength(2);
-      expect(promptsOf(lead.id)[1]).toContain("Your Child worker stalled again");
+      expect(promptsOf(lead.id)[1]).toContain("Your child worker stalled again");
 
       // The third tells no one: the item waits for the user.
       yield* piTurn(yield* fixture.processOf(fixture.pi, lead.id), "Noted.");
@@ -797,14 +797,14 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
   );
 });
 
-/** Open `hook-failed` Attention items. */
+/** Open `hook-failed` attention items. */
 const hookFailures = (fixture: Effect.Success<ReturnType<typeof setupAttach>>) =>
   fixture.regent.attention.pipe(
     Effect.map((items) => items.filter((item) => item.kind === "hook-failed")),
   );
 
-describe("the example Roles", () => {
-  it.effect("load as they are, and regent hooks shows their Hooks and what each would run", () =>
+describe("the example roles", () => {
+  it.effect("load as they are, and regent hooks shows their hooks and what each would run", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       install(fixture.configDir, ["reviewer", "ui-check", "advisor", "implementor"]);
@@ -864,7 +864,7 @@ describe("the example Roles", () => {
 });
 
 describe("the Codex fan-out", () => {
-  it.effect("the guide's regent delegate starts one Headless ui-check Child per task", () =>
+  it.effect("the guide's regent delegate starts one headless ui-check child per task", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({ harness: "codex" });
       install(fixture.configDir, ["ui-check"]);
@@ -912,7 +912,7 @@ describe("the Advisor", () => {
         const rexDir = yield* tempStateDir;
         fakeRex(rexDir, [], {}, { cwds: { "block:focused": fixture.alpha } });
 
-        // The Rex action runs it outside any Project, with the pane the user was in.
+        // The Rex action runs it outside any project, with the pane the user was in.
         const run = yield* runScript(
           example("bin", "regent-advisor"),
           [bin, rexDir, SYSTEM_PATH].join(":"),
@@ -940,7 +940,7 @@ describe("the Advisor", () => {
         const advisor = open.request.thread.id;
         expect((yield* regent.show(advisor)).role).toBe("advisor");
 
-        // The user talks to it, then closes it: its post-detach Hook archives it.
+        // The user talks to it, then closes it: its post-detach hook archives it.
         const tui = wrapperFor(open.request);
         yield* tui.ready("block:advisor");
         yield* tui.started;
@@ -952,15 +952,15 @@ describe("the Advisor", () => {
   );
 });
 
-describe("work in another Project", () => {
+describe("work in another project", () => {
   const BETA = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-beta"\n`;
 
-  /** The variable a Harness names its session with in its model's shells (#234). */
+  /** The variable a harness names its session with in its model's shells (#234). */
   const sessionVariable = (harness: string) =>
     BUILT_IN_HARNESSES.find((definition) => definition.name === harness)!.shellSession!.proof;
 
   it.effect(
-    "regent-delegate-to, from an agent's shell, creates beta-main once and Delegates under it",
+    "regent-delegate-to, from an agent's shell, creates beta-main once and delegates under it",
     () =>
       Effect.gen(function* () {
         const role = NodeFS.readFileSync(example("roles", "implementor.toml"), "utf8");
@@ -970,7 +970,7 @@ describe("work in another Project", () => {
         });
         const bin = yield* regentOnPath(fixture.stateDir);
 
-        // The implementor Role tells its agent to use the script.
+        // The implementor role tells its agent to use the script.
         expect(role).toContain("regent delegate-to <project>");
         const impl = (yield* fixture.verbs.human.create({
           where: { project: "alpha" },
@@ -1002,10 +1002,10 @@ describe("work in another Project", () => {
           fixture
             .query("thread.list", { project: "beta" })
             .pipe(Effect.map((list) => list.threads.map((thread) => thread.name).sort()));
-        // No beta-main yet: the script creates it, then Delegates under it.
+        // No beta-main yet: the script creates it, then delegates under it.
         const first = yield* delegateTo("Fix the bug.");
         const main = yield* fixture.query("thread.show", { project: "beta", ref: "beta-main" });
-        // regent new in another Project takes that Project's defaults: beta's pi.
+        // regent new in another project takes that project's defaults: beta's pi.
         expect(main).toMatchObject({
           project: "beta",
           creator: impl.id,
@@ -1017,19 +1017,19 @@ describe("work in another Project", () => {
           thread: { project: "beta", parent: main.id, creator: impl.id },
         });
 
-        // Next time it finds beta-main, and creates only the Child.
+        // Next time it finds beta-main, and creates only the child.
         const second = yield* delegateTo("Add a test.");
         expect(second.thread).toMatchObject({ parent: main.id, creator: impl.id });
         expect(yield* betaThreads()).toEqual(["beta-main", "general-1", "general-2"]);
 
-        // The Child's Reply Wakes beta-main, with the notice of who created the Child.
+        // The child's Reply wakes beta-main, with the notice of who created the child.
         const child = yield* fixture.processOf(fixture.pi, first.thread.id);
         expect(child.prompts).toHaveLength(1);
         yield* piTurn(child, "Fixed.");
         const mainProcess = yield* fixture.processOf(fixture.pi, main.id);
         expect(mainProcess.prompts).toHaveLength(1);
         expect(mainProcess.prompts[0]).toContain("Fixed.");
-        expect(mainProcess.prompts[0]).toContain(`Thread "impl" in Project "alpha" created`);
+        expect(mainProcess.prompts[0]).toContain(`Thread "impl" in project "alpha" created`);
       }).pipe(Effect.scoped),
   );
 });

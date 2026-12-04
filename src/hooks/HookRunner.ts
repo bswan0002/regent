@@ -1,11 +1,11 @@
 /**
- * The Hook runner port: runs one Hook command with its payload as JSON on stdin, in its cwd, and
+ * The hook runner port: runs one hook command with its payload as JSON on stdin, in its cwd, and
  * reports whether it succeeded. Tests swap in a fake that records each run and can play the
- * Hook's `regent` calls with its credential.
+ * hook's `regent` calls with its credential.
  *
  * Follows Claude Code's hooks (JSON on stdin, a timeout per hook) and Worktrunk's background
  * `post-` hooks. Deviation from Worktrunk, which logs a background hook's output to a file: regent
- * keeps only the end of stderr, for the Attention item a failure raises.
+ * keeps only the end of stderr, for the attention item a failure raises.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs one short-lived child with stdin input; the Effect platform spawner adds nothing here.
 import * as NodeChildProcess from "node:child_process";
@@ -35,7 +35,7 @@ export type HookRunner = (run: HookRun) => Effect.Effect<HookOutcome>;
 const STDERR_TAIL_CHARS = 500;
 
 /**
- * Spawns the command in its own process group, so a timeout or a Daemon stop kills what it
+ * Spawns the command in its own process group, so a timeout or a daemon stop kills what it
  * started too. Only the pid it spawned is signalled.
  */
 export const processHookRunner: HookRunner = (run) =>

@@ -1,16 +1,16 @@
 /**
- * `regent` from a real pi or Codex agent's shell (#234): the real CLI, Daemon, Harness, and the
+ * `regent` from a real pi or Codex agent's shell (#234): the real CLI, daemon, harness, and the
  * guide's `regent-delegate-to` script. Each agent runs the script and a `regent send` with its
- * bash tool. Both act as its Thread, proven by the session its Harness names in the shell
+ * bash tool. Both act as its Thread, proven by the session its harness names in the shell
  * (`src/cli/shellIdentity.ts`): `PI_SESSION_FILE` for pi, `CODEX_THREAD_ID` for Codex.
  * Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
  * The Codex Thread runs in `bypassPermissions`: a `workspace-write` sandbox keeps its shell off
- * the Daemon's socket, and regent leaves it closed. The pi Thread runs commands with pi's own
+ * the daemon's socket, and regent leaves it closed. The pi Thread runs commands with pi's own
  * bash tool: a package's shell tool that names no session (as a Codex-style exec tool may)
- * makes `regent` refuse, so the Project's pi settings turn off the resources of the user's packages
- * (`turnOffPiPackages`). A nested Harness is refused before it gets
- * this far, by the same proof; `workflowGuide.test.ts` covers that with each Harness's variables.
+ * makes `regent` refuse, so the project's pi settings turn off the resources of the user's packages
+ * (`turnOffPiPackages`). A nested harness is refused before it gets
+ * this far, by the same proof; `workflowGuide.test.ts` covers that with each harness's variables.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes the shim the agents' shells run regent through.
 import * as NodeFS from "node:fs";
@@ -32,9 +32,9 @@ const EXAMPLES = NodePath.resolve(import.meta.dirname, "../docs/user/examples");
 
 /**
  * Turns off, for pi in `root`, every resource of the packages the user's pi settings load, so the
- * agent's shell commands run in pi's own bash tool, which names its session. A Project entry for
+ * agent's shell commands run in pi's own bash tool, which names its session. A project entry for
  * a package overrides the global one; `autoload: false` keeps an npm or git package from being
- * installed into the Project. The user's settings are only read.
+ * installed into the project. The user's settings are only read.
  */
 const turnOffPiPackages = (root: string) => {
   const global = NodePath.join(NodeOS.homedir(), ".pi", "agent", "settings.json");
@@ -119,8 +119,8 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
       const why = JSON.stringify({ thread: shown, outputs });
       expect(ended, why).toMatchObject({ status: "completed" });
 
-      // delegate-to created the orchestrator as the agent, with its Project's defaults, and the
-      // Child under it.
+      // delegate-to created the orchestrator as the agent, with its project's defaults, and the
+      // child under it.
       const main = await live.show(`${target}/${target}-main`);
       expect(main, why).toMatchObject({ creator: created.id, harness: "pi" });
       const listed = await live.regent("list", "--project", target);

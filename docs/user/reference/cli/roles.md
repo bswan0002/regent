@@ -2,7 +2,7 @@
 
 # regent roles
 
-List the Roles a Project's Threads can start from, and where each field came from: a global Role file, the Project file, or built in. A bad Role is listed as disabled, with the file, key, and problem.
+List the roles a project's Threads can start from, and where each field came from: a global role file, the project file, or built in. A bad role is listed as disabled, with the file, key, and problem.
 
 ```sh
 regent roles [flags]
@@ -12,7 +12,7 @@ regent roles [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

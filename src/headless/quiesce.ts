@@ -1,5 +1,5 @@
 /**
- * A stop request lets sent deliveries settle before the Daemon stops (#384). Prior art: Cyclops's
+ * A stop request lets sent deliveries settle before the daemon stops (#384). Prior art: Cyclops's
  * `daemon.quiesce` (`docs/research/prior-art-cyclops.md`, idea 3); t3code keeps no delivery record.
  */
 import * as Duration from "effect/Duration";

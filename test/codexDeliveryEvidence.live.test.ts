@@ -16,7 +16,7 @@
  *   answers, it is empty. This is where the spec was wrong. The settle step must list, delete and
  *   read before it resumes, or count that self-started turn as read.
  *
- * It drives the app-server itself, as `CodexDriver.ts` does, with no Daemon: the facts are
+ * It drives the app-server itself, as `CodexDriver.ts` does, with no daemon: the facts are
  * Codex's, not regent's. The last case runs regent's reader (`src/codex/evidence.ts`, #416) on
  * the same leftover.
  *

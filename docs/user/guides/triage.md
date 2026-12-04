@@ -1,6 +1,6 @@
 # Triage after being away
 
-Clear everything that waits on you, most urgent first. [Attention, Approvals, and the Inbox](../concepts/attention-and-inbox.md) explains each kind of item.
+Clear everything that waits on you, most urgent first. [Attention, approvals, and the inbox](../concepts/attention-and-inbox.md) explains each kind of item.
 
 ## 1. List what needs you
 
@@ -10,10 +10,10 @@ regent attention
 
 ```text
 2026-12-01 09:12:44  approval-pending  demo/general-2
-  demo/general-2 waits for your Approval 3f9c2a1b to run Bash: pnpm add zod.
+  demo/general-2 waits for your approval 3f9c2a1b to run Bash: pnpm add zod.
   To resolve: Run `regent approve 3f9c2a1b` (add --session to allow it for the rest of the session) or `regent deny 3f9c2a1b [reason]`.
 2026-12-01 09:40:02  question-unanswered  demo/general-3
-  demo/general-3 asked you a Question (question-…) that is still unanswered, because it was asked of you: Should the export include archived rows?
+  demo/general-3 asked you a question (question-…) that is still unanswered, because it was asked of you: Should the export include archived rows?
   To resolve: Read it with `regent requests`, and answer it with `regent answer question-… "..."`.
 2026-12-01 10:05:19  message-to-human  demo/general-1
   demo/general-1 replied to your Request request-…: Reply to Request request-… ("Add tests for the date parser…
@@ -22,9 +22,9 @@ regent attention
 
 Each item names its Thread and the command that resolves it. If the list says `Nothing needs your attention.`, you're done.
 
-## 2. Answer Approvals
+## 2. Answer approvals
 
-An Approval blocks its Thread until you answer, and it can expire. Answer these first:
+An [approval](../reference/glossary.md#approval) blocks its Thread until you answer, and it can expire. Answer these first:
 
 ```sh
 regent approve 3f9c2a1b
@@ -33,40 +33,40 @@ regent deny 3f9c2a1b "Use the validator we already have in src/validate.ts"
 
 Add `--session` to `approve` to allow the same call for the rest of the Thread's session.
 
-## 3. Answer Questions
+## 3. Answer questions
 
-A Thread that asked a Question waits for the answer:
+A Thread that asked a [question](../reference/glossary.md#question) waits for the answer:
 
 ```sh
 regent answer question-… "No. Only rows that are live today."
 ```
 
-The answer Wakes the Thread. If the Thread's Parent answered first, Regent refuses yours.
+The answer wakes the Thread. If the Thread's [parent](../reference/glossary.md#parent) answered first, Regent refuses yours.
 
-## 4. Read your Inbox
+## 4. Read your inbox
 
 ```sh
 regent inbox
 ```
 
-Reading your Messages and Replies clears their Attention items.
+Reading your Messages and Replies clears their [attention items](../reference/glossary.md#attention-item).
 
 ## 5. Resolve what's left
 
 Run the command in each item's **To resolve** line. The common cases:
 
-| Item                | What to do                                                                                                          |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `wake-budget-spent` | Read the held Messages with `regent show <thread>`, then release them with `regent budget <thread> --reset`         |
-| `request-stalled`   | See where the Thread stopped with `regent show <thread>`, then send it a Message with `regent send <thread> <text>` |
-| `turn-silent`       | See what the Thread last did with `regent peek <thread>`. If it's stuck, stop it with `regent stop <thread>`        |
-| `approval-expired`  | Tell the Thread what to do next with `regent send <thread> <text>`                                                  |
-| `workspace-kept`    | Merge or push the branch, then run `regent workspace rm <thread>`                                                   |
-| `attach-failed`     | Fix the Thread's Layout, then run `regent attach <thread>` again, or `regent attach <thread> --here`                |
-| `usage-limit`       | Nothing. The Account's Threads wait until its limit resets, then carry on, and the item clears                      |
-| `account-blocked`   | Fix the Account's login, or its credits or spend limit. The item clears when a turn on the Account next completes   |
-| `turn-failed`       | Fix the Thread's model or Role, or Attach and `/compact` its session. The item clears when it next completes a turn |
-| `usage-limit-loop`  | Check the Account's usage, then send the Thread a Message with `regent send <thread> <text>`                        |
+| Item                | What to do                                                                                                                                                                              |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wake-budget-spent` | Read the held Messages with `regent show <thread>`, then release them with `regent budget <thread> --reset`                                                                             |
+| `request-stalled`   | See where the Thread stopped with `regent show <thread>`, then send it a Message with `regent send <thread> <text>`                                                                     |
+| `turn-silent`       | See what the Thread last did with `regent peek <thread>`. If it's stuck, stop it with `regent stop <thread>`                                                                            |
+| `approval-expired`  | Tell the Thread what to do next with `regent send <thread> <text>`                                                                                                                      |
+| `workspace-kept`    | Merge or push the branch, then run `regent workspace rm <thread>`                                                                                                                       |
+| `attach-failed`     | Fix the Thread's [layout](../reference/glossary.md#layout), then run `regent attach <thread>` again, or `regent attach <thread> --here`                                                 |
+| `usage-limit`       | Nothing. The account's Threads wait until its limit resets, then carry on, and the item clears                                                                                          |
+| `account-blocked`   | Fix the account's login, or its credits or spend limit. The item clears when a turn on the account next completes                                                                       |
+| `turn-failed`       | Fix the Thread's model or [role](../reference/glossary.md#role), or [attach](../reference/glossary.md#attach) and `/compact` its session. The item clears when it next completes a turn |
+| `usage-limit-loop`  | Check the account's usage, then send the Thread a Message with `regent send <thread> <text>`                                                                                            |
 
 ## 6. Attach where you need a conversation
 
@@ -76,7 +76,7 @@ When a Thread needs more than a one-line answer, open it in its TUI:
 regent attach general-3
 ```
 
-Close the TUI when you're done, and the Thread goes back to Headless.
+Close the TUI when you're done, and the Thread goes back to [headless](../reference/glossary.md#headless).
 
 ## 7. Check again
 

@@ -1,5 +1,5 @@
 /**
- * A Thread's recent Hook runs, for `regent show`: read from the `hook.finished` events the Hooks
+ * A Thread's recent hook runs, for `regent show`: read from the `hook.finished` events the hooks
  * module records, so they need no table of their own.
  */
 import * as DateTime from "effect/DateTime";
@@ -12,7 +12,7 @@ import { eventDefinition } from "../engine/Event.ts";
 export const HookRunView = Schema.Struct({
   event: Config.HookEvent,
   hook: Schema.String,
-  /** The file that defines the Hook. */
+  /** The file that defines the hook. */
   source: Schema.String,
   outcome: Schema.Literals(["succeeded", "failed"]),
   /** Why it failed: the exit code or timeout, and the end of stderr. */
@@ -21,13 +21,13 @@ export const HookRunView = Schema.Struct({
 });
 export type HookRunView = typeof HookRunView.Type;
 
-/** The event a Hook run's end records, ok or not: the `hook.finished` command's payload, unchanged. */
+/** The event a hook run's end records, ok or not: the `hook.finished` command's payload, unchanged. */
 export const HookFinished = eventDefinition("hook.finished", {
   payload: Schema.Struct({
     event: Config.HookEvent,
     name: Schema.String,
     source: Schema.String,
-    /** Its dotted key in `source`; absent in a run enqueued before Hook layers. */
+    /** Its dotted key in `source`; absent in a run enqueued before hook layers. */
     key: Schema.optionalKey(Schema.String),
     threadId: Schema.NullOr(Schema.String),
     label: Schema.String,
@@ -39,7 +39,7 @@ export const HookFinished = eventDefinition("hook.finished", {
 /** A stored row this build cannot decode, such as one an older build wrote, is skipped. */
 const decodeFinished = Schema.decodeUnknownEffect(Schema.fromJsonString(HookFinished.payload));
 
-/** The Thread's last `limit` Hook runs, newest first. */
+/** The Thread's last `limit` hook runs, newest first. */
 export const recentHookRuns = Effect.fn("hookHistory.recentHookRuns")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,

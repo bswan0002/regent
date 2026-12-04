@@ -1,12 +1,12 @@
 /**
- * The Parent tree (#44, "Thread record and Parents"): a Thread's live descendants, for the stop
- * and archive cascades (#50), and its ancestors, for who may stop, Attach, Detach, rename, or
+ * The parent tree (#44, "Thread record and parents"): a Thread's live descendants, for the stop
+ * and archive cascades (#50), and its ancestors, for who may stop, attach, detach, rename, or
  * archive it. Parents are fixed at
  * creation in step 4, so the tree has no cycles.
  *
  * Prior art, t3code at commit 73c1866: `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`)
  * walks a thread's app-owned subagents recursively, one read per thread. Deviation: regent reads
- * the subtree in one recursive query, since its Parents are a column on the Thread.
+ * the subtree in one recursive query, since its parents are a column on the Thread.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -20,7 +20,7 @@ export interface TreeThread {
 }
 
 /**
- * The live (not archived) descendants of `root`, depth first with each Child before its Parent,
+ * The live (not archived) descendants of `root`, depth first with each child before its parent,
  * so a cascade reaches the leaves first. `root` itself is not included.
  */
 export const liveDescendants = Effect.fn("tree.liveDescendants")(function* (
@@ -55,7 +55,7 @@ export const liveDescendants = Effect.fn("tree.liveDescendants")(function* (
   return ordered;
 });
 
-/** The ids of every Thread above `threadId` in its Parent chain, nearest first. */
+/** The ids of every Thread above `threadId` in its parent chain, nearest first. */
 export const ancestorsOf = Effect.fn("tree.ancestorsOf")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
@@ -79,11 +79,11 @@ export const refuseUnlessDescendant = Effect.fn("tree.refuseUnlessDescendant")(f
   sql: SqlClient.SqlClient,
   agent: Named,
   target: Named,
-  verb: "Attach" | "Detach" | "rename" | "archive",
+  verb: "attach" | "detach" | "rename" | "archive",
 ) {
   if ((yield* ancestorsOf(sql, target.thread_id)).includes(agent.thread_id)) return;
   const asker = `${agent.project}/${agent.name}`;
   return yield* new CommandRejected({
-    reason: `Thread ${target.project}/${target.name} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own Children and their descendants.`,
+    reason: `Thread ${target.project}/${target.name} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own children and their descendants.`,
   });
 });

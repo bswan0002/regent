@@ -7,7 +7,7 @@ import {
 } from "../src/claude/turnOrigin.ts";
 
 describe("a Claude turn's origin", () => {
-  it("is the user only for an unmarked prompt in an Attached TUI", () => {
+  it("is the user only for an unmarked prompt in an attached TUI", () => {
     const origin = (prompt: string, delivered: boolean, attached: boolean) =>
       claudeTurnOrigin({ prompt, delivered, attached });
     expect(origin("Fix the bug.", false, true)).toBe("human");

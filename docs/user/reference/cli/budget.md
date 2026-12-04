@@ -2,7 +2,7 @@
 
 # regent budget
 
-Show a Thread's Wake budget: how many unsolicited Messages may still Wake it before you next speak to it, and how many it holds. --reset resets it.
+Show a Thread's Wake budget: how many unsolicited Messages may still wake it before you next speak to it, and how many it holds. --reset resets it.
 
 ```sh
 regent budget [flags] <thread>
@@ -12,14 +12,14 @@ regent budget [flags] <thread>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
+| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
 
 ## Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--reset` |  | Reset the Wake budget to full and deliver the Messages it held, as messaging the Thread does. Off by default. |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

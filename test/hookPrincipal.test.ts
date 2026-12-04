@@ -1,7 +1,7 @@
 /**
- * Hook-started work (#187): a Hook's Delegate counts against the Parent it names, a Reply to a
- * Request it opened for the user raises nothing, and what it creates records it as the Creator,
- * capped at the Permission mode of the Thread whose event ran it, or not at all when the user caused
+ * Hook-started work (#187): a hook's delegate counts against the parent it names, a Reply to a
+ * Request it opened for the user raises nothing, and what it creates records it as the creator,
+ * capped at the permission mode of the Thread whose event ran it, or not at all when the user caused
  * the event.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -17,7 +17,7 @@ const OK: HookOutcome = { ok: true };
 
 const reasonOf = (reply: unknown) => (isRejection(reply) ? reply.error.message : undefined);
 
-/** Plays each run through `act`, as a Hook's `regent` calls with the run's credential. */
+/** Plays each run through `act`, as a hook's `regent` calls with the run's credential. */
 const playAsHook = <E>(
   fixture: DelegateFixture,
   act: (
@@ -37,8 +37,8 @@ const playAsHook = <E>(
     ).pipe(Effect.orDie),
   );
 
-describe("a Hook's Delegate limits", () => {
-  it.effect("count against the Parent it names, and leave a parentless Delegate unlimited", () =>
+describe("a hook's delegate limits", () => {
+  it.effect("count against the parent it names, and leave a parentless delegate unlimited", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         project: "max_live_children = 1",
@@ -69,12 +69,12 @@ describe("a Hook's Delegate limits", () => {
       expect(replies.map(reasonOf)).toEqual([
         undefined,
         expect.stringContaining(
-          "max_live_children (1) refuses this Delegate: alpha/lead already has 1 live Children (first).",
+          "max_live_children (1) refuses this delegate: alpha/lead already has 1 live children (first).",
         ),
         undefined,
         undefined,
         expect.stringContaining(
-          "max_delegate_depth (1) refuses this Delegate: the Child would sit 2 levels below a Thread with no Parent.",
+          "max_delegate_depth (1) refuses this delegate: the child would sit 2 levels below a Thread with no parent.",
         ),
       ]);
       expect(yield* fixture.regent.show("first")).toMatchObject({
@@ -85,7 +85,7 @@ describe("a Hook's Delegate limits", () => {
   );
 });
 
-describe("the ending of a Request a Hook opened for the user", () => {
+describe("the ending of a Request a hook opened for the user", () => {
   it.effect("a Reply raises nothing; a failure or a cancel reaches the user", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
@@ -135,9 +135,9 @@ describe("the ending of a Request a Hook opened for the user", () => {
         summary: expect.stringContaining("could not finish your Request"),
       });
 
-      // So does a Hook's own cancel: the Hook is not the requester.
+      // So does a hook's own cancel: the hook is not the requester.
       const stopped = yield* fixture.regent.show("stopped");
-      // Through the stop verb as the Hook, whose credential the module puts in its `hello`.
+      // Through the stop verb as the hook, whose credential the module puts in its `hello`.
       fixture.hooks.play((run) =>
         (run.payload.event === "post-create"
           ? fixture.verbs
@@ -155,14 +155,14 @@ describe("the ending of a Request a Hook opened for the user", () => {
       });
       const inbox = yield* fixture.regent.inbox();
       expect(inbox.map((message) => message.body).join("\n")).toContain(
-        `Cancelled: the human's Hook "spawn" stopped alpha/stopped`,
+        `Cancelled: the human's hook "spawn" stopped alpha/stopped`,
       );
     }).pipe(Effect.scoped),
   );
 });
 
-describe("a Hook's Creator and Permission cap", () => {
-  /** Plays `post-create` and `post-attention` Hooks that each create the Thread `wants` names. */
+describe("a hook's creator and permission cap", () => {
+  /** Plays `post-create` and `post-attention` hooks that each create the Thread `wants` names. */
   const creating = (
     fixture: DelegateFixture,
     wants: (run: FakeHookRun) => { name: string; permissionMode?: PermissionMode } | undefined,
@@ -176,7 +176,7 @@ describe("a Hook's Creator and Permission cap", () => {
       }),
     );
 
-  it.effect("The user's event leaves a Hook uncapped, and a Hook it caused stays uncapped", () =>
+  it.effect("The user's event leaves a hook uncapped, and a hook it caused stays uncapped", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nspawn = ["spawn"]' });
       const replies: Array<unknown> = [];
@@ -193,7 +193,7 @@ describe("a Hook's Creator and Permission cap", () => {
       yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "start" });
       yield* fixture.drain();
       expect(replies.map(reasonOf)).toEqual([undefined, undefined]);
-      // narrow's own mode is plan, but its post-create Hook follows the chain back to the user.
+      // narrow's own mode is plan, but its post-create hook follows the chain back to the user.
       expect(yield* fixture.regent.show("wide")).toMatchObject({
         permissionMode: "bypassPermissions",
         creator: "hook:spawn",
@@ -201,7 +201,7 @@ describe("a Hook's Creator and Permission cap", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("an agent's event caps the Hook at its Thread's mode, down the chain", () =>
+  it.effect("an agent's event caps the hook at its Thread's mode, down the chain", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         config: '[hooks.post-create]\nspawn = ["spawn"]\n[hooks.post-attention]\ntell = ["tell"]',
@@ -219,7 +219,7 @@ describe("a Hook's Creator and Permission cap", () => {
               .pipe(Effect.tap((reply) => Effect.sync(() => replies.push(reply))));
           if (run.payload.event === "post-attention") {
             yield* create("broad", "bypassPermissions");
-            // Without an explicit mode, the Role's default steps down to the cap.
+            // Without an explicit mode, the role's default steps down to the cap.
             yield* create("broad");
           } else if (run.payload.thread?.name === "broad") {
             yield* create("broader", "bypassPermissions");
@@ -236,11 +236,11 @@ describe("a Hook's Creator and Permission cap", () => {
       yield* link.send({ to: "human", body: "Look." });
       yield* fixture.drain();
       expect(replies.map(reasonOf)).toEqual([
-        `Permission mode bypassPermissions is broader than manual, Hook "tell"'s cap, set by the Thread whose event led to it, so it is refused. Ask for manual or a narrower mode, or leave the mode out to step down to manual.`,
+        `Permission mode bypassPermissions is broader than manual, hook "tell"'s cap, set by the Thread whose event led to it, so it is refused. Ask for manual or a narrower mode, or leave the mode out to step down to manual.`,
         undefined,
-        // broad's own post-create Hook follows the chain back to the agent.
+        // broad's own post-create hook follows the chain back to the agent.
         expect.stringContaining(
-          `Permission mode bypassPermissions is broader than manual, Hook "spawn"'s cap`,
+          `Permission mode bypassPermissions is broader than manual, hook "spawn"'s cap`,
         ),
       ]);
       expect(yield* fixture.regent.show("broad")).toMatchObject({

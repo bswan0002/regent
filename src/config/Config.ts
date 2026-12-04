@@ -1,5 +1,5 @@
 /**
- * The user's config: Daemon settings in `<configDir>/config.toml` and one Project per
+ * The user's config: Daemon settings in `<configDir>/config.toml` and one project per
  * `<configDir>/projects/<name>.toml`.
  *
  * Follows t3code's settings decode (`apps/server/src/serverSettings.ts:518-549`, commit
@@ -8,7 +8,7 @@
  * - TOML, not JSON, parsed with smol-toml.
  * - A bad file is a hard failure with the file, key, and problem, not a silent fallback to
  *   defaults. Its blast radius is the file: a bad `config.toml` fails Thread commands, and a
- *   bad Project file disables only that Project.
+ *   bad project file disables only that project.
  * - Unknown keys are errors, so a typo never silently does nothing.
  * - Files are read on every use, not watched, so an edit takes effect on the next command.
  */
@@ -43,7 +43,7 @@ const PositiveInt = Schema.Int.check(Schema.isGreaterThan(0));
 const NonNegativeInt = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 const NonEmptyString = Schema.String.check(Schema.isNonEmpty());
 
-/** The events a Hook runs on (ADR-0015): `post-` ones after their event, `pre-start` before a Thread's first delivery. */
+/** The events a hook runs on (ADR-0015): `post-` ones after their event, `pre-start` before a Thread's first delivery. */
 export const HookEvent = Schema.Literals([
   "pre-start",
   "post-create",
@@ -76,46 +76,46 @@ const SettingsFile = Schema.Struct({
 });
 
 export interface DaemonSettings {
-  /** Unsolicited Messages that may Wake a Thread before the user next speaks to it. */
+  /** Unsolicited Messages that may wake a Thread before the user next speaks to it. */
   readonly wakeBudget: number;
-  /** How long a Headless process stays warm after a turn. */
+  /** How long a headless process stays warm after a turn. */
   readonly headlessIdleTimeoutSeconds: number;
   /**
    * The `[hooks]` table as written. `../hooks/hookConfig.ts` reads it entry by entry, so a bad
    * entry disables only itself, never `config.toml`.
    */
   readonly hooks: unknown;
-  /** The command that places Peek for `regent tui` (#164), or undefined for a floating layer. */
+  /** The command that places peek for `regent tui` (#164), or undefined for a floating layer. */
   readonly peekLayout: ReadonlyArray<string> | undefined;
-  /** Delegation limits, unless a Project sets its own (#44, "Delegation limits"). */
+  /** Delegation limits, unless a project sets its own (#44, "delegation limits"). */
   readonly limits: DelegationLimits;
-  /** How long a Question waits unanswered before it becomes an Attention item. */
+  /** How long a question waits unanswered before it becomes an attention item. */
   readonly questionAttentionAfterSeconds: number;
-  /** How long a Request stays open before it becomes an Attention item. */
+  /** How long a Request stays open before it becomes an attention item. */
   readonly requestAttentionAfterSeconds: number;
-  /** How long a watched turn goes without a Driver event before it becomes an Attention item. */
+  /** How long a watched turn goes without a driver event before it becomes an attention item. */
   readonly turnSilentAfterSeconds: number;
   /** The same, while a tool runs. */
   readonly turnSilentToolAfterSeconds: number;
   /**
-   * Whether a paused Account's resume continues the Headless Threads its limit cut off (#421).
-   * Off, the pause still holds their Inboxes until the reset.
+   * Whether a paused account's resume continues the headless Threads its limit cut off (#421).
+   * Off, the pause still holds their inboxes until the reset.
    */
   readonly resumeAfterUsageLimit: boolean;
-  /** How long a usage limit with no reset time pauses its Account (#425), before back-off. */
+  /** How long a usage limit with no reset time pauses its account (#425), before back-off. */
   readonly usageLimitFallbackSeconds: number;
 }
 
 export interface DelegationLimits {
-  /** How many levels below a Thread with no Parent a Delegate may create a Child. */
+  /** How many levels below a Thread with no parent a delegate may create a child. */
   readonly maxDelegateDepth: number;
-  /** How many non-archived Children one Thread may have. */
+  /** How many non-archived children one Thread may have. */
   readonly maxLiveChildren: number;
 }
 
 /**
  * #1 sets the Wake budget; the idle timeout is t3code's (`ProviderSessionManager.ts:93-99`). #44
- * sets the delegation limits and the Attention timers; #385 the turn-silent ones.
+ * sets the delegation limits and the attention timers; #385 the turn-silent ones.
  */
 export const DEFAULT_SETTINGS: DaemonSettings = {
   wakeBudget: 20,
@@ -131,7 +131,7 @@ export const DEFAULT_SETTINGS: DaemonSettings = {
   usageLimitFallbackSeconds: 1800,
 };
 
-/** The Workspace providers (#44, "Workspace providers"). */
+/** The workspace providers (#44, "workspace providers"). */
 const WorkspaceProviderName = Schema.Literals(["shared", "git-worktree", "command"]);
 type WorkspaceProviderName = typeof WorkspaceProviderName.Type;
 
@@ -144,19 +144,19 @@ const BranchPrefix = Schema.String.check(
   Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/),
 );
 
-/** A Project file's `[workspace]` table. */
+/** A project file's `[workspace]` table. */
 const WorkspaceTable = Schema.Struct({
   preset: Schema.optionalKey(WorkspacePreset),
-  /** A shell command that creates a Workspace and prints its path as its last stdout line. */
+  /** A shell command that creates a workspace and prints its path as its last stdout line. */
   create: Schema.optionalKey(NonEmptyString),
-  /** A shell command that removes a Workspace. */
+  /** A shell command that removes a workspace. */
   remove: Schema.optionalKey(NonEmptyString),
   branch_prefix: Schema.optionalKey(BranchPrefix),
-  /** The ref an isolated Workspace starts from, instead of its Creator's HEAD. */
+  /** The ref an isolated workspace starts from, instead of its creator's HEAD. */
   base: Schema.optionalKey(NonEmptyString),
 });
 
-/** A Repo's `.regent.toml`: the same keys minus commands, which only the user's config may hold. */
+/** A repo's `.regent.toml`: the same keys minus commands, which only the user's config may hold. */
 export const RepoFile = Schema.Struct({
   workspace_provider: Schema.optionalKey(WorkspaceProviderName),
   workspace: Schema.optionalKey(
@@ -182,7 +182,7 @@ const ProjectFile = Schema.Struct({
   root: NonEmptyString,
   repos: Schema.optionalKey(Schema.Array(NonEmptyString).check(Schema.isMinLength(1))),
   rex_session: Schema.optionalKey(NonEmptyString),
-  /** The Layout command that opens Attached TUIs. Absent: the default Layout, a new Rex tab. */
+  /** The layout command that opens attached TUIs. Absent: the default layout, a new Rex tab. */
   layout: Schema.optionalKey(LayoutValue),
   defaults: Schema.optionalKey(
     Schema.Struct({
@@ -193,16 +193,16 @@ const ProjectFile = Schema.Struct({
   ),
   /** Read entry by entry, as `config.toml`'s, by `../hooks/hookConfig.ts`. */
   hooks: Schema.optionalKey(Schema.Unknown),
-  /** The Role a Delegate starts from when it names none. */
+  /** The role a delegate starts from when it names none. */
   default_role: Schema.optionalKey(Schema.String.check(Schema.isPattern(NAME_PATTERN))),
   max_delegate_depth: Schema.optionalKey(PositiveInt),
   max_live_children: Schema.optionalKey(PositiveInt),
-  /** How isolated Workspaces are made (#44, "Workspace providers"). */
+  /** How isolated workspaces are made (#44, "workspace providers"). */
   workspace_provider: Schema.optionalKey(WorkspaceProviderName),
   workspace: Schema.optionalKey(WorkspaceTable),
   /**
-   * `[roles.<name>]` tables. Each is decoded when its Role is resolved, so a bad one disables
-   * only that Role, not the Project (`../roles/Roles.ts`).
+   * `[roles.<name>]` tables. Each is decoded when its role is resolved, so a bad one disables
+   * only that role, not the project (`../roles/Roles.ts`).
    */
   roles: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
 });
@@ -210,34 +210,34 @@ const ProjectFile = Schema.Struct({
 export interface Project {
   readonly name: string;
   readonly file: string;
-  /** The Project's directory, absolute and with symlinks resolved. Shared Workspaces are here. */
+  /** The project's directory, absolute and with symlinks resolved. Shared workspaces are here. */
   readonly root: string;
-  /** Repo directories, absolute. A single-repo Project has its root as its one Repo. */
+  /** Repo directories, absolute. A single-repo project has its root as its one repo. */
   readonly repos: ReadonlyArray<string>;
   readonly rexSession: string;
-  /** The Layout command, or undefined for the default Layout (a new Rex tab). */
+  /** The layout command, or undefined for the default layout (a new Rex tab). */
   readonly layout: ReadonlyArray<string> | undefined;
   readonly defaults: {
     readonly harness: HarnessName | undefined;
     readonly model: string | undefined;
     readonly permissionMode: PermissionMode | undefined;
   };
-  /** The Role a Delegate starts from when it names none, or undefined for `general`. */
+  /** The role a delegate starts from when it names none, or undefined for `general`. */
   readonly defaultRole: string | undefined;
-  /** The Project's own limits, each undefined unless the file sets it. */
+  /** The project's own limits, each undefined unless the file sets it. */
   readonly limits: Partial<DelegationLimits>;
   /** The `[hooks]` table as written. */
   readonly hooks: unknown;
   /** The `[roles.<name>]` tables, undecoded. */
   readonly roleTables: Readonly<Record<string, unknown>>;
   /**
-   * The file's Workspace keys: `workspace_provider` and the `[workspace]` table. A Repo's
+   * The file's workspace keys: `workspace_provider` and the `[workspace]` table. A repo's
    * `.regent.toml` fills in the keys this leaves unset (`../workspaces/workspaceConfig.ts`).
    */
   readonly workspace: WorkspaceKeys;
 }
 
-/** A Project file too broken to use. Its `root` is kept when readable, so its directory still names it. */
+/** A project file too broken to use. Its `root` is kept when readable, so its directory still names it. */
 export interface DisabledProject extends ConfigProblem {
   readonly project: string;
   readonly root: string | undefined;
@@ -247,7 +247,7 @@ export interface LoadedConfig {
   readonly configDir: string;
   readonly settings: DaemonSettings | ConfigProblem;
   readonly projects: ReadonlyArray<Project>;
-  /** One per disabled Project file. */
+  /** One per disabled project file. */
   readonly projectProblems: ReadonlyArray<DisabledProject>;
 }
 
@@ -312,7 +312,7 @@ export const layoutPath = (value: string | ReadonlyArray<string>): string | unde
 
 /**
  * A `layout` value as an argv, its path resolved against `base`, whether or not it exists. A
- * missing `peek_layout` script fails when Peek runs it, as a Hook's does.
+ * missing `peek_layout` script fails when peek runs it, as a hook's does.
  */
 const commandArgv = (
   value: string | ReadonlyArray<string>,
@@ -324,7 +324,7 @@ const commandArgv = (
 };
 
 /**
- * A `layout` value as the argv a Layout runs (ADR-0013). A string is a script path. In an argv,
+ * A `layout` value as the argv a layout runs (ADR-0013). A string is a script path. In an argv,
  * a first element with a `/` or a leading `~` is a path too; otherwise PATH finds it. A path
  * is absolute, `~/`, or relative to `root`, and must exist.
  */
@@ -386,7 +386,7 @@ export const realDirectory = (path: string): string | undefined => {
   }
 };
 
-/** The `root` of a Project file that failed to decode, if it still names a directory. */
+/** The `root` of a project file that failed to decode, if it still names a directory. */
 const salvageRoot = (value: unknown): string | undefined => {
   if (typeof value !== "object" || value === null || !("root" in value)) return undefined;
   if (typeof value.root !== "string") return undefined;
@@ -403,7 +403,7 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
   if (!NAME_PATTERN.test(name)) {
     return disabled({
       file,
-      problem: `"${name}" is not a valid Project name. Name the file with letters, digits, ".", "_", and "-", starting with a letter or digit.`,
+      problem: `"${name}" is not a valid project name. Name the file with letters, digits, ".", "_", and "-", starting with a letter or digit.`,
     });
   }
   const parsed = readToml(file);
@@ -489,7 +489,7 @@ export const load = (configDir: string): LoadedConfig => {
   try {
     entries = NodeFS.readdirSync(projectsDir).filter((entry) => entry.endsWith(".toml"));
   } catch {
-    // No Projects declared yet.
+    // No projects declared yet.
   }
   const projects: Array<Project> = [];
   const projectProblems: Array<DisabledProject> = [];
@@ -512,14 +512,14 @@ const contains = (root: string, candidate: string) => {
 };
 
 /**
- * The name of the Project whose directory holds `cwd`; the deepest root wins. Follows t3code
+ * The name of the project whose directory holds `cwd`; the deepest root wins. Follows t3code
  * `apps/server/src/cli/thread.ts:358-425` `resolveProject` (commit 73c1866), comparing real
- * paths. A Repo outside the root also counts, so a multi-repo Project is found from any of
- * its Repos. A disabled Project still claims its directory, so a command run there is
- * scoped to it and refused, never widened to every Project.
+ * paths. A repo outside the root also counts, so a multi-repo project is found from any of
+ * its repos. A disabled project still claims its directory, so a command run there is
+ * scoped to it and refused, never widened to every project.
  *
- * Outside them, a git worktree of a declared Repo, such as an isolated Workspace, belongs to
- * that Repo's Project (ADR-0016); any other directory is in no Project.
+ * Outside them, a git worktree of a declared repo, such as an isolated workspace, belongs to
+ * that repo's project (ADR-0016); any other directory is in no project.
  */
 export const projectNameAt = (config: LoadedConfig, cwd: string): string | undefined => {
   const target = realDirectory(cwd) ?? NodePath.resolve(cwd);
@@ -545,9 +545,9 @@ const deepestClaim = (config: LoadedConfig, target: string): string | undefined 
 };
 
 /**
- * The Project that holds `directory`'s place in another checkout of its repository, as t3code's
+ * The project that holds `directory`'s place in another checkout of its repository, as t3code's
  * `resolveProject` maps a worktree (`apps/server/src/cli/thread.ts`, commit ab091df). git runs
- * only here, outside every Project's directories. Deviation: where t3code refuses a path that
+ * only here, outside every project's directories. Deviation: where t3code refuses a path that
  * several projects claim, the deepest claim wins, as it does for a plain directory.
  */
 const worktreeProjectAt = (config: LoadedConfig, directory: string): string | undefined => {

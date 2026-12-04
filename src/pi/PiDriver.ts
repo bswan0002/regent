@@ -1,11 +1,11 @@
 /**
- * The pi Driver: runs `pi --mode rpc` on a Thread's session file and turns its RPC events into
+ * The pi driver: runs `pi --mode rpc` on a Thread's session file and turns its RPC events into
  * Turn ledger events.
  *
  * Follows t3code's pi adapter (`packages/provider-pi/src/server/adapter.ts`, commit 73c1866),
  * MIT, see THIRD_PARTY_NOTICES.md:
  * - A prompt is sent with a `streamingBehavior`, so pi accepts it whether or not a run is
- *   active (`:3630-3645`). regent sends `followUp` for the `queue` Delivery mode and `steer` for
+ *   active (`:3630-3645`). regent sends `followUp` for the `queue` delivery mode and `steer` for
  *   `steer`; t3code sends `steer` for both start and steer.
  * - A steer pi answers `queued` is pending until pi echoes it as a user `message_start`
  *   (`:2366-2370,2716-2720`).
@@ -23,11 +23,11 @@
  *   (`ClaudeAdapterV2.ts:15529-15564`) and has no pi counterpart.
  * - Interruption is read from the assistant `stopReason: "aborted"` as well as
  *   `agent_settled.aborted`, which pi sometimes omits (`:1547,3771`; amendment 6).
- * - Extension dialogs are answered `cancelled` so they never hang Headless pi (amendment 9),
- *   and reported, so the Daemon raises an Attention item for each.
+ * - Extension dialogs are answered `cancelled` so they never hang headless pi (amendment 9),
+ *   and reported, so the daemon raises an attention item for each.
  * Deviations:
- * - t3code's adapter also owns runs, compaction commands, and usage. Those are the Daemon's or
- *   out of scope here, so this Driver is the small part that reads pi's stream.
+ * - t3code's adapter also owns runs, compaction commands, and usage. Those are the daemon's or
+ *   out of scope here, so this driver is the small part that reads pi's stream.
  * - t3code takes a run's first failed reply as the turn's failure, and clears it when pi's
  *   retry or compaction succeeds (`:2427,2497,2543-2560`). regent takes the run's last reply,
  *   which covers both, and also a follow-up that succeeds after a failure pi did not retry.
@@ -133,7 +133,7 @@ export type PiConnect = (
 export interface PiDriverOptions {
   /** The pi launcher. Defaults to `pi` on PATH, the user's normal launcher. */
   readonly command?: string;
-  /** The Adapter extension. Defaults to the repo's. */
+  /** The adapter extension. Defaults to the repo's. */
   readonly extensionPath?: string;
   /** Opens pi's RPC connection. Defaults to spawning pi; tests pass a scripted connection. */
   readonly connect?: PiConnect;
@@ -179,7 +179,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       yield* connection.terminate;
       return yield* new DriverError({
         operation: "start",
-        detail: "pi reported no session file. regent cannot run pi with --no-session.",
+        detail: "pi reported no session file. Regent cannot run pi with --no-session.",
       });
     }
 
@@ -337,7 +337,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
             const id = piRecordString(record, "id");
             const method = piRecordString(record, "method");
             if (id === undefined || method === undefined || !DIALOG_METHODS.has(method)) return;
-            yield* Effect.logWarning("Cancelled a pi extension dialog in a Headless Thread", {
+            yield* Effect.logWarning("Cancelled a pi extension dialog in a headless Thread", {
               threadId: spec.threadId,
               method,
             });
@@ -365,7 +365,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
     );
 
     // The watcher's shell exec'd pi, so the pid and its start time are pi's. Without a start
-    // time the Lease could not tell this pi from a later process that reuses its pid.
+    // time the lease could not tell this pi from a later process that reuses its pid.
     const started = processStart(connection.pid);
     if (started === undefined) {
       yield* connection.terminate;

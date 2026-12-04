@@ -1,19 +1,19 @@
 /**
- * Keeps the Daemon to one instance per state directory.
+ * Keeps the daemon to one instance per state directory.
  *
  * Ported from t3code `apps/server/src/serverOwnership.ts` (commit 73c1866), MIT, see
  * THIRD_PARTY_NOTICES.md. The lock is an exclusive SQLite transaction on an empty file
  * that is never unlinked. The kernel releases it when the process exits, even on SIGKILL,
- * so a crashed Daemon never blocks the next start and there is no stale-pid logic.
+ * so a crashed daemon never blocks the next start and there is no stale-pid logic.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- The ownership lock is a native SQLite handle held for the Daemon's lifetime, as in t3code's serverOwnership.ts.
+// @effect-diagnostics nodeBuiltinImport:off -- The ownership lock is a native SQLite handle held for the daemon's lifetime, as in t3code's serverOwnership.ts.
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
-/** Exit code of a Daemon that lost the race to another. The CLI reads it as "connect to the winner". */
+/** Exit code of a daemon that lost the race to another. The CLI reads it as "connect to the winner". */
 export const ALREADY_RUNNING_EXIT_CODE = 78;
 
 export class DaemonAlreadyRunning extends Schema.TaggedError<DaemonAlreadyRunning>()(
@@ -21,7 +21,7 @@ export class DaemonAlreadyRunning extends Schema.TaggedError<DaemonAlreadyRunnin
   { lockPath: Schema.String },
 ) {
   override get message(): string {
-    return `Another regent Daemon holds ${this.lockPath}. Connect to it, or run \`regent daemon stop\` first.`;
+    return `Another Regent daemon holds ${this.lockPath}. Connect to it, or run \`regent daemon stop\` first.`;
   }
 }
 
@@ -33,7 +33,7 @@ export class OwnershipLockError extends Schema.TaggedError<OwnershipLockError>()
   },
 ) {
   override get message(): string {
-    return `Could not take the regent Daemon lock at ${this.lockPath}: ${String(this.cause)}`;
+    return `Could not take the Regent daemon lock at ${this.lockPath}: ${String(this.cause)}`;
   }
 }
 

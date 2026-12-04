@@ -19,14 +19,14 @@ export type Layout = "checkout" | "package";
 export const LAYOUT: Layout = EXTENSION === ".js" ? "package" : "checkout";
 
 /**
- * The files regent runs as processes of their own or hands to a Harness, from the root, without
+ * The files regent runs as processes of their own or hands to a harness, from the root, without
  * an extension. They are the build's entries: the build emits these and what they import.
  */
 export const ENTRIES = {
-  /** The CLI, which Attach's wrapper and Peek run. */
+  /** The CLI, which attach's wrapper and peek run. */
   cli: "bin/regent",
   daemon: "src/daemon/main",
-  /** The Claude channel server, which the Adapter plugin's launcher runs. */
+  /** The Claude channel server, which the adapter plugin's launcher runs. */
   claudeChannel: "src/adapters/claude/main",
   /** A stdio MCP server, which Codex runs. */
   codexAdapter: "src/adapters/codex/main",
@@ -46,9 +46,9 @@ export const entryFile = (entry: Entry, root: string = REGENT_ROOT): string =>
   NodePath.join(root, entryPath(entry));
 
 /**
- * Whether a process's command line runs a regent Daemon (`daemon/main` in `ENTRIES`), from either
+ * Whether a process's command line runs a regent daemon (`daemon/main` in `ENTRIES`), from either
  * layout: a checkout's CLI and an install share the default state directory, so either may stop
- * the other's Daemon.
+ * the other's daemon.
  */
 export const isDaemonCommand = (command: string): boolean =>
   /\/daemon\/main\.[jt]s(\s|$)/.test(command);

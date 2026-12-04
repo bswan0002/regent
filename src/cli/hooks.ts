@@ -1,5 +1,5 @@
 /**
- * `regent hooks` and `regent hooks test`: which Hooks will run, and what one would read, without
+ * `regent hooks` and `regent hooks test`: which hooks will run, and what one would read, without
  * running it (ADR-0015). Worktrunk's counterparts are `wt hook show` and `wt hook <type>
  * --dry-run`; regent keeps the names the spec gives them (#156).
  */
@@ -29,7 +29,7 @@ const problemLines = (problems: ReadonlyArray<HookProblem>) =>
 
 const listCommand = Command.make("hooks", { project: projectFlag, json: jsonFlag }).pipe(
   Command.withDescription(
-    "List the Hooks each event runs, global first, then the Project's, then each Role's, with the file and key that define each. A Role's Hooks run only for its Threads. An entry with a mistake is listed as disabled, with the file, key, and problem.",
+    "List the hooks each event runs, global first, then the project's, then each role's, with the file and key that define each. A role's hooks run only for its Threads. An entry with a mistake is listed as disabled, with the file, key, and problem.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
@@ -38,7 +38,7 @@ const listCommand = Command.make("hooks", { project: projectFlag, json: jsonFlag
         if (flags.json) return yield* printJson(list);
         const lines = [
           list.project === null
-            ? "Global Hooks (run inside a Project's directory, or pass --project, to see its Hooks):"
+            ? "Global hooks (run inside a project's directory, or pass --project, to see its hooks):"
             : `Hooks ${scopePhrase(list.project)}:`,
         ];
         if (list.hooks.length === 0) lines.push("", "(none)");
@@ -59,7 +59,7 @@ const listCommand = Command.make("hooks", { project: projectFlag, json: jsonFlag
   ),
 );
 
-/** A Hook's stdin, laid out to read; the Hook gets the same value on one line. */
+/** A hook's stdin, laid out to read; the hook gets the same value on one line. */
 const stdinBlock = (input: unknown) =>
   JSON.stringify(input, null, 2)
     .split("\n")
@@ -75,7 +75,7 @@ const testCommand = Command.make("test", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last Attention item.",
+    "Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last attention item.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
@@ -85,9 +85,9 @@ const testCommand = Command.make("test", {
         if (flags.json) return yield* printJson(preview);
         const lines =
           preview.hooks.length === 0
-            ? [`No ${preview.event} Hooks run for ${ref}.`]
+            ? [`No ${preview.event} hooks run for ${ref}.`]
             : [
-                `${preview.event} for ${ref} would run ${preview.hooks.length} Hook${preview.hooks.length === 1 ? "" : "s"}, in this order. Nothing ran.`,
+                `${preview.event} for ${ref} would run ${preview.hooks.length} hook${preview.hooks.length === 1 ? "" : "s"}, in this order. Nothing ran.`,
               ];
         for (const hook of preview.hooks) {
           lines.push(

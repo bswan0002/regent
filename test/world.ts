@@ -1,10 +1,10 @@
 /**
- * The test world: the production Daemon composition on fake ports, booted on a temporary state
+ * The test world: the production daemon composition on fake ports, booted on a temporary state
  * directory and driven over its socket. Scenario helpers and socket-level tests build on it.
  * Operations are named by their catalogue name (`catalogue.ts`) or given as declared operations;
  * results are typed by their Schemas.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- The world writes real config and Project files.
+// @effect-diagnostics nodeBuiltinImport:off -- The world writes real config and project files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
@@ -58,7 +58,7 @@ export interface WorldFakes {
 }
 
 /**
- * What the test machine's Harness record says of each delivery a settle asks about (#413).
+ * What the test machine's harness record says of each delivery a settle asks about (#413).
  * Undefined: ask the registry entry's own reader, which reads nothing the fakes wrote.
  */
 export type SettleScript = (
@@ -68,18 +68,18 @@ export type SettleScript = (
 export interface WorldOptions {
   /**
    * Project files by name: the TOML after the `root` line, which points at a directory of the
-   * Project's name under the world's root. Defaults to no Projects.
+   * project's name under the world's root. Defaults to no projects.
    */
   readonly projects?: Readonly<Record<string, string>>;
   /** The contents of `config.toml`. */
   readonly config?: string;
   /** Role files, by name. */
   readonly roles?: Readonly<Record<string, string>>;
-  /** Options for each fake Driver. Claude's process starts a turn on a prompt unless these say not. */
+  /** Options for each fake driver. Claude's process starts a turn on a prompt unless these say not. */
   readonly pi?: FakeDriverOptions;
   readonly claude?: FakeDriverOptions;
   readonly codex?: FakeDriverOptions;
-  /** The Drivers the registry runs, picked from the fakes. Defaults to each Harness's own fake. */
+  /** The drivers the registry runs, picked from the fakes. Defaults to each harness's own fake. */
   readonly drivers?: (fakes: WorldFakes) => Readonly<Record<HarnessName, HeadlessDriver>>;
   /**
    * Harness definitions for the registry, from the test machine's built-in ones. Defaults to
@@ -94,12 +94,12 @@ export interface WorldOptions {
    */
   readonly transcriptOf?: (sessionRef: string) => string;
   /**
-   * The settle verdicts from the start, for a Daemon that settles as it boots. Defaults to
+   * The settle verdicts from the start, for a daemon that settles as it boots. Defaults to
    * `unread` for every delivery: the fakes leave no record, and unread puts a delivery back as
    * it was before settling.
    */
   readonly settle?: SettleScript;
-  /** Transcript tips from the start, for a Daemon that resumes a session as it boots. */
+  /** Transcript tips from the start, for a daemon that resumes a session as it boots. */
   readonly transcriptTips?: Readonly<Record<string, number>>;
   /**
    * Codex's queue and rollouts, which its evidence reader asks a scripted app-server about. A
@@ -107,16 +107,16 @@ export interface WorldOptions {
    */
   readonly codexHome?: CodexHome;
   readonly workspaces?: DaemonPorts["workspaces"];
-  /** Reuse a root (config and Projects) and state directory, to boot a second Daemon on them. */
+  /** Reuse a root (config and projects) and state directory, to boot a second daemon on them. */
   readonly root?: string;
   readonly stateDir?: string;
   /** Changes composed modules in place, such as wrapping the engine one of them reports to. */
   readonly instrument?: (modules: DaemonModuleSet) => DaemonModuleSet;
-  /** Test probe modules, run after the Daemon's own. */
+  /** Test probe modules, run after the daemon's own. */
   readonly probes?: ReadonlyArray<ModuleFactory>;
-  /** Runs Hooks for real instead of on the fake runner, which then records nothing. */
+  /** Runs hooks for real instead of on the fake runner, which then records nothing. */
   readonly hookRunner?: HookRunner;
-  /** Plays an older or newer Daemon, and connects as a client of the same versions. */
+  /** Plays an older or newer daemon, and connects as a client of the same versions. */
   readonly versions?: Versions;
   /** A smaller engine stream buffer, for a reader that falls behind. */
   readonly streamBuffer?: number;
@@ -124,7 +124,7 @@ export interface WorldOptions {
 
 /**
  * The built-in registry entries on the test machine: the real facts, with Claude's transcripts
- * where the test puts them, and a `pi` that loads no Adapter, since its TUI never runs (tests
+ * where the test puts them, and a `pi` that loads no adapter, since its TUI never runs (tests
  * load regent's extension into a fake pi instead), and whose agent directory, where a session
  * born in its TUI is named, is `piAgentDir`; and a `codex` whose evidence reader asks a scripted
  * app-server over `codexHome`.
@@ -177,7 +177,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
     const root = options.root ?? (yield* tempStateDir);
     const stateDir = options.stateDir ?? (yield* tempStateDir);
     const configDir = NodePath.join(root, "config");
-    /** The directory of a Project, or any other directory under the root. */
+    /** The directory of a project, or any other directory under the root. */
     const dir = (name: string) => {
       const path = NodePath.join(root, name);
       NodeFS.mkdirSync(path, { recursive: true });
@@ -217,7 +217,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
     };
     /**
      * When each session's transcript last had an entry, as the test sets it: the fake processes
-     * write no transcripts, so every Harness that reads its tip reads it here.
+     * write no transcripts, so every harness that reads its tip reads it here.
      */
     const tips = new Map<string, number>(Object.entries(options.transcriptTips ?? {}));
     let settle: SettleScript = options.settle ?? (() => "unread");
@@ -324,7 +324,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
     ) => client.subscribe(streamOf(named), input);
 
     /**
-     * Queries, and an archive as the user, which older tests dispatch straight to the Daemon. Verbs,
+     * Queries, and an archive as the user, which older tests dispatch straight to the daemon. Verbs,
      * archive and rename among them, run through `verbs` (#249).
      */
     const regent = {
@@ -345,13 +345,13 @@ export const makeWorld = (options: WorldOptions = {}) =>
         ),
     };
 
-    /** The verbs module over this world's Daemon, as the user, a Hook, or a running process's Thread. */
+    /** The verbs module over this world's daemon, as the user, a hook, or a running process's Thread. */
     const verbs = {
       human: Verbs.make({ kind: "human" }, () => Effect.succeed(client)),
-      /** As a Hook's run, on its own connection whose `hello` carries the run's credential. */
+      /** As a hook's run, on its own connection whose `hello` carries the run's credential. */
       hook: (credential: string) =>
         Verbs.make({ kind: "hook", credential }, (hello) => connect(daemon.socketPath, hello)),
-      /** As the Thread, with the credentials its Adapter would present in the process's session. */
+      /** As the Thread, with the credentials its adapter would present in the process's session. */
       of: (process: FakeProcess) =>
         Verbs.make(
           {
@@ -368,8 +368,8 @@ export const makeWorld = (options: WorldOptions = {}) =>
     };
 
     /**
-     * The newest process of a Thread on `fake`, once the Daemon has drained the work that starts
-     * it. Dies when the drained Daemon has started none.
+     * The newest process of a Thread on `fake`, once the daemon has drained the work that starts
+     * it. Dies when the drained daemon has started none.
      */
     const processOf = (fake: FakeDriver, threadId: string) =>
       Effect.gen(function* () {
@@ -382,9 +382,9 @@ export const makeWorld = (options: WorldOptions = {}) =>
       });
 
     /**
-     * Wakes a Thread with a Message from the user, so it has a live process, a Lease, and a prompt.
+     * Wakes a Thread with a Message from the user, so it has a live process, a lease, and a prompt.
      * A process that has exited does not count, so this wakes a Thread whose process died.
-     * Returns once the Daemon has handled what the prompt set off, such as Claude's turn start.
+     * Returns once the daemon has handled what the prompt set off, such as Claude's turn start.
      */
     const wake = (fake: FakeDriver, threadId: string, body = "Start.") =>
       Effect.gen(function* () {
@@ -401,7 +401,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
         return live;
       });
 
-    /** The Adapter of a running process, as the channel server or pi extension makes it. */
+    /** The adapter of a running process, as the channel server or pi extension makes it. */
     const linkOf = (
       process: FakeProcess,
       overrides: Partial<AgentLink.AgentLinkOptions> = {},
@@ -426,7 +426,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       configDir,
       socketPath: daemon.socketPath,
       drain: daemon.drain,
-      /** Completes once the Daemon has answered a stop request and stops. */
+      /** Completes once the daemon has answered a stop request and stops. */
       untilStop: daemon.untilStop,
       dir,
       writeProject,
@@ -437,7 +437,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       layout,
       notifier,
       hooks,
-      /** The module factories the Daemon booted with, in order. */
+      /** The module factories the daemon booted with, in order. */
       modules,
       client,
       dispatchReply,
@@ -451,7 +451,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       processOf,
       wake,
       linkOf,
-      /** What the Harness's record says of each delivery a settle asks about from now on. */
+      /** What the harness's record says of each delivery a settle asks about from now on. */
       settleWith: (script: SettleScript) => {
         settle = script;
       },

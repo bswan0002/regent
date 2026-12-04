@@ -1,7 +1,7 @@
 /**
- * The commands a Headless process's reports reach the engine as. The Supervisor builds each
- * report against its operation, so a payload is checked where it is made; the Headless module,
- * the Approval commands, and Claude's turns register the handlers. A leaf module, so that both
+ * The commands a headless process's reports reach the engine as. The Supervisor builds each
+ * report against its operation, so a payload is checked where it is made; the headless module,
+ * the approval commands, and Claude's turns register the handlers. A leaf module, so that both
  * sides import it without a cycle.
  */
 import * as Schema from "effect/Schema";
@@ -16,12 +16,12 @@ import { TurnFailure } from "./turnFailure.ts";
 export const HEADLESS_STARTED = "headless.started";
 export const HEADLESS_EXITED = "headless.exited";
 export const HEADLESS_SESSION_CHANGED = "headless.session-changed";
-/** The model the Harness runs, which a Thread with none records (#245). */
+/** The model the harness runs, which a Thread with none records (#245). */
 export const HEADLESS_MODEL_REPORTED = "headless.model-reported";
-/** The Harness compacted its context: regent's context goes back with the next prompt. */
+/** The harness compacted its context: regent's context goes back with the next prompt. */
 export const HEADLESS_CONTEXT_COMPACTED = "headless.context-compacted";
 export const HEADLESS_DIALOG_CANCELLED = "headless.dialog-cancelled";
-/** The Daemon is stopping as planned: the Thread's running turn is about to be cut (#13). */
+/** The daemon is stopping as planned: the Thread's running turn is about to be cut (#13). */
 export const HEADLESS_STOPPING = "headless.stopping";
 /** The process went quiet: its idle timer starts, as an outbox timer (#343). */
 export const HEADLESS_IDLE_ARMED = "headless.idle-armed";
@@ -36,21 +36,21 @@ export const TURN_SILENT = "turn.silent";
 export const TURN_SILENCE_OVER = "turn.silence-over";
 /** A tool call waits for the user's answer (#12). */
 export const APPROVAL_REQUEST = "approval.request";
-/** The Harness withdrew a pending Approval's request. */
+/** The harness withdrew a pending approval's request. */
 export const APPROVAL_WITHDRAWN = "approval.withdrawn";
 export const TURN_STARTED = "turn.started";
 export const TURN_ENDED = "turn.ended";
-/** A Driver's own turn end, for a Thread whose ledger comes from hooks: the cross-check. */
+/** A driver's own turn end, for a Thread whose ledger comes from hooks: the cross-check. */
 export const TURN_RESULT = "turn.result";
-/** The Harness read a steered delivery into the running turn. */
+/** The harness read a steered delivery into the running turn. */
 export const STEER_READ = "steer.read";
 /** A steered delivery was still unread when its turn ended: it runs as the next prompt. */
 export const STEER_LATE = "steer.late";
-/** The Harness dropped a delivery's prompt or steer unread: its Messages go back to the Inbox. */
+/** The harness dropped a delivery's prompt or steer unread: its Messages go back to the inbox. */
 export const INPUT_DROPPED = "input.dropped";
 /**
- * The send (#412, ADR-0017): a Driver, or the Attached path, is about to write a delivery's
- * prompt to the process that holds the Lease as `generation`. From its commit the delivery is
+ * The send (#412, ADR-0017): a driver, or the attached path, is about to write a delivery's
+ * prompt to the process that holds the lease as `generation`. From its commit the delivery is
  * sent.
  */
 export const DELIVERY_SEND = "delivery.send";
@@ -79,7 +79,7 @@ export const ExitedPayload = Schema.Struct({
   detail: Schema.String,
   /** The process could not resume its session after all. */
   resumeFailed: Schema.optionalKey(LostReport),
-  /** regent stopped it: for a reason of its own, or because the Daemon is stopping. */
+  /** regent stopped it: for a reason of its own, or because the daemon is stopping. */
   stoppedBy: Schema.optionalKey(Schema.Literals(["regent", "daemon"])),
 });
 export const DialogCancelledPayload = Schema.Struct({
@@ -179,7 +179,7 @@ export const TurnStarted = commandOperation(TURN_STARTED, {
   payload: Schema.Struct({
     turnId: Schema.String,
     deliveryId: Schema.optionalKey(Schema.String),
-    /** The user typed it, in a TUI that shares the Headless process (Codex, ADR-0012). */
+    /** The user typed it, in a TUI that shares the headless process (Codex, ADR-0012). */
     byHuman: Schema.optionalKey(Schema.Boolean),
   }),
   result: NoResult,
@@ -215,7 +215,7 @@ export const SendPayload = Schema.Struct({
   deliveryId: Schema.String,
   /** The exact prompt text the process is given. */
   text: Schema.String,
-  /** The Lease generation of the process about to receive it. */
+  /** The lease generation of the process about to receive it. */
   generation: Schema.String,
 });
 export const DeliverySend = commandOperation(DELIVERY_SEND, {

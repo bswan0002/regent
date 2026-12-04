@@ -1,7 +1,7 @@
 /**
- * Detach (ticket #9), as a function that decides for the commands that end an Attach, and stages
- * its events in their transaction: the Attach module's own commands, and crash recovery (#13),
- * which ends an Attach whose TUI died or never started while the Daemon was down. This is
+ * Detach (ticket #9), as a function that decides for the commands that end an attach, and stages
+ * its events in their transaction: the attach module's own commands, and crash recovery (#13),
+ * which ends an attach whose TUI died or never started while the daemon was down. This is
  * t3code's shape for cross-concern work: the owning decider calls per-concern helpers
  * (`Orchestrator.ts:5904-6075`, commit 73c1866).
  */
@@ -15,25 +15,25 @@ import type { Inbox } from "../headless/inbox.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
 import { DetachResult, EndedAttach, type HookAttach } from "./operations.ts";
 
-// Attach's events that more than the Attach module emits. Their projectors are the Attach
+// Attach's events that more than the attach module emits. Their projectors are the attach
 // module's.
-/** The Attach is over: the Thread is Headless again. */
+/** The attach is over: the Thread is headless again. */
 export const AttachEnded = eventDefinition("attach.ended", {
   payload: Schema.Struct({ detail: Schema.String, attach: EndedAttach }),
 });
-/** The Thread's live Adapter changed: a connection id, or null when none is registered. */
+/** The Thread's live adapter changed: a connection id, or null when none is registered. */
 export const AttachAdapter = eventDefinition("attach.adapter", {
   payload: Schema.Struct({ connection: Schema.NullOr(Schema.String) }),
 });
 
 const PrincipalJson = Schema.fromJsonString(HookPrincipal);
-/** A Hook principal as an attachment row stores it. */
+/** A hook principal as an attachment row stores it. */
 export const encodePrincipal = Schema.encodeSync(PrincipalJson);
 const decodePrincipal = Schema.decodeUnknownSync(PrincipalJson);
 export const principalOf = (stored: string | null): HookPrincipal | undefined =>
   stored === null ? undefined : decodePrincipal(stored);
 
-/** The Attach as a Mode Hook is told of it. */
+/** The attach as a mode hook is told of it. */
 export const attachViewOf = (row: Decisions.AttachmentRow): HookAttach => ({
   id: row.attach_id,
   requestedBy: row.requested_by,
@@ -41,7 +41,7 @@ export const attachViewOf = (row: Decisions.AttachmentRow): HookAttach => ({
   block: row.block,
 });
 
-/** The event that ends `row`'s Attach, saying which Attach it was and who closed it. */
+/** The event that ends `row`'s attach, saying which attach it was and who closed it. */
 export const attachEnded = (row: Decisions.AttachmentRow, detail: string): NewEvent => {
   const hook = principalOf(row.closing_hook);
   return newEvent(AttachEnded, {
@@ -66,9 +66,9 @@ interface DetachKit {
 type DetachPlan = Extract<Decisions.SettlePlan, { readonly after: "detach" }>;
 
 /**
- * Detach: the TUI is gone (or never started). A Codex TUI only leaves the Headless process it
- * shared, which keeps its deliveries. Otherwise releases the Lease, cuts an open turn, and settles
- * what the TUI's Adapter was handed (#414, ADR-0017); `resumeDetached` runs at the verdict, or at
+ * Detach: the TUI is gone (or never started). A Codex TUI only leaves the headless process it
+ * shared, which keeps its deliveries. Otherwise releases the lease, cuts an open turn, and settles
+ * what the TUI's adapter was handed (#414, ADR-0017); `resumeDetached` runs at the verdict, or at
  * once if it was handed nothing. `afterCrash`: deliveries scheduled for the TUI lost their effects.
  */
 export const detach = Effect.fn("detach")(function* (
@@ -81,7 +81,7 @@ export const detach = Effect.fn("detach")(function* (
     readonly afterCrash?: boolean;
     /**
      * The user stopped the open turn before the TUI closed, as its transcript shows: a `SessionEnd`
-     * lost while the Daemon was down would have ended it so (`../claude/turns.ts`).
+     * lost while the daemon was down would have ended it so (`../claude/turns.ts`).
      */
     readonly humanStopped?: boolean;
   } = {},
@@ -89,11 +89,11 @@ export const detach = Effect.fn("detach")(function* (
   const { inbox } = kit;
   const { readModel } = kit.decisions;
   const threadId = row.thread_id;
-  // The Attach ends first, so the Inbox and Continuations read the Thread as Headless again,
+  // The attach ends first, so the inbox and continuations read the Thread as headless again,
   // where t3code would fold the pending event over its projection in memory (`Engine.ts`).
   yield* stage([attachEnded(row, detail)]);
-  // The TUI was a second client of the Headless process (Codex, ADR-0012), which keeps the
-  // Lease, its turn, and its deliveries: only what the TUI never answered goes back to regent.
+  // The TUI was a second client of the headless process (Codex, ADR-0012), which keeps the
+  // lease, its turn, and its deliveries: only what the TUI never answered goes back to regent.
   if (row.shared === 1) {
     return {
       effects: [
@@ -160,9 +160,9 @@ export const detach = Effect.fn("detach")(function* (
 });
 
 /**
- * Resumes a Detached Thread by the Turn ledger (#1, "Attach / Detach"): a cut turn gets a
- * Continuation unless the user stopped it (amendment 11 of #1), an idle Thread still serving a Request
- * gets one to finish it (`servingContinuation`), and otherwise what waits goes out Headless.
+ * Resumes a detached Thread by the Turn ledger (#1, "attach / detach"): a cut turn gets a
+ * continuation unless the user stopped it (amendment 11 of #1), an idle Thread still serving a Request
+ * gets one to finish it (`servingContinuation`), and otherwise what waits goes out headless.
  */
 export const resumeDetached = Effect.fn("resumeDetached")(function* (
   kit: DetachKit,
@@ -177,7 +177,7 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
   },
 ) {
   const { inbox, continuations } = kit;
-  // Attached again before the verdict: the new Attach's TUI has the session.
+  // Attached again before the verdict: the new attach's TUI has the session.
   if ((yield* kit.decisions.anyAttachment(threadId)) !== undefined) return {};
   if (plan.humanStopped) {
     yield* stage(yield* inbox.hold(threadId));
@@ -185,7 +185,7 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
       result: { outcome: "held" satisfies DetachOutcome },
     } satisfies Decision<typeof DetachResult.Type>;
   }
-  // A Continuation this Detach puts back stops no other (#289).
+  // A continuation this detach puts back stops no other (#289).
   const holdBack = new Set([...plan.putBack, ...settled.requeued]);
   const cutTurnId = settled.cutTurnId ?? plan.turnId;
   const continued =
@@ -194,7 +194,7 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
           commandId,
           threadId,
           cutTurnId,
-          "The TUI the human had open on this session closed while you were working, so regent resumed you Headless.",
+          "The TUI the human had open on this session closed while you were working, so Regent resumed you headless.",
           { holdBack },
         )
       : plan.handoffTurnId !== undefined
@@ -203,8 +203,8 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
             threadId,
             plan.handoffTurnId,
             plan.ran
-              ? "regent stopped your turn to hand this session to the human's TUI, which closed before your turn could continue in it, so regent resumed you Headless."
-              : "regent stopped your turn to open this session in the human's TUI, but the TUI never started, so regent resumed you Headless.",
+              ? "Regent stopped your turn to hand this session to the human's TUI, which closed before your turn could continue in it, so Regent resumed you headless."
+              : "Regent stopped your turn to open this session in the human's TUI, but the TUI never started, so Regent resumed you headless.",
             { holdBack },
           )
         : undefined;
@@ -215,8 +215,8 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
       result: { outcome: "continued" satisfies DetachOutcome },
     } satisfies Decision<typeof DetachResult.Type>;
   }
-  // The user left it idle mid-Request: one Continuation, ahead of what waits (#44, story 33), or
-  // past the crash-loop cap, a stop. A turn the Detach cut was not left idle.
+  // The user left it idle mid-Request: one continuation, ahead of what waits (#44, story 33), or
+  // past the crash-loop cap, a stop. A turn the detach cut was not left idle.
   const serving =
     cutTurnId === undefined
       ? yield* continuations.servingContinuation(commandId, threadId, now)

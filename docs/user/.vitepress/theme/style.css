@@ -467,7 +467,7 @@ body {
 }
 
 /* --- Numbered orders ----------------------------------------------------- */
-/* A step heading's number ("## 1. Declare a Project") hangs in the margin,
+/* A step heading's number ("## 1. Declare a project") hangs in the margin,
    so the steps read as numbered clauses down the left edge. */
 
 .vp-doc h2.rg-order {
@@ -735,7 +735,7 @@ body {
   margin-top: 0;
 }
 
-/* The Headless and Attached diagram, drawn as a fine engraving. */
+/* The headless and attached diagram, drawn as a fine engraving. */
 .rg-home .home-body .mode-diagram {
   max-width: 44rem;
   margin: 2.5rem 0;

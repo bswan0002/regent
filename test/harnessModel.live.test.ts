@@ -1,11 +1,11 @@
 /**
- * The Harness's own model, live (#245): with no model named anywhere, `regent new` succeeds for
- * Claude, pi, and Codex, the first turn runs on the Harness's default, and regent records it.
- * `harnessModel.test.ts` owns what regent does with the recorded model on a resume and an Attach.
+ * The harness's own model, live (#245): with no model named anywhere, `regent new` succeeds for
+ * Claude, pi, and Codex, the first turn runs on the harness's default, and regent records it.
+ * `harnessModel.test.ts` owns what regent does with the recorded model on a resume and an attach.
  * Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
- * Claude's default is pinned through `ANTHROPIC_MODEL` in a restarted scratch Daemon's env,
- * which its Headless launches inherit, so the user's config is not read.
+ * Claude's default is pinned through `ANTHROPIC_MODEL` in a restarted scratch daemon's env,
+ * which its headless launches inherit, so the user's config is not read.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Reads the user's Codex config.
 import * as NodeFS from "node:fs";
@@ -31,7 +31,7 @@ const codexDefaultModel = (): string => {
   return /^model\s*=\s*"([^"]+)"/m.exec(config)![1]!;
 };
 
-describe.skipIf(!LIVE)("the Harness's own model, live", () => {
+describe.skipIf(!LIVE)("the harness's own model, live", () => {
   let live: LiveFixture;
   beforeAll(() => {
     live = makeLiveFixture("model");

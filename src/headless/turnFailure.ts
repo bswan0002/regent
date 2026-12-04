@@ -1,6 +1,6 @@
 /**
- * Why a turn failed, as its Harness reported it (#418). Each Driver and turn source classes its
- * Harness's own error; the Turn ledger records the class on the turn. A failed turn whose source
+ * Why a turn failed, as its harness reported it (#418). Each driver and turn source classes its
+ * harness's own error; the Turn ledger records the class on the turn. A failed turn whose source
  * named no failure is `unknown`.
  */
 import * as DateTime from "effect/DateTime";
@@ -19,17 +19,17 @@ export type FailureClass = typeof FailureClass.Type;
 
 export const TurnFailure = Schema.Struct({
   class: FailureClass,
-  /** When the limit resets, in epoch milliseconds, if the Harness said. */
+  /** When the limit resets, in epoch milliseconds, if the harness said. */
   resetsAt: Schema.optionalKey(Schema.Number),
   /**
-   * The Harness's own name for the error, for display: Claude's `rate_limit`, or the first line
+   * The harness's own name for the error, for display: Claude's `rate_limit`, or the first line
    * of pi's message, which names no type.
    */
   label: Schema.optionalKey(Schema.String),
 });
 export type TurnFailure = typeof TurnFailure.Type;
 
-/** A turn's failure as `regent show` and Peek report it: the reset time as an ISO string. */
+/** A turn's failure as `regent show` and peek report it: the reset time as an ISO string. */
 export const FailureView = Schema.Struct({
   class: FailureClass,
   resetsAt: Schema.NullOr(Schema.String),
@@ -55,6 +55,6 @@ export const failureView = (failure: {
 /** How far ahead a reported reset may be and still be trusted (#418's 8-day rule). */
 const RESET_HORIZON_MS = 8 * 24 * 60 * 60_000;
 
-/** Whether a reset the Harness reported at `at` is ahead of it, and within the horizon. */
+/** Whether a reset the harness reported at `at` is ahead of it, and within the horizon. */
 export const isKnownReset = (resetsAt: number, at: number): boolean =>
   resetsAt > at && resetsAt - at <= RESET_HORIZON_MS;

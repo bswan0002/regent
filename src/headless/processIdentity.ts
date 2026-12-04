@@ -1,6 +1,6 @@
 /**
  * A process's identity is its pid plus its start time, so a pid the OS reused never passes for
- * the process that held a Lease (amendment 5 of #1). t3code compares `ps -o lstart` with a
+ * the process that held a lease (amendment 5 of #1). t3code compares `ps -o lstart` with a
  * recorded start in the same way (`apps/server/src/legacyServerOwner.ts:4-34`, commit 73c1866).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- processStart is a synchronous `ps` check, called from plain predicates.

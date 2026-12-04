@@ -1,6 +1,6 @@
 /**
- * `regent daemon restart` (#210), against in-process Daemons. The launcher the CLI uses to stop
- * and start the Daemon is swapped for one that closes the first Daemon's scope, as a planned
+ * `regent daemon restart` (#210), against in-process daemons. The launcher the CLI uses to stop
+ * and start the daemon is swapped for one that closes the first daemon's scope, as a planned
  * stop closes it, and boots the next on the same directories.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes a newer schema head into the test's own database, and makes a database file for the preflight.
@@ -22,7 +22,7 @@ import { readOutsideDaemon } from "./realWait.ts";
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
 
 /**
- * A first Daemon, and a launcher whose stop closes it and whose start boots the next one, which
+ * A first daemon, and a launcher whose stop closes it and whose start boots the next one, which
  * `next()` returns once it runs.
  */
 const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
@@ -62,7 +62,7 @@ const label = (thread: { readonly project: string; readonly name: string }) =>
 
 describe("regent daemon restart", () => {
   it.effect(
-    "says which Headless turn it cuts, restarts, and the new Daemon continues the turn for free",
+    "says which headless turn it cuts, restarts, and the new daemon continues the turn for free",
     () =>
       Effect.gen(function* () {
         const { first, log, plans, restart, next } = yield* restartable();
@@ -91,12 +91,12 @@ describe("regent daemon restart", () => {
         expect(outcome).toMatchObject({ _tag: "Restarted", to: { pid: process.pid } });
         yield* next().drain();
         expect(next().fake.prompts).toHaveLength(1);
-        expect(next().fake.prompts[0]).toContain("regent was restarted");
+        expect(next().fake.prompts[0]).toContain("Regent was restarted");
         expect(next().fake.prompts[0]).toContain("Continue where you left off.");
       }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps a pi TUI Attached across the restart, and its Adapter reconnects", () =>
+  it.effect("keeps a pi TUI attached across the restart, and its adapter reconnects", () =>
     Effect.gen(function* () {
       const { first, plans, restart, next } = yield* restartable();
       const { thread } = yield* first.idleThread;
@@ -107,14 +107,14 @@ describe("regent daemon restart", () => {
       expect(plans[0]?.attached).toEqual([label(thread)]);
       expect((yield* next().regent.show(thread.id)).attach).toMatchObject({ status: "running" });
       yield* readOutsideDaemon(
-        "the TUI's pi extension reconnects to the new Daemon as the Thread's Adapter",
+        "the TUI's pi extension reconnects to the new daemon as the Thread's adapter",
         next().regent.show(thread.id),
         (detail) => detail.attach?.adapter === true,
       );
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses while a Codex TUI shares a Headless process, and names its Thread", () =>
+  it.effect("refuses while a Codex TUI shares a headless process, and names its Thread", () =>
     Effect.gen(function* () {
       const { first, log, plans, restart } = yield* restartable({ harness: "codex" });
       const { thread } = yield* first.idleThread;
@@ -129,7 +129,7 @@ describe("regent daemon restart", () => {
       const refused = yield* Effect.flip(restart);
 
       expect(refused.message).toBe(
-        `regent did not restart the Daemon, which keeps running: it would end the Attach of ${label(thread)} (its Codex TUI shares the Headless process, which a restart stops). Detach it with \`regent detach\`, then retry.`,
+        `Regent did not restart the daemon, which keeps running: it would end the attach of ${label(thread)} (its Codex TUI shares the headless process, which a restart stops). Detach it with \`regent detach\`, then retry.`,
       );
       expect(log).toEqual([]);
       expect(plans).toEqual([]);
@@ -149,7 +149,7 @@ describe("regent daemon restart", () => {
       const refused = yield* Effect.flip(restart);
 
       expect(refused.message).toContain(
-        "regent did not restart the Daemon, which keeps running: this build cannot run on the state database:",
+        "Regent did not restart the daemon, which keeps running: this build cannot run on the state database:",
       );
       expect(refused.message).toContain("has schema version 9999");
       expect(log).toEqual([]);

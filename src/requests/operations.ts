@@ -6,27 +6,27 @@ import { commandOperation, queryOperation, streamOperation } from "../engine/Ope
 import { WakePolicy } from "../threads/operations.ts";
 import type { HarnessReminderKind } from "./reminder.ts";
 
-/** `regent_ask`: a Thread asks its Parent, or the user without one, a Question (#51). */
+/** `regent_ask`: a Thread asks its parent, or the user without one, a question (#51). */
 export const QUESTION_ASK = "question.ask";
-/** `regent_answer` and `regent answer`: the Parent or the user answers a Question; the first wins. */
+/** `regent_answer` and `regent answer`: the parent or the user answers a question; the first wins. */
 export const QUESTION_ANSWER = "question.answer";
 /** Stops a Thread and everything below it (#50): `regent stop` and `regent_stop`. */
 export const THREAD_STOP = "thread.stop";
 /**
  * Cancels a Request its requester no longer needs, stopping its responder (#50), or every Request
- * still open in a Batch (#148).
+ * still open in a batch (#148).
  */
 export const REQUEST_CANCEL = "request.cancel";
 /** `regent_fail` (#389): a responder that can't do its task ends the Request it serves as failed. */
 export const REQUEST_FAIL = "request.fail";
-/** One Request's full state, or one Batch's with every Request in it (#148). */
+/** One Request's full state, or one batch's with every Request in it (#148). */
 export const REQUEST_GET = "request.get";
-/** `regent wait`: the endings of one Request, or of every Request in one Batch (#387). */
+/** `regent wait`: the endings of one Request, or of every Request in one batch (#387). */
 export const REQUEST_WAIT = "request.wait";
 /** Open Requests: an agent's outgoing ones, or the fleet's for the user. */
 export const REQUEST_LIST = "request.list";
 /**
- * The context reminder an Adapter injects after its Harness compacts or starts a new session
+ * The context reminder an adapter injects after its harness compacts or starts a new session
  * (`reminder.ts`): pi's extension asks for it. `text` is null when there is nothing to keep.
  */
 export const REQUEST_CONTEXT = "request.context";
@@ -43,7 +43,7 @@ export const StoppedThread = Schema.Struct({
 export type StoppedThread = typeof StoppedThread.Type;
 
 const StopResult = Schema.Struct({
-  /** Every Thread stopped, each Child before its Parent, the target last. */
+  /** Every Thread stopped, each child before its parent, the target last. */
   stopped: Schema.Array(StoppedThread),
   /** Every Request cancelled. */
   cancelled: Schema.Array(Schema.String),
@@ -71,7 +71,7 @@ const CancelResult = Schema.Struct({
   stopped: Schema.Array(StoppedThread),
 });
 
-/** A Batch's cancel: each of its Requests' status, in the order they were sent. */
+/** A batch's cancel: each of its Requests' status, in the order they were sent. */
 const BatchCancelResult = Schema.Struct({
   batchId: Schema.String,
   requests: Schema.Array(CancelStatus),
@@ -81,7 +81,7 @@ export type BatchCancelResult = typeof BatchCancelResult.Type;
 
 export const RequestCancel = commandOperation(REQUEST_CANCEL, {
   payload: Schema.Struct({
-    /** A Request id, or a Batch id. */
+    /** A Request id, or a batch id. */
     requestId: Schema.String,
     reason: Schema.optionalKey(Schema.String),
     from: AgentCredentials,
@@ -101,7 +101,7 @@ export const RequestFail = commandOperation(REQUEST_FAIL, {
 /** What `regent_ask` returns at once. */
 const AskResult = Schema.Struct({
   questionId: Schema.String,
-  /** Who was asked: the Parent as `project/name`, or `human`. */
+  /** Who was asked: the parent as `project/name`, or `human`. */
   to: Schema.String,
   next: Schema.String,
 });
@@ -112,7 +112,7 @@ export const QuestionAsk = commandOperation(QUESTION_ASK, {
   result: AskResult,
 });
 
-/** What answering a Question returns. */
+/** What answering a question returns. */
 const AnswerResult = Schema.Struct({
   questionId: Schema.String,
   /** The Thread that asked, as `project/name`. */
@@ -124,7 +124,7 @@ export const QuestionAnswer = commandOperation(QUESTION_ANSWER, {
   payload: Schema.Struct({
     questionId: Schema.String,
     answer: Schema.String,
-    /** The Parent answering. Absent: the user. */
+    /** The parent answering. Absent: the user. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: AnswerResult,
@@ -168,9 +168,9 @@ export type BatchView = typeof BatchView.Type;
 
 export const RequestGet = queryOperation(REQUEST_GET, {
   input: Schema.Struct({
-    /** A Request id, or a Batch id. */
+    /** A Request id, or a batch id. */
     requestId: Schema.String,
-    /** An agent asking: it sees only Requests it sent or serves, and Batches it sent. Absent: the user. */
+    /** An agent asking: it sees only Requests it sent or serves, and batches it sent. Absent: the user. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: Schema.Union([RequestView, BatchView]),
@@ -207,7 +207,7 @@ export type WaitEvent = typeof WaitEvent.Type;
 
 export const RequestWait = streamOperation(REQUEST_WAIT, {
   input: Schema.Struct({
-    /** A Request id, or a Batch id. */
+    /** A Request id, or a batch id. */
     requestId: Schema.String,
   }),
   event: WaitEvent,

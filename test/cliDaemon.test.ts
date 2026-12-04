@@ -1,10 +1,10 @@
 /**
- * `regent daemon`: starting, inspecting, and stopping a real Daemon process. These spawn `bin/regent.ts`
+ * `regent daemon`: starting, inspecting, and stopping a real daemon process. These spawn `bin/regent.ts`
  * against a temp state directory, so they cover the detached spawn, the lock race, and
- * the environment the Daemon actually runs with.
+ * the environment the daemon actually runs with.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and Daemon as subprocesses against a temporary state directory.
-// @effect-diagnostics globalDate:off -- Times a real Daemon subprocess, which no TestClock reaches.
+// @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and daemon as subprocesses against a temporary state directory.
+// @effect-diagnostics globalDate:off -- Times a real daemon subprocess, which no TestClock reaches.
 // @effect-diagnostics globalTimers:off -- Waits real time for a subprocess that must not appear.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -17,7 +17,7 @@ import { stateDirPerTest, statusOf } from "./cliFixture.ts";
 const { newStateDir } = stateDirPerTest();
 
 describe("regent daemon", () => {
-  it("status starts the Daemon when none is running and reports pid, version, and Thread count", async () => {
+  it("status starts the daemon when none is running and reports pid, version, and Thread count", async () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
 
     const first = await statusOf(env);
@@ -34,36 +34,36 @@ describe("regent daemon", () => {
     const run = await runCli(["daemon", "status"], env);
     expect(run.code).toBe(0);
     expect(run.stdout).toMatch(
-      /^regent Daemon running: pid \d+, version [0-9a-f]+ \(committed \d{4}-\d\d-\d\dT[\d:]+Z\), protocol 4, 0 Threads\n$/,
+      /^Regent daemon running: pid \d+, version [0-9a-f]+ \(committed \d{4}-\d\d-\d\dT[\d:]+Z\), protocol 4, 0 Threads\n$/,
     );
   });
 
-  it("stop shuts the Daemon down within the grace period", async () => {
+  it("stop shuts the daemon down within the grace period", async () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
     const { pid } = await statusOf(env);
 
-    // oxlint-disable-next-line regent/no-wall-clock-in-tests -- times a real Daemon subprocess, which no TestClock reaches.
+    // oxlint-disable-next-line regent/no-wall-clock-in-tests -- times a real daemon subprocess, which no TestClock reaches.
     const started = Date.now();
     const run = await runCli(["daemon", "stop", "--json"], env);
 
     expect(run.code).toBe(0);
     expect(JSON.parse(run.stdout)).toEqual({ stopped: true, pid, via: "request", unsettled: [] });
     expect(isAlive(pid)).toBe(false);
-    // oxlint-disable-next-line regent/no-wall-clock-in-tests -- times a real Daemon subprocess, which no TestClock reaches.
+    // oxlint-disable-next-line regent/no-wall-clock-in-tests -- times a real daemon subprocess, which no TestClock reaches.
     expect(Date.now() - started).toBeLessThan(10_000);
   });
 
-  it("stop says in plain text which Daemon it stopped", async () => {
+  it("stop says in plain text which daemon it stopped", async () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
     const { pid } = await statusOf(env);
 
     const run = await runCli(["daemon", "stop"], env);
 
     expect(run.code).toBe(0);
-    expect(run.stdout).toBe(`regent Daemon stopped (pid ${pid}).\n`);
+    expect(run.stdout).toBe(`Regent daemon stopped (pid ${pid}).\n`);
   });
 
-  it("stop with no Daemon running says so and starts nothing", async () => {
+  it("stop with no daemon running says so and starts nothing", async () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
     const run = await runCli(["daemon", "stop", "--json"], env);
     expect(run.code).toBe(0);
@@ -85,17 +85,17 @@ describe("regent daemon", () => {
     expect(run.stderr).not.toMatch(/\n\s+at /);
   });
 
-  it("reports a Daemon that exits at start, with its log", async () => {
-    // A database the Daemon cannot open, so the real process exits before it listens.
+  it("reports a daemon that exits at start, with its log", async () => {
+    // A database the daemon cannot open, so the real process exits before it listens.
     const env = { REGENT_STATE_DIR: newStateDir() };
     NodeFS.writeFileSync(NodePath.join(env.REGENT_STATE_DIR, "regent.sqlite"), "not a database");
     const run = await runCli(["list"], env);
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain("The regent Daemon did not start: it exited with code");
+    expect(run.stderr).toContain("The Regent daemon did not start: it exited with code");
     expect(run.stderr).toContain(NodePath.join(env.REGENT_STATE_DIR, "daemon.log"));
   });
 
-  it("starts exactly one Daemon when two CLIs race with none running", async () => {
+  it("starts exactly one daemon when two CLIs race with none running", async () => {
     const env = { REGENT_STATE_DIR: newStateDir() };
 
     const [a, b, c] = await Promise.all([statusOf(env), statusOf(env), statusOf(env)]);
@@ -103,14 +103,14 @@ describe("regent daemon", () => {
     expect(b.pid).toBe(a.pid);
     expect(c.pid).toBe(a.pid);
 
-    // No Daemon a racing CLI started may come up later, once the winner has stopped.
+    // No daemon a racing CLI started may come up later, once the winner has stopped.
     await runCli(["daemon", "stop"], env);
-    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- proves no orphan Daemon starts later; an absence marks no event to await.
+    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- proves no orphan daemon starts later; an absence marks no event to await.
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([]);
   });
 
-  it("gives a Daemon started from a minimal PATH its login shell's PATH (#480)", async () => {
+  it("gives a daemon started from a minimal PATH its login shell's PATH (#480)", async () => {
     const env = { REGENT_STATE_DIR: newStateDir(), PATH: "/usr/bin:/bin" };
     const shell = NodePath.join(env.REGENT_STATE_DIR, "sh");
     NodeFS.writeFileSync(
@@ -124,7 +124,7 @@ describe("regent daemon", () => {
     expect(log).toContain(`PATH from login shell ${shell}: /login/bin:/usr/bin:/bin`);
   });
 
-  it("starts the Daemon detached, without the Claude session variables of the shell that started it", async () => {
+  it("starts the daemon detached, without the Claude session variables of the shell that started it", async () => {
     const env = {
       REGENT_STATE_DIR: newStateDir(),
       CLAUDECODE: "1",

@@ -2,7 +2,7 @@
 
 # regent show
 
-Show a Thread's record, Harness session, Lease holder, recent turns, recent Messages, and recent Hook runs.
+Show a Thread's record, harness session, lease holder, recent turns, recent Messages, and recent hook runs.
 
 ```sh
 regent show [flags] <thread>
@@ -12,13 +12,13 @@ regent show [flags] <thread>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
+| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
 
 ## Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

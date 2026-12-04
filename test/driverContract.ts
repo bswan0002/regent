@@ -1,6 +1,6 @@
 /**
- * What the Driver contract table (`driverContract.test.ts`) runs against: each Driver's Harness
- * facts, and the scripting adapter that plays its Harness in-process. A new Driver joins the
+ * What the driver contract table (`driverContract.test.ts`) runs against: each driver's harness
+ * facts, and the scripting adapter that plays its harness in-process. A new driver joins the
  * table with one entry: its facts and an adapter.
  */
 import type * as Cause from "effect/Cause";
@@ -21,36 +21,36 @@ import type {
 } from "../src/headless/Driver.ts";
 import { type FakeDriverOptions, makeFakeDriver } from "./fakeDriver.ts";
 
-/** How a Harness differs from the others, as its Driver shows it. Each is a row of the table. */
+/** How a harness differs from the others, as its driver shows it. Each is a row of the table. */
 export interface HarnessFacts {
   /**
-   * A delivered prompt starts the turn: the Driver reports `turn-started` before the Harness
+   * A delivered prompt starts the turn: the driver reports `turn-started` before the harness
    * says anything (Claude, whose Turn ledger comes from its hooks).
    */
   readonly turnStartsOnPrompt: boolean;
-  /** A TUI joins the Headless process at its `attachEndpoint` (Codex, ADR-0012). */
+  /** A TUI joins the headless process at its `attachEndpoint` (Codex, ADR-0012). */
   readonly sharesProcess: boolean;
   /** `regent set` reaches the running process; without it the Supervisor restarts it (not pi). */
   readonly liveSettings: boolean;
   /**
-   * A Child's own question (Claude's AskUserQuestion, Codex's `request_user_input`) is answered
+   * A child's own question (Claude's AskUserQuestion, Codex's `request_user_input`) is answered
    * by pointing it to `regent_ask` (#51). pi has no native question: its extension dialogs are
    * cancelled and reported for every Thread.
    */
   readonly redirectsChildQuestions: boolean;
   /**
-   * An interrupt clears the prompts queued behind the running turn, and the Driver reports each
-   * dropped (pi's `clear_queue`, Codex's `thread/queue/delete`). Claude's Driver leaves them to
+   * An interrupt clears the prompts queued behind the running turn, and the driver reports each
+   * dropped (pi's `clear_queue`, Codex's `thread/queue/delete`). Claude's driver leaves them to
    * Claude, which runs them after the interrupt.
    */
   readonly dropsQueuedPromptsOnInterrupt: boolean;
   /**
-   * The id the Harness records with each prompt and steer, rebuilt from the delivery id alone
+   * The id the harness records with each prompt and steer, rebuilt from the delivery id alone
    * (ADR-0017): Claude's message `uuid`, Codex's `clientUserMessageId`. pi records none.
    */
   readonly promptId: ((deliveryId: string) => string) | undefined;
   /**
-   * The Harness answers each prompt and steer (pi's RPC reply, Codex's JSON-RPC reply), so it can
+   * The harness answers each prompt and steer (pi's RPC reply, Codex's JSON-RPC reply), so it can
    * refuse one or leave it unanswered after its send (ADR-0017). Claude's input stream takes
    * every prompt with no reply.
    */
@@ -89,7 +89,7 @@ export const PI_FACTS: HarnessFacts = {
 
 let deliveries = 0;
 /**
- * A prompt for a delivery of its own, as the Supervisor hands one to a Driver. Its send is
+ * A prompt for a delivery of its own, as the Supervisor hands one to a driver. Its send is
  * recorded at once unless `handOver` says otherwise.
  */
 export const delivering = (
@@ -100,7 +100,7 @@ export const delivering = (
   return { deliveryId: `delivery:test-${deliveries}`, text, handOver };
 };
 
-/** The fake Driver's trait options that make it behave as a Harness with these facts. */
+/** The fake driver's trait options that make it behave as a harness with these facts. */
 export const fakeTraits = (facts: HarnessFacts): FakeDriverOptions => ({
   startsTurnOnPrompt: facts.turnStartsOnPrompt,
   sharesProcess: facts.sharesProcess,
@@ -110,58 +110,58 @@ export const fakeTraits = (facts: HarnessFacts): FakeDriverOptions => ({
   ...(facts.promptId === undefined ? {} : { promptId: facts.promptId }),
 });
 
-/** What the Harness was launched with, as the Harness reads its launch. */
+/** What the harness was launched with, as the harness reads its launch. */
 export interface Launched {
   readonly model: string | undefined;
   /** The session it was told to resume, if any. */
   readonly resumed: string | undefined;
-  /** The Role's `[launch] args` as they reached the Harness. */
+  /** The role's `[launch] args` as they reached the harness. */
   readonly roleArgs: ReadonlyArray<string>;
 }
 
-/** One Driver, started through its interface, with its Harness played by the test. */
+/** One driver, started through its interface, with its harness played by the test. */
 export interface ScriptedDriver {
   readonly start: (
     spec?: Partial<StartSpec>,
   ) => Effect.Effect<HeadlessProcess, DriverError | SessionLost, Scope.Scope>;
-  /** A session this Harness could resume, named as it names one. */
+  /** A session this harness could resume, named as it names one. */
   readonly sessionRef: string;
-  /** The session has a conversation the Harness can resume. */
+  /** The session has a conversation the harness can resume. */
   readonly seedSession: (sessionRef: string) => Effect.Effect<void>;
   /** The session's transcript or file is gone. */
   readonly loseSession: (sessionRef: string) => Effect.Effect<void>;
   /**
-   * The Harness runs this model when its launch names none, and reports it as it starts. Set
+   * The harness runs this model when its launch names none, and reports it as it starts. Set
    * before `start`: pi and Codex report their model only as the session opens.
    */
   readonly defaultModel: (model: string) => Effect.Effect<void>;
   /** How the newest process was launched. */
   readonly launched: Effect.Effect<Launched>;
-  /** Waits until the Harness has received this many prompts and steers, and returns them all. */
+  /** Waits until the harness has received this many prompts and steers, and returns them all. */
   readonly received: (count: number) => Effect.Effect<{
     readonly prompts: ReadonlyArray<string>;
     readonly steers: ReadonlyArray<string>;
   }>;
-  /** The ids the newest process's Harness recorded with its prompts and steers, in order. */
+  /** The ids the newest process's harness recorded with its prompts and steers, in order. */
   readonly promptIds: Effect.Effect<ReadonlyArray<string>>;
   readonly interrupts: Effect.Effect<number>;
   readonly harness: {
-    /** Under `answersWrites`: how the Harness answers its next prompt or steer. */
+    /** Under `answersWrites`: how the harness answers its next prompt or steer. */
     readonly answers?: {
       /** It refuses it, and holds nothing of it. */
       readonly refuseNext: Effect.Effect<void>;
       /** It takes it and never answers. */
       readonly withholdNext: Effect.Effect<void>;
     };
-    /** The Harness starts working on what it was given. */
+    /** The harness starts working on what it was given. */
     readonly beginTurn: Effect.Effect<void>;
-    /** The Harness finishes its turn, naming the prompts it consumed. */
+    /** The harness finishes its turn, naming the prompts it consumed. */
     readonly endTurn: (finalText: string, promptRefs: ReadonlyArray<string>) => Effect.Effect<void>;
-    /** The Harness stops its turn for the interrupt it got. */
+    /** The harness stops its turn for the interrupt it got. */
     readonly endInterruptedTurn: Effect.Effect<void>;
-    /** The Harness reads a steer into its running turn. */
+    /** The harness reads a steer into its running turn. */
     readonly readSteer: (ref: string) => Effect.Effect<void>;
-    /** The Harness asks a person a question of its own, and returns what it was told. */
+    /** The harness asks a person a question of its own, and returns what it was told. */
     readonly ask: (question: string) => Effect.Effect<string>;
     readonly exit: (code: number) => Effect.Effect<void>;
   };
@@ -170,7 +170,7 @@ export interface ScriptedDriver {
 export interface DriverEntry {
   readonly name: string;
   readonly facts: HarnessFacts;
-  /** A Role's `[launch] args` that this Harness accepts. */
+  /** A role's `[launch] args` that this harness accepts. */
   readonly roleArgs: ReadonlyArray<string>;
   readonly script: Effect.Effect<ScriptedDriver, never, Scope.Scope>;
 }
@@ -207,8 +207,8 @@ export const watchEvents = Effect.fn("watchEvents")(function* (process: Headless
 });
 
 /**
- * The fake Driver, made from a Harness's facts as the Daemon tests make it, with the test playing
- * its Harness through the fake's own controls.
+ * The fake driver, made from a harness's facts as the daemon tests make it, with the test playing
+ * its harness through the fake's own controls.
  */
 export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =>
   Effect.sync(() => {
@@ -256,7 +256,7 @@ export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =
           prompts: [...fakes.latest.prompts],
           steers: fakes.latest.steers.map((steer) => steer.text),
         })),
-      // The fake's refs stand for the ids, when it derives them as its Harness does.
+      // The fake's refs stand for the ids, when it derives them as its harness does.
       promptIds: Effect.sync(() =>
         traits.promptId === undefined
           ? []
@@ -264,7 +264,7 @@ export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =
       ),
       interrupts: Effect.sync(() => fakes.latest.interrupts),
       harness: {
-        // The fake plays its Driver, so it fails the write as its Driver would.
+        // The fake plays its driver, so it fails the write as its driver would.
         ...(facts.answersWrites
           ? {
               answers: {
@@ -273,8 +273,8 @@ export const scriptFake = (facts: HarnessFacts): Effect.Effect<ScriptedDriver> =
               },
             }
           : {}),
-        // Under `startsTurnOnPrompt` the prompt already opened the turn, and the Harness starting
-        // on it adds nothing, as the Claude Driver opens a turn once.
+        // Under `startsTurnOnPrompt` the prompt already opened the turn, and the harness starting
+        // on it adds nothing, as the Claude driver opens a turn once.
         beginTurn: latest((process) =>
           traits.startsTurnOnPrompt ? Effect.void : process.startTurn,
         ),

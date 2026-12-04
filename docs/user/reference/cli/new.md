@@ -2,7 +2,7 @@
 
 # regent new
 
-Create a Thread in a Project, or, outside every Project's directories, one with no Project that runs in this directory. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.
+Create a Thread in a project, or, outside every project's directories, one with no project that runs in this directory. With a message, the Thread runs its first turn on it, headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.
 
 ```sh
 regent new [flags] [<message>]
@@ -18,15 +18,15 @@ regent new [flags] [<message>]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
-| `--name` | `string` | Thread name. Defaults to the Role name (with --role) or the Harness name, plus a counter. |
-| `--role` | `string` | The Role to start from (`regent roles` lists them). Defaults to general. The flags below override its fields. |
-| `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's, else claude. |
-| `--model` | `string` | Model. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's defaults.model, else the Harness's own. |
-| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's, else auto. From an agent's shell, never broader than that agent's, nor, in another Project, than the default. |
-| `--attach` |  | Open the new Thread's TUI through its Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it. Off by default. |
-| `--here` |  | Run the Thread's TUI in this terminal instead of opening it through its Layout. Closing the TUI Detaches the Thread. Refused in an agent's shell. Off by default. |
-| `--rex-block` | `string` | The Rex block the Attach is asked from (its Origin), which the Layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
+| `--name` | `string` | Thread name. Defaults to the role name (with --role) or the harness name, plus a counter. |
+| `--role` | `string` | The role to start from (`regent roles` lists them). Defaults to general. The flags below override its fields. |
+| `--harness` | `claude \| pi \| codex` | Harness. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's, else claude. |
+| `--model` | `string` | Model. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's defaults.model, else the harness's own. |
+| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's, else auto. From an agent's shell, never broader than that agent's, nor, in another project, than the default. |
+| `--attach` |  | Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts headless, and its TUI joins it. Off by default. |
+| `--here` |  | Run the Thread's TUI in this terminal instead of opening it through its layout. Closing the TUI detaches the Thread. Refused in an agent's shell. Off by default. |
+| `--rex-block` | `string` | The Rex block the attach is asked from (its origin), which the layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

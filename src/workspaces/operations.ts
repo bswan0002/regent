@@ -1,4 +1,4 @@
-/** The Workspaces module's operations that clients call (`engine/Operation.ts`). */
+/** The workspaces module's operations that clients call (`engine/Operation.ts`). */
 import * as Schema from "effect/Schema";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
 import {
@@ -12,7 +12,7 @@ import {
 const LabelledStatus = Schema.Struct({ ...WorkspaceStatus.fields, thread: Schema.String });
 export type RemoveResult = typeof LabelledStatus.Type;
 
-/** `regent workspace rm <thread> [--force]`: only the user discards a kept Workspace. */
+/** `regent workspace rm <thread> [--force]`: only the user discards a kept workspace. */
 export const WorkspaceRemove = commandOperation(WORKSPACE_REMOVE, {
   payload: Schema.Struct({ force: Schema.optionalKey(Schema.Boolean) }),
   result: LabelledStatus,

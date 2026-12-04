@@ -72,7 +72,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
   );
   const stateFile = NodePath.join(home, ".claude.json");
 
-  // The checkout: a marketplace listing the plugin, the plugin, and both Adapters.
+  // The checkout: a marketplace listing the plugin, the plugin, and both adapters.
   writeJson(NodePath.join(repo, ".claude-plugin", "marketplace.json"), {
     name: "regent",
     plugins: [{ name: "regent", source: "./plugins/regent" }],
@@ -217,11 +217,11 @@ describe("regent doctor", () => {
         "claude-trust",
       ]);
       expect(check(report, "claude").summary).toContain("2.1.333");
-      expect(check(report, "daemon").summary).toContain("No Daemon is running");
+      expect(check(report, "daemon").summary).toContain("No daemon is running");
     }),
   );
 
-  it.live("warns about a git older than 2.43 only when a Project uses the wt preset", () =>
+  it.live("warns about a git older than 2.43 only when a project uses the wt preset", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       machine.command("git", "git version 2.39.5 (Apple Git-154)");
@@ -233,7 +233,7 @@ describe("regent doctor", () => {
         summary: `git 2.39.5 (${git}).`,
       });
 
-      // A Repo's .regent.toml may choose the preset, as the user's Project file may.
+      // A repo's .regent.toml may choose the preset, as the user's project file may.
       const root = NodePath.join(machine.host.home, "Dev", "site");
       machine.project("site", root);
       write(NodePath.join(root, ".regent.toml"), '[workspace]\npreset = "wt"\n');
@@ -246,7 +246,7 @@ describe("regent doctor", () => {
       expect(warned.fix).toContain("Homebrew's git first on PATH");
       expect(after.ok).toBe(true);
 
-      // So may the user's Project file.
+      // So may the user's project file.
       NodeFS.rmSync(NodePath.join(root, ".regent.toml"));
       expect(check(yield* runDoctor(machine.host), "git").status).toBe("ok");
       write(
@@ -266,7 +266,7 @@ describe("regent doctor", () => {
       NodeFS.rmSync(NodePath.join(machine.bin, "git"));
       expect(check(yield* runDoctor(machine.host), "git")).toMatchObject({
         status: "warn",
-        summary: "git is not on PATH, so no Delegate can get an isolated Workspace.",
+        summary: "git is not on PATH, so no delegate can get an isolated workspace.",
       });
     }),
   );
@@ -331,7 +331,7 @@ describe("regent doctor", () => {
     }),
   );
 
-  it.live("warns about a missing Harness no Project defaults to, and skips its other checks", () =>
+  it.live("warns about a missing harness no project defaults to, and skips its other checks", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       NodeFS.rmSync(NodePath.join(machine.bin, "pi"));
@@ -343,12 +343,12 @@ describe("regent doctor", () => {
       expect(check(report, "pi")).toEqual({
         id: "pi",
         status: "warn",
-        summary: "pi (`pi`) is not on PATH, so pi Threads cannot run. No Project defaults to pi.",
+        summary: "pi (`pi`) is not on PATH, so pi Threads cannot run. No project defaults to pi.",
         fix: "Install pi 0.84.4 or later and put it on PATH.",
       });
       expect(check(report, "codex")).toMatchObject({
         status: "warn",
-        summary: expect.stringContaining("No Project defaults to codex."),
+        summary: expect.stringContaining("No project defaults to codex."),
       });
       expect(report.checks.filter((c) => c.status !== "ok").map((c) => c.id)).toEqual([
         "pi",
@@ -360,7 +360,7 @@ describe("regent doctor", () => {
     }),
   );
 
-  it.live("fails a missing Harness a Project defaults to", () =>
+  it.live("fails a missing harness a project defaults to", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       const root = NodePath.join(machine.host.home, "Dev", "tools");
@@ -380,14 +380,14 @@ describe("regent doctor", () => {
   );
 
   it.live(
-    "fails a missing claude when a Project names no Harness, since Claude is the default",
+    "fails a missing claude when a project names no harness, since Claude is the default",
     () =>
       Effect.gen(function* () {
         const machine = yield* healthyMachine;
         NodeFS.rmSync(NodePath.join(machine.bin, "claude"));
         expect(check(yield* runDoctor(machine.host), "claude").status).toBe("fail");
 
-        // With no Project, nothing defaults to Claude.
+        // With no project, nothing defaults to Claude.
         NodeFS.rmSync(NodePath.join(machine.host.configDir, "projects", "app.toml"));
         const report = yield* runDoctor(machine.host);
         expect(check(report, "claude").status).toBe("warn");
@@ -396,7 +396,7 @@ describe("regent doctor", () => {
       }),
   );
 
-  it.live("fails a missing Codex Adapter", () =>
+  it.live("fails a missing Codex adapter", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "codex", "main.ts"));
@@ -631,7 +631,7 @@ describe("regent doctor", () => {
     }),
   );
 
-  it.live("reports a running Daemon's versions without starting one", () =>
+  it.live("reports a running daemon's versions without starting one", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       yield* bootDaemon({ stateDir: machine.host.stateDir });
@@ -642,7 +642,7 @@ describe("regent doctor", () => {
     }),
   );
 
-  it.live("warns about a Daemon from an older build", () =>
+  it.live("warns about a daemon from an older build", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       yield* bootDaemon({
@@ -657,7 +657,7 @@ describe("regent doctor", () => {
     }),
   );
 
-  it.live("warns about an installed Daemon that a checkout's build cannot be ordered against", () =>
+  it.live("warns about an installed daemon that a checkout's build cannot be ordered against", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       yield* bootDaemon({
@@ -668,14 +668,14 @@ describe("regent doctor", () => {
       const daemon = check(yield* runDoctor(machine.host), "daemon");
       expect(daemon).toMatchObject({
         status: "warn",
-        fix: "Run `regent daemon restart` to move the Daemon to this CLI's build, or run regent from the checkout or install that runs it.",
+        fix: "Run `regent daemon restart` to move the daemon to this CLI's build, or run Regent from the checkout or install that runs it.",
       });
       expect(daemon.summary).toContain(", build 0.3.0, which differs from this CLI's ");
       expect(daemon.summary).toContain("the two builds cannot be ordered");
     }),
   );
 
-  it.live("fails a Daemon on another protocol", () =>
+  it.live("fails a daemon on another protocol", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       yield* bootDaemon({
@@ -689,7 +689,7 @@ describe("regent doctor", () => {
   );
 
   it.live(
-    "warns about a Project outside every Claude-trusted folder, and never writes the trust records",
+    "warns about a project outside every Claude-trusted folder, and never writes the trust records",
     () =>
       Effect.gen(function* () {
         const machine = yield* healthyMachine;
@@ -729,7 +729,7 @@ const installedMachine = Effect.map(healthyMachine, (machine) => ({
 const CHECKOUT_FIX = /\bgit -C\b|\bgit pull\b|checkout/;
 
 describe("regent doctor from an install", () => {
-  it.live("passes the Adapter checks with Claude's marketplace added from the install", () =>
+  it.live("passes the adapter checks with Claude's marketplace added from the install", () =>
     Effect.gen(function* () {
       const machine = yield* installedMachine;
       const report = yield* runDoctor(machine.host);
@@ -751,7 +751,7 @@ describe("regent doctor from an install", () => {
     }),
   );
 
-  it.live("reinstalls regent for a missing Adapter, and never names git or a checkout", () =>
+  it.live("reinstalls regent for a missing adapter, and never names git or a checkout", () =>
     Effect.gen(function* () {
       const machine = yield* installedMachine;
       NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "pi", "extension.ts"));
@@ -829,7 +829,7 @@ describe("regent doctor from an install", () => {
 });
 
 describe("regent doctor CLI", () => {
-  it.live("prints JSON, exits nonzero when a check fails, and starts no Daemon", () =>
+  it.live("prints JSON, exits nonzero when a check fails, and starts no daemon", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
       // The CLI reads the real checkout and managed settings, but this home has no plugin.

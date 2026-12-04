@@ -1,30 +1,30 @@
 /**
- * Isolated Workspaces in the engine (#53): the names the Threads and Workspaces modules share, and
+ * Isolated workspaces in the engine (#53): the names the Threads and workspaces modules share, and
  * the helpers their deciders call, as `attention.ts` and `requests.ts` are called.
  *
- * An isolated Workspace is made by an effect after the Delegate commits, never by a decider:
- * `thread.delegate` records the Child with its Workspace `creating` and the Request open but not
+ * An isolated workspace is made by an effect after the delegate commits, never by a decider:
+ * `thread.delegate` records the child with its workspace `creating` and the Request open but not
  * sent, and enqueues `workspace.create`. The effect runs the provider and reports back with
  * `workspace.created`, whose decider marks it `ready` and sends the Request, or `failed`, which
- * archives the Child, drops its Request, and leaves no Workspace behind. Clients wait for that
- * outcome on the `workspace.settled` stream, so a Delegate whose Workspace fails still fails.
- * The effect is replay-safe: a Daemon restart mid-creation re-runs it, and it adopts what the
+ * archives the child, drops its Request, and leaves no workspace behind. Clients wait for that
+ * outcome on the `workspace.settled` stream, so a delegate whose workspace fails still fails.
+ * The effect is replay-safe: a daemon restart mid-creation re-runs it, and it adopts what the
  * first run made.
  *
  * Archiving a Thread (and each Thread an archive cascades to) asks for `workspace.cleanup`, which
- * inspects the Workspace and removes it only when clean and merged or pushed, else keeps it and
+ * inspects the workspace and removes it only when clean and merged or pushed, else keeps it and
  * raises `workspace-kept`. `regent workspace rm` asks for the same effect with the user's `--force`.
  *
  * Deviations, from t3code at commit 73c1866 and from #44:
  * - t3code's `ThreadLaunchService` claims the thread first and prepares its folder in a forked
- *   fiber, reporting a failure on the thread. regent's Delegate waits for the Workspace, so its
- *   caller learns of a failure from the Delegate itself (#44, story 107). The cost: an isolated
- *   Delegate returns once its Workspace is made, not at once (story 2), for up to the 10-minute
+ *   fiber, reporting a failure on the thread. regent's delegate waits for the workspace, so its
+ *   caller learns of a failure from the delegate itself (#44, story 107). The cost: an isolated
+ *   delegate returns once its workspace is made, not at once (story 2), for up to the 10-minute
  *   command timeout.
- * - "No Thread remains" (#44) holds for live Threads: the Child is archived, its Workspace
+ * - "No Thread remains" (#44) holds for live Threads: the child is archived, its workspace
  *   `failed`, and its name free. Its record stays, as every archived Thread's does, so `show`
  *   still explains it.
- * - A creation re-run after a Daemon restart adopts a worktree already on the branch instead of
+ * - A creation re-run after a daemon restart adopts a worktree already on the branch instead of
  *   running the user's command again, so work their command does after making the worktree is skipped.
  *   Re-running would fail on the existing branch instead.
  */
@@ -33,7 +33,7 @@ import { eventDefinition, newEvent } from "../engine/Event.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { Checkout, type WorkspacePlan } from "./providers.ts";
 
-/** A Workspace's lifecycle. Shared Workspaces are always `ready` and never removed. */
+/** A workspace's lifecycle. Shared workspaces are always `ready` and never removed. */
 export const WorkspaceState = Schema.Literals([
   "creating",
   "ready",
@@ -64,7 +64,7 @@ export const WorkspaceKept = eventDefinition("workspace.kept", {
   payload: Schema.Struct({ threadId: Schema.String, reason: Schema.String }),
 });
 
-/** Every Workspace event above: the settled stream reads the Workspace again after each. */
+/** Every workspace event above: the settled stream reads the workspace again after each. */
 export const WORKSPACE_EVENTS = [
   WorkspaceReady,
   WorkspaceFailed,
@@ -74,15 +74,15 @@ export const WORKSPACE_EVENTS = [
 ];
 
 /**
- * Hands a planned Workspace to its Thread (dispatches `WORKSPACE_BEGIN` on it), so the creation
- * runs on the Child's effect queue, not on its Parent's, which it would block.
+ * Hands a planned workspace to its Thread (dispatches `WORKSPACE_BEGIN` on it), so the creation
+ * runs on the child's effect queue, not on its parent's, which it would block.
  */
 export const WORKSPACE_START_EFFECT = "workspace.start";
 /** Queues the create effect on the Thread itself. */
 export const WORKSPACE_BEGIN = "workspace.begin";
 /** Runs the provider's `create`, then dispatches `WORKSPACE_CREATED`. */
 export const WORKSPACE_CREATE_EFFECT = "workspace.create";
-/** Inspects and removes (or keeps) a Workspace, then dispatches `WORKSPACE_CLEANED`. */
+/** Inspects and removes (or keeps) a workspace, then dispatches `WORKSPACE_CLEANED`. */
 export const WORKSPACE_CLEANUP_EFFECT = "workspace.cleanup";
 
 /** The create effect's report. */
@@ -92,12 +92,12 @@ export const WORKSPACE_CLEANED = "workspace.cleaned";
 /** `regent workspace rm <thread> [--force]`. The user only. */
 export const WORKSPACE_REMOVE = "workspace.remove";
 
-/** One event when a Thread's Workspace leaves `creating` or `removing`. */
+/** One event when a Thread's workspace leaves `creating` or `removing`. */
 export const WORKSPACE_SETTLED = "workspace.settled";
-/** Finds a Thread by ref among those with a Workspace to remove, archived ones included. */
+/** Finds a Thread by ref among those with a workspace to remove, archived ones included. */
 export const WORKSPACE_FIND = "workspace.find";
 
-/** How a Workspace stands, as the settled stream and Thread views report it. */
+/** How a workspace stands, as the settled stream and Thread views report it. */
 export const WorkspaceStatus = Schema.Struct({
   threadId: Schema.String,
   state: WorkspaceState,
@@ -111,7 +111,7 @@ export type WorkspaceStatus = typeof WorkspaceStatus.Type;
 
 export const isSettled = (state: WorkspaceState) => state !== "creating" && state !== "removing";
 
-/** What `thread.delegate` enqueues for an isolated Child. */
+/** What `thread.delegate` enqueues for an isolated child. */
 export const startEffect = (threadId: string, plan: WorkspacePlan): NewEffect => ({
   id: `effect:workspace:start:${threadId}`,
   type: WORKSPACE_START_EFFECT,
@@ -125,7 +125,7 @@ export const createEffect = (threadId: string, plan: WorkspacePlan): NewEffect =
 });
 
 /**
- * Asks for a cleanup of `threadId`'s Workspace. `force` and `explicit` come from `regent
+ * Asks for a cleanup of `threadId`'s workspace. `force` and `explicit` come from `regent
  * workspace rm`. The Thread is in the payload, so an archive that cascades from another Thread's
  * command can ask for it.
  */
@@ -138,13 +138,13 @@ export const cleanupEffect = (
   payload: input,
 });
 
-/** The columns a Workspace contribution reads. */
+/** The columns a workspace contribution reads. */
 export interface WorkspaceRow {
   readonly workspace_provider: string | null;
   readonly workspace_state: WorkspaceState | null;
 }
 
-/** Whether regent may ever remove this Thread's Workspace: it made it, and it is not gone. */
+/** Whether regent may ever remove this Thread's workspace: it made it, and it is not gone. */
 export const removable = (row: WorkspaceRow) =>
   row.workspace_provider !== null &&
   row.workspace_provider !== "shared" &&
@@ -152,8 +152,8 @@ export const removable = (row: WorkspaceRow) =>
   row.workspace_state !== "failed";
 
 /**
- * What archiving a Thread adds for its Workspace (#44, story 110): a cleanup of its own isolated
- * Workspace. Never for a shared one (story 113). `thread.archive` calls it per Thread it archives.
+ * What archiving a Thread adds for its workspace (#44, story 110): a cleanup of its own isolated
+ * workspace. Never for a shared one (story 113). `thread.archive` calls it per Thread it archives.
  */
 export const archiveCleanup = (
   commandId: string,
@@ -169,7 +169,7 @@ export const archiveCleanup = (
         ],
       };
 
-/** The `workspace-kept` Attention item's cause key for a Thread. */
+/** The `workspace-kept` attention item's cause key for a Thread. */
 export const keptCause = (threadId: string) => `workspace-kept:${threadId}`;
 
 export type { Checkout };

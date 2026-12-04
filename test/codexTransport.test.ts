@@ -1,8 +1,8 @@
 /**
- * The Codex Driver on its real transport (`../src/codex/appServer/transport.ts`): a
+ * The Codex driver on its real transport (`../src/codex/appServer/transport.ts`): a
  * `codex app-server` process on a unix socket, played by `fixtures/fake-codex.ts`, so no model
  * runs. These cover what the scripted app-server cannot: the command line, the WebSocket
- * framing, the socket, and the process's stop and exit. What the Driver does with Codex's
+ * framing, the socket, and the process's stop and exit. What the driver does with Codex's
  * records is in `codexDriver.test.ts`. They run on the live clock: they spawn real processes.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -52,7 +52,7 @@ const start = (launchArgs: ReadonlyArray<string> = []) =>
     return { spawned, events, launched, dir };
   });
 
-describe("the Codex Driver's transport", () => {
+describe("the Codex driver's transport", () => {
   it.live(
     "runs a turn over a WebSocket on the app-server's unix socket, then stops it and removes the socket",
     () =>
@@ -66,7 +66,7 @@ describe("the Codex Driver's transport", () => {
         const { argv, cwd } = launched();
         expect(argv.slice(0, 2)).toEqual(["app-server", "--listen"]);
         expect(argv[2]).toMatch(/^unix:\/\/.*\/s\.sock$/);
-        // A Role's args, ahead of regent's own.
+        // A role's args, ahead of regent's own.
         expect(argv.slice(3)).toEqual([
           "-c",
           "model_verbosity=low",
@@ -92,7 +92,7 @@ describe("the Codex Driver's transport", () => {
         const exit = yield* spawned.stop;
         expect(isAlive(spawned.pid)).toBe(false);
         expect(exit.detail).toMatch(/exited/);
-        // Gone with the process, before the scope closes: a Daemon may exit first.
+        // Gone with the process, before the scope closes: a daemon may exit first.
         expect(NodeFS.existsSync(NodePath.dirname(socket))).toBe(false);
         yield* events.all;
       }).pipe(Effect.scoped),
@@ -101,7 +101,7 @@ describe("the Codex Driver's transport", () => {
   it.live("reports an app-server that exits by itself, and ends its events", () =>
     Effect.gen(function* () {
       const { spawned, events } = yield* start();
-      // The pid this test's Driver spawned.
+      // The pid this test's driver spawned.
       process.kill(spawned.pid, "SIGKILL");
       const exit = yield* spawned.exited;
       expect(exit.detail).toMatch(/exited/);

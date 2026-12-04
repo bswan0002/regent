@@ -1,7 +1,7 @@
 /**
- * Approvals (ticket #12), driven over the Daemon socket as the CLI drives them. A fake Claude
- * Driver plays `canUseTool`: it holds a tool call, reports it, and records the answer it gets.
- * The Adapter plugin's real hook script reports turn ends.
+ * Approvals (ticket #12), driven over the daemon socket as the CLI drives them. A fake Claude
+ * driver plays `canUseTool`: it holds a tool call, reports it, and records the answer it gets.
+ * The adapter plugin's real hook script reports turn ends.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -35,7 +35,7 @@ const setup = (
     });
     const fake = world[harness];
     const { dispatch, query: query_, notifier } = world;
-    /** Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249). */
+    /** Queries, and the daemon commands no verb runs. Verbs run through `verbs` (#249). */
     const regent = {
       show: world.regent.show,
       attention: world.regent.attention,
@@ -50,7 +50,7 @@ const setup = (
     };
     /** Wakes the Thread, so it has a process. */
     const wake = (threadId: string) => world.wake(fake, threadId, "Write the file.");
-    /** Wakes the Thread and has its process ask for an Approval; returns the Approval's id. */
+    /** Wakes the Thread and has its process ask for an approval; returns the approval's id. */
     const requestApproval = (threadId: string, requestId = "toolu_1") =>
       Effect.gen(function* () {
         const process =
@@ -64,7 +64,7 @@ const setup = (
         yield* process.handled;
         yield* world.drain();
         const detail = yield* regent.show(threadId);
-        // A tool call's input is the Harness's own, so the view keeps it unknown.
+        // A tool call's input is the harness's own, so the view keeps it unknown.
         expect(detail.approvals.at(-1)!.input).toMatchObject({ file_path: "/tmp/out.txt" });
         return { process, approvalId: detail.approvals.at(-1)!.id };
       });
@@ -100,7 +100,7 @@ const hook = (process: FakeProcess, event: string, input: Record<string, unknown
 const openItems = (items: ReadonlyArray<AttentionItemView>, kind: string) =>
   items.filter((item) => item.kind === kind);
 
-describe("an Approval", () => {
+describe("an approval", () => {
   it.effect("is raised for a held tool call, blocks the Thread, and notifies the user", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
@@ -173,7 +173,7 @@ describe("an Approval", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses an answer to an Approval that is unknown or already answered", () =>
+  it.effect("refuses an answer to an approval that is unknown or already answered", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -183,7 +183,7 @@ describe("an Approval", () => {
           fixture.dispatch("approval.answer", { approvalId, decision: "allow" }, "other"),
         ),
       ).toMatchObject({
-        error: { code: "rejected", message: expect.stringContaining("No Approval") },
+        error: { code: "rejected", message: expect.stringContaining("No approval") },
       });
       yield* fixture.regent.answer(approvalId, { decision: "deny" });
       expect(
@@ -194,7 +194,7 @@ describe("an Approval", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is answered only from the CLI, never by an agent's Adapter or hook", () =>
+  it.effect("is answered only from the CLI, never by an agent's adapter or hook", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -216,7 +216,7 @@ describe("an Approval", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a request from a process that does not hold the Lease", () =>
+  it.effect("refuses a request from a process that does not hold the lease", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -238,7 +238,7 @@ describe("an Approval", () => {
   );
 });
 
-describe("an interrupt to a Thread blocked on an Approval", () => {
+describe("an interrupt to a Thread blocked on an approval", () => {
   it.effect("from an agent queues instead, so the agent cannot withdraw the user's call", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
@@ -262,14 +262,14 @@ describe("an interrupt to a Thread blocked on an Approval", () => {
       );
       expect(sent).toMatchObject({
         outcome: "queued",
-        fallback: expect.stringContaining("Approval"),
+        fallback: expect.stringContaining("approval"),
       });
       expect(process.interrupts).toBe(0);
       expect((yield* fixture.regent.show(thread.id)).turnState).toBe("blocked-on-approval");
     }).pipe(Effect.scoped),
   );
 
-  it.effect("from the user cancels the Approval, raising nothing and blocking nothing", () =>
+  it.effect("from the user cancels the approval, raising nothing and blocking nothing", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -293,8 +293,8 @@ describe("an interrupt to a Thread blocked on an Approval", () => {
   );
 });
 
-describe("an Approval that can no longer be answered", () => {
-  it.effect("expires at its turn's end, raises an item, and blocks Continuation", () =>
+describe("an approval that can no longer be answered", () => {
+  it.effect("expires at its turn's end, raises an item, and blocks continuation", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -320,9 +320,9 @@ describe("an Approval that can no longer be answered", () => {
     }).pipe(Effect.scoped),
   );
 
-  // Codex withdraws its Approvals too, so the reason names no Harness (#346).
+  // Codex withdraws its approvals too, so the reason names no harness (#346).
   it.effect.each(["claude", "codex"] as const)(
-    "expires when the %s Harness withdraws the call",
+    "expires when the %s harness withdraws the call",
     (harness) =>
       Effect.gen(function* () {
         const fixture = yield* setup({ harness });
@@ -333,7 +333,7 @@ describe("an Approval that can no longer be answered", () => {
         yield* fixture.drain();
         const items = openItems(yield* fixture.regent.attention(), "approval-expired");
         expect(items).toHaveLength(1);
-        expect(items[0]!.summary).toContain("the Harness withdrew the request");
+        expect(items[0]!.summary).toContain("the harness withdrew the request");
         expect(items[0]!.summary).not.toContain("Claude withdrew");
       }).pipe(Effect.scoped),
   );
@@ -349,8 +349,8 @@ describe("an Approval that can no longer be answered", () => {
       yield* fixture.drain();
       const items = yield* fixture.regent.attention();
       expect(openItems(items, "approval-expired")).toHaveLength(1);
-      expect(items[0]!.summary).toContain("its Headless process exited");
-      // The tool call never ran, so Continuation waits for the user.
+      expect(items[0]!.summary).toContain("its headless process exited");
+      // The tool call never ran, so continuation waits for the user.
       expect(fixture.fake.processes).toHaveLength(1);
       expect((yield* fixture.regent.show(thread.id)).turnState).toBe("cut-off");
     }).pipe(Effect.scoped),
@@ -388,7 +388,7 @@ describe("an Approval that can no longer be answered", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("expires on a Daemon restart that finds its process gone", () =>
+  it.effect("expires on a daemon restart that finds its process gone", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;
       const before = yield* Scope.fork(yield* Effect.scope, "sequential");
@@ -420,7 +420,7 @@ describe("an Approval that can no longer be answered", () => {
       );
       const items = yield* fixture.regent.attention();
       expect(openItems(items, "approval-expired")[0]).toMatchObject({
-        summary: expect.stringContaining("the Daemon restarted"),
+        summary: expect.stringContaining("the daemon restarted"),
       });
     }).pipe(Effect.scoped),
   );
@@ -438,8 +438,8 @@ describe("an Approval that can no longer be answered", () => {
   );
 });
 
-describe("requests for a person that are not Approvals", () => {
-  it.effect("become Attention items showing what Claude asked", () =>
+describe("requests for a person that are not approvals", () => {
+  it.effect("become attention items showing what Claude asked", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -461,7 +461,7 @@ describe("requests for a person that are not Approvals", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("become Attention items showing every question Codex asked", () =>
+  it.effect("become attention items showing every question Codex asked", () =>
     Effect.gen(function* () {
       const fixture = yield* setup({ harness: "codex" });
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -479,7 +479,7 @@ describe("requests for a person that are not Approvals", () => {
 });
 
 describe("the PermissionRequest hook", () => {
-  it.effect("never answers, and records nothing, while the Thread runs Headless", () =>
+  it.effect("never answers, and records nothing, while the Thread runs headless", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -497,7 +497,7 @@ describe("the PermissionRequest hook", () => {
 });
 
 describe("regent set", () => {
-  it.effect("changes the model and Permission mode, live in a running Claude process", () =>
+  it.effect("changes the model and permission mode, live in a running Claude process", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -528,7 +528,7 @@ describe("regent set", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records a pi Thread's Permission mode without enforcing it, and restarts pi", () =>
+  it.effect("records a pi Thread's permission mode without enforcing it, and restarts pi", () =>
     Effect.gen(function* () {
       const fixture = yield* setup({ harness: "pi", driver: { noLiveSettings: true } });
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -548,7 +548,7 @@ describe("regent set", () => {
       yield* fixture.drain();
       expect(fixture.fake.processes).toHaveLength(2);
       expect(fixture.fake.latest.spec).toMatchObject({ model: "model-b", permissionMode: "plan" });
-      // A Permission mode alone is only recorded: pi keeps running.
+      // A permission mode alone is only recorded: pi keeps running.
       const second = fixture.fake.latest;
       yield* second.startTurn;
       yield* second.endTurn("completed", "Done.");

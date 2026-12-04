@@ -1,7 +1,7 @@
 /**
  * `regent tui` in a process of its own, as `tuiExit.process.test.ts` runs it: the real app and
  * `runFullScreen` under `NodeRuntime.runMain`, as the CLI runs them, on a terminal that writes to
- * stdout. No Daemon: the fleet never loads. Each line on stdin is `crash`, which throws an uncaught
+ * stdout. No daemon: the fleet never loads. Each line on stdin is `crash`, which throws an uncaught
  * error, or a JSON string the terminal types.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Plays a terminal on this process's stdout.

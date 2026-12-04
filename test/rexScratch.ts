@@ -10,7 +10,7 @@
  * it again, so it is in no process group or process tree of the test run, and a stop that kills
  * the run's group or tree leaves it to do its work.
  *
- * Prior art: t3code has no live Rex suite. #371 keys test Daemons to their runner's life the same
+ * Prior art: t3code has no live Rex suite. #371 keys test daemons to their runner's life the same
  * way.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives the real `rex` CLI.

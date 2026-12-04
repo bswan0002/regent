@@ -1,13 +1,13 @@
 /**
  * `regent doctor`: finds setup problems before they bite, and prints the fix for each (#15).
  * It only reads: it never runs sudo, edits Claude's config or trust records, or starts the
- * Daemon.
+ * daemon.
  *
  * Follows t3code's provider health probes (`apps/server/src/provider/ClaudeProvider.ts:708-790`,
  * `packages/provider-core/src/server/snapshotProbe.ts:155-203`, commit 73c1866): run
  * `<cli> --version` with a timeout, parse the first `x.y.z`, and report a status with a message
- * for each check rather than failing on the first. Each Harness's checks come from its entry in
- * the Harness registry (ADR-0010); shared helpers are in `./probe.ts`. Deviations:
+ * for each check rather than failing on the first. Each harness's checks come from its entry in
+ * the harness registry (ADR-0010); shared helpers are in `./probe.ts`. Deviations:
  * - t3code's `doctor` command (`apps/server/src/cli/doctor.ts`) inspects and repairs its
  *   database. regent's has nothing to repair yet, so it diagnoses only, and its checks are the
  *   ones #1 (story 95, 96) names.
@@ -46,7 +46,7 @@ import {
 
 export type { Check, CheckStatus, DoctorHost } from "./probe.ts";
 
-/** package.json `engines.node`, the Node that runs the CLI and the Daemon (ADR-0009). */
+/** package.json `engines.node`, the Node that runs the CLI and the daemon (ADR-0009). */
 const MIN_NODE_VERSION = packageJson.engines.node.replace(/^>=\s*/, "");
 
 const DAEMON_TIMEOUT = Duration.seconds(5);
@@ -80,7 +80,7 @@ const nodeCheck = (host: DoctorHost): Check =>
     : {
         id: "node",
         status: "fail",
-        summary: `Node ${host.nodeVersion} is older than ${MIN_NODE_VERSION}, which regent needs to run TypeScript directly.`,
+        summary: `Node ${host.nodeVersion} is older than ${MIN_NODE_VERSION}, which Regent needs to run TypeScript directly.`,
         fix: `Install Node ${MIN_NODE_VERSION} or later, for example \`nvm install 24\`.`,
       };
 
@@ -121,8 +121,8 @@ const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost) {
 });
 
 /**
- * The git first on PATH (#82). Isolated Workspaces need git; the wt preset needs git
- * 2.43 or newer, so an older one warns only when a Project uses the preset.
+ * The git first on PATH (#82). Isolated workspaces need git; the wt preset needs git
+ * 2.43 or newer, so an older one warns only when a project uses the preset.
  */
 const gitCheck = Effect.fn("doctor.gitCheck")(function* (
   host: DoctorHost,
@@ -134,7 +134,7 @@ const gitCheck = Effect.fn("doctor.gitCheck")(function* (
     return {
       id: "git",
       status: "warn",
-      summary: "git is not on PATH, so no Delegate can get an isolated Workspace.",
+      summary: "git is not on PATH, so no delegate can get an isolated workspace.",
       fix: "Install git, for example `brew install git`, and put it on PATH.",
     } satisfies Check;
   }
@@ -163,7 +163,7 @@ const gitCheck = Effect.fn("doctor.gitCheck")(function* (
 const checkLogFix = (host: DoctorHost) =>
   `Check ${statePaths(host.stateDir).log}, then \`regent daemon stop\`.`;
 
-/** Reads the Daemon's handshake without starting one: doctor diagnoses, it does not launch. */
+/** Reads the daemon's handshake without starting one: doctor diagnoses, it does not launch. */
 const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost) {
   const socket = statePaths(host.stateDir).socket;
   const welcome = yield* Connection.connect(socket, { client: "cli" }).pipe(
@@ -180,13 +180,13 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
           ? ({
               id: "daemon",
               status: "fail",
-              summary: `The Daemon socket ${socket} cannot be reached (${error.detail}).`,
+              summary: `The daemon socket ${socket} cannot be reached (${error.detail}).`,
               fix: `Check the permissions on ${host.stateDir}, or set REGENT_STATE_DIR to a directory you own.`,
             } satisfies Check)
           : ({
               id: "daemon",
               status: "ok",
-              summary: `No Daemon is running on ${socket}; the next regent command starts one.`,
+              summary: `No daemon is running on ${socket}; the next Regent command starts one.`,
             } satisfies Check);
       case "SocketPathTooLong":
         return {
@@ -199,14 +199,14 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
         return {
           id: "daemon",
           status: "fail",
-          summary: `The Daemon on ${socket} refused this CLI: ${error.message}`,
+          summary: `The daemon on ${socket} refused this CLI: ${error.message}`,
           fix: "regent daemon restart",
         } satisfies Check;
       case "ConnectionLost":
         return {
           id: "daemon",
           status: "fail",
-          summary: `The Daemon on ${socket} closed the connection before its handshake.`,
+          summary: `The daemon on ${socket} closed the connection before its handshake.`,
           fix: checkLogFix(host),
         } satisfies Check;
     }
@@ -215,7 +215,7 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
     return {
       id: "daemon",
       status: "fail",
-      summary: `The Daemon on ${socket} did not answer within ${Duration.format(DAEMON_TIMEOUT)}.`,
+      summary: `The daemon on ${socket} did not answer within ${Duration.format(DAEMON_TIMEOUT)}.`,
       fix: checkLogFix(host),
     } satisfies Check;
   }
@@ -227,7 +227,7 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
       return {
         id: "daemon",
         status: "warn",
-        summary: `${running}, older than this CLI's ${cli}. The next regent command restarts it if it is idle; while it is busy, commands use it as is.`,
+        summary: `${running}, older than this CLI's ${cli}. The next Regent command restarts it if it is idle; while it is busy, commands use it as is.`,
         fix: "regent daemon restart",
       } satisfies Check;
     case "newer":
@@ -237,15 +237,15 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
         summary: `${running}, newer than this CLI's ${cli}.`,
         fix:
           host.layout === "checkout"
-            ? "Run regent from the checkout or install that runs the Daemon, or update this one."
+            ? "Run Regent from the checkout or install that runs the daemon, or update this one."
             : REINSTALL_FIX,
       } satisfies Check;
     case "unordered":
       return {
         id: "daemon",
         status: "warn",
-        summary: `${running}, which differs from this CLI's ${cli}, and the two builds cannot be ordered, so no regent command restarts it.`,
-        fix: "Run `regent daemon restart` to move the Daemon to this CLI's build, or run regent from the checkout or install that runs it.",
+        summary: `${running}, which differs from this CLI's ${cli}, and the two builds cannot be ordered, so no Regent command restarts it.`,
+        fix: "Run `regent daemon restart` to move the daemon to this CLI's build, or run Regent from the checkout or install that runs it.",
       } satisfies Check;
     case "same":
       return { id: "daemon", status: "ok", summary: `${running}.` } satisfies Check;
@@ -253,8 +253,8 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
 });
 
 /**
- * A Harness's machine checks, and its per-Project checks reported after every machine check. One
- * whose CLI is not on PATH, and that no Project defaults to, is only a warning, and its other
+ * A harness's machine checks, and its per-project checks reported after every machine check. One
+ * whose CLI is not on PATH, and that no project defaults to, is only a warning, and its other
  * checks are dropped: a Claude-only user needs neither pi nor Codex.
  */
 const harnessChecks = Effect.fn("doctor.harnessChecks")(function* (
@@ -271,7 +271,7 @@ const harnessChecks = Effect.fn("doctor.harnessChecks")(function* (
   const missing: Check = {
     ...cli,
     status: "warn",
-    summary: `${cli.summary} No Project defaults to ${harness.name}.`,
+    summary: `${cli.summary} No project defaults to ${harness.name}.`,
   };
   return { machine: [missing], perProject: [] };
 });
@@ -282,7 +282,7 @@ export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
   harnesses: ReadonlyArray<HarnessDefinition> = BUILT_IN_HARNESSES,
 ) {
   const projects = Config.load(host.configDir).projects;
-  // A Project that names no Harness gets the first, as a Thread created in it does.
+  // A project that names no harness gets the first, as a Thread created in it does.
   const defaults = new Set(
     projects.map((project) => project.defaults.harness ?? harnesses[0]?.name),
   );

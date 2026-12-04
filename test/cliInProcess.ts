@@ -1,5 +1,5 @@
 /**
- * The CLI's test adapter: runs `regent <args>` in-process against a world's Daemon, as
+ * The CLI's test adapter: runs `regent <args>` in-process against a world's daemon, as
  * `bin/regent.ts` runs it against the real process, and returns what a user would see. Prior art:
  * t3code's `apps/server/src/cli/doctor.test.ts`, `Command.runWith` with `TestConsole`.
  */
@@ -31,10 +31,10 @@ export interface CliRun {
 export interface CliOptions {
   /**
    * The shell's whole environment, beside `REGENT_STATE_DIR`, which names the world's. Nothing
-   * comes from this process's, so the shell is the user's unless it sets an agent's or a Hook's variables.
+   * comes from this process's, so the shell is the user's unless it sets an agent's or a hook's variables.
    */
   readonly env?: ShellEnv;
-  /** Defaults to the world's root, which is in no Project. */
+  /** Defaults to the world's root, which is in no project. */
   readonly cwd?: string;
   /** What the CLI reads on stdin, in full. Defaults to nothing: stdin is empty. */
   readonly stdin?: string;
@@ -71,8 +71,8 @@ const parsedOutput = (args: ReadonlyArray<string>, result: CliRun) => {
 };
 
 /**
- * The CLI against `world`'s running Daemon. `starts` lists each state directory a command asked
- * to start a Daemon in: the launcher only records it, and that start fails.
+ * The CLI against `world`'s running daemon. `starts` lists each state directory a command asked
+ * to start a daemon in: the launcher only records it, and that start fails.
  */
 export const makeCli = (world: { readonly root: string; readonly stateDir: string }) => {
   const starts: Array<string> = [];
@@ -82,7 +82,7 @@ export const makeCli = (world: { readonly root: string; readonly stateDir: strin
         starts.push(paths.stateDir);
         return { pid: undefined, code: 1 };
       }),
-    stop: () => Effect.die(new Error("The test CLI never stops its world's Daemon.")),
+    stop: () => Effect.die(new Error("The test CLI never stops its world's daemon.")),
   };
 
   const run = (
@@ -167,7 +167,7 @@ socket.end(JSON.stringify({ argv: process.argv.slice(2), env: process.env, cwd: 
 
 /**
  * Puts a `regent` in `dir` that runs each call in this process, through `cli`, with the caller's
- * argv, environment and cwd: for scripts that call `regent` back, such as Hooks. Each call starts
+ * argv, environment and cwd: for scripts that call `regent` back, such as hooks. Each call starts
  * a small Node client, not the CLI, which takes about a second to start (#294).
  */
 export const regentInProcess = (cli: ReturnType<typeof makeCli>, dir: string) =>

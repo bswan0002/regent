@@ -1,7 +1,7 @@
 /**
  * The Supervisor's turn, delivery, and steer bookkeeping, one input at a time (#250). Each row is
  * an ordering of inputs, as the event pump and a steer or prompt call could interleave them, and
- * the outputs each input gives. A new ordering case is a row here, not a fake-Driver flag.
+ * the outputs each input gives. A new ordering case is a row here, not a fake-driver flag.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Tracker from "../src/headless/processTracker.ts";
@@ -86,7 +86,7 @@ describe("the process tracker", () => {
         turnStarted,
         steerQueued("s1", "d1"),
         turnEnded(),
-        // The Harness now holds it as a prompt, so dropping it returns the delivery.
+        // The harness now holds it as a prompt, so dropping it returns the delivery.
         { type: "input-dropped", ref: "s1" },
       ],
       outputs: [
@@ -192,7 +192,7 @@ describe("the process tracker", () => {
       outputs: [["cancel-idle"], ["cancel-idle"], [], ["turn-ended", result("g:1", [])]],
     },
     {
-      ordering: "a prompt the Harness handled without a turn lets the process idle",
+      ordering: "a prompt the harness handled without a turn lets the process idle",
       source: Tracker.DRIVER_TURNS,
       inputs: [
         { type: "prompt-writing", deliveryId: "d1" },
@@ -256,7 +256,7 @@ describe("the process tracker", () => {
 
   describe("what both turn sources do at a turn's end (#268)", () => {
     const BOTH_SOURCES = [
-      ["a Driver", Tracker.DRIVER_TURNS],
+      ["a driver", Tracker.DRIVER_TURNS],
       ["a hook-ledger", Tracker.HOOK_TURNS],
     ] as const;
 
@@ -276,7 +276,7 @@ describe("the process tracker", () => {
   });
 
   describe("what differs between the turn sources", () => {
-    it("only a Driver turn's end clears a prompt the Harness already accepted", () => {
+    it("only a driver turn's end clears a prompt the harness already accepted", () => {
       const inputs = [
         turnStarted,
         { type: "prompt-writing", deliveryId: "d2" } as const,

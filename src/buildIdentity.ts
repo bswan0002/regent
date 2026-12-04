@@ -1,9 +1,9 @@
 /**
- * Which build of regent a process runs, so a CLI can tell an older Daemon from a newer one (#25).
+ * Which build of regent a process runs, so a CLI can tell an older daemon from a newer one (#25).
  *
  * In a git checkout the build is `<short hash>@<committer timestamp of HEAD>`. The timestamp
  * changes on every merge and orders builds, so a worktree on an older base never counts as
- * newer than the Daemon. An installed package's build is the version `vp run build:package`
+ * newer than the daemon. An installed package's build is the version `vp run build:package`
  * stamped into its package.json (#399): a release's, or for a build given none, a local build's
  * (`localVersion`), which orders below every release. Installs order by version, as t3code's
  * installed services do (`compareExactServiceVersions`, `apps/server/src/cloud/serviceProtocol.ts:209`).
@@ -119,7 +119,7 @@ const compareVersions = (a: RegExpExecArray, b: RegExpExecArray): number => {
  * Orders two builds. Commit builds order by committer timestamp, and versions by semver
  * precedence, except that a local build is older than every release. A commit build and a version, anything
  * that does not parse, and two different builds of equal rank are unordered: the CLI never
- * restarts a Daemon it cannot prove older.
+ * restarts a daemon it cannot prove older.
  */
 export const orderBuilds = (a: string, b: string): BuildOrder => {
   if (a === b) return "same";

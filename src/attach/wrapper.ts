@@ -1,26 +1,26 @@
 /**
- * The attached-run wrapper (#1, "Attach / Detach and the attached-run wrapper"), which is
- * `regent attach <thread> --here` (ADR-0013): what a Layout runs in the Rex block, and what the user
+ * The attached-run wrapper (#1, "attach / detach and the attached-run wrapper"), which is
+ * `regent attach <thread> --here` (ADR-0013): what a layout runs in the Rex block, and what the user
  * can type in any terminal.
  *
- * `claimHere` asks for the Attach with `here`, which claims the Attach a Layout started for the
- * Thread or starts its own, waits until the Headless process has handed it off, and reports
+ * `claimHere` asks for the attach with `here`, which claims the attach a layout started for the
+ * Thread or starts its own, waits until the headless process has handed it off, and reports
  * `attach.wrapper-ready` with a token it made, getting the TUI's command line back. `runTui`
  * then starts the TUI as its child with regent's launch env, reports the TUI's pid, waits, and
- * reports its exit, which Detaches the Thread. The Lease thus holds a real pid, and the exit is
+ * reports its exit, which detaches the Thread. The lease thus holds a real pid, and the exit is
  * reported even when the Rex block is closed: the wrapper ignores the SIGHUP that closing it
  * sends, outlives the TUI, and only then exits.
  *
- * While the TUI runs, the wrapper listens on `attach.instructions`, again after a Daemon
+ * While the TUI runs, the wrapper listens on `attach.instructions`, again after a daemon
  * restart, for `regent detach`'s close (#177): it hangs up the TUI, as closing the Rex block
- * would, and its exit report runs the usual Detach.
+ * would, and its exit report runs the usual detach.
  *
- * The exit report is retried, starting the Daemon if it is gone, so a TUI that outlives a Daemon
- * restart still Detaches. t3code has no counterpart (ADR-0003); its provider processes are the
+ * The exit report is retried, starting the daemon if it is gone, so a TUI that outlives a daemon
+ * restart still detaches. t3code has no counterpart (ADR-0003); its provider processes are the
  * server's own children.
  *
  * Deviation from #156 ("the launch token reaches it over the socket"): the wrapper makes the
- * token and sends it in its first report, so the Daemon keeps only its hash and no stored
+ * token and sends it in its first report, so the daemon keeps only its hash and no stored
  * command result holds it.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The wrapper runs the TUI as a child with an inherited terminal, which only node:child_process gives.
@@ -56,7 +56,7 @@ const EXIT_REPORT_ATTEMPTS = 10;
 /** How long a TUI told to close has after the hangup before it is killed. */
 const CLOSE_GRACE = Duration.seconds(10);
 
-/** How long the wrapper waits to listen again for instructions when the Daemon is gone. */
+/** How long the wrapper waits to listen again for instructions when the daemon is gone. */
 const LISTEN_RETRY = Duration.seconds(1);
 
 export class WrapperFailed extends Schema.TaggedError<WrapperFailed>()("WrapperFailed", {
@@ -72,7 +72,7 @@ export interface TuiExit {
   readonly signal: string | null;
 }
 
-/** The Attach this wrapper took, with the token that proves it. */
+/** The attach this wrapper took, with the token that proves it. */
 export interface Claimed {
   readonly _tag: "Claimed";
   readonly threadId: string;
@@ -82,20 +82,20 @@ export interface Claimed {
   readonly attach: AttachResult;
 }
 
-/** The Thread is already Attached elsewhere: its block was focused, when regent knows it. */
+/** The Thread is already attached elsewhere: its block was focused, when regent knows it. */
 export interface Elsewhere {
   readonly _tag: "Elsewhere";
   readonly attach: AttachResult;
 }
 
 export interface ClaimOptions {
-  /** The Rex block the Attach was asked from (`--rex-block`, else `REX_BLOCK`). */
+  /** The Rex block the attach was asked from (`--rex-block`, else `REX_BLOCK`). */
   readonly origin?: string | undefined;
-  /** The Rex block this process runs in (`REX_BLOCK`), so a later Attach can focus it. */
+  /** The Rex block this process runs in (`REX_BLOCK`), so a later attach can focus it. */
   readonly block?: string | undefined;
 }
 
-/** Asks for the Attach `--here`: it claims the Thread's pending Attach, or starts its own. */
+/** Asks for the attach `--here`: it claims the Thread's pending attach, or starts its own. */
 const askHere = (daemon: DaemonClient.DaemonClient, threadId: string, origin: string | undefined) =>
   daemon.dispatch(
     ThreadAttach,
@@ -104,7 +104,7 @@ const askHere = (daemon: DaemonClient.DaemonClient, threadId: string, origin: st
   );
 
 /**
- * Waits until the asked-for Attach is ready for its TUI, then reports this process as its
+ * Waits until the asked-for attach is ready for its TUI, then reports this process as its
  * wrapper with a token it makes.
  */
 export const claimAsked = Effect.fn("wrapper.claimAsked")(function* (
@@ -119,11 +119,11 @@ export const claimAsked = Effect.fn("wrapper.claimAsked")(function* (
     .subscribe(AttachClaimable, { threadId, attachId })
     .pipe(Stream.runHead);
   if (settled._tag === "None") {
-    return yield* new WrapperFailed({ detail: "The Daemon ended attach.claimable early." });
+    return yield* new WrapperFailed({ detail: "The daemon ended attach.claimable early." });
   }
   if (settled.value.state === "ended") {
     return yield* new WrapperFailed({
-      detail: `The Attach ended before its TUI started: ${settled.value.detail}.`,
+      detail: `The attach ended before its TUI started: ${settled.value.detail}.`,
     });
   }
   const token = newToken();
@@ -141,14 +141,14 @@ export const claimAsked = Effect.fn("wrapper.claimAsked")(function* (
     )
     .pipe(
       Effect.mapError(
-        (error) => new WrapperFailed({ detail: `regent refused the Attach: ${error.message}` }),
+        (error) => new WrapperFailed({ detail: `Regent refused the attach: ${error.message}` }),
       ),
     );
   return { _tag: "Claimed", threadId, attachId, token, launch, attach } satisfies Claimed;
 });
 
 /**
- * Claims the Thread's Attach for a TUI this process runs: the client half of
+ * Claims the Thread's attach for a TUI this process runs: the client half of
  * `regent attach --here`.
  */
 export const claimHere = (
@@ -201,12 +201,12 @@ const runChild = (launch: WrapperLaunch, env: Record<string, string>) =>
     process.on("SIGTERM", () => child.kill("SIGTERM"));
   });
 
-/** The listen for instructions ended without one: the Daemon went away or ended the stream. */
+/** The listen for instructions ended without one: the daemon went away or ended the stream. */
 class NotListening extends Schema.TaggedError<NotListening>()("NotListening", {}) {}
 
 /**
- * Listens for the Daemon's instructions to this wrapper until it is told to close its TUI, which
- * it does, or that the Attach is over. A Daemon that is gone, or restarts, is listened to again
+ * Listens for the daemon's instructions to this wrapper until it is told to close its TUI, which
+ * it does, or that the attach is over. A daemon that is gone, or restarts, is listened to again
  * once it is back; this never starts one.
  */
 const listenForClose = (paths: StatePaths, claimed: Claimed, tui: RunningTui) =>
@@ -240,10 +240,10 @@ const listenForClose = (paths: StatePaths, claimed: Claimed, tui: RunningTui) =>
   );
 
 /**
- * Runs the claimed Attach's TUI to its exit, reporting its start and its exit.
+ * Runs the claimed attach's TUI to its exit, reporting its start and its exit.
  *
  * Uninterruptible: `NodeRuntime.runMain` interrupts the CLI on SIGTERM or SIGINT, which would end
- * the wrapper before its TUI and leave the Thread Attached (#209). The wrapper passes SIGTERM on
+ * the wrapper before its TUI and leave the Thread attached (#209). The wrapper passes SIGTERM on
  * instead, and a pending interrupt ends the CLI only once the exit is reported. A TUI that
  * ignores SIGTERM keeps the wrapper waiting; SIGKILL to the TUI ends both.
  */
@@ -251,7 +251,7 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
   let held:
     | { readonly daemon: DaemonClient.DaemonClient; readonly scope: Scope.Closeable }
     | undefined;
-  /** Reports to the Daemon as this Attach: `send` adds its id and token. */
+  /** Reports to the daemon as this attach: `send` adds its id and token. */
   const report = Effect.fn("wrapper.report")(function* <A>(
     type: string,
     send: (
@@ -317,7 +317,7 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
   const exit = yield* Effect.promise(() => child.exited);
   yield* Scope.close(listening, Exit.void);
 
-  // Retried, starting the Daemon if it is gone: the Thread must not stay Attached.
+  // Retried, starting the daemon if it is gone: the Thread must not stay attached.
   let attempt = 0;
   while (true) {
     attempt++;
@@ -328,7 +328,7 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
     );
     if (reported._tag === "Success") break;
     const error = reported.failure;
-    // A refusal is final: the Attach is already over.
+    // A refusal is final: the attach is already over.
     if (error._tag === "CallFailed" || attempt >= EXIT_REPORT_ATTEMPTS) {
       yield* Effect.logWarning("regent: the TUI's exit was not recorded", { error: error.message });
       break;

@@ -1,6 +1,6 @@
 /**
  * What the CLI takes from its host. `bin/regent.ts` fills it from the real process; tests fill it
- * from a world's in-process Daemon, so a command runs without spawning regent (#294), as t3code's
+ * from a world's in-process daemon, so a command runs without spawning regent (#294), as t3code's
  * CLI tests run `Command.runWith` (`apps/server/src/cli/doctor.test.ts`).
  */
 import * as Context from "effect/Context";
@@ -11,9 +11,9 @@ import { humanOnly, cliConnectOptions, refuseUnless, type ShellEnv } from "./she
 export interface CliHostShape {
   readonly env: ShellEnv;
   readonly cwd: string;
-  /** The Daemon's state directory, from the environment as `defaultStateDir` reads it. */
+  /** The daemon's state directory, from the environment as `defaultStateDir` reads it. */
   readonly paths: StatePaths;
-  /** Starts a Daemon when a command finds none running, and stops one `restart` replaces. */
+  /** Starts a daemon when a command finds none running, and stops one `restart` replaces. */
   readonly launcher: DaemonLauncher;
 }
 
@@ -29,8 +29,8 @@ export const requireHuman = (what: string) =>
   CliHost.use(({ env }) => refuseUnless(humanOnly(env, what)));
 
 /**
- * This shell's connection to the Daemon, as itself or its Hook, starting the Daemon if none runs.
- * A Hook's only connects: its Daemon must already run (`connectOrStart`).
+ * This shell's connection to the daemon, as itself or its hook, starting the daemon if none runs.
+ * A hook's only connects: its daemon must already run (`connectOrStart`).
  */
 export const daemonClient = CliHost.use((host) =>
   connectOrStart(host.paths, cliConnectOptions(host.env), host.launcher),

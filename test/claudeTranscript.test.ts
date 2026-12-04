@@ -1,5 +1,5 @@
 /**
- * What regent reads from a Claude transcript's tail for an Attached TUI (ticket #10): whether
+ * What regent reads from a Claude transcript's tail for an attached TUI (ticket #10): whether
  * the user stopped the last turn, and who started each prompt. The rows are shaped as Claude Code
  * 2.1.333 writes them (live probe on Haiku, recorded in the ticket's PR).
  */

@@ -1,8 +1,8 @@
 /**
  * Hook layering (#176), as table tests through `hookConfig.ts`'s public functions: which commands
- * one event runs for a Thread, from `config.toml`, its Project file, and its Role.
+ * one event runs for a Thread, from `config.toml`, its project file, and its role.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Writes real config, Project, and Role files.
+// @effect-diagnostics nodeBuiltinImport:off -- Writes real config, project, and role files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -34,7 +34,7 @@ const configFrom = (files: Files) =>
     return { dir, config: Config.load(dir) };
   });
 
-/** `event name: argv` for each Hook a reviewer Thread of alpha runs, in order. */
+/** `event name: argv` for each hook a reviewer Thread of alpha runs, in order. */
 const run = (files: Files, role: string | null = "reviewer") =>
   configFrom(files).pipe(
     Effect.map(({ dir, config }) => {
@@ -78,7 +78,7 @@ const cases: ReadonlyArray<{
     ],
   },
   {
-    name: "global, then Project, then Role, for each event",
+    name: "global, then project, then role, for each event",
     files: {
       config: '[hooks]\npost-create = ["g"]\npost-archive = ["g"]',
       project: '[hooks]\npost-archive = ["p"]\npost-create = ["p"]',
@@ -93,24 +93,24 @@ const cases: ReadonlyArray<{
     ],
   },
   {
-    name: "a Project script path is relative to the config directory, not the Project root",
+    name: "a project script path is relative to the config directory, not the project root",
     files: { project: '[hooks]\npost-create = "hooks/p.sh"' },
     hooks: ["post-create post-create: <dir>/hooks/p.sh"],
   },
   {
-    name: "a Thread of another Role runs no Role Hooks",
+    name: "a Thread of another role runs no role hooks",
     files: { roles: { reviewer: '[hooks]\npost-create = ["r"]' } },
     role: "general",
     hooks: [],
   },
   {
-    name: "a Thread from before Roles runs no Role Hooks",
+    name: "a Thread from before roles runs no role hooks",
     files: { roles: { reviewer: '[hooks]\npost-create = ["r"]' } },
     role: null,
     hooks: [],
   },
   {
-    name: "a Project's [roles.<name>.hooks] replaces the global Role's entry, event by event",
+    name: "a project's [roles.<name>.hooks] replaces the global role's entry, event by event",
     files: {
       roles: { reviewer: '[hooks]\npost-create = ["global-role"]\npost-archive = ["kept"]' },
       project: '[roles.reviewer.hooks.post-create]\nmine = ["project-role"]',
@@ -118,7 +118,7 @@ const cases: ReadonlyArray<{
     hooks: ["post-create mine: project-role", "post-archive post-archive: kept"],
   },
   {
-    name: "a Role only the Project defines has Hooks",
+    name: "a role only the project defines has hooks",
     files: { project: '[roles.reviewer]\nhooks = { post-create = ["only-here"] }' },
     hooks: ["post-create post-create: only-here"],
   },
@@ -137,7 +137,7 @@ const cases: ReadonlyArray<{
     ],
   },
   {
-    name: "a Project's bad Role entry still replaces the global Role's",
+    name: "a project's bad role entry still replaces the global role's",
     files: {
       roles: { reviewer: '[hooks]\npost-create = ["global-role"]' },
       project: "[roles.reviewer.hooks]\npost-create = 3",
@@ -146,7 +146,7 @@ const cases: ReadonlyArray<{
     problems: ["projects/alpha.toml: roles.reviewer.hooks.post-create"],
   },
   {
-    name: "while config.toml is invalid no Hook runs, from any layer",
+    name: "while config.toml is invalid no hook runs, from any layer",
     files: {
       config: 'wake_budget = "many"\n[hooks]\npost-create = ["g"]',
       project: '[hooks]\npost-create = ["p"]',
@@ -156,7 +156,7 @@ const cases: ReadonlyArray<{
     problems: ["config.toml: wake_budget"],
   },
   {
-    name: "a disabled Project's Hooks and its Roles' do not run, and say so",
+    name: "a disabled project's hooks and its roles' do not run, and say so",
     files: {
       config: '[hooks]\npost-create = ["g"]',
       project: 'unknown_key = 1\n[hooks]\npost-create = ["p"]',
@@ -165,7 +165,7 @@ const cases: ReadonlyArray<{
     problems: ["projects/alpha.toml: unknown_key"],
   },
   {
-    name: "a Role file that is not TOML disables its Hooks and no one else's",
+    name: "a role file that is not TOML disables its hooks and no one else's",
     files: { config: '[hooks]\npost-create = ["g"]', roles: { reviewer: "hooks = [" } },
     hooks: ["post-create post-create: g"],
     problems: ["roles/reviewer.toml:"],
@@ -181,7 +181,7 @@ describe("Hook layering", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a bad [hooks] entry never makes config.toml or the Project file invalid", () =>
+  it.effect("a bad [hooks] entry never makes config.toml or the project file invalid", () =>
     Effect.gen(function* () {
       const { config } = yield* configFrom({
         config: "[hooks]\npost-turn = 1",

@@ -1,12 +1,12 @@
 /**
- * The opt-in Real-Harness contract suite's fixture (#16; #1, "Testing Decisions"): the real CLI,
- * Daemon, Rex, and Harnesses, in a trusted temp Project under `~/Dev`. Every `*.live.test.ts`
+ * The opt-in Real-harness contract suite's fixture (#16; #1, "Testing Decisions"): the real CLI,
+ * daemon, Rex, and harnesses, in a trusted temp project under `~/Dev`. Every `*.live.test.ts`
  * runs only with `REGENT_LIVE=1`; `vp run test:live` sets it and runs them all.
  *
- * A fixture owns one Daemon state directory, one config directory, and one scratch Rex session
- * that its Projects' `rex_session` names. `cleanup` (each suite's `afterAll`) stops the Daemon,
- * which stops its Headless processes; kills the scratch Rex session, which hangs up any
- * Attached TUI; and removes the temp folders and the Harnesses' transcripts of them. It runs on failure too.
+ * A fixture owns one daemon state directory, one config directory, and one scratch Rex session
+ * that its projects' `rex_session` names. `cleanup` (each suite's `afterAll`) stops the daemon,
+ * which stops its headless processes; kills the scratch Rex session, which hangs up any
+ * attached TUI; and removes the temp folders and the harnesses' transcripts of them. It runs on failure too.
  * When it cannot run, because the run was stopped or its worker killed, the scratch Rex session
  * still closes when the test process exits (`rexScratch.ts`, #358).
  *
@@ -90,7 +90,7 @@ const chainOf = (entries: ReadonlyArray<{ id: string; parent: string | null }>):
 
 export const LINEAR: Chain = { roots: 1, leaves: 1, branchPoints: 0 };
 
-/** Cleanup's ceiling: a Daemon stop with its grace period, Rex calls, and deletes. */
+/** Cleanup's ceiling: a daemon stop with its grace period, Rex calls, and deletes. */
 export const CLEANUP_TIMEOUT = 120_000;
 
 const readJsonl = (file: string): Array<Record<string, any>> =>
@@ -206,27 +206,27 @@ export const piSessionDir = (cwd: string) =>
 
 export interface LiveFixture {
   readonly rexSession: string;
-  /** A trusted temp folder under `~/Dev`, and a Project on it. */
+  /** A trusted temp folder under `~/Dev`, and a project on it. */
   readonly project: (
     name: string,
-    /** No model: the Harness runs its own default (#245). */
+    /** No model: the harness runs its own default (#245). */
     defaults: { readonly harness: "claude" | "pi" | "codex"; readonly model?: string },
     parent?: string,
   ) => string;
   /**
-   * Stops the Daemon, so the next command starts one with `env` added to its own, which every
-   * Headless process it launches inherits.
+   * Stops the daemon, so the next command starts one with `env` added to its own, which every
+   * headless process it launches inherits.
    */
   readonly restartDaemonWith: (env: Readonly<Record<string, string>>) => Promise<void>;
-  /** Adds TOML to a Project's file. */
+  /** Adds TOML to a project's file. */
   readonly appendProject: (name: string, toml: string) => void;
   /** The config directory, for files `config.toml` names. */
   readonly configDir: string;
   /** Runs `regent ... --json` and parses its output. */
   readonly regent: (...args: Array<string>) => Promise<any>;
-  /** A temp folder outside every Project, in the system's temp folder unless `parent` says. */
+  /** A temp folder outside every project, in the system's temp folder unless `parent` says. */
   readonly scratch: (parent?: string) => string;
-  /** A block in the scratch Rex session, which it starts if it has not: an Origin to Attach from. */
+  /** A block in the scratch Rex session, which it starts if it has not: an origin to attach from. */
   readonly origin: () => string;
   /** `regent`, run in `cwd`. */
   readonly regentIn: (cwd: string, ...args: Array<string>) => Promise<any>;
@@ -246,26 +246,26 @@ export interface LiveFixture {
    */
   readonly steerAndInterrupt: (ref: string, longTurn: (seconds: number) => string) => Promise<void>;
   /**
-   * Steers a Headless turn as soon as `show` reports it open: Claude's hook can open it before
-   * the Supervisor has handled the Driver's turn start (#65). The steer must be read in that
+   * Steers a headless turn as soon as `show` reports it open: Claude's hook can open it before
+   * the Supervisor has handled the driver's turn start (#65). The steer must be read in that
    * turn, not run again as a turn of its own.
    */
   readonly steerEarly: (ref: string, longTurn: (seconds: number) => string) => Promise<void>;
-  /** Waits until the Thread's Attached TUI has its live Adapter. */
+  /** Waits until the Thread's attached TUI has its live adapter. */
   readonly attached: (ref: string) => Promise<any>;
   readonly cleanup: () => Promise<void>;
 }
 
 /**
- * A PATH whose `pi` loads regent's Adapter and none of the user's pi extensions (#396). pi awaits each
+ * A PATH whose `pi` loads regent's adapter and none of the user's pi extensions (#396). pi awaits each
  * extension's `agent_end` handler before it reports `agent_end` (`AgentSession._handleAgentEvent`,
  * pi 1.8.0), so an extension's slow handler holds every turn open: the user's `sounds` extension runs
  * `afplay` with no timeout, in RPC mode too. It put a 2 s gap between `turn_end` and `agent_end`
  * in every turn, the window where #396 saw gaps of 6 s to 175 s.
  *
- * The shim is first on the Daemon's PATH, where both a Headless launch and Attach find `pi`
+ * The shim is first on the daemon's PATH, where both a headless launch and attach find `pi`
  * (`resolveLaunchCommand`). `--no-extensions` stops discovery only, so the `-e` regent adds still
- * loads. A Role cannot pass it: `PI_ROLE_LAUNCH` reserves it.
+ * loads. A role cannot pass it: `PI_ROLE_LAUNCH` reserves it.
  */
 const piWithRegentOnly = (dir: string): string => {
   const pi = resolveLaunchCommand("pi", {});
@@ -287,7 +287,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   const configDir = mkdir(NodeOS.tmpdir(), "rglc-");
   NodeFS.mkdirSync(NodePath.join(configDir, "projects"));
   // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
-  // the Daemon, which refuses them while it is busy (#193).
+  // the daemon, which refuses them while it is busy (#193).
   const env: Record<string, string> = {
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
@@ -320,7 +320,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     await expect.poll(opened, POLL).toBe(true);
   };
   /**
-   * Peeks at the Thread: `ready` once Peek is live, `started` when it reports a Headless tool
+   * Peeks at the Thread: `ready` once peek is live, `started` when it reports a headless tool
    * starting.
    */
   const peekTool = (ref: string) => {
@@ -428,14 +428,14 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     },
     steerAndInterrupt: async (ref, longTurn) => {
       // Headless, the steer waits for the turn's tool to start, so it lands mid-tool (`steerEarly`
-      // covers one sent as the turn opens). Attached, Peek has no tool activity to wait for.
+      // covers one sent as the turn opens). Attached, peek has no tool activity to wait for.
       const headless = (await show(ref)).mode === "headless";
       const steered = await mark(ref);
       const tool1 = headless ? peekTool(ref) : undefined;
       await tool1?.ready;
       await regent("send", ref, longTurn(15));
       await (tool1?.started ?? turnOpened(ref, steered));
-      // A steer counts once the Harness echoes it (amendment 3 of #1), which may land just
+      // A steer counts once the harness echoes it (amendment 3 of #1), which may land just
       // after its turn ends.
       const steer = await regent("send", ref, "--mode", "steer", "Say OK, then go on.");
       expect(steer).toMatchObject({ outcome: "steer-requested" });

@@ -1,7 +1,7 @@
 /**
- * A failed turn keeps why it failed (#420): the class, reset time and label its Driver reports
+ * A failed turn keeps why it failed (#420): the class, reset time and label its driver reports
  * travel through the Turn ledger into the turn's record, which `regent show` prints. A fake pi
- * Driver plays the Harness.
+ * driver plays the harness.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -21,7 +21,7 @@ const idleThread = Effect.gen(function* () {
 });
 
 describe("a failed turn's failure", () => {
-  it.effect("keeps the class, reset time and label the Driver reported, and Peek shows them", () =>
+  it.effect("keeps the class, reset time and label the driver reported, and peek shows them", () =>
     Effect.gen(function* () {
       const { regent, drain, thread, process } = yield* idleThread;
       const events = yield* Queue.unbounded<PeekEvent>();
@@ -52,7 +52,7 @@ describe("a failed turn's failure", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is unknown when the Driver reported none, and the Inbox moves on as before", () =>
+  it.effect("is unknown when the driver reported none, and the inbox moves on as before", () =>
     Effect.gen(function* () {
       const { regent, verbs, drain, thread, process } = yield* idleThread;
       yield* process.startTurn;

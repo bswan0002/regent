@@ -1,7 +1,7 @@
 /**
- * The Claude Driver with its Harness played in-process: the Agent SDK's `query()` is
+ * The Claude driver with its harness played in-process: the Agent SDK's `query()` is
  * `fakeClaudeQuery.ts`, and the session's transcript is a file in a scratch config dir. The
- * Driver contract table runs it, and the Claude-only tests reach the fake SDK through `sdk`.
+ * driver contract table runs it, and the Claude-only tests reach the fake SDK through `sdk`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Sessions are real transcript files.
 import * as NodeFS from "node:fs";
@@ -30,13 +30,13 @@ export const scriptClaude = Effect.gen(function* () {
   let defaultModel: string | undefined;
   let cli: FakeCli = "exits-on-input-end";
   const latest = () => {
-    if (current === undefined) throw new Error("The Claude Driver has not started");
+    if (current === undefined) throw new Error("The Claude driver has not started");
     return current;
   };
   const push = (message: unknown) => Effect.sync(() => latest().fake.push(message));
   /**
-   * Waits until Claude has received a message with this uuid: the Harness can only name what it
-   * got, so a ref the Driver returned but never sent fails here.
+   * Waits until Claude has received a message with this uuid: the harness can only name what it
+   * got, so a ref the driver returned but never sent fails here.
    */
   const heard = (ref: string): Effect.Effect<void> =>
     Effect.suspend(() => {

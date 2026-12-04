@@ -3,7 +3,7 @@
  * `peek`, `budget`, `roles`, `delegate`, `requests`, and `answer`.
  *
  * A command that speaks for this shell runs through the verbs module (`../client/Verbs.ts`) and
- * words its outcome; the rest map to one engine command or query. `--json` prints the Daemon's
+ * words its outcome; the rest map to one engine command or query. `--json` prints the daemon's
  * result, as t3code's thread CLI does (`apps/server/src/cli/thread.ts:905-908,1020-1068`, commit
  * 73c1866).
  *
@@ -83,8 +83,8 @@ import {
 } from "./shellIdentity.ts";
 
 /**
- * A Thread or Project as typed, with the shell's `~` put back: unquoted, `~/name` and `~` reach
- * regent as `$HOME/name` and `$HOME`, which name no Thread or Project (ADR-0016).
+ * A Thread or project as typed, with the shell's `~` put back: unquoted, `~/name` and `~` reach
+ * regent as `$HOME/name` and `$HOME`, which name no Thread or project (ADR-0016).
  */
 const unexpandHome = (env: ShellEnv, value: string): string => {
   const home = env["HOME"];
@@ -96,32 +96,32 @@ const unexpandHome = (env: ShellEnv, value: string): string => {
 
 /** Read through `scopeOf` or `threadRef`, which put back the shell's `~`. */
 export const projectFlag = Flag.String("project").pipe(
-  Flag.withDescription("Project name. Defaults to the Project whose directory holds this one."),
+  Flag.withDescription("Project name. Defaults to the project whose directory holds this one."),
   Flag.optional,
 );
 
 /** Read through `threadRef`, which puts back the shell's `~`. */
 export const threadArgument = Argument.String("thread").pipe(
-  Argument.withDescription("Thread name, project/name, ~/name for one outside any Project, or id."),
+  Argument.withDescription("Thread name, project/name, ~/name for one outside any project, or id."),
 );
 
 const rexBlockFlag = Flag.String("rex-block").pipe(
   Flag.withDescription(
-    "The Rex block the Attach is asked from (its Origin), which the Layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus.",
+    "The Rex block the attach is asked from (its origin), which the layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus.",
   ),
   Flag.optional,
 );
 
 const hereFlag = Flag.Boolean("here").pipe(
   Flag.withDescription(
-    "Run the Thread's TUI in this terminal instead of opening it through its Layout. Closing the TUI Detaches the Thread. Refused in an agent's shell. Off by default.",
+    "Run the Thread's TUI in this terminal instead of opening it through its layout. Closing the TUI detaches the Thread. Refused in an agent's shell. Off by default.",
   ),
   Flag.withDefault(false),
 );
 
 const dryRunFlag = Flag.Boolean("dry-run").pipe(
   Flag.withDescription(
-    "Print the Layout request an Attach would send now, Origin included, and the Layout that would get it, without Attaching. Off by default.",
+    "Print the layout request an attach would send now, origin included, and the layout that would get it, without attaching. Off by default.",
   ),
   Flag.withDefault(false),
 );
@@ -129,7 +129,7 @@ const dryRunFlag = Flag.Boolean("dry-run").pipe(
 /** The Rex block this terminal is, when it is one. */
 const ownBlock = (env: ShellEnv) => env["REX_BLOCK"] || undefined;
 
-/** The Attach's Origin: `--rex-block`, else this terminal's own Rex block. */
+/** The attach's origin: `--rex-block`, else this terminal's own Rex block. */
 const originOf = (rexBlock: Option.Option<string>) =>
   CliHost.useSync(({ env }) => Option.getOrUndefined(rexBlock) ?? ownBlock(env));
 
@@ -140,10 +140,10 @@ class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAt
   }
 }
 
-/** `--dry-run` with `--here`, which opens no Layout. */
+/** `--dry-run` with `--here`, which opens no layout. */
 class DryRunWithHere extends Schema.TaggedError<DryRunWithHere>()("DryRunWithHere", {}) {
   override get message(): string {
-    return "--here opens no Layout, so --dry-run has no Layout request to show. Leave out --here.";
+    return "--here opens no layout, so --dry-run has no layout request to show. Leave out --here.";
   }
 }
 
@@ -200,8 +200,8 @@ const checkHere = (
   here && !attach ? Effect.fail(new HereNeedsAttach()) : refuseHereInAgentShell(here);
 
 /**
- * Runs the TUI of an Attach asked for `--here` in this terminal until it exits, or reports that
- * the Thread is Attached elsewhere.
+ * Runs the TUI of an attach asked for `--here` in this terminal until it exits, or reports that
+ * the Thread is attached elsewhere.
  */
 const runHere = Effect.fn("cli/threads.runHere")(function* (
   daemon: DaemonClient,
@@ -211,7 +211,7 @@ const runHere = Effect.fn("cli/threads.runHere")(function* (
 ) {
   if (attach.attachId !== undefined && attach.midTurn) {
     yield* Console.error(
-      `${attach.thread}'s Headless turn stops at its next tool boundary, then its TUI opens here and continues the turn.`,
+      `${attach.thread}'s headless turn stops at its next tool boundary, then its TUI opens here and continues the turn.`,
     );
   }
   const { env, paths } = yield* CliHost;
@@ -253,11 +253,11 @@ export const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E, R
 
 const qualified = (thread: ThreadView) => `${thread.project}/${thread.name}`;
 
-/** The line that says new Threads have no Project (ADR-0016), or none when they have one. */
+/** The line that says new Threads have no project (ADR-0016), or none when they have one. */
 const noProjectLine = (thread: ThreadView, subject: "It belongs" | "They belong" = "It belongs") =>
   thread.project === NO_PROJECT
     ? [
-        `${subject} to no Project, so only global Roles, limits, and Hooks apply, and ${subject === "It belongs" ? "it runs" : "they run"} in ${thread.cwd} for life.`,
+        `${subject} to no project, so only global roles, limits, and hooks apply, and ${subject === "It belongs" ? "it runs" : "they run"} in ${thread.cwd} for life.`,
       ]
     : [];
 
@@ -275,7 +275,7 @@ export const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
 
 /**
  * The verbs module as this shell's speaker, or why this shell may not send, checked before the
- * Daemon is started. Each verb connects, or starts the Daemon, itself.
+ * daemon is started. Each verb connects, or starts the daemon, itself.
  */
 const shellVerbs = Effect.gen(function* () {
   const host = yield* CliHost;
@@ -296,7 +296,7 @@ const verbsOn = (thread: string, project: Option.Option<string>) =>
   Effect.all([shellVerbs, threadRef(thread, project)]);
 
 /**
- * A reference that named no single Thread, as the Daemon rejected it, so the text and `--json`
+ * A reference that named no single Thread, as the daemon rejected it, so the text and `--json`
  * read as they did before the verbs module.
  */
 const unresolved = (error: ThreadNotFound | AmbiguousThread) =>
@@ -316,22 +316,22 @@ const asCommand = <A, E extends { readonly _tag: string }, R>(verb: Effect.Effec
     ),
   );
 
-/** A Delegate's Parent that did not resolve, as the failure that stopped it. */
+/** A delegate's parent that did not resolve, as the failure that stopped it. */
 const parentUnresolved = (failure: ParentUnresolved) =>
   failure.error._tag === "ThreadNotFound" || failure.error._tag === "AmbiguousThread"
     ? unresolved(failure.error)
     : failure.error;
 
 /**
- * The answer verb's own refusals, worded as before it existed: a Hook's as any user-only
- * command's in its shell, and a reference to something other than a Question as the Daemon
+ * The answer verb's own refusals, worded as before it existed: a hook's as any user-only
+ * command's in its shell, and a reference to something other than a question as the daemon
  * rejects answering it.
  */
 export const answerRefusal = (env: ShellEnv, error: WrongSpeaker | NoSuchQuestion) =>
   error._tag === "WrongSpeaker"
-    ? new AgentShellRefused({ reason: humanOnly(env, "answer a Question") ?? error.message })
+    ? new AgentShellRefused({ reason: humanOnly(env, "answer a question") ?? error.message })
     : new CallFailed({
-        error: { code: "rejected", message: `No Question ${error.reference}.` },
+        error: { code: "rejected", message: `No question ${error.reference}.` },
       });
 
 const describeSend = (thread: ThreadView, sent: SendResult) => {
@@ -341,15 +341,15 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
     case "woke":
       return `Message ${sent.messageId} woke ${name}, which runs a turn on it now.`;
     case "queued":
-      return `Message ${sent.messageId} queued in ${name}'s Inbox${sent.fallback === undefined ? "" : ` instead (${sent.fallback})`}: it is delivered when the current turn ends, with any other waiting Messages.`;
+      return `Message ${sent.messageId} queued in ${name}'s inbox${sent.fallback === undefined ? "" : ` instead (${sent.fallback})`}: it is delivered when the current turn ends, with any other waiting Messages.`;
     case "held":
-      return `Message ${sent.messageId} is held in ${name}'s Inbox: its Wake budget is spent. \`regent budget ${name} --reset\` releases it. ${later}`;
+      return `Message ${sent.messageId} is held in ${name}'s inbox: its Wake budget is spent. \`regent budget ${name} --reset\` releases it. ${later}`;
     case "steer-requested":
-      return `Message ${sent.messageId} is being steered into ${name}'s running turn. It counts as steered only once the Harness reads it; otherwise it goes back to the Inbox. ${later}`;
+      return `Message ${sent.messageId} is being steered into ${name}'s running turn. It counts as steered only once the harness reads it; otherwise it goes back to the inbox. ${later}`;
     case "interrupt-requested":
       return `Message ${sent.messageId} is interrupting ${name}'s running turn; it is delivered once the turn stops. ${later}`;
     case "delayed":
-      return `Message ${sent.messageId} waits in ${name}'s Inbox until ${sent.dueAt}, then goes as if sent then. ${later}`;
+      return `Message ${sent.messageId} waits in ${name}'s inbox until ${sent.dueAt}, then goes as if sent then. ${later}`;
   }
 };
 
@@ -363,37 +363,37 @@ const newCommand = Command.make("new", {
   project: projectFlag,
   name: Flag.String("name").pipe(
     Flag.withDescription(
-      "Thread name. Defaults to the Role name (with --role) or the Harness name, plus a counter.",
+      "Thread name. Defaults to the role name (with --role) or the harness name, plus a counter.",
     ),
     Flag.optional,
   ),
   role: Flag.String("role").pipe(
     Flag.withDescription(
-      "The Role to start from (`regent roles` lists them). Defaults to general. The flags below override its fields.",
+      "The role to start from (`regent roles` lists them). Defaults to general. The flags below override its fields.",
     ),
     Flag.optional,
   ),
   harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
     Flag.withDescription(
-      `Harness. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's, else ${BUILT_IN_HARNESS_NAMES[0]}.`,
+      `Harness. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's, else ${BUILT_IN_HARNESS_NAMES[0]}.`,
     ),
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
     Flag.withDescription(
-      "Model. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's defaults.model, else the Harness's own.",
+      "Model. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's defaults.model, else the harness's own.",
     ),
     Flag.optional,
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
     Flag.withDescription(
-      "Permission mode. Defaults to the Role's, else, from an agent's shell in its own Project, the agent's, else the Project's, else auto. From an agent's shell, never broader than that agent's, nor, in another Project, than the default.",
+      "Permission mode. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's, else auto. From an agent's shell, never broader than that agent's, nor, in another project, than the default.",
     ),
     Flag.optional,
   ),
   attach: Flag.Boolean("attach").pipe(
     Flag.withDescription(
-      "Open the new Thread's TUI through its Layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts Headless, and its TUI joins it. Off by default.",
+      "Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts headless, and its TUI joins it. Off by default.",
     ),
     Flag.withDefault(false),
   ),
@@ -402,10 +402,10 @@ const newCommand = Command.make("new", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread in a Project, or, outside every Project's directories, one with no Project that runs in this directory. With a message, the Thread runs its first turn on it, Headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
+    "Create a Thread in a project, or, outside every project's directories, one with no project that runs in this directory. With a message, the Thread runs its first turn on it, headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
   ),
   Command.withHandler((flags) =>
-    // An agent's shell creates as that agent, so its Permission mode caps the new Thread's.
+    // An agent's shell creates as that agent, so its permission mode caps the new Thread's.
     Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(shellVerbs)), (verbs) =>
       Effect.gen(function* () {
         const message = Option.isSome(flags.message)
@@ -437,7 +437,7 @@ const newCommand = Command.make("new", {
           return;
         }
         yield* Console.log(
-          `Created Thread ${qualified(thread)} (${thread.id}) from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the Role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
+          `Created Thread ${qualified(thread)} (${thread.id}) from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
         );
         for (const line of noProjectLine(thread)) yield* Console.log(line);
         if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
@@ -454,7 +454,7 @@ const listCommand = Command.make("list", {
   project: projectFlag,
   all: Flag.Boolean("all").pipe(
     Flag.withDescription(
-      "List every Project's Threads, even inside a Project's directory. Off by default.",
+      "List every project's Threads, even inside a project's directory. Off by default.",
     ),
     Flag.withDefault(false),
   ),
@@ -465,7 +465,7 @@ const listCommand = Command.make("list", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "List Threads with their Project, Harness, Mode, turn state, Inbox count, and Wake budget left. Inside a Project's directory, lists that Project's.",
+    "List Threads with their project, harness, mode, turn state, inbox count, and Wake budget left. Inside a project's directory, lists that project's.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
@@ -509,7 +509,7 @@ const showCommand = Command.make("show", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a Thread's record, Harness session, Lease holder, recent turns, recent Messages, and recent Hook runs.",
+    "Show a Thread's record, harness session, lease holder, recent turns, recent Messages, and recent hook runs.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
@@ -559,7 +559,7 @@ const showCommand = Command.make("show", {
             ...(thread.attach === null
               ? []
               : [
-                  `  Attach           ${thread.attach.status}${thread.attach.block === null ? "" : `, Rex ${thread.attach.block}`}, ${thread.attach.shared ? "sharing the Headless process" : `Adapter ${thread.attach.adapter ? "connected" : "not connected"}`}`,
+                  `  Attach           ${thread.attach.status}${thread.attach.block === null ? "" : `, Rex ${thread.attach.block}`}, ${thread.attach.shared ? "sharing the headless process" : `Adapter ${thread.attach.adapter ? "connected" : "not connected"}`}`,
                   `    asked by       ${party(thread.attach.requestedBy)}${thread.attach.origin === null ? "" : `, from Rex ${thread.attach.origin}`}`,
                   ...(thread.attach.closingBy === undefined
                     ? []
@@ -572,7 +572,7 @@ const showCommand = Command.make("show", {
               (message) =>
                 `    ${localTime(message.createdAt)}  from ${party(message.sender)}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
             ),
-            `  recent Hook runs ${thread.recentHookRuns.length === 0 ? none : ""}`,
+            `  recent hook runs ${thread.recentHookRuns.length === 0 ? none : ""}`,
             ...thread.recentHookRuns.map(
               (run) =>
                 `    ${run.finishedAt}  ${run.event} hook:${run.hook} ${run.outcome}${run.detail === null ? "" : `: ${firstLine(run.detail)}`}`,
@@ -658,7 +658,7 @@ const archiveCommand = Command.make("archive", {
   thread: threadArgument,
   ifIdle: Flag.Boolean("if-idle").pipe(
     Flag.withDescription(
-      `Archive only if the Thread and every Thread below it are idle and not Attached, with nothing in their Inboxes and no open Requests either way. Otherwise change nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
+      `Archive only if the Thread and every Thread below it are idle and not attached, with nothing in their inboxes and no open Requests either way. Otherwise change nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
     ),
     Flag.withDefault(false),
   ),
@@ -700,7 +700,7 @@ const stopCommand = Command.make("stop", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Stop a Thread and every Thread below it, each Child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their Inboxes wait until you next message them.",
+    "Stop a Thread and every Thread below it, each child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their inboxes wait until you next message them.",
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, as that agent: it may stop only Threads below it.
@@ -729,14 +729,14 @@ const setCommand = Command.make("set", {
   thread: threadArgument,
   model: Flag.String("model").pipe(Flag.withDescription("The new model."), Flag.optional),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
-    Flag.withDescription("The new Permission mode. pi records it but does not enforce it."),
+    Flag.withDescription("The new permission mode. pi records it but does not enforce it."),
     Flag.optional,
   ),
   project: projectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Change a Thread's model or Permission mode. A running Headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.",
+    "Change a Thread's model or permission mode. A running headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
@@ -766,7 +766,7 @@ const setCommand = Command.make("set", {
               : result.changed
                   .map(
                     (change) =>
-                      `${name}: ${change.setting === "model" ? "model" : "Permission mode"} ${change.from ?? modelLabel(null, result.thread.harness)} -> ${change.to}.`,
+                      `${name}: ${change.setting === "model" ? "model" : "permission mode"} ${change.from ?? modelLabel(null, result.thread.harness)} -> ${change.to}.`,
                   )
                   .join("\n"),
           );
@@ -780,16 +780,16 @@ const setCommand = Command.make("set", {
 const describeAttach = (result: AttachResult): string => {
   switch (result.outcome) {
     case "focused":
-      return `${result.thread} is already Attached, in Rex ${result.block}; focused its TUI.`;
+      return `${result.thread} is already attached, in Rex ${result.block}; focused its TUI.`;
     case "attached":
       return result.block === undefined
-        ? `${result.thread} is already Attached, in a Rex block regent does not know, so it cannot focus it.`
-        : `${result.thread} is already Attached, in Rex ${result.block}; left the focus where it is.`;
+        ? `${result.thread} is already attached, in a Rex block Regent does not know, so it cannot focus it.`
+        : `${result.thread} is already attached, in Rex ${result.block}; left the focus where it is.`;
     case "pending":
-      return `${result.thread} is already being Attached; its TUI opens ${whereTuiOpens(result)} shortly.`;
+      return `${result.thread} is already being attached; its TUI opens ${whereTuiOpens(result)} shortly.`;
     case "attaching":
       return result.midTurn
-        ? `Attaching ${result.thread}: its Headless turn stops at the next tool boundary, then its TUI opens ${whereTuiOpens(result)} and continues the turn.`
+        ? `Attaching ${result.thread}: its headless turn stops at the next tool boundary, then its TUI opens ${whereTuiOpens(result)} and continues the turn.`
         : `Attaching ${result.thread}: its TUI opens ${whereTuiOpens(result)}.`;
   }
 };
@@ -797,9 +797,9 @@ const describeAttach = (result: AttachResult): string => {
 const describeLayout = (layout: ChosenLayout): string => {
   switch (layout.kind) {
     case "default":
-      return "Layout: regent's built-in default, a new Rex tab beside the Origin's.";
+      return "Layout: Regent's built-in default, a new Rex tab beside the origin's.";
     case "thread":
-      return `Layout: ${layout.argv.join(" ")}, the Thread's own${layout.role === null ? "" : `, from Role ${layout.role}`}.`;
+      return `Layout: ${layout.argv.join(" ")}, the Thread's own${layout.role === null ? "" : `, from role ${layout.role}`}.`;
     case "project":
       return `Layout: ${layout.argv.join(" ")}, from ${layout.file}.`;
   }
@@ -813,13 +813,13 @@ const describeDryRun = (dryRun: typeof AttachDryRun.result.Type): string => {
       ? []
       : [
           instead.outcome === "pending"
-            ? `${thread} is already being Attached, so an Attach now would run no Layout. Once it is Headless, its Layout would get the request below.`
-            : `${thread} is already Attached${where}, so an Attach now would ${instead.outcome === "focused" ? "focus its TUI" : "leave it as it is"} and run no Layout. Once it is Headless, its Layout would get the request below.`,
+            ? `${thread} is already being attached, so an attach now would run no layout. Once it is headless, its layout would get the request below.`
+            : `${thread} is already attached${where}, so an attach now would ${instead.outcome === "focused" ? "focus its TUI" : "leave it as it is"} and run no layout. Once it is headless, its layout would get the request below.`,
         ];
   return [
     ...note,
     describeLayout(dryRun.layout),
-    "Layout request, on the Layout's stdin:",
+    "Layout request, on the layout's stdin:",
     JSON.stringify(dryRun.request, null, 2),
   ].join("\n");
 };
@@ -831,7 +831,7 @@ const attachCommand = Command.make("attach", {
   rexBlock: rexBlockFlag,
   focus: Flag.Boolean("focus").pipe(
     Flag.withDescription(
-      "Whether the Layout takes focus, and whether an already Attached Thread's TUI is focused. --no-focus leaves the focus where it is. Defaults to --focus in your shell and --no-focus in an agent's or a Hook's.",
+      "Whether the layout takes focus, and whether an already attached Thread's TUI is focused. --no-focus leaves the focus where it is. Defaults to --focus in your shell and --no-focus in an agent's or a hook's.",
     ),
     Flag.optional,
   ),
@@ -839,7 +839,7 @@ const attachCommand = Command.make("attach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Open the Thread's native TUI through its Layout, or with --here in this terminal. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it. Run from an agent's shell, it Attaches only that agent's own descendants, only while the agent is Attached itself, with the agent's own block as the Origin.",
+    "Open the Thread's native TUI through its layout, or with --here in this terminal. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only that agent's own descendants, only while the agent is attached itself, with the agent's own block as the origin.",
   ),
   Command.withHandler((flags) =>
     checkDryRun(flags.here, flags.dryRun).pipe(
@@ -869,7 +869,7 @@ const attachCommand = Command.make("attach", {
 );
 
 /**
- * `detach`'s exit code when the TUI was kept because it is the user's (#177): not 1, so a Hook can
+ * `detach`'s exit code when the TUI was kept because it is the user's (#177): not 1, so a hook can
  * tell it from a failure, as `archive --if-idle` does.
  */
 const DETACH_KEPT_EXIT_CODE = 2;
@@ -877,9 +877,9 @@ const DETACH_KEPT_EXIT_CODE = 2;
 const describeDetach = (result: DetachRequestResult): string => {
   switch (result.outcome) {
     case "headless":
-      return `${result.thread} is not Attached; nothing to close.`;
+      return `${result.thread} is not attached; nothing to close.`;
     case "closing":
-      return `Closing ${result.thread}'s TUI; the Thread Detaches when it exits, and a turn it cut off continues Headless.`;
+      return `Closing ${result.thread}'s TUI; the Thread detaches when it exits, and a turn it cut off continues headless.`;
     case "kept":
       return `Left ${result.thread}'s TUI open: ${result.reason ?? "it is the human's"}`;
   }
@@ -889,7 +889,7 @@ const detachCommand = Command.make("detach", {
   thread: threadArgument,
   force: Flag.Boolean("force").pipe(
     Flag.withDescription(
-      `From a Hook: close the TUI even when the human opened it or typed in it. Without it, a Hook's or an agent's Detach of such a TUI leaves it open and exits with code ${DETACH_KEPT_EXIT_CODE}. Refused for agents. Off by default.`,
+      `From a hook: close the TUI even when the human opened it or typed in it. Without it, a hook's or an agent's detach of such a TUI leaves it open and exits with code ${DETACH_KEPT_EXIT_CODE}. Refused for agents. Off by default.`,
     ),
     Flag.withDefault(false),
   ),
@@ -897,7 +897,7 @@ const detachCommand = Command.make("detach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Close the Thread's TUI, which Detaches it back to Headless as closing the TUI would: a turn it cut off continues Headless. A Headless Thread is left as it is, so the command is safe to repeat. Run from an agent's shell, it Detaches only that agent's own descendants.",
+    "Close the Thread's TUI, which detaches it back to headless as closing the TUI would: a turn it cut off continues headless. A headless Thread is left as it is, so the command is safe to repeat. Run from an agent's shell, it detaches only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -929,7 +929,7 @@ const sendCommand = Command.make("send", {
   ),
   after: Flag.String("after").pipe(
     Flag.withDescription(
-      "Hold the Message in the Thread's Inbox this long, then send it, such as 30m, 2h or 1h30m. From an agent's shell, it may go to the agent's own Thread, to Wake it later. Stopping the Thread holds it with the rest of its Inbox; archiving the Thread fails it.",
+      "Hold the Message in the Thread's inbox this long, then send it, such as 30m, 2h or 1h30m. From an agent's shell, it may go to the agent's own Thread, to wake it later. Stopping the Thread holds it with the rest of its inbox; archiving the Thread fails it.",
     ),
     Flag.filterMap(
       (text) => Option.fromUndefinedOr(parseAfter(text)),
@@ -941,7 +941,7 @@ const sendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a Thread a Message from you, which resets its Wake budget. An idle Thread Wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.",
+    "Send a Thread a Message from you, which resets its Wake budget. An idle Thread wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(
@@ -1007,9 +1007,9 @@ export const formatTurn = (turn: TurnView, party: (id: string | undefined) => st
   return `${turn.startedAt}  ${turn.status} (${party(turn.origin)})${summary === "" ? "" : `: ${summary}`}`;
 };
 
-/** Why an Inbox waits for its paused Account (#421), and until when. */
+/** Why an inbox waits for its paused account (#421), and until when. */
 const accountWait = (paused: AccountPause) =>
-  `waits for Account ${paused.account}, paused at its usage limit ${
+  `waits for account ${paused.account}, paused at its usage limit ${
     paused.basis === "fallback"
       ? `until about ${paused.until}`
       : paused.basis === "far"
@@ -1028,19 +1028,19 @@ const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
 /** What a settle verdict means for the Messages (#413). */
 const SETTLED: Readonly<Record<DeliveryVerdict, string>> = {
-  read: "read by the Harness",
-  unread: "never read, so back in the Inbox",
-  unknown: "regent can't tell whether the Harness read them, so they go again as a possible repeat",
-  lost: "its session is lost, so back in the Inbox for a new one",
+  read: "read by the harness",
+  unread: "never read, so back in the inbox",
+  unknown: "Regent can't tell whether the harness read them, so they go again as a possible repeat",
+  lost: "its session is lost, so back in the inbox for a new one",
 };
 
-/** One Peek event as a line, or undefined to skip it. `party` names senders and origins. */
+/** One peek event as a line, or undefined to skip it. `party` names senders and origins. */
 export const formatPeek = (
   event: PeekEvent,
   party: (id: string | undefined) => string,
 ): string | undefined => {
   if (event.type === "snapshot") {
-    return `Peeking at ${event.thread}: ${event.turnState}${event.pid === null ? ", no process" : `, pid ${event.pid}`}, ${event.inbox.length} in Inbox${event.paused === undefined ? "" : `, which ${accountWait(event.paused)}`}. Ctrl-C stops.`;
+    return `Peeking at ${event.thread}: ${event.turnState}${event.pid === null ? ", no process" : `, pid ${event.pid}`}, ${event.inbox.length} in inbox${event.paused === undefined ? "" : `, which ${accountWait(event.paused)}`}. Ctrl-C stops.`;
   }
   if (event.type === "activity") {
     switch (event.kind) {
@@ -1067,11 +1067,11 @@ export const formatPeek = (
     case "outcome":
       return `${time} ${count(event.messageIds)} Message(s) now ${event.outcome}`;
     case "sent":
-      return `${time} sent ${count(event.messageIds)} Message(s) to the Harness${event.possibleRepeat === true ? ", marked as a possible repeat" : ""}`;
+      return `${time} sent ${count(event.messageIds)} Message(s) to the harness${event.possibleRepeat === true ? ", marked as a possible repeat" : ""}`;
     case "settled":
       return `${time} ${count(event.messageIds)} Message(s) the gone process was sent: ${event.verdict === undefined ? "settled" : SETTLED[event.verdict]}`;
     case "accepted":
-      return `${time} prompt accepted by the Harness`;
+      return `${time} prompt accepted by the harness`;
     case "delivered":
       return `${time} delivered ${count(event.messageIds)} Message(s)`;
     case "messages-failed":
@@ -1086,9 +1086,9 @@ export const formatPeek = (
       return `${time} turn ${event.outcome}${summary === "" ? "" : `: ${summary}`}`;
     }
     case "process-started":
-      return `${time} Headless process started, pid ${event.pid}`;
+      return `${time} headless process started, pid ${event.pid}`;
     case "process-exited":
-      return `${time} Headless process exited: ${event.detail}`;
+      return `${time} headless process exited: ${event.detail}`;
     case "session-changed":
       return `${time} session is now ${event.sessionRef}`;
     case "session-replaced":
@@ -1102,11 +1102,11 @@ export const formatPeek = (
     case "wake-reset":
       return `${time} Wake budget reset`;
     case "approval-requested":
-      return `${time} Approval ${event.approvalId} requested for ${event.tool}`;
+      return `${time} approval ${event.approvalId} requested for ${event.tool}`;
     case "approval-answered":
-      return `${time} Approval ${event.approvalId} ${event.decision === "allow" ? "approved" : "denied"}`;
+      return `${time} approval ${event.approvalId} ${event.decision === "allow" ? "approved" : "denied"}`;
     case "approval-expired":
-      return `${time} Approval ${event.approvalId} expired: ${event.reason}`;
+      return `${time} approval ${event.approvalId} expired: ${event.reason}`;
     case "subagent-started":
     case "subagent-ended":
       return undefined;
@@ -1150,7 +1150,7 @@ const budgetCommand = Command.make("budget", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a Thread's Wake budget: how many unsolicited Messages may still Wake it before you next speak to it, and how many it holds. --reset resets it.",
+    "Show a Thread's Wake budget: how many unsolicited Messages may still wake it before you next speak to it, and how many it holds. --reset resets it.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
@@ -1185,15 +1185,15 @@ const budgetCommand = Command.make("budget", {
   ),
 );
 
-/** How a field reads in `regent roles` when the Role leaves it out. */
+/** How a field reads in `regent roles` when the role leaves it out. */
 const UNSET: Readonly<Record<string, string>> = {
-  harness: "the Creator's, unless in another Project or under another Parent; else the Project's",
+  harness: "the creator's, unless in another project or under another parent; else the project's",
   model:
-    "the Creator's, unless in another Project or under another Parent; else the Project's; else the Harness's own",
+    "the creator's, unless in another project or under another parent; else the project's; else the harness's own",
   permission_mode:
-    "the Creator's, unless in another Project or under another Parent; else the Project's",
+    "the creator's, unless in another project or under another parent; else the project's",
   isolation: "shared",
-  layout: "the Project's",
+  layout: "the project's",
 };
 
 const showValue = (value: unknown) =>
@@ -1205,7 +1205,7 @@ const showValue = (value: unknown) =>
 
 const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFlag }).pipe(
   Command.withDescription(
-    "List the Roles a Project's Threads can start from, and where each field came from: a global Role file, the Project file, or built in. A bad Role is listed as disabled, with the file, key, and problem.",
+    "List the roles a project's Threads can start from, and where each field came from: a global role file, the project file, or built in. A bad role is listed as disabled, with the file, key, and problem.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
@@ -1214,10 +1214,10 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
         if (flags.json) return yield* printJson(list);
         const lines: Array<string> = [
           list.project === null
-            ? "Global Roles (run inside a Project's directory, or pass --project, to see its Roles):"
+            ? "Global roles (run inside a project's directory, or pass --project, to see its roles):"
             : list.projectProblem === undefined
               ? `Roles ${scopePhrase(list.project)}:`
-              : `Project ${list.project} is disabled by an invalid config file, so only global Roles are listed. ${list.projectProblem}`,
+              : `Project ${list.project} is disabled by an invalid config file, so only global roles are listed. ${list.projectProblem}`,
         ];
         for (const role of list.roles) {
           const description = role.fields.description?.value;
@@ -1289,7 +1289,7 @@ const readTargets = Effect.fn("cli/threads.readTargets")(function* (path: string
 const delegateCommand = Command.make("delegate", {
   tasks: Argument.String("task").pipe(
     Argument.withDescription(
-      "The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch. A single task of - is read from stdin.",
+      "The task. The child starts with only this, as a Request. Several tasks make several children, one per task, sharing the flags, as one batch. A single task of - is read from stdin.",
     ),
     Argument.variadic(),
   ),
@@ -1302,56 +1302,56 @@ const delegateCommand = Command.make("delegate", {
   ),
   wake: Flag.Literals("wake", WakePolicy.literals).pipe(
     Flag.withDescription(
-      "How a Batch's Replies reach you or the Parent: all, together once every Child has ended, or each, one at a time as they come. Defaults to all.",
+      "How a batch's Replies reach you or the parent: all, together once every child has ended, or each, one at a time as they come. Defaults to all.",
     ),
     Flag.optional,
   ),
   role: Flag.String("role").pipe(
     Flag.withDescription(
-      "The Role to start the Child from (`regent roles` lists them). Defaults to the Project's default_role, else general.",
+      "The role to start the child from (`regent roles` lists them). Defaults to the project's default_role, else general.",
     ),
     Flag.optional,
   ),
   parent: Flag.String("parent").pipe(
     Flag.withDescription(
-      "A Thread to be the Child's Parent, in any Project or none (name, project/name, ~/name, or id): the Child is created in its Project, or outside any Project in its directory, and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent.",
+      "A Thread to be the child's parent, in any project or none (name, project/name, ~/name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent.",
     ),
     Flag.optional,
   ),
   name: Flag.String("name").pipe(
     Flag.withDescription(
-      "The Child's name, with one target only. Defaults to the Role name plus a counter.",
+      "The child's name, with one target only. Defaults to the role name plus a counter.",
     ),
     Flag.optional,
   ),
   isolation: Flag.Literals("isolation", Isolation.literals).pipe(
     Flag.withDescription(
-      "shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured); outside any Project, refused. Defaults to the Role's.",
+      "shared: the parent's workspace (the project's directory without --parent). isolated: its own, from the project's workspace provider (git-worktree unless configured); outside any project, refused. Defaults to the role's.",
     ),
     Flag.optional,
   ),
   harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
     Flag.withDescription(
-      "Harness. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's.",
+      "Harness. Defaults to the role's, else the creator's when it is the parent, else the project's.",
     ),
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
     Flag.withDescription(
-      "Model. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's, else the Harness's own.",
+      "Model. Defaults to the role's, else the creator's when it is the parent, else the project's, else the harness's own.",
     ),
     Flag.optional,
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
     Flag.withDescription(
-      "Permission mode. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's.",
+      "Permission mode. Defaults to the role's, else the creator's when it is the parent, else the project's.",
     ),
     Flag.optional,
   ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Several tasks, or --targets, delegate several at once as one Batch. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself: capped by its mode and limited as its Parent's own Delegate.",
+    "Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply: to the parent with --parent, else to your inbox. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself: capped by its mode and limited as its parent's own delegate.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1391,7 +1391,7 @@ const delegateCommand = Command.make("delegate", {
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
       const verbs = yield* shellVerbs;
       // From an agent's shell, the agent delegates as itself, capped: under itself, or under the
-      // Thread --parent names in any Project, within that Parent's limits (#226).
+      // Thread --parent names in any project, within that parent's limits (#226).
       const { delegated, parentId } = yield* verbs
         .delegate({
           where: yield* scopeOf(flags.project),
@@ -1423,19 +1423,19 @@ const delegateCommand = Command.make("delegate", {
   ),
 );
 
-/** `regent delegate`'s text. A Batch's failed target says why (#149). */
+/** `regent delegate`'s text. A batch's failed target says why (#149). */
 export const formatDelegate = (result: FinishedDelegate, to: "human" | "parent"): string => {
   const describe = (child: DelegatedChild) => {
     const thread = child.thread;
     return [
-      `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from Role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
+      `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
       `Workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`}).${child.workspace.note === undefined ? "" : ` ${child.workspace.note}`}`,
     ];
   };
   const goes =
     to === "human"
-      ? { one: "comes to", many: "come to", where: "your Inbox (`regent inbox`)" }
-      : { one: "goes to", many: "go to", where: "its Parent" };
+      ? { one: "comes to", many: "come to", where: "your inbox (`regent inbox`)" }
+      : { one: "goes to", many: "go to", where: "its parent" };
   const lists = "`regent requests` lists open Requests.";
   if (!("children" in result)) {
     return [
@@ -1450,7 +1450,7 @@ export const formatDelegate = (result: FinishedDelegate, to: "human" | "parent")
     ...result.children.flatMap((child) =>
       "failed" in child ? [`Failed: ${child.failed}`] : describe(child),
     ),
-    // A Batch's Children share one Parent, and so one Project or none.
+    // A batch's children share one parent, and so one project or none.
     ...(first === undefined || "failed" in first ? [] : noProjectLine(first.thread, "They belong")),
     result.wake === "all"
       ? `The Replies ${goes.many} ${goes.where} together, once every Request has ended. ${lists}`
@@ -1497,7 +1497,7 @@ const formatRequests = (
 const requestsCommand = Command.make("requests", {
   id: Argument.String("id").pipe(
     Argument.withDescription(
-      "A Batch id: show that Batch, its Wake policy, and every Request in it. A Request id shows that Request.",
+      "A batch id: show that batch, its wake policy, and every Request in it. A Request id shows that Request.",
     ),
     Argument.optional,
   ),
@@ -1508,7 +1508,7 @@ const requestsCommand = Command.make("requests", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "List open Requests across the fleet: who asked whom, how long ago, the task's first line, and the Batch each was sent in.",
+    "List open Requests across the fleet: who asked whom, how long ago, the task's first line, and the batch each was sent in.",
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, only that agent's own outgoing Requests.
@@ -1536,19 +1536,19 @@ const requestsCommand = Command.make("requests", {
 const answerCommand = Command.make("answer", {
   question: Argument.String("question").pipe(
     Argument.withDescription(
-      "The Question's id, as `regent requests` or `regent attention` shows it.",
+      "The question's id, as `regent requests` or `regent attention` shows it.",
     ),
   ),
   answer: Argument.String("answer").pipe(
-    Argument.withDescription("The answer, sent to the Child, or - to read it from stdin."),
+    Argument.withDescription("The answer, sent to the child, or - to read it from stdin."),
   ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Answer a Question a Thread asked with regent_ask. The first answer wins, the Parent's or yours; a later one is refused. The answer Wakes the Thread that asked.",
+    "Answer a question a Thread asked with regent_ask. The first answer wins, the parent's or yours; a later one is refused. The answer wakes the Thread that asked.",
   ),
   Command.withHandler((flags) =>
-    // From an agent's shell, it answers as that agent, which must be the Parent asked.
+    // From an agent's shell, it answers as that agent, which must be the parent asked.
     Effect.flatMap(
       Effect.all([textOrStdin(flags.answer, "The answer"), shellVerbs, CliHost]),
       ([answer, verbs, { env }]) =>
@@ -1562,7 +1562,7 @@ const answerCommand = Command.make("answer", {
             flags.json
               ? printJson(result)
               : Console.log(
-                  `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+                  `Answered ${result.questionId}: ${result.child} gets your answer and wakes for it.`,
                 ),
           ),
         ),
@@ -1582,11 +1582,11 @@ const workspaceRmCommand = Command.make("rm", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Remove an archived Thread's isolated Workspace that archiving kept, and resolve its Attention item. Without --force, a Workspace with uncommitted files stays, and its branch is deleted only if merged.",
+    "Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays, and its branch is deleted only if merged.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      requireHuman("remove a Workspace"),
+      requireHuman("remove a workspace"),
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const { ref, where } = yield* threadRef(flags.thread, flags.project);
@@ -1603,11 +1603,11 @@ const workspaceRmCommand = Command.make("rm", {
           if (flags.json) yield* printJson({ ...status, thread: found.thread });
           if (status.state === "kept") {
             return yield* new WorkspaceKept({
-              reason: `${found.thread}'s Workspace was kept. ${status.reason ?? ""}\nPass --force to discard it.`,
+              reason: `${found.thread}'s workspace was kept. ${status.reason ?? ""}\nPass --force to discard it.`,
             });
           }
           if (!flags.json) {
-            yield* Console.log(`Removed ${found.thread}'s Workspace ${status.path}.`);
+            yield* Console.log(`Removed ${found.thread}'s workspace ${status.path}.`);
           }
         }),
       ),
@@ -1616,7 +1616,7 @@ const workspaceRmCommand = Command.make("rm", {
 );
 
 const workspaceCommand = Command.make("workspace").pipe(
-  Command.withDescription("Manage isolated Workspaces."),
+  Command.withDescription("Manage isolated workspaces."),
   Command.withSubcommands([workspaceRmCommand]),
 );
 

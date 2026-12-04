@@ -1,9 +1,9 @@
 /**
  * How the CLI fails: as JSON with `--json`, and with refusals outside the user's own shell. These run
  * in-process (`cliInProcess.ts`) and spawn nothing. A refusal runs in a state directory with no
- * Daemon, so a command that reached for one would ask the launcher stand-in to start it.
+ * daemon, so a command that reached for one would ask the launcher stand-in to start it.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Writes a broken Project file for the Daemon to read.
+// @effect-diagnostics nodeBuiltinImport:off -- Writes a broken project file for the daemon to read.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -13,7 +13,7 @@ import { makeCli, type CliOptions } from "./cliInProcess.ts";
 import { tempStateDir } from "./harness.ts";
 import { makeWorld } from "./world.ts";
 
-/** A CLI whose state directory has no Daemon, and never gets one: the launcher only records. */
+/** A CLI whose state directory has no daemon, and never gets one: the launcher only records. */
 const noDaemon = Effect.gen(function* () {
   const root = yield* tempStateDir;
   const stateDir = NodePath.join(root, "state");
@@ -34,7 +34,7 @@ const failure = (
   });
 
 describe("regent --json failures", () => {
-  it.effect("print Daemon rejections, unknown names, and config errors as JSON", () =>
+  it.effect("print daemon rejections, unknown names, and config errors as JSON", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld();
       NodeFS.writeFileSync(
@@ -52,7 +52,7 @@ describe("regent --json failures", () => {
         },
       });
       expect(unknownThread.stderr).toBe("");
-      // The verbs' own errors for a name that matches no Thread print as the Daemon's rejection.
+      // The verbs' own errors for a name that matches no Thread print as the daemon's rejection.
       for (const args of [
         ["send", "leda", "Hi."],
         ["stop", "leda"],
@@ -75,7 +75,7 @@ describe("regent --json failures", () => {
         error: {
           tag: "CallFailed",
           code: "rejected",
-          message: 'No Thread "impl" has an isolated Workspace.',
+          message: 'No Thread "impl" has an isolated workspace.',
         },
       });
     }).pipe(Effect.scoped),
@@ -109,7 +109,7 @@ describe("regent --json failures", () => {
       expect(tooLong.json.error).toMatchObject({ tag: "SocketPathTooLong" });
       expect(tooLong.stderr).toBe("");
 
-      // The launcher stand-in's Daemon exits at once, as one that cannot open its database does.
+      // The launcher stand-in's daemon exits at once, as one that cannot open its database does.
       const { run, starts, stateDir } = yield* noDaemon;
       const unstartable = yield* failure(run, ["list"]);
       expect(unstartable.json.error).toMatchObject({
@@ -122,8 +122,8 @@ describe("regent --json failures", () => {
 });
 
 const AGENT_SHELL =
-  "This shell belongs to a regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so regent will not act for the human from it.";
-const HOOK_SHELL = `This shell belongs to a regent Hook (${HOOK_CREDENTIAL_VARIABLE} is set), so regent acts for the Hook, not the human.`;
+  "This shell belongs to a Regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so Regent will not act for the human from it.";
+const HOOK_SHELL = `This shell belongs to a Regent hook (${HOOK_CREDENTIAL_VARIABLE} is set), so Regent acts for the hook, not the human.`;
 const UNPROVEN = `${AGENT_SHELL} It cannot prove which Thread it is either. Agents send Messages with the regent_send tool.`;
 
 /** The shells that are not the user's, as `shellIdentity` tells them apart. */
@@ -132,7 +132,7 @@ const SHELLS = {
   agent: { REGENT_THREAD: "thread-1", REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" },
   /** An agent's variables and no session, so it cannot prove which Thread it is. */
   unproven: { REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" },
-  /** A Hook's, with a credential from a run whose Daemon is gone. */
+  /** A hook's, with a credential from a run whose daemon is gone. */
   hook: { [HOOK_CREDENTIAL_VARIABLE]: "stale" },
 } as const;
 
@@ -148,24 +148,24 @@ const inEveryOtherShell = (what: string): Record<Shell, string> => ({
 });
 
 /**
- * Every refusal the CLI makes before it reaches for a Daemon: `regent <args>`, and its message
+ * Every refusal the CLI makes before it reaches for a daemon: `regent <args>`, and its message
  * in each shell that refuses it. A shell a row leaves out is not refused by the CLI.
  */
 const REFUSALS: ReadonlyArray<readonly [ReadonlyArray<string>, Partial<Record<Shell, string>>]> = [
-  // #188: an agent must not take down the Daemon every Thread runs in.
-  [["daemon", "stop"], inEveryOtherShell("stop the Daemon")],
-  [["daemon", "restart"], inEveryOtherShell("restart the Daemon")],
+  // #188: an agent must not take down the daemon every Thread runs in.
+  [["daemon", "stop"], inEveryOtherShell("stop the daemon")],
+  [["daemon", "restart"], inEveryOtherShell("restart the daemon")],
   // The user speaking resets the Wake budget, so an agent could reset its own.
   [["budget", "lead", "--reset"], inEveryOtherShell("reset a Wake budget")],
-  // A Hook never answers a Question (ADR-0015); an agent answers its own through the Daemon.
-  [["answer", "q-1", "yes"], { hook: `${HOOK_SHELL} ${onlyTheHuman("answer a Question")}` }],
-  [["approve", "abcd1234"], inEveryOtherShell("answer an Approval")],
-  [["deny", "abcd1234", "no"], inEveryOtherShell("answer an Approval")],
+  // A hook never answers a question (ADR-0015); an agent answers its own through the daemon.
+  [["answer", "q-1", "yes"], { hook: `${HOOK_SHELL} ${onlyTheHuman("answer a question")}` }],
+  [["approve", "abcd1234"], inEveryOtherShell("answer an approval")],
+  [["deny", "abcd1234", "no"], inEveryOtherShell("answer an approval")],
   [
     ["set", "lead", "--permission-mode", "bypassPermissions"],
     inEveryOtherShell("change a Thread's settings"),
   ],
-  [["workspace", "rm", "impl", "--force"], inEveryOtherShell("remove a Workspace")],
+  [["workspace", "rm", "impl", "--force"], inEveryOtherShell("remove a workspace")],
   [["tui"], inEveryOtherShell("open Threads from regent tui")],
   // `--here` runs a TUI in this terminal, which must not be an agent's tool call.
   [["attach", "worker", "--here"], inEveryOtherShell("run a Thread's TUI with --here")],
@@ -186,7 +186,7 @@ describe("regent outside the user's own shell", () => {
         message,
       })),
     ),
-  )("refuses `$args` in a $shell shell, and starts no Daemon", ({ args, shell, message }) =>
+  )("refuses `$args` in a $shell shell, and starts no daemon", ({ args, shell, message }) =>
     Effect.gen(function* () {
       const { run, starts } = yield* noDaemon;
       expect(yield* run(args, { env: SHELLS[shell] })).toEqual({
@@ -198,13 +198,13 @@ describe("regent outside the user's own shell", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("never starts a Hook's Daemon, which ran its Hook and is gone", () =>
+  it.effect("never starts a hook's daemon, which ran its hook and is gone", () =>
     Effect.gen(function* () {
       const { run, starts } = yield* noDaemon;
       const sent = yield* run(["send", "lead", "hi"], { env: SHELLS.hook });
       expect(sent.code).toBe(1);
       expect(sent.stderr).toMatch(
-        /^regent: This Hook's Daemon is not running \(.+\), so its run has ended\.\n$/,
+        /^regent: This hook's daemon is not running \(.+\), so its run has ended\.\n$/,
       );
       expect(starts).toEqual([]);
     }).pipe(Effect.scoped),
@@ -215,7 +215,7 @@ describe("regent outside the user's own shell", () => {
       const { run } = yield* noDaemon;
       const refused = yield* failure(run, ["daemon", "stop"], { env: SHELLS.agent });
       expect(refused.json).toEqual({
-        error: { tag: "AgentShellRefused", message: inEveryOtherShell("stop the Daemon").agent },
+        error: { tag: "AgentShellRefused", message: inEveryOtherShell("stop the daemon").agent },
       });
       expect(refused.stderr).toBe("");
     }).pipe(Effect.scoped),

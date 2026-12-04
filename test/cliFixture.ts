@@ -1,5 +1,5 @@
 /**
- * Shared by the process tests that run the real CLI against a real Daemon process: the Daemon's
+ * Shared by the process tests that run the real CLI against a real daemon process: the daemon's
  * spawn, lock race and env (`cliDaemon.test.ts`), and the smoke test of the binary
  * (`cliBin.test.ts`). A test of a command's output or exit code runs it in-process instead
  * (`cliInProcess.ts`).
@@ -12,7 +12,7 @@ import { afterEach, expect } from "vite-plus/test";
 import { runCli } from "./cliProcess.ts";
 
 /**
- * After each test, stops the Daemon in each state directory through the CLI, then removes the
+ * After each test, stops the daemon in each state directory through the CLI, then removes the
  * directory. `newStateDir` makes one in a fresh temp directory. `stopFirst` takes one a test made
  * inside another, such as `<root>/state`, and stops it before `root` is removed.
  */
@@ -36,7 +36,7 @@ export const stateDirPerTest = () => {
   };
 };
 
-/** `regent daemon status --json`, which starts the Daemon when none is running. */
+/** `regent daemon status --json`, which starts the daemon when none is running. */
 export const statusOf = async (env: Record<string, string>) => {
   const run = await runCli(["daemon", "status", "--json"], env);
   expect(run.stderr).toBe("");

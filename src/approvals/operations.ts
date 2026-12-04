@@ -1,15 +1,15 @@
-/** The Approval operations that clients call (`engine/Operation.ts`). */
+/** The approval operations that clients call (`engine/Operation.ts`). */
 import * as Schema from "effect/Schema";
 import { commandOperation, queryOperation } from "../engine/Operation.ts";
 import { ApprovalView } from "./approvals.ts";
 
 /**
- * The user answers an Approval: `regent approve` or `regent deny`. Only the CLI may send it. It is
- * addressed to the Approval's Thread, so it is decided under that Thread's lock, in order with
+ * The user answers an approval: `regent approve` or `regent deny`. Only the CLI may send it. It is
+ * addressed to the approval's Thread, so it is decided under that Thread's lock, in order with
  * the turn end or exit that would expire it.
  */
 export const APPROVAL_ANSWER = "approval.answer";
-/** One Approval by id, for the CLI to find its Thread. */
+/** One approval by id, for the CLI to find its Thread. */
 export const APPROVAL_GET = "approval.get";
 
 const ApprovalAnswerResult = Schema.Struct({

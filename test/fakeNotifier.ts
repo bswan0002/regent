@@ -1,7 +1,7 @@
 /**
- * Records each new Attention item, and lets a test wait for the next one without polling. A probe
- * module that reacts to every opened item with an effect after commit, as a `post-attention` Hook
- * runs, whatever Hooks the test's config has.
+ * Records each new attention item, and lets a test wait for the next one without polling. A probe
+ * module that reacts to every opened item with an effect after commit, as a `post-attention` hook
+ * runs, whatever hooks the test's config has.
  */
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
@@ -16,7 +16,7 @@ import {
 import { effect, type ModuleFactory, reaction } from "../src/engine/Module.ts";
 
 export interface FakeNotifier {
-  /** Run it among the Daemon's modules. */
+  /** Run it among the daemon's modules. */
   readonly module: ModuleFactory;
   /** Every item notified so far, in order. */
   readonly items: Array<AttentionItemView>;

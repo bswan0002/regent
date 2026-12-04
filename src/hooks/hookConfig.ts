@@ -1,25 +1,25 @@
 /**
- * Which Hooks run for a Thread (ADR-0015): `[hooks]` tables from three layers of the user's config,
+ * Which hooks run for a Thread (ADR-0015): `[hooks]` tables from three layers of the user's config,
  * read on every use like the rest of it.
  *
  * - global: `config.toml`;
- * - Project: the Thread's Project file;
- * - Role: the Thread's Role, from its global file `roles/<name>.toml` and the Project's
+ * - Project: the Thread's project file;
+ * - Role: the Thread's role, from its global file `roles/<name>.toml` and the project's
  *   `[roles.<name>.hooks]`, which replaces the global file's entry event by event, as
  *   `[launch]` is replaced.
  *
- * Every layer's Hooks run, in that order. A repository's `.regent.toml` never holds Hooks
+ * Every layer's hooks run, in that order. A repository's `.regent.toml` never holds hooks
  * (ADR-0011, `../workspaces/workspaceConfig.ts`).
  *
  * Each event's entry is read on its own: a mistake disables that entry, or one command in a named
- * table, with the file, key, and problem, and every other Hook keeps working. A script path is
- * absolute, under `~/`, or relative to the config directory in every layer, so a Hook is always a
+ * table, with the file, key, and problem, and every other hook keeps working. A script path is
+ * absolute, under `~/`, or relative to the config directory in every layer, so a hook is always a
  * file the user keeps, never one in a repository.
  *
  * Prior art: Worktrunk's user and project hook layers both run, user first. Deviation: regent's
- * layers are all the user's own files, and a Role layer replaces its global entry per event.
+ * layers are all the user's own files, and a role layer replaces its global entry per event.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Role files are read synchronously on every use, as Config is.
+// @effect-diagnostics nodeBuiltinImport:off -- role files are read synchronously on every use, as Config is.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Predicate from "effect/Predicate";
@@ -40,7 +40,7 @@ const HookCommand = Schema.Union([
 const HookLayer = Schema.Literals(["global", "project", "role"]);
 export type HookLayer = typeof HookLayer.Type;
 
-/** One command a Hook runs, and where it is defined. */
+/** One command a hook runs, and where it is defined. */
 export const ConfiguredHook = Schema.Struct({
   event: Config.HookEvent,
   /** Its key in a named table, or its event's name. Its commands act as `hook:<name>`. */
@@ -50,7 +50,7 @@ export const ConfiguredHook = Schema.Struct({
   source: Schema.String,
   key: Schema.String,
   layer: HookLayer,
-  /** The Role whose Threads it runs for, for a Role Hook. */
+  /** The role whose Threads it runs for, for a role hook. */
   role: Schema.optionalKey(Schema.String),
 });
 export type ConfiguredHook = typeof ConfiguredHook.Type;
@@ -63,7 +63,7 @@ export const HookProblem = Schema.Struct({
 export type HookProblem = typeof HookProblem.Type;
 
 export interface HookSet {
-  /** In the order they run: by event, then global, Project, and Role. */
+  /** In the order they run: by event, then global, project, and role. */
   readonly hooks: ReadonlyArray<ConfiguredHook>;
   /** One per disabled entry or command. */
   readonly problems: ReadonlyArray<HookProblem>;
@@ -142,7 +142,7 @@ const commandOf = (
   }
   const command = decoded.value;
   return {
-    // A missing script fails when it runs, raising that Hook's Attention item.
+    // A missing script fails when it runs, raising that hook's attention item.
     argv:
       typeof command === "string"
         ? [NodePath.resolve(configDir, Config.expandHome(command))]
@@ -150,7 +150,7 @@ const commandOf = (
   };
 };
 
-/** A layer's Hooks, each entry and each named command decoded on its own. */
+/** A layer's hooks, each entry and each named command decoded on its own. */
 const hooksOf = (configDir: string, layer: Layer): HookSet => {
   const hooks: Array<ConfiguredHook> = [];
   const problems: Array<HookProblem> = [...layer.problems];
@@ -161,7 +161,7 @@ const hooksOf = (configDir: string, layer: Layer): HookSet => {
       problems.push({
         file,
         key,
-        problem: `"${event}" is not a Hook event. Use one of: ${EVENTS.join(", ")}.`,
+        problem: `"${event}" is not a hook event. Use one of: ${EVENTS.join(", ")}.`,
       });
       continue;
     }
@@ -173,7 +173,7 @@ const hooksOf = (configDir: string, layer: Layer): HookSet => {
         problems.push({
           file,
           key: at,
-          problem: `"${name}" is not a valid Hook name. Use letters, digits, ".", "_", and "-", starting with a letter or digit.`,
+          problem: `"${name}" is not a valid hook name. Use letters, digits, ".", "_", and "-", starting with a letter or digit.`,
         });
         continue;
       }
@@ -204,7 +204,7 @@ const projectLayer = (project: Config.Project): Layer => {
   };
 };
 
-/** A Role's entries: the global file's, each replaced by the Project's entry for its event. */
+/** A role's entries: the global file's, each replaced by the project's entry for its event. */
 const roleLayer = (
   config: Config.LoadedConfig,
   project: Config.Project | undefined,
@@ -232,8 +232,8 @@ const roleLayer = (
 };
 
 /**
- * The layers for a Thread of `projectName` (or none) with the given Roles. While `config.toml` is
- * invalid no Hook runs at all, and a disabled Project's Hooks do not run, so each is a problem.
+ * The layers for a Thread of `projectName` (or none) with the given roles. While `config.toml` is
+ * invalid no hook runs at all, and a disabled project's hooks do not run, so each is a problem.
  */
 const resolve = (
   config: Config.LoadedConfig,
@@ -244,7 +244,7 @@ const resolve = (
   if ("problem" in settings) {
     return {
       hooks: [],
-      problems: [{ ...settings, problem: `${settings.problem} No Hook runs until it is fixed.` }],
+      problems: [{ ...settings, problem: `${settings.problem} No hook runs until it is fixed.` }],
     };
   }
   const project = config.projects.find((each) => each.name === projectName);
@@ -269,7 +269,7 @@ const resolve = (
         : [
             {
               ...disabled,
-              problem: `${disabled.problem} The Project is disabled, so its Hooks and its Roles' do not run.`,
+              problem: `${disabled.problem} The project is disabled, so its hooks and its roles' do not run.`,
             },
           ]),
     ],
@@ -277,15 +277,15 @@ const resolve = (
 };
 
 /**
- * The Hooks that run for a Thread of `project` started from `role`, or for an event about no
- * Thread (`null`): global, then the Project's, then the Role's.
+ * The hooks that run for a Thread of `project` started from `role`, or for an event about no
+ * Thread (`null`): global, then the project's, then the role's.
  */
 export const threadHooks = (
   config: Config.LoadedConfig,
   thread: { readonly project: string; readonly role: string | null } | null,
 ): HookSet => resolve(config, thread?.project, () => (thread?.role == null ? [] : [thread.role]));
 
-/** Every Hook a Project's Threads can run, each Role's included, or only global ones. */
+/** Every hook a project's Threads can run, each role's included, or only global ones. */
 export const allHooks = (config: Config.LoadedConfig, projectName: string | undefined): HookSet =>
   resolve(config, projectName, (project) =>
     [

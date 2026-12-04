@@ -1,13 +1,13 @@
 /**
- * The Real-Harness contract suite for isolated Workspaces (#16, #53): the real CLI, Daemon, git,
+ * The Real-harness contract suite for isolated workspaces (#16, #53): the real CLI, daemon, git,
  * wt, Rex, and Claude Code on Haiku, in temp git repos under `~/Dev`. Opt-in: `vp run test:live`
  * (see `liveFixture.ts`). wt needs git 2.43 or newer first on PATH; with an older one the wt
  * preset case skips and says why.
  *
- * - The `wt` preset round trip: an isolated Delegate makes its Workspace with `wt switch`, the
- *   Child replies from it, and archiving the clean, merged Workspace removes it with `wt remove`.
- * - A Claude Child in a `git-worktree` Workspace (a sibling of the repo, so inside the trusted
- *   `~/Dev`) replies to a real Claude Parent, whose next turn reads the Reply.
+ * - The `wt` preset round trip: an isolated delegate makes its workspace with `wt switch`, the
+ *   child replies from it, and archiving the clean, merged workspace removes it with `wt remove`.
+ * - A Claude child in a `git-worktree` workspace (a sibling of the repo, so inside the trusted
+ *   `~/Dev`) replies to a real Claude parent, whose next turn reads the Reply.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Live tests make real git repos and read wt's paths.
 import * as NodeChildProcess from "node:child_process";
@@ -32,7 +32,7 @@ const git = (cwd: string, ...args: Array<string>) =>
 
 /**
  * Why the git first on PATH cannot run wt, or undefined when it can or cannot be read (#82). The
- * Daemon the fixture starts inherits this PATH, so its wt preset runs the same git.
+ * daemon the fixture starts inherits this PATH, so its wt preset runs the same git.
  */
 const wtGitProblem = (): string | undefined => {
   let output: string;
@@ -48,7 +48,7 @@ const wtGitProblem = (): string | undefined => {
   return version === undefined ? undefined : describeWtGitProblem({ version, path });
 };
 
-/** A Claude Project whose root is a git repo with one commit. */
+/** A Claude project whose root is a git repo with one commit. */
 const gitProject = (live: LiveFixture, name: string) => {
   const root = live.project(name, { harness: "claude", model: CLAUDE_MODEL });
   git(root, "init", "-q", "-b", "main");
@@ -56,7 +56,7 @@ const gitProject = (live: LiveFixture, name: string) => {
   return root;
 };
 
-describe.skipIf(!LIVE)("isolated Workspaces, live", () => {
+describe.skipIf(!LIVE)("isolated workspaces, live", () => {
   let live: LiveFixture;
   const roots: Array<string> = [];
   beforeAll(() => {
@@ -93,7 +93,7 @@ describe.skipIf(!LIVE)("isolated Workspaces, live", () => {
   };
 
   it(
-    "the wt preset makes the Workspace with wt switch and removes it with wt remove",
+    "the wt preset makes the workspace with wt switch and removes it with wt remove",
     async ({ skip }) => {
       const problem = wtGitProblem();
       if (problem !== undefined) skip(`${problem} ${WT_GIT_FIX}`);
@@ -127,7 +127,7 @@ describe.skipIf(!LIVE)("isolated Workspaces, live", () => {
   );
 
   it(
-    "a Claude Child in a git-worktree Workspace replies to its Claude Parent",
+    "a Claude child in a git-worktree workspace replies to its Claude parent",
     async () => {
       const root = gitProject(live, "worktree");
       roots.push(root);
@@ -156,7 +156,7 @@ describe.skipIf(!LIVE)("isolated Workspaces, live", () => {
       const path = NodePath.join(NodePath.dirname(root), `${NodePath.basename(root)}.regent-kid`);
       expect(result.workspace).toMatchObject({ provider: "git-worktree", path, state: "ready" });
       expect((await replied(result.requestId)).outcome).toContain(path);
-      // The Reply Woke the Parent: a turn regent started, reading it.
+      // The Reply woke the parent: a turn regent started, reading it.
       const woke = await live.turnEnded("worktree/lead", before);
       expect(woke).toMatchObject({ status: "completed", origin: "regent" });
       const parent = await live.show(lead.id);

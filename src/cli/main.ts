@@ -23,7 +23,7 @@ import { waitCommands } from "./wait.ts";
 
 const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
   Command.withDescription(
-    "Start the Daemon if it is not running, then show its pid, version, and Thread count.",
+    "Start the daemon if it is not running, then show its pid, version, and Thread count.",
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
@@ -33,13 +33,13 @@ const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
       yield* json
         ? printJson(fields)
         : Console.log(
-            `regent Daemon running: pid ${status.pid}, version ${describeBuild(status.build)}, protocol ${status.protocol}, ${status.threads} Thread${status.threads === 1 ? "" : "s"}`,
+            `Regent daemon running: pid ${status.pid}, version ${describeBuild(status.build)}, protocol ${status.protocol}, ${status.threads} Thread${status.threads === 1 ? "" : "s"}`,
           );
     }).pipe(Effect.scoped),
   ),
 );
 
-/** One line per Thread whose sent deliveries did not settle before the Daemon stopped (#384). */
+/** One line per Thread whose sent deliveries did not settle before the daemon stopped (#384). */
 const unsettledLines = (threads: ReadonlyArray<string>) =>
   threads.map((thread) => `unsettled: ${thread}`);
 
@@ -51,7 +51,7 @@ export const reportStop = Effect.fn("cli/main.reportStop")(function* (
   if (outcome._tag === "NotRunning") {
     return yield* json
       ? printJson({ stopped: false })
-      : Console.log("regent Daemon is not running.");
+      : Console.log("Regent daemon is not running.");
   }
   const { pid, killed } = outcome;
   if (json) {
@@ -69,33 +69,33 @@ export const reportStop = Effect.fn("cli/main.reportStop")(function* (
     : "it exited";
   if (outcome._tag === "Signalled") {
     return yield* Console.log(
-      `Could not ask the regent Daemon (pid ${pid}) to stop: ${outcome.reason}. Sent it SIGTERM; ${exit}.`,
+      `Could not ask the Regent daemon (pid ${pid}) to stop: ${outcome.reason}. Sent it SIGTERM; ${exit}.`,
     );
   }
   return yield* Console.log(
     [
       ...unsettledLines(outcome.unsettled),
       killed
-        ? `regent Daemon (pid ${pid}) took the stop request, but ${exit}.`
-        : `regent Daemon stopped (pid ${pid}).`,
+        ? `Regent daemon (pid ${pid}) took the stop request, but ${exit}.`
+        : `Regent daemon stopped (pid ${pid}).`,
     ].join("\n"),
   );
 });
 
 const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
   Command.withDescription(
-    "Stop the Daemon and wait for it to exit. It first sends no new prompts, and gives prompts a Harness already holds a few seconds to be read. It lists each Thread whose prompt is still unread as `unsettled`, and the next start settles that prompt on the Harness's own record. Threads keep their state, and the next regent command starts the Daemon again. If the Daemon does not answer, regent signals it to stop, and kills it if it has not exited after a few seconds. Only you can run it, not an agent or a Hook.",
+    "Stop the daemon and wait for it to exit. It first sends no new prompts, and gives prompts a harness already holds a few seconds to be read. It lists each Thread whose prompt is still unread as `unsettled`, and the next start settles that prompt on the harness's own record. Threads keep their state, and the next Regent command starts the daemon again. If the daemon does not answer, Regent signals it to stop, and kills it if it has not exited after a few seconds. Only you can run it, not an agent or a hook.",
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      yield* requireHuman("stop the Daemon");
+      yield* requireHuman("stop the daemon");
       const { paths } = yield* CliHost;
       yield* reportStop(yield* stopDaemon(paths, { client: "cli" }), json);
     }),
   ),
 );
 
-/** What `regent daemon restart` does to the Threads, before it stops the Daemon. */
+/** What `regent daemon restart` does to the Threads, before it stops the daemon. */
 const announceRestart = (plan: RestartPlan) => {
   /** `heading: a, b.`, or nothing when no Thread is named. */
   const threads = (heading: string, names: ReadonlyArray<string>) =>
@@ -103,16 +103,16 @@ const announceRestart = (plan: RestartPlan) => {
   const { pid, build } = plan.daemon;
   return Console.log(
     [
-      `Restarting the regent Daemon${pid === undefined ? "" : ` (pid ${pid})`} from version ${describeBuild(build)} to ${describeBuild(BUILD_VERSION)}.`,
+      `Restarting the Regent daemon${pid === undefined ? "" : ` (pid ${pid})`} from version ${describeBuild(build)} to ${describeBuild(BUILD_VERSION)}.`,
       ...(plan.continued.length > 0
-        ? threads("Headless turns cut, which the new Daemon continues", plan.continued)
+        ? threads("Headless turns cut, which the new daemon continues", plan.continued)
         : plan.turns > 0
           ? [
-              `Headless turns cut, which the new Daemon continues: ${plan.turns} Thread${plan.turns === 1 ? "" : "s"}.`,
+              `Headless turns cut, which the new daemon continues: ${plan.turns} Thread${plan.turns === 1 ? "" : "s"}.`,
             ]
           : []),
-      ...threads("Waiting on an Approval, which expires, so not continued", plan.approvals),
-      ...threads("Attached TUIs, which stay Attached", plan.attached),
+      ...threads("Waiting on an approval, which expires, so not continued", plan.approvals),
+      ...threads("Attached TUIs, which stay attached", plan.attached),
       ...(plan.background === 0
         ? []
         : [
@@ -141,24 +141,24 @@ export const reportRestart = Effect.fn("cli/main.reportRestart")(function* (
   }
   if (outcome._tag === "Started") {
     return yield* Console.log(
-      `regent Daemon was not running; started it: pid ${to.pid}, version ${describeBuild(to.build)}.`,
+      `Regent daemon was not running; started it: pid ${to.pid}, version ${describeBuild(to.build)}.`,
     );
   }
   return yield* Console.log(
     [
       ...unsettledLines(outcome.unsettled),
-      `regent Daemon restarted: pid ${to.pid}, version ${describeBuild(to.build)}.`,
+      `Regent daemon restarted: pid ${to.pid}, version ${describeBuild(to.build)}.`,
     ].join("\n"),
   );
 });
 
 const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
   Command.withDescription(
-    "Stop the Daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: Headless turns it cuts are continued for free, and Claude and pi TUIs stay Attached. It refuses while a Codex TUI is Attached or an Attach is starting, since the restart would end it. Only you can run it, not an agent or a Hook.",
+    "Stop the daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: headless turns it cuts are continued for free, and Claude and pi TUIs stay attached. It refuses while a Codex TUI is attached or an attach is starting, since the restart would end it. Only you can run it, not an agent or a hook.",
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      yield* requireHuman("restart the Daemon");
+      yield* requireHuman("restart the daemon");
       const { paths, launcher } = yield* CliHost;
       const outcome = yield* restartDaemon(
         paths,
@@ -172,7 +172,7 @@ const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
 );
 
 const daemonCommand = Command.make("daemon").pipe(
-  Command.withDescription("Inspect, stop, or restart the regent Daemon."),
+  Command.withDescription("Inspect, stop, or restart the Regent daemon."),
   Command.withSubcommands([statusCommand, stopCommand, restartCommand]),
 );
 

@@ -1,5 +1,5 @@
 /**
- * Environment for the Daemon and every process it starts.
+ * Environment for the daemon and every process it starts.
  *
  * The Claude deny-list is t3code's `CLAUDE_HOST_SESSION_VARIABLES`
  * (`apps/server/src/provider/Drivers/ClaudeHome.ts:49-64`, commit 73c1866, MIT, see
@@ -9,8 +9,8 @@
  * is kept.
  *
  * Deviation: t3code overwrites `CLAUDE_CODE_ENTRYPOINT` with its own name, which is what gives
- * its Headless turns the built-in `Artifact` tool. regent removes it, so each launch reports its
- * own entrypoint (the Agent SDK's `sdk-ts`, a TUI's `cli`), and the Claude Driver turns artifacts
+ * its headless turns the built-in `Artifact` tool. regent removes it, so each launch reports its
+ * own entrypoint (the Agent SDK's `sdk-ts`, a TUI's `cli`), and the Claude driver turns artifacts
  * on another way (#207, `./claude/ClaudeDriver.ts`).
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- PATH's delimiter, for a pure string merge.
@@ -45,12 +45,12 @@ const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
 /**
  * Variables that name the terminal pane, window, or session of the shell that started regent.
  * A process that inherits them acts as if it lived in that pane: with Rex's, an agent could
- * `rex send` keystrokes into the user's pane or `rex capture` its screen (#66). The Daemon drops them
+ * `rex send` keystrokes into the user's pane or `rex capture` its screen (#66). The daemon drops them
  * from its own env, so no launch inherits them.
  *
  * t3code's counterpart is the terminal Manager's `TERMINAL_ENV_BLOCKLIST`
  * (`apps/server/src/terminal/Manager.ts:134-147`, commit 73c1866), which drops the tmux, screen,
- * and Zellij variables from the shells it spawns. Deviations: regent drops them from the Daemon
+ * and Zellij variables from the shells it spawns. Deviations: regent drops them from the daemon
  * itself, so every launch is covered; and it adds Rex, WezTerm, kitty, Alacritty, and the
  * emulators' session ids.
  *
@@ -95,8 +95,8 @@ const TERMINAL_PANE_VARIABLES: ReadonlyArray<string> = [
 ];
 
 /**
- * The Rex server's address. The Daemon keeps it, so its Layout's `rex` calls reach
- * a Rex server that is not at the default socket. A Harness launch drops it, so a Headless agent
+ * The Rex server's address. The daemon keeps it, so its layout's `rex` calls reach
+ * a Rex server that is not at the default socket. A harness launch drops it, so a headless agent
  * holds no Rex address of its own. That is not a sandbox: `rex` falls back to its default socket,
  * so an agent that runs `rex` still reaches a Rex server there, but with no block or session to
  * default to. A TUI in a pane regent opened gets that pane's own variables back (`ownPaneEnv`).
@@ -107,8 +107,8 @@ const TERMINAL_PANE_VARIABLES: ReadonlyArray<string> = [
 const REX_SERVER = "REX_SERVER";
 
 /**
- * Claude Code's artifact switches. A launch drops them, so only the Claude Driver (Headless) or a
- * Role's `[launch] env` sets them, never the shell that started regent.
+ * Claude Code's artifact switches. A launch drops them, so only the Claude driver (headless) or a
+ * role's `[launch] env` sets them, never the shell that started regent.
  */
 const CLAUDE_ARTIFACT_VARIABLES: ReadonlyArray<string> = [
   "CLAUDE_CODE_ARTIFACT",
@@ -116,7 +116,7 @@ const CLAUDE_ARTIFACT_VARIABLES: ReadonlyArray<string> = [
 ];
 
 /**
- * A Hook run's credential (`hooks/HookRuns.ts`): a Daemon a Hook's shell started must not hand it
+ * A hook run's credential (`hooks/HookRuns.ts`): a daemon a hook's shell started must not hand it
  * to the processes it launches.
  */
 const HOOK_VARIABLES: ReadonlyArray<string> = [HOOK_CREDENTIAL_VARIABLE];
@@ -145,7 +145,7 @@ const without = (
 };
 
 /**
- * The env of a Harness process: a copy of `base` without Claude's host session, the starting
+ * The env of a harness process: a copy of `base` without Claude's host session, the starting
  * pane's identity, the Rex server, or Claude's artifact switches, plus `extra`.
  */
 export const scrubbedEnv = (
@@ -153,15 +153,15 @@ export const scrubbedEnv = (
   extra: Readonly<Record<string, string>> = {},
 ): Record<string, string> => without(base, LAUNCH_DENY, extra);
 
-/** The Daemon's env: like `scrubbedEnv`, but it keeps the Rex server, which the Daemon drives. */
+/** The daemon's env: like `scrubbedEnv`, but it keeps the Rex server, which the daemon drives. */
 export const daemonEnv = (
   base: NodeJS.ProcessEnv,
   extra: Readonly<Record<string, string>> = {},
 ): Record<string, string> => without(base, DAEMON_DENY, extra);
 
 /**
- * A Hook's env: the Daemon's, without an agent's identity, which a Daemon started from an agent's
- * shell still holds (ADR-0015: a Hook is its own principal), plus `extra`.
+ * A hook's env: the daemon's, without an agent's identity, which a daemon started from an agent's
+ * shell still holds (ADR-0015: a hook is its own principal), plus `extra`.
  */
 export const hookEnv = (
   base: NodeJS.ProcessEnv,
@@ -186,15 +186,15 @@ export const mergePathEntries = (
   return merged.size === 0 ? undefined : [...merged].join(NodePath.delimiter);
 };
 
-/** Applies `daemonEnv`'s deny-list to this process, for the Daemon's own environment. */
+/** Applies `daemonEnv`'s deny-list to this process, for the daemon's own environment. */
 export const scrubProcessEnv = (): void => {
   for (const name of DAEMON_DENY) delete process.env[name];
 };
 
 /**
  * The pane variables, and the Rex server, of the pane this process runs in. Only a process in a
- * pane regent opened may pass them on: the attached-run wrapper, which a Layout runs in a new Rex
- * block, or in a pane of whatever terminal a Project's Layout script uses.
+ * pane regent opened may pass them on: the attached-run wrapper, which a layout runs in a new Rex
+ * block, or in a pane of whatever terminal a project's layout script uses.
  */
 export const ownPaneEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
   const own: Record<string, string> = {};

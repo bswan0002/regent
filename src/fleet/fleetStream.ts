@@ -19,7 +19,7 @@ import * as Stream from "effect/Stream";
 import type { AttentionItemView } from "../attention/attention.ts";
 import { bounded, type Dropped } from "../engine/boundedFeed.ts";
 
-/** What the fleet looks like at one moment: its Threads, and every open Attention item. */
+/** What the fleet looks like at one moment: its Threads, and every open attention item. */
 export interface Fleet<T extends { readonly id: string }> {
   readonly threads: ReadonlyArray<T>;
   readonly attention: ReadonlyArray<AttentionItemView>;

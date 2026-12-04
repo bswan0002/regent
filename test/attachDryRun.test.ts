@@ -1,7 +1,7 @@
 /**
- * `regent attach --dry-run` (#179), at the Daemon socket: the Layout request an Attach would
- * send and the Layout that would get it, with nothing changed. The real Attach that follows is
- * the source of truth for "the exact request". The CLI, run in-process, then fills the Origin.
+ * `regent attach --dry-run` (#179), at the daemon socket: the layout request an attach would
+ * send and the layout that would get it, with nothing changed. The real attach that follows is
+ * the source of truth for "the exact request". The CLI, run in-process, then fills the origin.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -13,9 +13,9 @@ import { AttachDryRun, ThreadAttach } from "../src/attach/operations.ts";
 import { connect, rejected, type TestClient } from "./harness.ts";
 import { single } from "./delegateFixture.ts";
 
-describe("an Attach's dry run", () => {
+describe("an attach's dry run", () => {
   it.effect(
-    "gives the request the Attach then sends, Origin and Parent included, and changes nothing",
+    "gives the request the attach then sends, origin and parent included, and changes nothing",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
@@ -50,7 +50,7 @@ describe("an Attach's dry run", () => {
         expect(dryRun.layout).toEqual({ kind: "default" });
         expect(dryRun.instead).toBeUndefined();
 
-        // Mid-turn, and the dry run neither interrupted it nor recorded an Attach or a Lease.
+        // Mid-turn, and the dry run neither interrupted it nor recorded an attach or a lease.
         expect(yield* drain()).toBe(0);
         expect(process.interrupts).toBe(0);
         expect(process.stopRequested).toBe(false);
@@ -75,7 +75,7 @@ describe("an Attach's dry run", () => {
         });
       }).pipe(Effect.scoped),
   );
-  it.effect("gives a Hook's dry run the request its Attach sends, as hook:<name>", () =>
+  it.effect("gives a hook's dry run the request its attach sends, as hook:<name>", () =>
     Effect.gen(function* () {
       const { layout, verbs, idleThread, hooks, socketPath } = yield* setupAttach({
         config: '[hooks.post-create]\nopener = ["opener"]',
@@ -112,7 +112,7 @@ describe("an Attach's dry run", () => {
       expect(dryRun!.request).toMatchObject({ requestedBy: "hook:opener", focus: false });
     }).pipe(Effect.scoped),
   );
-  it.effect("refuses a Hook whose run has ended, as its Attach would be", () =>
+  it.effect("refuses a hook whose run has ended, as its attach would be", () =>
     Effect.gen(function* () {
       const { verbs, idleThread, hooks, socketPath } = yield* setupAttach({
         config: '[hooks.post-create]\nopener = ["opener"]',
@@ -136,13 +136,13 @@ describe("an Attach's dry run", () => {
       const client = yield* Deferred.await(left);
       yield* Deferred.await(ended);
       const refused = yield* rejected(client.query(AttachDryRun, { threadId: thread.id }));
-      expect(refused.error.message).toMatch(/Hook credential is unknown or its run has ended/);
+      expect(refused.error.message).toMatch(/hook credential is unknown or its run has ended/);
     }).pipe(Effect.scoped),
   );
 });
 
-describe("the Layout a dry run names", () => {
-  it.effect("is the Thread's own from its Role, ahead of the Project's from its file", () =>
+describe("the layout a dry run names", () => {
+  it.effect("is the Thread's own from its role, ahead of the project's from its file", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setupAttach({
         projectKeys: `layout = ["rex-tab"]\n`,
@@ -177,8 +177,8 @@ describe("the Layout a dry run names", () => {
   );
 });
 
-describe("a dry run of a Thread an Attach would not open", () => {
-  it.effect("says an Attached Thread's block would be focused, and still gives the request", () =>
+describe("a dry run of a Thread an attach would not open", () => {
+  it.effect("says an attached Thread's block would be focused, and still gives the request", () =>
     Effect.gen(function* () {
       const { layout, regent, idleThread, attachRunning } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -193,20 +193,20 @@ describe("a dry run of a Thread an Attach would not open", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a Thread the Attach would refuse, with the Attach's reason", () =>
+  it.effect("refuses a Thread the attach would refuse, with the attach's reason", () =>
     Effect.gen(function* () {
       const { regent, verbs } = yield* setupAttach();
       const archived = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* regent.archive(archived.id);
       const attach = yield* rejected(verbs.human.attach({ thread: { ref: archived.id } }));
       const dryRun = yield* rejected(regent.query("attach.dry-run", { threadId: archived.id }));
-      expect(attach.error.message).toMatch(/is archived and cannot be Attached/);
+      expect(attach.error.message).toMatch(/is archived and cannot be attached/);
       expect(dryRun.error.message).toBe(attach.error.message);
     }).pipe(Effect.scoped),
   );
 
   it.effect(
-    "applies the agent Attach rule: an agent's dry run of another's Thread is refused",
+    "applies the agent attach rule: an agent's dry run of another's Thread is refused",
     () =>
       Effect.gen(function* () {
         const { regent, idleThread, attachRunning, dispatch } = yield* setupAttach();
@@ -223,20 +223,20 @@ describe("a dry run of a Thread an Attach would not open", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses an archived Thread, as the Attach would", () =>
+  it.effect("refuses an archived Thread, as the attach would", () =>
     Effect.gen(function* () {
       const { regent, idleThread } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* regent.archive(thread.id);
       const refused = yield* rejected(regent.query("attach.dry-run", { threadId: thread.id }));
-      expect(refused.error.message).toMatch(/is archived and cannot be Attached/);
+      expect(refused.error.message).toMatch(/is archived and cannot be attached/);
     }).pipe(Effect.scoped),
   );
 });
 
 describe("regent attach --dry-run", () => {
   it.effect(
-    "sends this terminal's Rex block as the Origin, or --rex-block, and Attaches nothing",
+    "sends this terminal's Rex block as the origin, or --rex-block, and attaches nothing",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
@@ -258,14 +258,14 @@ describe("regent attach --dry-run", () => {
         expect(named.code).toBe(0);
         const [first, second, ...json] = named.stdout.trimEnd().split("\n");
         expect([first, second]).toEqual([
-          "Layout: regent's built-in default, a new Rex tab beside the Origin's.",
-          "Layout request, on the Layout's stdin:",
+          "Layout: Regent's built-in default, a new Rex tab beside the origin's.",
+          "Layout request, on the layout's stdin:",
         ]);
         expect(JSON.parse(json.join("\n")).origin).toEqual({ block: "block:focused" });
 
         const both = yield* run(["attach", thread.id, "--dry-run", "--here"], shell);
         expect(both.code).not.toBe(0);
-        expect(both.stderr).toMatch(/--here opens no Layout/);
+        expect(both.stderr).toMatch(/--here opens no layout/);
 
         expect(layout.opens).toHaveLength(0);
         expect((yield* regent.show(thread.id)).attach).toBeNull();

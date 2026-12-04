@@ -1,27 +1,27 @@
 /**
  * The stop cascade (#44, "Cancel and stop"; #50). Stopping a Thread interrupts its turn, cancels
  * its unsettled deliveries, ends the Requests it serves or has on their way as cancelled, and
- * does the same to every live Thread below it, each Child before its Parent. Every stopped Thread
- * stays live and idle: its Inbox waits until the user next speaks to it. `regent stop`, `regent_stop`,
+ * does the same to every live Thread below it, each child before its parent. Every stopped Thread
+ * stays live and idle: its inbox waits until the user next speaks to it. `regent stop`, `regent_stop`,
  * and `regent_cancel` (which stops the Request's responder) all commit one cascade in one
  * transaction, under every stopped Thread's lock.
  *
  * Who is told (#44, stories 57-59): a Request's requester hears who cancelled it and why, as a
- * notice that Wakes it like a Reply, unless it is the canceller itself or stopped by the same
+ * notice that wakes it like a Reply, unless it is the canceller itself or stopped by the same
  * cascade. A stopped Thread that had received anything gets a note that opens its next
- * delivered prompt, saying who stopped it and which Requests were cancelled. Nothing Wakes it
+ * delivered prompt, saying who stopped it and which Requests were cancelled. Nothing wakes it
  * just to deliver the note (a deviation from t3code, which tells the stopped child nothing).
  *
  * Prior art, t3code at commit 73c1866: `cancelDelegatedTask` (`Orchestrator.ts:17888-17960`)
  * stops a task's descendants first, then the child, holding both threads' locks;
  * `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`) walks the subtree and dispatches
  * one `thread.stop` per thread with a derived command id. Deviations:
- * - regent commits the whole cascade in one transaction, as archive does, so a Daemon restart
+ * - regent commits the whole cascade in one transaction, as archive does, so a daemon restart
  *   never leaves half a subtree stopped and the other half running.
- * - t3code's stop keeps the queue for a later Resume; regent's holds the Inbox until the user next
+ * - t3code's stop keeps the queue for a later Resume; regent's holds the inbox until the user next
  *   speaks to the Thread, the hold the user's own stop of a turn already uses (amendment 11 of #1).
  * - A Request still on its way to a stopped Thread is cancelled too, and its Message leaves the
- *   Inbox (#44: "Queued Requests in a stopped Thread's Inbox are cancelled too").
+ *   inbox (#44: "Queued Requests in a stopped Thread's inbox are cancelled too").
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -58,7 +58,7 @@ export interface StopCascade {
     readonly pendingOnly: true;
     readonly reason: string;
   };
-  /** Every Thread stopped, each Child before its Parent, root by root. */
+  /** Every Thread stopped, each child before its parent, root by root. */
   readonly stopped: ReadonlyArray<StoppedThread>;
   /** Every Request the cascade cancelled. */
   readonly cancelled: ReadonlyArray<string>;
@@ -101,7 +101,7 @@ const cascadeOrder = Effect.fn("stop.cascadeOrder")(function* (
 
 /**
  * Stops each root and every live Thread below it, for `by` (`human`, `hook:<name>`, or the stopping
- * Thread's id), in one command: several roots for a Batch's cancel (#148). The caller checks that
+ * Thread's id), in one command: several roots for a batch's cancel (#148). The caller checks that
  * `by` may stop every root, and locks their subtrees. It stages each Thread's events before the
  * next Thread's reads, so a Request it already ended reads as ended.
  */
@@ -124,7 +124,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
     by === "human"
       ? "the human"
       : isHookSender(by)
-        ? `the human's Hook "${hookNameOf(by)}"`
+        ? `the human's hook "${hookNameOf(by)}"`
         : (names.get(by) ?? by);
   const trimmed = reason?.trim() ?? "";
   const why = trimmed === "" ? "." : `: ${trimmed}${/[.!?]$/.test(trimmed) ? "" : "."}`;
@@ -182,7 +182,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
   } satisfies StopCascade;
 });
 
-/** Whether the Thread has been handed anything yet: a Child never started needs no note. */
+/** Whether the Thread has been handed anything yet: a child never started needs no note. */
 const hasReceived = (sql: SqlClient.SqlClient, threadId: string) =>
   sql`
     SELECT 1 FROM messages WHERE thread_id = ${threadId} AND status = 'delivered' LIMIT 1
@@ -204,7 +204,7 @@ const threadLabels = Effect.fn("stop.threadLabels")(function* (
   return new Map(rows.map((row) => [row.thread_id, `${row.project}/${row.name}`] as const));
 });
 
-/** What a stopped Thread reads first when something next Wakes it. */
+/** What a stopped Thread reads first when something next wakes it. */
 const noteFor = Effect.fn("stop.noteFor")(function* (
   sql: SqlClient.SqlClient,
   input: {

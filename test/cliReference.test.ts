@@ -16,7 +16,7 @@ USAGE
 ${globals}
 SUBCOMMANDS
   new       Create a Thread. \`regent show <id>\` reads it; <b> stays text.
-  daemon    Inspect the Daemon.
+  daemon    Inspect the daemon.
 `,
   new: `DESCRIPTION
   Create a Thread. \`regent show <id>\` reads it; <b> stays text.
@@ -33,17 +33,17 @@ FLAGS
 
 ${globals}`,
   daemon: `DESCRIPTION
-  Inspect the Daemon.
+  Inspect the daemon.
 
 USAGE
   regent daemon <subcommand> [flags]
 
 ${globals}
 SUBCOMMANDS
-  status    Show the Daemon.
+  status    Show the daemon.
 `,
   "daemon status": `DESCRIPTION
-  Show the Daemon.
+  Show the daemon.
 
 USAGE
   regent daemon status [flags]
@@ -66,7 +66,7 @@ describe("CLI reference", () => {
   it("links the index to nested subcommands and documents them on their parent's page", async () => {
     const pages = await render();
     expect(pages.get("index.md")).toContain(
-      "  - [`regent daemon status`](./daemon#regent-daemon-status): Show the Daemon.",
+      "  - [`regent daemon status`](./daemon#regent-daemon-status): Show the daemon.",
     );
     expect(pages.get("daemon.md")).toContain("## regent daemon status");
   });

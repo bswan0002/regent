@@ -1,7 +1,7 @@
 /**
  * What `regent doctor` checks share: the report types, the host it looks at, running a CLI with a
  * timeout, and reading files without failing. The checks themselves live in `doctor.ts` and, per
- * Harness, in each Harness's own `doctor.ts` (ADR-0010). See `doctor.ts` for the prior art.
+ * harness, in each harness's own `doctor.ts` (ADR-0010). See `doctor.ts` for the prior art.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Reads Claude's and regent's files synchronously; none of them is large.
 import * as NodeFS from "node:fs";
@@ -27,7 +27,7 @@ export interface Check {
   readonly summary: string;
   /** What to run or change, when the status is not ok. */
   readonly fix?: string;
-  /** The Project a `claude-trust` check is about. */
+  /** The project a `claude-trust` check is about. */
   readonly project?: string;
 }
 
@@ -41,11 +41,11 @@ export interface DoctorHost {
   readonly configDir: string;
   readonly platform: NodeJS.Platform;
   /**
-   * Where system paths start: `/` on a real host. Each Harness's checks find its system files
+   * Where system paths start: `/` on a real host. Each harness's checks find its system files
    * (Claude's managed settings) under it.
    */
   readonly systemRoot: string;
-  /** The root regent runs from (a checkout or the installed package), where each Adapter lives. */
+  /** The root regent runs from (a checkout or the installed package), where each adapter lives. */
   readonly repoRoot: string;
   /** What `repoRoot` is, which decides how doctor says to repair it. */
   readonly layout: Layout;
@@ -57,7 +57,7 @@ export interface DoctorHost {
 const RELEASE_TARBALL = "https://github.com/bswan0002/regent/releases/latest/download/regent.tgz";
 
 /** An installed regent is repaired or upgraded as a whole, never file by file. */
-export const REINSTALL_FIX = `Reinstall regent, which installs the newest release: \`npm i -g ${RELEASE_TARBALL}\`.`;
+export const REINSTALL_FIX = `Reinstall Regent, which installs the newest release: \`npm i -g ${RELEASE_TARBALL}\`.`;
 
 /** The fix for one of regent's own files gone missing: git restores a checkout's. */
 export const restoreFix = (host: DoctorHost, entry: Entry): string =>
@@ -200,7 +200,7 @@ export const listFiles = (dir: string): Array<string> => {
   return files.toSorted();
 };
 
-/** A Harness CLI's version, or the check that fails because it has none. */
+/** A harness CLI's version, or the check that fails because it has none. */
 export const probeVersion = Effect.fn("doctor.probeVersion")(function* (
   host: DoctorHost,
   id: string,

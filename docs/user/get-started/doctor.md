@@ -9,12 +9,12 @@ regent doctor
 ## What it checks
 
 - **Node:** a recent enough version.
-- **Harnesses:** Claude Code, pi, and Codex are installed, and pi and Codex are new enough. A missing Harness fails only when one of your Projects defaults to it.
-- **Adapters:** the Regent plugin for Claude Code, the pi extension, and the Codex Adapter are in place, so Regent can talk to each running agent.
+- **Harnesses:** Claude Code, pi, and Codex are installed, and pi and Codex are new enough. A missing [harness](../reference/glossary.md#harness) fails only when one of your [projects](../reference/glossary.md#project) defaults to it.
+- **Adapters:** the Regent plugin for Claude Code, the pi extension, and the Codex adapter are in place, so Regent can talk to each running agent.
 - **Rex:** it's installed and its server is reachable.
-- **git:** it's on your PATH, so a Thread can get its own Workspace.
-- **The Daemon:** it's reachable and matches the CLI you're running. If no Daemon runs yet, that's fine, because the next Regent command starts one.
-- **Claude trust, for each Project:** Claude Code trusts the Project's folder.
+- **git:** it's on your PATH, so a Thread can get its own workspace.
+- **The daemon:** it's reachable and matches the CLI you're running. If no [daemon](../reference/glossary.md#daemon) runs yet, that's fine, because the next Regent command starts one.
+- **Claude trust, for each project:** Claude Code trusts the project's folder.
 
 ## Reading the report
 
@@ -24,7 +24,7 @@ Each check prints one line with its status (`ok`, `warn`, or `FAIL`) and what it
 ok    node: Node 24.21.0.
 ok    claude: Claude Code 2.1.333.
 …
-warn  pi: pi (`pi`) is not on PATH, so pi Threads cannot run. No Project defaults to pi.
+warn  pi: pi (`pi`) is not on PATH, so pi Threads cannot run. No project defaults to pi.
       fix: Install pi 0.84.4 or later and put it on PATH.
 …
 FAIL  rex: Rex (`rex`) is not on PATH. Attach opens a Thread's TUI in a Rex tab.
@@ -39,6 +39,6 @@ FAIL  rex: Rex (`rex`) is not on PATH. Attach opens a Thread's TUI in a Rex tab.
 
 Run `regent doctor` again after each fix. When it prints `All checks passed.`, with or without warnings, [start your first Thread](/get-started/first-thread).
 
-You don't need every Harness. If you only use Claude Code, `regent doctor` warns that pi and Codex are missing, and still passes.
+You don't need every harness. If you only use Claude Code, `regent doctor` warns that pi and Codex are missing, and still passes.
 
 For a script or another tool, `regent doctor --json` prints the same report as JSON.

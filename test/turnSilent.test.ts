@@ -1,7 +1,7 @@
 /**
- * `turn-silent` (#385): a turn regent watches, with no Driver event for too long, opens an
- * Attention item; its next event or its end resolves it. Driven over the Daemon socket, with fake
- * Drivers playing the Harness and the TestClock standing in for the wait.
+ * `turn-silent` (#385): a turn regent watches, with no driver event for too long, opens an
+ * attention item; its next event or its end resolves it. Driven over the daemon socket, with fake
+ * drivers playing the harness and the TestClock standing in for the wait.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -23,7 +23,7 @@ const openSilent = (items: ReadonlyArray<AttentionItemView>) =>
 const openedAt = (item: AttentionItemView) =>
   DateTime.toEpochMillis(DateTime.makeUnsafe(item.createdAt));
 
-/** Plays a Driver event, waits until the Daemon has acted on it, and gives the time. */
+/** Plays a driver event, waits until the daemon has acted on it, and gives the time. */
 const event = (
   fixture: { readonly drain: DelegateFixture["drain"] },
   process: FakeProcess,
@@ -36,7 +36,7 @@ const event = (
     return yield* Clock.currentTimeMillis;
   });
 
-/** A Headless Thread in a turn the user's Message started, and when it started. */
+/** A headless Thread in a turn the user's Message started, and when it started. */
 const headlessTurn = (fixture: DelegateFixture) =>
   Effect.gen(function* () {
     const { thread } = yield* fixture.verbs.human.create({ where: { project: "alpha" } });
@@ -49,7 +49,7 @@ const headlessTurn = (fixture: DelegateFixture) =>
 
 describe("turn-silent", () => {
   it.effect(
-    "opens one item for a Headless turn silent past the threshold, with the Request it serves",
+    "opens one item for a headless turn silent past the threshold, with the Request it serves",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ config: '[hooks]\npost-attention = ["told"]' });
@@ -75,7 +75,7 @@ describe("turn-silent", () => {
         expect(openedAt(item)).toBe(startedAt + 5 * MINUTE);
         expect(item).toMatchObject({ threadId: delegated.thread.id, resolvedAt: null });
         expect(item.summary).toMatch(
-          /^alpha\/kid's turn \S+ has had no event from its Harness for 5 minutes\.$/,
+          /^alpha\/kid's turn \S+ has had no event from its harness for 5 minutes\.$/,
         );
 
         const told = fixture.hooks.runs.filter(
@@ -112,7 +112,7 @@ describe("turn-silent", () => {
       );
       expect(openSilent(yield* fixture.regent.attention())).toEqual([]);
       expect(silentItems(yield* fixture.regent.attention())).toMatchObject([
-        { id: first[0]!.id, resolution: "Its Harness reported again." },
+        { id: first[0]!.id, resolution: "Its harness reported again." },
       ]);
 
       // The same turn's next silence opens it again.
@@ -192,7 +192,7 @@ describe("turn-silent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves a turn waiting on an Approval to it, and watches again once answered", () =>
+  it.effect("leaves a turn waiting on an approval to it, and watches again once answered", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { thread, process } = yield* headlessTurn(fixture);
@@ -217,7 +217,7 @@ describe("turn-silent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("resolves when the Headless process exits", () =>
+  it.effect("resolves when the headless process exits", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { process } = yield* headlessTurn(fixture);
@@ -228,14 +228,14 @@ describe("turn-silent", () => {
       yield* process.released;
       yield* fixture.drain();
       expect(silentItems(yield* fixture.regent.attention())).toMatchObject([
-        { resolution: "Its Headless process exited." },
+        { resolution: "Its headless process exited." },
       ]);
     }).pipe(Effect.scoped),
   );
 });
 
-describe("turn-silent and Attached Threads", () => {
-  it.effect("watches an Attached Codex turn a delivery started, not one the user started", () =>
+describe("turn-silent and attached Threads", () => {
+  it.effect("watches an attached Codex turn a delivery started, not one the user started", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach({
         harness: "codex",
@@ -259,7 +259,7 @@ describe("turn-silent and Attached Threads", () => {
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Next task." });
       yield* drain();
       expect(process.prompts).toHaveLength(2);
-      // The Attach's own watch is quiet, and the drain reaches the turn's watch past it (#443).
+      // The attach's own watch is quiet, and the drain reaches the turn's watch past it (#443).
       const startedAt = yield* event({ drain }, process, process.startTurn);
       yield* drain({ advance: true });
       const items = silentItems(yield* regent.attention);
@@ -268,7 +268,7 @@ describe("turn-silent and Attached Threads", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("never watches an Attached pi turn", () =>
+  it.effect("never watches an attached pi turn", () =>
     Effect.gen(function* () {
       const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;

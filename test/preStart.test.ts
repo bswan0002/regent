@@ -1,10 +1,10 @@
 /**
- * The blocking `pre-start` Hook (#178, ADR-0015), driven over the Daemon socket. The fake Hook
- * runner plays each Hook, calling the Daemon with the run's credential as a real Hook's `regent`
- * would; the fake Layout and `attach --here`'s real client half play the Rex side.
+ * The blocking `pre-start` hook (#178, ADR-0015), driven over the daemon socket. The fake hook
+ * runner plays each hook, calling the daemon with the run's credential as a real hook's `regent`
+ * would; the fake layout and `attach --here`'s real client half play the Rex side.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Compares a Hook's cwd with the Workspace's real path.
+// @effect-diagnostics nodeBuiltinImport:off -- Compares a hook's cwd with the workspace's real path.
 import * as NodeFS from "node:fs";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -26,7 +26,7 @@ interface ShownThread {
   readonly attach: { readonly status: string; readonly block: string | null } | null;
 }
 
-/** Runs `call` as the Hook of `run`'s `regent` would, with its credential, then succeeds. */
+/** Runs `call` as the hook of `run`'s `regent` would, with its credential, then succeeds. */
 const asHook = <A, E>(
   socketPath: string,
   run: FakeHookRun,
@@ -43,15 +43,15 @@ const asHook = <A, E>(
     }),
   ).pipe(Effect.orDie);
 
-/** `regent attach <thread>` as the Hook of `run` runs it, from `origin`. */
+/** `regent attach <thread>` as the hook of `run` runs it, from `origin`. */
 const hookAttach = (socketPath: string, run: FakeHookRun, origin?: string) =>
   asHook(socketPath, run, (client, threadId) =>
     client.dispatch(ThreadAttach, origin === undefined ? {} : { origin }, { threadId }),
   );
 
 /**
- * The guide's open-with-Parent recipe: when the Parent is Attached, Attach the new Thread beside
- * it, with the Parent's block as the Origin.
+ * The guide's open-with-parent recipe: when the parent is attached, attach the new Thread beside
+ * it, with the parent's block as the origin.
  */
 const openWithParent = (socketPath: string) => (run: FakeHookRun) => {
   const parent = run.payload["parent"] as ShownThread | null;
@@ -64,8 +64,8 @@ const openWithParent = (socketPath: string) => (run: FakeHookRun) => {
 const preStarts = (runs: ReadonlyArray<FakeHookRun>) =>
   runs.filter((run) => run.payload.event === "pre-start");
 
-describe("the pre-start Hook", () => {
-  it.effect("holds a Delegate's first delivery until it exits, then the Child starts", () =>
+describe("the pre-start hook", () => {
+  it.effect("holds a delegate's first delivery until it exits, then the child starts", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks]\npre-start = ["prepare"]' });
       const { regent, verbs, hooks, drain } = fixture;
@@ -96,7 +96,7 @@ describe("the pre-start Hook", () => {
         parent: { id: lead.id, name: "lead" },
         depth: 0,
       });
-      // The Hook still runs: everything else the Daemon would do is done.
+      // The hook still runs: everything else the daemon would do is done.
       yield* drain({ held: 1 });
       expect(fixture.pi.processes.some((p) => p.spec.threadId === child.id)).toBe(false);
 
@@ -121,7 +121,7 @@ describe("the pre-start Hook", () => {
         thread: { id: thread.id },
       });
       yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
-      // The Hook still runs: everything else the Daemon would do is done.
+      // The hook still runs: everything else the daemon would do is done.
       yield* drain({ held: 1 });
       expect(fixture.pi.processes).toEqual([]);
 
@@ -138,7 +138,7 @@ describe("the pre-start Hook", () => {
   );
 
   it.effect(
-    "cannot veto: a failed or timed-out run raises an Attention item and the Thread starts",
+    "cannot veto: a failed or timed-out run raises an attention item and the Thread starts",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({
@@ -158,7 +158,7 @@ describe("the pre-start Hook", () => {
         expect(items.find((item) => item.kind === "hook-failed")).toMatchObject({
           thread: "alpha/starter",
           summary: 'Hook "prepare" (pre-start) failed for alpha/starter: killed after 30 s',
-          hint: expect.stringMatching(/^The Thread started without it\. Fix the Hook in /),
+          hint: expect.stringMatching(/^The Thread started without it\. Fix the hook in /),
         });
       }).pipe(Effect.scoped),
   );
@@ -190,7 +190,7 @@ describe("the pre-start Hook", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("runs in an isolated Child's Workspace, once it is made, before the Request", () =>
+  it.effect("runs in an isolated child's workspace, once it is made, before the Request", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         git: true,
@@ -213,7 +213,7 @@ describe("the pre-start Hook", () => {
         thread: { id: started.thread.id },
       });
       expect(run.cwd).toBe(NodeFS.realpathSync(settled.path));
-      // The Hook still runs: everything else the Daemon would do is done.
+      // The hook still runs: everything else the daemon would do is done.
       yield* drain({ held: 1 });
       expect(fixture.pi.processes).toEqual([]);
       yield* Deferred.succeed(gate, undefined);
@@ -225,9 +225,9 @@ describe("the pre-start Hook", () => {
   );
 });
 
-describe("birth through the pre-start Hook", () => {
+describe("birth through the pre-start hook", () => {
   it.effect(
-    "a pre-start Attach births a Claude Thread in its TUI through its Layout, as hook:<name>",
+    "a pre-start attach births a Claude Thread in its TUI through its layout, as hook:<name>",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach({
@@ -246,9 +246,9 @@ describe("birth through the pre-start Hook", () => {
         );
         const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
         yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
-        // Its own Attach does not cut the Hook off: the TUI opens once it exits.
+        // Its own attach does not cut the hook off: the TUI opens once it exits.
         yield* Deferred.await(attached);
-        // The Hook still runs: everything else the Daemon would do is done.
+        // The hook still runs: everything else the daemon would do is done.
         yield* drain({ held: 1 });
         expect(layout.opens).toEqual([]);
         yield* Deferred.succeed(exit, undefined);
@@ -265,7 +265,7 @@ describe("birth through the pre-start Hook", () => {
         yield* wrapper.started;
         const sessionId = (yield* regent.show(thread.id)).session.current as string;
         expect(tui.args.slice(0, 2)).toEqual(["--session-id", sessionId]);
-        // The first Message is the visible TUI's first turn: no Headless process ran it.
+        // The first Message is the visible TUI's first turn: no headless process ran it.
         const channel = yield* startChannel({ ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId });
         yield* waitOutsideDaemon(
           "the channel server pushes the first Message",
@@ -280,7 +280,7 @@ describe("birth through the pre-start Hook", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("with no Attach, a Claude Thread is born Headless", () =>
+  it.effect("with no attach, a Claude Thread is born headless", () =>
     Effect.gen(function* () {
       const { verbs, layout, hooks, fake, drain } = yield* setupAttach({
         harness: "claude",
@@ -299,7 +299,7 @@ describe("birth through the pre-start Hook", () => {
   );
 
   it.effect(
-    "the open-with-Parent recipe opens a Child beside its Attached Parent, and leaves it Headless otherwise",
+    "the open-with-parent recipe opens a child beside its attached parent, and leaves it headless otherwise",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach({
@@ -309,7 +309,7 @@ describe("birth through the pre-start Hook", () => {
         const { regent, verbs, layout, hooks, fake, socketPath, drain } = fixture;
         hooks.play(openWithParent(socketPath));
 
-        // The user opens the Parent; its own pre-start finds no Parent and does nothing.
+        // The user opens the parent; its own pre-start finds no parent and does nothing.
         const parent = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
         yield* verbs.human.attach({ thread: { ref: parent.id } });
@@ -346,7 +346,7 @@ describe("birth through the pre-start Hook", () => {
         );
         expect(channel.pushes[0]!.content).toContain("Review it.");
 
-        // With the Parent Headless, the next Child is born Headless.
+        // With the parent headless, the next child is born headless.
         yield* parentWrapper.exited(0);
         yield* drain();
         expect((yield* regent.show(parent.id)).attach).toBeNull();

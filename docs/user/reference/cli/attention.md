@@ -2,7 +2,7 @@
 
 # regent attention
 
-List what needs you: every open Attention item, with how to resolve it. Items resolve themselves when their cause clears.
+List what needs you: every open attention item, with how to resolve it. Items resolve themselves when their cause clears.
 
 ```sh
 regent attention [flags]

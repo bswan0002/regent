@@ -1,4 +1,4 @@
-/** The fake Layout's `opened` milestone, which Attach tests await in place of a poll. */
+/** The fake layout's `opened` milestone, which attach tests await in place of a poll. */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -7,7 +7,7 @@ import { makeFakeLayout } from "./fakeLayout.ts";
 
 const request = { thread: { id: "thread-1" } } as unknown as LayoutRequest;
 
-describe("the fake Layout's opened", () => {
+describe("the fake layout's opened", () => {
   it.effect(
     "resolves once the opens reach the count, and at once for a count already reached",
     () =>

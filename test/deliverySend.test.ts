@@ -1,8 +1,8 @@
 /**
- * A delivery's send (#412, ADR-0017): regent records it just before the Driver writes the prompt,
+ * A delivery's send (#412, ADR-0017): regent records it just before the driver writes the prompt,
  * so a failure before it is retried and a failure after it is not, and a process that exits
- * before it leaves the delivery for the next one (#375). Driven over the Daemon socket with the
- * fake pi Driver, which runs the send before it records a prompt.
+ * before it leaves the delivery for the next one (#375). Driven over the daemon socket with the
+ * fake pi driver, which runs the send before it records a prompt.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -18,7 +18,7 @@ import { makeWorld } from "./world.ts";
 
 const PROJECT = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n`;
 
-/** A send the Daemon was asked to record, whether it committed, and why not. */
+/** A send the daemon was asked to record, whether it committed, and why not. */
 interface SendSeen {
   readonly payload: typeof SendPayload.Type;
   readonly committed: boolean;
@@ -27,7 +27,7 @@ interface SendSeen {
 
 const setup = Effect.gen(function* () {
   const sends: Array<SendSeen> = [];
-  // Records each send the Headless module dispatches, and its answer.
+  // Records each send the headless module dispatches, and its answer.
   const watchSends = (engine: EngineHandle): EngineHandle => ({
     ...engine,
     dispatch: (command, options) =>
@@ -57,7 +57,7 @@ const setup = Effect.gen(function* () {
 });
 
 describe("a delivery's send", () => {
-  it.effect("is recorded before the process gets the prompt, and shows in Peek", () =>
+  it.effect("is recorded before the process gets the prompt, and shows in peek", () =>
     Effect.gen(function* () {
       const { fake, thread, verbs, regent, sends, drain } = yield* setup;
       const events = yield* Queue.unbounded<PeekEvent>();
@@ -117,7 +117,7 @@ describe("a delivery's send", () => {
         yield* fake.writeHeld;
         const first = fake.latest;
 
-        // The process dies, and its exit commits, before the Driver records the send.
+        // The process dies, and its exit commits, before the driver records the send.
         yield* first.failResume("No conversation found");
         yield* first.released;
         expect((yield* regent.show(thread.id)).lease).toBeNull();
@@ -130,10 +130,10 @@ describe("a delivery's send", () => {
         // generation alone, and it was given nothing.
         expect(old).toMatchObject({
           committed: false,
-          refusal: expect.stringMatching(/no longer holds the Thread's Lease/),
+          refusal: expect.stringMatching(/no longer holds the Thread's lease/),
         });
         expect(first.prompts).toEqual([]);
-        // The next process holds the Lease, and its send commits.
+        // The next process holds the lease, and its send commits.
         expect(next).toMatchObject({ committed: true });
         expect(next!.payload.generation).not.toBe(old!.payload.generation);
         expect(fake.latest.prompts).toHaveLength(1);
@@ -158,12 +158,12 @@ describe("a delivery's send", () => {
         const [first, next] = fake.processes;
         expect(first!.prompts).toEqual(["Do it."]);
         expect(first!.exited).toBe(true);
-        // The Harness read it, so the turn it started is continued, as after a crash.
+        // The harness read it, so the turn it started is continued, as after a crash.
         expect(next!.prompts).toEqual([expect.stringContaining("Continue where you left off.")]);
         expect(fake.prompts.filter((prompt) => prompt.includes("Do it."))).toHaveLength(1);
         expect(yield* regent.attention()).toEqual([]);
         expect((yield* regent.messages(thread.id))[0]).toEqual(["Do it.", "woke", "delivered"]);
-        expect(next!.prompts[0]).toContain("stopped by regent after a prompt got no answer");
+        expect(next!.prompts[0]).toContain("stopped by Regent after a prompt got no answer");
       }).pipe(Effect.scoped),
   );
 
@@ -189,7 +189,7 @@ describe("a delivery's send", () => {
   );
 
   it.effect(
-    "refused by the Harness, goes back to the Inbox, with Attention, and out with the next delivery once",
+    "refused by the harness, goes back to the inbox, with attention, and out with the next delivery once",
     () =>
       Effect.gen(function* () {
         const { fake, thread, verbs, regent, sends, drain } = yield* setup;
@@ -197,7 +197,7 @@ describe("a delivery's send", () => {
         yield* verbs.human.send({ to: { ref: thread.id }, body: "Do it." });
         yield* drain({ advance: true });
 
-        // Sent, refused, and not sent again by itself: a Harness that refuses every prompt
+        // Sent, refused, and not sent again by itself: a harness that refuses every prompt
         // cannot loop.
         expect(sends.filter((send) => send.committed)).toHaveLength(1);
         expect(fake.prompts).toEqual([]);
@@ -226,7 +226,7 @@ describe("a delivery's send", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("after Driver failures before it, is retried, and delivered once", () =>
+  it.effect("after driver failures before it, is retried, and delivered once", () =>
     Effect.gen(function* () {
       const { fake, thread, verbs, regent, sends, drain } = yield* setup;
       fake.failNextWrites(2, "before-send");
@@ -240,7 +240,7 @@ describe("a delivery's send", () => {
   );
 
   it.effect(
-    "after Driver failures before it on every attempt, fails the delivery with an Attention item",
+    "after driver failures before it on every attempt, fails the delivery with an attention item",
     () =>
       Effect.gen(function* () {
         const { fake, thread, verbs, regent, sends, drain } = yield* setup;

@@ -2,7 +2,7 @@
 
 # regent hooks
 
-List the Hooks each event runs, global first, then the Project's, then each Role's, with the file and key that define each. A Role's Hooks run only for its Threads. An entry with a mistake is listed as disabled, with the file, key, and problem.
+List the hooks each event runs, global first, then the project's, then each role's, with the file and key that define each. A role's hooks run only for its Threads. An entry with a mistake is listed as disabled, with the file, key, and problem.
 
 ```sh
 regent hooks <subcommand> [flags]
@@ -12,16 +12,16 @@ regent hooks <subcommand> [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 ## Subcommands
 
-- [`regent hooks test`](#regent-hooks-test): Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last Attention item.
+- [`regent hooks test`](#regent-hooks-test): Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last attention item.
 
 ## regent hooks test
 
-Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last Attention item.
+Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last attention item.
 
 ```sh
 regent hooks test [flags] <event> <thread>
@@ -32,13 +32,13 @@ regent hooks test [flags] <event> <thread>
 | Argument | Value | Description |
 | --- | --- | --- |
 | `event` | `choice` | The event to test. |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
+| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
 
 ### Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

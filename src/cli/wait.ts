@@ -1,15 +1,15 @@
 /**
- * `regent wait` (#387): blocks a script until a Request, or every Request in a Batch, has ended,
- * printing each ending as the Daemon's `request.wait` stream brings it. Requests are durable, so a
- * Daemon restart doesn't end the wait: it reconnects, without starting a Daemon, and reads a fresh
+ * `regent wait` (#387): blocks a script until a Request, or every Request in a batch, has ended,
+ * printing each ending as the daemon's `request.wait` stream brings it. Requests are durable, so a
+ * daemon restart doesn't end the wait: it reconnects, without starting a daemon, and reads a fresh
  * snapshot.
  *
  * Prior art, t3code at commit 73c1866: `waitForRun` (`apps/server/src/cli/thread.ts:690-770`)
  * blocks on one run with the `t3_thread_wait` tool in 15-second slices, reading the thread between
  * slices to exit 2 when the run needs a person. Deviations:
  * - regent waits on a Request, which always ends (replied, failed, or cancelled), not a run.
- * - A Daemon stream brings each ending (`request.wait`), so nothing is read between slices.
- * - A Question or Approval mid-wait doesn't end it: it is an Attention item, and the Request still
+ * - A daemon stream brings each ending (`request.wait`), so nothing is read between slices.
+ * - A question or approval mid-wait doesn't end it: it is an attention item, and the Request still
  *   ends. Exit 2 is the timeout, which a script sets for itself.
  */
 import { Argument, Command, Flag } from "effect/cli";
@@ -32,12 +32,12 @@ import {
 } from "./shellIdentity.ts";
 
 const WAIT_TIMEOUT_EXIT_CODE = 2;
-/** How long a lost Daemon may take to listen again, as long as a start may take (migrations). */
+/** How long a lost daemon may take to listen again, as long as a start may take (migrations). */
 const RECONNECT_WITHIN = Duration.seconds(30);
 const RECONNECT_EVERY = Duration.millis(100);
 
 const IN_AGENT_SHELL =
-  "This shell belongs to a regent Thread, which does not wait on its Requests: each one's Reply, or why it failed, arrives as a Message that Wakes you once your turn ends. End your turn instead of blocking your shell.";
+  "This shell belongs to a Regent Thread, which does not wait on its Requests: each one's Reply, or why it failed, arrives as a Message that wakes you once your turn ends. End your turn instead of blocking your shell.";
 
 class InvalidTimeout extends Schema.TaggedError<InvalidTimeout>()("InvalidTimeout", {
   value: Schema.String,
@@ -47,14 +47,14 @@ class InvalidTimeout extends Schema.TaggedError<InvalidTimeout>()("InvalidTimeou
   }
 }
 
-/** The Daemon closed the stream with a marker for events it dropped: read a fresh snapshot. */
+/** The daemon closed the stream with a marker for events it dropped: read a fresh snapshot. */
 class Resubscribe extends Schema.TaggedError<Resubscribe>()("Resubscribe", {}) {}
 
 class DaemonGone extends Schema.TaggedError<DaemonGone>()("DaemonGone", {
   detail: Schema.String,
 }) {
   override get message(): string {
-    return `The connection to the regent Daemon closed, and it did not listen again within ${Duration.format(RECONNECT_WITHIN)}: ${this.detail}`;
+    return `The connection to the Regent daemon closed, and it did not listen again within ${Duration.format(RECONNECT_WITHIN)}: ${this.detail}`;
   }
 }
 
@@ -87,7 +87,7 @@ const formatEnding = (request: RequestView, party: (id: string) => string): stri
 const waitCommand = Command.make("wait", {
   id: Argument.String("id").pipe(
     Argument.withDescription(
-      "A Request id, or a Batch id to wait for every Request in it, as `regent delegate` prints them.",
+      "A Request id, or a batch id to wait for every Request in it, as `regent delegate` prints them.",
     ),
   ),
   timeout: Flag.String("timeout").pipe(
@@ -99,7 +99,7 @@ const waitCommand = Command.make("wait", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Wait until a Request ends, or every Request in a Batch, printing each ending as it arrives: the Reply, or why it failed or was cancelled. Exits 0 once all have ended, whatever the outcome, and 2 on --timeout. A Daemon restart does not end the wait. With --json, prints each ended Request as one JSON object per line. Refused in an agent's shell, whose Replies arrive as Messages.",
+    "Wait until a Request ends, or every Request in a batch, printing each ending as it arrives: the Reply, or why it failed or was cancelled. Exits 0 once all have ended, whatever the outcome, and 2 on --timeout. A daemon restart does not end the wait. With --json, prints each ended Request as one JSON object per line. Refused in an agent's shell, whose Replies arrive as Messages.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -147,7 +147,7 @@ const waitCommand = Command.make("wait", {
               );
             });
           }),
-          // The Daemon ends the stream once all have ended; any other end is a Daemon going away.
+          // The daemon ends the stream once all have ended; any other end is a daemon going away.
           Effect.andThen(
             Effect.suspend(() =>
               snapshots === 0 || stillOpen().length > 0
@@ -157,7 +157,7 @@ const waitCommand = Command.make("wait", {
           ),
         );
 
-      // Reconnects only: a Daemon stopped meanwhile stays stopped, as `regent daemon stop` meant.
+      // Reconnects only: a daemon stopped meanwhile stays stopped, as `regent daemon stop` meant.
       const reconnect = DaemonClient.connect(paths.socket, cliConnectOptions(env)).pipe(
         Effect.retry({
           while: (error) => error._tag === "DaemonUnreachable",
@@ -172,7 +172,7 @@ const waitCommand = Command.make("wait", {
       );
       const lost = (error: { readonly _tag: string }) =>
         error._tag === "ConnectionLost" || error._tag === "Resubscribe";
-      // Spaced, so a Daemon that keeps ending the stream early is not asked again at once.
+      // Spaced, so a daemon that keeps ending the stream early is not asked again at once.
       const resumed = Effect.scoped(Effect.flatMap(reconnect, follow)).pipe(
         Effect.retry({ while: lost, schedule: Schedule.spaced(RECONNECT_EVERY) }),
       );

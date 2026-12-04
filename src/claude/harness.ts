@@ -1,4 +1,4 @@
-/** Claude Code's entry in the Harness registry (ADR-0010). */
+/** Claude Code's entry in the harness registry (ADR-0010). */
 import * as Effect from "effect/Effect";
 import { configDirAccount } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
@@ -22,8 +22,8 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
   return {
     name: "claude",
     loadDriver: () => import("./ClaudeDriver.ts").then((module) => module.makeClaudeDriver()),
-    // The Adapter plugin's hooks, loaded into every session regent starts, so the same ledger
-    // serves Headless and Attached sessions (ADR-0007).
+    // The adapter plugin's hooks, loaded into every session regent starts, so the same ledger
+    // serves headless and attached sessions (ADR-0007).
     turnLedger: "hooks",
     attach: {
       style: "handoff",
@@ -57,7 +57,7 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
           : Effect.succeed(verdicts);
       }),
     enforcesPermissionModes: true,
-    // Its channel cannot steer or interrupt a running turn, so those queue while Attached.
+    // Its channel cannot steer or interrupt a running turn, so those queue while attached.
     steersWhileAttached: false,
     subagentTool: "Agent",
     contextReinjection: "hook",

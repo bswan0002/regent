@@ -1,6 +1,6 @@
 /**
- * The Wake budget (ticket #7), driven over the Daemon socket as the CLI and the Adapters drive
- * it, with fake pi Drivers playing the Harnesses. The budget is 2 here, so a loop runs out fast.
+ * The Wake budget (ticket #7), driven over the daemon socket as the CLI and the adapters drive
+ * it, with fake pi drivers playing the harnesses. The budget is 2 here, so a loop runs out fast.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write a real config file.
@@ -34,9 +34,9 @@ const pairWith = (size: number, piOptions: FakeDriverOptions = {}) =>
     yield* processB.endTurn("completed");
     yield* processB.handled;
     const linkA = yield* linkOf(processA);
-    /** a's Message to b; b runs the turn it Wakes, if it Wakes. */
+    /** a's Message to b; b runs the turn it wakes, if it wakes. */
     const fromA = (body: string) => linkA.send({ to: "b", body });
-    /** a's Message to b, which Wakes b: its prompt ends with the Message. */
+    /** a's Message to b, which wakes b: its prompt ends with the Message. */
     const fromAWoken = (body: string) =>
       Effect.gen(function* () {
         yield* fromA(body);
@@ -53,7 +53,7 @@ const pairWith = (size: number, piOptions: FakeDriverOptions = {}) =>
 const pair = pairWith(2);
 
 describe("the Wake budget", () => {
-  it.effect("each Wake by an unsolicited Message spends one; human's never do", () =>
+  it.effect("each wake by an unsolicited Message spends one; human's never do", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA, finishTurn, drain } = yield* pair;
       // b's first turn came from the user's Message and spent nothing.
@@ -76,7 +76,7 @@ describe("the Wake budget", () => {
   );
 
   it.effect(
-    "a spent budget holds Messages in the Inbox and raises exactly one Attention item",
+    "a spent budget holds Messages in the inbox and raises exactly one attention item",
     () =>
       Effect.gen(function* () {
         const { regent, b, processB, fromA, finishTurn, notifier, drain, fromAWoken } = yield* pair;
@@ -106,7 +106,7 @@ describe("the Wake budget", () => {
           expect.objectContaining({
             thread: "alpha/b",
             summary:
-              "alpha/b spent its Wake budget of 2: Messages from other Threads wait in its Inbox instead of waking it.",
+              "alpha/b spent its Wake budget of 2: Messages from other Threads wait in its inbox instead of waking it.",
             hint: "Read them with `regent show alpha/b`. Release them with `regent budget alpha/b --reset`, or by sending alpha/b a Message yourself.",
           }),
         ]);
@@ -114,7 +114,7 @@ describe("the Wake budget", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("with one Wake left, Messages waiting go out together and later ones are held", () =>
+  it.effect("with one wake left, Messages waiting go out together and later ones are held", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA, finishTurn, drain } = yield* pair;
       yield* fromA("first");
@@ -186,12 +186,12 @@ describe("the Wake budget", () => {
       expect(processB.prompts[3]).toContain("held two");
       yield* finishTurn;
       expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 2, heldCount: 0 });
-      // The budget is whole again: the next Message Wakes b.
+      // The budget is whole again: the next Message wakes b.
       expect((yield* fromA("after")).text).toMatch(/^Delivered/);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a reset leaves a stopped Thread's Inbox held until the user speaks to it (#117)", () =>
+  it.effect("a reset leaves a stopped Thread's inbox held until the user speaks to it (#117)", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA, dispatch, drain } = yield* pair;
       yield* dispatch("thread.stop", {}, b.id);
@@ -229,7 +229,7 @@ describe("the Wake budget", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("an interrupt spends one Wake for the prompt it starts, with what waited", () =>
+  it.effect("an interrupt spends one wake for the prompt it starts, with what waited", () =>
     Effect.gen(function* () {
       const { regent, b, processB, processA, linkOf, drain } = yield* pair;
       yield* processB.startTurn;
@@ -272,7 +272,7 @@ describe("the Wake budget", () => {
   );
 
   it.effect(
-    "a handled late steer spends the last Wake, so the next unsolicited Message waits",
+    "a handled late steer spends the last wake, so the next unsolicited Message waits",
     () =>
       Effect.gen(function* () {
         // The user's steer is read at once and its reply held, so a's steer waits behind it.
@@ -311,7 +311,7 @@ describe("allot", () => {
     budget_spent: paid,
   });
 
-  it("delivers Messages together for one Wake, marking each unsolicited one paid", () => {
+  it("delivers Messages together for one wake, marking each unsolicited one paid", () => {
     expect(
       allot(
         [

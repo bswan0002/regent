@@ -1,8 +1,8 @@
 /**
  * Reply delivery (#49): how a Request's ending reaches its requester. Steered into a running
- * turn where the Harness and Mode can steer, queued otherwise, delivered together with other
+ * turn where the harness and mode can steer, queued otherwise, delivered together with other
  * waiting endings, never spending the Wake budget, and sharing 16 KB inline per prompt (#145). Plus the
- * `request-stalled` Attention check. Driven over the Daemon socket, with fake pi Drivers.
+ * `request-stalled` attention check. Driven over the daemon socket, with fake pi drivers.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -12,7 +12,7 @@ import * as Config from "../src/config/Config.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { type DelegateFixture, setupDelegate, single } from "./delegateFixture.ts";
 
-/** A pi Parent with a live process and Adapter. */
+/** A pi parent with a live process and adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
@@ -39,7 +39,7 @@ const piTurn = (
     yield* process.handled;
   });
 
-/** The Parent delegates `count` tasks within its running turn; each Child gets its prompt. */
+/** The parent delegates `count` tasks within its running turn; each child gets its prompt. */
 const delegateMany = (
   fixture: DelegateFixture,
   parent: Effect.Success<ReturnType<typeof piParent>>,
@@ -58,7 +58,7 @@ const delegateMany = (
     return children;
   });
 
-/** The Messages Children sent the Thread: here, only their Request endings. */
+/** The Messages children sent the Thread: here, only their Request endings. */
 const endingsIn = (fixture: DelegateFixture, threadId: string) =>
   fixture.regent
     .show(threadId)
@@ -69,9 +69,9 @@ const endingsIn = (fixture: DelegateFixture, threadId: string) =>
     );
 
 /**
- * The Parent's turn ends with the user's Message on its way, so Replies with these bodies wait and go
+ * The parent's turn ends with the user's Message on its way, so Replies with these bodies wait and go
  * out together after it, steered into the turn that starts or in the prompt after it ends.
- * Returns the Children and the one text that delivered both Replies.
+ * Returns the children and the one text that delivered both Replies.
  */
 const twoRepliesTogether = (fixture: DelegateFixture, bodyA: string, bodyB: string) =>
   Effect.gen(function* () {
@@ -104,16 +104,16 @@ const twoRepliesTogether = (fixture: DelegateFixture, bodyA: string, bodyB: stri
   });
 
 describe("steer or queue", () => {
-  it.effect("two Replies arriving together reach a busy pi Parent in one steer", () =>
+  it.effect("two Replies arriving together reach a busy pi parent in one steer", () =>
     Effect.gen(function* () {
       // Each steer is read at once and then waits for `releaseSteer`, so a steer holds the
-      // Parent's effects back until the test lets it go.
+      // parent's effects back until the test lets it go.
       const fixture = yield* setupDelegate({ pi: { echoSteersEarly: true } });
       const parent = yield* piParent(fixture);
       yield* parent.process.startTurn;
       yield* parent.process.handled;
       const [a, b] = yield* delegateMany(fixture, parent, ["Task A.", "Task B."]);
-      // The user steers the running turn; its steer holds the Parent's effects.
+      // The user steers the running turn; its steer holds the parent's effects.
       yield* fixture.verbs.human.send({
         to: { ref: parent.thread.id },
         body: "Keep going.",
@@ -129,7 +129,7 @@ describe("steer or queue", () => {
       yield* parent.process.releaseSteer;
 
       yield* parent.process.steered(2);
-      // The Harness echoed the second steer as it got it.
+      // The harness echoed the second steer as it got it.
       yield* parent.process.handled;
       yield* fixture.drain({ held: 1 });
       yield* parent.process.releaseSteer;
@@ -151,7 +151,7 @@ describe("steer or queue", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("Replies to a Parent with no turn running yet wait, and go out together", () =>
+  it.effect("Replies to a parent with no turn running yet wait, and go out together", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { text } = yield* twoRepliesTogether(fixture, "Result A.", "Result B.");
@@ -161,7 +161,7 @@ describe("steer or queue", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Reply to an idle Parent Wakes it", () =>
+  it.effect("a Reply to an idle parent wakes it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const parent = yield* piParent(fixture);
@@ -179,7 +179,7 @@ describe("steer or queue", () => {
 });
 
 describe("the Wake budget", () => {
-  it.effect("a Reply reaches a Parent whose budget is spent, past the Messages it holds", () =>
+  it.effect("a Reply reaches a parent whose budget is spent, past the Messages it holds", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
       const parent = yield* piParent(fixture);
@@ -187,7 +187,7 @@ describe("the Wake budget", () => {
       const [a] = yield* delegateMany(fixture, parent, ["Task A."]);
       yield* parent.process.endTurn("completed", "Delegated.");
       yield* parent.process.handled;
-      // Another Thread spends the Parent's one Wake, then sends a Message the budget holds.
+      // Another Thread spends the parent's one wake, then sends a Message the budget holds.
       const other = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "other",
@@ -264,7 +264,7 @@ const stalledItems = (fixture: DelegateFixture) =>
     .attention()
     .pipe(Effect.map((items) => items.filter((item) => item.kind === "request-stalled")));
 
-/** Delegates `task` from the user; the Child's turn is cut off, leaving it idle with no Reply. */
+/** Delegates `task` from the user; the child's turn is cut off, leaving it idle with no Reply. */
 const cutOffDelegate = (fixture: DelegateFixture, task: string) =>
   Effect.gen(function* () {
     const delegated = single(
@@ -387,7 +387,7 @@ describe("request-stalled", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("does not open while the responder waits on its own Delegate", () =>
+  it.effect("does not open while the responder waits on its own delegate", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "request_attention_after_seconds = 600\n" });
       const holding = single(

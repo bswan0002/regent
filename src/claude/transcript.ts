@@ -1,5 +1,5 @@
 /**
- * What regent reads from a Claude session's transcript for an Attached TUI (ticket #10), where
+ * What regent reads from a Claude session's transcript for an attached TUI (ticket #10), where
  * the hooks do not say enough:
  * - Whether the user stopped the last turn. Esc fires no hook; Claude only writes a user row
  *   `[Request interrupted by user]` (or `… for tool use]`) as the last conversation row

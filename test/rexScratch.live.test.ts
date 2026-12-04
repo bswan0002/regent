@@ -1,7 +1,7 @@
 /**
  * A live suite's scratch Rex session closes when its test process is killed before its cleanup
  * runs (#358): a stopped `vp run test:live` left one session per suite. Needs a running Rex server,
- * and no Harness: `REGENT_LIVE=1 vp test run test/rexScratch.live.test.ts`.
+ * and no harness: `REGENT_LIVE=1 vp test run test/rexScratch.live.test.ts`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs a child process that opens a real Rex session.
 import * as NodeChildProcess from "node:child_process";

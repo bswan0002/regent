@@ -2,7 +2,7 @@
 
 # regent doctor
 
-Check regent's setup: Node, Claude Code, pi, Codex, Rex, the Adapters, the Daemon, and Claude trust for each Project. Prints the fix for each problem; changes nothing.
+Check Regent's setup: Node, Claude Code, pi, Codex, Rex, the adapters, the daemon, and Claude trust for each project. Prints the fix for each problem; changes nothing.
 
 ```sh
 regent doctor [flags]

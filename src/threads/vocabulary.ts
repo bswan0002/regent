@@ -1,19 +1,19 @@
 /**
- * Thread and Project vocabulary shared by config, the Threads module, and the CLI: the
- * Permission mode schema, how a model shows, Thread name rules, and "did you mean" suggestions.
- * Harness names come from the Harness registry (`../harness/`, ADR-0010).
+ * Thread and project vocabulary shared by config, the Threads module, and the CLI: the
+ * permission mode schema, how a model shows, Thread name rules, and "did you mean" suggestions.
+ * Harness names come from the harness registry (`../harness/`, ADR-0010).
  *
  * t3code's counterpart is `RuntimeMode` (`packages/contracts/src/providerPolicy.ts:25-32`,
- * commit 73c1866). Deviation: a Permission mode is Claude Code's own mode, passed through
+ * commit 73c1866). Deviation: a permission mode is Claude Code's own mode, passed through
  * unchanged, where t3code maps four provider-neutral modes. The default is `manual`, not
- * t3code's `full-access`, because #1 has Headless Threads ask the user through Approvals. t3code
+ * t3code's `full-access`, because #1 has headless Threads ask the user through approvals. t3code
  * has no Thread names, so the name rules and suggestions follow #1's "Thread record".
  */
 import * as Schema from "effect/Schema";
 
 /**
  * Claude Code's permission modes, as `claude --help` lists them (2.1.333). pi records the
- * mode but does not enforce it in this step (#1, "Approvals and Attention").
+ * mode but does not enforce it in this step (#1, "approvals and attention").
  */
 export const PermissionMode = Schema.Literals([
   "manual",
@@ -25,7 +25,7 @@ export const PermissionMode = Schema.Literals([
 ]);
 export type PermissionMode = typeof PermissionMode.Type;
 
-/** A Thread's model as the user reads it: none yet means its Harness's own default (#245). */
+/** A Thread's model as the user reads it: none yet means its harness's own default (#245). */
 export const modelLabel = (model: string | null, harness: string) =>
   model ?? `${harness}'s default`;
 
@@ -52,7 +52,7 @@ const PERMISSION_RANK: Record<PermissionMode, number> = {
 export const isNoBroaderThan = (child: PermissionMode, creator: PermissionMode): boolean =>
   child === creator || PERMISSION_RANK[child] < PERMISSION_RANK[creator];
 
-/** The narrower of two Permission modes. */
+/** The narrower of two permission modes. */
 export const narrowerMode = (a: PermissionMode, b: PermissionMode): PermissionMode =>
   isNoBroaderThan(a, b) ? a : b;
 
@@ -61,10 +61,10 @@ export type CappedPermissionMode =
   | { readonly refused: string };
 
 /**
- * A new Thread's Permission mode under its Creator's cap (#44, "Permission modes"), as t3code's
+ * A new Thread's permission mode under its creator's cap (#44, "permission modes"), as t3code's
  * `resolveRuntimeMode` (`delegatedTaskModes.ts:39-77`): an `explicit` mode broader than the
- * Creator's is refused, and an `inherited` one (the Role's or the Project's default) steps down
- * to the Creator's mode. The user is uncapped.
+ * creator's is refused, and an `inherited` one (the role's or the project's default) steps down
+ * to the creator's mode. The user is uncapped.
  */
 export const capPermissionMode = (options: {
   readonly creator: PermissionMode | "human";
@@ -88,42 +88,42 @@ export const capPermissionMode = (options: {
 };
 
 /**
- * `auto`, so Headless Threads can work while the user is away. A Project or Thread can choose a
+ * `auto`, so headless Threads can work while the user is away. A project or Thread can choose a
  * stricter mode. The user chose this default (review log #20).
  */
 export const DEFAULT_PERMISSION_MODE: PermissionMode = "auto";
 
-/** Thread and Project names. No "/", which separates them in `project/name`. */
+/** Thread and project names. No "/", which separates them in `project/name`. */
 export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /**
- * The built-in Project that holds every Thread outside any Project (ADR-0016), so `~/name`
- * addresses one. `NAME_PATTERN` keeps it from being a Project's name. Text never calls it a
- * Project: it says "no Project" or "outside any Project".
+ * The built-in project that holds every Thread outside any project (ADR-0016), so `~/name`
+ * addresses one. `NAME_PATTERN` keeps it from being a project's name. Text never calls it a
+ * project: it says "no project" or "outside any project".
  */
 export const NO_PROJECT = "~";
 
 /** Where a Thread is, for a sentence: `in Project "x"`, or `outside any Project`. */
 export const inProject = (project: string): string =>
-  project === NO_PROJECT ? "outside any Project" : `in Project "${project}"`;
+  project === NO_PROJECT ? "outside any project" : `in project "${project}"`;
 
 /** A scope for a heading: `in Project x`, or `outside any Project`. */
 export const scopePhrase = (project: string): string =>
-  project === NO_PROJECT ? "outside any Project" : `in Project ${project}`;
+  project === NO_PROJECT ? "outside any project" : `in project ${project}`;
 
-/** A Project as a heading names it: its name, or `No Project`. */
+/** A project as a heading names it: its name, or `No Project`. */
 export const projectHeading = (project: string): string =>
-  project === NO_PROJECT ? "No Project" : project;
+  project === NO_PROJECT ? "No project" : project;
 
 /** A scope as a title names it: `Project x`, or `No Project`. */
 export const scopeHeading = (project: string): string =>
-  project === NO_PROJECT ? "No Project" : `Project ${project}`;
+  project === NO_PROJECT ? "No project" : `Project ${project}`;
 
 /** A Thread as a note names it: `Thread "a" in Project "x"`, or `Thread "a" (no Project)`. */
 export const threadLabel = (thread: { readonly project: string; readonly name: string }) =>
   thread.project === NO_PROJECT
-    ? `Thread "${thread.name}" (no Project)`
-    : `Thread "${thread.name}" in Project "${thread.project}"`;
+    ? `Thread "${thread.name}" (no project)`
+    : `Thread "${thread.name}" in project "${thread.project}"`;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 

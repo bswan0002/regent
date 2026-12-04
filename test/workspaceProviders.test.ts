@@ -1,5 +1,5 @@
 /**
- * The Workspace provider port (#53) behind its interface, with real git in temp repos: branch
+ * The workspace provider port (#53) behind its interface, with real git in temp repos: branch
  * planning and re-running a creation, which the socket tests reach only through a crash.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Tests make real git repos in temp directories.
@@ -76,7 +76,7 @@ describe("planWorkspace", () => {
         });
       expect(plan("main")).toMatchObject({ plan: { bases: [main], base: "main" } });
       expect(plan("nope")).toEqual({
-        problem: `The Workspace base "nope" names no commit in ${repo}.`,
+        problem: `The workspace base "nope" names no commit in ${repo}.`,
       });
     }),
   );
@@ -103,7 +103,7 @@ describe("createWorkspace", () => {
 });
 
 describe("resolveWorkspaceSettings", () => {
-  it.effect("lets the user's Project file win over the repo's .regent.toml, key by key", () =>
+  it.effect("lets the user's project file win over the repo's .regent.toml, key by key", () =>
     Effect.gen(function* () {
       const repo = repoIn(yield* tempStateDir);
       NodeFS.writeFileSync(
@@ -121,7 +121,7 @@ describe("resolveWorkspaceSettings", () => {
       expect(
         resolveWorkspaceSettings(projectAt(repo, { provider: "command", create: "make-it" })),
       ).toEqual({
-        problem: `/config/projects/app.toml: workspace: workspace_provider = "command" needs both create and remove in your Project file, or preset = "wt"`,
+        problem: `/config/projects/app.toml: workspace: workspace_provider = "command" needs both create and remove in your project file, or preset = "wt"`,
       });
     }),
   );

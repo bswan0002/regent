@@ -1,6 +1,6 @@
 /**
- * Attach scenario (ticket #9): one Project (alpha) of one Harness, pi by default, on a fake
- * Driver, with helpers that play `regent attach --here` over the socket (its real client half,
+ * Attach scenario (ticket #9): one project (alpha) of one harness, pi by default, on a fake
+ * driver, with helpers that play `regent attach --here` over the socket (its real client half,
  * `claimHere`) and run regent's real pi extension in a fake pi. The TUI command lines are the
  * registry entries' own.
  */
@@ -47,7 +47,7 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
   }> = [];
   let aborts = 0;
   let pending = false;
-  /** Tests waiting for the extension to act on a frame the Daemon pushed it. */
+  /** Tests waiting for the extension to act on a frame the daemon pushed it. */
   const waiters: Array<{ readonly ready: () => boolean; readonly done: Deferred.Deferred<void> }> =
     [];
   const changed = () => {
@@ -103,11 +103,11 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
     },
     /**
      * Resolves once the extension has passed pi `count` deliveries in all. A push reaches the
-     * extension over its own socket, after the Daemon's effect that pushed it has finished, so
+     * extension over its own socket, after the daemon's effect that pushed it has finished, so
      * `drain` does not cover it.
      */
     received: (count: number) => until(() => sent.length >= count),
-    /** Resolves once the extension has aborted pi's run `count` times, on the Daemon's push. */
+    /** Resolves once the extension has aborted pi's run `count` times, on the daemon's push. */
     aborted: (count: number) => until(() => aborts >= count),
     setPending: (value: boolean) => {
       pending = value;
@@ -166,28 +166,28 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly transcriptOf?: (sessionRef: string) => string;
   /** Transcript tips from the start (`WorldOptions`). */
   readonly transcriptTips?: Readonly<Record<string, number>>;
-  /** Directories from an earlier Daemon, for restart tests. Fresh ones by default. */
+  /** Directories from an earlier daemon, for restart tests. Fresh ones by default. */
   readonly dirs?: { readonly root: string; readonly stateDir: string };
   /**
-   * The Project's Harness. Defaults to pi. Claude's Turn ledger comes from hooks. Codex's TUI
-   * shares the Headless process (#60).
+   * The project's harness. Defaults to pi. Claude's Turn ledger comes from hooks. Codex's TUI
+   * shares the headless process (#60).
    */
   readonly harness?: "pi" | "claude" | "codex";
-  /** The TUI command line the Harness gives Attach. Defaults to its registry entry's. */
+  /** The TUI command line the harness gives attach. Defaults to its registry entry's. */
   readonly tui?: HarnessAttach["command"];
-  /** Appended to the Project file. */
+  /** Appended to the project file. */
   readonly projectToml?: string;
-  /** The Project names no model, so its Threads run on the Harness's own default (#245). */
+  /** The project names no model, so its Threads run on the harness's own default (#245). */
   readonly noModel?: boolean;
-  /** Top-level keys of the Project file, such as its `layout`. */
+  /** Top-level keys of the project file, such as its `layout`. */
   readonly projectKeys?: string;
   /** A smaller engine stream buffer (`WorldOptions`). */
   readonly streamBuffer?: number;
   /** Extra lines for `config.toml`. */
   readonly config?: string;
-  /** Runs Hooks for real (`world.ts`). The fake runner by default. */
+  /** Runs hooks for real (`world.ts`). The fake runner by default. */
   readonly hookRunner?: HookRunner;
-  /** Plays an older or newer Daemon (`WorldOptions`). */
+  /** Plays an older or newer daemon (`WorldOptions`). */
   readonly versions?: Versions;
   /** The settle verdicts from the start (`WorldOptions`). */
   readonly settle?: SettleScript;
@@ -198,7 +198,7 @@ export interface AttachSetupOptions extends FakeDriverOptions {
 }
 
 /**
- * Matches the command the wrapper gets for a Harness's TUI: the Daemon finds it on its own PATH
+ * Matches the command the wrapper gets for a harness's TUI: the daemon finds it on its own PATH
  * (#214), so it is this machine's `claude`, `pi`, or `codex` where one is installed, else the
  * bare name.
  */
@@ -243,7 +243,7 @@ export const setupAttach = ({
     const alpha = world.dir("alpha");
     const show = world.regent.show;
     /**
-     * Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249): as the user,
+     * Queries, and the daemon commands no verb runs. Verbs run through `verbs` (#249): as the user,
      * `verbs.human`; as a Thread, `verbs.of(process)`.
      */
     const regent = {
@@ -251,17 +251,17 @@ export const setupAttach = ({
       peek: world.regent.peek,
       archive: world.regent.archive,
       show,
-      /** Open Attention items. */
+      /** Open attention items. */
       attention: world.regent.attention(),
       messages: world.regent.messages,
     };
     const human = world.verbs.human;
 
-    /** A Thread with a Headless process that has run one turn and is idle. */
+    /** A Thread with a headless process that has run one turn and is idle. */
     const idleThread = Effect.gen(function* () {
       const { thread } = yield* human.create({ where: { project: "alpha" } });
       yield* human.send({ to: { ref: thread.id }, body: "First task." });
-      // Not `drain`: a caller may hold effects running, such as a Hook or a Layout's open.
+      // Not `drain`: a caller may hold effects running, such as a hook or a layout's open.
       const process = yield* fake.started(thread.id);
       yield* process.startTurn;
       yield* process.endTurn("completed", "Did it.");
@@ -270,20 +270,20 @@ export const setupAttach = ({
     });
 
     /**
-     * Plays `regent attach <thread> --here` in a terminal: `ready` claims the Thread's Attach
-     * (the one a Layout started, or its own) and reports the wrapper ready; the rest report as
-     * this Attach.
+     * Plays `regent attach <thread> --here` in a terminal: `ready` claims the Thread's attach
+     * (the one a layout started, or its own) and reports the wrapper ready; the rest report as
+     * this attach.
      */
     const here = (threadId: string, options: ClaimOptions = {}) => {
       let claimed: Claimed | undefined;
       const me = { pid: process.pid, processStart: processStart(process.pid)! };
       const proof = () => {
-        if (claimed === undefined) throw new Error("The wrapper has not claimed the Attach yet.");
+        if (claimed === undefined) throw new Error("The wrapper has not claimed the attach yet.");
         return { attachId: claimed.attachId, token: claimed.token };
       };
       const commandId = (type: string) => `${type}:${claimed!.attachId}:${nextCommandId()}`;
       return {
-        /** Claims the Attach: the launch, or the result when it is Attached elsewhere. */
+        /** Claims the attach: the launch, or the result when it is attached elsewhere. */
         claim: claimHere(world.client, threadId, { block: "block:test", ...options }).pipe(
           Effect.tap((outcome) =>
             Effect.sync(() => {
@@ -329,7 +329,7 @@ export const setupAttach = ({
               commandId("attach.exited"),
             ),
           ),
-        /** The Daemon's next instruction to this wrapper, as `regent attach --here` listens for it. */
+        /** The daemon's next instruction to this wrapper, as `regent attach --here` listens for it. */
         instruction: Effect.suspend(() =>
           world
             .subscribe("attach.instructions", { threadId, ...proof() })
@@ -349,12 +349,12 @@ export const setupAttach = ({
       };
     };
 
-    /** Plays the command the Layout was asked to run: `regent attach <thread> --here`. */
+    /** Plays the command the layout was asked to run: `regent attach <thread> --here`. */
     const wrapperFor = (request: LayoutRequest) => here(request.thread.id);
 
     /**
-     * Attaches the Thread and plays the Layout's wrapper and the TUI's pi extension until the
-     * Adapter is live. It does not drain: a caller may hold effects running, such as a Hook.
+     * Attaches the Thread and plays the layout's wrapper and the TUI's pi extension until the
+     * adapter is live. It does not drain: a caller may hold effects running, such as a hook.
      */
     const attachRunning = (threadId: string) =>
       Effect.gen(function* () {
@@ -372,7 +372,7 @@ export const setupAttach = ({
         makeExtension(wrapper.env)(pi.api);
         yield* pi.emit("session_start", { reason: "startup" });
         yield* readOutsideDaemon(
-          "the pi extension's Adapter registers with the Daemon over its own socket",
+          "the pi extension's adapter registers with the daemon over its own socket",
           regent.show(threadId),
           (detail) => detail.attach?.adapter === true,
         );
@@ -412,7 +412,7 @@ export const setupAttach = ({
     };
   });
 
-/** A Parent with one Child, each idle Headless, and the agent credentials of each. */
+/** A parent with one child, each idle headless, and the agent credentials of each. */
 export const setupFamily = (options: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
     const fixture = yield* setupAttach(options);

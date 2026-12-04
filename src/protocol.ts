@@ -1,18 +1,18 @@
 /**
- * The Daemon socket protocol: newline-delimited JSON over a Unix socket.
+ * The daemon socket protocol: newline-delimited JSON over a Unix socket.
  *
  * Every connection opens with a `hello` frame that carries the protocol and
- * build versions. The Daemon answers `welcome`, or `error` with code
+ * build versions. The daemon answers `welcome`, or `error` with code
  * `protocol_mismatch` and closes the connection. After that, each call carries a
  * client-chosen `id` and gets exactly one result frame with the same `id`. A `subscribe` call
  * first gets any number of event frames with its `id`, and a result frame only if its stream
  * ends or fails.
  *
  * The handshake frames (`hello`, `welcome`, and the error that answers `hello`) are the one
- * part every version must read, because a client meets Daemons of other versions there. They
+ * part every version must read, because a client meets daemons of other versions there. They
  * only ever gain optional fields, and a client reads them leniently: a frame from another version
- * must never fail to decode. A Daemon reports its versions and `activity` in both answers,
- * so a newer CLI can tell whether restarting an older Daemon would cut off work.
+ * must never fail to decode. A daemon reports its versions and `activity` in both answers,
+ * so a newer CLI can tell whether restarting an older daemon would cut off work.
  *
  * "Call" and "result" name the transport on purpose: Request and Reply are domain terms
  * (Messages between Threads, see GLOSSARY.md).
@@ -24,8 +24,8 @@ import { REGENT_ROOT } from "./regentFiles.ts";
 /** Bump on any change a client of the previous version cannot read. */
 export const PROTOCOL_VERSION = 4;
 /**
- * A build that tests pin with `REGENT_BUILD`: a live suite pins its CLIs and Daemon to one build,
- * so a commit to the checkout mid-run does not make its later CLIs newer than its Daemon (#193).
+ * A build that tests pin with `REGENT_BUILD`: a live suite pins its CLIs and daemon to one build,
+ * so a commit to the checkout mid-run does not make its later CLIs newer than its daemon (#193).
  */
 export const PINNED_BUILD: string | undefined = process.env["REGENT_BUILD"];
 /** See `buildIdentity.ts`: `<short hash>@<commit time>` in a checkout, else the stamped version. */
@@ -35,17 +35,17 @@ export const ClientKind = Schema.Literals(["cli", "hook", "adapter", "wrapper"])
 export type ClientKind = typeof ClientKind.Type;
 
 /**
- * Who an Adapter speaks for: its Thread, its launch's token, and its Harness session (see
- * `src/adapters/agentIdentity.ts`). An Adapter sends it in `hello`, so the Daemon can raise an
- * Attention item for the right Thread even when it refuses the Adapter's versions.
+ * Who an adapter speaks for: its Thread, its launch's token, and its harness session (see
+ * `src/adapters/agentIdentity.ts`). An adapter sends it in `hello`, so the daemon can raise an
+ * attention item for the right Thread even when it refuses the adapter's versions.
  */
 export const AdapterIdentity = Schema.Struct({
   threadId: Schema.String,
   token: Schema.String,
   session: Schema.String,
-  /** The Adapter's own Harness. Not checked against the registry: it only names the Adapter. */
+  /** The adapter's own harness. Not checked against the registry: it only names the adapter. */
   harness: Schema.String,
-  /** The model its Harness runs, when the Adapter knows it (pi), for a Thread with none (#245). */
+  /** The model its harness runs, when the adapter knows it (pi), for a Thread with none (#245). */
   model: Schema.optionalKey(Schema.String),
 });
 export type AdapterIdentity = typeof AdapterIdentity.Type;
@@ -55,21 +55,21 @@ export const Hello = Schema.Struct({
   protocol: Schema.Number,
   build: Schema.String,
   client: ClientKind,
-  /** Adapters only. Older Daemons ignore it. */
+  /** Adapters only. Older daemons ignore it. */
   adapter: Schema.optionalKey(AdapterIdentity),
   /**
-   * A CLI run by a Hook: the run's credential (`src/hooks/HookRuns.ts`). The Daemon takes the
-   * connection's commands as the Hook's, and refuses the connection once the run has ended.
+   * A CLI run by a hook: the run's credential (`src/hooks/HookRuns.ts`). The daemon takes the
+   * connection's commands as the hook's, and refuses the connection once the run has ended.
    */
   hook: Schema.optionalKey(Schema.Struct({ credential: Schema.String })),
 });
 export type Hello = typeof Hello.Type;
 
 /**
- * What stopping the Daemon now would cut off: Threads with a Headless turn in progress (a turn
- * open, or a delivery not yet taken by the Harness), and Threads Attached or being Attached (an
- * Attach recorded, as `regent list` shows them: a shared Codex Attach holds no Lease, #243). A
- * running Claude subagent counts as a turn. `background` counts Threads whose Headless process
+ * What stopping the daemon now would cut off: Threads with a headless turn in progress (a turn
+ * open, or a delivery not yet taken by the harness), and Threads attached or being attached (an
+ * attach recorded, as `regent list` shows them: a shared Codex attach holds no lease, #243). A
+ * running Claude subagent counts as a turn. `background` counts Threads whose headless process
  * reports background work pending (Claude background tasks or a scheduled wakeup), which a stop
  * would kill.
  */
@@ -81,8 +81,8 @@ export const DaemonActivity = Schema.Struct({
 export type DaemonActivity = typeof DaemonActivity.Type;
 
 /**
- * `activity` as Daemons of any version send it. Counts added after the first are optional: a
- * Daemon that omits `background` predates Claude Headless (#5), so it has none.
+ * `activity` as daemons of any version send it. Counts added after the first are optional: a
+ * daemon that omits `background` predates Claude headless (#5), so it has none.
  */
 const ActivityReport = Schema.Struct({
   turns: Schema.Number,
@@ -92,7 +92,7 @@ const ActivityReport = Schema.Struct({
 const decodeActivityReport = Schema.decodeUnknownOption(ActivityReport);
 
 /**
- * A handshake's `activity`, or undefined when the Daemon sent none or one this client cannot
+ * A handshake's `activity`, or undefined when the daemon sent none or one this client cannot
  * read. Undefined means "unknown", which never allows a restart.
  */
 export const readActivity = (report: unknown): DaemonActivity | undefined => {
@@ -110,7 +110,7 @@ const WelcomeFrame = Schema.Struct({
   activity: Schema.optionalKey(Schema.Unknown),
 });
 
-/** A Daemon's welcome, as a client holds it. */
+/** A daemon's welcome, as a client holds it. */
 export interface Welcome {
   readonly protocol: number;
   readonly build: string;
@@ -139,7 +139,7 @@ const QueryCall = Schema.Struct({
   input: Schema.optionalKey(Schema.Unknown),
 });
 
-/** A live stream, such as Peek. It runs until the client closes the connection. */
+/** A live stream, such as peek. It runs until the client closes the connection. */
 const SubscribeCall = Schema.Struct({
   type: Schema.Literal("subscribe"),
   name: Schema.String,
@@ -147,8 +147,8 @@ const SubscribeCall = Schema.Struct({
 });
 
 /**
- * One Claude Code hook event, from the Adapter plugin's hook command. `input` is the hook's
- * stdin as Claude wrote it. The Daemon turns it into an engine command whose id is derived
+ * One Claude Code hook event, from the adapter plugin's hook command. `input` is the hook's
+ * stdin as Claude wrote it. The daemon turns it into an engine command whose id is derived
  * from the event, so a duplicate event is ignored.
  */
 const ClaudeHookCall = Schema.Struct({
@@ -201,7 +201,7 @@ export const ResultFrame = Schema.Union([
 ]);
 export type ResultFrame = typeof ResultFrame.Type;
 
-/** The error that answers `hello`. The Daemon's fields are optional: Daemons from before #25 omit them. */
+/** The error that answers `hello`. The daemon's fields are optional: Daemons from before #25 omit them. */
 const HelloError = Schema.Struct({
   type: Schema.Literal("error"),
   error: ProtocolError,
@@ -210,7 +210,7 @@ const HelloError = Schema.Struct({
   activity: Schema.optionalKey(Schema.Unknown),
 });
 
-/** The first frame the Daemon writes: `welcome`, or an error that ends the connection. */
+/** The first frame the daemon writes: `welcome`, or an error that ends the connection. */
 export const HelloResult = Schema.Union([WelcomeFrame, HelloError]);
 export type HelloResult = typeof HelloResult.Type;
 
@@ -228,19 +228,19 @@ export const StopResult = Schema.Struct({
   pid: Schema.Number,
   /**
    * Threads, as `project/name`, with a delivery still sent when the settle limit ran out (#384).
-   * An older Daemon does not report it.
+   * An older daemon does not report it.
    */
   unsettled: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type StopResult = typeof StopResult.Type;
 
 export const protocolMismatchMessage = (daemon: number, client: number): string =>
-  `The Daemon speaks protocol ${daemon} and this client speaks protocol ${client}. ` +
+  `The daemon speaks protocol ${daemon} and this client speaks protocol ${client}. ` +
   (daemon < client
-    ? "Run `regent daemon stop`, then retry so a current Daemon starts."
-    : "Update this client to the regent version the Daemon runs, or stop the Daemon with a matching `regent daemon stop`.");
+    ? "Run `regent daemon stop`, then retry so a current daemon starts."
+    : "Update this client to the Regent version the daemon runs, or stop the daemon with a matching `regent daemon stop`.");
 
-/** A protocol and build version pair, as a Daemon or client runs it. */
+/** A protocol and build version pair, as a daemon or client runs it. */
 export interface Versions {
   readonly protocol: number;
   readonly build: string;

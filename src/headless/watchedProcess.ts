@@ -1,7 +1,7 @@
 /**
- * A Harness process under the Daemon's supervision: it leads its own process group, beside a
- * watcher that stops the group if the Daemon dies, and stops with TERM, a grace, then KILL. The
- * Claude Driver, the Codex app-server transport and the pi RPC transport each run their
+ * A harness process under the daemon's supervision: it leads its own process group, beside a
+ * watcher that stops the group if the daemon dies, and stops with TERM, a grace, then KILL. The
+ * Claude driver, the Codex app-server transport and the pi RPC transport each run their
  * process here (#296).
  *
  * Prior art: t3code's Claude launcher (`ClaudeAdapterV2.ts:421-490`, `CLAUDE_GROUP_WATCH_SCRIPT`)
@@ -9,7 +9,7 @@
  * 73c1866) for terminate. Deviations, each with its reason:
  * - POSIX only: regent runs on macOS and Linux.
  * - t3code's fd 4 launch gate is left out. It orders a process-ownership record before the CLI
- *   runs, and regent records the Lease after spawn instead.
+ *   runs, and regent records the lease after spawn instead.
  * - When the child exits, the rest of its group is killed at once. The watcher ignores TERM, so
  *   otherwise the group outlives the child and terminate waits out the whole grace (#258).
  * - Node's `child_process` rather than Effect's spawner, which owns process-group teardown of its
@@ -40,7 +40,7 @@ class WatchedProcessError extends Schema.TaggedError<WatchedProcessError>()("Wat
 
 /**
  * Runs as `sh -c WATCH_SCRIPT <name> <cleanup directory> <cwd> <command> <args…>`. The watcher
- * reads fd 3, a pipe only the Daemon holds, so it sees EOF only when the Daemon dies: a Harness
+ * reads fd 3, a pipe only the daemon holds, so it sees EOF only when the daemon dies: a harness
  * keeps working after its stdio pipes close. It ignores TERM so that it can follow up with KILL.
  * The cwd is entered by the shell rather than as a native cwd.
  */
@@ -61,7 +61,7 @@ export interface WatchedProcessOptions {
   readonly env: Readonly<Record<string, string | undefined>>;
   /** How long terminate waits for the child after TERM before it sends KILL. */
   readonly grace: Duration.Input;
-  /** Removed once the process is gone: when it exits, or by the watcher if the Daemon dies. */
+  /** Removed once the process is gone: when it exits, or by the watcher if the daemon dies. */
   readonly cleanupDirectory?: string | undefined;
   /** Aborting it sends the child TERM, as `child_process.spawn`'s `signal` does. */
   readonly signal?: AbortSignal | undefined;
@@ -76,7 +76,7 @@ export interface WatchedProcess {
   readonly pid: number;
   /** The Node child, for the Agent SDK, which takes the process itself. */
   readonly child: NodeChildProcess.ChildProcess;
-  /** Never ends the child's stdin: some Harnesses exit when it ends. */
+  /** Never ends the child's stdin: some harnesses exit when it ends. */
   readonly stdin: Sink.Sink<void, Uint8Array | string, never, WatchedProcessError>;
   readonly stdout: Stream.Stream<Uint8Array, WatchedProcessError>;
   readonly stderr: Stream.Stream<Uint8Array, WatchedProcessError>;
@@ -104,7 +104,7 @@ export const launchWatched = (options: WatchedProcessOptions): WatchedProcess =>
     ],
     {
       env: options.env,
-      // fd 3 is the watcher's pipe. The Daemon never writes to it; its EOF is the signal.
+      // fd 3 is the watcher's pipe. The daemon never writes to it; its EOF is the signal.
       stdio: ["pipe", "pipe", "pipe", "pipe"],
       detached: true,
       ...(options.signal === undefined ? {} : { signal: options.signal }),

@@ -1,11 +1,11 @@
 /**
- * A Delegate that names its Child's Parent (#226, spec #225): the Child is created in the
- * Parent's Project, from that Project's Roles and Workspace provider; the Parent is its requester,
- * so the Reply Wakes the Parent and the caller gets nothing. The Parent's limits apply, the
- * caller is the recorded Creator. Driven over the Daemon socket as the Adapters drive it,
+ * A delegate that names its child's parent (#226, spec #225): the child is created in the
+ * parent's project, from that project's roles and workspace provider; the parent is its requester,
+ * so the Reply wakes the parent and the caller gets nothing. The parent's limits apply, the
+ * caller is the recorded creator. Driven over the daemon socket as the adapters drive it,
  * and through the CLI, in-process, from a Claude agent's shell.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Makes the other Project a real git repo.
+// @effect-diagnostics nodeBuiltinImport:off -- Makes the other project a real git repo.
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -14,7 +14,7 @@ import { type DelegateFixture, gitIn, initRepo, piTurn, setupDelegate } from "./
 
 const BETA_MODEL = "openai-codex/gpt-6.2-beta";
 
-/** beta: a second Project, with its own default Role, model, and Permission mode. */
+/** beta: a second project, with its own default role, model, and permission mode. */
 const BETA = `default_role = "implementor"\n[defaults]\nharness = "pi"\nmodel = "${BETA_MODEL}"\npermission_mode = "manual"\n[roles.implementor]\ndescription = "Implements."\noverridable = ["isolation"]\n`;
 
 /** Field `key` of a tool reply's `key: value` lines, every one. */
@@ -26,7 +26,7 @@ const fields = (text: string, key: string) =>
     .map((line) => line.slice(key.length + 2));
 const field = (text: string, key: string) => fields(text, key)[0];
 
-/** A pi Thread in `project` with a live process and Adapter, idle after its first turn. */
+/** A pi Thread in `project` with a live process and adapter, idle after its first turn. */
 const agent = (
   fixture: DelegateFixture,
   project: string,
@@ -41,7 +41,7 @@ const agent = (
     return { thread, process, link };
   });
 
-/** A Child's fake pi process once its Request reached it. */
+/** A child's fake pi process once its Request reached it. */
 const childProcess = (fixture: DelegateFixture, ref: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(ref);
@@ -51,9 +51,9 @@ const childProcess = (fixture: DelegateFixture, ref: string) =>
     return { child, process };
   });
 
-describe("a Delegate naming another Project's Thread as Parent", () => {
+describe("a delegate naming another project's Thread as parent", () => {
   it.effect(
-    "creates the Child there, from its Role and defaults, and its Reply Wakes the Parent, not the caller",
+    "creates the child there, from its role and defaults, and its Reply wakes the parent, not the caller",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ projects: { beta: BETA } });
@@ -63,7 +63,7 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
         expect(reply.isError, reply.text).toBe(false);
         expect(field(reply.text, "thread")).toBe("beta/implementor-1");
         expect(field(reply.text, "next")).toBe(
-          "Its Reply goes to beta/lead, its Parent, not to you. Nothing comes back to you; carry on with your own work.",
+          "Its Reply goes to beta/lead, its parent, not to you. Nothing comes back to you; carry on with your own work.",
         );
         const requestId = field(reply.text, "request_id")!;
 
@@ -95,18 +95,18 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
           requester: "beta/lead",
           responder: "beta/implementor-1",
         });
-        // The drain above saw every effect: none Woke the caller.
+        // The drain above saw every effect: none woke the caller.
         expect(impl.process.prompts.length).toBe(implPrompts);
       }).pipe(Effect.scoped),
   );
 
-  it.effect("naming yourself as Parent is the plain Delegate", () =>
+  it.effect("naming yourself as parent is the plain delegate", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const impl = yield* agent(fixture, "alpha", "impl");
       const reply = yield* impl.link.delegate({ task: "Go.", parent: "impl" });
       expect(reply.isError, reply.text).toBe(false);
-      expect(field(reply.text, "next")).toContain("Its Reply will Wake you.");
+      expect(field(reply.text, "next")).toContain("Its Reply will wake you.");
       expect(yield* fixture.regent.show("general-1")).toMatchObject({
         parent: impl.thread.id,
         creator: impl.thread.id,
@@ -114,7 +114,7 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("in the caller's own Project, the Parent's Child takes the Project's defaults", () =>
+  it.effect("in the caller's own project, the parent's child takes the project's defaults", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const lead = yield* agent(fixture, "alpha", "lead");
@@ -122,7 +122,7 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
       const reply = yield* impl.link.delegate({ task: "Go.", parent: "lead" });
       expect(reply.isError, reply.text).toBe(false);
       expect(field(reply.text, "thread")).toBe("general-1");
-      expect(field(reply.text, "next")).toContain("Its Reply goes to alpha/lead, its Parent");
+      expect(field(reply.text, "next")).toContain("Its Reply goes to alpha/lead, its parent");
       expect(yield* fixture.regent.show("general-1")).toMatchObject({
         parent: lead.thread.id,
         creator: impl.thread.id,
@@ -132,7 +132,7 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Batch belongs to the Parent, and Wakes it once with every Reply", () =>
+  it.effect("a batch belongs to the parent, and wakes it once with every Reply", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
@@ -146,7 +146,7 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
       });
       expect(reply.isError, reply.text).toBe(false);
       expect(field(reply.text, "next")).toBe(
-        "Their Replies go to beta/lead, their Parent, once all 2 have ended, not to you. Nothing comes back to you; carry on with your own work.",
+        "Their Replies go to beta/lead, their parent, once all 2 have ended, not to you. Nothing comes back to you; carry on with your own work.",
       );
       const batchId = field(reply.text, "batch_id")!;
       const implPrompts = impl.process.prompts.length;
@@ -161,15 +161,15 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
       expect(lead.process.prompts[1]).toContain("One done.");
       expect(lead.process.prompts[1]).toContain("Two done.");
       expect(yield* fixture.regent.batch(batchId)).toMatchObject({ complete: true });
-      // The drain above saw every effect: none Woke the caller.
+      // The drain above saw every effect: none woke the caller.
       expect(impl.process.prompts.length).toBe(implPrompts);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("an isolated Child gets a Workspace from the Parent Project's provider and HEAD", () =>
+  it.effect("an isolated child gets a workspace from the parent project's provider and HEAD", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
-      // alpha is no git repo, so only beta's provider can make this Workspace.
+      // alpha is no git repo, so only beta's provider can make this workspace.
       const beta = NodePath.join(NodePath.dirname(fixture.alpha), "beta");
       initRepo(beta);
       yield* agent(fixture, "beta", "lead");
@@ -189,13 +189,13 @@ describe("a Delegate naming another Project's Thread as Parent", () => {
         branch: "regent/implementor-1",
       });
       expect(gitIn(shown.cwd, "rev-parse", "HEAD")).toBe(gitIn(beta, "rev-parse", "HEAD"));
-      expect(field(reply.text, "workspace_note")).toContain("the Project's HEAD commit");
+      expect(field(reply.text, "workspace_note")).toContain("the project's HEAD commit");
     }).pipe(Effect.scoped),
   );
 });
 
-describe("the Parent's limits", () => {
-  it.effect("max_live_children and max_delegate_depth count against the named Parent", () =>
+describe("the parent's limits", () => {
+  it.effect("max_live_children and max_delegate_depth count against the named parent", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         projects: { beta: `max_live_children = 1\nmax_delegate_depth = 2\n${BETA}` },
@@ -203,25 +203,25 @@ describe("the Parent's limits", () => {
       const top = yield* agent(fixture, "beta", "top");
       yield* top.link.delegate({ task: "Lead.", name: "lead" });
       const impl = yield* agent(fixture, "alpha", "impl");
-      // alpha's own limits do not apply: impl's live Children are not counted.
+      // alpha's own limits do not apply: impl's live children are not counted.
       const first = yield* impl.link.delegate({ task: "One.", parent: "beta/lead" });
       expect(first.isError, first.text).toBe(false);
       const second = yield* impl.link.delegate({ task: "Two.", parent: "beta/lead" });
       expect(second.isError).toBe(true);
       expect(second.text).toContain(
-        "max_live_children (1) refuses this Delegate: beta/lead already has 1 live Children (implementor-1).",
+        "max_live_children (1) refuses this delegate: beta/lead already has 1 live children (implementor-1).",
       );
       const deeper = yield* impl.link.delegate({ task: "Deeper.", parent: "beta/implementor-1" });
       expect(deeper.isError).toBe(true);
       expect(deeper.text).toContain(
-        "max_delegate_depth (2) refuses this Delegate: the Child would sit 3 levels below a Thread with no Parent.",
+        "max_delegate_depth (2) refuses this delegate: the child would sit 3 levels below a Thread with no parent.",
       );
     }).pipe(Effect.scoped),
   );
 });
 
-describe("the Creator under another Parent", () => {
-  it.effect("can neither stop the Child nor cancel its Request; the Parent can", () =>
+describe("the creator under another parent", () => {
+  it.effect("can neither stop the child nor cancel its Request; the parent can", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
@@ -241,8 +241,8 @@ describe("the Creator under another Parent", () => {
   );
 });
 
-describe("a Parent that cannot take the Child", () => {
-  it.effect("an unknown or archived Parent fails the Delegate, and no Child is created", () =>
+describe("a parent that cannot take the child", () => {
+  it.effect("an unknown or archived parent fails the delegate, and no child is created", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const gone = yield* agent(fixture, "beta", "gone");
@@ -251,11 +251,11 @@ describe("a Parent that cannot take the Child", () => {
       const unknown = yield* impl.link.delegate({ task: "Go.", parent: "beta/nobody" });
       expect(unknown.isError).toBe(true);
       expect(unknown.text).toBe(
-        'regent_delegate\'s parent "beta/nobody" names no live Thread, so no Child was created. No live Thread named "nobody" in Project "beta".',
+        'regent_delegate\'s parent "beta/nobody" names no live Thread, so no child was created. No live Thread named "nobody" in project "beta".',
       );
       const archived = yield* impl.link.delegate({ task: "Go.", parent: gone.thread.id });
       expect(archived.isError).toBe(true);
-      expect(archived.text).toContain("beta/gone is archived, so it cannot be a Parent.");
+      expect(archived.text).toContain("beta/gone is archived, so it cannot be a parent.");
       const threads = yield* fixture.query("thread.list", { all: true, archived: true });
       expect(threads.threads.map((thread) => thread.name).sort()).toEqual(["gone", "impl"]);
     }).pipe(Effect.scoped),
@@ -263,7 +263,7 @@ describe("a Parent that cannot take the Child", () => {
 });
 
 describe("regent delegate --parent from an agent's shell", () => {
-  it.effect("creates the Child under the named Parent, with the agent as Creator", () =>
+  it.effect("creates the child under the named parent, with the agent as creator", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
@@ -289,8 +289,8 @@ describe("regent delegate --parent from an agent's shell", () => {
         status: "started",
         thread: { project: "beta", parent: lead.thread.id, creator: thread.id },
       });
-      // A bare name is found in the agent's own Project, wherever the shell's cwd is, though
-      // another Project has a Thread of that name too.
+      // A bare name is found in the agent's own project, wherever the shell's cwd is, though
+      // another project has a Thread of that name too.
       const peer = yield* agent(fixture, "alpha", "peer");
       yield* agent(fixture, "beta", "peer");
       const bare = yield* cli.run(["delegate", "--parent", "peer", "Help.", "--json"], {

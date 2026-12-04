@@ -1,10 +1,10 @@
 # Regent
 
-Regent orchestrates coding agents across Harnesses. Each agent is a durable Thread that keeps working Headless while you're away. When you come back, you Attach it, and its Harness's native TUI opens in Rex: Claude Code, pi, or Codex. Threads can message and wake each other, delegate work, and wait on replies.
+Regent orchestrates coding agents across harnesses. Each agent is a durable Thread that keeps working headless while you're away. When you come back, you attach it, and its harness's native TUI opens in Rex: Claude Code, pi, or Codex. Threads can message and wake each other, delegate work, and wait on replies.
 
 **Docs:** <https://regent.benswanson.dev>, built from [`docs/user/`](docs/user/). Read them to learn how to use Regent. This README is for contributors.
 
-**Status:** pre-release. To use Regent, install a release with npm, as the [Install page](https://regent.benswanson.dev/get-started/install) says. To work on it, follow [Development](#development) below. Claude Code, pi, and Codex Threads run Headless and Attach in Rex. The vocabulary is in [`GLOSSARY.md`](GLOSSARY.md), the decisions are in [`docs/adr/`](docs/adr/), and the spike results are in [`docs/research/`](docs/research/).
+**Status:** pre-release. To use Regent, install a release with npm, as the [Install page](https://regent.benswanson.dev/get-started/install) says. To work on it, follow [Development](#development) below. Claude Code, pi, and Codex Threads run headless and attach in Rex. The vocabulary is in [`GLOSSARY.md`](GLOSSARY.md), the decisions are in [`docs/adr/`](docs/adr/), and the spike results are in [`docs/research/`](docs/research/).
 
 ## Development
 
@@ -12,7 +12,7 @@ You need:
 
 - Node, which `vp` provides: the version pinned in `.node-version`. Regent runs straight from TypeScript ([ADR-0009](docs/adr/0009-typescript-on-node.md)), so `./bin/regent.ts` needs no build step.
 - [Vite+](https://viteplus.dev/guide/) (`vp`), installed globally with `curl -fsSL https://vite.plus | bash`. The checks and scripts below run through `vp`, as in t3code and in CI.
-- Rex, and at least one Harness (Claude Code, pi, or Codex), to run Regent itself.
+- Rex, and at least one harness (Claude Code, pi, or Codex), to run Regent itself.
 
 ```sh
 vp i                            # installs dependencies and the pre-commit hook
@@ -35,21 +35,21 @@ Before you change code, read [`AGENTS.md`](AGENTS.md) and [`CODING_STANDARDS.md`
 
 ### Run the live tests
 
-`vp run test:live` sets `REGENT_LIVE=1` and runs every `*.live.test.ts` file. `vp run test` skips these files. They drive the real CLI, Daemon, Rex, and Harnesses: Claude Code on Haiku, pi on your default pi model, and Codex on `gpt-6-luna@low`. They take several minutes and spend real tokens.
+`vp run test:live` sets `REGENT_LIVE=1` and runs every `*.live.test.ts` file. `vp run test` skips these files. They drive the real CLI, daemon, Rex, and harnesses: Claude Code on Haiku, pi on your default pi model, and Codex on `gpt-6-luna@low`. They take several minutes and spend real tokens.
 
 Before you run them, set up your machine:
 
 - Make sure that `./bin/regent.ts doctor` passes.
-- Trust `~/Dev` in Claude Code. The tests make most of their Projects in temp folders under it.
+- Trust `~/Dev` in Claude Code. The tests make most of their projects in temp folders under it.
 - Set `defaultProvider` and `defaultModel` in `~/.pi/agent/settings.json`.
 - Put `wt` on your PATH, with git 2.43 or later as the first `git` on your PATH. With an older git, the `wt` test skips and says why.
-- For the Codex Attach test, create `~/Dev/.regent-live-codex` and trust it in Codex once. The test skips while that folder doesn't exist. Its header in `test/attachCodex.live.test.ts` says how to trust the folder.
+- For the Codex attach test, create `~/Dev/.regent-live-codex` and trust it in Codex once. The test skips while that folder doesn't exist. Its header in `test/attachCodex.live.test.ts` says how to trust the folder.
 
-Each live test file uses its own temp state and config directories, so it doesn't touch your Daemon. Each file also opens its own scratch Rex sessions and kills them at the end. To run one file, run `REGENT_LIVE=1 vp test run test/pi.live.test.ts`.
+Each live test file uses its own temp state and config directories, so it doesn't touch your daemon. Each file also opens its own scratch Rex sessions and kills them at the end. To run one file, run `REGENT_LIVE=1 vp test run test/pi.live.test.ts`.
 
-To run the live tests against the package instead of the checkout, run `vp run build:package`, then `vp run test:live:package`. The script installs the tarball into a temp npm prefix, and the tests run that install's CLI, Daemon, and Adapters. To run one file, run `scripts/live-package.sh test/pi.live.test.ts`. Claude Code still runs the Regent plugin from the marketplace you added, which may be your checkout.
+To run the live tests against the package instead of the checkout, run `vp run build:package`, then `vp run test:live:package`. The script installs the tarball into a temp npm prefix, and the tests run that install's CLI, daemon, and adapters. To run one file, run `scripts/live-package.sh test/pi.live.test.ts`. Claude Code still runs the Regent plugin from the marketplace you added, which may be your checkout.
 
-### Run the Daemon
+### Run the daemon
 
 ```sh
 ./bin/regent.ts doctor          # checks your setup and prints the fix for each problem
@@ -58,7 +58,7 @@ To run the live tests against the package instead of the checkout, run `vp run b
 ./bin/regent.ts daemon stop
 ```
 
-By default, the Daemon keeps its state in `~/.local/state/regent`, and Regent reads its config from `~/.config/regent`. To experiment without touching your own Threads, set `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR` to temp directories. The [environment variables table](docs/user/reference/config.md#environment-variables) lists the defaults in full.
+By default, the daemon keeps its state in `~/.local/state/regent`, and Regent reads its config from `~/.config/regent`. To experiment without touching your own Threads, set `REGENT_STATE_DIR` and `REGENT_CONFIG_DIR` to temp directories. The [environment variables table](docs/user/reference/config.md#environment-variables) lists the defaults in full.
 
 ### Cut a release
 

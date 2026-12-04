@@ -4,7 +4,7 @@
  * Follows t3code's Codex usage-limit module (`apps/server/src/provider/codexUsageLimits.ts`,
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. Deviations:
  * - No reset is parsed from Codex's error text (#418).
- * - A reset already past is none, so the Driver asks for a fresh one.
+ * - A reset already past is none, so the driver asks for a fresh one.
  * - A `null` in an update keeps the value kept, as Codex's protocol says
  *   (`AccountRateLimitsUpdatedNotification`): t3code clears it.
  */
@@ -40,7 +40,7 @@ const parseWindow = (value: unknown): RateLimitWindow | undefined => {
 
 /**
  * Merges a snapshot Codex sent (`account/rateLimits/updated`, or `account/rateLimits/read`'s)
- * into the one kept. A snapshot of a model's own limit is ignored: it is not the Account's.
+ * into the one kept. A snapshot of a model's own limit is ignored: it is not the account's.
  */
 export const mergeRateLimits = (
   previous: RateLimitSnapshot | undefined,
@@ -66,7 +66,7 @@ export const readRateLimits = (response: unknown): unknown =>
   field(field(response, "rateLimitsByLimitId"), "codex") ?? field(response, "rateLimits");
 
 /**
- * When the Account's limit resets, in epoch milliseconds: the latest reset among the windows
+ * When the account's limit resets, in epoch milliseconds: the latest reset among the windows
  * that are 100% used, since every one must reset first. None when no window is exhausted, when
  * one gives no reset, or when the reset is not after `now`.
  */
