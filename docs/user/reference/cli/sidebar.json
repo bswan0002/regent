@@ -122,5 +122,9 @@
   {
     "text": "daemon",
     "link": "/reference/cli/daemon"
+  },
+  {
+    "text": "upgrade",
+    "link": "/reference/cli/upgrade"
   }
 ]

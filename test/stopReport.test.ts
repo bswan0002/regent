@@ -65,6 +65,7 @@ describe("regent daemon restart's report", () => {
     },
     to: { pid: 4343, protocol: 4, build: "new" },
     unsettled: ["alpha/reviewer"],
+    stuck: [],
   };
 
   it.effect("names each unsettled Thread before the restart", () =>
@@ -82,5 +83,25 @@ describe("regent daemon restart's report", () => {
         unsettled: ["alpha/reviewer"],
       });
     }),
+  );
+
+  it.effect(
+    "names each attached Thread it left a delivery stuck on, and how to free it (#553)",
+    () =>
+      Effect.gen(function* () {
+        const stuck: RestartOutcome = {
+          ...restarted,
+          unsettled: [],
+          stuck: [{ thread: "regent/lead", message: "message-1", reason: "no-turn" }],
+        };
+        expect((yield* printedRestart(stuck, false)).split("\n")).toEqual([
+          "Regent daemon restarted: pid 4343, version new.",
+          "stuck: regent/lead: Message message-1 is still delivering, with no turn running to read it, and holds the Messages behind it.",
+          "Run `regent daemon restart` again, which frees a stuck delivery (#553).",
+        ]);
+        expect(JSON.parse(yield* printedRestart(stuck, true))).toMatchObject({
+          stuck: [{ thread: "regent/lead", message: "message-1" }],
+        });
+      }),
   );
 });

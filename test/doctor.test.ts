@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import type * as Scope from "effect/Scope";
 import { type Check, type DoctorHost, type Report, runDoctor } from "../src/doctor/doctor.ts";
 import { REINSTALL_FIX } from "../src/doctor/probe.ts";
+import { describeBuild } from "../src/buildIdentity.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { formatReport } from "../src/cli/doctor.ts";
 import { makeCli } from "./cliInProcess.ts";
@@ -213,6 +214,7 @@ describe("regent doctor", () => {
       expect(report.ok).toBe(true);
       expect(report.checks.map((c) => c.id)).toEqual([
         "node",
+        "install",
         "claude",
         "claude-plugin",
         "adapter",
@@ -229,6 +231,9 @@ describe("regent doctor", () => {
       ]);
       expect(check(report, "claude").summary).toContain("2.1.333");
       expect(check(report, "daemon").summary).toContain("No daemon is running");
+      expect(check(report, "install").summary).toBe(
+        `No managed install at ${NodePath.join(machine.host.home, ".local", "share", "regent")}. Regent runs from the checkout at ${machine.repo}, build ${describeBuild(BUILD_VERSION)}.`,
+      );
     }),
   );
 
@@ -861,6 +866,7 @@ describe("regent doctor from an install", () => {
       yield* bootDaemon({
         stateDir: machine.host.stateDir,
         versions: { protocol: PROTOCOL_VERSION, build: "9999999@99999999999" },
+        root: machine.repo,
       });
       const report = yield* runDoctor(machine.host);
       expect(check(report, "pi-extension")).toMatchObject({ status: "fail", fix: REINSTALL_FIX });
@@ -958,6 +964,89 @@ describe("regent doctor CLI", () => {
       expect(human.code).toBe(1);
       expect(human.stdout).toMatch(/^FAIL {2}claude-plugin: .*\n {6}fix: claude plugin/m);
       expect(human.stdout).toMatch(/\n\d+ failed, \d+ warnings?\.\n$/);
+    }),
+  );
+});
+
+/** The build stamped into the fake managed install: a local build of commit abc1234. */
+const INSTALLED_BUILD = "0.0.0-local.1796000000+abc1234";
+
+/**
+ * A managed install (#555) under the machine's home: a copy of its regent as the build
+ * `abc1234`, and the `current` link to it.
+ */
+const managedInstall = (machine: Machine) => {
+  const home = NodePath.join(machine.host.home, ".local", "share", "regent");
+  const root = NodePath.join(home, "versions", "abc1234", "lib", "node_modules", "regent");
+  NodeFS.cpSync(machine.repo, root, { recursive: true });
+  writeJson(NodePath.join(root, "package.json"), { name: "regent", version: INSTALLED_BUILD });
+  write(NodePath.join(home, "versions", "abc1234", ".install-complete"), INSTALLED_BUILD);
+  const link = NodePath.join(home, "current");
+  NodeFS.symlinkSync(root, link);
+  return { link, root };
+};
+
+describe("regent doctor with a managed install (#555)", () => {
+  it.live(
+    "names the live install and its commit, and checks the adapters where the daemon runs",
+    () =>
+      Effect.gen(function* () {
+        const machine = yield* healthyMachine;
+        const install = managedInstall(machine);
+        otherMarketplace(machine, install.link);
+        // This checkout lacks the adapters: doctor must look in the daemon's install instead.
+        NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters"), { recursive: true });
+        yield* bootDaemon({ stateDir: machine.host.stateDir, root: install.root });
+
+        const report = yield* runDoctor(machine.host);
+
+        for (const id of [
+          "install",
+          "claude-plugin",
+          "adapter",
+          "channel",
+          "pi-extension",
+          "codex-adapter",
+          "daemon",
+        ]) {
+          expect(check(report, id).status, JSON.stringify(check(report, id))).toBe("ok");
+        }
+        expect(check(report, "install").summary).toBe(
+          `Live install ${install.link}: ${install.root}, build ${describeBuild(INSTALLED_BUILD)}. The daemon runs it. This CLI runs from the checkout at ${machine.repo}, build ${describeBuild(BUILD_VERSION)}.`,
+        );
+        expect(describeBuild(INSTALLED_BUILD)).toContain("abc1234");
+        expect(check(report, "pi-extension").summary).toContain(install.link);
+        expect(check(report, "codex-adapter").summary).toContain(install.link);
+        expect(check(report, "adapter").summary).toContain("from the daemon's Regent");
+      }),
+  );
+
+  it.live("warns when the daemon runs from elsewhere, and when Claude's plugin does", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      const install = managedInstall(machine);
+      otherMarketplace(machine, install.link);
+      write(
+        NodePath.join(install.root, "plugins", "regent", "hooks", "regent-hook.pl"),
+        `${hookScript(PROTOCOL_VERSION)}# the install's hook\n`,
+      );
+      yield* bootDaemon({ stateDir: machine.host.stateDir, root: machine.repo });
+
+      const report = yield* runDoctor(machine.host);
+
+      expect(check(report, "install")).toMatchObject({
+        status: "warn",
+        summary: expect.stringContaining(
+          `The daemon runs from ${machine.repo}, so every Thread loads its adapters from there.`,
+        ),
+        fix: `${JSON.stringify(NodePath.join(install.link, "bin", "regent.js"))} daemon restart`,
+      });
+      expect(check(report, "adapter")).toMatchObject({
+        status: "warn",
+        summary: expect.stringContaining(
+          `Claude reads Regent's plugin from ${NodePath.join(install.link, "plugins", "regent")}, not from this checkout's`,
+        ),
+      });
     }),
   );
 });

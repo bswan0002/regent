@@ -12,7 +12,7 @@ regent daemon <subcommand> [flags]
 
 - [`regent daemon status`](#regent-daemon-status): Start the daemon if it is not running, then show its pid, version, and Thread count.
 - [`regent daemon stop`](#regent-daemon-stop): Stop the daemon and wait for it to exit. It first sends no new prompts, and gives prompts a harness already holds a few seconds to be read. It lists each Thread whose prompt is still unread as `unsettled`, and the next start settles that prompt on the harness's own record. Threads keep their state, and the next Regent command starts the daemon again. If the daemon does not answer, Regent signals it to stop, and kills it if it has not exited after a few seconds. Only you can run it, not an agent or a hook.
-- [`regent daemon restart`](#regent-daemon-restart): Stop the daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: headless turns it cuts are continued for free, and Claude and pi TUIs stay attached. It refuses while a Codex TUI is attached or an attach is starting, since the restart would end it. Only you can run it, not an agent or a hook.
+- [`regent daemon restart`](#regent-daemon-restart): Stop the daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: headless turns it cuts are continued for free, and Claude and pi TUIs stay attached. It refuses while a Codex TUI is attached or an attach is starting, since the restart would end it. Afterwards it gives each attached TUI's deliveries time to settle, lists as `stuck` each Message still delivering to a Thread whose adapter is gone or whose turn is not running, and exits nonzero if there is one or it cannot check. Only you can run it, not an agent or a hook.
 
 ## regent daemon status
 
@@ -44,7 +44,7 @@ regent daemon stop [flags]
 
 ## regent daemon restart
 
-Stop the daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: headless turns it cuts are continued for free, and Claude and pi TUIs stay attached. It refuses while a Codex TUI is attached or an attach is starting, since the restart would end it. Only you can run it, not an agent or a hook.
+Stop the daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: headless turns it cuts are continued for free, and Claude and pi TUIs stay attached. It refuses while a Codex TUI is attached or an attach is starting, since the restart would end it. Afterwards it gives each attached TUI's deliveries time to settle, lists as `stuck` each Message still delivering to a Thread whose adapter is gone or whose turn is not running, and exits nonzero if there is one or it cannot check. Only you can run it, not an agent or a hook.
 
 ```sh
 regent daemon restart [flags]
@@ -54,6 +54,7 @@ regent daemon restart [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
+| `--downgrade` |  | Move a daemon that runs a newer version to this CLI's, as to roll back an upgrade. It still refuses a state database this version cannot run on. Off by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

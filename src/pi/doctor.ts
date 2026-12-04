@@ -5,7 +5,13 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Checks that one file exists.
 import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
-import { type Check, type DoctorHost, probeVersion, restoreFix } from "../doctor/probe.ts";
+import {
+  adapterRoot,
+  type Check,
+  type DoctorHost,
+  probeVersion,
+  restoreFix,
+} from "../doctor/probe.ts";
 import { entryFile } from "../regentFiles.ts";
 import { compareVersions } from "../version.ts";
 
@@ -30,12 +36,12 @@ const piCheck = Effect.fn("doctor.piCheck")(function* (host: DoctorHost) {
 });
 
 /**
- * The pi driver loads the extension from this regent with `-e` (`src/pi/PiDriver.ts`), so it
- * always has this build's protocol. Unlike the Claude plugin, there is no installed copy that
+ * The pi driver loads the extension from the daemon's regent with `-e` (`src/pi/PiDriver.ts`), so
+ * it always has the daemon's protocol, and doctor checks it there (#555). Unlike the Claude plugin, there is no installed copy that
  * could drift, and existence is the whole check.
  */
 const piExtensionCheck = (host: DoctorHost): Check => {
-  const extension = entryFile("piExtension", host.repoRoot);
+  const extension = entryFile("piExtension", adapterRoot(host));
   return NodeFS.existsSync(extension)
     ? { id: "pi-extension", status: "ok", summary: `pi extension at ${extension}.` }
     : {
