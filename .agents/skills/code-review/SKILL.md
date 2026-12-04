@@ -57,7 +57,7 @@ Each smell reads *what it is* → *how to fix*; match it against the diff:
 
 ### 4. Run both reviews in parallel
 
-Write one prompt per axis. Each reviewer starts with only its prompt, so the prompt carries everything it needs. Open both with the read-only line: "Review only: leave every file as you found it, and give your findings as your final message."
+Write one prompt per axis. Each reviewer starts with only its prompt, so the prompt carries everything it needs. Open both with the read-only line: "Review only: read the diff and the files it names, edit no files, and give your findings as your final message."
 
 **Standards prompt** includes:
 
@@ -73,9 +73,9 @@ Write one prompt per axis. Each reviewer starts with only its prompt, so the pro
 
 If the spec is missing, send only the Standards review and note the skipped axis in the final report.
 
-**Under Regent** (the `regent_delegate` tool is available): send both reviews as ONE `regent_delegate` call with two `targets`, `role: "reviewer"`, and `wake: "all"`. Each target's `task` is one axis's full prompt. Then end your turn: the single wake brings both Replies, and step 5 aggregates them. A `reviewer` is a pi Thread that runs in your worktree, so the diff command works as written.
+**Under Regent** (the `regent_delegate` tool is available): send the reviews as ONE `regent_delegate` call with one `target` per axis you run, `role: "reviewer"`, and `wake: "all"`. Each target's `task` is one axis's full prompt. Then end your turn: the single wake brings every Reply (or a failure, which you report in that axis's place), and step 5 aggregates them. A `reviewer` is a pi Thread that runs in your worktree, so the diff command works as written.
 
-**Fallback**: when `regent_delegate` is unavailable (Regent didn't launch this session), or the call fails because the project has no `reviewer` role, run the same two prompts as foreground sub-agents, issued together in one message, and aggregate the reports they return.
+**Fallback**: when `regent_delegate` is unavailable (Regent didn't launch this session), or the call fails because the project has no `reviewer` role, run the same prompts as foreground sub-agents, issued together in one message, and aggregate the reports they return. With no sub-agent tool either (as on pi), run each review yourself, one axis at a time, holding each to its prompt's brief.
 
 ### 5. Aggregate
 
