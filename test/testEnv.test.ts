@@ -71,6 +71,8 @@ const innerRun = (env: Record<string, string>) =>
           ),
           ...env,
           REGENT_TEST_ENV_INNER: "1",
+          // CI forces color; the summary line is read as plain text.
+          NO_COLOR: "1",
         },
         stdio: ["ignore", "pipe", "pipe"],
       },
