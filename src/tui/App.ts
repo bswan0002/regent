@@ -18,7 +18,9 @@
  *
  * The app holds the state and lays out the sections, each in its own module: the header
  * (`header.ts`), the body (`body.ts`), the strip (`strip.ts`), the status line (`statusLine.ts`),
- * and the footer (`footer.ts`). Keys dispatch through the one binding table (`bindings.ts`), which
+ * and the footer (`footer.ts`), with the selected row's detail (`detail.ts`) in the strip or in a pane
+ * beside the list. The pane runs from the header's rule to the footer's, so in its layout the
+ * lost-Daemon line and the status line keep to the list's column. Keys dispatch through the one binding table (`bindings.ts`), which
  * the footer and help read too; lines are measured in cells (`line.ts`), and colours come from
  * theme roles (`theme.ts`).
  *
@@ -51,8 +53,9 @@ import {
   keyOf,
   type Selected,
 } from "./bindings.ts";
-import { Body } from "./body.ts";
-import { Footer, withAttention } from "./footer.ts";
+import { Body, Pane } from "./body.ts";
+import { detailLayout, paneLines, stripLines } from "./detail.ts";
+import { FOOTER_LINES, Footer, withAttention } from "./footer.ts";
 import { HEADER_LINES, Header, talliesOf } from "./header.ts";
 import { Help, helpScrollMax } from "./help.ts";
 import { Rule } from "./line.ts";
@@ -60,7 +63,7 @@ import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
 import { DaemonLost, type Lost, lostLines, noticeLines } from "./states.ts";
-import { afterKey, busy, err, ok, type Status, StatusLine } from "./statusLine.ts";
+import { afterKey, busy, err, ok, type Status, StatusLine, statusLines } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
 
 /** What the app hears from the `fleet` stream. */
@@ -401,9 +404,24 @@ export const App = ({
     dispatch(view, keyOf(input, key), actions, current, context);
   });
 
+  // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
+  const detailContext = { now: clock, attention: fleet.attention, threads: fleet.threads };
+  const strip = current === undefined ? [] : stripLines(current, detailContext, columns);
+  const middleRows = screenRows - HEADER_LINES - FOOTER_LINES;
+  const layout =
+    help || current === undefined
+      ? ({ kind: "none" } as const)
+      : detailLayout({
+          columns,
+          rowsAt: (width) => middleRows - lostLines(lost) - statusLines(status, width).length,
+          stripLines: strip.length + 1,
+        });
+  const pane = layout.kind === "pane" ? layout : null;
+  const listWidth = pane?.listWidth ?? columns;
+
   // After `useInput`, so Ink's stdin listener is in place before this one.
-  useClicks(({ row: screenRow }) => {
-    if (help) return;
+  useClicks(({ row: screenRow, column }) => {
+    if (help || column > listWidth) return;
     const line = screenRow - 1 - listStart;
     if (line < 0 || line >= listHeight) return;
     const row = rows[firstShown + line];
@@ -421,6 +439,27 @@ export const App = ({
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
   const hints = hintsFor(view, current, context);
 
+  const body = help
+    ? h(Help, {
+        entries: helpEntries("fleet"),
+        columns,
+        offset: helpOffset,
+        height: listHeight,
+        boxRef: list,
+      })
+    : h(Body, {
+        rows,
+        threads: fleet.threads,
+        firstShown,
+        listHeight,
+        selected: current === undefined ? null : rowKey(current),
+        columns: listWidth,
+        now: clock,
+        notice: noticeLines({ loaded: fleet.loaded, lost, rows: rows.length, project }),
+        dimmed: lost !== null,
+        listRef: list,
+      });
+
   return h(
     Box,
     { flexDirection: "column", width: columns, height: screenRows },
@@ -434,35 +473,33 @@ export const App = ({
         inbox: attentionCount,
         tallies: talliesOf(shown.threads),
         columns,
+        split: pane === null ? null : { at: listWidth, junction: "┬" },
       }),
-      h(DaemonLost, { lost, columns }),
+      pane === null ? h(DaemonLost, { lost, columns }) : null,
     ),
-    help
-      ? h(Help, {
-          entries: helpEntries("fleet"),
-          columns,
-          offset: helpOffset,
-          height: listHeight,
-          boxRef: list,
-        })
-      : h(Body, {
-          rows,
-          threads: fleet.threads,
-          firstShown,
-          listHeight,
-          selected: current === undefined ? null : rowKey(current),
-          columns,
-          now: clock,
-          notice: noticeLines({ loaded: fleet.loaded, lost, rows: rows.length, project }),
-          dimmed: lost !== null,
-          listRef: list,
-        }),
-    h(Strip),
+    pane === null || current === undefined
+      ? body
+      : h(
+          Box,
+          { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, overflow: "hidden" },
+          h(
+            Box,
+            { flexDirection: "column", width: listWidth, flexShrink: 0 },
+            h(DaemonLost, { lost, columns: listWidth }),
+            body,
+            h(StatusLine, { status, columns: listWidth }),
+          ),
+          h(Pane, {
+            lines: paneLines(current, detailContext, pane.paneWidth, middleRows),
+            width: pane.paneWidth,
+          }),
+        ),
+    layout.kind === "strip" ? h(Strip, { lines: strip, columns }) : null,
     h(
       Box,
       { flexDirection: "column", flexShrink: 0 },
-      h(StatusLine, { status, columns }),
-      h(Rule, { width: columns }),
+      pane === null ? h(StatusLine, { status, columns }) : null,
+      h(Rule, { width: columns, split: pane === null ? null : { at: listWidth, junction: "┴" } }),
       h(Footer, {
         // While the Daemon is lost, its attention count is as stale as the tree.
         hints: help || lost !== null ? hints : withAttention(hints, attentionCount),

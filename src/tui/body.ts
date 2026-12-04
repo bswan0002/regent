@@ -6,8 +6,9 @@
 import { Box, type DOMElement } from "ink";
 import { createElement as h, type ReactElement, type Ref } from "react";
 import { type FleetThread, type Row, rowKey } from "./fleetModel.ts";
-import { fitLine, type Line, TextLine } from "./line.ts";
+import { fitLine, type Line, seg, TextLine } from "./line.ts";
 import { rowLines } from "./rows.ts";
+import { theme } from "./theme.ts";
 
 export interface BodyProps {
   /** Every row of the tree; facts such as the harness align across them all. */
@@ -67,3 +68,35 @@ export const Body = ({
     ...shown,
   );
 };
+
+/**
+ * The detail pane (`detail.ts`), behind a dim `│` that runs the body's height. Lines past its
+ * height are cut, as the list's are.
+ */
+export const Pane = ({
+  lines,
+  width,
+}: {
+  readonly lines: ReadonlyArray<Line>;
+  /** Its width in cells, the `│` not counted. */
+  readonly width: number;
+}): ReactElement =>
+  h(
+    Box,
+    {
+      flexDirection: "column",
+      width: width + 1,
+      flexShrink: 0,
+      overflow: "hidden",
+      borderStyle: "single",
+      borderTop: false,
+      borderRight: false,
+      borderBottom: false,
+      borderColor: theme.faint.color,
+      borderDimColor: theme.faint.dimColor,
+    },
+    // An empty Ink `Text` takes no row, so a blank line is a space.
+    ...lines.map((line, at) =>
+      h(TextLine, { key: at, line: line.length === 0 ? [seg(" ")] : line, width }),
+    ),
+  );

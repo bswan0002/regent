@@ -15,6 +15,9 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
   └ ▸ 2 settled
   ▸ settled · 1
 ────────────────────────────────────────────────────────────────────────────────
+ general-1  ● working  general · claude
+ lead · 4m  Add tests for the date parser in src/dates.ts.
+────────────────────────────────────────────────────────────────────────────────
  ⏎ open  !1 open  v peek  s settle  n next !  p scope  q quit            ? help
 ```
 
@@ -36,6 +39,8 @@ Each row leads with what you need most, so it reads at any width:
 As the pane narrows, the role goes first, then the harness, the Request, and the age. The mark, name, and badges always show. In a pane narrower than 72 columns, such as a side pane beside your orchestrator, the Request is left out.
 
 [Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one line under it, such as `└ ▸ 2 settled`, and a project's settled top-level Threads become `▸ settled · 1` at its bottom. Select the line and press → or Space to list them, each marked `✓`. A settled parent with a child still in play keeps its row. A collapsed Thread or fold counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
+
+The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model; whether it's attached and its branch; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and how many Messages wait to reach it, with its Wake budget. In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request. On a settled line, it says how many Threads the line holds and how to list them. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection never opens a Thread: press Enter, or click it.
 
 The footer shows the keys for the selected row, and how many attention items are open in the projects shown, such as `!1 open`. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
@@ -101,5 +106,5 @@ Add `--all` to include Requests that ended. For an ended Request, AGE says how l
 
 The TUI never stops, archives, messages, approves, or answers. Do those from another pane, or from the Thread's own TUI:
 
-- A `!` badge or a `■` mark means a Thread needs you. Work through [Triage after being away](./triage.md).
+- A `!` badge or a `■` mark means a Thread needs you. Select it: where the detail shows, it says what the Thread needs and the command that resolves it. To work through everything, see [Triage after being away](./triage.md).
 - To message a Thread, run `regent send <thread> <text>`.

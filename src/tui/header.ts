@@ -10,7 +10,7 @@ import { hiddenAsSettled } from "../threads/operations.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 import type { FleetThread } from "./fleetModel.ts";
-import { cells, clipLine, type Line, Rule, seg, TextLine } from "./line.ts";
+import { cells, clipLine, type Line, Rule, seg, type Split, TextLine } from "./line.ts";
 
 /** The header's line, then its rule. */
 export const HEADER_LINES = 2;
@@ -107,12 +107,14 @@ export const headerLine = (model: HeaderModel, width: number): Line => {
 
 export interface HeaderProps extends HeaderModel {
   readonly columns: number;
+  /** Where the body's split meets the rule, with the detail pane shown. */
+  readonly split?: Split | null;
 }
 
-export const Header = ({ columns, ...model }: HeaderProps): ReactElement =>
+export const Header = ({ columns, split, ...model }: HeaderProps): ReactElement =>
   h(
     Fragment,
     {},
     h(TextLine, { line: headerLine(model, columns), width: columns }),
-    h(Rule, { width: columns }),
+    h(Rule, { width: columns, split: split ?? null }),
   );
