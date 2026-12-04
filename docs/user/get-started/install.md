@@ -12,7 +12,7 @@ Install Regent from its latest release:
 npm i -g https://github.com/bswan0002/regent/releases/latest/download/regent.tgz
 ```
 
-Then [check your setup](/get-started/doctor). If you use Claude Code, `regent doctor` gives the command that installs Regent's plugin for it.
+Then [set up your first project](/get-started/first-thread) with `regent init`. If you use Claude Code, it also installs Regent's plugin for it.
 
 ## Upgrade
 
