@@ -92,6 +92,10 @@
     "link": "/reference/cli/hooks"
   },
   {
+    "text": "project",
+    "link": "/reference/cli/project"
+  },
+  {
     "text": "tui",
     "link": "/reference/cli/tui"
   },

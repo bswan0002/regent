@@ -17,6 +17,7 @@ import { errorJson, ExitCode, jsonFlag, jsonRequested, printJson } from "./outpu
 import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
 import { hooksCommand } from "./hooks.ts";
+import { projectCommand } from "./project.ts";
 import { threadCommands } from "./threads.ts";
 import { tuiCommand } from "./tui.ts";
 import { waitCommands } from "./wait.ts";
@@ -186,6 +187,7 @@ const cli = Command.make("regent").pipe(
     ...attentionCommands,
     ...approvalCommands,
     hooksCommand,
+    projectCommand,
     tuiCommand,
     doctorCommand,
     daemonCommand,

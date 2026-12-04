@@ -55,6 +55,7 @@ describe("the test world", () => {
         "requests",
         "workspaces",
         "hooks",
+        "projects",
       ]);
       expect(yield* namesOf(world.modules)).toEqual(production);
     }).pipe(Effect.scoped),
@@ -84,6 +85,8 @@ describe("the command catalogue", () => {
       );
       expect(humanOnly.map(([name]) => name).toSorted()).toEqual([
         "approval.answer",
+        "project.remove",
+        "project.rename",
         "thread.set",
         "wake.budget.reset",
         "workspace.remove",
@@ -98,6 +101,8 @@ describe("the command catalogue", () => {
         "approval.answer",
         "ben.inbox.read",
         "human.inbox.read",
+        "project.remove",
+        "project.rename",
         "question.answer",
         "thread.set",
         "wake.budget.reset",

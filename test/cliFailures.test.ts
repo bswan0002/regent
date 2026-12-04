@@ -166,6 +166,9 @@ const REFUSALS: ReadonlyArray<readonly [ReadonlyArray<string>, Partial<Record<Sh
     inEveryOtherShell("change a Thread's settings"),
   ],
   [["workspace", "rm", "impl", "--force"], inEveryOtherShell("remove a workspace")],
+  // A project bounds where Threads are created and placed: only the user changes the set (#487).
+  [["project", "rm", "demo"], inEveryOtherShell("remove a project")],
+  [["project", "rename", "demo", "web"], inEveryOtherShell("rename a project")],
   [["tui"], inEveryOtherShell("open Threads from regent tui")],
   // `--here` runs a TUI in this terminal, which must not be an agent's tool call.
   [["attach", "worker", "--here"], inEveryOtherShell("run a Thread's TUI with --here")],

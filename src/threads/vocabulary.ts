@@ -139,6 +139,9 @@ export const nameProblem = (name: string): string | undefined => {
   return undefined;
 };
 
+/** `count noun`, with the noun plural unless the count is one. */
+export const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+
 /** Levenshtein distance. */
 const editDistance = (a: string, b: string): number => {
   let previous = Array.from({ length: b.length + 1 }, (_, index) => index);

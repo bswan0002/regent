@@ -18,6 +18,7 @@ import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { ThreadDelegate } from "../src/threads/operations.ts";
 import { type DelegateFixture, gitIn, setupDelegate, single } from "./delegateFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { crashImage, rejected, tempStateDir } from "./harness.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 
@@ -552,6 +553,33 @@ describe("cleanup races and checks", () => {
         expect(kept.reason).toContain("unsaved.txt");
         expect(NodeFS.existsSync(NodePath.join(settled.path, "unsaved.txt"))).toBe(true);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("project rm waits while a kept workspace needs the project's remove command", () =>
+    Effect.gen(function* () {
+      const bin = yield* tempStateDir;
+      const create = script(
+        bin,
+        "create.sh",
+        'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH" "$REGENT_WORKSPACE_BASE" >&2 && echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
+      );
+      const remove = script(bin, "remove.sh", 'rm -rf "$REGENT_WORKSPACE_PATH"');
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "sh ${remove}"\n`,
+      });
+      const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+      NodeFS.writeFileSync(NodePath.join(settled.path, "unsaved.txt"), "x\n");
+      yield* fixture.regent.archive(settled.threadId);
+      expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("kept");
+      const { run } = makeCli(fixture);
+      const file = NodePath.join(fixture.configDir, "projects", "alpha.toml");
+
+      expect((yield* run(["project", "rm", "alpha"])).stderr).toBe(
+        `regent: Archived impl of project alpha kept an isolated workspace that only ${file}'s remove command can remove. Remove it first, with \`regent workspace rm <thread> --project alpha\`.\n`,
+      );
+      expect(NodeFS.existsSync(file)).toBe(true);
+    }).pipe(Effect.scoped),
   );
 });
 
