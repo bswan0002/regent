@@ -5,9 +5,9 @@
  * Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
  * Claude's default is pinned through `ANTHROPIC_MODEL` in a restarted scratch Daemon's env,
- * which its Headless launches inherit, so Ben's config is not read.
+ * which its Headless launches inherit, so the user's config is not read.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Reads Ben's Codex config.
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the user's Codex config.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -22,7 +22,7 @@ import {
   SCENARIO_TIMEOUT,
 } from "./liveFixture.ts";
 
-/** Ben's Codex default model, read from his config. */
+/** The user's Codex default model, read from their config. */
 const codexDefaultModel = (): string => {
   const config = NodeFS.readFileSync(
     NodePath.join(NodeOS.homedir(), ".codex", "config.toml"),

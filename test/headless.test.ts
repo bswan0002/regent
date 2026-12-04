@@ -91,9 +91,9 @@ describe("a Headless pi Thread", () => {
   it.effect("is created with a first Message and runs its first turn Headless", () =>
     Effect.gen(function* () {
       const { fixture, fake, regent, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
 
-      const sent = (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Say hello." })).sent;
+      const sent = (yield* verbs.human.send({ to: { ref: thread.id }, body: "Say hello." })).sent;
       expect(sent).toMatchObject({ outcome: "woke" });
 
       yield* drain();
@@ -111,7 +111,7 @@ describe("a Headless pi Thread", () => {
       yield* process.startTurn;
       yield* process.handled;
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
-      yield* process.endTurn("completed", "Hello, Ben.");
+      yield* process.endTurn("completed", "Hello, the user.");
       yield* process.handled;
       yield* drain();
       const detail = yield* regent.show(thread.id);
@@ -123,10 +123,10 @@ describe("a Headless pi Thread", () => {
         lease: { holder: "headless", pid: process.pid },
       });
       expect(detail.recentTurns).toMatchObject([
-        { origin: "regent", status: "completed", finalText: "Hello, Ben." },
+        { origin: "regent", status: "completed", finalText: "Hello, the user." },
       ]);
       expect(detail.recentMessages).toMatchObject([
-        { sender: "ben", body: "Say hello.", outcome: "woke", status: "delivered" },
+        { sender: "human", body: "Say hello.", outcome: "woke", status: "delivered" },
       ]);
     }).pipe(Effect.scoped),
   );
@@ -134,15 +134,15 @@ describe("a Headless pi Thread", () => {
   it.effect("queues Messages to a busy Thread and delivers them together, in order", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       yield* drain();
       expect(fake.prompts).toHaveLength(1);
       yield* fake.latest.startTurn;
       yield* fake.latest.handled;
 
-      const second = (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Second." })).sent;
-      const third = (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Third." })).sent;
+      const second = (yield* verbs.human.send({ to: { ref: thread.id }, body: "Second." })).sent;
+      const third = (yield* verbs.human.send({ to: { ref: thread.id }, body: "Third." })).sent;
 
       expect(second).toMatchObject({ outcome: "queued" });
       expect(third).toMatchObject({ outcome: "queued" });
@@ -179,8 +179,8 @@ describe("a Headless pi Thread", () => {
   it.effect("reuses the warm process for a Message sent before the idle timeout", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "One." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "One." });
       yield* drain();
       expect(fake.prompts).toHaveLength(1);
       yield* fake.latest.startTurn;
@@ -188,7 +188,9 @@ describe("a Headless pi Thread", () => {
       yield* fake.latest.handled;
 
       yield* TestClock.adjust("100 seconds");
-      expect((yield* verbs.ben.send({ to: { ref: thread.id }, body: "Two." })).sent).toMatchObject({
+      expect(
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Two." })).sent,
+      ).toMatchObject({
         outcome: "woke",
       });
       yield* drain();
@@ -212,8 +214,8 @@ describe("a Headless pi Thread", () => {
     () =>
       Effect.gen(function* () {
         const { fake, regent, verbs, drain } = yield* setup({ holdStops: true });
-        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Work." });
+        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Work." });
         yield* drain();
         expect(fake.prompts).toHaveLength(1);
         const first = fake.latest;
@@ -237,7 +239,7 @@ describe("a Headless pi Thread", () => {
         expect((yield* regent.show(thread.id)).lease).toBeNull();
 
         expect(
-          (yield* verbs.ben.send({ to: { ref: thread.id }, body: "More work." })).sent,
+          (yield* verbs.human.send({ to: { ref: thread.id }, body: "More work." })).sent,
         ).toMatchObject({ outcome: "woke" });
         yield* drain();
         expect(fake.processes).toHaveLength(2);
@@ -260,8 +262,8 @@ describe("a Headless pi Thread", () => {
         [],
         afterCommit("turn.ended", TestClock.adjust("120 seconds")),
       );
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Work." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Work." });
       yield* drain();
       expect(fake.prompts).toHaveLength(1);
       yield* fake.latest.startTurn;
@@ -278,8 +280,8 @@ describe("a Headless pi Thread", () => {
     () =>
       Effect.gen(function* () {
         const { fake, regent, verbs, drain } = yield* setup();
-        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long job." });
+        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Long job." });
         yield* drain();
         expect(fake.prompts).toHaveLength(1);
         const first = fake.latest;
@@ -306,8 +308,8 @@ describe("a Headless pi Thread", () => {
     () =>
       Effect.gen(function* () {
         const { fake, regent, verbs, drain } = yield* setup();
-        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Unread." });
+        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Unread." });
         yield* drain();
         expect(fake.prompts).toHaveLength(1);
         expect((yield* regent.show(thread.id)).recentMessages[0]).toMatchObject({
@@ -325,7 +327,7 @@ describe("a Headless pi Thread", () => {
         yield* drain({ advance: true });
         expect(fake.processes).toHaveLength(1);
 
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello again." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Hello again." });
         yield* drain();
         expect(fake.processes).toHaveLength(2);
         expect(fake.latest.prompts).toHaveLength(1);
@@ -336,12 +338,12 @@ describe("a Headless pi Thread", () => {
   it.effect("delivers Messages queued behind a delivery that failed", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       // Exactly the first delivery's five attempts fail.
       fake.failNextStarts(5);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Doomed." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Doomed." });
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Behind it." })).sent,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Behind it." })).sent,
       ).toMatchObject({ outcome: "queued" });
 
       yield* drain({ advance: true });
@@ -354,8 +356,8 @@ describe("a Headless pi Thread", () => {
   it.effect("follows the Harness to a new session and keeps the old one", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hi." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Hi." });
       yield* drain();
       expect(fake.prompts).toHaveLength(1);
       const old = fake.latest.sessionRef;
@@ -373,11 +375,11 @@ describe("a Headless pi Thread", () => {
   it.effect("fails the Messages when the process cannot start, after retrying", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       fake.failNextStarts(100);
 
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello?" })).sent,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Hello?" })).sent,
       ).toMatchObject({ outcome: "woke" });
 
       yield* drain({ advance: true });
@@ -393,20 +395,24 @@ describe("a Headless pi Thread", () => {
     () =>
       Effect.gen(function* () {
         const { regent, verbs } = yield* setup();
-        const claude = (yield* verbs.ben.create({ where: { project: "alpha" }, harness: "claude" }))
-          .thread;
-        const pi = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        const claude = (yield* verbs.human.create({
+          where: { project: "alpha" },
+          harness: "claude",
+        })).thread;
+        const pi = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
         yield* regent.archive(pi.id);
 
         expect(
-          yield* rejected(verbs.ben.send({ to: { ref: claude.id }, body: "Hi." })),
+          yield* rejected(verbs.human.send({ to: { ref: claude.id }, body: "Hi." })),
         ).toMatchObject({
           error: {
             code: "rejected",
             message: expect.stringMatching(/cannot run claude Threads Headless/),
           },
         });
-        expect(yield* rejected(verbs.ben.send({ to: { ref: pi.id }, body: "Hi." }))).toMatchObject({
+        expect(
+          yield* rejected(verbs.human.send({ to: { ref: pi.id }, body: "Hi." })),
+        ).toMatchObject({
           error: { code: "rejected", message: expect.stringMatching(/is archived/) },
         });
       }).pipe(Effect.scoped),
@@ -439,20 +445,20 @@ describe("archiving a Headless Thread", () => {
   it.effect("stops the process, cancels its pending delivery, and fails undelivered Messages", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Working on it." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Working on it." });
       yield* drain();
       expect(fake.prompts).toHaveLength(1);
       yield* fake.latest.startTurn;
       yield* fake.latest.handled;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Waiting one." });
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Waiting two." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Waiting one." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Waiting two." });
 
       const archived = yield* regent.archive(thread.id);
 
       expect(archived.failedMessages).toMatchObject([
-        { sender: "ben", body: "Waiting one." },
-        { sender: "ben", body: "Waiting two." },
+        { sender: "human", body: "Waiting one." },
+        { sender: "human", body: "Waiting two." },
       ]);
       yield* fake.latest.released;
       expect(fake.latest.exited).toBe(true);
@@ -472,13 +478,13 @@ describe("archiving a Headless Thread", () => {
     Effect.gen(function* () {
       const refusal = refuseFailedMessages();
       const { fake, regent, verbs, drain } = yield* setup({}, [refusal.module]);
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Working on it." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Working on it." });
       yield* drain();
       expect(fake.prompts).toHaveLength(1);
       yield* fake.latest.startTurn;
       yield* fake.latest.handled;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Waiting." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Waiting." });
 
       expect(yield* rejected(regent.archive(thread.id))).toMatchObject({
         error: { code: "rejected", message: "Refused by the test." },
@@ -501,9 +507,9 @@ describe("archiving a Headless Thread", () => {
     Effect.gen(function* () {
       const refusal = refuseFailedMessages();
       const { fake, regent, verbs, drain } = yield* setup({}, [refusal.module]);
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       fake.failNextStarts(1);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Soon." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Soon." });
       // The first start fails, so the delivery waits out its retry backoff with no turn open:
       // only the unfinished delivery makes the Thread `working`.
       expect(yield* drain()).toBe(1);
@@ -526,9 +532,9 @@ describe("archiving a Headless Thread", () => {
   it.effect("cancels a delivery the worker has not run yet", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       fake.failNextStarts(1);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Soon." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Soon." });
       // The first start fails, so the delivery waits out its retry backoff.
       expect(yield* drain()).toBe(1);
 
@@ -546,7 +552,7 @@ describe("regent peek", () => {
   it.effect("streams Messages, turns, and tool activity", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       const events = yield* Queue.unbounded<PeekEvent>();
       yield* regent.peek(thread.id).pipe(
         Stream.runForEach((event) => Queue.offer(events, event)),
@@ -555,7 +561,7 @@ describe("regent peek", () => {
       const seen = [yield* Queue.take(events)];
       expect(seen[0]).toMatchObject({ type: "snapshot", turnState: "idle", pid: null, inbox: [] });
 
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Look around." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Look around." });
       yield* drain();
       expect(fake.prompts).toHaveLength(1);
       const process = fake.latest;
@@ -587,7 +593,7 @@ describe("regent peek", () => {
         "activity:text",
         "turn-ended",
       ]);
-      expect(seen[1]).toMatchObject({ sender: "ben", body: "Look around.", outcome: "woke" });
+      expect(seen[1]).toMatchObject({ sender: "human", body: "Look around.", outcome: "woke" });
       expect(seen[3]).toMatchObject({ pid: process.pid });
       expect(seen[4]).toMatchObject({ sessionRef: process.sessionRef });
       expect(seen[5]).toMatchObject({
@@ -620,8 +626,8 @@ describe("a Daemon restart", () => {
         const before = yield* Effect.scoped(
           Effect.gen(function* () {
             const { fake, regent, verbs, drain } = yield* boot({ root, stateDir });
-            const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-            yield* verbs.ben.send({
+            const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+            yield* verbs.human.send({
               to: { ref: thread.id },
               body: "Mid-turn when the Daemon stops.",
             });
@@ -658,8 +664,11 @@ describe("a planned Daemon stop", () => {
       const daemonScope = yield* Scope.fork(yield* Effect.scope, "sequential");
       const process = yield* Effect.gen(function* () {
         const { fake, verbs, drain } = yield* boot({ driver });
-        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Mid-turn when the Daemon stops." });
+        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.human.send({
+          to: { ref: thread.id },
+          body: "Mid-turn when the Daemon stops.",
+        });
         yield* drain();
         yield* fake.latest.startTurn;
         yield* fake.latest.handled;
@@ -729,7 +738,7 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
   it.effect("answers at once when nothing is sent", () =>
     Effect.gen(function* () {
       const { client, verbs, untilStop } = yield* bootStopping();
-      yield* verbs.ben.create({ where: { project: "alpha" } });
+      yield* verbs.human.create({ where: { project: "alpha" } });
       // The TestClock never moves, so a wait on the settle limit would hang here.
       expect(yield* client.stop).toMatchObject({ type: "stopping", unsettled: [] });
       yield* untilStop;
@@ -739,8 +748,8 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
   it.effect("reads a sent delivery whose turn starts within the limit, before the interrupt", () =>
     Effect.gen(function* () {
       const { client, fake, regent, verbs, drain, begun, untilStop } = yield* bootStopping();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Sent as the stop begins." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Sent as the stop begins." });
       yield* drain();
       expect(fake.prompts).toHaveLength(1);
       const stopping = yield* client.stop.pipe(Effect.forkChild);
@@ -762,8 +771,8 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
   it.effect("names a Thread whose delivery does not settle within the limit, and stops", () =>
     Effect.gen(function* () {
       const { client, fake, verbs, drain, begun, untilStop } = yield* bootStopping();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Never started." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Never started." });
       yield* drain();
       expect(fake.prompts).toHaveLength(1);
       const stopping = yield* client.stop.pipe(Effect.forkChild);
@@ -783,8 +792,8 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
       const { client, fake, verbs, drain, begun, untilStop } = yield* bootStopping({
         driver: { holdStarts: true },
       });
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Past the gate, not yet sent." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Past the gate, not yet sent." });
       yield* fake.startHeld;
       const stopping = yield* client.stop.pipe(Effect.forkChild);
       yield* begun;
@@ -811,14 +820,14 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
             root,
             stateDir,
           });
-          const busy = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-          const idle = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-          yield* verbs.ben.send({ to: { ref: busy.id }, body: "Holds the stop open." });
+          const busy = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+          const idle = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+          yield* verbs.human.send({ to: { ref: busy.id }, body: "Holds the stop open." });
           yield* drain();
           const stopping = yield* client.stop.pipe(Effect.forkChild);
           yield* begun;
 
-          yield* verbs.ben.send({ to: { ref: idle.id }, body: "Sent after the stop began." });
+          yield* verbs.human.send({ to: { ref: idle.id }, body: "Sent after the stop began." });
           yield* drain();
           expect(fake.processes).toHaveLength(1);
           expect((yield* regent.show(idle.id)).recentMessages[0]).toMatchObject({

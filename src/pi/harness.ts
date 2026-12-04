@@ -34,7 +34,7 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
       style: "handoff",
       // `--session` on a file that does not exist starts a new session there (#215).
       newSessionRef: newSessionFile,
-      // Ben's normal launcher.
+      // The user's normal launcher.
       command: (spec) => ({
         command: "pi",
         args: buildPiAttachLaunch({
@@ -58,7 +58,7 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
           ),
         ),
       // Esc ends the turn with an assistant message pi records as `aborted`.
-      endedByBen: (spec) =>
+      endedByHuman: (spec) =>
         Effect.sync(() => {
           const last = lastEntry(spec.sessionRef, (entry) => entry["type"] === "message");
           const message = last?.["message"] as

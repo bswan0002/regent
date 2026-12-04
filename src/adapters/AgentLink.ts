@@ -16,9 +16,9 @@
  * (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:241-298`, commit 73c1866): a send takes a
  * client request id that makes a retried call idempotent, and reports how the Message was
  * actually delivered. Deviations: regent addresses a Thread by name within the sender's Project
- * (or `project/name`), not by id; `ben` is a recipient like any Thread, never offline; and the
- * link itself routes `ben` to Ben's Inbox command, where t3code has a separate `send_to_user`
- * tool. A Thread named `ben` stays reachable as `project/ben`.
+ * (or `project/name`), not by id; `human` is a recipient like any Thread, never offline; and the
+ * link itself routes `human` to the user's Inbox command, where t3code has a separate `send_to_user`
+ * tool. A Thread named `human` stays reachable as `project/human`.
  */
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as Clock from "effect/Clock";
@@ -76,8 +76,8 @@ const FAIL_TOOL = "regent_fail";
 const HUMAN_ADDRESS = "human";
 /** `ben` was the address before #140; agents and Roles that learned it keep working. */
 const isHumanAddress = (to: string) => to === HUMAN_ADDRESS || to === "ben";
-/** A Request party as an agent reads it: Thread labels stay, the stored `ben` id reads as the human. */
-const party = (id: string) => (id === "ben" ? "the human" : id);
+/** A Request party as an agent reads it: Thread labels stay, the stored `human` id reads as the human. */
+const party = (id: string) => (id === "human" ? "the human" : id);
 
 const SEND_DESCRIPTION =
   'Send a Message to another agent\'s Thread, or to the human as "human". An idle Thread wakes to read it. Reports how it was actually delivered.';
@@ -845,7 +845,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       [
         "status: asked",
         `question_id: ${result.questionId}`,
-        `to: ${result.to === "ben" ? "the human (you have no Parent)" : party(result.to)}`,
+        `to: ${result.to === "human" ? "the human (you have no Parent)" : party(result.to)}`,
         `next: ${result.next}`,
       ].join("\n"),
     );

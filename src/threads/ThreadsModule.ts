@@ -24,8 +24,8 @@
  * whose delivery is an effect. It shares `thread.create`'s Role resolution and naming
  * (`planThread`). An isolated Child's Workspace is planned here (branch, base, path) and made by
  * an effect after commit, which sends the Request once it is ready (#53, `workspaces.ts`).
- * Deviation: Ben's `--parent` makes the Parent the requester and Ben the Creator, so the Reply
- * goes to the Parent while Ben's Delegate stays uncapped. A Hook is the Creator of what it makes
+ * Deviation: the user's `--parent` makes the Parent the requester and the user the Creator, so the Reply
+ * goes to the Parent while the user's Delegate stays uncapped. A Hook is the Creator of what it makes
  * (`hook:<name>`), capped by its principal's `cap`, and its Delegate counts against the Parent
  * it names as if that Parent had delegated (#187). An agent may name another Thread, in any
  * Project, as the Parent (#226): the Child is created in the Parent's Project from its Roles and
@@ -50,8 +50,8 @@
  * them and calls Headless's `settingsContribution`, whose effect does the same for Claude.
  * Deviations: pi's process is restarted when idle for a new model instead of calling `set_model`,
  * which needs pi's provider and model split apart; and pi's Permission mode is recorded only
- * (#1, "Approvals and Attention"), so changing it alone never touches the process. Only Ben may
- * set them (`operations.ts` `ThreadSet` is Ben-only), so an agent cannot widen its own mode.
+ * (#1, "Approvals and Attention"), so changing it alone never touches the process. Only the user may
+ * set them (`operations.ts` `ThreadSet` is user-only), so an agent cannot widen its own mode.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -543,7 +543,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     // Stored by id, shown by name (#1, story 21).
     const senderIds = [
       ...new Set([...messages, ...delayed].map((message) => message.sender)),
-    ].filter((sender) => sender !== "ben");
+    ].filter((sender) => sender !== "human");
     const senders = new Map(
       (senderIds.length === 0
         ? []
@@ -560,7 +560,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const messageView = (message: ReadModel.MessageRow): MessageView => ({
       id: message.message_id,
       sender: senders.get(message.sender) ?? message.sender,
-      senderThreadId: message.sender === "ben" ? null : message.sender,
+      senderThreadId: message.sender === "human" ? null : message.sender,
       body: message.body,
       deliveryMode: message.requested_mode,
       outcome: message.outcome,
@@ -626,7 +626,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
    * The fleet: Threads in Project order, then by creation, and every open Attention item. `regent
    * list`, `regent_threads`, and the `fleet` stream all read it, so they never disagree (#44).
    * Archived Threads are left out unless asked for, except one with an open Attention item, such
-   * as a kept Workspace (#53): what waits on Ben stays in sight.
+   * as a kept Workspace (#53): what waits on the user stays in sight.
    */
   const fleetOf = Effect.fn("ThreadsModule.fleetOf")(function* (
     settings: Config.DaemonSettings,
@@ -846,7 +846,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   /**
    * A new Thread from a Role, as `thread.create` and `thread.delegate` both make it: resolve the
-   * Role for its Creator (the caller, or Ben), name it, and place it. A Child shares its Parent's
+   * Role for its Creator (the caller, or the user), name it, and place it. A Child shares its Parent's
    * Workspace.
    */
   const planThread = Effect.fn("ThreadsModule.planThread")(function* (input: {
@@ -857,12 +857,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     /** What a default name starts with; the Harness's name when undefined. */
     readonly nameStem: string | undefined;
     readonly name: string | undefined;
-    /** The agent creating it; undefined for Ben or a Hook. */
+    /** The agent creating it; undefined for the user or a Hook. */
     readonly caller: ThreadRow | undefined;
-    /** The Hook creating it (#187): its Creator, and its cap unless Ben caused its event. */
+    /** The Hook creating it (#187): its Creator, and its cap unless the user caused its event. */
     readonly hook: HookPrincipal | undefined;
     readonly overrides: RoleOverrides;
-    readonly overridesBy: "ben" | "agent";
+    readonly overridesBy: "human" | "agent";
     readonly parent: ThreadRow | undefined;
     /** Names this command gives other new Threads, which a default name must skip. */
     readonly reserved?: ReadonlySet<string>;
@@ -881,7 +881,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           : { harness: caller.harness, model: caller.model, permissionMode: caller.permission_mode }
         : hook?.cap !== undefined
           ? { hook: hook.name, permissionMode: hook.cap }
-          : "ben";
+          : "human";
     const resolved = resolveRole({
       configDir: options.configDir,
       project: home.project,
@@ -923,7 +923,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ...(role.layout === undefined ? {} : { layout: role.layout }),
       ...(Object.keys(role.launch).length === 0 ? {} : { launch: role.launch }),
       ...(role.instructions === undefined ? {} : { instructions: role.instructions }),
-      creator: caller?.thread_id ?? (hook === undefined ? "ben" : hookSenderOf(hook.name)),
+      creator: caller?.thread_id ?? (hook === undefined ? "human" : hookSenderOf(hook.name)),
       ...(parent === undefined ? {} : { parent: parent.thread_id }),
       workspaceProvider: "shared",
       // A shared Child's own Delegates start from its Parent's checkouts.
@@ -966,7 +966,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   /**
    * Archives one Thread, for `thread.archive` to commit with the rest of its cascade (#50): its
    * Headless part, the Requests it leaves open, and the Attention items it caused. `root` is the
-   * Thread Ben archived. It stages its events, so a later Thread's reads see a Request it ended
+   * Thread the user archived. It stages its events, so a later Thread's reads see a Request it ended
    * as ended. Each event and effect names its Thread.
    */
   const archiveOne = Effect.fn("ThreadsModule.archiveOne")(function* (
@@ -989,7 +989,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         ? `${thread.project}/${thread.name} was archived before it replied.`
         : `${thread.project}/${thread.name} was archived with ${root.project}/${root.name}, above it, before it replied.`,
     );
-    // Its causes went with it. Messages it sent Ben stay until he reads them.
+    // Its causes went with it. Messages it sent the user stay until they read them.
     const resolved = yield* resolveAttention(
       sql,
       {
@@ -1101,7 +1101,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         `Project ${project.name} uses workspace_provider = "shared", so the Child shares this Workspace.`,
       );
     }
-    // The Creator's checkout of each Repo: its HEAD is the base. Ben's is the Project's own.
+    // The Creator's checkout of each Repo: its HEAD is the base. The user's is the Project's own.
     const creatorCheckouts =
       caller?.workspace_checkouts == null ? [] : decodeCheckouts(caller.workspace_checkouts);
     const claimed = yield* sql<{ readonly workspace_branch: string }>`
@@ -1183,7 +1183,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               model: payload.model,
               permissionMode: payload.permissionMode,
             },
-            overridesBy: caller === undefined ? "ben" : "agent",
+            overridesBy: caller === undefined ? "human" : "agent",
             parent: undefined,
           });
           yield* stage([newEvent(ThreadCreated, planned.created)]);
@@ -1194,7 +1194,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           // A Delegate runs under its Parent's lock: an agent's own, or the Thread it names
-          // (#226); Ben's or a Hook's with no Parent, Daemon-wide.
+          // (#226); the user's or a Hook's with no Parent, Daemon-wide.
           const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
           if (caller !== undefined && threadId === undefined) {
             return yield* reject("An agent's Delegate is addressed to its Parent's Thread.");
@@ -1230,7 +1230,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const limits = { ...settings.limits, ...home.project?.limits };
           // An agent's Delegate counts against its Parent: itself, or the Thread it names
           // (#226). A Hook's counts against the Parent it names, as if that Parent had delegated
-          // (#187). Ben's, and a Hook's with no Parent, are unlimited.
+          // (#187). The user's, and a Hook's with no Parent, are unlimited.
           const limited = caller === undefined ? (hook === undefined ? undefined : parent) : parent;
           const namedParent =
             limited === undefined || limited.thread_id === caller?.thread_id
@@ -1266,7 +1266,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 caller,
                 hook,
                 overrides: { ...target.overrides, isolation: target.isolation },
-                overridesBy: caller === undefined ? "ben" : "agent",
+                overridesBy: caller === undefined ? "human" : "agent",
                 parent,
                 reserved,
               });
@@ -1285,7 +1285,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     ? stillShared(planned, `${NO_PROVIDER}, so the Child shares this directory.`)
                     : yield* planIsolated({
                         project: home.project,
-                        // Under another Parent, as under Ben's --parent: from the Project's HEAD.
+                        // Under another Parent, as under the user's --parent: from the Project's HEAD.
                         caller: underParent === undefined ? caller : undefined,
                         planned,
                         claimedBranches,
@@ -1318,9 +1318,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               );
             }
           }
-          // The requester is always the Parent: Ben without one. So a named Parent's Batch is
+          // The requester is always the Parent: the user without one. So a named Parent's Batch is
           // its own, and Wakes it by its policy (#226).
-          const requester = parent?.thread_id ?? "ben";
+          const requester = parent?.thread_id ?? "human";
           const batchId = batched ? `batch-${SecureRandom.uuidV4Unsafe()}` : undefined;
           const events: Array<NewEvent> =
             batchId === undefined ? [] : Requests.openBatch({ batchId, requester, wake }).events;
@@ -1413,7 +1413,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (threadId === undefined) return yield* reject("Rename needs a Thread.");
           const row = yield* threadById(threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          // Ben and a Hook send no credentials, and may rename any Thread.
+          // The user and a Hook send no credentials, and may rename any Thread.
           if (payload.from !== undefined) {
             yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "rename");
           }

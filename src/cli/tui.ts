@@ -20,7 +20,7 @@ import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
-import { AgentShellRefused, benOnly, type ShellEnv } from "./shellIdentity.ts";
+import { AgentShellRefused, humanOnly, type ShellEnv } from "./shellIdentity.ts";
 
 /**
  * This regent, as Peek's command runs it. Rex starts a block's command in its own environment,
@@ -84,9 +84,9 @@ export const tuiCommand = Command.make("tui", {
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
-      // Enter Attaches as Ben, so only Ben's shell may run it.
+      // Enter Attaches as the user, so only the user's shell may run it.
       const { env, cwd, paths } = yield* CliHost;
-      const refused = json ? undefined : benOnly(env, "open Threads from regent tui");
+      const refused = json ? undefined : humanOnly(env, "open Threads from regent tui");
       if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
       const daemon = yield* daemonClient;
       const home = yield* homeProject(daemon, cwd, project);

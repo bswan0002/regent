@@ -37,7 +37,7 @@ export interface HookPrincipal {
   readonly name: string;
   readonly depth: number;
   readonly chain: ReadonlyArray<string>;
-  /** Absent: Ben's, so uncapped. A principal stored before caps (#187) has none. */
+  /** Absent: the user's, so uncapped. A principal stored before caps (#187) has none. */
   readonly cap?: PermissionMode;
 }
 
@@ -63,7 +63,7 @@ export interface Command<P = unknown> {
   readonly type: string;
   readonly threadId: string | undefined;
   readonly payload: P;
-  /** The Hook that sent it. Absent for Ben, agents, and regent itself: depth 0. */
+  /** The Hook that sent it. Absent for the user, agents, and regent itself: depth 0. */
   readonly hook?: HookPrincipal;
 }
 

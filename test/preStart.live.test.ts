@@ -2,7 +2,7 @@
  * The `pre-start` Hook, live (#178, ADR-0015): the real CLI, Daemon, Rex, Claude Code, and a real
  * Hook process, in a scratch Rex session (see `liveFixture.ts`). Opt-in: `vp run test:live`.
  *
- * The open-with-Parent recipe: Ben has a Claude Parent open in a tab, and Delegates a Child under
+ * The open-with-Parent recipe: the user has a Claude Parent open in a tab, and Delegates a Child under
  * it. The Child's `pre-start` Hook sees the Parent Attached and runs `regent attach` with the
  * Parent's block as the Origin, so the Child is born in its visible TUI, opened by the default
  * Layout, and its first turn runs there, not in a Headless process.
@@ -104,7 +104,7 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
         `[hooks.pre-start]\nfollow = [${JSON.stringify(process.execPath)}, ${JSON.stringify(script)}]\n`,
       );
 
-      // Ben opens a new pi Parent: born in its TUI, before any turn.
+      // The user opens a new pi Parent: born in its TUI, before any turn.
       await live.regent("new", "--project", "prestartpi", "--name", "lead", "--attach");
       const parentBlock: string = (await live.attached("prestartpi/lead")).attach.block;
 

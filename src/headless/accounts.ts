@@ -3,7 +3,7 @@
  * its Account's usage limit pauses the Account until the reset its Harness reported. With no reset
  * time, the pause lasts a fallback period that doubles with each fallback pause in a row on the
  * Account. While it is paused, the Inbox of each Thread on it waits (`inbox.ts` `holdOf`),
- * Headless and Attached alike, but for Ben's own Messages; turns already running carry on. Ben
+ * Headless and Attached alike, but for the user's own Messages; turns already running carry on. The user
  * hears of it through one Attention item per Account.
  *
  * A timer, an outbox effect that belongs to no Thread, lifts the pause at its end; a reset too
@@ -13,8 +13,8 @@
  * continued first (`continuations.ts` `afterUsageLimit`).
  *
  * The hold is derived, as a missing directory's is: a Thread on a paused Account waits, however
- * it came to be on it, and lifting the pause releases them all at once. A recorded hold (Ben's
- * stop, the crash-loop cap) still needs Ben.
+ * it came to be on it, and lifting the pause releases them all at once. A recorded hold (the user's
+ * stop, the crash-loop cap) still needs the user.
  *
  * Reads read models and returns events and effects. Never writes.
  *

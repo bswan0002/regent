@@ -4,7 +4,7 @@ import { commandOperation, queryOperation } from "../engine/Operation.ts";
 import { ApprovalView } from "./approvals.ts";
 
 /**
- * Ben answers an Approval: `regent approve` or `regent deny`. Only the CLI may send it. It is
+ * The user answers an Approval: `regent approve` or `regent deny`. Only the CLI may send it. It is
  * addressed to the Approval's Thread, so it is decided under that Thread's lock, in order with
  * the turn end or exit that would expire it.
  */
@@ -31,7 +31,7 @@ export const ApprovalAnswer = commandOperation(APPROVAL_ANSWER, {
     reason: Schema.optionalKey(Schema.String),
   }),
   result: ApprovalAnswerResult,
-  benOnly: true,
+  humanOnly: true,
 });
 
 export const ApprovalGet = queryOperation(APPROVAL_GET, {

@@ -20,7 +20,7 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
     name: "codex",
     loadDriver: () =>
       import("./CodexDriver.ts").then((module) => module.makeCodexDriver({ command })),
-    // The app-server's own events report every turn, Ben's from an attached TUI included.
+    // The app-server's own events report every turn, the user's from an attached TUI included.
     turnLedger: "driver",
     // An attached TUI is a client of the app-server the Driver drives (ADR-0012).
     attach: {

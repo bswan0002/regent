@@ -64,8 +64,8 @@ describe("the Claude channel server", () => {
   it.effect("serves every regent tool, always loaded, to a session regent launched", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, wake, socketPath, drain } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
       const processA = yield* wake(a.id);
       const { client } = yield* startServer(sessionEnv(socketPath, processA));
 
@@ -102,10 +102,10 @@ describe("the Claude channel server", () => {
         true,
       );
 
-      const toBen = yield* Effect.promise(() =>
-        client.callTool({ name: "regent_send", arguments: { to: "ben", body: "Done." } }),
+      const toHuman = yield* Effect.promise(() =>
+        client.callTool({ name: "regent_send", arguments: { to: "human", body: "Done." } }),
       );
-      expect(textOf(toBen)).toMatch(/^Delivered to the human's Inbox/);
+      expect(textOf(toHuman)).toMatch(/^Delivered to the human's Inbox/);
       expect(yield* regent.inbox()).toEqual([expect.objectContaining({ body: "Done." })]);
     }).pipe(Effect.scoped),
   );
@@ -200,8 +200,8 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
   it.effect("starts the channel server regent names in a session regent launched", () =>
     Effect.gen(function* () {
       const { verbs, wake, socketPath } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" });
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      yield* verbs.human.create({ where: { project: "alpha" }, name: "b" });
       const processA = yield* wake(a.id);
       const plugin = yield* cachedPlugin;
       const { client } = yield* startFromPlugin(plugin, {
@@ -232,7 +232,7 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
   it.effect("still runs a checkout's channel server for a Daemon from before #398", () =>
     Effect.gen(function* () {
       const { wake, verbs, socketPath } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
       const processA = yield* wake(a.id);
       const plugin = yield* cachedPlugin;
       const { client } = yield* startFromPlugin(plugin, {
@@ -248,7 +248,7 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
   it.effect("starts with regent's tools from an older checkout's launcher, from before #398", () =>
     Effect.gen(function* () {
       const { wake, verbs } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
       const processA = yield* wake(a.id);
       const plugin = yield* cachedPlugin;
       NodeFS.copyFileSync(PRE_398_LAUNCHER, NodePath.join(plugin, "channel", "regent-channel.pl"));
@@ -264,7 +264,7 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is a quiet MCP server with no tools in Ben's own sessions", () =>
+  it.effect("is a quiet MCP server with no tools in the user's own sessions", () =>
     Effect.gen(function* () {
       const plugin = yield* cachedPlugin;
       const { client, stderr } = yield* startFromPlugin(plugin, baseEnv());
@@ -291,7 +291,7 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
   it.effect("runs the hooks from the copy", () =>
     Effect.gen(function* () {
       const { regent, verbs, wake, socketPath } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
       const processA = yield* wake(a.id);
       const plugin = yield* cachedPlugin;
       const hooks = JSON.parse(

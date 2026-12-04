@@ -11,7 +11,7 @@ import { attachArgv } from "./launch.ts";
 import { CLAUDE_ROLE_LAUNCH } from "./launchArgs.ts";
 import { claudeTranscriptPath, isClaudePrompt, transcriptFacts } from "./transcript.ts";
 
-/** Where Claude Code keeps its files. Defaults to how Ben's install lays them out. */
+/** Where Claude Code keeps its files. Defaults to how the user's install lays them out. */
 export interface ClaudeHarnessOptions {
   /** Where a session's transcript is. Defaults to Claude Code's own layout. */
   readonly transcriptPath?: typeof claudeTranscriptPath;
@@ -37,7 +37,7 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
         Effect.sync(() =>
           transcriptTip(transcriptPath(spec.env, spec.cwd, spec.sessionRef), isClaudePrompt),
         ),
-      endedByBen: (spec) =>
+      endedByHuman: (spec) =>
         Effect.sync(
           () =>
             transcriptFacts(transcriptPath(spec.env, spec.cwd, spec.sessionRef)).userInterrupted,

@@ -1,5 +1,5 @@
 /**
- * Ben's config: Daemon settings in `<configDir>/config.toml` and one Project per
+ * The user's config: Daemon settings in `<configDir>/config.toml` and one Project per
  * `<configDir>/projects/<name>.toml`.
  *
  * Follows t3code's settings decode (`apps/server/src/serverSettings.ts:518-549`, commit
@@ -24,7 +24,7 @@ import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import { NAME_PATTERN, PermissionMode } from "../threads/vocabulary.ts";
 import { checkoutsOf } from "../workspaces/git.ts";
 
-/** Where Ben's config lives. One per user. */
+/** Where the user's config lives. One per user. */
 export const defaultConfigDir = (env: NodeJS.ProcessEnv = process.env): string =>
   env.REGENT_CONFIG_DIR ??
   NodePath.join(env.XDG_CONFIG_HOME ?? NodePath.join(NodeOS.homedir(), ".config"), "regent");
@@ -76,7 +76,7 @@ const SettingsFile = Schema.Struct({
 });
 
 export interface DaemonSettings {
-  /** Unsolicited Messages that may Wake a Thread before Ben next speaks to it. */
+  /** Unsolicited Messages that may Wake a Thread before the user next speaks to it. */
   readonly wakeBudget: number;
   /** How long a Headless process stays warm after a turn. */
   readonly headlessIdleTimeoutSeconds: number;
@@ -156,7 +156,7 @@ const WorkspaceTable = Schema.Struct({
   base: Schema.optionalKey(NonEmptyString),
 });
 
-/** A Repo's `.regent.toml`: the same keys minus commands, which only Ben's config may hold. */
+/** A Repo's `.regent.toml`: the same keys minus commands, which only the user's config may hold. */
 export const RepoFile = Schema.Struct({
   workspace_provider: Schema.optionalKey(WorkspaceProviderName),
   workspace: Schema.optionalKey(

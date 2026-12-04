@@ -24,7 +24,7 @@ export interface MessageRow {
   readonly body: string;
   readonly requested_mode: string;
   readonly outcome: string;
-  /** `held`: the spent Wake budget keeps it in the Inbox until Ben speaks (ticket #7). */
+  /** `held`: the spent Wake budget keeps it in the Inbox until the user speaks (ticket #7). */
   readonly status: "pending" | "held" | "delivering" | "delivered" | "failed";
   readonly delivery_id: string | null;
   readonly created_at: number;
@@ -166,7 +166,7 @@ export const make = (sql: SqlClient.SqlClient) => {
     `;
 
   /**
-   * Blocked on an Approval while one waits for Ben (#12); working while a turn is open or a
+   * Blocked on an Approval while one waits for the user (#12); working while a turn is open or a
    * delivery has not reached the Harness yet; cut off when the last turn was interrupted;
    * waiting when otherwise idle with open outgoing Requests (#44, "Fleet stream").
    */

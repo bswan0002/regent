@@ -1,6 +1,6 @@
 /**
  * The Inbox (#97): routing and delivery of Messages to a Thread. Callers state intent (send this
- * Message in this Delivery mode, compose one, deliver what waited, put a delivery back, Ben
+ * Message in this Delivery mode, compose one, deliver what waited, put a delivery back, the user
  * spoke, hold) and the Inbox decides each Message outcome and the deliveries: steer-or-queue,
  * which waiting Messages are delivered together, the Wake budget gate, the on-hold gates, and
  * the idle check. A prompt's text, with the 16 KB inline budget its endings share, is
@@ -122,8 +122,8 @@ export interface Requeued extends Planned {
 }
 
 /**
- * Ben reset the Thread's Wake budget (`resetBudget`), or spoke to it (`benSpoke`): the budget is
- * full, and the Messages it held (`released`) go free. Only speaking releases his stop's hold
+ * The user reset the Thread's Wake budget (`resetBudget`), or spoke to it (`humanSpoke`): the budget is
+ * full, and the Messages it held (`released`) go free. Only speaking releases their stop's hold
  * on the Inbox (#117).
  */
 export interface Reset extends Planned {
@@ -169,18 +169,18 @@ export interface Unfinished {
  */
 type Hold = InboxHoldReason | "directory-missing" | "usage-limit";
 
-/** Whether a Message from `sender` goes out despite the hold: Ben's get through a pause (#425). */
+/** Whether a Message from `sender` goes out despite the hold: the user's get through a pause (#425). */
 const passesHold = (hold: Hold | undefined, sender: string) =>
-  hold === undefined || (hold === "usage-limit" && sender === "ben");
+  hold === undefined || (hold === "usage-limit" && sender === "human");
 
-const UNTIL_BEN = "Messages wait until the human next speaks to it";
+const UNTIL_HUMAN = "Messages wait until the human next speaks to it";
 
 /** Why a send waits, by the hold on the Inbox. */
 const HOLD_FALLBACK: Record<Hold, string> = {
-  "crash-loop": `the Thread kept failing, so regent stopped it, and ${UNTIL_BEN}`,
-  stopped: `the Thread was stopped, so ${UNTIL_BEN}`,
-  "directory-missing": `the Thread's directory is missing, so ${UNTIL_BEN}`,
-  "ben-stopped": `the human stopped the Thread's last turn, so ${UNTIL_BEN}`,
+  "crash-loop": `the Thread kept failing, so regent stopped it, and ${UNTIL_HUMAN}`,
+  stopped: `the Thread was stopped, so ${UNTIL_HUMAN}`,
+  "directory-missing": `the Thread's directory is missing, so ${UNTIL_HUMAN}`,
+  "human-stopped": `the human stopped the Thread's last turn, so ${UNTIL_HUMAN}`,
   "usage-limit": "the Thread's Account hit its usage limit, so Messages wait until it resets",
 };
 
@@ -189,17 +189,17 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   const accounts = Accounts.make(sql, configDir, harnesses);
   const budgetSize = () => WakeBudget.budgetSize(configDir);
 
-  /** The hold recorded on the Thread's Inbox, which only Ben's speaking releases. */
+  /** The hold recorded on the Thread's Inbox, which only the user's speaking releases. */
   const storedHold = (threadId: string) =>
     sql<{ readonly reason: InboxHoldReason }>`
       SELECT reason FROM inbox_holds WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => rows[0]?.reason));
 
   /**
-   * Why the Thread's Inbox is held, if it is: until Ben next speaks to it, or until its Account's
+   * Why the Thread's Inbox is held, if it is: until the user next speaks to it, or until its Account's
    * pause lifts. Neither a paused Account (#421) nor a missing directory (#242) is recorded. A
    * missing directory holds while its Attention item is open and the directory is still gone, so
-   * whatever comes once it is back delivers, and Ben's speaking resolves the item.
+   * whatever comes once it is back delivers, and the user's speaking resolves the item.
    */
   const holdOf = Effect.fn("inbox.holdOf")(function* (threadId: string) {
     const stored = yield* storedHold(threadId);
@@ -294,8 +294,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
 
   /**
    * Delivers what waited: one prompt of every pending Message, `extra` included. Not while a lost
-   * session that may be live holds the Thread (#14), Ben's stop holds its Inbox, or an Attach
-   * waits for its TUI. A paused Account delivers only Ben's. The prompt is one Wake, which the budget pays for when it carries
+   * session that may be live holds the Thread (#14), the user's stop holds its Inbox, or an Attach
+   * waits for its TUI. A paused Account delivers only the user's. The prompt is one Wake, which the budget pays for when it carries
    * unsolicited Messages; with no Wake left it holds them.
    */
   const deliverNow = Effect.fn("inbox.deliverNow")(function* (
@@ -405,8 +405,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       effects: [],
       ...(fallback === undefined ? {} : { fallback }),
     });
-    // Ben's own Message released the hold his stop put on the Inbox: `benSends`, staged first.
-    // A paused Account's hold lets his Messages through (#425).
+    // The user's own Message released the hold their stop put on the Inbox: `humanSends`, staged first.
+    // A paused Account's hold lets their Messages through (#425).
     const hold = yield* holdOf(threadId);
     if (hold !== undefined && ![...input.senders].every((sender) => passesHold(hold, sender))) {
       return waits(HOLD_FALLBACK[hold]);
@@ -448,10 +448,10 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     }
     if (mode === "interrupt") {
       const messageId = input.extra?.message_id ?? "";
-      // Interrupting withdraws a held call, which would answer Ben's Approval for him. Only Ben
-      // may: his interrupt cancels the Approval, as his acting on it.
+      // Interrupting withdraws a held call, which would answer the user's Approval for them. Only the user
+      // may: their interrupt cancels the Approval, as their acting on it.
       const waiting = (yield* pendingApprovals(sql, threadId)).length > 0;
-      if (waiting && input.extra?.sender !== "ben") {
+      if (waiting && input.extra?.sender !== "human") {
         return waits(
           "the Thread waits for the human's Approval, which only the human may interrupt",
         );
@@ -503,16 +503,16 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * Ben reset the Thread's Wake budget, and its descendants' (#7). His stop still holds the
-   * Inbox (#117): only `benSpoke` releases that.
+   * The user reset the Thread's Wake budget, and its descendants' (#7). Their stop still holds the
+   * Inbox (#117): only `humanSpoke` releases that.
    */
   const resetBudget = Effect.fn("inbox.resetBudget")(function* (threadId: string, why: string) {
-    const reset = yield* WakeBudget.benSpokeTo(sql, threadId, why);
+    const reset = yield* WakeBudget.humanSpokeTo(sql, threadId, why);
     return { ...reset, released: new Set(reset.released) } satisfies Reset;
   });
 
   /**
-   * Ben spoke to the Thread: a hold his stop put on its Inbox is released (amendment 11), and so is
+   * The user spoke to the Thread: a hold their stop put on its Inbox is released (amendment 11), and so is
    * one a missing directory put on it, by resolving its item. If the directory is still gone, the
    * next delivery finds it so again.
    */
@@ -527,12 +527,12 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * Ben is sending the Thread a Message: its Wake budget resets, what the budget and his stop held
+   * The user is sending the Thread a Message: its Wake budget resets, what the budget and their stop held
    * goes free, and a session held as lost is released, to be replaced (#14). The caller stages
    * these before `send` routes the Message.
    */
-  const benSends = Effect.fn("inbox.benSends")(function* (thread: ThreadRow) {
-    const spoke = yield* benSpoke(thread.thread_id, "You sent the Thread a Message.");
+  const humanSends = Effect.fn("inbox.humanSends")(function* (thread: ThreadRow) {
+    const spoke = yield* humanSpoke(thread.thread_id, "You sent the Thread a Message.");
     return {
       events: [
         ...spoke.events,
@@ -559,7 +559,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     // A spent budget holds an unsolicited Message whatever the Thread is doing (#1, "Delivery
     // decision per Message").
     const size = budgetSize();
-    if (sender !== "ben" && (yield* WakeBudget.remaining(sql, threadId, size)) === 0) {
+    if (sender !== "human" && (yield* WakeBudget.remaining(sql, threadId, size)) === 0) {
       const held = yield* WakeBudget.hold(sql, commandId, threadId, [messageId], size);
       return { outcome: "held" as const, ...held };
     }
@@ -571,8 +571,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * A new Message to the Thread, from Ben or another Thread, in its Delivery mode. Ben's caller
-   * stages `benSends` first. One `delayed` waits in the Inbox until `release` sends it (#388).
+   * A new Message to the Thread, from the user or another Thread, in its Delivery mode. The user's caller
+   * stages `humanSends` first. One `delayed` waits in the Inbox until `release` sends it (#388).
    */
   const send = Effect.fn("inbox.send")(function* (
     commandId: string,
@@ -837,10 +837,10 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * Ben spoke to the Thread: its Wake budget and its descendants' reset, and a hold on its Inbox
+   * The user spoke to the Thread: its Wake budget and its descendants' reset, and a hold on its Inbox
    * is released (#7, amendment 11 of #1).
    */
-  const benSpoke = Effect.fn("inbox.benSpoke")(function* (
+  const humanSpoke = Effect.fn("inbox.humanSpoke")(function* (
     threadId: string,
     why = "You spoke to the Thread.",
   ) {
@@ -853,7 +853,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     } satisfies Reset;
   });
 
-  /** Holds the Thread's Inbox until Ben next speaks to it. */
+  /** Holds the Thread's Inbox until the user next speaks to it. */
   const hold = Effect.fn("inbox.hold")(function* (
     threadId: string,
     options: { readonly reason?: InboxHoldReason } = {},
@@ -865,7 +865,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
 
   /**
    * A Message from regent, delivered alone so it runs before anything else waiting: a
-   * Continuation. Its turn's start spends a Wake (#7), so with none left it waits, held, for Ben;
+   * Continuation. Its turn's start spends a Wake (#7), so with none left it waits, held, for the user;
    * a `free` one spends none. An Attach handing the session to its TUI holds it for the TUI, and
    * a paused Account until its pause lifts, as `deliver` holds what waits.
    */
@@ -940,7 +940,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   ) {
     const recipient = yield* threadById(threadId);
     const senderIds = [...new Set(messages.map((message) => message.sender))].filter(
-      (sender) => sender !== "ben" && sender !== REGENT_SENDER,
+      (sender) => sender !== "human" && sender !== REGENT_SENDER,
     );
     const rows =
       senderIds.length === 0
@@ -989,7 +989,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   return planners({
-    benSends,
+    humanSends,
     send,
     release,
     compose,
@@ -1001,7 +1001,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     late,
     interruptSettled,
     sessionHeld,
-    benSpoke,
+    humanSpoke,
     resetBudget,
     hold,
     holdOf,

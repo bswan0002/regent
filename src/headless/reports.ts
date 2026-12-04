@@ -34,7 +34,7 @@ export const TURN_WATCH_ARMED = "turn.watch-armed";
 export const TURN_SILENT = "turn.silent";
 /** The turn whose silence opened an item ended, or its process: resolves the item. */
 export const TURN_SILENCE_OVER = "turn.silence-over";
-/** A tool call waits for Ben's answer (#12). */
+/** A tool call waits for the user's answer (#12). */
 export const APPROVAL_REQUEST = "approval.request";
 /** The Harness withdrew a pending Approval's request. */
 export const APPROVAL_WITHDRAWN = "approval.withdrawn";
@@ -179,8 +179,8 @@ export const TurnStarted = commandOperation(TURN_STARTED, {
   payload: Schema.Struct({
     turnId: Schema.String,
     deliveryId: Schema.optionalKey(Schema.String),
-    /** Ben typed it, in a TUI that shares the Headless process (Codex, ADR-0012). */
-    byBen: Schema.optionalKey(Schema.Boolean),
+    /** The user typed it, in a TUI that shares the Headless process (Codex, ADR-0012). */
+    byHuman: Schema.optionalKey(Schema.Boolean),
   }),
   result: NoResult,
 });
@@ -189,8 +189,8 @@ export const TurnEnded = commandOperation(TURN_ENDED, {
     turnId: Schema.String,
     outcome: TurnOutcome,
     finalText: Schema.optionalKey(Schema.String),
-    /** Ben stopped it in a TUI that shares the process (Codex, #60). */
-    byBen: Schema.optionalKey(Schema.Boolean),
+    /** The user stopped it in a TUI that shares the process (Codex, #60). */
+    byHuman: Schema.optionalKey(Schema.Boolean),
     failure: Schema.optionalKey(TurnFailure),
   }),
   result: NoResult,

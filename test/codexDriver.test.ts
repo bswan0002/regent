@@ -211,7 +211,7 @@ describe("the Codex Driver", () => {
       });
       yield* server.readInput("go", steered.ref);
       yield* server.endTurn("completed", { text: "echo: go" });
-      // Codex starts the queued prompt by itself: still regent's turn, not Ben's.
+      // Codex starts the queued prompt by itself: still regent's turn, not the user's.
       yield* server.startTurn({ text: "next one", clientId: queued.ref });
       yield* server.endTurn("completed", { text: "echo: next one" });
       yield* process.stop;
@@ -419,31 +419,33 @@ describe("the Codex Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reports a turn Ben typed in a TUI as his, and one Codex started as its own", () =>
-    Effect.gen(function* () {
-      const { server, process, events } = yield* start();
-      const first = yield* withRef(process.prompt(delivering("hello")));
-      yield* server.startTurn({ text: "hello", clientId: first.ref });
-      yield* server.endTurn("completed", { text: "hi" });
-      // Ben's input carries his TUI's client id.
-      yield* server.startTurn({ text: "typed by Ben", clientId: "tui-client-1" });
-      yield* server.endTurn("completed", { text: "ok" });
-      // Codex's own turn opens with no client's input.
-      const own = yield* server.startTurn();
-      yield* server.notify("item/started", {
-        turnId: own,
-        item: { type: "agentMessage", id: "a0", text: "" },
-      });
-      yield* server.endTurn("completed", { text: "background work done" });
-      // One that ends before any item is Codex's own too.
-      yield* server.startTurn();
-      yield* server.endTurn("completed");
-      yield* process.stop;
-      const started = (yield* events.all).flatMap((event) =>
-        event.type === "turn-started" ? [event.byBen === true] : [],
-      );
-      expect(started).toEqual([false, true, false, false]);
-    }).pipe(Effect.scoped),
+  it.effect(
+    "reports a turn the user typed in a TUI as theirs, and one Codex started as its own",
+    () =>
+      Effect.gen(function* () {
+        const { server, process, events } = yield* start();
+        const first = yield* withRef(process.prompt(delivering("hello")));
+        yield* server.startTurn({ text: "hello", clientId: first.ref });
+        yield* server.endTurn("completed", { text: "hi" });
+        // The user's input carries their TUI's client id.
+        yield* server.startTurn({ text: "typed by the user", clientId: "tui-client-1" });
+        yield* server.endTurn("completed", { text: "ok" });
+        // Codex's own turn opens with no client's input.
+        const own = yield* server.startTurn();
+        yield* server.notify("item/started", {
+          turnId: own,
+          item: { type: "agentMessage", id: "a0", text: "" },
+        });
+        yield* server.endTurn("completed", { text: "background work done" });
+        // One that ends before any item is Codex's own too.
+        yield* server.startTurn();
+        yield* server.endTurn("completed");
+        yield* process.stop;
+        const started = (yield* events.all).flatMap((event) =>
+          event.type === "turn-started" ? [event.byHuman === true] : [],
+        );
+        expect(started).toEqual([false, true, false, false]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("reports a failed turn with Codex's error", () =>
@@ -649,7 +651,7 @@ describe("the Codex Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("holds a command Approval until Ben answers it", () =>
+  it.effect("holds a command Approval until the user answers it", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start({ permissionMode: "manual" });
       const first = yield* withRef(process.prompt(delivering("approve")));
@@ -718,7 +720,7 @@ describe("the Codex Driver", () => {
       request: { tool: "permissions" },
       reply: { permissions: {}, scope: "turn" },
     },
-  ])("asks Ben about $name, and answers Codex in its own terms", (row) =>
+  ])("asks the user about $name, and answers Codex in its own terms", (row) =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start({ permissionMode: "manual" });
       const first = yield* withRef(process.prompt(delivering("work")));
@@ -752,7 +754,7 @@ describe("the Codex Driver", () => {
           requestId: request.requestId,
         });
         expect(yield* events.next("turn-ended")).toMatchObject({ outcome: "interrupted" });
-        // Nothing is left for Ben to answer.
+        // Nothing is left for the user to answer.
         expect(
           yield* process.answerApproval!(request.requestId, { decision: "allow", scope: "once" }),
         ).toBe(false);
@@ -930,18 +932,18 @@ describe("the Codex Driver with a TUI attached (#60)", () => {
   );
 
   it.effect(
-    "reports a turn interrupted without regent asking, with a TUI on it, as Ben's stop",
+    "reports a turn interrupted without regent asking, with a TUI on it, as the user's stop",
     () =>
       Effect.gen(function* () {
         const { server, process, events } = yield* start();
         yield* process.setTuiAttached!(true);
         const first = yield* withRef(process.prompt(delivering("work")));
         yield* server.startTurn({ text: "work", clientId: first.ref });
-        // Ben's Esc in the TUI.
+        // The user's Esc in the TUI.
         yield* server.endTurn("interrupted");
         expect(yield* events.next("turn-ended")).toMatchObject({
           outcome: "interrupted",
-          byBen: true,
+          byHuman: true,
         });
 
         const second = yield* withRef(process.prompt(delivering("more")));
@@ -950,7 +952,7 @@ describe("the Codex Driver with a TUI attached (#60)", () => {
         yield* server.endTurn("interrupted");
         const regents = yield* events.next("turn-ended");
         expect(regents).toMatchObject({ outcome: "interrupted" });
-        expect(regents).not.toHaveProperty("byBen");
+        expect(regents).not.toHaveProperty("byHuman");
       }).pipe(Effect.scoped),
   );
 });

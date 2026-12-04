@@ -163,8 +163,8 @@ export interface Engine {
    * per Thread (t3code `EventSink.ts:328-355`, commit then publish).
    */
   readonly subscribe: Effect.Effect<Stream.Stream<StoredEvent>, never, Scope.Scope>;
-  /** Whether only Ben may send this command (`Operation.ts` `benOnly`). */
-  readonly benOnly: (commandType: string) => boolean;
+  /** Whether only the user may send this command (`Operation.ts` `humanOnly`). */
+  readonly humanOnly: (commandType: string) => boolean;
   readonly effectHandler: (effectType: string) => EffectHandler | undefined;
   readonly processBoundEffectTypes: ReadonlyArray<string>;
   readonly outbox: Outbox.Outbox;
@@ -191,7 +191,7 @@ const canonicalJson = (value: unknown): string =>
       : inner,
   );
 
-/** A Hook's command hashes with its name, so a Hook never replays Ben's command as its own. */
+/** A Hook's command hashes with its name, so a Hook never replays the user's command as its own. */
 const payloadHash = (command: CommandEnvelope, hook: HookPrincipal | undefined) =>
   NodeCrypto.createHash("sha256")
     .update(
@@ -536,7 +536,7 @@ export const make: (
         },
       ),
     subscribe: PubSub.subscribe(committed).pipe(Effect.map(Stream.fromSubscription)),
-    benOnly: (commandType) => commands.get(commandType)?.operation?.benOnly ?? false,
+    humanOnly: (commandType) => commands.get(commandType)?.operation?.humanOnly ?? false,
     effectHandler: (effectType) => effects.get(effectType),
     processBoundEffectTypes: [...effects]
       .filter(([, handler]) => handler.processBound)

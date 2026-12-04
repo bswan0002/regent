@@ -1,5 +1,5 @@
 /**
- * Attention items: what only Ben can unblock, surfaced rather than left silent (GLOSSARY.md).
+ * Attention items: what only the user can unblock, surfaced rather than left silent (GLOSSARY.md).
  *
  * The read model is opened and resolved only by engine events. A decider that finds a cause
  * calls `openAttention` and commits its events and effects in its own transaction; a decider that
@@ -22,8 +22,8 @@ import type { NewEffect, NewEvent } from "../engine/Module.ts";
  * The kinds raised so far.
  */
 const AttentionKind = Schema.Literals([
-  /** A Thread sent `ben` a Message. Resolved when Ben reads it or messages that Thread. */
-  "message-to-ben",
+  /** A Thread sent `human` a Message. Resolved when the user reads it or messages that Thread. */
+  "message-to-human",
   /** An Adapter's versions do not match the Daemon's, so it went inert. */
   "adapter-mismatch",
   /** A delivery failed after every retry. Resolved when a later delivery reaches the Harness. */
@@ -36,22 +36,22 @@ const AttentionKind = Schema.Literals([
   /**
    * A Headless Harness asked for a person in a way that is not an Approval (a pi extension
    * dialog, Claude's AskUserQuestion or ExitPlanMode, an MCP elicitation), and regent answered it
-   * so the run never hangs. Resolved when Ben next messages the Thread.
+   * so the run never hangs. Resolved when the user next messages the Thread.
    */
   "dialog-cancelled",
   /**
-   * A tool call waits for Ben's Approval (#12). Resolved when he answers it, or when it expires,
+   * A tool call waits for the user's Approval (#12). Resolved when they answer it, or when it expires,
    * is superseded by Attach, or its Thread is archived.
    */
   "approval-pending",
   /**
    * An Approval expired before its tool call could run, so the Thread will not continue on its
-   * own. Resolved when Ben next messages the Thread, or archives it.
+   * own. Resolved when the user next messages the Thread, or archives it.
    */
   "approval-expired",
   /**
    * A Thread's Wake budget is spent, so Messages from other Threads wait in its Inbox (#7).
-   * Resolved when Ben speaks to the Thread or resets its budget.
+   * Resolved when the user speaks to the Thread or resets its budget.
    */
   "wake-budget-spent",
   /**
@@ -61,23 +61,23 @@ const AttentionKind = Schema.Literals([
   "birth-fallback",
   /**
    * A Thread's session could not be resumed, so regent gave it a new session seeded with a
-   * summary of its own record (#14). Resolved when Ben next messages the Thread.
+   * summary of its own record (#14). Resolved when the user next messages the Thread.
    */
   "lost-session",
   /**
    * A Thread's session could not be resumed, but it may still be live (its Lease holder may be
    * running, or its file changed recently), so the Thread waits instead of forking it (#14).
-   * Resolved when Ben messages the Thread, which tells regent to replace the session.
+   * Resolved when the user messages the Thread, which tells regent to replace the session.
    */
   "session-held",
   /**
    * A Thread lost its process mid-turn more than the crash-loop cap allows (amendment 10 of #1),
-   * so regent stopped continuing it. Resolved when Ben next messages the Thread.
+   * so regent stopped continuing it. Resolved when the user next messages the Thread.
    */
   "crash-loop",
   /**
    * A Thread's session has transcript entries newer than regent's last hold on it, so something
-   * regent did not run wrote to it (amendment 5 of #1). Resolved when Ben next messages the
+   * regent did not run wrote to it (amendment 5 of #1). Resolved when the user next messages the
    * Thread.
    */
   "session-diverged",
@@ -88,7 +88,7 @@ const AttentionKind = Schema.Literals([
    */
   "request-stalled",
   /**
-   * A turn regent watches (Headless, or an Attached Codex turn Ben did not start) has had no
+   * A turn regent watches (Headless, or an Attached Codex turn the user did not start) has had no
    * Driver event for `turn_silent_after_seconds`, or `turn_silent_tool_after_seconds` while a tool
    * runs (#385). Nothing is stopped. Resolved by the turn's next event, or its end.
    */
@@ -96,7 +96,7 @@ const AttentionKind = Schema.Literals([
   /**
    * A Child's Question (#51) is unanswered after `question_attention_after_seconds`, or at once
    * when its Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived),
-   * or a parentless Thread asked Ben. Resolved when the Question ends.
+   * or a parentless Thread asked the user. Resolved when the Question ends.
    */
   "question-unanswered",
   /**
@@ -124,7 +124,7 @@ const AttentionKind = Schema.Literals([
   /**
    * A Thread outside any Project found its directory missing when a turn would start, so its
    * Inbox is held (#242). regent never recreates the directory. Resolved when a delivery next
-   * reaches the Thread, when Ben next speaks to it (a delivery then tries again), or when it is
+   * reaches the Thread, when the user next speaks to it (a delivery then tries again), or when it is
    * archived.
    */
   "directory-missing",
@@ -148,7 +148,7 @@ const AttentionKind = Schema.Literals([
   /**
    * A Thread's turn failed at its Account's usage limit right after each of three known resets in
    * a row, with no completed turn between, so regent stopped continuing it (#426). Resolved when
-   * Ben next messages the Thread.
+   * the user next messages the Thread.
    */
   "usage-limit-loop",
 ]);
@@ -181,7 +181,7 @@ export const AttentionItemView = Schema.Struct({
   /** The Thread as `project/name`, when there is one. */
   thread: Schema.NullOr(Schema.String),
   summary: Schema.String,
-  /** How Ben resolves it. */
+  /** How the user resolves it. */
   hint: Schema.String,
   createdAt: Schema.String,
   resolvedAt: Schema.NullOr(Schema.String),

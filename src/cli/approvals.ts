@@ -1,8 +1,8 @@
 /**
- * `regent approve <id>` and `regent deny <id> [reason]`: Ben answers a pending Approval (#12).
+ * `regent approve <id>` and `regent deny <id> [reason]`: the user answers a pending Approval (#12).
  *
  * Each looks the Approval up, then dispatches the answer to its Thread, so the Daemon decides it
- * in order with the turn end or exit that would expire it. Only Ben may answer: the CLI refuses
+ * in order with the turn end or exit that would expire it. Only the user may answer: the CLI refuses
  * in an agent's shell, and the Daemon refuses the answer from any client but the CLI.
  *
  * t3code's counterpart is its approval card, answered with `accept`, `acceptForSession`, or
@@ -16,7 +16,7 @@ import * as Option from "effect/Option";
 import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
 import type { PayloadOf } from "../engine/Operation.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { daemonClient, requireBen } from "./CliHost.ts";
+import { daemonClient, requireHuman } from "./CliHost.ts";
 
 const idArgument = Argument.String("id").pipe(
   Argument.withDescription("The Approval's id, as `regent attention` shows it."),
@@ -26,7 +26,7 @@ const answer = Effect.fn("cli/approvals.answer")(function* (
   approvalId: string,
   payload: Omit<PayloadOf<typeof ApprovalAnswer>, "approvalId">,
 ) {
-  yield* requireBen("answer an Approval");
+  yield* requireHuman("answer an Approval");
   const daemon = yield* daemonClient;
   const approval = yield* daemon.query(ApprovalGet, { approvalId });
   return yield* daemon.dispatch(

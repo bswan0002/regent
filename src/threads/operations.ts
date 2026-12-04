@@ -31,7 +31,7 @@ export const THREAD_SET = "thread.set";
 export const ROLE_LIST = "role.list";
 /**
  * `regent_delegate` and `regent delegate` (#48): create a Child from a Role and send it a
- * Request, in one command. Addressed to the Parent's Thread, or to none for Ben's own Delegate.
+ * Request, in one command. Addressed to the Parent's Thread, or to none for the user's own Delegate.
  */
 export const THREAD_DELEGATE = "thread.delegate";
 
@@ -45,7 +45,7 @@ const Where = {
 
 export const ServedRequest = Schema.Struct({
   id: Schema.String,
-  /** `ben`, or the requesting Thread's name (`project/name` in another Project). */
+  /** `human`, or the requesting Thread's name (`project/name` in another Project). */
   requester: Schema.String,
   firstLine: Schema.String,
   openedAt: Schema.String,
@@ -67,7 +67,7 @@ const threadViewFields = {
   layout: Schema.NullOr(Schema.Array(Schema.String)),
   /** Its Parent's id, or null for a Thread with no Parent. */
   parent: Schema.NullOr(Schema.String),
-  /** The Thread that created it, or `ben`; null for a Thread from before Delegate. */
+  /** The Thread that created it, or `human`; null for a Thread from before Delegate. */
   creator: Schema.NullOr(Schema.String),
   /** Its Workspace: its cwd, and how it was made. */
   workspace: Schema.Struct({
@@ -83,19 +83,19 @@ const threadViewFields = {
   mode: Schema.Literals(["headless", "attached"]),
   turnState: TurnState,
   /**
-   * A tool call waits for Ben's Approval (#12). A Parent sees its Child as blocked on it in
+   * A tool call waits for the user's Approval (#12). A Parent sees its Child as blocked on it in
    * `regent_threads`, and is not Woken for it (#51).
    */
   blockedOnApproval: Schema.Boolean,
   /** Messages the Thread has not received yet, held ones included. */
   inboxCount: Schema.Number,
-  /** Messages the spent Wake budget holds in the Inbox until Ben speaks (ticket #7). */
+  /** Messages the spent Wake budget holds in the Inbox until the user speaks (ticket #7). */
   heldCount: Schema.Number,
   /** The Request it serves, from the turn that delivered it until it ends (#44). */
   servedRequest: Schema.NullOr(ServedRequest),
   /** Its open Attention items. */
   attentionCount: Schema.Number,
-  /** Unsolicited Messages that may still Wake the Thread before Ben next speaks to it. */
+  /** Unsolicited Messages that may still Wake the Thread before the user next speaks to it. */
   wakeBudgetLeft: Schema.Number,
   /** The configured Wake budget. */
   wakeBudget: Schema.Number,
@@ -109,8 +109,8 @@ export type ThreadView = typeof ThreadView.Type;
 
 const TurnView = Schema.Struct({
   id: Schema.String,
-  /** Who started it: `regent` (a delivery), `ben`, or `harness` (the Harness by itself). */
-  origin: Schema.Literals(["ben", "regent", "continuation", "subagent", "harness"]),
+  /** Who started it: `regent` (a delivery), `human`, or `harness` (the Harness by itself). */
+  origin: Schema.Literals(["human", "regent", "continuation", "subagent", "harness"]),
   status: Schema.Literals(["open", "completed", "interrupted", "failed"]),
   startedAt: Schema.String,
   endedAt: Schema.NullOr(Schema.String),
@@ -122,9 +122,9 @@ export type TurnView = typeof TurnView.Type;
 
 const MessageView = Schema.Struct({
   id: Schema.String,
-  /** `ben`, or the sending Thread as `project/name`. */
+  /** `human`, or the sending Thread as `project/name`. */
   sender: Schema.String,
-  /** The sending Thread's id, or null for `ben`. */
+  /** The sending Thread's id, or null for `human`. */
   senderThreadId: Schema.NullOr(Schema.String),
   body: Schema.String,
   deliveryMode: Schema.String,
@@ -145,7 +145,7 @@ export type MessageView = typeof MessageView.Type;
 
 export const ThreadDetail = Schema.Struct({
   ...threadViewFields,
-  /** Approvals that wait for Ben, oldest first. */
+  /** Approvals that wait for the user, oldest first. */
   approvals: Schema.Array(ApprovalView),
   /** Its Inbox waits for its paused Account (#421). Absent otherwise. */
   paused: Schema.optionalKey(AccountPause),
@@ -154,7 +154,7 @@ export const ThreadDetail = Schema.Struct({
     current: Schema.NullOr(Schema.String),
     superseded: Schema.Array(Schema.String),
     /**
-     * The session could not be resumed but may still be live, so the Thread waits for Ben to
+     * The session could not be resumed but may still be live, so the Thread waits for the user to
      * message it (#14). Absent otherwise.
      */
     held: Schema.optionalKey(Schema.Literal(true)),
@@ -181,7 +181,7 @@ export const ThreadDetail = Schema.Struct({
        * Lease and delivers Messages: it has no Adapter of its own.
        */
       shared: Schema.Boolean,
-      /** Who asked for it: `ben`, `agent`, or `hook:<name>`. */
+      /** Who asked for it: `human`, `agent`, or `hook:<name>`. */
       requestedBy: RequestedBy,
       /** The Rex block it was asked from, when the asker named one. */
       origin: Schema.NullOr(Schema.String),
@@ -219,7 +219,7 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
     role: Schema.optionalKey(Schema.String),
     /**
      * The agent creating the Thread, from its shell. Its settings cap the new Thread's and its
-     * Role's `overridable` list limits the fields above. Absent: Ben, uncapped.
+     * Role's `overridable` list limits the fields above. Absent: the user, uncapped.
      */
     from: Schema.optionalKey(AgentCredentials),
   }),
@@ -309,7 +309,7 @@ export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
     /** The Batch's Wake policy. A single target makes no Batch, so it changes nothing there. */
     wake: Schema.optionalKey(WakePolicy),
     /**
-     * The delegating agent. Absent: Ben, whose Delegates are uncapped and unlimited, or a Hook,
+     * The delegating agent. Absent: the user, whose Delegates are uncapped and unlimited, or a Hook,
      * limited as its named Parent and capped by its event (#187).
      */
     from: Schema.optionalKey(AgentCredentials),
@@ -484,14 +484,14 @@ export const SetResult = Schema.Struct({
 });
 export type SetResult = typeof SetResult.Type;
 
-/** Only Ben may set them, so an agent cannot widen its own mode. */
+/** Only the user may set them, so an agent cannot widen its own mode. */
 export const ThreadSet = commandOperation(THREAD_SET, {
   payload: Schema.Struct({
     model: Schema.optionalKey(Schema.String),
     permissionMode: Schema.optionalKey(PermissionMode),
   }),
   result: SetResult,
-  benOnly: true,
+  humanOnly: true,
 });
 
 const FailedMessage = Schema.Struct({

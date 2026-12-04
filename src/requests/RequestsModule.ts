@@ -22,7 +22,7 @@
  *
  * The `all` Wake policy (#147). An ending of an `all` Batch waits in the Inbox, and no delivery
  * takes it until the Batch is complete (`batchAwaits`). Completion is read from committed rows
- * under the requester's lock (`ben` for Ben), never from what one command ends: every ending,
+ * under the requester's lock (`human` for the user), never from what one command ends: every ending,
  * even one nobody is told of, arrives there after its own commit, so the last to arrive sees the
  * Batch complete, whichever commands ended its Requests, and across a restart.
  *
@@ -31,13 +31,13 @@
  * caller's own Requests are open, so no Child goes on working for a Request that has failed. The
  * turn's end then finds nothing served, so the implicit Reply does nothing.
  *
- * Questions (#51) are Requests of kind `question`, from a Thread to its Parent, or to Ben without
+ * Questions (#51) are Requests of kind `question`, from a Thread to its Parent, or to the user without
  * one. `question.ask` opens one under the asker's lock, with a timer effect that opens its
  * `question-unanswered` Attention item if it is still open after
  * `question_attention_after_seconds`; its delivery to the Parent opens that item at once when the
  * Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived).
  * `question.answer` runs under the asker's lock too, so of two answers the first wins and the
- * second is refused with who answered. Only the Parent asked, or Ben, may answer.
+ * second is refused with who answered. Only the Parent asked, or the user, may answer.
  *
  * `request-stalled` (#44, "Requests"): each Request a Thread serves gets a watch (an outbox
  * effect that runs again, #343) once it is `request_attention_after_seconds` old, and every minute
@@ -73,7 +73,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import { pendingApprovals } from "../approvals/approvals.ts";
-import { benReceives } from "../attention/AttentionModule.ts";
+import { humanReceives } from "../attention/AttentionModule.ts";
 import * as Config from "../config/Config.ts";
 import { ancestorsOf, liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { stopCascade } from "./stop.ts";
@@ -195,9 +195,9 @@ const endingsEffect = (commandId: string) => ({
   payload: {},
 });
 
-/** A Request party as Ben's views name it: `ben`, or the Thread as `project/name`. */
+/** A Request party as the user's views name it: `human`, or the Thread as `project/name`. */
 const partyLabel = (named: ReadonlyMap<string, string>, id: string) =>
-  id === "ben" ? "ben" : (named.get(id) ?? id);
+  id === "human" ? "human" : (named.get(id) ?? id);
 
 /** What a cancel says of one Request: an open one is cancelled by it, an ended one reports how. */
 const cancelStatus = (request: RequestRow) =>
@@ -270,26 +270,26 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
   });
 
   /**
-   * Ben's `all` Batch, once complete: one `message-to-ben` item with every ending he is told of
-   * (#147, story 43). Runs on the `ben` lock key, so of two endings arriving together, the later
+   * The user's `all` Batch, once complete: one `message-to-human` item with every ending they are told of
+   * (#147, story 43). Runs on the `human` lock key, so of two endings arriving together, the later
    * sees the Batch complete and the item is raised once.
    */
-  const deliverBatchToBen = Effect.fn("RequestsModule.deliverBatchToBen")(function* (
+  const deliverBatchToHuman = Effect.fn("RequestsModule.deliverBatchToHuman")(function* (
     commandId: string,
     now: number,
     request: RequestRow,
   ) {
     const batchId = request.batch_id;
-    if (request.requester !== "ben" || batchId === null) return {};
+    if (request.requester !== "human" || batchId === null) return {};
     if (!(yield* inAllBatch(sql, request))) return {};
     const batch = yield* batchRequests(sql, batchId);
     if (batch.some((member) => member.state === "open")) return {};
     const messageId = `batch:${batchId}`;
-    if ((yield* sql`SELECT 1 FROM ben_messages WHERE message_id = ${messageId}`).length > 0) {
+    if ((yield* sql`SELECT 1 FROM human_messages WHERE message_id = ${messageId}`).length > 0) {
       return {};
     }
     const told = batch.filter((member) => member.quiet === 0);
-    // Nothing he is told of: every ending was his own stop.
+    // Nothing they are told of: every ending was their own stop.
     if (told.length === 0) return {};
     const responders = yield* sql<{
       readonly thread_id: string;
@@ -306,7 +306,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     const first = responders.find((row) => row.thread_id === told[0]!.responder);
     if (first === undefined) return {};
     const others = told.length - 1;
-    const received = yield* benReceives(sql, commandId, now, {
+    const received = yield* humanReceives(sql, commandId, now, {
       messageId,
       sender: first,
       body: [
@@ -364,7 +364,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
   };
 
   const labels = Effect.fn("RequestsModule.labels")(function* (ids: ReadonlyArray<string>) {
-    const threadIds = [...new Set(ids)].filter((id) => id !== "ben" && id !== "regent");
+    const threadIds = [...new Set(ids)].filter((id) => id !== "human" && id !== "regent");
     const rows =
       threadIds.length === 0
         ? []
@@ -386,7 +386,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       id: row.request_id,
       kind: row.kind,
       requester: label(row.requester),
-      requesterId: row.requester === "ben" ? null : row.requester,
+      requesterId: row.requester === "human" ? null : row.requester,
       responder: label(row.responder),
       responderId: row.responder,
       task: row.task,
@@ -407,7 +407,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     return {
       batchId: batch.batch_id,
       requester: partyLabel(named, batch.requester),
-      requesterId: batch.requester === "ben" ? null : batch.requester,
+      requesterId: batch.requester === "human" ? null : batch.requester,
       wake: batch.wake_policy,
       complete: requests.every((request) => request.state !== "open"),
       createdAt: iso(batch.created_at)!,
@@ -448,16 +448,16 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
   });
 
   /**
-   * Who a stop is recorded as: the asker, or a Hook acting with Ben's reach. A Hook is not its
-   * requester, so the Request's ending still reaches Ben (#187).
+   * Who a stop is recorded as: the asker, or a Hook acting with the user's reach. A Hook is not its
+   * requester, so the Request's ending still reaches the user (#187).
    */
   const stopper = (asking: string, hook: HookPrincipal | undefined) =>
     hook === undefined ? asking : hookSenderOf(hook.name);
 
-  /** Who asks: Ben, or the Thread the credentials prove. */
+  /** Who asks: the user, or the Thread the credentials prove. */
   const asker = (from: AgentCredentials | undefined) =>
     from === undefined
-      ? Effect.succeed("ben")
+      ? Effect.succeed("human")
       : authenticateAgent(sql, from).pipe(Effect.map((thread) => thread.thread_id));
 
   const treeThread = (threadId: string) =>
@@ -509,7 +509,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     reactions: [
       reaction(RequestOpened, (event) =>
         Effect.succeed(
-          event.payload.responder === "ben"
+          event.payload.responder === "human"
             ? []
             : [stallWatch({ ...event.payload, createdAt: event.occurredAt }, event.occurredAt)],
         ),
@@ -524,7 +524,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             readonly created_at: number;
           }>`
             SELECT request_id, responder, created_at FROM requests
-            WHERE state = 'open' AND responder != 'ben'
+            WHERE state = 'open' AND responder != 'human'
           `;
           return {
             effects: open.map((row) =>
@@ -537,7 +537,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         }),
       ),
       /**
-       * Stops a Thread and its subtree (#44, "Cancel and stop"). Ben may stop any Thread; an
+       * Stops a Thread and its subtree (#44, "Cancel and stop"). The user may stop any Thread; an
        * agent only one below it in the Parent chain (stories 53-54).
        */
       [THREAD_STOP]: command(
@@ -554,7 +554,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               );
             }
             const asking = yield* asker(payload.from);
-            if (asking !== "ben" && !(yield* ancestorsOf(sql, threadId)).includes(asking)) {
+            if (asking !== "human" && !(yield* ancestorsOf(sql, threadId)).includes(asking)) {
               return yield* reject(
                 asking === threadId
                   ? "A Thread cannot stop itself with regent_stop: end your turn instead."
@@ -663,7 +663,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           if (threadId === undefined) return yield* reject("A Request is delivered to a Thread.");
           const request = yield* requestById(sql, payload.requestId);
           if (request === undefined) return yield* reject(`No Request ${payload.requestId}.`);
-          if (threadId === "ben") return yield* deliverBatchToBen(commandId, now, request);
+          if (threadId === "human") return yield* deliverBatchToHuman(commandId, now, request);
           const thread = yield* decisions.threadById(threadId);
           const part =
             threadId === request.responder && request.state === "open"
@@ -673,7 +673,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                 : undefined;
           const question = request.kind === "question" && part === "request";
           // An archived Thread takes nothing; its own Requests were failed when it was archived.
-          // A Question to an archived Parent waits for Ben.
+          // A Question to an archived Parent waits for the user.
           if (thread === undefined || thread.archived_at !== null) {
             if (!question) return {};
             const raised = yield* questionUnanswered(
@@ -698,7 +698,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const messageId = `${part}:${request.request_id}`;
           const exists = yield* sql`SELECT 1 FROM messages WHERE message_id = ${messageId}`;
           if (exists.length > 0) return {};
-          // A Question's answer comes from whoever answered it: the Parent, or Ben.
+          // A Question's answer comes from whoever answered it: the Parent, or the user.
           const sender =
             part === "request"
               ? request.requester
@@ -711,7 +711,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const queued = yield* inbox.compose(commandId, threadId, {
             messageId,
             sender,
-            senderName: sender === "ben" ? "ben" : (named.get(sender) ?? sender),
+            senderName: sender === "human" ? "human" : (named.get(sender) ?? sender),
             body: part === "request" ? request.task : (request.outcome ?? ""),
             requestId: request.request_id,
             requestPart: part,
@@ -720,7 +720,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             free: ending,
             wake: !ending,
           });
-          // A Parent that cannot be Woken for a Question sends Ben to it at once (#44, story 72).
+          // A Parent that cannot be Woken for a Question sends the user to it at once (#44, story 72).
           const blocked = !question
             ? undefined
             : queued.outcome === "held"
@@ -749,7 +749,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           `)[0]?.parent;
           const parent = parentId == null ? undefined : yield* decisions.threadById(parentId);
           const requestId = `question-${SecureRandom.uuidV4Unsafe()}`;
-          const responder = parent?.thread_id ?? "ben";
+          const responder = parent?.thread_id ?? "human";
           const opened = openRequest({
             requestId,
             kind: "question",
@@ -772,7 +772,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             created_at: now,
             ended_at: null,
           };
-          // A parentless Thread asks Ben, whose Attention item is the Question itself.
+          // A parentless Thread asks the user, whose Attention item is the Question itself.
           if (parent === undefined) {
             const raised = yield* questionUnanswered(
               sql,
@@ -782,7 +782,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               "it was asked of you",
             );
             yield* stage([...opened.events, ...raised.events]);
-            return { result: { questionId: requestId, to: "ben", next: ASK_NEXT } };
+            return { result: { questionId: requestId, to: "human", next: ASK_NEXT } };
           }
           const settings = loadSettings();
           yield* stage(opened.events);
@@ -815,19 +815,19 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             return yield* reject("A Question is answered on the Thread that asked it.");
           }
           const who = yield* asker(payload.from);
-          if (who !== "ben" && who !== question.responder) {
+          if (who !== "human" && who !== question.responder) {
             return yield* reject(
               `Only the Parent that was asked, or the human, can answer Question ${question.request_id}.`,
             );
           }
-          const named = yield* labels([question.requester, question.ended_by ?? "ben"]);
+          const named = yield* labels([question.requester, question.ended_by ?? "human"]);
           // Either the human or an agent reads this refusal: the human is "you" only to the human.
-          const human = who === "ben" ? "you" : "the human";
-          const label = (id: string) => (id === "ben" ? human : (named.get(id) ?? id));
+          const human = who === "human" ? "you" : "the human";
+          const label = (id: string) => (id === "human" ? human : (named.get(id) ?? id));
           if (question.state !== "open") {
             return yield* reject(
               question.state === "replied"
-                ? `Question ${question.request_id} was already answered by ${label(question.ended_by ?? "ben")}.`
+                ? `Question ${question.request_id} was already answered by ${label(question.ended_by ?? "human")}.`
                 : `Question ${question.request_id} was ${question.state}: ${question.outcome ?? ""}`,
             );
           }
@@ -946,7 +946,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const who = yield* asker(input.from);
           const batch = yield* batchById(sql, input.requestId);
           if (batch !== undefined) {
-            if (who !== "ben" && batch.requester !== who) {
+            if (who !== "human" && batch.requester !== who) {
               return yield* reject(`No Batch ${input.requestId} that you sent.`);
             }
             return yield* batchView(batch);
@@ -954,10 +954,10 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const request = yield* requestById(sql, input.requestId);
           if (
             request === undefined ||
-            (who !== "ben" && request.requester !== who && request.responder !== who)
+            (who !== "human" && request.requester !== who && request.responder !== who)
           ) {
             return yield* reject(
-              `No Request ${input.requestId}${who === "ben" ? "" : " that you sent or serve"}.`,
+              `No Request ${input.requestId}${who === "human" ? "" : " that you sent or serve"}.`,
             );
           }
           return (yield* views([request]))[0]!;
@@ -982,7 +982,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const who = yield* asker(input.from);
           const all = input.all === true ? 1 : 0;
           const rows =
-            who === "ben"
+            who === "human"
               ? yield* sql<RequestRow>`
                   SELECT * FROM requests WHERE (${all} = 1 OR state = 'open') ORDER BY rowid
                 `

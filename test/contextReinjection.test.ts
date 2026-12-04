@@ -37,12 +37,12 @@ const piTurn = (
 /** A pi Parent that delegates `task` to a Claude reviewer Child, whose first turn has started. */
 const claudeChild = (fixture: DelegateFixture, task: string) =>
   Effect.gen(function* () {
-    const lead = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+    const lead = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
       .thread;
     const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
     yield* piTurn(leadProcess, "Ready.");
     const result = single(
-      (yield* fixture.verbs.ben.delegate({
+      (yield* fixture.verbs.human.delegate({
         where: { project: "alpha" },
         task,
         role: "reviewer",
@@ -98,7 +98,7 @@ describe("a Claude Thread after compaction", () => {
   it.effect("prints nothing for a Thread with nothing to keep", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const thread = (yield* fixture.verbs.ben.create({
+      const thread = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "solo",
         harness: "claude",
@@ -118,7 +118,7 @@ describe("a Claude Thread after compaction", () => {
       yield* process.result({ outcome: "interrupted", promptRefs: [process.promptRefs[0]!] });
       yield* process.handled;
 
-      yield* fixture.verbs.ben.send({ to: { ref: result.thread.id }, body: "/compact" });
+      yield* fixture.verbs.human.send({ to: { ref: result.thread.id }, body: "/compact" });
       yield* fixture.drain();
       expect(process.prompts).toHaveLength(2);
       yield* process.startTurn;
@@ -203,7 +203,7 @@ describe("a pi Thread", () => {
     const fixture = yield* setupAttach();
     const { thread: lead } = yield* fixture.idleThread;
     const result = single(
-      (yield* fixture.verbs.ben.delegate({
+      (yield* fixture.verbs.human.delegate({
         where: { project: "alpha" },
         task: "Investigate the flaky test.\nReport the cause.",
         parent: { ref: lead.id },
@@ -283,12 +283,14 @@ describe("a Codex Thread", () => {
   it.effect("opens its next prompt with the reminder after its Driver reports compaction", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const lead = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
-        .thread;
+      const lead = (yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "lead",
+      })).thread;
       const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
       yield* piTurn(leadProcess, "Ready.");
       const result = single(
-        (yield* fixture.verbs.ben.delegate({
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Port the parser.",
           overrides: { harness: "codex", model: "gpt-6-luna@low" },
@@ -303,7 +305,7 @@ describe("a Codex Thread", () => {
       yield* child.endTurn("interrupted", "Cut.");
       yield* child.handled;
 
-      yield* fixture.verbs.ben.send({
+      yield* fixture.verbs.human.send({
         to: { ref: result.thread.id },
         body: "How far along are you?",
       });
@@ -314,7 +316,7 @@ describe("a Codex Thread", () => {
       expect(child.prompts[1]).toContain("How far along are you?");
       // Only the next prompt carries it.
       yield* piTurn(child, "Half done.");
-      yield* fixture.verbs.ben.send({ to: { ref: result.thread.id }, body: "And now?" });
+      yield* fixture.verbs.human.send({ to: { ref: result.thread.id }, body: "And now?" });
       yield* fixture.drain();
       expect(child.prompts).toHaveLength(3);
       expect(child.prompts[2]).not.toContain("<regent-context>");
@@ -326,12 +328,14 @@ describe("a re-seeded lost session", () => {
   it.effect("opens with the reminder, the whole task included, after the Thread's record", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const lead = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
-        .thread;
+      const lead = (yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "lead",
+      })).thread;
       const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
       yield* piTurn(leadProcess, "Ready.");
       const result = single(
-        (yield* fixture.verbs.ben.delegate({
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Rename the module.",
           parent: { ref: lead.id },
@@ -346,7 +350,7 @@ describe("a re-seeded lost session", () => {
       expect((yield* fixture.regent.show(result.thread.id)).lease).toBeNull();
       fixture.pi.loseSession(first.sessionRef);
 
-      yield* fixture.verbs.ben.send({ to: { ref: result.thread.id }, body: "Carry on." });
+      yield* fixture.verbs.human.send({ to: { ref: result.thread.id }, body: "Carry on." });
       yield* fixture.drain();
       const processes = fixture.pi.processes.filter((p) => p.spec.threadId === result.thread.id);
       expect(processes).toHaveLength(2);
@@ -363,13 +367,13 @@ describe("a re-seeded lost session", () => {
 });
 
 describe("Detach of a Thread that still serves a Request", () => {
-  it.effect("after Ben's turn sends exactly one Continuation, whose turn then Replies", () =>
+  it.effect("after the user's turn sends exactly one Continuation, whose turn then Replies", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { fake, regent, verbs, drain, processOf } = fixture;
       const { thread: lead, process: leadProcess } = yield* fixture.idleThread;
       const result = single(
-        (yield* verbs.ben.delegate({
+        (yield* verbs.human.delegate({
           where: { project: "alpha" },
           task: "Investigate.",
           parent: { ref: lead.id },
@@ -380,7 +384,7 @@ describe("Detach of a Thread that still serves a Request", () => {
       yield* piTurn(first, "Halfway.", "interrupted");
       const { pi, wrapper } = yield* fixture.attachRunning(result.thread.id);
 
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       yield* pi.settles();
       expect((yield* regent.show(result.thread.id)).turnState).toBe("idle");
       yield* wrapper.exited();
@@ -403,13 +407,13 @@ describe("Detach of a Thread that still serves a Request", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("sends none when the last turn was not Ben's", () =>
+  it.effect("sends none when the last turn was not the user's", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { fake, verbs, drain, processOf } = fixture;
       const { thread: lead } = yield* fixture.idleThread;
       const result = single(
-        (yield* verbs.ben.delegate({
+        (yield* verbs.human.delegate({
           where: { project: "alpha" },
           task: "Investigate.",
           parent: { ref: lead.id },

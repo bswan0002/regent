@@ -34,7 +34,7 @@ const piTurn = (
 /** A Thread with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
       .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
@@ -80,14 +80,14 @@ const tree = (fixture: DelegateFixture) =>
 
 describe("stop", () => {
   it.effect(
-    "Ben stopping a Parent stops its subtree depth first and cancels every Request in it",
+    "The user stopping a Parent stops its subtree depth first and cancels every Request in it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
         const { regent } = fixture;
         const { lead, mid, leaf } = yield* tree(fixture);
 
-        const result = (yield* fixture.verbs.ben.stop({
+        const result = (yield* fixture.verbs.human.stop({
           thread: { ref: lead.thread.id },
           reason: "Plans changed",
         })).stopped;
@@ -109,7 +109,7 @@ describe("stop", () => {
         for (const request of [mid.requestId, leaf.requestId]) {
           expect(yield* regent.request(request)).toMatchObject({
             state: "cancelled",
-            endedBy: "ben",
+            endedBy: "human",
           });
         }
         expect(yield* regent.request(leaf.requestId)).toMatchObject({
@@ -126,7 +126,7 @@ describe("stop", () => {
           expect(shown.archivedAt).toBeNull();
           expect(shown.turnState === "idle" || shown.turnState === "cut-off").toBe(true);
         }
-        // Ben's inbox: nothing, since he stopped them himself.
+        // The user's inbox: nothing, since they stopped them themselves.
         expect(yield* regent.inbox()).toEqual([]);
       }).pipe(Effect.scoped),
   );
@@ -135,12 +135,12 @@ describe("stop", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid } = yield* tree(fixture);
-      yield* fixture.verbs.ben.stop({ thread: { ref: lead.thread.id }, reason: "Plans changed" });
+      yield* fixture.verbs.human.stop({ thread: { ref: lead.thread.id }, reason: "Plans changed" });
       yield* fixture.drain();
       expect(mid.process.prompts).toHaveLength(1);
 
-      // Its Inbox waits for Ben; his Message Wakes it, and the note comes first.
-      const sent = (yield* fixture.verbs.ben.send({
+      // Its Inbox waits for the user; their Message Wakes it, and the note comes first.
+      const sent = (yield* fixture.verbs.human.send({
         to: { ref: mid.thread.id },
         body: "What were you doing?",
       })).sent;
@@ -152,18 +152,18 @@ describe("stop", () => {
       );
       // Only once.
       yield* piTurn(mid.process, "I was planning.");
-      yield* fixture.verbs.ben.send({ to: { ref: mid.thread.id }, body: "Thanks." });
+      yield* fixture.verbs.human.send({ to: { ref: mid.thread.id }, body: "Thanks." });
       yield* fixture.drain();
       expect(mid.process.prompts).toHaveLength(3);
       expect(mid.process.prompts[2]).toBe("Thanks.");
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Thread's Messages wait while it is stopped, until Ben speaks to it", () =>
+  it.effect("a Thread's Messages wait while it is stopped, until the user speaks to it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid } = yield* tree(fixture);
-      yield* fixture.verbs.ben.stop({ thread: { ref: mid.thread.id } });
+      yield* fixture.verbs.human.stop({ thread: { ref: mid.thread.id } });
       // lead is not stopped, but its Messages to mid now wait.
       const sent = yield* lead.link.send({ to: "mid", body: "Status?" });
       expect(sent.text).toContain("the Thread was stopped");
@@ -194,7 +194,7 @@ describe("stop", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("only the Parent chain or Ben may stop a Thread", () =>
+  it.effect("only the Parent chain or the user may stop a Thread", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid, leaf } = yield* tree(fixture);
@@ -267,7 +267,7 @@ describe("regent_cancel", () => {
         `status: already replied\nrequest_id: ${child.requestId}\nReply:\n42.`,
       );
       expect(child.process.interrupts).toBe(0);
-      const sent = (yield* fixture.verbs.ben.send({
+      const sent = (yield* fixture.verbs.human.send({
         to: { ref: child.thread.id },
         body: "One more thing.",
       })).sent;
@@ -341,7 +341,7 @@ describe("archive", () => {
       const { fake, regent, verbs, processOf, idleThread, attachRunning } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const result = single(
-        (yield* verbs.ben.delegate({
+        (yield* verbs.human.delegate({
           where: { project: "alpha" },
           task: "Investigate.",
           name: "kid",
@@ -368,7 +368,7 @@ describe("a dead responder fails its Request", () => {
       const lead = yield* agent(fixture, "lead");
       const child = yield* childOf(fixture, lead, "worker");
       yield* piTurn(child.process, "Found the bug in parser.ts.", "interrupted");
-      yield* fixture.verbs.ben.send({ to: { ref: child.thread.id }, body: "Keep going." });
+      yield* fixture.verbs.human.send({ to: { ref: child.thread.id }, body: "Keep going." });
       yield* fixture.drain();
       expect(child.process.prompts).toHaveLength(2);
       yield* child.process.startTurn;
@@ -412,7 +412,7 @@ describe("a dead responder fails its Request", () => {
       expect((yield* fixture.regent.show(child.thread.id)).lease).toBeNull();
       fixture.pi.loseSession(child.process.sessionRef, yield* Clock.currentTimeMillis);
 
-      yield* fixture.verbs.ben.send({ to: { ref: child.thread.id }, body: "Carry on." });
+      yield* fixture.verbs.human.send({ to: { ref: child.thread.id }, body: "Carry on." });
       yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain("failed");
@@ -429,10 +429,10 @@ describe("a stop across a Daemon crash", () => {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
       const first = yield* setupAttach({ dirs }).pipe(Scope.provide(scope));
-      const lead = (yield* first.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+      const lead = (yield* first.verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
       const result = single(
-        (yield* first.verbs.ben.delegate({
+        (yield* first.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Survive.",
           parent: { ref: lead.id },
@@ -440,7 +440,7 @@ describe("a stop across a Daemon crash", () => {
       );
       const kid = yield* first.processOf(first.fake, result.thread.id);
       expect(kid.prompts).toHaveLength(1);
-      yield* first.verbs.ben.stop({ thread: { ref: result.thread.id }, reason: "Halt" });
+      yield* first.verbs.human.stop({ thread: { ref: result.thread.id }, reason: "Halt" });
       // The crash may fall before or after the notice was queued: either way it goes once.
       const image = yield* crashImage(dirs.stateDir);
       yield* Scope.close(scope, Exit.void);

@@ -42,7 +42,7 @@ describe("the built-in Harness registry", () => {
         }
         if (harness.transcript !== undefined) {
           expect(typeof harness.transcript.tip).toBe("function");
-          expect(typeof harness.transcript.endedByBen).toBe("function");
+          expect(typeof harness.transcript.endedByHuman).toBe("function");
         }
         expect(typeof harness.enforcesPermissionModes).toBe("boolean");
         expect(typeof harness.steersWhileAttached).toBe("boolean");

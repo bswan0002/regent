@@ -76,16 +76,16 @@ export interface FakeProcess {
    */
   readonly released: Effect.Effect<void>;
   readonly startTurn: Effect.Effect<void>;
-  /** A turn Ben typed, in a TUI that shares the process (Codex, ADR-0012). */
-  readonly startTurnByBen: Effect.Effect<void>;
+  /** A turn the user typed, in a TUI that shares the process (Codex, ADR-0012). */
+  readonly startTurnByHuman: Effect.Effect<void>;
   /** `failure`: why a failed turn failed, as a Driver classes its Harness's error (#418). */
   readonly endTurn: (
     outcome?: TurnOutcome,
     finalText?: string,
     failure?: TurnFailure,
   ) => Effect.Effect<void>;
-  /** Ben's Esc in a TUI that shares the process (Codex, #60). */
-  readonly endTurnByBen: Effect.Effect<void>;
+  /** The user's Esc in a TUI that shares the process (Codex, #60). */
+  readonly endTurnByHuman: Effect.Effect<void>;
   /** What `setTuiAttached` was told, in order, under `sharesProcess`. */
   readonly tui: Array<boolean>;
   /** A turn end that names the prompts it consumed, as Claude's SDK `result` does. */
@@ -117,7 +117,7 @@ export interface FakeProcess {
   readonly ask: (question: string) => Effect.Effect<string>;
   /** Reports a dialog the Driver cancelled, as the pi Driver does. */
   readonly dialog: (method: string, title: string, detail?: string) => Effect.Effect<void>;
-  /** Holds a tool call for Ben, as the Claude Driver's `canUseTool` does. */
+  /** Holds a tool call for the user, as the Claude Driver's `canUseTool` does. */
   readonly requestApproval: (
     request: Partial<ApprovalRequest> & { readonly requestId: string },
   ) => Effect.Effect<void>;
@@ -313,7 +313,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
         let interruptAck = yield* Deferred.make<void>();
         let steerRelease = yield* Deferred.make<void>();
         const sessionRef = spec.sessionRef ?? `/fake/sessions/${++sessions}.jsonl`;
-        /** Calls held for Ben. */
+        /** Calls held for the user. */
         const held = new Set<string>();
         /** Waits until `current()` reaches a count, for `steered` and `interrupted`. */
         const counter = (current: () => number) => {
@@ -375,7 +375,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           ),
           released: Deferred.await(releasedDeferred),
           startTurn: emit({ type: "turn-started" }),
-          startTurnByBen: emit({ type: "turn-started", byBen: true }),
+          startTurnByHuman: emit({ type: "turn-started", byHuman: true }),
           endTurn: (outcome = "completed", finalText, failure) =>
             emit({
               type: "turn-ended",
@@ -383,11 +383,11 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
               finalText,
               ...(failure === undefined ? {} : { failure }),
             }),
-          endTurnByBen: emit({
+          endTurnByHuman: emit({
             type: "turn-ended",
             outcome: "interrupted",
             finalText: undefined,
-            byBen: true,
+            byHuman: true,
           }),
           tui: [],
           result: ({ outcome, finalText, promptRefs, failure }) =>

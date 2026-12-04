@@ -6,7 +6,7 @@ const NAMES_BEN = /^Copy never names Ben \(#140\)\./;
 ruleTester.run("no-ben-in-copy", rule, {
   valid: [
     {
-      name: "allows the stored id, ids built from it, comments, and SQL",
+      name: "allows the old id, ids built from it, comments, and SQL",
       code: `
       // Ben reads this in his Inbox.
       const sender = "ben";

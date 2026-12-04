@@ -1,7 +1,7 @@
 /**
  * The Attached pi Adapter's reports, translated for the Turn ledger (#95). The extension
  * (`extension.ts`) knows what started each turn (a delivery it was pushed, or input with its
- * source, where `interactive` is Ben typing), who stopped one, and which pushed deliveries pi
+ * source, where `interactive` is the user typing), who stopped one, and which pushed deliveries pi
  * dropped unread, since pi folds prompts it holds into the running turn. This file states only
  * that translation; the rules are `../../headless/TurnLedger.ts`'s. A turn about to start also
  * takes the quiet Messages waiting (`Inbox.joinPrompt`, #231), which the extension adds to it.
@@ -23,7 +23,7 @@ import { authenticateAgent } from "../agentIdentity.ts";
 const ATTACHED_PI: TurnSource = {
   idleHoldsNothing: false,
   settlesApprovals: true,
-  confirmsBenAtEnd: false,
+  confirmsHumanAtEnd: false,
   endCheckedLater: false,
 };
 
@@ -61,13 +61,13 @@ const decideAdapterEvent: (
   const { event } = payload;
   switch (event.type) {
     case "input":
-      return event.source === "interactive" ? yield* record({ type: "ben-spoke" }) : {};
+      return event.source === "interactive" ? yield* record({ type: "human-spoke" }) : {};
     case "turn-started":
       return yield* record({
         type: "turn-started",
         turnId: event.turnId,
         ...(event.deliveryId === undefined ? {} : { deliveryId: event.deliveryId }),
-        byBen: event.source === "interactive",
+        byHuman: event.source === "interactive",
       });
     case "session-changed":
       return yield* record({ type: "session-changed", sessionRef: event.sessionRef });
@@ -77,7 +77,7 @@ const decideAdapterEvent: (
         turnId: event.turnId,
         outcome: event.outcome,
         ...(event.finalText === undefined ? {} : { finalText: event.finalText }),
-        benStopped: event.abortedBy === "ben",
+        humanStopped: event.abortedBy === "human",
         dropped: event.dropped,
       });
     case "delivery-read":

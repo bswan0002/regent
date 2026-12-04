@@ -21,7 +21,7 @@ const HUMAN_SHELL = {};
 const AGENT_SHELL = { REGENT_THREAD: "t1", REGENT_TOKEN: "x", CLAUDE_CODE_SESSION_ID: "s1" };
 
 describe("CLI help", () => {
-  it("never names Ben: the user is you", () => {
+  it("never names the user: the user is you", () => {
     expect(pages.length).toBeGreaterThan(1);
     for (const { file, text } of pages) {
       expect(text.match(/.*\bben\b.*/gi) ?? [], file).toEqual([]);
@@ -42,9 +42,9 @@ describe("CLI help", () => {
 
 describe("naming the human in output", () => {
   it("is you in your shell, and the human in an agent's, so the agent never reads it as itself", () => {
-    expect(partyNamer(HUMAN_SHELL)("ben")).toBe("you");
-    expect(partyNamer(AGENT_SHELL)("ben")).toBe("the human");
-    expect(partyNamer({ REGENT_THREAD: "t1" })("ben")).toBe("the human");
+    expect(partyNamer(HUMAN_SHELL)("human")).toBe("you");
+    expect(partyNamer(AGENT_SHELL)("human")).toBe("the human");
+    expect(partyNamer({ REGENT_THREAD: "t1" })("human")).toBe("the human");
     expect(partyNamer(HUMAN_SHELL)("app/reviewer")).toBe("app/reviewer");
   });
 
@@ -55,23 +55,23 @@ describe("naming the human in output", () => {
         { type: "message", at, sender, body: "Hi.\nMore.", outcome: "woke" },
         partyNamer(HUMAN_SHELL),
       );
-    expect(message("ben")).toBe("10:00:00 Message from you (woke): Hi.");
+    expect(message("human")).toBe("10:00:00 Message from you (woke): Hi.");
     expect(message("app/reviewer")).toBe("10:00:00 Message from app/reviewer (woke): Hi.");
     expect(
       formatPeek(
-        { type: "message", at, sender: "ben", body: "Hi.", outcome: "woke" },
+        { type: "message", at, sender: "human", body: "Hi.", outcome: "woke" },
         partyNamer(AGENT_SHELL),
       ),
     ).toBe("10:00:00 Message from the human (woke): Hi.");
-    expect(formatPeek({ type: "turn-started", at, origin: "ben" }, partyNamer(HUMAN_SHELL))).toBe(
+    expect(formatPeek({ type: "turn-started", at, origin: "human" }, partyNamer(HUMAN_SHELL))).toBe(
       "10:00:00 turn started (you)",
     );
   });
 
-  it("lists a Message to you in `regent attention` as a message", () => {
+  it("lists a Message to you in `regent attention` under its kind", () => {
     const line = formatAttentionItem({
       id: "a1",
-      kind: "message-to-ben",
+      kind: "message-to-human",
       threadId: "t1",
       thread: "app/reviewer",
       summary: "app/reviewer sent you a Message.",
@@ -82,7 +82,7 @@ describe("naming the human in output", () => {
     });
     expect(line).not.toMatch(/\bben\b/i);
     expect(line.split("\n")[0]).toBe(
-      "2026-12-01T10:00:00.000Z  message  app/reviewer  (resolved 2026-12-01T10:05:00.000Z: You read the Message.)",
+      "2026-12-01T10:00:00.000Z  message-to-human  app/reviewer  (resolved 2026-12-01T10:05:00.000Z: You read the Message.)",
     );
   });
 });
@@ -220,7 +220,7 @@ describe("regent delegate's text", () => {
   });
 
   it("lists every target, a failed one with why, and says how each policy's Replies come", () => {
-    const all = formatDelegate(batch("all"), "ben").split("\n");
+    const all = formatDelegate(batch("all"), "human").split("\n");
     expect(all[0]).toBe("Batch batch-1 (wake all):");
     expect(all[1]).toContain("Delegated Request request-a to app/a");
     expect(all[3]).toBe("Failed: Could not create the Workspace for app/b: no disk.");
@@ -230,7 +230,7 @@ describe("regent delegate's text", () => {
     expect(formatDelegate(batch("all"), "parent").split("\n")[4]).toBe(
       "The Replies go to its Parent together, once every Request has ended. `regent requests` lists open Requests.",
     );
-    expect(formatDelegate(batch("each"), "ben").split("\n")[4]).toBe(
+    expect(formatDelegate(batch("each"), "human").split("\n")[4]).toBe(
       "Each Reply comes to your Inbox (`regent inbox`) as it comes. `regent requests` lists open Requests.",
     );
     expect(formatDelegate(batch("each"), "parent").split("\n")[4]).toBe(

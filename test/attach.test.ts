@@ -39,7 +39,7 @@ describe("Attach", () => {
         exitedAtOpen = process.exited;
       };
 
-      expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+      expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attaching",
         midTurn: false,
         rexSession: "alpha-rex",
@@ -80,7 +80,7 @@ describe("Attach", () => {
     Effect.gen(function* () {
       // `regent new --attach`, or a pre-start Hook's Attach: the Thread has had no Message.
       const { fake, regent, verbs, attachRunning, drain } = yield* setupAttach();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       const { wrapper, pi, tui } = yield* attachRunning(thread.id);
       const session = (yield* regent.show(thread.id)).session.current as string;
       // Where pi would put a new session for the Thread's cwd.
@@ -91,7 +91,7 @@ describe("Attach", () => {
 
       // The first Message reaches the TUI through the extension.
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." })).sent,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." })).sent,
       ).toMatchObject({ outcome: "woke" });
       yield* pi.received(1);
       yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
@@ -106,7 +106,7 @@ describe("Attach", () => {
       yield* wrapper.exited(0);
       yield* drain();
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Next." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Next." });
       yield* drain();
       expect(fake.processes).toHaveLength(1);
       expect(fake.latest.spec).toMatchObject({ sessionRef: session, mustResume: true });
@@ -118,9 +118,9 @@ describe("Attach", () => {
       const { fake, layout, verbs, wrapperFor, drain } = yield* setupAttach({
         projectToml: `[roles.launcher.launch]\nargs = ["--thinking", "high"]\nenv = { ROLE_VAR = "yes" }\n`,
       });
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, role: "launcher" }))
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" }, role: "launcher" }))
         .thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       yield* drain();
       const process = fake.latest;
       expect(process.spec.threadId).toBe(thread.id);
@@ -128,7 +128,7 @@ describe("Attach", () => {
       yield* process.endTurn("completed", "Did it.");
       yield* process.handled;
 
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* process.stopRequest;
       yield* process.exit(0);
       yield* layout.opened(1);
@@ -156,8 +156,8 @@ describe("Attach", () => {
       const { fake, layout, regent, verbs, attachRunning, drain } = yield* setupAttach({
         holdInterrupts: true,
       });
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
       yield* drain();
       expect(fake.processes).toHaveLength(1);
       const process = fake.latest;
@@ -198,10 +198,10 @@ describe("Attach", () => {
     () =>
       Effect.gen(function* () {
         const { fake, verbs, attachRunning, drain } = yield* setupAttach({ holdStops: true });
-        const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
         // The process has the prompt, and the delivery's effect has not returned yet.
         fake.holdNextWrites(1, "after-send");
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Only once." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Only once." });
         yield* fake.writeHeld;
         const process = fake.latest;
         expect(process.prompts).toHaveLength(1);
@@ -230,7 +230,7 @@ describe("Attach", () => {
       const { layout, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
-      expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+      expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "focused",
       });
       yield* drain();
@@ -261,8 +261,8 @@ describe("Attach", () => {
     Effect.gen(function* () {
       const { fake, layout, regent, verbs, wrapperFor, loadExtension, drain } =
         yield* setupAttach(options);
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
       yield* drain();
       expect(fake.processes).toHaveLength(1);
       const process = fake.latest;
@@ -271,7 +271,7 @@ describe("Attach", () => {
       yield* process.handled;
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
       const boundary = yield* awaitingToolBoundary(regent.peek(thread.id));
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* boundary;
 
       yield* crash(process);
@@ -332,9 +332,9 @@ describe("Attach", () => {
       const { fake, layout, regent, verbs, idleThread, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       // The Layout returns at once, and no wrapper ever reports.
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "While it opens." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "While it opens." });
       yield* drain();
       const opened = yield* Clock.currentTimeMillis;
       expect(fake.processes).toHaveLength(1);
@@ -366,21 +366,21 @@ describe("regent attach --here that never starts its TUI", () => {
       const detail = yield* regent.show(thread.id);
       expect(detail).toMatchObject({ mode: "headless", attach: null });
       expect(layout.opens).toEqual([]);
-      // Ben ran the wrapper himself, so no Layout failed.
+      // The user ran the wrapper themselves, so no Layout failed.
       expect(yield* regent.attention).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });
 
 describe("Messages to an Attached pi Thread", () => {
-  it.effect("go through the extension, and a turn Ben typed counts as his", () =>
+  it.effect("go through the extension, and a turn the user typed counts as theirs", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
 
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello TUI." })).sent.outcome,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Hello TUI." })).sent.outcome,
       ).toBe("woke");
       yield* pi.received(1);
       expect(pi.sent[0]).toMatchObject({ content: "Hello TUI.", deliverAs: "followUp" });
@@ -395,10 +395,10 @@ describe("Messages to an Attached pi Thread", () => {
       yield* drain();
       expect((yield* regent.show(thread.id)).turnState).toBe("idle");
 
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       yield* drain();
       const detail = yield* regent.show(thread.id);
-      expect(detail.recentTurns[0]?.origin).toBe("ben");
+      expect(detail.recentTurns[0]?.origin).toBe("human");
       expect(detail.recentTurns[1]).toMatchObject({ origin: "regent", status: "completed" });
       expect(fake.processes).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -409,13 +409,13 @@ describe("Messages to an Attached pi Thread", () => {
       const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       yield* drain();
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
 
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Also this.", mode: "steer" })).sent
-          .outcome,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Also this.", mode: "steer" }))
+          .sent.outcome,
       ).toBe("steer-requested");
       yield* pi.received(1);
       expect(pi.sent[0]).toMatchObject({ deliverAs: "steer" });
@@ -437,7 +437,7 @@ describe("Messages to an Attached pi Thread", () => {
       });
       const { thread } = yield* idleThread;
       const { pi, wrapper, tui } = yield* attachRunning(thread.id);
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       yield* drain();
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
 
@@ -448,7 +448,7 @@ describe("Messages to an Attached pi Thread", () => {
         token: wrapper.env.REGENT_TOKEN,
         session: tui.args[1]!,
       });
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First.", mode: "steer" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First.", mode: "steer" });
       yield* adapter.received(1);
       adapter.socket.pause();
 
@@ -456,7 +456,7 @@ describe("Messages to an Attached pi Thread", () => {
       const count = 40;
       const padding = "x".repeat(20_000);
       for (let i = 1; i <= count; i++) {
-        yield* verbs.ben.send({
+        yield* verbs.human.send({
           to: { ref: thread.id },
           body: `Steer ${i}. ${padding}`,
           mode: "steer",
@@ -483,12 +483,12 @@ describe("Messages to an Attached pi Thread", () => {
       const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       yield* drain();
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
 
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Stop now.", mode: "interrupt" }))
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Stop now.", mode: "interrupt" }))
           .sent.outcome,
       ).toBe("interrupt-requested");
       yield* pi.aborted(1);
@@ -503,27 +503,27 @@ describe("Messages to an Attached pi Thread", () => {
       const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       yield* drain();
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
       yield* pi.received(1);
-      // Ben's Esc drops the unread steer, and holds the Inbox until he speaks again.
+      // The user's Esc drops the unread steer, and holds the Inbox until they speak again.
       yield* pi.settles(true);
       yield* drain();
       // Still pending once the Daemon is idle: nothing pushed it again.
       expect(yield* regent.messages(thread.id)).toContainEqual(["Steer me.", "queued", "pending"]);
       expect(pi.sent).toHaveLength(1);
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       yield* pi.settles();
       yield* pi.received(2);
       expect(pi.sent[1]!.content).toBe("Steer me.");
     }).pipe(Effect.scoped),
   );
 
-  // #114: pi reports what Ben types as `input`, which may start no turn (pi queues input behind
-  // a running one). This test sends `input` alone, so only the ledger's `ben-spoke` can release.
-  it.effect("input Ben types releases what the Thread's Child held, and delivers it", () =>
+  // #114: pi reports what the user types as `input`, which may start no turn (pi queues input behind
+  // a running one). This test sends `input` alone, so only the ledger's `human-spoke` can release.
+  it.effect("input the user types releases what the Thread's Child held, and delivers it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({ config: "wake_budget = 1\n" });
       const { fake, regent, drain } = fixture;
@@ -556,8 +556,8 @@ describe("the pi extension", () => {
       const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
-      yield* pi.benTypes;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Later." });
+      yield* pi.humanTypes;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Later." });
       // `/quit` during pi's settle: the answer is whole, but pi reports the run aborted.
       yield* pi.emit("message_end", {
         message: { role: "assistant", content: "All done.", stopReason: "stop" },
@@ -566,34 +566,36 @@ describe("the pi extension", () => {
       yield* drain();
       const detail = yield* regent.show(thread.id);
       expect(detail.recentTurns[0]).toMatchObject({ status: "completed", finalText: "All done." });
-      // Not Ben's stop, so the Inbox is not held.
+      // Not the user's stop, so the Inbox is not held.
       yield* pi.received(1);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("holds the Inbox after Ben's Esc even when pi leaves out agent_settled.aborted", () =>
-    Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
-      const { thread } = yield* idleThread;
-      const { pi } = yield* attachRunning(thread.id);
-      yield* pi.benTypes;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Wait for Ben." });
-      yield* pi.emit("message_end", {
-        message: { role: "assistant", content: "", stopReason: "aborted" },
-      });
-      yield* pi.emit("turn_end", { outcome: "aborted" });
-      yield* pi.emit("agent_settled", {});
-      yield* drain();
-      const detail = yield* regent.show(thread.id);
-      expect(detail.recentTurns[0]).toMatchObject({ status: "interrupted" });
-      // Still pending once the Daemon is idle: nothing pushed it.
-      expect(yield* regent.messages(thread.id)).toContainEqual([
-        "Wait for Ben.",
-        "queued",
-        "pending",
-      ]);
-      expect(pi.sent).toHaveLength(0);
-    }).pipe(Effect.scoped),
+  it.effect(
+    "holds the Inbox after the user's Esc even when pi leaves out agent_settled.aborted",
+    () =>
+      Effect.gen(function* () {
+        const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+        const { thread } = yield* idleThread;
+        const { pi } = yield* attachRunning(thread.id);
+        yield* pi.humanTypes;
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Wait for the user." });
+        yield* pi.emit("message_end", {
+          message: { role: "assistant", content: "", stopReason: "aborted" },
+        });
+        yield* pi.emit("turn_end", { outcome: "aborted" });
+        yield* pi.emit("agent_settled", {});
+        yield* drain();
+        const detail = yield* regent.show(thread.id);
+        expect(detail.recentTurns[0]).toMatchObject({ status: "interrupted" });
+        // Still pending once the Daemon is idle: nothing pushed it.
+        expect(yield* regent.messages(thread.id)).toContainEqual([
+          "Wait for the user.",
+          "queued",
+          "pending",
+        ]);
+        expect(pi.sent).toHaveLength(0);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("follows a session switch in the Attached TUI", () =>
@@ -618,7 +620,7 @@ describe("the pi extension", () => {
       yield* drain();
       expect(detail.session.superseded).toContain(process.sessionRef);
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "In the new session." })).sent
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "In the new session." })).sent
           .outcome,
       ).toBe("woke");
       yield* next.received(1);
@@ -634,13 +636,13 @@ describe("the pi extension", () => {
           yield* setupAttach();
         const { thread, process } = yield* idleThread;
         const { pi, wrapper } = yield* attachRunning(thread.id);
-        yield* pi.benTypes;
+        yield* pi.humanTypes;
         yield* drain();
         expect((yield* regent.show(thread.id)).turnState).toBe("working");
         // pi is steered while Attached, so this delivery is under way until pi reads it.
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
         yield* pi.received(1);
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Queued.", mode: "queue" });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Queued.", mode: "queue" });
         yield* drain();
         expect(yield* regent.messages(thread.id)).toContainEqual([
           "Queued.",
@@ -676,7 +678,7 @@ describe("Detach", () => {
       const { fake, regent, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       yield* drain();
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
 
@@ -689,24 +691,24 @@ describe("Detach", () => {
       expect(fake.latest.prompts[0]).toMatch(/Continue where you left off/);
       const detail = yield* regent.show(thread.id);
       expect(detail.mode).toBe("headless");
-      expect(detail.recentTurns.find((turn) => turn.origin === "ben")).toMatchObject({
+      expect(detail.recentTurns.find((turn) => turn.origin === "human")).toMatchObject({
         status: "interrupted",
       });
     }).pipe(Effect.scoped),
   );
 
   it.effect(
-    "leaves a Thread idle after Ben stopped its turn, and holds its Inbox until he speaks",
+    "leaves a Thread idle after the user stopped its turn, and holds its Inbox until they speak",
     () =>
       Effect.gen(function* () {
         const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
         const { thread } = yield* idleThread;
         const { pi, wrapper } = yield* attachRunning(thread.id);
-        yield* pi.benTypes;
+        yield* pi.humanTypes;
         yield* drain();
         expect((yield* regent.show(thread.id)).turnState).toBe("working");
         expect(
-          (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Queued for later." })).sent
+          (yield* verbs.human.send({ to: { ref: thread.id }, body: "Queued for later." })).sent
             .outcome,
         ).toBe("queued");
 
@@ -719,9 +721,9 @@ describe("Detach", () => {
         expect(fake.processes).toHaveLength(1);
         expect(pi.sent).toHaveLength(0);
 
-        // Ben speaking releases them.
+        // The user speaking releases them.
         expect(
-          (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Now go." })).sent.outcome,
+          (yield* verbs.human.send({ to: { ref: thread.id }, body: "Now go." })).sent.outcome,
         ).toBe("woke");
         yield* drain();
         expect(fake.processes).toHaveLength(2);
@@ -734,14 +736,14 @@ describe("Detach", () => {
     Effect.gen(function* () {
       const { fake, layout, verbs, idleThread, wrapperFor, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
       yield* wrapper.started;
       // The TUI's Adapter never connected, so the Message waited.
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Waited for you." })).sent.outcome,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Waited for you." })).sent.outcome,
       ).toBe("queued");
       yield* wrapper.exited(0);
       yield* drain();
@@ -754,7 +756,7 @@ describe("Detach", () => {
     Effect.gen(function* () {
       const { layout, verbs, idleThread, wrapperFor, here, dispatch } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
@@ -777,13 +779,13 @@ describe("Detach", () => {
     Effect.gen(function* () {
       const { fake, layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
       // A pid no process has: the TUI and its wrapper were killed with the Rex block.
       yield* wrapper.startedAs(2_147_483_000, "never");
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "After the TUI." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "After the TUI." });
       yield* drain();
       const started = yield* Clock.currentTimeMillis;
       expect(fake.processes).toHaveLength(1);
@@ -889,7 +891,7 @@ describe("Detach settles what the TUI's Adapter was handed (#414)", () => {
       const setup = yield* setupAttach();
       const { thread } = yield* setup.idleThread;
       const { pi, wrapper } = yield* setup.attachRunning(thread.id);
-      yield* setup.verbs.ben.send({ to: { ref: thread.id }, body });
+      yield* setup.verbs.human.send({ to: { ref: thread.id }, body });
       yield* pi.received(1);
       yield* setup.drain();
       const asked: Array<string> = [];
@@ -949,7 +951,7 @@ describe("Detach settles what the TUI's Adapter was handed (#414)", () => {
       yield* wrapper.exited(0);
       yield* Deferred.await(asked);
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Second." })).sent.outcome,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Second." })).sent.outcome,
       ).toBe("queued");
       expect(fake.processes).toHaveLength(1);
       yield* Deferred.succeed(verdict, undefined);

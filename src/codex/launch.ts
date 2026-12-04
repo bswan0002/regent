@@ -10,7 +10,7 @@
  * (`apps/server/src/provider/codexLaunchArgs.ts:19-28`, commit 73c1866), so the reserved list
  * is regent's own: the flags that pick the transport and socket, which the Driver and an
  * attached TUI rely on, its authentication, the model regent sets, and the ones that print and
- * exit or sign Ben out.
+ * exit or sign the user out.
  */
 import type { AttachSpec } from "../harness/HarnessDefinition.ts";
 import { makeRoleLaunch } from "../harness/roleLaunch.ts";
@@ -57,7 +57,7 @@ export const buildAppServerArgs = (launchArgs: ReadonlyArray<string>): ReadonlyA
 /**
  * The TUI that Attach opens (#60, ADR-0012): `codex resume` as a second client of the Thread's
  * running app-server, in the Workspace. The model and effort are the Thread's, because the TUI
- * sends Ben's typed turns with its own, which would otherwise come from Ben's `~/.codex`. The
+ * sends the user's typed turns with its own, which would otherwise come from the user's `~/.codex`. The
  * Role's args went to the app-server, which already applies them, so the TUI gets none.
  */
 export const buildAttachArgs = (spec: AttachSpec): ReadonlyArray<string> => {

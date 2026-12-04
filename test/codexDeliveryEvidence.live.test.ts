@@ -20,7 +20,7 @@
  * Codex's, not regent's. The last case runs regent's reader (`src/codex/evidence.ts`, #416) on
  * the same leftover.
  *
- * Deviation from #408: it runs on Ben's `~/.codex`, as `attachCodex.live.test.ts` does, not a
+ * Deviation from #408: it runs on the user's `~/.codex`, as `attachCodex.live.test.ts` does, not a
  * scratch `CODEX_HOME`, which would hold no ChatGPT login; auth.json is not copied. Each case
  * archives the thread it created. The cwd is a temp folder outside git: the app-server asks no
  * one to trust it.

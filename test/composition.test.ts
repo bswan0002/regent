@@ -78,17 +78,17 @@ describe("the command catalogue", () => {
       for (const operation of catalogue.operations) {
         expect(served.get(operation.name)).toBe(operation);
       }
-      // Ben-only is read from the operations the Daemon registers.
-      const benOnly = modules.flatMap((module) =>
-        Object.entries(module.commands ?? {}).filter(([, handler]) => handler.operation?.benOnly),
+      // Which commands are user-only is read from the operations the Daemon registers.
+      const humanOnly = modules.flatMap((module) =>
+        Object.entries(module.commands ?? {}).filter(([, handler]) => handler.operation?.humanOnly),
       );
-      expect(benOnly.map(([name]) => name).toSorted()).toEqual([
+      expect(humanOnly.map(([name]) => name).toSorted()).toEqual([
         "approval.answer",
         "thread.set",
         "wake.budget.reset",
         "workspace.remove",
       ]);
-      // A Hook may send none of those, nor answer a Question or mark Ben's Inbox read (ADR-0015).
+      // A Hook may send none of those, nor answer a Question or mark the user's Inbox read (ADR-0015).
       const hookForbidden = modules.flatMap((module) =>
         Object.entries(module.commands ?? {}).filter(
           ([, handler]) => handler.operation?.hookForbidden,
@@ -97,6 +97,7 @@ describe("the command catalogue", () => {
       expect(hookForbidden.map(([name]) => name).toSorted()).toEqual([
         "approval.answer",
         "ben.inbox.read",
+        "human.inbox.read",
         "question.answer",
         "thread.set",
         "wake.budget.reset",

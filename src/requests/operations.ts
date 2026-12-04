@@ -6,9 +6,9 @@ import { commandOperation, queryOperation, streamOperation } from "../engine/Ope
 import { WakePolicy } from "../threads/operations.ts";
 import type { HarnessReminderKind } from "./reminder.ts";
 
-/** `regent_ask`: a Thread asks its Parent, or Ben without one, a Question (#51). */
+/** `regent_ask`: a Thread asks its Parent, or the user without one, a Question (#51). */
 export const QUESTION_ASK = "question.ask";
-/** `regent_answer` and `regent answer`: the Parent or Ben answers a Question; the first wins. */
+/** `regent_answer` and `regent answer`: the Parent or the user answers a Question; the first wins. */
 export const QUESTION_ANSWER = "question.answer";
 /** Stops a Thread and everything below it (#50): `regent stop` and `regent_stop`. */
 export const THREAD_STOP = "thread.stop";
@@ -23,7 +23,7 @@ export const REQUEST_FAIL = "request.fail";
 export const REQUEST_GET = "request.get";
 /** `regent wait`: the endings of one Request, or of every Request in one Batch (#387). */
 export const REQUEST_WAIT = "request.wait";
-/** Open Requests: an agent's outgoing ones, or the fleet's for Ben. */
+/** Open Requests: an agent's outgoing ones, or the fleet's for the user. */
 export const REQUEST_LIST = "request.list";
 /**
  * The context reminder an Adapter injects after its Harness compacts or starts a new session
@@ -53,7 +53,7 @@ export type StopResult = typeof StopResult.Type;
 export const ThreadStop = commandOperation(THREAD_STOP, {
   payload: Schema.Struct({
     reason: Schema.optionalKey(Schema.String),
-    /** An agent stopping a Thread below it. Absent: Ben. */
+    /** An agent stopping a Thread below it. Absent: the user. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: StopResult,
@@ -101,7 +101,7 @@ export const RequestFail = commandOperation(REQUEST_FAIL, {
 /** What `regent_ask` returns at once. */
 const AskResult = Schema.Struct({
   questionId: Schema.String,
-  /** Who was asked: the Parent as `project/name`, or `ben`. */
+  /** Who was asked: the Parent as `project/name`, or `human`. */
   to: Schema.String,
   next: Schema.String,
 });
@@ -124,7 +124,7 @@ export const QuestionAnswer = commandOperation(QUESTION_ANSWER, {
   payload: Schema.Struct({
     questionId: Schema.String,
     answer: Schema.String,
-    /** The Parent answering. Absent: Ben. */
+    /** The Parent answering. Absent: the user. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: AnswerResult,
@@ -134,7 +134,7 @@ export const QuestionAnswer = commandOperation(QUESTION_ANSWER, {
 export const RequestView = Schema.Struct({
   id: Schema.String,
   kind: RequestKind,
-  /** `ben`, or the requesting Thread as `project/name`. */
+  /** `human`, or the requesting Thread as `project/name`. */
   requester: Schema.String,
   requesterId: Schema.NullOr(Schema.String),
   responder: Schema.String,
@@ -155,7 +155,7 @@ export type RequestView = typeof RequestView.Type;
 
 export const BatchView = Schema.Struct({
   batchId: Schema.String,
-  /** `ben`, or the requesting Thread as `project/name`. */
+  /** `human`, or the requesting Thread as `project/name`. */
   requester: Schema.String,
   requesterId: Schema.NullOr(Schema.String),
   wake: WakePolicy,
@@ -170,7 +170,7 @@ export const RequestGet = queryOperation(REQUEST_GET, {
   input: Schema.Struct({
     /** A Request id, or a Batch id. */
     requestId: Schema.String,
-    /** An agent asking: it sees only Requests it sent or serves, and Batches it sent. Absent: Ben. */
+    /** An agent asking: it sees only Requests it sent or serves, and Batches it sent. Absent: the user. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: Schema.Union([RequestView, BatchView]),

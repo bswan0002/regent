@@ -23,7 +23,7 @@ describe("an Attach's dry run", () => {
         const { thread: parent } = yield* idleThread;
         const { wrapper, tui } = yield* attachRunning(parent.id);
         const child = single(
-          (yield* verbs.ben.delegate({
+          (yield* verbs.human.delegate({
             where: { project: "alpha" },
             task: "Review it.",
             role: "general",
@@ -105,7 +105,7 @@ describe("an Attach's dry run", () => {
               }),
             ).pipe(Effect.orDie),
       );
-      yield* verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
+      yield* verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
       yield* layout.opened(1);
       const [dryRun] = asked as ReadonlyArray<typeof AttachDryRun.result.Type>;
       expect(dryRun!.request).toEqual(layout.opens[0]!.request);
@@ -132,7 +132,7 @@ describe("an Attach's dry run", () => {
               Effect.ensuring(Deferred.succeed(ended, undefined)),
             ),
       );
-      yield* verbs.ben.create({ where: { project: "alpha" }, name: "trigger" });
+      yield* verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
       const client = yield* Deferred.await(left);
       yield* Deferred.await(ended);
       const refused = yield* rejected(client.query(AttachDryRun, { threadId: thread.id }));
@@ -150,9 +150,9 @@ describe("the Layout a dry run names", () => {
       });
       const born = (role?: string) =>
         Effect.gen(function* () {
-          const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, role: role }))
+          const thread = (yield* verbs.human.create({ where: { project: "alpha" }, role: role }))
             .thread;
-          yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+          yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
           yield* drain();
           expect(fake.latest.spec.threadId).toBe(thread.id);
           yield* fake.latest.startTurn;
@@ -185,7 +185,7 @@ describe("a dry run of a Thread an Attach would not open", () => {
       yield* attachRunning(thread.id);
       const dryRun = yield* regent.query("attach.dry-run", { threadId: thread.id });
       expect(dryRun.instead).toEqual({ outcome: "focused", block: "block:test" });
-      expect(dryRun.request).toMatchObject({ requestedBy: "ben", focus: true });
+      expect(dryRun.request).toMatchObject({ requestedBy: "human", focus: true });
       expect(
         (yield* regent.query("attach.dry-run", { threadId: thread.id, focus: false })).instead,
       ).toEqual({ outcome: "attached", block: "block:test" });
@@ -196,9 +196,9 @@ describe("a dry run of a Thread an Attach would not open", () => {
   it.effect("refuses a Thread the Attach would refuse, with the Attach's reason", () =>
     Effect.gen(function* () {
       const { regent, verbs } = yield* setupAttach();
-      const archived = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const archived = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* regent.archive(archived.id);
-      const attach = yield* rejected(verbs.ben.attach({ thread: { ref: archived.id } }));
+      const attach = yield* rejected(verbs.human.attach({ thread: { ref: archived.id } }));
       const dryRun = yield* rejected(regent.query("attach.dry-run", { threadId: archived.id }));
       expect(attach.error.message).toMatch(/is archived and cannot be Attached/);
       expect(dryRun.error.message).toBe(attach.error.message);
@@ -248,7 +248,7 @@ describe("regent attach --dry-run", () => {
         expect(typed.stderr).toBe("");
         expect(JSON.parse(typed.stdout)).toMatchObject({
           layout: { kind: "default" },
-          request: { origin: { block: "block:typed-in" }, requestedBy: "ben", focus: true },
+          request: { origin: { block: "block:typed-in" }, requestedBy: "human", focus: true },
         });
 
         const named = yield* run(

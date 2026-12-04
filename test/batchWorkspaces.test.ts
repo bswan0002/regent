@@ -49,7 +49,7 @@ const FAILED_B = "Could not create the Workspace for alpha/b:";
 /** A pi Thread with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
       .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);

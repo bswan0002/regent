@@ -7,7 +7,7 @@
 # to stdout only what the Daemon returns as `hookOutput`, which only SessionStart (the context
 # reminder after compaction or /clear) and UserPromptSubmit (quiet Messages that join the turn)
 # get, both as `additionalContext`, because Claude Code reads some hooks' stdout (PermissionRequest
-# takes it as an answer, which withdraws the request regent would show Ben as an Approval). It
+# takes it as an answer, which withdraws the request regent would show the user as an Approval). It
 # always exits 0, so a Daemon that is down never blocks a turn.
 #
 # It speaks the Daemon socket protocol (src/protocol.ts): a hello frame, then one

@@ -79,7 +79,7 @@ const busyOldDaemon = (next: Versions = NEW_BUILD) =>
     const created = (yield* old.dispatch("thread.create", { cwd: old.dir("alpha") })) as {
       id: string;
     };
-    yield* old.verbs.ben.send({ to: { ref: created.id }, body: "Work." });
+    yield* old.verbs.human.send({ to: { ref: created.id }, body: "Work." });
     yield* old.drain();
     expect(old.pi.prompts).toHaveLength(1);
     return {
@@ -108,7 +108,7 @@ const codexAttachedOldDaemon = (next: Versions) =>
         dirs: { root, stateDir },
       });
       const { thread } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();

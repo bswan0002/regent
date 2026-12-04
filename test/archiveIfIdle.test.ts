@@ -20,7 +20,7 @@ const busy = (result: ArchiveResult) => result.busy.map((item) => [item.thread, 
 /** A Thread with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
       .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
@@ -139,7 +139,7 @@ describe("archive --if-idle", () => {
       const { fake, regent, drain, idleThread, attachRunning } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
-      yield* pi.benTypes;
+      yield* pi.humanTypes;
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
       // The block closed mid-turn: what a post-detach Hook runs right after.
       yield* wrapper.exited(129);
@@ -163,7 +163,7 @@ describe("archive --if-idle", () => {
       const { fake, regent, verbs, drain, idleThread, attachRunning } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const kid = single(
-        (yield* verbs.ben.delegate({
+        (yield* verbs.human.delegate({
           where: { project: "alpha" },
           task: "Investigate.",
           name: "kid",
@@ -186,7 +186,7 @@ describe("archive --if-idle", () => {
   it.effect("succeeds unchanged on a Thread already archived, so a replay is harmless", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const thread = (yield* fixture.verbs.ben.create({
+      const thread = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "advisor",
       })).thread;
@@ -207,7 +207,7 @@ describe("archive --if-idle", () => {
       const { run } = makeCli(fixture);
       const cli = (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
       const advisor = yield* agent(fixture, "advisor");
-      yield* fixture.verbs.ben.send({ to: { ref: advisor.thread.id }, body: "One more thing." });
+      yield* fixture.verbs.human.send({ to: { ref: advisor.thread.id }, body: "One more thing." });
       yield* fixture.drain();
       expect(advisor.process.prompts).toHaveLength(2);
       yield* advisor.process.startTurn;

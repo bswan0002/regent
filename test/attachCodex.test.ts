@@ -18,7 +18,7 @@ const attachedThread = Effect.gen(function* () {
   const setup = yield* setupAttach({ harness: "codex" });
   const { layout, regent, verbs, idleThread, wrapperFor, drain } = setup;
   const { thread, process } = yield* idleThread;
-  yield* verbs.ben.attach({ thread: { ref: thread.id } });
+  yield* verbs.human.attach({ thread: { ref: thread.id } });
   yield* drain();
   expect(layout.opens).toHaveLength(1);
   const wrapper = wrapperFor(layout.opens[0]!.request);
@@ -69,8 +69,8 @@ describe("Attach for Codex", () => {
       const { fake, layout, regent, verbs, wrapperFor, drain } = yield* setupAttach({
         harness: "codex",
       });
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attaching",
         midTurn: false,
       });
@@ -88,7 +88,7 @@ describe("Attach for Codex", () => {
       expect((yield* regent.show(thread.id)).session.current).toBe(process.sessionRef);
 
       // `regent new --attach` then sends the first Message, which runs on the same process.
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       yield* drain();
       expect(process.prompts).toHaveLength(1);
       expect(fake.processes).toHaveLength(1);
@@ -98,7 +98,7 @@ describe("Attach for Codex", () => {
   it.effect("delivers Messages through the shared process, and its turns show in the TUI", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, thread, process, drain } = yield* attachedThread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Second task." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Second task." });
       yield* drain();
       expect(process.prompts).toHaveLength(2);
       yield* process.startTurn;
@@ -112,20 +112,20 @@ describe("Attach for Codex", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records Ben's Esc as an interrupted turn that holds the Inbox", () =>
+  it.effect("records the user's Esc as an interrupted turn that holds the Inbox", () =>
     Effect.gen(function* () {
       const { regent, verbs, thread, process, drain } = yield* attachedThread;
-      yield* process.startTurnByBen;
+      yield* process.startTurnByHuman;
       yield* process.handled;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Wait for Ben." });
-      yield* process.endTurnByBen;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Wait for the user." });
+      yield* process.endTurnByHuman;
       yield* process.handled;
       yield* drain();
       const detail = yield* regent.show(thread.id);
-      expect(detail.recentTurns[0]).toMatchObject({ origin: "ben", status: "interrupted" });
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "human", status: "interrupted" });
       // The Daemon is idle and the Message is still pending: nothing delivered it.
       expect(yield* regent.messages(thread.id)).toContainEqual([
-        "Wait for Ben.",
+        "Wait for the user.",
         "queued",
         "pending",
       ]);
@@ -161,7 +161,7 @@ describe("Attach for Codex", () => {
   it.effect("focuses the TUI of an already Attached Thread", () =>
     Effect.gen(function* () {
       const { layout, verbs, thread, drain } = yield* attachedThread;
-      expect((yield* verbs.ben.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+      expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "focused",
       });
       yield* drain();
@@ -176,7 +176,7 @@ describe("Attach for Codex", () => {
         harness: "codex",
       });
       const { thread, process } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* drain();
       expect(layout.opens).toHaveLength(1);
       // Not with advance: the Detach arms the idle timer, which would then stop the process.
@@ -199,7 +199,7 @@ describe("Detach for Codex", () => {
       const detail = yield* regent.show(thread.id);
       expect(detail).toMatchObject({ mode: "headless", lease: null, attach: null });
       // The next Message starts a new app-server, which serves no TUI.
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "After the crash." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "After the crash." });
       yield* drain();
       expect(fake.processes).toHaveLength(2);
       expect(fake.latest.prompts).toHaveLength(1);
@@ -219,7 +219,7 @@ describe("Detach for Codex", () => {
       expect(process.tui).toEqual([true, false]);
       expect(process.stopRequested).toBe(false);
 
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "After the TUI." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "After the TUI." });
       yield* drain();
       expect(process.prompts).toHaveLength(2);
       expect(fake.processes).toHaveLength(1);
@@ -237,7 +237,7 @@ describe("Detach for Codex", () => {
           asked.push(delivery.deliveryId);
           return "unread";
         });
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Still on the app-server." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Still on the app-server." });
         yield* drain();
         expect(process.prompts).toHaveLength(2);
 
@@ -261,7 +261,7 @@ describe("Detach for Codex", () => {
   it.effect("leaves a turn running in the app-server when the TUI closes mid-turn", () =>
     Effect.gen(function* () {
       const { regent, thread, process, wrapper, drain } = yield* attachedThread;
-      yield* process.startTurnByBen;
+      yield* process.startTurnByHuman;
       yield* process.handled;
       yield* wrapper.exited(0);
       yield* drain();

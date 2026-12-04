@@ -1,5 +1,5 @@
 /**
- * How the CLI fails: as JSON with `--json`, and with refusals outside Ben's own shell. These run
+ * How the CLI fails: as JSON with `--json`, and with refusals outside the user's own shell. These run
  * in-process (`cliInProcess.ts`) and spawn nothing. A refusal runs in a state directory with no
  * Daemon, so a command that reached for one would ask the launcher stand-in to start it.
  */
@@ -126,7 +126,7 @@ const AGENT_SHELL =
 const HOOK_SHELL = `This shell belongs to a regent Hook (${HOOK_CREDENTIAL_VARIABLE} is set), so regent acts for the Hook, not the human.`;
 const UNPROVEN = `${AGENT_SHELL} It cannot prove which Thread it is either. Agents send Messages with the regent_send tool.`;
 
-/** The shells that are not Ben's, as `shellIdentity` tells them apart. */
+/** The shells that are not the user's, as `shellIdentity` tells them apart. */
 const SHELLS = {
   /** A Claude agent's tool call: it proves its Thread with its session. */
   agent: { REGENT_THREAD: "thread-1", REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" },
@@ -140,7 +140,7 @@ type Shell = keyof typeof SHELLS;
 
 const onlyTheHuman = (what: string) => `Only the human can ${what}, from their own shell.`;
 
-/** The refusals of something only Ben may do, in every shell but his, worded for whose it is. */
+/** The refusals of something only the user may do, in every shell but theirs, worded for whose it is. */
 const inEveryOtherShell = (what: string): Record<Shell, string> => ({
   agent: `${AGENT_SHELL} ${onlyTheHuman(what)}`,
   unproven: `${AGENT_SHELL} ${onlyTheHuman(what)}`,
@@ -155,7 +155,7 @@ const REFUSALS: ReadonlyArray<readonly [ReadonlyArray<string>, Partial<Record<Sh
   // #188: an agent must not take down the Daemon every Thread runs in.
   [["daemon", "stop"], inEveryOtherShell("stop the Daemon")],
   [["daemon", "restart"], inEveryOtherShell("restart the Daemon")],
-  // Ben speaking resets the Wake budget, so an agent could reset its own.
+  // The user speaking resets the Wake budget, so an agent could reset its own.
   [["budget", "lead", "--reset"], inEveryOtherShell("reset a Wake budget")],
   // A Hook never answers a Question (ADR-0015); an agent answers its own through the Daemon.
   [["answer", "q-1", "yes"], { hook: `${HOOK_SHELL} ${onlyTheHuman("answer a Question")}` }],
@@ -170,14 +170,14 @@ const REFUSALS: ReadonlyArray<readonly [ReadonlyArray<string>, Partial<Record<Sh
   // `--here` runs a TUI in this terminal, which must not be an agent's tool call.
   [["attach", "worker", "--here"], inEveryOtherShell("run a Thread's TUI with --here")],
   [["new", "--attach", "--here"], inEveryOtherShell("run a Thread's TUI with --here")],
-  // A shell that cannot prove its Thread sends nothing, rather than send as Ben.
+  // A shell that cannot prove its Thread sends nothing, rather than send as the user.
   [["send", "lead", "hi"], { unproven: UNPROVEN }],
   // An agent may rename or archive only its descendants (#272), so it must prove which it is.
   [["rename", "lead", "boss"], { unproven: UNPROVEN }],
   [["archive", "lead"], { unproven: UNPROVEN }],
 ];
 
-describe("regent outside Ben's own shell", () => {
+describe("regent outside the user's own shell", () => {
   it.effect.each(
     REFUSALS.flatMap(([args, refusals]) =>
       Object.entries(refusals).map(([shell, message]) => ({

@@ -4,29 +4,29 @@ import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { commandOperation, queryOperation } from "../engine/Operation.ts";
 import { AttentionItemView } from "./attention.ts";
 
-export const BEN_RECEIVE = "ben.receive";
-export const BEN_INBOX_READ = "ben.inbox.read";
+export const HUMAN_RECEIVE = "human.receive";
+export const HUMAN_INBOX_READ = "human.inbox.read";
 export const ATTENTION_LIST = "attention.list";
-export const BEN_INBOX = "ben.inbox";
+export const HUMAN_INBOX = "human.inbox";
 
-const BenReceiveResult = Schema.Struct({
+const HumanReceiveResult = Schema.Struct({
   messageId: Schema.String,
-  /** Always `delivered`: Ben's Inbox takes every Message at once. */
+  /** Always `delivered`: the user's Inbox takes every Message at once. */
   outcome: Schema.Literal("delivered"),
 });
-export type BenReceiveResult = typeof BenReceiveResult.Type;
+export type HumanReceiveResult = typeof HumanReceiveResult.Type;
 
-/** An agent's Message to `ben`, from `regent_send`. */
-export const BenReceive = commandOperation(BEN_RECEIVE, {
+/** An agent's Message to `human`, from `regent_send`. */
+export const HumanReceive = commandOperation(HUMAN_RECEIVE, {
   payload: Schema.Struct({
     from: AgentCredentials,
     body: Schema.String.check(Schema.isNonEmpty()),
   }),
-  result: BenReceiveResult,
+  result: HumanReceiveResult,
 });
 
-/** `regent inbox` marks what it showed as read. A Hook reads Ben's Inbox without marking it. */
-export const BenInboxRead = commandOperation(BEN_INBOX_READ, {
+/** `regent inbox` marks what it showed as read. A Hook reads the user's Inbox without marking it. */
+export const HumanInboxRead = commandOperation(HUMAN_INBOX_READ, {
   hookForbidden: true,
   payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
   result: Schema.Struct({ read: Schema.Array(Schema.String) }),
@@ -37,7 +37,7 @@ export const AttentionList = queryOperation(ATTENTION_LIST, {
   result: Schema.Struct({ items: Schema.Array(AttentionItemView) }),
 });
 
-const BenMessageView = Schema.Struct({
+const HumanMessageView = Schema.Struct({
   id: Schema.String,
   /** The sending Thread as `project/name`. */
   from: Schema.String,
@@ -46,9 +46,28 @@ const BenMessageView = Schema.Struct({
   createdAt: Schema.String,
   readAt: Schema.NullOr(Schema.String),
 });
-export type BenMessageView = typeof BenMessageView.Type;
+export type HumanMessageView = typeof HumanMessageView.Type;
 
-export const BenInbox = queryOperation(BEN_INBOX, {
+export const HumanInbox = queryOperation(HUMAN_INBOX, {
   input: Schema.Struct({ all: Schema.optionalKey(Schema.Boolean) }),
-  result: Schema.Struct({ messages: Schema.Array(BenMessageView) }),
+  result: Schema.Struct({ messages: Schema.Array(HumanMessageView) }),
+});
+
+/**
+ * The same operations under their names from before #477. An Adapter of another build works
+ * while the protocol matches, and an older CLI works against a newer Daemon, so they still send
+ * these.
+ */
+export const LegacyHumanReceive = commandOperation("ben.receive", {
+  payload: HumanReceive.payload,
+  result: HumanReceive.result,
+});
+export const LegacyHumanInboxRead = commandOperation("ben.inbox.read", {
+  hookForbidden: true,
+  payload: HumanInboxRead.payload,
+  result: HumanInboxRead.result,
+});
+export const LegacyHumanInbox = queryOperation("ben.inbox", {
+  input: HumanInbox.input,
+  result: HumanInbox.result,
 });

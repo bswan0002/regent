@@ -26,8 +26,8 @@ const pairWith = (size: number, piOptions: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
     const fixture = yield* withBudget(size, piOptions);
     const { verbs, wake, linkOf, drain } = fixture;
-    const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-    const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+    const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+    const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
     const processA = yield* wake(a.id);
     const processB = yield* wake(b.id);
     yield* processB.startTurn;
@@ -53,10 +53,10 @@ const pairWith = (size: number, piOptions: FakeDriverOptions = {}) =>
 const pair = pairWith(2);
 
 describe("the Wake budget", () => {
-  it.effect("each Wake by an unsolicited Message spends one; ben's never do", () =>
+  it.effect("each Wake by an unsolicited Message spends one; human's never do", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA, finishTurn, drain } = yield* pair;
-      // b's first turn came from Ben's Message and spent nothing.
+      // b's first turn came from the user's Message and spent nothing.
       expect(yield* regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 2, wakeBudget: 2 });
 
       expect((yield* fromA("one")).text).toMatch(/^Delivered/);
@@ -143,7 +143,7 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Message from Ben resets it and releases the held Messages, which go free", () =>
+  it.effect("a Message from the user resets it and releases the held Messages, which go free", () =>
     Effect.gen(function* () {
       const { regent, verbs, b, processB, fromA, finishTurn, drain, fromAWoken } = yield* pair;
       for (const body of ["one", "two"]) {
@@ -152,7 +152,9 @@ describe("the Wake budget", () => {
       }
       yield* fromA("held");
 
-      expect((yield* verbs.ben.send({ to: { ref: b.id }, body: "Carry on." })).sent).toMatchObject({
+      expect(
+        (yield* verbs.human.send({ to: { ref: b.id }, body: "Carry on." })).sent,
+      ).toMatchObject({
         outcome: "woke",
       });
       yield* drain();
@@ -189,7 +191,7 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a reset leaves a stopped Thread's Inbox held until Ben speaks to it (#117)", () =>
+  it.effect("a reset leaves a stopped Thread's Inbox held until the user speaks to it (#117)", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA, dispatch, drain } = yield* pair;
       yield* dispatch("thread.stop", {}, b.id);
@@ -207,21 +209,24 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a budget raised in the config keeps holding Messages until Ben releases them", () =>
-    Effect.gen(function* () {
-      const { regent, b, processB, fromA, finishTurn, configDir, drain, fromAWoken } = yield* pair;
-      for (const body of ["one", "two"]) {
-        yield* fromAWoken(body);
-        yield* finishTurn;
-      }
-      yield* fromA("first");
-      NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), "wake_budget = 5\n");
-      // A later Message from a must not pass its held earlier one.
-      expect((yield* fromA("second")).text).toMatch(/^Held/);
-      yield* drain();
-      expect(processB.prompts).toHaveLength(3);
-      expect(yield* regent.show(b.id)).toMatchObject({ heldCount: 2, wakeBudgetLeft: 3 });
-    }).pipe(Effect.scoped),
+  it.effect(
+    "a budget raised in the config keeps holding Messages until the user releases them",
+    () =>
+      Effect.gen(function* () {
+        const { regent, b, processB, fromA, finishTurn, configDir, drain, fromAWoken } =
+          yield* pair;
+        for (const body of ["one", "two"]) {
+          yield* fromAWoken(body);
+          yield* finishTurn;
+        }
+        yield* fromA("first");
+        NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), "wake_budget = 5\n");
+        // A later Message from a must not pass its held earlier one.
+        expect((yield* fromA("second")).text).toMatch(/^Held/);
+        yield* drain();
+        expect(processB.prompts).toHaveLength(3);
+        expect(yield* regent.show(b.id)).toMatchObject({ heldCount: 2, wakeBudgetLeft: 3 });
+      }).pipe(Effect.scoped),
   );
 
   it.effect("an interrupt spends one Wake for the prompt it starts, with what waited", () =>
@@ -270,14 +275,14 @@ describe("the Wake budget", () => {
     "a handled late steer spends the last Wake, so the next unsolicited Message waits",
     () =>
       Effect.gen(function* () {
-        // Ben's steer is read at once and its reply held, so a's steer waits behind it.
+        // The user's steer is read at once and its reply held, so a's steer waits behind it.
         const { regent, verbs, b, processB, linkA, drain } = yield* pairWith(1, {
           echoSteersEarly: true,
         });
         yield* processB.startTurn;
         yield* processB.handled;
         expect((yield* regent.show(b.id)).turnState).toBe("working");
-        yield* verbs.ben.send({ to: { ref: b.id }, body: "Ben's steer.", mode: "steer" });
+        yield* verbs.human.send({ to: { ref: b.id }, body: "The user's steer.", mode: "steer" });
         yield* processB.steered(1);
         expect((yield* linkA.send({ to: "b", body: "late", mode: "steer" })).text).toMatch(
           /^Steering/,
@@ -311,7 +316,7 @@ describe("allot", () => {
       allot(
         [
           message("1", "t1"),
-          message("2", "ben"),
+          message("2", "human"),
           message("3", "t2", 1),
           message("4", "t1"),
           message("5", "t2"),
@@ -321,8 +326,8 @@ describe("allot", () => {
     ).toEqual({ deliver: ["1", "2", "3", "4", "5"], spend: ["1", "4", "5"], hold: [] });
   });
 
-  it("spends nothing on ben's and already-paid Messages delivered together", () => {
-    expect(allot([message("1", "ben"), message("2", "t1", 1)], 0)).toEqual({
+  it("spends nothing on human's and already-paid Messages delivered together", () => {
+    expect(allot([message("1", "human"), message("2", "t1", 1)], 0)).toEqual({
       deliver: ["1", "2"],
       spend: [],
       hold: [],
@@ -332,7 +337,7 @@ describe("allot", () => {
   it("holds every unsolicited Message once the budget is spent, and delivers the rest", () => {
     expect(
       allot(
-        [message("1", "t1"), message("2", "ben"), message("3", "t2", 1), message("4", "t1")],
+        [message("1", "t1"), message("2", "human"), message("3", "t2", 1), message("4", "t1")],
         0,
       ),
     ).toEqual({ deliver: ["2", "3"], spend: [], hold: ["1", "4"] });

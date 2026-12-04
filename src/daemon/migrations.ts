@@ -3,6 +3,7 @@
  * Times are epoch milliseconds.
  */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 
 const engineFoundation = Effect.gen(function* () {
@@ -251,7 +252,7 @@ const attention = Effect.gen(function* () {
     WHERE resolved_at IS NULL
   `;
   yield* sql`CREATE INDEX attention_items_by_thread ON attention_items (thread_id, resolved_at)`;
-  // Ben's Inbox: Messages Threads sent to `ben`. Unread while read_at is null.
+  // The user's Inbox: Messages Threads sent to `ben`. Unread while read_at is null.
   yield* sql`
     CREATE TABLE ben_messages (
       message_id TEXT PRIMARY KEY,
@@ -299,7 +300,7 @@ const wakeBudget = Effect.gen(function* () {
   yield* sql`DROP TABLE messages`;
   yield* sql`ALTER TABLE messages_v2 RENAME TO messages`;
   yield* sql`CREATE INDEX messages_by_thread ON messages (thread_id, status)`;
-  // Wakes spent since Ben last spoke to the Thread. No row means none.
+  // Wakes spent since the user last spoke to the Thread. No row means none.
   yield* sql`
     CREATE TABLE wake_budgets (
       thread_id TEXT PRIMARY KEY,
@@ -316,7 +317,7 @@ const wakeBudget = Effect.gen(function* () {
  * - `threads.session_ending` and `session_ending_generation`: the Thread's Claude session ended
  *   for `/clear` under that Lease generation, so the `SessionStart` that follows is its new one.
  * - `threads.session_held`: a session that could not be resumed but may still be live, so the
- *   Thread waits for Ben. `session_released`: the one Ben told regent to replace.
+ *   Thread waits for the user. `session_released`: the one the user told regent to replace.
  * - `threads.session_seed`: the summary a replacement session's first prompt opens with. Since
  *   #52 it also holds the context reminder a Codex Thread's next prompt opens with after its
  *   Driver reports a compaction.
@@ -339,7 +340,7 @@ const sessionChanges = Effect.gen(function* () {
 
 /**
  * Approvals (ticket #12). A read model only: every row is written by a projector from an event.
- * One row per tool call Claude asked about, keyed for Ben by a short id.
+ * One row per tool call Claude asked about, keyed for the user by a short id.
  */
 const approvals = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -367,7 +368,7 @@ const approvals = Effect.gen(function* () {
       delivered_at INTEGER,
       -- Why it expired, was superseded, or was cancelled.
       settled_reason TEXT,
-      -- When Ben spoke to the Thread after it expired, which lets Continuation run again.
+      -- When the user spoke to the Thread after it expired, which lets Continuation run again.
       acknowledged_at INTEGER
     )
   `;
@@ -397,7 +398,7 @@ const attach = Effect.gen(function* () {
       created_at INTEGER NOT NULL
     )
   `;
-  // Threads whose Inbox waits until Ben next speaks to them, because he stopped a turn.
+  // Threads whose Inbox waits until the user next speaks to them, because they stopped a turn.
   yield* sql`
     CREATE TABLE inbox_holds (
       thread_id TEXT PRIMARY KEY,
@@ -808,6 +809,179 @@ const possibleRepeat = Effect.gen(function* () {
   yield* sql`ALTER TABLE messages ADD COLUMN possible_repeat INTEGER NOT NULL DEFAULT 0`;
 });
 
+/** The keys whose JSON value, or anything inside it, names a party: `ben` there was the user. */
+const PARTY_KEYS = new Set([
+  "abortedBy",
+  "by",
+  "closingBy",
+  "creator",
+  "detachedBy",
+  "endedBy",
+  "origin",
+  "overridesBy",
+  "requestedBy",
+  "requester",
+  "responder",
+  "sender",
+  "senderName",
+  "speaker",
+  "threadId",
+  "to",
+  "typedBy",
+  "who",
+]);
+/** The keys whose JSON value, or anything inside it, is the id of a Message to the user. */
+const MESSAGE_ID_KEYS = new Set(["causeKey", "messageId", "messageIds"]);
+/** Values that named the user and mean nothing else, wherever they are. */
+const RENAMED_VALUES: Readonly<Record<string, string>> = {
+  "ben-spoke": "human-spoke",
+  "ben-stopped": "human-stopped",
+  "message-to-ben": "message-to-human",
+};
+const OLD_MESSAGE_ID = /^ben:\S+$/;
+const OLD_CAUSE_KEY = "message-to-ben:";
+
+type Context = "party" | "message-id" | undefined;
+
+const renameMessageId = (id: string) => (OLD_MESSAGE_ID.test(id) ? `human:${id.slice(4)}` : id);
+
+const renamedValue = (value: string, context: Context): string => {
+  const fixed = RENAMED_VALUES[value];
+  if (fixed !== undefined) return fixed;
+  if (context === "party" && value === "ben") return "human";
+  if (context !== "message-id") return value;
+  return value.startsWith(OLD_CAUSE_KEY)
+    ? `message-to-human:${renameMessageId(value.slice(OLD_CAUSE_KEY.length))}`
+    : renameMessageId(value);
+};
+
+const renamedJson = (value: unknown, context: Context): unknown => {
+  if (typeof value === "string") return renamedValue(value, context);
+  if (Array.isArray(value)) return value.map((item) => renamedJson(item, context));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value).map(([key, item]) => [
+      key,
+      renamedJson(
+        item,
+        context ??
+          (PARTY_KEYS.has(key) ? "party" : MESSAGE_ID_KEYS.has(key) ? "message-id" : undefined),
+      ),
+    ]),
+  );
+};
+
+/**
+ * Rebuilds `table` from its own schema text with every `'ben'` and `'ben-stopped'` in it renamed,
+ * since SQLite cannot change a CHECK or a DEFAULT, copying each row with `columns` renamed the
+ * same way, and makes its indexes again.
+ */
+const rebuildWithoutBen = Effect.fnUntraced(function* (
+  table: string,
+  columns: ReadonlyArray<string>,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const [schema] = yield* sql<{ readonly sql: string }>`
+    SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = ${table}
+  `;
+  const indexes = yield* sql<{ readonly sql: string }>`
+    SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = ${table} AND sql IS NOT NULL
+  `;
+  const names = (yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info(${table}) ORDER BY cid
+  `).map((column) => column.name);
+  const next = `${table}_next`;
+  const created = schema!.sql
+    .replace(/^CREATE TABLE\s+("?)\w+\1/, `CREATE TABLE ${next}`)
+    .replaceAll("'ben-stopped'", "'human-stopped'")
+    .replaceAll("'ben'", "'human'");
+  yield* sql.unsafe(created);
+  const selected = names.map((name) =>
+    columns.includes(name)
+      ? // oxlint-disable-next-line regent/no-ben-in-copy -- SQL, not copy.
+        `CASE ${name} WHEN 'ben' THEN 'human' WHEN 'ben-stopped' THEN 'human-stopped' ELSE ${name} END`
+      : name,
+  );
+  yield* sql.unsafe(
+    `INSERT INTO ${next} (${names.join(", ")}) SELECT ${selected.join(", ")} FROM ${table}`,
+  );
+  yield* sql.unsafe(`DROP TABLE ${table}`);
+  yield* sql.unsafe(`ALTER TABLE ${next} RENAME TO ${table}`);
+  for (const index of indexes) yield* sql.unsafe(index.sql);
+});
+
+const Json = Schema.fromJsonString(Schema.Unknown);
+const decodeJson = Schema.decodeUnknownEffect(Json);
+const encodeJson = Schema.encodeEffect(Json);
+
+/** Rewrites a JSON column's rows that may name the user. A row that is not JSON stays as it is. */
+const renameInJson = Effect.fnUntraced(function* (table: string, key: string, column: string) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql.unsafe<Record<string, string>>(
+    // oxlint-disable-next-line regent/no-ben-in-copy -- SQL, not copy.
+    `SELECT ${key} AS row_key, ${column} AS json FROM ${table} WHERE ${column} LIKE '%ben%'`,
+  );
+  for (const row of rows) {
+    const json = row["json"]!;
+    const decoded = yield* decodeJson(json).pipe(Effect.option);
+    if (decoded._tag === "None") continue;
+    const renamed = yield* encodeJson(renamedJson(decoded.value, undefined));
+    if (renamed === json) continue;
+    yield* sql.unsafe(`UPDATE ${table} SET ${column} = ? WHERE ${key} = ?`, [
+      renamed,
+      row["row_key"]!,
+    ]);
+  }
+});
+
+/**
+ * The user is `human`, no longer `ben` (#477): in every stored party, the CHECKs and DEFAULTs
+ * that name it, the stop that holds an Inbox (`human-stopped`), the Attention kind
+ * (`message-to-human`), the Inbox's table and its Message ids (`human:<id>`), the operation and
+ * event names, and the JSON of events, effects, and command results.
+ */
+const humanIdentity = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* rebuildWithoutBen("turns", ["origin"]);
+  yield* rebuildWithoutBen("inbox_holds", ["reason"]);
+  yield* rebuildWithoutBen("attachments", ["requested_by", "closing_by"]);
+  yield* sql`UPDATE messages SET sender = 'human' WHERE sender = 'ben'`;
+  yield* sql`UPDATE threads SET creator = 'human' WHERE creator = 'ben'`;
+  yield* sql`UPDATE requests SET requester = 'human' WHERE requester = 'ben'`;
+  yield* sql`UPDATE requests SET responder = 'human' WHERE responder = 'ben'`;
+  yield* sql`UPDATE requests SET ended_by = 'human' WHERE ended_by = 'ben'`;
+  yield* sql`UPDATE batches SET requester = 'human' WHERE requester = 'ben'`;
+  yield* sql`ALTER TABLE ben_messages RENAME TO human_messages`;
+  yield* sql`
+    UPDATE human_messages SET message_id = 'human:' || substr(message_id, 5)
+    WHERE message_id LIKE 'ben:%'
+  `;
+  yield* sql`
+    UPDATE attention_items SET kind = 'message-to-human' WHERE kind = 'message-to-ben'
+  `;
+  yield* sql`
+    UPDATE attention_items SET cause_key = 'message-to-human:' || CASE
+      WHEN substr(cause_key, 16, 4) = 'ben:' THEN 'human:' || substr(cause_key, 20)
+      ELSE substr(cause_key, 16)
+    END
+    WHERE cause_key LIKE 'message-to-ben:%'
+  `;
+  yield* sql`UPDATE command_receipts SET thread_id = 'human' WHERE thread_id = 'ben'`;
+  yield* sql`UPDATE events SET thread_id = 'human' WHERE thread_id = 'ben'`;
+  yield* sql`UPDATE effect_outbox SET thread_id = 'human' WHERE thread_id = 'ben'`;
+  yield* sql`
+    UPDATE command_receipts SET command_type = 'human' || substr(command_type, 4)
+    WHERE command_type IN ('ben.receive', 'ben.inbox.read')
+  `;
+  yield* sql`
+    UPDATE events SET event_type = 'human' || substr(event_type, 4)
+    WHERE event_type IN ('ben.message-received', 'ben.messages-read')
+  `;
+  yield* renameInJson("command_receipts", "command_id", "result_json");
+  yield* renameInJson("events", "sequence", "payload_json");
+  yield* renameInJson("effect_outbox", "effect_id", "payload_json");
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -838,4 +1012,5 @@ export const migrations = {
   "27_paused_accounts": pausedAccounts,
   "28_delivery_send": deliverySend,
   "29_possible_repeat": possibleRepeat,
+  "30_human_identity": humanIdentity,
 };

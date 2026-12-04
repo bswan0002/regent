@@ -1,9 +1,9 @@
 /**
- * A Project's Workspace settings: Ben's Project file, then the Project root's `.regent.toml` for
- * the keys Ben left unset (#44, "Workspace providers"; ADR-0011).
+ * A Project's Workspace settings: the user's Project file, then the Project root's `.regent.toml` for
+ * the keys the user left unset (#44, "Workspace providers"; ADR-0011).
  *
  * A `.regent.toml` may choose the provider, the preset, the branch prefix, and the base. It may
- * never define `create`, `remove`, or any other command: those live only in Ben's config
+ * never define `create`, `remove`, or any other command: those live only in the user's config
  * directory, so cloning a repo can never make regent run its code. A command key there is a
  * config error, as is any unknown key. t3code reads its `worktreeLayout` commands from the
  * project's own `t3.json` and gates them on approval; regent deviates (ADR-0011).
@@ -21,7 +21,7 @@ const REPO_FILE = ".regent.toml";
 /** The default branch prefix: branches are `regent/<thread-name>`. */
 export const DEFAULT_BRANCH_PREFIX = "regent";
 
-/** The commands the `wt` preset runs (#44): wt chooses the path from Ben's own template. */
+/** The commands the `wt` preset runs (#44): wt chooses the path from the user's own template. */
 const WT_PRESET = {
   create:
     'wt switch --create "$REGENT_WORKSPACE_BRANCH" --base "$REGENT_WORKSPACE_BASE" --no-cd --yes --format json',
@@ -109,7 +109,7 @@ const readRepoFile = (
 };
 
 /**
- * The Project's Workspace settings, or a problem as "file: key: problem". Ben's Project file wins
+ * The Project's Workspace settings, or a problem as "file: key: problem". The user's Project file wins
  * key by key over the Repo file. With nothing set, the provider is `git-worktree`.
  */
 export const resolveWorkspaceSettings = (
@@ -117,19 +117,19 @@ export const resolveWorkspaceSettings = (
 ): { readonly settings: WorkspaceSettings } | { readonly problem: string } => {
   const repo = readRepoFile(project.root);
   if ("problem" in repo) return { problem: Config.formatProblem(repo.problem) };
-  const ben = project.workspace;
-  // Ben's commands or preset choose `command` unless he names another provider.
-  const benImpliesCommand =
-    ben.provider === undefined &&
-    (ben.preset !== undefined || ben.create !== undefined || ben.remove !== undefined);
+  const human = project.workspace;
+  // The user's commands or preset choose `command` unless they name another provider.
+  const humanImpliesCommand =
+    human.provider === undefined &&
+    (human.preset !== undefined || human.create !== undefined || human.remove !== undefined);
   const provider =
-    ben.provider ??
-    (benImpliesCommand ? "command" : undefined) ??
+    human.provider ??
+    (humanImpliesCommand ? "command" : undefined) ??
     repo.keys.provider ??
     (repo.keys.preset !== undefined ? "command" : "git-worktree");
-  const preset = ben.preset ?? (ben.create === undefined ? repo.keys.preset : undefined);
-  const branchPrefix = ben.branchPrefix ?? repo.keys.branchPrefix ?? DEFAULT_BRANCH_PREFIX;
-  const base = ben.base ?? repo.keys.base;
+  const preset = human.preset ?? (human.create === undefined ? repo.keys.preset : undefined);
+  const branchPrefix = human.branchPrefix ?? repo.keys.branchPrefix ?? DEFAULT_BRANCH_PREFIX;
+  const base = human.base ?? repo.keys.base;
   const fileProblem = (key: string, problem: string) => ({
     problem: Config.formatProblem({ file: project.file, key, problem }),
   });
@@ -137,7 +137,7 @@ export const resolveWorkspaceSettings = (
     case "shared":
       return { settings: { provider } };
     case "git-worktree":
-      if (ben.create !== undefined || ben.remove !== undefined) {
+      if (human.create !== undefined || human.remove !== undefined) {
         return fileProblem(
           "workspace",
           'create and remove are for workspace_provider = "command"; git-worktree runs git itself',
@@ -146,7 +146,7 @@ export const resolveWorkspaceSettings = (
       return { settings: { provider, branchPrefix, base } };
     case "command": {
       if (preset !== undefined) {
-        if (ben.create !== undefined || ben.remove !== undefined) {
+        if (human.create !== undefined || human.remove !== undefined) {
           return fileProblem(
             "workspace",
             `set preset or create and remove, not both: the ${preset} preset defines its own commands`,
@@ -160,7 +160,7 @@ export const resolveWorkspaceSettings = (
         }
         return { settings: { provider, preset, ...WT_PRESET, branchPrefix, base } };
       }
-      if (ben.create === undefined || ben.remove === undefined) {
+      if (human.create === undefined || human.remove === undefined) {
         return fileProblem(
           "workspace",
           `workspace_provider = "command" needs both create and remove in your Project file, or preset = "wt"`,
@@ -170,8 +170,8 @@ export const resolveWorkspaceSettings = (
         settings: {
           provider,
           preset: undefined,
-          create: ben.create,
-          remove: ben.remove,
+          create: human.create,
+          remove: human.remove,
           forceRemove: undefined,
           branchPrefix,
           base,

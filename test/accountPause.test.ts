@@ -41,12 +41,12 @@ const latestOf = (daemon: Running, threadId: string) =>
   daemon.fake.processes.findLast((process) => process.spec.threadId === threadId)!;
 
 /**
- * Ben gives the idle Thread a job, and its turn fails at the usage limit, which resets two hours
+ * The user gives the idle Thread a job, and its turn fails at the usage limit, which resets two hours
  * from now. Returns the reset time.
  */
 const hitsLimit = (daemon: Running, threadId: string, process: FakeProcess) =>
   Effect.gen(function* () {
-    yield* daemon.verbs.ben.send({ to: { ref: threadId }, body: "Big job." });
+    yield* daemon.verbs.human.send({ to: { ref: threadId }, body: "Big job." });
     yield* daemon.drain();
     const resetsAt = (yield* Clock.currentTimeMillis) + TWO_HOURS;
     yield* process.startTurn;
@@ -112,14 +112,15 @@ describe("a paused Account", () => {
     Effect.gen(function* () {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
-      const { ben } = daemon.verbs;
-      const other = (yield* ben.create({ where: { project: "alpha" }, role: "anthropic" })).thread;
-      const elsewhere = (yield* ben.create({ where: { project: "alpha" }, role: "elsewhere" }))
+      const { human } = daemon.verbs;
+      const other = (yield* human.create({ where: { project: "alpha" }, role: "anthropic" }))
+        .thread;
+      const elsewhere = (yield* human.create({ where: { project: "alpha" }, role: "elsewhere" }))
         .thread;
       yield* hitsLimit(daemon, a.thread.id, a.process);
 
       for (const thread of [other, elsewhere]) {
-        const sent = yield* ben.send({ to: { ref: thread.id }, body: "Still on." });
+        const sent = yield* human.send({ to: { ref: thread.id }, body: "Still on." });
         expect(sent.sent.outcome).toBe("woke");
         yield* daemon.drain();
         expect(promptsOf(daemon, thread.id)).toHaveLength(1);
@@ -165,7 +166,7 @@ describe("a paused Account", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       const b = yield* daemon.idleThread;
-      // b's own turn hits the limit; then Ben takes it into his TUI.
+      // b's own turn hits the limit; then the user takes it into their TUI.
       yield* hitsLimit(daemon, b.thread.id, b.process);
       const { pi } = yield* daemon.attachRunning(b.thread.id);
       yield* daemon.drain();
@@ -215,7 +216,7 @@ describe("a paused Account", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       const b = yield* daemon.idleThread;
-      yield* daemon.verbs.ben.send({ to: { ref: b.thread.id }, body: "Also big." });
+      yield* daemon.verbs.human.send({ to: { ref: b.thread.id }, body: "Also big." });
       yield* daemon.drain();
       yield* b.process.startTurn;
       yield* b.process.handled;
@@ -249,7 +250,7 @@ describe("a paused Account", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       const b = yield* daemon.idleThread;
-      yield* daemon.verbs.ben.send({ to: { ref: b.thread.id }, body: "Long job." });
+      yield* daemon.verbs.human.send({ to: { ref: b.thread.id }, body: "Long job." });
       yield* daemon.drain();
       yield* b.process.startTurn;
       yield* b.process.handled;
@@ -283,11 +284,11 @@ describe("a paused Account", () => {
       yield* next.drain();
       expect((yield* next.regent.show(b.thread.id)).paused?.until).toBe(iso(resetsAt));
       // A Thread on another Account sends: a turn completing on this one would lift the pause.
-      const { thread: c } = yield* next.verbs.ben.create({
+      const { thread: c } = yield* next.verbs.human.create({
         where: { project: "alpha" },
         role: "anthropic",
       });
-      yield* next.verbs.ben.send({ to: { ref: c.id }, body: "First task." });
+      yield* next.verbs.human.send({ to: { ref: c.id }, body: "First task." });
       const cProcess = yield* next.fake.started(c.id);
       yield* cProcess.startTurn;
       yield* cProcess.endTurn("completed", "Did it.");

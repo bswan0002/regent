@@ -585,7 +585,7 @@ describe("engine storage", () => {
       const probe = makeProbe();
       const daemon = yield* bootDaemon({ stateDir, modules: [probe.module] });
       const client = yield* connect(daemon.socketPath);
-      // Ben's sqlite3 shell, say, holding the write lock.
+      // The user's sqlite3 shell, say, holding the write lock.
       const outside = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
       outside.exec("BEGIN IMMEDIATE");
 

@@ -1,13 +1,13 @@
 /**
  * What regent reads from a Claude session's transcript for an Attached TUI (ticket #10), where
  * the hooks do not say enough:
- * - Whether Ben stopped the last turn. Esc fires no hook; Claude only writes a user row
+ * - Whether the user stopped the last turn. Esc fires no hook; Claude only writes a user row
  *   `[Request interrupted by user]` (or `… for tool use]`) as the last conversation row
  *   (turn spike 3a; seen again on Claude Code 2.1.333). Esc while the model is thinking writes
  *   no marker (turn spike 3b), so such a close reads as died mid-turn: a known limitation (#1).
- * - Who started each prompt: the prompt's user row carries `turnOrigin` (`human` when Ben typed
+ * - Who started each prompt: the prompt's user row carries `turnOrigin` (`human` when the user typed
  *   it, `peer` for a channel push). A scheduled wakeup or Monitor prompt reads like a typed one
- *   by its text, so only `human` counts as Ben speaking (amendment 7 of #1). The row is written
+ *   by its text, so only `human` counts as the user speaking (amendment 7 of #1). The row is written
  *   after `UserPromptSubmit` fires, so it is read when the turn ends.
  *
  * The hook path reads the transcript before it dispatches, so deciders stay pure and the facts
@@ -51,7 +51,7 @@ const textsOf = (row: Record<string, unknown>): ReadonlyArray<string> => {
   );
 };
 
-/** Whether the last conversation row is Claude's marker for a turn Ben stopped. */
+/** Whether the last conversation row is Claude's marker for a turn the user stopped. */
 export const endsWithUserInterrupt = (lines: ReadonlyArray<string>): boolean => {
   for (let index = lines.length - 1; index >= 0; index--) {
     const row = parse(lines[index]!);
@@ -101,7 +101,7 @@ const readTail = (path: string): ReadonlyArray<string> => {
 export interface TranscriptFacts {
   /** `turnOrigin` by prompt id, for the prompts near the end. */
   readonly origins: Record<string, string>;
-  /** The last conversation row is Ben's stop. */
+  /** The last conversation row is the user's stop. */
   readonly userInterrupted: boolean;
 }
 

@@ -52,7 +52,7 @@ const setup = Effect.gen(function* () {
       headless: modules.headless.pipe(Effect.updateService(DaemonEngine, watchSends)),
     }),
   });
-  const thread = (yield* world.verbs.ben.create({ where: { project: "alpha" } })).thread;
+  const thread = (yield* world.verbs.human.create({ where: { project: "alpha" } })).thread;
   return { ...world, fake: world.pi, thread, sends };
 });
 
@@ -67,7 +67,7 @@ describe("a delivery's send", () => {
       );
       yield* Queue.take(events);
       fake.holdNextWrites(1, "before-send");
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Do it." });
       yield* fake.writeHeld;
       expect(sends).toEqual([]);
       yield* fake.releaseWrites;
@@ -94,7 +94,7 @@ describe("a delivery's send", () => {
   it.effect("is refused once its delivery is not scheduled", () =>
     Effect.gen(function* () {
       const { thread, verbs, sends, dispatch, drain } = yield* setup;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Do it." });
       yield* drain();
       const [first] = sends;
       expect(first?.committed).toBe(true);
@@ -113,7 +113,7 @@ describe("a delivery's send", () => {
       Effect.gen(function* () {
         const { fake, thread, verbs, regent, sends, drain } = yield* setup;
         fake.holdNextWrites(1, "before-send");
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Do it." });
         yield* fake.writeHeld;
         const first = fake.latest;
 
@@ -152,7 +152,7 @@ describe("a delivery's send", () => {
         const { fake, thread, verbs, regent, drain, settleWith } = yield* setup;
         settleWith(() => "read");
         fake.failNextWrites(1, "after-send");
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Do it." });
         yield* drain({ advance: true });
 
         const [first, next] = fake.processes;
@@ -173,14 +173,14 @@ describe("a delivery's send", () => {
       Effect.gen(function* () {
         const { fake, thread, verbs, regent, drain } = yield* setup;
         fake.failNextWrites(1, "after-send");
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Do it." });
         yield* drain({ advance: true });
 
         expect(fake.processes).toHaveLength(1);
         expect(fake.latest.exited).toBe(true);
         expect(yield* regent.messages(thread.id)).toEqual([["Do it.", "woke", "pending"]]);
 
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "And this." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "And this." });
         yield* drain({ advance: true });
         const [, next] = fake.processes;
         expect(next!.prompts).toHaveLength(1);
@@ -194,7 +194,7 @@ describe("a delivery's send", () => {
       Effect.gen(function* () {
         const { fake, thread, verbs, regent, sends, drain } = yield* setup;
         fake.failNextWrites(1, "refused");
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Do it." });
         yield* drain({ advance: true });
 
         // Sent, refused, and not sent again by itself: a Harness that refuses every prompt
@@ -210,7 +210,7 @@ describe("a delivery's send", () => {
           }),
         ]);
 
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "And this." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "And this." });
         yield* drain({ advance: true });
         expect(fake.processes).toHaveLength(1);
         expect(fake.prompts).toHaveLength(1);
@@ -230,7 +230,7 @@ describe("a delivery's send", () => {
     Effect.gen(function* () {
       const { fake, thread, verbs, regent, sends, drain } = yield* setup;
       fake.failNextWrites(2, "before-send");
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Do it." });
       yield* drain({ advance: true });
 
       expect(fake.prompts).toEqual(["Do it."]);
@@ -245,7 +245,7 @@ describe("a delivery's send", () => {
       Effect.gen(function* () {
         const { fake, thread, verbs, regent, sends, drain } = yield* setup;
         fake.failNextWrites(100, "before-send");
-        yield* verbs.ben.send({ to: { ref: thread.id }, body: "Do it." });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Do it." });
         yield* drain({ advance: true });
 
         expect(fake.prompts).toEqual([]);

@@ -69,7 +69,7 @@ describe("the fleet stream", () => {
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
         const { regent, verbs, pi } = fixture;
-        const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+        const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
         const leadProcess = yield* fixture.wake(pi, lead.id);
         const link = yield* fixture.linkOf(leadProcess);
@@ -110,9 +110,9 @@ describe("the fleet stream", () => {
       const fixture = yield* setupDelegate();
       const { regent, verbs, pi } = fixture;
       const fleet = yield* watchFleet(fixture, { archived: true });
-      // Ben's own Delegate: its Reply opens a message-to-ben Attention item.
+      // The user's own Delegate: its Reply opens a message-to-human Attention item.
       const started = single(
-        (yield* verbs.ben.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
+        (yield* verbs.human.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
       );
       const childProcess = yield* fixture.processOf(pi, started.thread.id);
       expect(childProcess.prompts).toHaveLength(1);
@@ -120,7 +120,7 @@ describe("the fleet stream", () => {
       yield* fixture.drain();
       yield* fleet.until((state) => state.attention.length > 0);
       expect(fleet.state().attention).toHaveLength(1);
-      expect(fleet.state().attention[0]).toMatchObject({ kind: "message-to-ben" });
+      expect(fleet.state().attention[0]).toMatchObject({ kind: "message-to-human" });
 
       yield* regent.archive(started.thread.id);
       yield* listMatches(fixture, fleet);
@@ -133,7 +133,8 @@ describe("the fleet stream", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { regent, verbs, pi } = fixture;
-      const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" })).thread;
+      const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
+        .thread;
       const leadProcess = yield* fixture.wake(pi, lead.id);
       const link = yield* fixture.linkOf(leadProcess);
       const sent = yield* link.delegate({ task: "Check the tests.\nAll of them." });

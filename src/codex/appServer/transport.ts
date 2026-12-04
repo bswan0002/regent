@@ -15,7 +15,7 @@
  *   the Codex spike's was (`~/Dev/relay/codex-spike/lib.ts`); Node's own WebSocket cannot dial
  *   a unix socket.
  * - The socket lives in a fresh `0700` directory: the app-server authenticates no one on it,
- *   so only Ben's user may connect.
+ *   so only the user's user may connect.
  * - The process runs under `../../headless/watchedProcess.ts`, which stops it if the Daemon
  *   dies and removes the socket's directory, which a dead Daemon cannot. Its stdin is a pipe
  *   that module never closes: the app-server exits when stdin ends, even when it listens on a

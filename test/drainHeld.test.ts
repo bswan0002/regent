@@ -23,12 +23,12 @@ const twoThreads = (options: FakeDriverOptions) =>
       drivers: ({ pi }) => ({ pi: pi.driver }),
     });
     const create = (name: string) =>
-      world.verbs.ben
+      world.verbs.human
         .create({ where: { project: "alpha" }, name })
         .pipe(Effect.map((created) => created.thread));
     const held = yield* create("held");
     const free = yield* create("free");
-    yield* world.verbs.ben.send({ to: { ref: held.id }, body: "First task." });
+    yield* world.verbs.human.send({ to: { ref: held.id }, body: "First task." });
     yield* world.drain();
     const process = world.pi.processes.find((p) => p.spec.threadId === held.id)!;
     yield* process.startTurn;
@@ -41,11 +41,11 @@ describe("a drain with held effects", () => {
   it.effect("runs other Threads' work while a steer is held, then all of it once released", () =>
     Effect.gen(function* () {
       const { world, held, free, process } = yield* twoThreads({ echoSteersEarly: true });
-      yield* world.verbs.ben.send({ to: { ref: held.id }, body: "Steer.", mode: "steer" });
+      yield* world.verbs.human.send({ to: { ref: held.id }, body: "Steer.", mode: "steer" });
       yield* process.steered(1);
       expect(process.steers.map((steer) => steer.text)).toEqual(["Steer."]);
 
-      yield* world.verbs.ben.send({ to: { ref: free.id }, body: "Wake up." });
+      yield* world.verbs.human.send({ to: { ref: free.id }, body: "Wake up." });
       yield* world.drain({ held: 1 });
       const woken = world.pi.processes.find((p) => p.spec.threadId === free.id);
       expect(woken?.prompts).toEqual(["Wake up."]);
@@ -64,11 +64,11 @@ describe("a drain with held effects", () => {
   it.effect("waits on a held interrupt's milestone, and runs other Threads' work meanwhile", () =>
     Effect.gen(function* () {
       const { world, held, free, process } = yield* twoThreads({ holdInterrupts: true });
-      yield* world.verbs.ben.send({ to: { ref: held.id }, body: "Urgent.", mode: "interrupt" });
+      yield* world.verbs.human.send({ to: { ref: held.id }, body: "Urgent.", mode: "interrupt" });
       yield* process.interrupted(1);
       expect(process.interrupts).toBe(1);
 
-      yield* world.verbs.ben.send({ to: { ref: free.id }, body: "Wake up." });
+      yield* world.verbs.human.send({ to: { ref: free.id }, body: "Wake up." });
       yield* world.drain({ held: 1 });
       const woken = world.pi.processes.find((p) => p.spec.threadId === free.id);
       expect(woken?.prompts).toEqual(["Wake up."]);

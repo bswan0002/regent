@@ -5,8 +5,8 @@
  * raises an Attention item naming the fix. A later Adapter for the Thread that matches resolves
  * the item: its cause has cleared.
  *
- * A differing build alone is not refused, only logged once by the socket: Ben's installed plugin
- * runs code from his checkout, so every pull would otherwise make new sessions' Adapters inert
+ * A differing build alone is not refused, only logged once by the socket: the user's installed plugin
+ * runs code from their checkout, so every pull would otherwise make new sessions' Adapters inert
  * until the Daemon restarted, breaking the tools just when they are used.
  *
  * t3code refuses an incompatible client with a structured `orchestration_protocol_incompatible`

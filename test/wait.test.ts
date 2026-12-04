@@ -17,11 +17,11 @@ import {
 } from "./delegateFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
-/** Ben delegates one task to a Child named `name`, whose process has the Request. */
+/** The user delegates one task to a Child named `name`, whose process has the Request. */
 const delegated = (fixture: DelegateFixture, name = "a") =>
   Effect.gen(function* () {
     const result = single(
-      (yield* fixture.verbs.ben.delegate({
+      (yield* fixture.verbs.human.delegate({
         where: { project: "alpha" },
         task: "Find the bug.",
         name,
@@ -62,7 +62,7 @@ describe("regent wait", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const batch = startedBatch(
-        (yield* fixture.verbs.ben.delegate({
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           targets: ["a", "b", "c"].map((name) => ({ task: `Task ${name}.`, name })),
           wake: "each",

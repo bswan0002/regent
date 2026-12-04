@@ -42,10 +42,10 @@ describe("a delayed Message", () => {
   it.effect("is not delivered before its time, and is delivered after", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain, regent } = yield* setupMessaging;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
       const start = yield* Clock.currentTimeMillis;
 
-      const { sent } = yield* verbs.ben.send({
+      const { sent } = yield* verbs.human.send({
         to: { ref: b.id },
         body: "Check the deploy.",
         afterMs: TEN_MINUTES,
@@ -73,8 +73,8 @@ describe("a delayed Message", () => {
   it.effect("`regent show` lists it with its due time until it is released", () =>
     Effect.gen(function* () {
       const { verbs, drain, regent, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
       const linkA = yield* linkOf(yield* wake(a.id));
       const start = yield* Clock.currentTimeMillis;
 
@@ -106,7 +106,7 @@ describe("a delayed Message", () => {
   it.effect("lets a Thread Wake itself later, and still refuses an immediate self-send", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
       const processA = yield* wake(a.id);
       const linkA = yield* linkOf(processA);
 
@@ -133,9 +133,10 @@ describe("a delayed Message", () => {
       const testScope = yield* Effect.scope;
       const firstScope = yield* Scope.fork(testScope, "sequential");
       const first = yield* setupMessagingWith({}, dirs).pipe(Scope.provide(firstScope));
-      const b = (yield* first.verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const b = (yield* first.verbs.human.create({ where: { project: "alpha" }, name: "b" }))
+        .thread;
       const start = yield* Clock.currentTimeMillis;
-      yield* first.verbs.ben.send({ to: { ref: b.id }, body: "Later.", afterMs: TEN_MINUTES });
+      yield* first.verbs.human.send({ to: { ref: b.id }, body: "Later.", afterMs: TEN_MINUTES });
       yield* first.drain();
       yield* Scope.close(firstScope, Exit.void);
 
@@ -151,8 +152,8 @@ describe("a delayed Message", () => {
   it.effect("fails when its recipient is archived", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain, regent } = yield* setupMessaging;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
-      yield* verbs.ben.send({ to: { ref: b.id }, body: "Later.", afterMs: TEN_MINUTES });
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
+      yield* verbs.human.send({ to: { ref: b.id }, body: "Later.", afterMs: TEN_MINUTES });
 
       yield* regent.archive(b.id);
       yield* drain({ advance: true });
@@ -168,17 +169,17 @@ describe("a delayed Message", () => {
   it.effect("waits with a stopped Thread's Inbox, and goes when the human next speaks", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
       const linkA = yield* linkOf(yield* wake(a.id));
       yield* linkA.send({ to: "b", body: "From a, later.", after: "10m" });
-      yield* verbs.ben.stop({ thread: { ref: b.id } });
+      yield* verbs.human.stop({ thread: { ref: b.id } });
 
       yield* drain({ advance: true });
       const before = fake.prompts.length;
       expect(fake.prompts.some((prompt) => prompt.includes("From a, later."))).toBe(false);
 
-      yield* verbs.ben.send({ to: { ref: b.id }, body: "Carry on." });
+      yield* verbs.human.send({ to: { ref: b.id }, body: "Carry on." });
       yield* drain();
       expect(fake.prompts).toHaveLength(before + 1);
       expect(fake.prompts.at(-1)).toContain("From a, later.");
@@ -189,9 +190,9 @@ describe("a delayed Message", () => {
   it.effect("of the human's waits for him too, if he stops the Thread before its time", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain, regent } = yield* setupMessaging;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
-      yield* verbs.ben.send({ to: { ref: b.id }, body: "Later.", afterMs: TEN_MINUTES });
-      yield* verbs.ben.stop({ thread: { ref: b.id } });
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
+      yield* verbs.human.send({ to: { ref: b.id }, body: "Later.", afterMs: TEN_MINUTES });
+      yield* verbs.human.stop({ thread: { ref: b.id } });
 
       yield* drain({ advance: true });
       expect(fake.prompts).toEqual([]);
@@ -201,7 +202,7 @@ describe("a delayed Message", () => {
         status: "pending",
       });
 
-      yield* verbs.ben.send({ to: { ref: b.id }, body: "Go." });
+      yield* verbs.human.send({ to: { ref: b.id }, body: "Go." });
       yield* drain();
       expect(fake.prompts.at(-1)).toContain("Later.");
       expect(fake.prompts.at(-1)).toContain("Go.");
@@ -213,8 +214,8 @@ describe("a delayed Message", () => {
       const fixture = yield* setupMessaging;
       const { fake, verbs, drain, wake, linkOf, regent } = fixture;
       NodeFS.writeFileSync(NodePath.join(fixture.configDir, "config.toml"), "wake_budget = 1\n");
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
       const linkA = yield* linkOf(yield* wake(a.id));
       const processB = yield* wake(b.id);
       yield* processB.startTurn;
@@ -241,8 +242,8 @@ describe("a delayed Message", () => {
   it.effect("two from one sender keep their order", () =>
     Effect.gen(function* () {
       const { verbs, drain, wake, linkOf } = yield* setupMessaging;
-      const a = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const b = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "b" })).thread;
+      const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
+      const b = (yield* verbs.human.create({ where: { project: "alpha" }, name: "b" })).thread;
       const linkA = yield* linkOf(yield* wake(a.id));
       const processB = yield* wake(b.id);
       yield* processB.startTurn;

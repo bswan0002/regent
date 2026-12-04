@@ -5,7 +5,7 @@
  * The tree follows #44: one tree per Project, each Child indented under its Parent. A Child whose
  * Parent is not shown (archived and hidden, or in another Project) is a root. Deviation from
  * t3code, which hides subagent Threads from its sidebar and badges their parent
- * (`isListedThreadLineage` in `packages/contracts`, commit 73c1866): the tree is Ben's only
+ * (`isListedThreadLineage` in `packages/contracts`, commit 73c1866): the tree is the user's only
  * overview of the fleet, so every Thread gets a row.
  */
 import type { AttentionItemView } from "../attention/attention.ts";

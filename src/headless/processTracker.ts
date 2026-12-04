@@ -187,7 +187,7 @@ const apply = (s: Draft, input: Input, out: Array<Output>): void => {
         report(TurnStarted, `${turnId}:started`, {
           turnId,
           ...(deliveryId === undefined ? {} : { deliveryId }),
-          ...(input.byBen === true && deliveryId === undefined ? { byBen: true } : {}),
+          ...(input.byHuman === true && deliveryId === undefined ? { byHuman: true } : {}),
         }),
       );
       return;
@@ -232,7 +232,7 @@ const apply = (s: Draft, input: Input, out: Array<Output>): void => {
               turnId,
               outcome: input.outcome,
               ...(input.finalText === undefined ? {} : { finalText: input.finalText }),
-              ...(input.byBen === true ? { byBen: true } : {}),
+              ...(input.byHuman === true ? { byHuman: true } : {}),
               ...(input.failure === undefined ? {} : { failure: input.failure }),
             }),
       );

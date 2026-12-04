@@ -46,7 +46,7 @@ describe("the Layout request", () => {
         const { thread: parent } = yield* idleThread;
         const { wrapper, tui } = yield* attachRunning(parent.id);
         const child = single(
-          (yield* verbs.ben.delegate({
+          (yield* verbs.human.delegate({
             where: { project: "alpha" },
             task: "Review it.",
             role: "general",
@@ -106,16 +106,16 @@ describe("the Layout request", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("tells a Ben's Attach to take focus, and names no Parent or Origin it lacks", () =>
+  it.effect("tells a the user's Attach to take focus, and names no Parent or Origin it lacks", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       expect(layout.opens[0]!.request).toMatchObject({
         origin: null,
         parent: null,
-        requestedBy: "ben",
+        requestedBy: "human",
         focus: true,
       });
       void regent;
@@ -127,16 +127,16 @@ describe("the Layout request", () => {
       const { fake, layout, regent, verbs, drain } = yield* setupAttach({
         projectToml: `[roles.floater]\nlayout = ["rex-float", "--minimized"]\n`,
       });
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" }, role: "floater" }))
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" }, role: "floater" }))
         .thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       yield* drain();
       expect(fake.latest.spec.threadId).toBe(thread.id);
       yield* fake.latest.startTurn;
       yield* fake.latest.endTurn("completed", "Done.");
       yield* fake.latest.handled;
       expect((yield* regent.show(thread.id)).layout).toEqual(["rex-float", "--minimized"]);
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       expect(layout.opens[0]!.layout).toEqual(["rex-float", "--minimized"]);
     }).pipe(Effect.scoped),
@@ -160,13 +160,13 @@ describe("the default Layout", () => {
       return { ...fixture, rex, laidOut: Deferred.await(laidOut) };
     });
 
-  it.effect("opens Ben's Attach in a focused tab right after the Origin's tab", () =>
+  it.effect("opens the user's Attach in a focused tab right after the Origin's tab", () =>
     Effect.gen(function* () {
       const { rex, layout, verbs, idleThread, laidOut } = yield* setupDefault({
         "block:orchestrator": { session: "alpha-rex", window: "window:orchestrator" },
       });
       const { thread } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id }, origin: "block:orchestrator" });
+      yield* verbs.human.attach({ thread: { ref: thread.id }, origin: "block:orchestrator" });
       yield* laidOut;
       expect(layout.opens[0]!.layout).toBeUndefined();
       const calls = rex.calls();
@@ -187,7 +187,7 @@ describe("the default Layout", () => {
         "block:elsewhere": { session: "other", window: "window:elsewhere" },
       });
       const { thread } = yield* idleThread;
-      yield* verbs.ben.attach({
+      yield* verbs.human.attach({
         thread: { ref: thread.id },
         origin: "block:elsewhere",
         focus: false,
@@ -206,13 +206,13 @@ describe("the Attach of a Thread outside any Project (#241)", () => {
       const scratch = NodePath.join(fixture.dirs.root, "scratch");
       NodeFS.mkdirSync(scratch, { recursive: true });
       const cwd = NodeFS.realpathSync(scratch);
-      const { thread } = yield* fixture.verbs.ben.create({
+      const { thread } = yield* fixture.verbs.human.create({
         where: { cwd },
         harness: "pi",
         model: "openai-codex/scratch-model",
       });
       expect(thread.project).toBe("~");
-      yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       yield* fixture.drain();
       expect(fixture.fake.latest.spec.threadId).toBe(thread.id);
       yield* fixture.fake.latest.startTurn;
@@ -225,7 +225,7 @@ describe("the Attach of a Thread outside any Project (#241)", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread, cwd } = yield* looseThread(fixture);
-      const result = (yield* fixture.verbs.ben.attach({
+      const result = (yield* fixture.verbs.human.attach({
         thread: { ref: thread.id },
         origin: "block:origin",
       })).attached;
@@ -254,7 +254,7 @@ describe("the Attach of a Thread outside any Project (#241)", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread } = yield* looseThread(fixture);
-      const result = (yield* fixture.verbs.ben.attach({ thread: { ref: thread.id } })).attached;
+      const result = (yield* fixture.verbs.human.attach({ thread: { ref: thread.id } })).attached;
       expect(result.rexSession).toBe("regent");
     }).pipe(Effect.scoped),
   );
@@ -282,7 +282,7 @@ describe("an agent's Attach (#160)", () => {
     const idleChild = (parentId: string, name: string) =>
       Effect.gen(function* () {
         const child = single(
-          (yield* verbs.ben.delegate({
+          (yield* verbs.human.delegate({
             where: { project: "alpha" },
             task: "Look into it.",
             name,
@@ -355,12 +355,12 @@ describe("an agent's Attach (#160)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves Ben's Attach of any Thread unrestricted", () =>
+  it.effect("leaves the user's Attach of any Thread unrestricted", () =>
     Effect.gen(function* () {
       const { layout, kid, verbs } = yield* family;
-      yield* verbs.ben.attach({ thread: { ref: kid.thread.id } });
+      yield* verbs.human.attach({ thread: { ref: kid.thread.id } });
       yield* layout.opened(1);
-      expect(layout.opens[0]!.request).toMatchObject({ requestedBy: "ben", focus: true });
+      expect(layout.opens[0]!.request).toMatchObject({ requestedBy: "human", focus: true });
     }).pipe(Effect.scoped),
   );
 });
@@ -371,7 +371,7 @@ describe("a Layout that fails", () => {
       const { layout, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       layout.failWith = "float.sh exited with code 1: no block named block:gone";
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* drain();
       const items = yield* regent.attention;
       expect(items).toHaveLength(1);
@@ -395,14 +395,14 @@ describe("a Layout that fails", () => {
       const { layout, regent, verbs, idleThread, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       layout.failWith = "float.sh exited with code 1: no block named block:gone";
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* drain();
       const firstItems = yield* regent.attention;
       expect(firstItems).toHaveLength(1);
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
 
       layout.failWith = "float.sh exited with code 2: rex is not running";
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* drain();
       const items = yield* regent.attention;
       expect(items).toHaveLength(1);
@@ -424,7 +424,7 @@ describe("a Layout that fails", () => {
           .pipe(Effect.andThen(Deferred.succeed(claimed, wrapper)), Effect.asVoid, Effect.orDie);
       };
       layout.failWith = "float.sh exited with code 1: rex window move failed";
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       const wrapper = yield* Deferred.await(claimed);
       expect(layout.opens).toHaveLength(1);
       expect((yield* regent.show(thread.id)).attach?.block).toBe("block:test");
@@ -442,7 +442,7 @@ describe("a Layout that fails", () => {
       const { layout, regent, verbs, idleThread, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       // The Layout returns at once and starts no command.
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       yield* drain();
       expect(yield* regent.attention).toEqual([]);
@@ -471,7 +471,7 @@ describe("regent attach --here", () => {
       expect((yield* regent.show(thread.id)).attach).toMatchObject({
         status: "running",
         block: "block:typed",
-        requestedBy: "ben",
+        requestedBy: "human",
         origin: "block:typed",
       });
 
@@ -488,8 +488,8 @@ describe("regent attach --here", () => {
       const { fake, layout, regent, verbs, here, loadExtension, drain } = yield* setupAttach({
         holdInterrupts: true,
       });
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Long task." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
       yield* drain();
       expect(fake.processes).toHaveLength(1);
       const process = fake.latest;

@@ -1,6 +1,6 @@
 /**
  * The TUI's Rex Program Status (OSC 7501, spec #156): `blocked` while Attention items are open in
- * its scope, so Rex's tab, Activity sidebar, and notifications say a Headless Thread needs Ben.
+ * its scope, so Rex's tab, Activity sidebar, and notifications say a Headless Thread needs the user.
  * Attached Harness TUIs report their own status, so this is the only report regent writes.
  */
 import { useStdout } from "ink";
@@ -11,7 +11,7 @@ const osc7501 = (pairs: string) => `\u001B]7501;${pairs}\u001B\\`;
 /** Removes the root record, the only one the TUI reports. */
 const PROGRAM_STATUS_CLEAR = osc7501("state=clear");
 
-/** The report while `open` items need Ben. Each report replaces the record, so it repeats `app`. */
+/** The report while `open` items need the user. Each report replaces the record, so it repeats `app`. */
 const programStatusBlocked = (open: number) => {
   const msg = Buffer.from(`${open} need${open === 1 ? "s" : ""} you`, "utf8").toString("base64");
   return osc7501(`state=blocked:kind=question:app=regent:msg=${msg}`);

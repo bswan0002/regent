@@ -233,7 +233,7 @@ describe("regent doctor", () => {
         summary: `git 2.39.5 (${git}).`,
       });
 
-      // A Repo's .regent.toml may choose the preset, as Ben's Project file may.
+      // A Repo's .regent.toml may choose the preset, as the user's Project file may.
       const root = NodePath.join(machine.host.home, "Dev", "site");
       machine.project("site", root);
       write(NodePath.join(root, ".regent.toml"), '[workspace]\npreset = "wt"\n');
@@ -246,7 +246,7 @@ describe("regent doctor", () => {
       expect(warned.fix).toContain("Homebrew's git first on PATH");
       expect(after.ok).toBe(true);
 
-      // So may Ben's Project file.
+      // So may the user's Project file.
       NodeFS.rmSync(NodePath.join(root, ".regent.toml"));
       expect(check(yield* runDoctor(machine.host), "git").status).toBe("ok");
       write(

@@ -1,6 +1,6 @@
 /**
  * The prompt a delivery hands the Harness: its Messages, each with a sender envelope naming the
- * sending Thread and its Project, or `ben` (#1, story 60).
+ * sending Thread and its Project, or `human` (#1, story 60).
  *
  * Follows t3code's `withMessageSenderNote` (`packages/contracts/src/orchestrationV2.ts:698-728`,
  * commit 73c1866): an agent's Message gets a note before its text saying an agent sent it, not
@@ -9,14 +9,14 @@
  * - The note names the sender by Thread name and Project, any Delivery mode other than `queue`
  *   (#1, "Adapters"), and how to answer (`regent_send`), where t3code names the thread id.
  * - Several Messages delivered together (story 76; t3code runs each on its own) are numbered, and
- *   each names its sender, `ben` included.
- * - One Message from Ben has no note, as t3code leaves text a person typed: it reads as if he
- *   typed it, and its turn counts as Ben speaking.
+ *   each names its sender, `human` included.
+ * - One Message from the user has no note, as t3code leaves text a person typed: it reads as if he
+ *   typed it, and its turn counts as the user speaking.
  * - A Question (#51) tells the Parent how to answer it, and its answer names who answered.
  * - A Request (#48) says who delegated it and that the final message is its Reply, so the
  *   responder never answers it with `regent_send`; its ending names the responder and the
  *   Request it answers, with the task's first line, so the requester can tell what came back
- *   even after its own session was cleared. Ben's Request gets a note too: it is not his typing.
+ *   even after its own session was cleared. The user's Request gets a note too: it is not their typing.
  * - The endings of one prompt are inlined up to 16 KB in total (#49), as t3code's
  *   `delegatedCompletionWakeDetail` (`Orchestrator.ts:995-1020`) inlines results up to
  *   `DELEGATED_RESULT_INLINE_BYTES`. t3code spends that budget in arrival order and drops a
@@ -88,7 +88,7 @@ const capEndings = (messages: ReadonlyArray<EnvelopeMessage>): ReadonlyArray<Env
 const LEADING_COMMAND = /^\s*(?:\/|\p{Sc}[a-zA-Z0-9:_-]*[a-zA-Z])/u;
 
 export interface EnvelopeMessage {
-  /** `ben`, or the sending Thread's id. */
+  /** `human`, or the sending Thread's id. */
   readonly sender: string;
   readonly body: string;
   /** The Delivery mode the sender asked for. Named in the envelope unless it is `queue`. */
@@ -151,7 +151,7 @@ const requestNote = (
   if (request === undefined || message.request_part == null) return undefined;
   const sender = senders.get(message.sender);
   const who =
-    message.sender === "ben"
+    message.sender === "human"
       ? "the human"
       : sender === undefined
         ? `Thread ${message.sender}`
@@ -159,7 +159,7 @@ const requestNote = (
           ? `Thread "${sender.name}"`
           : threadLabel(sender);
   const back =
-    message.sender === "ben"
+    message.sender === "human"
       ? "the human"
       : `"${sender === undefined ? message.sender : address(sender, recipientProject)}"`;
   if (request.kind === "question") return questionNote(message, request, who);
@@ -223,9 +223,9 @@ const describeSender = (
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
 ) => {
-  // Ben's text reads as typed; a Continuation from regent, or regent's quiet notice (#227),
+  // The user's text reads as typed; a Continuation from regent, or regent's quiet notice (#227),
   // carries its own note.
-  if (message.sender === "ben" || fromRegent(message)) return undefined;
+  if (message.sender === "human" || fromRegent(message)) return undefined;
   if (isHookSender(message.sender)) {
     const name = hookNameOf(message.sender);
     return { who: `the human's Hook "${name}"`, reply: undefined };

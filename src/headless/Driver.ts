@@ -74,7 +74,7 @@ export const lostReport = (lost: SessionLost) => ({
 
 export interface StartSpec {
   readonly threadId: string;
-  /** The Thread as Ben names it (`project/name`), for a Harness that labels its sessions. */
+  /** The Thread as the user names it (`project/name`), for a Harness that labels its sessions. */
   readonly label?: string;
   readonly cwd: string;
   /** Undefined: nothing named one, so the Harness runs its own default (#245). */
@@ -107,15 +107,15 @@ export interface StartSpec {
  */
 export const ASK_REDIRECT = "Use regent_ask; nobody is at this terminal.";
 
-/** How a turn ended. A turn regent or Ben cut short is `interrupted`, never `failed`. */
+/** How a turn ended. A turn regent or the user cut short is `interrupted`, never `failed`. */
 export type TurnOutcome = "completed" | "interrupted" | "failed";
 
 export type DriverEvent =
   /**
-   * The Harness started working: on a delivered prompt, or by itself. `byBen`: Ben started it
+   * The Harness started working: on a delivered prompt, or by itself. `byHuman`: the user started it
    * by typing in a TUI that shares the process (Codex, ADR-0012), so it resets the Wake budget.
    */
-  | { readonly type: "turn-started"; readonly byBen?: boolean }
+  | { readonly type: "turn-started"; readonly byHuman?: boolean }
   /** The Harness is idle again and will not continue on its own. */
   | {
       readonly type: "turn-ended";
@@ -128,10 +128,10 @@ export type DriverEvent =
       /** A failed turn's failure, as the Driver classed it. A failed turn with none is `unknown`. */
       readonly failure?: TurnFailure;
       /**
-       * Ben stopped the turn (Esc) in a TUI that shares the process (Codex, ADR-0012): it ended
-       * interrupted, and regent did not ask. Holds the Inbox until he next speaks (amendment 11).
+       * The user stopped the turn (Esc) in a TUI that shares the process (Codex, ADR-0012): it ended
+       * interrupted, and regent did not ask. Holds the Inbox until they next speak (amendment 11).
        */
-      readonly byBen?: boolean;
+      readonly byHuman?: boolean;
     }
   /** The Harness read a steer into the running turn: pi echoed it, Claude started it. */
   | { readonly type: "steer-read"; readonly ref: string }
@@ -161,11 +161,11 @@ export type DriverEvent =
       readonly type: "dialog-cancelled";
       readonly method: string;
       readonly title: string;
-      /** What it asked, such as the questions or the proposed plan, for Ben to read. */
+      /** What it asked, such as the questions or the proposed plan, for the user to read. */
       readonly detail?: string;
     }
   /**
-   * A tool call outside the Thread's Permission mode waits for Ben (Claude `canUseTool`, #12).
+   * A tool call outside the Thread's Permission mode waits for the user (Claude `canUseTool`, #12).
    * The Driver holds the call until `answerApproval`, or until the Harness withdraws it.
    */
   | { readonly type: "approval-requested"; readonly request: ApprovalRequest }
@@ -183,7 +183,7 @@ export type DriverEvent =
         | { readonly kind: "text"; readonly text: string };
     };
 
-/** A tool call waiting for Ben's answer. */
+/** A tool call waiting for the user's answer. */
 export interface ApprovalRequest {
   /** The Harness's id for the call, unique within the process. */
   readonly requestId: string;
@@ -198,7 +198,7 @@ export interface ApprovalRequest {
   readonly blockedPath?: string;
 }
 
-/** Ben's answer to an Approval. `session` also allows the same call for the rest of the session. */
+/** The user's answer to an Approval. `session` also allows the same call for the rest of the session. */
 export type ApprovalAnswer =
   | { readonly decision: "allow"; readonly scope: "once" | "session" }
   | { readonly decision: "deny"; readonly reason?: string };
@@ -284,7 +284,7 @@ export interface HeadlessProcess {
    */
   readonly stop: Effect.Effect<ProcessExit>;
   /**
-   * Hands Ben's answer to a pending Approval to the Harness. `false`: the request is no longer
+   * Hands the user's answer to a pending Approval to the Harness. `false`: the request is no longer
    * pending (withdrawn, or never made). Only Harnesses that ask for Approvals have it.
    */
   readonly answerApproval?: (requestId: string, answer: ApprovalAnswer) => Effect.Effect<boolean>;
@@ -305,7 +305,7 @@ export interface HeadlessProcess {
   readonly attachEndpoint?: string;
   /**
    * A TUI joined the process (`true`) or left it (`false`), for a Harness whose Attach style is
-   * `shared`. While one is attached, the Driver leaves Approvals and dialogs to Ben in the TUI and
+   * `shared`. While one is attached, the Driver leaves Approvals and dialogs to the user in the TUI and
    * reports none; when it leaves, the ones still pending are handled as Headless.
    */
   readonly setTuiAttached?: (attached: boolean) => Effect.Effect<void>;

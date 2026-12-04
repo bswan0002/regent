@@ -388,7 +388,7 @@ describe.each(ENTRIES)("$name", (entry) => {
       const lead = yield* driver.start();
       const leadEvents = yield* watchEvents(lead);
       expect(yield* driver.harness.ask("Which database?")).not.toBe(ASK_REDIRECT);
-      // The question reaches Ben, in the title or its detail.
+      // The question reaches the user, in the title or its detail.
       const reported = yield* leadEvents.next("dialog-cancelled");
       expect(`${reported.title}\n${reported.detail ?? ""}`).toContain("Which database?");
     }).pipe(Effect.scoped),
@@ -417,7 +417,7 @@ describe.each(ENTRIES)("$name", (entry) => {
         const answer = yield* driver.harness.ask("Which database?");
         expect(answer === ASK_REDIRECT).toBe(entry.facts.redirectsChildQuestions);
         yield* child.stop;
-        // A question not sent to regent_ask is reported, so Ben sees it.
+        // A question not sent to regent_ask is reported, so the user sees it.
         const reported = (yield* events.all).some((event) => event.type === "dialog-cancelled");
         expect(reported).toBe(!entry.facts.redirectsChildQuestions);
       }).pipe(Effect.scoped),

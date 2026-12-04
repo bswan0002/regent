@@ -324,7 +324,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
     ) => client.subscribe(streamOf(named), input);
 
     /**
-     * Queries, and an archive as Ben, which older tests dispatch straight to the Daemon. Verbs,
+     * Queries, and an archive as the user, which older tests dispatch straight to the Daemon. Verbs,
      * archive and rename among them, run through `verbs` (#249).
      */
     const regent = {
@@ -345,9 +345,9 @@ export const makeWorld = (options: WorldOptions = {}) =>
         ),
     };
 
-    /** The verbs module over this world's Daemon, as Ben, a Hook, or a running process's Thread. */
+    /** The verbs module over this world's Daemon, as the user, a Hook, or a running process's Thread. */
     const verbs = {
-      ben: Verbs.make({ kind: "ben" }, () => Effect.succeed(client)),
+      human: Verbs.make({ kind: "human" }, () => Effect.succeed(client)),
       /** As a Hook's run, on its own connection whose `hello` carries the run's credential. */
       hook: (credential: string) =>
         Verbs.make({ kind: "hook", credential }, (hello) => connect(daemon.socketPath, hello)),
@@ -382,13 +382,13 @@ export const makeWorld = (options: WorldOptions = {}) =>
       });
 
     /**
-     * Wakes a Thread with a Message from Ben, so it has a live process, a Lease, and a prompt.
+     * Wakes a Thread with a Message from the user, so it has a live process, a Lease, and a prompt.
      * A process that has exited does not count, so this wakes a Thread whose process died.
      * Returns once the Daemon has handled what the prompt set off, such as Claude's turn start.
      */
     const wake = (fake: FakeDriver, threadId: string, body = "Start.") =>
       Effect.gen(function* () {
-        yield* verbs.ben.send({ to: { ref: threadId }, body });
+        yield* verbs.human.send({ to: { ref: threadId }, body });
         yield* daemon.drain();
         const live = fake.processes.findLast(
           (p) => p.spec.threadId === threadId && !p.exited && p.prompts.length > 0,

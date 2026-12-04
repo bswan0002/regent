@@ -24,7 +24,7 @@ import { waitOutsideDaemon } from "./realWait.ts";
 const real = (path: string) => NodeFS.realpathSync(path);
 
 /**
- * Ben's Delegate of one target in alpha, as the Daemon's command answers it: these tests watch an
+ * The user's Delegate of one target in alpha, as the Daemon's command answers it: these tests watch an
  * isolated Workspace while it is still `creating`, which the Delegate verb waits past.
  */
 const startDelegate = (
@@ -46,7 +46,7 @@ const field = (text: string, key: string) =>
 
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: name }))
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
       .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
@@ -60,7 +60,7 @@ const piTurn = (process: FakeProcess, text: string) =>
     yield* process.handled;
   });
 
-/** Ben's isolated Delegate, once its Workspace has settled. */
+/** The user's isolated Delegate, once its Workspace has settled. */
 const delegateIsolated = (fixture: DelegateFixture, payload: Record<string, unknown> = {}) =>
   Effect.gen(function* () {
     const started = yield* startDelegate(fixture, {
@@ -144,7 +144,7 @@ describe("git-worktree", () => {
   );
 
   it.effect(
-    "a taken branch name gets a numeric suffix, and Ben's Delegate starts from the Project's HEAD",
+    "a taken branch name gets a numeric suffix, and the user's Delegate starts from the Project's HEAD",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
@@ -306,8 +306,10 @@ describe("cleanup on archive", () => {
   it.effect("archiving a Parent cleans up its isolated Child's Workspace in the cascade", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
-      const lead = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
-        .thread;
+      const lead = (yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "lead",
+      })).thread;
       const started = yield* startDelegate(
         fixture,
         { task: "Go.", name: "impl", isolation: "isolated" },
@@ -357,7 +359,7 @@ describe("the command provider", () => {
     )}"\n`;
 
   it.effect(
-    "runs Ben's create with the env contract, takes the last stdout line as the path, and removes with his remove",
+    "runs the user's create with the env contract, takes the last stdout line as the path, and removes with their remove",
     () =>
       Effect.gen(function* () {
         const bin = yield* tempStateDir;
@@ -439,7 +441,7 @@ describe("the command provider", () => {
         expect(request).toMatchObject({ state: "failed" });
         expect(parent.process.prompts).toHaveLength(1);
         // The name is free again.
-        const again = (yield* fixture.verbs.ben.create({
+        const again = (yield* fixture.verbs.human.create({
           where: { project: "alpha" },
           name: "impl",
         })).thread;
@@ -556,7 +558,7 @@ describe("cleanup races and checks", () => {
 describe("a session lost while it may be live (#326)", () => {
   // A Delegate's Request Message is read by its Child's first turn, and only a session with turns
   // can be lost, so the Message is in a lost delivery only when the Child ran a turn first. Here
-  // Ben messages an isolated Child while its Workspace is being made: his Message is queued
+  // the user messages an isolated Child while its Workspace is being made: their Message is queued
   // before the Request is sent, so it reaches the Child first.
   it.effect(
     "fails the Request, and its Message with it, when the Message was being delivered",
@@ -589,7 +591,7 @@ describe("a session lost while it may be live (#326)", () => {
         yield* waitOutsideDaemon("the create script has made the worktree", () =>
           NodeFS.existsSync(made),
         );
-        yield* fixture.verbs.ben.send({ to: { ref: childId }, body: "Look around first." });
+        yield* fixture.verbs.human.send({ to: { ref: childId }, body: "Look around first." });
         NodeFS.writeFileSync(release, "");
         expect((yield* fixture.regent.settled(childId)).state).toBe("ready");
         yield* fixture.drain();
@@ -609,7 +611,7 @@ describe("a session lost while it may be live (#326)", () => {
 
         // The next delivery carries the Request Message, and finds the session lost but written
         // just now, so it may be live: the Thread is held.
-        yield* fixture.verbs.ben.send({ to: { ref: childId }, body: "Carry on." });
+        yield* fixture.verbs.human.send({ to: { ref: childId }, body: "Carry on." });
         yield* fixture.drain();
         const held = yield* fixture.regent.show(childId);
         expect(held.session.held).toBe(true);
@@ -621,8 +623,8 @@ describe("a session lost while it may be live (#326)", () => {
           failure: expect.stringContaining("Its Request failed"),
         });
 
-        // Ben's word replaces the session, which is handed his Message and not the ended Request.
-        yield* fixture.verbs.ben.send({ to: { ref: childId }, body: "Start over." });
+        // The user's word replaces the session, which is handed their Message and not the ended Request.
+        yield* fixture.verbs.human.send({ to: { ref: childId }, body: "Start over." });
         yield* fixture.drain();
         expect(processes()).toHaveLength(2);
         const prompts = processes()[1]!.prompts.join("\n");

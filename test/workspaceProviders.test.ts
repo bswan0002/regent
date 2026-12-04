@@ -103,7 +103,7 @@ describe("createWorkspace", () => {
 });
 
 describe("resolveWorkspaceSettings", () => {
-  it.effect("lets Ben's Project file win over the repo's .regent.toml, key by key", () =>
+  it.effect("lets the user's Project file win over the repo's .regent.toml, key by key", () =>
     Effect.gen(function* () {
       const repo = repoIn(yield* tempStateDir);
       NodeFS.writeFileSync(

@@ -250,7 +250,7 @@ const install = (configDir: string, roles: ReadonlyArray<string>) => {
 
 /**
  * A directory with a `regent` that runs the CLI in this process against the Daemon in `stateDir`,
- * as an installed regent would run it against Ben's.
+ * as an installed regent would run it against the user's.
  */
 const regentOnPath = (stateDir: string) =>
   Effect.gen(function* () {
@@ -285,7 +285,7 @@ const againstFakes = (
   });
 
 describe("follow-parent.sh, against a fake regent", () => {
-  const RUNNING = { id: "a-0", requestedBy: "ben", origin: null, block: "block:parent" };
+  const RUNNING = { id: "a-0", requestedBy: "human", origin: null, block: "block:parent" };
   /** The input a Hook reads, for the Child `t-1`, trimmed to what the recipe reads. */
   const input = (
     event: string,
@@ -693,16 +693,16 @@ describe("the follow-the-Parent recipe, end to end", () => {
         const { regent, verbs, layout, wrapperFor, drain } = fixture;
         install(fixture.configDir, ["reviewer"]);
 
-        // Ben opens the implementor, which Delegates a review.
-        const lead = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
+        // The user opens the implementor, which Delegates a review.
+        const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
-        yield* verbs.ben.attach({ thread: { ref: lead.id } });
+        yield* verbs.human.attach({ thread: { ref: lead.id } });
         yield* layout.opened(1);
         const leadTui = wrapperFor(layout.opens[0]!.request);
         yield* leadTui.ready("block:lead");
         yield* leadTui.started;
         const review = single(
-          (yield* verbs.ben.delegate({
+          (yield* verbs.human.delegate({
             where: { project: "alpha" },
             task: "Review pull request 7.",
             role: "reviewer",
@@ -727,7 +727,7 @@ describe("the follow-the-Parent recipe, end to end", () => {
         yield* reviewTui.ready("block:review");
         yield* reviewTui.started;
 
-        // Ben closes the implementor: post-parent-detach closes the reviewer too.
+        // The user closes the implementor: post-parent-detach closes the reviewer too.
         yield* leadTui.exited(0);
         expect(yield* reviewTui.instruction).toEqual({ instruction: "close" });
         yield* reviewTui.exited(129);
@@ -750,8 +750,10 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
         config: '[hooks.post-attention]\nnudge = "hooks/nudge-stalled.sh"',
       });
       install(fixture.configDir, []);
-      const lead = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name: "lead" }))
-        .thread;
+      const lead = (yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "lead",
+      })).thread;
       const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
       yield* (yield* fixture.linkOf(leadProcess)).delegate({
         task: "Fix the login bug.",
@@ -782,9 +784,9 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
       expect(promptsOf(lead.id)).toHaveLength(2);
       expect(promptsOf(lead.id)[1]).toContain("Your Child worker stalled again");
 
-      // The third tells no one: the item waits for Ben.
+      // The third tells no one: the item waits for the user.
       yield* piTurn(yield* fixture.processOf(fixture.pi, lead.id), "Noted.");
-      yield* fixture.verbs.ben.send({ to: { ref: worker.id }, body: "Go on." });
+      yield* fixture.verbs.human.send({ to: { ref: worker.id }, body: "Go on." });
       yield* stall;
       expect(promptsOf(worker.id)).toHaveLength(3);
       expect(promptsOf(lead.id)).toHaveLength(2);
@@ -839,7 +841,7 @@ describe("the example Roles", () => {
       ]);
 
       // The guide's check: what pre-start would run for a reviewer, and the JSON it would read.
-      const review = (yield* fixture.verbs.ben.create({
+      const review = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "review-1",
         role: "reviewer",
@@ -910,7 +912,7 @@ describe("the Advisor", () => {
         const rexDir = yield* tempStateDir;
         fakeRex(rexDir, [], {}, { cwds: { "block:focused": fixture.alpha } });
 
-        // The Rex action runs it outside any Project, with the pane Ben was in.
+        // The Rex action runs it outside any Project, with the pane the user was in.
         const run = yield* runScript(
           example("bin", "regent-advisor"),
           [bin, rexDir, SYSTEM_PATH].join(":"),
@@ -930,7 +932,7 @@ describe("the Advisor", () => {
             project: expect.objectContaining({ name: "alpha" }),
             origin: { block: "block:focused" },
             parent: null,
-            requestedBy: "ben",
+            requestedBy: "human",
             focus: true,
           }),
           layout: [roleLayout("float.sh")],
@@ -938,7 +940,7 @@ describe("the Advisor", () => {
         const advisor = open.request.thread.id;
         expect((yield* regent.show(advisor)).role).toBe("advisor");
 
-        // Ben talks to it, then closes it: its post-detach Hook archives it.
+        // The user talks to it, then closes it: its post-detach Hook archives it.
         const tui = wrapperFor(open.request);
         yield* tui.ready("block:advisor");
         yield* tui.started;
@@ -970,7 +972,7 @@ describe("work in another Project", () => {
 
         // The implementor Role tells its agent to use the script.
         expect(role).toContain("regent delegate-to <project>");
-        const impl = (yield* fixture.verbs.ben.create({
+        const impl = (yield* fixture.verbs.human.create({
           where: { project: "alpha" },
           name: "impl",
           role: "implementor",

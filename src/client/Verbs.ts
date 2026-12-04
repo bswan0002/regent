@@ -1,6 +1,6 @@
 /**
  * Verbs (#246): what a speaker does, as the sequence of Daemon calls it takes, written once over
- * the typed client (`DaemonClient.ts`). A `Verbs` is built once per speaker (Ben's shell, an
+ * the typed client (`DaemonClient.ts`). A `Verbs` is built once per speaker (the user's shell, an
  * agent's shell, an Adapter's Thread, or a Hook) and attaches that speaker's credentials to every
  * call, so no verb takes a sender. Each verb resolves its Thread reference, dispatches, follows
  * up, and returns a structured outcome or a typed error, and its callers (the CLI, the agent
@@ -24,7 +24,7 @@ import {
   ThreadAttach,
   ThreadDetach,
 } from "../attach/operations.ts";
-import { BenReceive, type BenReceiveResult } from "../attention/operations.ts";
+import { HumanReceive, type HumanReceiveResult } from "../attention/operations.ts";
 import {
   type DeliveryMode,
   MessageSend,
@@ -67,7 +67,7 @@ import { type CallError, type DaemonClient, UnreadableResult } from "./DaemonCli
 
 /** Who a `Verbs` speaks for. */
 export type Speaker =
-  | { readonly kind: "ben" }
+  | { readonly kind: "human" }
   /** A Hook's run: its credential travels in the connection's `hello` (ADR-0015). */
   | { readonly kind: "hook"; readonly credential: string }
   /**
@@ -94,7 +94,7 @@ export interface Where {
 /** A Thread as its speaker names it: an id, `project/name`, or a name looked up `where`. */
 export interface ThreadReference {
   readonly ref: string;
-  /** Omitted: an agent looks in its own Project, Ben and a Hook in every Project. */
+  /** Omitted: an agent looks in its own Project, the user and a Hook in every Project. */
   readonly where?: Where | undefined;
 }
 
@@ -108,7 +108,7 @@ class SessionUnknown extends Schema.TaggedError<SessionUnknown>()("SessionUnknow
 /** This speaker may not use this verb, as a Hook may not answer a Question. */
 export class WrongSpeaker extends Schema.TaggedError<WrongSpeaker>()("WrongSpeaker", {
   verb: Schema.String,
-  speaker: Schema.Literals(["ben", "hook", "agent"]),
+  speaker: Schema.Literals(["human", "hook", "agent"]),
 }) {
   override get message(): string {
     return `A ${this.speaker} cannot ${this.verb}.`;
@@ -199,7 +199,7 @@ export interface DelegateInput extends DelegateTargetInput {
   /** Where a parentless Child is created. A Child with a Parent is created in the Parent's Project. */
   readonly where?: Where | undefined;
   /**
-   * The Child's Parent, in any Project. Omitted: an agent is the Parent, and Ben's or a Hook's
+   * The Child's Parent, in any Project. Omitted: an agent is the Parent, and the user's or a Hook's
    * Child has none. An agent finds a bare name in its own Project unless `where` names one (#226).
    */
   readonly parent?: ThreadReference | undefined;
@@ -235,7 +235,7 @@ export interface AttachAsk {
   readonly focus?: boolean | undefined;
   /**
    * The caller runs the TUI in its own terminal, so no Layout opens; it then claims the Attach
-   * (`attach/wrapper.ts`). The Daemon refuses it from anyone but Ben.
+   * (`attach/wrapper.ts`). The Daemon refuses it from anyone but the user.
    */
   readonly here?: boolean | undefined;
 }
@@ -269,7 +269,7 @@ export interface AttachInput extends AttachAsk {
 
 export interface DetachInput {
   readonly thread: ThreadReference;
-  /** A Hook's Detach of a TUI that is Ben's. The Daemon refuses it from an agent. */
+  /** A Hook's Detach of a TUI that is the user's. The Daemon refuses it from an agent. */
   readonly force?: boolean | undefined;
 }
 
@@ -298,11 +298,11 @@ export type RequestsError = SessionUnknown | CallError;
 
 export interface Verbs<E, R> {
   /**
-   * An agent's own Project, where its bare names are found; learned once. Ben and a Hook have
+   * An agent's own Project, where its bare names are found; learned once. The user and a Hook have
    * none.
    */
   readonly home: Effect.Effect<string, WrongSpeaker | CallError | E, R>;
-  /** Answers a Question; the first answer, the Parent's or Ben's, wins. */
+  /** Answers a Question; the first answer, the Parent's or the user's, wins. */
   readonly answer: (input: AnswerInput) => Effect.Effect<AnswerResult, AnswerError | E, R>;
   /** Sends a Thread a Message; the Daemon's result says how it was delivered. */
   readonly send: (
@@ -311,7 +311,7 @@ export interface Verbs<E, R> {
   /** An agent's Message to the human's Inbox. */
   readonly messageHuman: (
     input: MessageHumanInput,
-  ) => Effect.Effect<BenReceiveResult, MessageHumanError | E, R>;
+  ) => Effect.Effect<HumanReceiveResult, MessageHumanError | E, R>;
   /** Delegates a task to a new Child, or several as a Batch, once their Workspaces are made. */
   readonly delegate: (
     input: DelegateInput,
@@ -409,7 +409,7 @@ export const make = <E = never, R = never>(
     connect(speaker.kind === "hook" ? { hook: { credential: speaker.credential } } : {}),
   );
 
-  /** The `from` an agent adds to a payload; Ben and a Hook add none. */
+  /** The `from` an agent adds to a payload; the user and a Hook add none. */
   const sender = Effect.suspend(() => {
     if (speaker.kind !== "agent") return Effect.succeed({});
     const from = speaker.credentials();
@@ -502,7 +502,7 @@ export const make = <E = never, R = never>(
     if (from === undefined) return yield* new SessionUnknown();
     const client = yield* daemon;
     return yield* client.dispatch(
-      BenReceive,
+      HumanReceive,
       { from, body: input.body },
       { threadId: speaker.threadId, ...withCommandId(input.commandId) },
     );

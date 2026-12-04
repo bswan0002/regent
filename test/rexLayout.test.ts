@@ -20,7 +20,7 @@ const request: LayoutRequest = {
   cwd: "/tmp/alpha",
   origin: { block: "block:origin" },
   parent: null,
-  requestedBy: "ben",
+  requestedBy: "human",
   focus: true,
   command: [
     "/usr/bin/env",

@@ -302,7 +302,7 @@ describe("regent new --role", () => {
     }),
   );
 
-  it.effect("Ben's flags override any field", () =>
+  it.effect("The user's flags override any field", () =>
     Effect.gen(function* () {
       const { create, writeRole } = yield* setup;
       writeRole("narrow", `harness = "pi"\nmodel = "m"\n`);

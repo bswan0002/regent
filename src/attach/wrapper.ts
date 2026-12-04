@@ -1,6 +1,6 @@
 /**
  * The attached-run wrapper (#1, "Attach / Detach and the attached-run wrapper"), which is
- * `regent attach <thread> --here` (ADR-0013): what a Layout runs in the Rex block, and what Ben
+ * `regent attach <thread> --here` (ADR-0013): what a Layout runs in the Rex block, and what the user
  * can type in any terminal.
  *
  * `claimHere` asks for the Attach with `here`, which claims the Attach a Layout started for the

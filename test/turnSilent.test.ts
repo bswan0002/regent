@@ -36,11 +36,11 @@ const event = (
     return yield* Clock.currentTimeMillis;
   });
 
-/** A Headless Thread in a turn Ben's Message started, and when it started. */
+/** A Headless Thread in a turn the user's Message started, and when it started. */
 const headlessTurn = (fixture: DelegateFixture) =>
   Effect.gen(function* () {
-    const { thread } = yield* fixture.verbs.ben.create({ where: { project: "alpha" } });
-    yield* fixture.verbs.ben.send({ to: { ref: thread.id }, body: "Work quietly." });
+    const { thread } = yield* fixture.verbs.human.create({ where: { project: "alpha" } });
+    yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Work quietly." });
     yield* fixture.drain();
     const process = yield* fixture.processOf(fixture.pi, thread.id);
     const startedAt = yield* event(fixture, process, process.startTurn);
@@ -54,7 +54,7 @@ describe("turn-silent", () => {
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ config: '[hooks]\npost-attention = ["told"]' });
         const delegated = single(
-          (yield* fixture.verbs.ben.delegate({
+          (yield* fixture.verbs.human.delegate({
             where: { project: "alpha" },
             task: "Work quietly.",
             name: "kid",
@@ -235,13 +235,13 @@ describe("turn-silent", () => {
 });
 
 describe("turn-silent and Attached Threads", () => {
-  it.effect("watches an Attached Codex turn a delivery started, not one Ben started", () =>
+  it.effect("watches an Attached Codex turn a delivery started, not one the user started", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach({
         harness: "codex",
       });
       const { thread, process } = yield* idleThread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* drain();
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
@@ -249,14 +249,14 @@ describe("turn-silent and Attached Threads", () => {
       yield* drain();
       expect((yield* regent.show(thread.id)).attach?.status).toBe("running");
 
-      // Ben types in the TUI: his turn, which he watches.
-      yield* event({ drain }, process, process.startTurnByBen);
+      // The user types in the TUI: their turn, which they watch.
+      yield* event({ drain }, process, process.startTurnByHuman);
       yield* drain({ advance: true });
       expect(silentItems(yield* regent.attention)).toEqual([]);
-      yield* event({ drain }, process, process.endTurn("completed", "Answered Ben."));
+      yield* event({ drain }, process, process.endTurn("completed", "Answered the user."));
 
       // A delivery's turn, which nobody watches but regent.
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Next task." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Next task." });
       yield* drain();
       expect(process.prompts).toHaveLength(2);
       // The Attach's own watch is quiet, and the drain reaches the turn's watch past it (#443).
@@ -274,7 +274,7 @@ describe("turn-silent and Attached Threads", () => {
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
       yield* drain();
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Work in the TUI." });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Work in the TUI." });
       yield* pi.received(1);
       yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
       yield* drain();

@@ -18,7 +18,8 @@ const fields = (text: string, key: string) =>
 /** A Thread with a live process and Adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.ben.create({ where: { project: "alpha" }, name })).thread;
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name }))
+      .thread;
     const process = yield* fixture.wake(fixture.pi, thread.id);
     const link = yield* fixture.linkOf(process);
     yield* piTurn(process, "Ready.");
@@ -90,7 +91,7 @@ describe("regent_fail", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const delegated = single(
-        (yield* fixture.verbs.ben.delegate({
+        (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Rotate the keys.",
         })).delegated,
@@ -112,7 +113,7 @@ describe("regent_fail", () => {
         `Request ${delegated.requestId} ("Rotate the keys.") failed: No access to the vault.`,
       );
       const told = (yield* fixture.regent.attention()).filter(
-        (item) => item.kind === "message-to-ben",
+        (item) => item.kind === "message-to-human",
       );
       expect(told).toHaveLength(1);
       expect(told[0]!.summary).toContain(`could not finish your Request ${delegated.requestId}`);

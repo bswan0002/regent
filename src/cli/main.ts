@@ -11,7 +11,7 @@ import { describeBuild } from "../buildIdentity.ts";
 import { restartDaemon, type RestartOutcome, type RestartPlan } from "../client/restartDaemon.ts";
 import { stopDaemon, type StopOutcome } from "../client/stopDaemon.ts";
 import { BUILD_VERSION } from "../protocol.ts";
-import { CliHost, daemonClient, requireBen } from "./CliHost.ts";
+import { CliHost, daemonClient, requireHuman } from "./CliHost.ts";
 import { doctorCommand } from "./doctor.ts";
 import { errorJson, ExitCode, jsonFlag, jsonRequested, printJson } from "./output.ts";
 import { approvalCommands } from "./approvals.ts";
@@ -88,7 +88,7 @@ const stopCommand = Command.make("stop", { json: jsonFlag }).pipe(
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      yield* requireBen("stop the Daemon");
+      yield* requireHuman("stop the Daemon");
       const { paths } = yield* CliHost;
       yield* reportStop(yield* stopDaemon(paths, { client: "cli" }), json);
     }),
@@ -158,7 +158,7 @@ const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
   ),
   Command.withHandler(({ json }) =>
     Effect.gen(function* () {
-      yield* requireBen("restart the Daemon");
+      yield* requireHuman("restart the Daemon");
       const { paths, launcher } = yield* CliHost;
       const outcome = yield* restartDaemon(
         paths,

@@ -17,11 +17,11 @@ import * as ReadModel from "./readModel.ts";
 import { TurnFailure } from "./turnFailure.ts";
 
 /**
- * Why a Thread's Inbox is held until Ben next speaks to it: Ben stopped its turn, it hit the
+ * Why a Thread's Inbox is held until the user next speaks to it: the user stopped its turn, it hit the
  * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50), as `inbox_holds` records. A
  * missing directory outside any Project (#242) also holds it, unrecorded (`inbox.ts`).
  */
-export const InboxHoldReason = Schema.Literals(["ben-stopped", "crash-loop", "stopped"]);
+export const InboxHoldReason = Schema.Literals(["human-stopped", "crash-loop", "stopped"]);
 export type InboxHoldReason = typeof InboxHoldReason.Type;
 
 /** Why regent continues a Thread by itself. Only `daemon-stop` is planned, and free. */
@@ -31,7 +31,7 @@ export type ResumeCause = typeof ResumeCause.Type;
 /**
  * What a send did at once (amendment 3 of #1). `steer-requested` and `interrupt-requested` are
  * asks the Harness has not answered yet. `held`: the recipient's Wake budget is spent, so the
- * Message waits in its Inbox until Ben speaks to it (ticket #7). `delayed`: sent with `after`, it
+ * Message waits in its Inbox until the user speaks to it (ticket #7). `delayed`: sent with `after`, it
  * waits in the Inbox until its time (#388). Changes after that are recorded on the Message as a
  * `MessageOutcome`.
  */
@@ -55,7 +55,13 @@ export type MessageOutcome = typeof MessageOutcome.Type;
 
 export const DeliveryKind = Schema.Literals(["prompt", "steer"]);
 export type DeliveryKind = typeof DeliveryKind.Type;
-export const TurnOrigin = Schema.Literals(["ben", "regent", "continuation", "subagent", "harness"]);
+export const TurnOrigin = Schema.Literals([
+  "human",
+  "regent",
+  "continuation",
+  "subagent",
+  "harness",
+]);
 export type TurnOrigin = typeof TurnOrigin.Type;
 const MessageIds = Schema.Array(Schema.String);
 
@@ -169,7 +175,7 @@ export const LeaseReleased = eventDefinition("lease.released", {
 export const SessionChanged = eventDefinition("session.changed", {
   payload: Schema.Struct({ sessionRef: Schema.String, previous: Schema.NullOr(Schema.String) }),
 });
-/** Ben's word, or a process that opened it, ends the hold on a lost session (#14). */
+/** The user's word, or a process that opened it, ends the hold on a lost session (#14). */
 export const SessionReleased = eventDefinition("session.released", {
   payload: Schema.Struct({ sessionRef: Schema.String }),
 });
@@ -214,15 +220,15 @@ export const TurnEndedEvent = eventDefinition("turn.ended", {
   }),
 });
 /**
- * A turn the source read as Ben's was not his, by the source's later account (a scheduled
+ * A turn the source read as the user's was not theirs, by the source's later account (a scheduled
  * wakeup or Monitor event in an Attached Claude TUI, #10): it becomes the Harness's.
  */
 export const TurnOriginCorrected = eventDefinition("turn.origin-corrected", {
   payload: Schema.Struct({ turnId: Schema.String, origin: TurnOrigin }),
 });
-/** Ben stopped the Thread's turn: its Inbox waits until he next speaks to it (amendment 11). */
+/** The user stopped the Thread's turn: its Inbox waits until they next speak to it (amendment 11). */
 export const InboxHeld = eventDefinition("inbox.held", {
-  /** Absent: Ben stopped it. */
+  /** Absent: the user stopped it. */
   payload: Schema.Struct({ reason: Schema.optionalKey(InboxHoldReason) }),
 });
 export const InboxReleased = eventDefinition("inbox.released", { payload: Schema.Struct({}) });
@@ -326,8 +332,8 @@ export const SettlePlan = Schema.Union([
     handoffTurnId: Schema.optionalKey(Schema.String),
     /** The TUI ran, as opposed to an Attach that never opened it. */
     ran: Schema.Boolean,
-    /** Ben stopped the open turn: his stop holds the Inbox. */
-    benStopped: Schema.Boolean,
+    /** The user stopped the open turn: their stop holds the Inbox. */
+    humanStopped: Schema.Boolean,
     /** Messages the Detach put back, which a Continuation it plans does not wait behind. */
     putBack: Schema.Array(Schema.String),
     detail: Schema.String,
@@ -354,7 +360,7 @@ export const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
 /** A delayed Message's timer (#388): due at its time, it sends the Message. */
 export const HEADLESS_RELEASE_EFFECT = "headless.release";
 
-/** The sender of a Continuation: regent itself, neither Ben nor a Thread. */
+/** The sender of a Continuation: regent itself, neither the user nor a Thread. */
 export const REGENT_SENDER = "regent";
 
 export interface ThreadRow {

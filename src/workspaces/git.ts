@@ -3,7 +3,7 @@
  *
  * Two kinds of call: quick synchronous reads that a decider may make while it plans a Workspace
  * (branch names, HEAD commits; config is read the same way), and runs with a timeout that only
- * effects make (`git worktree add`, Ben's `create` command). Every call drops the `GIT_DIR`
+ * effects make (`git worktree add`, the user's `create` command). Every call drops the `GIT_DIR`
  * family the Daemon may have inherited, as t3code's `unsetInheritedRepositoryEnv` does, so a
  * command never acts on another repository.
  */

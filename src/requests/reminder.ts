@@ -74,7 +74,7 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   if (role === undefined && served.length === 0 && outgoing.length === 0) return undefined;
 
   const ids = [...served.map((r) => r.requester), ...outgoing.map((r) => r.responder)].filter(
-    (id) => id !== "ben",
+    (id) => id !== "human",
   );
   const rows =
     ids.length === 0
@@ -88,7 +88,7 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
       row.project === thread.project ? `"${row.name}"` : `"${row.project}/${row.name}"`,
     ]),
   );
-  const who = (id: string) => (id === "ben" ? "the human" : `Thread ${names.get(id) ?? id}`);
+  const who = (id: string) => (id === "human" ? "the human" : `Thread ${names.get(id) ?? id}`);
 
   const parts = [OPENING[input.kind]];
   if (role !== undefined) parts.push(role);

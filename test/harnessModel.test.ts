@@ -43,7 +43,7 @@ describe("a Thread with no model named", () => {
       yield* first.handled;
       expect((yield* show(thread.id)).model).toBe("anthropic/default-model");
 
-      // Ben's default changes; the next launch still passes the recorded model.
+      // The user's default changes; the next launch still passes the recorded model.
       yield* first.startTurn;
       yield* first.endTurn("completed", "Done.");
       yield* first.handled;
@@ -94,7 +94,8 @@ describe("Attach of a Thread with no model named", () => {
         yield* setupAttach({
           noModel: true,
         });
-      const born = (yield* verbs.ben.create({ where: { project: "alpha" }, name: "born" })).thread;
+      const born = (yield* verbs.human.create({ where: { project: "alpha" }, name: "born" }))
+        .thread;
       const { tui } = yield* attachRunning(born.id);
       expect(tui.args).not.toContain("--model");
       // Born in the TUI, it records the model pi's Adapter names at its handshake.
@@ -104,7 +105,7 @@ describe("Attach of a Thread with no model named", () => {
       const { thread, process } = yield* idleThread;
       yield* process.reportModel("anthropic/default-model");
       yield* process.handled;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* process.released;
       expect(process.stopRequested).toBe(true);
       yield* process.exit(0);
@@ -124,8 +125,8 @@ describe("Attach of a Thread with no model named", () => {
         harness: "claude",
         noModel: true,
       });
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.attach({ thread: { ref: thread.id } });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       expect(layout.opens).toHaveLength(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);

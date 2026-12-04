@@ -23,7 +23,7 @@
  *   the Inbox's routing does (`inbox.ts`), since a hook can open the turn before this process's events say so (#65).
  *   t3code has one ledger, its own, and parks a steer into a starting turn instead
  *   (`Orchestrator.ts:8149-8181`).
- * - A turn Ben did not start gets a silence clock here, beside the activity hub, and an outbox
+ * - A turn the user did not start gets a silence clock here, beside the activity hub, and an outbox
  *   watch that opens its `turn-silent` item (#385). t3code has no counterpart: it never flags a
  *   running turn gone quiet.
  */
@@ -404,7 +404,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }
   });
 
-  /** Ben answered an Approval the turn waited on: its silence starts again. */
+  /** The user answered an Approval the turn waited on: its silence starts again. */
   const answeredSilence = Effect.fn("Supervisor.answeredSilence")(function* (entry: Live) {
     const now = yield* Clock.currentTimeMillis;
     yield* entry.silenceLock.withPermits(1)(
@@ -416,7 +416,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
 
   /**
    * After each Driver event: starts or ends a watched turn's silence clock, or starts its silence
-   * again. A turn Ben started, typing in a TUI that shares the process, is his to watch.
+   * again. A turn the user started, typing in a TUI that shares the process, is theirs to watch.
    */
   const trackSilence = Effect.fn("Supervisor.trackSilence")(function* (
     entry: Live,
@@ -451,7 +451,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         if (
           turnId === undefined ||
           event.type !== "turn-started" ||
-          (event.byBen === true && entry.tracker.turnDeliveryId === undefined)
+          (event.byHuman === true && entry.tracker.turnDeliveryId === undefined)
         ) {
           return;
         }
@@ -497,7 +497,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           // A new payload, so a drain moves the clock to it (#343).
           return again(dueAt - now, { ...watch, dueAt });
         }
-        // Set even if the decider opens nothing (an Approval pending): the next event, or Ben's
+        // Set even if the decider opens nothing (an Approval pending): the next event, or the user's
         // answer, arms the next watch.
         silence.reported = true;
         const tool = silence.tools.at(-1);
@@ -956,7 +956,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       options: { readonly atToolBoundary?: boolean } = {},
     ): Effect.Effect<InterruptResult | "idle"> => interruptTurn(threadId, options),
     /**
-     * Hands Ben's answer to the process that asked. `false`: that process is gone, or no longer
+     * Hands the user's answer to the process that asked. `false`: that process is gone, or no longer
      * waits for the request.
      */
     answerApproval: (
@@ -975,7 +975,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           return Effect.succeed(false);
         }
         return entry.process.answerApproval(requestId, answer).pipe(
-          // The turn waited for Ben, not its Harness: its silence starts now.
+          // The turn waited for the user, not its Harness: its silence starts now.
           Effect.tap((answered) => (answered ? answeredSilence(entry) : Effect.void)),
         );
       }),
@@ -1029,7 +1029,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         }),
       ),
     /**
-     * The TUI left the Thread's process (Codex, #60): what it never answered goes to Ben through
+     * The TUI left the Thread's process (Codex, #60): what it never answered goes to the user through
      * regent, and an idle process may time out again.
      */
     tuiLeft: (threadId: string): Effect.Effect<void> =>

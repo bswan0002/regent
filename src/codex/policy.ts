@@ -8,7 +8,7 @@
  * `bypassPermissions` its `full-access`. Deviations:
  * - `manual` is `untrusted` with `workspace-write`, not t3code's `approval-required`
  *   (`read-only`). Approving a command never widens the sandbox (Codex spike, `e16b`), so under
- *   `read-only` a Thread in `manual` could never write a file, even with Ben's approval.
+ *   `read-only` a Thread in `manual` could never write a file, even with the user's approval.
  * - `plan` and `dontAsk` have no t3code counterpart. `plan` asks on request in a `read-only`
  *   sandbox; `dontAsk` never asks, and Codex returns the failure to the model instead.
  */

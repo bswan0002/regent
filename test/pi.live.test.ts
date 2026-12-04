@@ -1,18 +1,18 @@
 /**
  * The Real-Harness contract suite for pi (#16; Attach #9): the real CLI, Daemon, Rex, pi, and
- * regent's pi extension, on Ben's default pi model, in a trusted temp Project under `~/Dev`.
- * pi loads none of Ben's own extensions, whose handlers can hold a turn open (#396; `liveFixture.ts`).
+ * regent's pi extension, on the user's default pi model, in a trusted temp Project under `~/Dev`.
+ * pi loads none of the user's own extensions, whose handlers can hold a turn open (#396; `liveFixture.ts`).
  * Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
  * One Thread, born Headless, makes the round trip: Headless turns,
- * steered and interrupted → Attach → a Message Wakes the idle TUI → Ben types a turn, which is
+ * steered and interrupted → Attach → a Message Wakes the idle TUI → the user types a turn, which is
  * then steered and interrupted → `/quit` Detaches → a Headless turn on the same session file,
  * which stays linear (the handoff spike's `pichain` check).
  *
  * Hook events on the socket: Attached, the extension is the Turn ledger, so the turns `show`
  * records are its reports. Headless, the Driver keeps the ledger from RPC and the extension
  * only links the agent's tools to the Daemon, so the check is a `regent_send` the agent makes
- * to Ben, which arrives over the socket.
+ * to the user, which arrives over the socket.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
@@ -83,12 +83,12 @@ describe.skipIf(!LIVE)("pi, live", () => {
         finalText: "woken",
       });
 
-      // Ben types a turn; the extension reports it.
+      // The user types a turn; the extension reports it.
       mark = await live.mark(ref);
       typeInto(block, "Reply with just: typed");
       expect(await live.turnEnded(ref, mark)).toMatchObject({
         status: "completed",
-        origin: "ben",
+        origin: "human",
         finalText: "typed",
       });
 
@@ -114,7 +114,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
   );
 
   it(
-    "hands the quiet notice to a turn Ben types in the Attached TUI, without a turn of its own",
+    "hands the quiet notice to a turn the user types in the Attached TUI, without a turn of its own",
     async () => {
       const model = piDefaultModel();
       live.project("noticeto", { harness: "pi", model });
@@ -125,7 +125,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
       const block: string = (await live.attached("noticeto/lead")).attach.block;
       const mark = await live.mark("noticeto/lead");
 
-      // The Child sleeps, so its Reply cannot Wake the Parent before Ben types.
+      // The Child sleeps, so its Reply cannot Wake the Parent before the user types.
       const impl = await live.regent(
         "new",
         "--project",
@@ -137,14 +137,14 @@ describe.skipIf(!LIVE)("pi, live", () => {
       await expect.poll(async () => (await live.show("noticeto/lead")).inboxCount, POLL).toBe(1);
       expect(await live.mark("noticeto/lead")).toBe(mark);
 
-      // pi puts the notice into the turn Ben typed (#231). The check reads the turn's input from
+      // pi puts the notice into the turn the user typed (#231). The check reads the turn's input from
       // pi's session file, not the model's reply: a reply that judged whether the notice came
       // depended on the model (#369).
       const typed = "Reply with just: typed";
       typeInto(block, typed);
       expect(await live.turnEnded("noticeto/lead", mark)).toMatchObject({
         status: "completed",
-        origin: "ben",
+        origin: "human",
       });
       const lead = await live.show("noticeto/lead");
       const input = piTurnInput(lead.session.current, typed);
@@ -160,7 +160,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
           status: "delivered",
         }),
       );
-      // The notice started no turn: only Ben's followed the mark.
+      // The notice started no turn: only the user's followed the mark.
       expect(lead.recentTurns.findIndex((turn: { id: string }) => turn.id === mark)).toBe(1);
     },
     SCENARIO_TIMEOUT,

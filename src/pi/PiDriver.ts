@@ -131,7 +131,7 @@ export type PiConnect = (
 ) => Effect.Effect<PiRpcConnection, PiRpcError, Scope.Scope>;
 
 export interface PiDriverOptions {
-  /** The pi launcher. Defaults to `pi` on PATH, Ben's normal launcher. */
+  /** The pi launcher. Defaults to `pi` on PATH, the user's normal launcher. */
   readonly command?: string;
   /** The Adapter extension. Defaults to the repo's. */
   readonly extensionPath?: string;

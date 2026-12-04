@@ -4,7 +4,7 @@
  * `~/Dev`. Opt-in: `vp run test:live` (see `liveFixture.ts`). It needs `regent doctor` to pass.
  *
  * - Round trip: born Headless, with no Rex session → Headless turn → Attach → a Message on the
- *   channel Wakes the idle TUI → Ben types a turn → `/exit` Detaches → Headless turn on the same
+ *   channel Wakes the idle TUI → the user types a turn → `/exit` Detaches → Headless turn on the same
  *   session. Every model request has one system-prompt-and-tools shape (the turn spike's
  *   `shapeHash` check), and the transcript is linear (the handoff spike's `chain` check).
  * - Hook events arrive on the socket in both Modes: Claude's Turn ledger comes from the
@@ -14,7 +14,7 @@
  *   Detaches it, and the turn continues Headless.
  * - Steer and interrupt, Headless, with a steer sent as the turn opens (#65).
  * - A Headless turn lists an artifact tool (#207). It publishes nothing: a publish would create
- *   an artifact on Ben's account.
+ *   an artifact on the user's account.
  * - A Thread in a folder Claude does not trust runs its first turn Headless, with no Attention
  *   item: the trust dialog only ever blocked a TUI.
  * - After `/compact`, a Child serving a Request gets regent's context reminder from the
@@ -92,14 +92,17 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         session: { current: session },
       });
 
-      // Attach. Ben types a turn in the idle TUI, and its hooks reach the socket.
+      // Attach. The user types a turn in the idle TUI, and its hooks reach the socket.
       expect(await live.regent("attach", ref)).toMatchObject({ outcome: "attaching" });
       const attached = await live.attached(ref);
       expect(attached.session.current).toBe(session);
       const block: string = attached.attach.block;
       mark = await live.mark(ref);
       typeInto(block, "Reply with just: typed");
-      expect(await live.turnEnded(ref, mark)).toMatchObject({ status: "completed", origin: "ben" });
+      expect(await live.turnEnded(ref, mark)).toMatchObject({
+        status: "completed",
+        origin: "human",
+      });
 
       // The channel Wakes the idle TUI.
       mark = await live.mark(ref);
@@ -179,7 +182,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
 
   // Claude Code fires no UserPromptSubmit for a prompt typed while its Stop hooks run (#58).
   it(
-    "counts a prompt typed just after a channel turn as Ben's",
+    "counts a prompt typed just after a channel turn as the user's",
     async () => {
       live.project("typed", CLAUDE);
       // The first Message opens with the Role's block, markup and quotes included, and the hook's
@@ -200,7 +203,10 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       expect((await live.show(ref)).recentMessages[0]).toMatchObject({ status: "delivered" });
       mark = await live.mark(ref);
       typeInto(block, "Reply with just: typed");
-      expect(await live.turnEnded(ref, mark)).toMatchObject({ status: "completed", origin: "ben" });
+      expect(await live.turnEnded(ref, mark)).toMatchObject({
+        status: "completed",
+        origin: "human",
+      });
     },
     SCENARIO_TIMEOUT,
   );

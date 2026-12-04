@@ -45,7 +45,7 @@ const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
 /**
  * Variables that name the terminal pane, window, or session of the shell that started regent.
  * A process that inherits them acts as if it lived in that pane: with Rex's, an agent could
- * `rex send` keystrokes into Ben's pane or `rex capture` its screen (#66). The Daemon drops them
+ * `rex send` keystrokes into the user's pane or `rex capture` its screen (#66). The Daemon drops them
  * from its own env, so no launch inherits them.
  *
  * t3code's counterpart is the terminal Manager's `TERMINAL_ENV_BLOCKLIST`

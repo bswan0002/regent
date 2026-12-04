@@ -1,6 +1,6 @@
 /**
  * An operation the Daemon serves: its name, payload or input Schema, result or event Schema, and
- * for a command whether only Ben may send it (ADR-0008, #99 amendment). A result or event Schema's
+ * for a command whether only the user may send it (ADR-0008, #99 amendment). A result or event Schema's
  * decoded and encoded forms are the same type, so a client can check a stored result without
  * rewriting it.
  */
@@ -20,15 +20,15 @@ export interface CommandOperation<
   readonly payload: Payload;
   readonly result: Wire<Result>;
   /**
-   * Only Ben may send it, so the Daemon takes it only from a `cli` connection: an agent's Adapter
+   * Only the user may send it, so the Daemon takes it only from a `cli` connection: an agent's Adapter
    * or hook can never answer an Approval (#1, story 90) or change a Permission mode. Not
    * authentication: the socket is the user's, and the CLI refuses these in an agent's shell too
    * (`cli/shellIdentity.ts`).
    */
-  readonly benOnly: boolean;
+  readonly humanOnly: boolean;
   /**
-   * A Hook may not send it (ADR-0015): it would answer for Ben or lift a guardrail on agents.
-   * Every `benOnly` command is also Hook-forbidden.
+   * A Hook may not send it (ADR-0015): it would answer for the user or lift a guardrail on agents.
+   * Every `humanOnly` command is also Hook-forbidden.
    */
   readonly hookForbidden: boolean;
 }
@@ -66,7 +66,7 @@ export const commandOperation = <const Name extends string, Payload extends AnyP
   spec: {
     readonly payload: Payload;
     readonly result: Wire<Result>;
-    readonly benOnly?: boolean;
+    readonly humanOnly?: boolean;
     readonly hookForbidden?: boolean;
   },
 ): CommandOperation<Name, Payload, Result> => ({
@@ -74,8 +74,8 @@ export const commandOperation = <const Name extends string, Payload extends AnyP
   name,
   payload: spec.payload,
   result: spec.result,
-  benOnly: spec.benOnly ?? false,
-  hookForbidden: (spec.benOnly ?? false) || (spec.hookForbidden ?? false),
+  humanOnly: spec.humanOnly ?? false,
+  hookForbidden: (spec.humanOnly ?? false) || (spec.hookForbidden ?? false),
 });
 
 export const queryOperation = <const Name extends string, Input extends AnyPayload, Result>(

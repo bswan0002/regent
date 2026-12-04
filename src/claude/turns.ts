@@ -14,9 +14,9 @@
  * lost, records one no hook reported, and fails a turn Claude reported to its hooks as a success
  * after an API error (amendment 7). A disagreement is logged (#1, "Turn ledger").
  *
- * - Esc in an Attached TUI fires no hook, so the turn Ben stopped stays open (the Thread shows
- *   `working`) until his next prompt cuts it or `SessionEnd` reads Claude's marker. Waiting
- *   Messages stay in the Inbox meanwhile, as amendment 11 asks after Ben's stop.
+ * - Esc in an Attached TUI fires no hook, so the turn the user stopped stays open (the Thread shows
+ *   `working`) until their next prompt cuts it or `SessionEnd` reads Claude's marker. Waiting
+ *   Messages stay in the Inbox meanwhile, as amendment 11 asks after the user's stop.
  * - A Claude `/clear` fires `SessionEnd{reason:"clear"}` on the old session, then
  *   `SessionStart{source:"clear"}` with a new id (observed on Claude Code 2.1.333; `/compact`
  *   keeps the id). The Thread follows the new id only when its own session ended that way under
@@ -52,20 +52,20 @@ import { channelDeliveryId } from "./channelWrapper.ts";
 
 /**
  * Claude raises Approvals it never withdraws, so a pending one expires with its turn
- * (amendment 9 of #1), and Ben's typed prompt reads like a scheduled wakeup until its transcript
+ * (amendment 9 of #1), and the user's typed prompt reads like a scheduled wakeup until its transcript
  * row says otherwise (#10).
  */
 const CLAUDE_HOOKS: TurnSource = {
   idleHoldsNothing: false,
   settlesApprovals: false,
-  confirmsBenAtEnd: true,
+  confirmsHumanAtEnd: true,
   endCheckedLater: false,
 };
 /** A Headless process's hooks: its SDK result follows each Stop and decides the Reply. */
 const CLAUDE_HEADLESS_HOOKS: TurnSource = { ...CLAUDE_HOOKS, endCheckedLater: true };
 /** The SDK result, which is the check. */
 /** The SDK result: the check itself, with no account of who typed a prompt. */
-const CLAUDE_RESULT: TurnSource = { ...CLAUDE_HOOKS, confirmsBenAtEnd: false };
+const CLAUDE_RESULT: TurnSource = { ...CLAUDE_HOOKS, confirmsHumanAtEnd: false };
 
 /** The Lease holder's Claude session started: its `SessionStart` hook. Nothing projects it. */
 const SessionStarted = eventDefinition("claude.session-started", {
@@ -93,14 +93,14 @@ const ClaudeHook = commandOperation(CLAUDE_HOOK, {
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-/** The transcript's rows as the ledger reads them: `human` is Ben typing. */
+/** The transcript's rows as the ledger reads them: `human` is the user typing. */
 const typedBy = (transcript: typeof HookPayload.Type.transcript): TypedBy | undefined =>
   transcript === undefined
     ? undefined
     : Object.fromEntries(
         Object.entries(transcript.origins).map(([promptId, origin]) => [
           promptId,
-          origin === "human" ? "ben" : "other",
+          origin === "human" ? "human" : "other",
         ]),
       );
 
@@ -233,13 +233,13 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
             attached,
           });
           // The quiet Messages waiting join this turn as context the hook adds (#227), read
-          // as the turn found the Inbox: Ben starting it may release a held Message.
+          // as the turn found the Inbox: the user starting it may release a held Message.
           const joined = yield* inbox.joinPrompt(commandId, threadId);
           const started = yield* record({
             type: "turn-started",
             turnId: `${threadId}:${promptId}`,
             ...(deliveryId === undefined ? {} : { deliveryId }),
-            byBen: origin === "ben",
+            byHuman: origin === "human",
             origin,
             promptId,
             ...withTypedBy(payload),
@@ -276,7 +276,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
             ...(event === "StopFailure"
               ? { failure: claudeFailure(hookString(input, "error")) }
               : {}),
-            benStopped: false,
+            humanStopped: false,
             dropped: [],
             backgroundPending: Requests.backgroundHolds(
               (input as { readonly background_tasks?: unknown }).background_tasks,
@@ -296,14 +296,14 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
         }
         case "SessionEnd": {
           const clear = hookString(input, "reason") === "clear";
-          // An Attached TUI closing (#10, Detach): a turn Ben stopped with Esc left Claude's
+          // An Attached TUI closing (#10, Detach): a turn the user stopped with Esc left Claude's
           // marker. A turn with no marker died mid-turn, and Detach continues it Headless.
           const closing = attached && !clear;
-          const benStopped = payload.transcript?.userInterrupted === true;
+          const humanStopped = payload.transcript?.userInterrupted === true;
           const ended = yield* record({
             type: "session-ended",
-            benStopped: closing && benStopped,
-            keepsTurnOpen: closing && !benStopped,
+            humanStopped: closing && humanStopped,
+            keepsTurnOpen: closing && !humanStopped,
             ...withTypedBy(payload),
           });
           // `/clear`: the SessionStart that follows carries the session's successor.
@@ -316,7 +316,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
         }
         case "PermissionRequest":
           // Claude withdraws a request a hook answers, so this hook never answers (amendment 9
-          // of #1). Headless, `canUseTool` reports the request; Attached, the TUI asks Ben.
+          // of #1). Headless, `canUseTool` reports the request; Attached, the TUI asks the user.
           return {};
         case "SubagentStart": {
           const agentId = hookString(input, "agent_id");
@@ -377,7 +377,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       outcome: payload.outcome,
       ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
       ...(payload.failure === undefined ? {} : { failure: payload.failure }),
-      benStopped: false,
+      humanStopped: false,
       dropped: [],
       read: payload.deliveryIds,
     } as const;

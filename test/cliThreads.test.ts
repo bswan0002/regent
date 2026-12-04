@@ -1,5 +1,5 @@
 /**
- * The Thread commands, `regent tui`, `regent delegate` with several targets, and Ben's attention
+ * The Thread commands, `regent tui`, `regent delegate` with several targets, and the user's attention
  * and Inbox, run in-process against a world's Daemon (`cliInProcess.ts`). They spawn nothing.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes real --targets files for the CLI to read.
@@ -81,12 +81,12 @@ describe("regent exit codes", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("exit 2 when detach keeps a TUI Ben opened, after printing why", () =>
+  it.effect("exit 2 when detach keeps a TUI the user opened, after printing why", () =>
     Effect.gen(function* () {
       const { attachRunning, child, asParent, dirs, alpha } = yield* setupFamily();
       yield* attachRunning(child.id);
       const { run } = makeCli(dirs);
-      // The Parent agent's shell: it may Detach its Child, but not a TUI Ben opened.
+      // The Parent agent's shell: it may Detach its Child, but not a TUI the user opened.
       const shell = {
         env: {
           REGENT_THREAD: asParent.threadId,
@@ -324,7 +324,7 @@ describe("regent text given as -", () => {
 });
 
 describe("regent attention and inbox", () => {
-  it.effect("show nothing needs Ben on a new Daemon", () =>
+  it.effect("show nothing needs the user on a new Daemon", () =>
     Effect.gen(function* () {
       const { run, json } = makeCli(yield* makeWorld());
       expect(yield* json(["attention"])).toEqual({ items: [] });

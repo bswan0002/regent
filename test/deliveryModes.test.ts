@@ -37,8 +37,8 @@ const setup = (options: FakeDriverOptions = {}) =>
 const busyThread = (options: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
     const { fake, regent, verbs, drain } = yield* setup(options);
-    const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-    yield* verbs.ben.send({ to: { ref: thread.id }, body: "First task." });
+    const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+    yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
     yield* drain();
     expect(fake.processes).toHaveLength(1);
     expect(fake.latest.prompts).toHaveLength(1);
@@ -54,7 +54,7 @@ describe("steer", () => {
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
 
-      const sent = (yield* verbs.ben.send({
+      const sent = (yield* verbs.human.send({
         to: { ref: thread.id },
         body: "Use the other API.",
         mode: "steer",
@@ -91,7 +91,7 @@ describe("steer", () => {
   it.effect("goes back to the Inbox when the Harness drops it unread", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
       yield* drain();
       expect(process.steers).toHaveLength(1);
 
@@ -112,7 +112,7 @@ describe("steer", () => {
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
       fake.failNextWrites(1, "refused");
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
       yield* drain();
       expect(process.steers).toEqual([]);
       expect(process.stopRequested).toBe(false);
@@ -129,7 +129,7 @@ describe("steer", () => {
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
       fake.failNextWrites(1, "after-send");
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
       yield* drain({ advance: true });
       expect(process.steers).toHaveLength(1);
       expect(process.exited).toBe(true);
@@ -152,7 +152,7 @@ describe("steer", () => {
   it.effect("is queued for the next turn when the turn ends before the Harness reads it", () =>
     Effect.gen(function* () {
       const { regent, verbs, drain, thread, process } = yield* busyThread();
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Too late.", mode: "steer" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Too late.", mode: "steer" });
       yield* drain();
       expect(process.steers).toHaveLength(1);
 
@@ -169,7 +169,7 @@ describe("steer", () => {
       const { regent, verbs, drain, thread, process } = yield* busyThread({
         echoSteersEarly: true,
       });
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Fast echo.", mode: "steer" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Fast echo.", mode: "steer" });
       yield* process.steered(1);
       // The echo reaches the Supervisor while the steer has not returned yet.
       yield* process.handled;
@@ -206,7 +206,7 @@ describe("steer", () => {
       );
       yield* Deferred.await(subscribed);
 
-      const sent = (yield* verbs.ben.send({
+      const sent = (yield* verbs.human.send({
         to: { ref: thread.id },
         body: "Peek at me.",
         mode: "steer",
@@ -238,9 +238,9 @@ describe("steer", () => {
   it.effect("Wakes an idle Thread like any Message", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello.", mode: "steer" })).sent
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Hello.", mode: "steer" })).sent
           .outcome,
       ).toBe("woke");
       yield* drain();
@@ -252,11 +252,14 @@ describe("steer", () => {
     Effect.gen(function* () {
       const { regent, verbs, drain, thread, process } = yield* busyThread();
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Queued first." })).sent.outcome,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Queued first." })).sent.outcome,
       ).toBe("queued");
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steered second.", mode: "steer" }))
-          .sent.outcome,
+        (yield* verbs.human.send({
+          to: { ref: thread.id },
+          body: "Steered second.",
+          mode: "steer",
+        })).sent.outcome,
       ).toBe("steer-requested");
       yield* drain();
       expect(process.steers).toHaveLength(1);
@@ -279,10 +282,10 @@ describe("interrupt", () => {
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Earlier." })).sent.outcome,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Earlier." })).sent.outcome,
       ).toBe("queued");
       expect(
-        (yield* verbs.ben.send({
+        (yield* verbs.human.send({
           to: { ref: thread.id },
           body: "Stop and do this.",
           mode: "interrupt",
@@ -316,7 +319,7 @@ describe("interrupt", () => {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread({
         holdInterrupts: true,
       });
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Urgent.", mode: "interrupt" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Urgent.", mode: "interrupt" });
       // The acknowledgement timer starts as the interrupt reaches the Harness.
       yield* process.interrupted(1);
       const interruptedAt = yield* Clock.currentTimeMillis;
@@ -342,7 +345,7 @@ describe("interrupt", () => {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread({
         holdInterrupts: true,
       });
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Too slow.", mode: "interrupt" });
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Too slow.", mode: "interrupt" });
       yield* process.interrupted(1);
       yield* process.endTurn("completed", "Done anyway.");
       yield* process.handled;
@@ -364,10 +367,10 @@ describe("interrupt", () => {
   it.effect("Wakes an idle Thread like any Message", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Hello.", mode: "interrupt" })).sent
-          .outcome,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Hello.", mode: "interrupt" }))
+          .sent.outcome,
       ).toBe("woke");
       yield* drain();
       expect(fake.prompts).toEqual(["Hello."]);
@@ -378,25 +381,25 @@ describe("interrupt", () => {
   it.effect("queues behind a prompt still on its way, when there is no turn to stop yet", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.ben.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.ben.send({ to: { ref: thread.id }, body: "Start." });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Start." });
       yield* drain();
       expect(fake.prompts).toEqual(["Start."]);
       // Accepted, but the Harness has not started its turn.
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Now!", mode: "interrupt" })).sent,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Now!", mode: "interrupt" })).sent,
       ).toMatchObject({
         outcome: "queued",
         fallback: expect.stringMatching(/no turn is running yet/),
       });
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Steer!", mode: "steer" })).sent,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Steer!", mode: "steer" })).sent,
       ).toMatchObject({
         outcome: "queued",
         fallback: expect.stringMatching(/no turn is running yet/),
       });
       expect(
-        (yield* verbs.ben.send({ to: { ref: thread.id }, body: "Plain." })).sent,
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Plain." })).sent,
       ).not.toHaveProperty("fallback");
     }).pipe(Effect.scoped),
   );

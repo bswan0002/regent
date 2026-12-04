@@ -1,6 +1,6 @@
 /**
  * What regent reads from a Claude transcript's tail for an Attached TUI (ticket #10): whether
- * Ben stopped the last turn, and who started each prompt. The rows are shaped as Claude Code
+ * the user stopped the last turn, and who started each prompt. The rows are shaped as Claude Code
  * 2.1.333 writes them (live probe on Haiku, recorded in the ticket's PR).
  */
 import { describe, expect, it } from "@effect/vitest";
