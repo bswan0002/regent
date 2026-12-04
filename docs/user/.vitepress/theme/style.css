@@ -757,21 +757,10 @@ body {
   stroke-width: 2.5;
 }
 
-.mode-diagram .md-box-dashed {
-  fill: none;
-  stroke: var(--rg-ink-3);
-  stroke-dasharray: 4 4;
-}
-
 .mode-diagram .md-line {
   fill: none;
   stroke: var(--rg-ink-2);
   stroke-width: 1.25;
-}
-
-.mode-diagram .md-line-dashed {
-  stroke: var(--rg-ink-3);
-  stroke-dasharray: 4 4;
 }
 
 .mode-diagram .md-arrowhead {
