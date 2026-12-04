@@ -28,6 +28,14 @@ export interface RexSearch {
   readonly platform: NodeJS.Platform;
 }
 
+/** This host's search, for `env`: its home, and the system root `/`. */
+export const hostRexSearch = (env: RexSearch["env"], platform: NodeJS.Platform): RexSearch => ({
+  env,
+  home: env["HOME"] || NodeOS.homedir(),
+  systemRoot: "/",
+  platform,
+});
+
 /** The app bundle's helper that holds `rex`, under an `Applications` directory. */
 const BUNDLE_BIN = ["Rex.app", "Contents", "Helpers", "Rex Server.rex", "Contents", "MacOS"];
 
@@ -64,8 +72,13 @@ const rexInstallDirectories = (search: RexSearch): ReadonlyArray<string> => {
 export type RexOnPath =
   /** `rex` is on PATH already, at `path`. */
   | { readonly _tag: "OnPath"; readonly path: string }
-  /** `rex` is not on PATH, but is in `directory`: `PATH` is the PATH with it appended. */
-  | { readonly _tag: "Added"; readonly directory: string; readonly PATH: string }
+  /** `rex` is not on PATH, but is at `path`, in `directory`: `PATH` is the PATH with it appended. */
+  | {
+      readonly _tag: "Added";
+      readonly path: string;
+      readonly directory: string;
+      readonly PATH: string;
+    }
   /** `rex` is on PATH nowhere, and in none of `searched`. */
   | { readonly _tag: "Missing"; readonly searched: ReadonlyArray<string> };
 
@@ -79,6 +92,7 @@ export const findRex = (search: RexSearch): RexOnPath => {
     const path = search.env["PATH"];
     return {
       _tag: "Added",
+      path: NodePath.join(directory, "rex"),
       directory,
       PATH:
         path === undefined || path === "" ? directory : `${path}${NodePath.delimiter}${directory}`,
@@ -87,12 +101,13 @@ export const findRex = (search: RexSearch): RexOnPath => {
   return { _tag: "Missing", searched };
 };
 
-/** `env` with `rex`'s install directory on its PATH, when that is where `rex` is. */
-export const withRex = <E extends Readonly<Record<string, string | undefined>>>(
-  search: RexSearch & { readonly env: E },
-): E => {
+/**
+ * The `rex` a CLI runs itself, as `regent tui` does for peek: the one on PATH, else the one in
+ * Rex's install directories, as the daemon would find it, else `rex`, which fails naming it.
+ */
+export const rexCommand = (search: RexSearch): string => {
   const found = findRex(search);
-  return found._tag === "Added" ? { ...search.env, PATH: found.PATH } : search.env;
+  return found._tag === "Added" ? found.path : "rex";
 };
 
 /**
@@ -102,12 +117,7 @@ export const withRex = <E extends Readonly<Record<string, string | undefined>>>(
 export const putRexOnPath = Effect.fn("rexInstall.putRexOnPath")(function* (
   env: NodeJS.ProcessEnv,
 ) {
-  const found = findRex({
-    env,
-    home: env["HOME"] || NodeOS.homedir(),
-    systemRoot: "/",
-    platform: yield* HostProcess.Platform,
-  });
+  const found = findRex(hostRexSearch(env, yield* HostProcess.Platform));
   switch (found._tag) {
     case "OnPath":
       return;

@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { findRex, withRex } from "../src/attach/rexInstall.ts";
+import { findRex, rexCommand } from "../src/attach/rexInstall.ts";
 import { tempStateDir } from "./harness.ts";
 
 const fakeRexIn = (directory: string) => {
@@ -55,7 +55,15 @@ describe("findRex", () => {
       fakeRexIn(bundle);
       const named = fakeRexIn(NodePath.join(root, "named"));
       const env = { PATH: "/usr/bin:/bin", REX_BIN_DIR: named };
-      expect(withRex(search(env))).toEqual({ ...env, PATH: `/usr/bin:/bin:${named}` });
+      expect(findRex(search(env))).toEqual({
+        _tag: "Added",
+        path: NodePath.join(named, "rex"),
+        directory: named,
+        PATH: `/usr/bin:/bin:${named}`,
+      });
+      // A CLI that runs rex itself, as `regent tui` does for peek, runs that one.
+      expect(rexCommand(search(env))).toBe(NodePath.join(named, "rex"));
+      expect(rexCommand(search({ PATH: "/nowhere" }))).toBe(NodePath.join(bundle, "rex"));
     }).pipe(Effect.scoped),
   );
 
@@ -75,7 +83,12 @@ describe("findRex", () => {
     Effect.gen(function* () {
       const { home, root, search, bundle } = yield* machine;
       const own = fakeRexIn(NodePath.join(home, NodePath.relative(root, bundle)));
-      expect(findRex(search({}))).toEqual({ _tag: "Added", directory: own, PATH: own });
+      expect(findRex(search({}))).toEqual({
+        _tag: "Added",
+        path: NodePath.join(own, "rex"),
+        directory: own,
+        PATH: own,
+      });
       fakeRexIn(bundle);
       expect(findRex(search({ PATH: "/bin" }))).toMatchObject({ directory: bundle });
     }).pipe(Effect.scoped),

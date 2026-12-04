@@ -181,7 +181,7 @@ const ATTACH_WATCH_EFFECT = "attach.watch";
 const ATTACH_WATCH_ALL = "attach.watch-all";
 /** The watch found a running attach's Rex block closed while its TUI runs on (#493). */
 const ATTACH_BLOCK_CLOSED = "attach.block-closed";
-/** The attach's layout ran to its end, so its pane is open (#534). */
+/** The open effect's report that the layout succeeded, which records `AttachLayoutOpened`. */
 const ATTACH_LAYOUT_RAN = "attach.layout-ran";
 
 const AttachRequested = eventDefinition("attach.requested", {
@@ -815,10 +815,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return { effects: watchable.map((row) => watchEffect(row.attach_id, row.thread_id)) };
         }),
       ),
-      // The human closed the TUI's tab, and Rex holds it so they can undo the close: its TUI runs
-      // on, unseen, until Rex frees it about a minute later. Closed is closed, so the TUI is closed
-      // as `regent detach` closes it, and its exit detaches the Thread at once. The watch goes on
-      // for a wrapper that never reports.
       [ATTACH_LAYOUT_RAN]: command(AttachLayoutRan, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
@@ -828,6 +824,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return {};
         }),
       ),
+      // The human closed the TUI's tab, and Rex holds it so they can undo the close: its TUI runs
+      // on, unseen, until Rex frees it about a minute later. Closed is closed, so the TUI is closed
+      // as `regent detach` closes it, and its exit detaches the Thread at once. The watch goes on
+      // for a wrapper that never reports.
       [ATTACH_BLOCK_CLOSED]: command(AttachBlockClosed, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};

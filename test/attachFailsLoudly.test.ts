@@ -94,6 +94,21 @@ describe("the default layout on a daemon's PATH (#534)", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("fails the attach naming rex when rex is nowhere", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread } = yield* fixture.idleThread;
+      fixture.layout.realOpen = makeRexLayout().open;
+      const empty = yield* tempStateDir;
+      yield* daemonPath(empty);
+      const failed = yield* makeCli(fixture.dirs).run(["attach", thread.id], {
+        env: { PATH: empty },
+      });
+      expect(failed.code).toBe(1);
+      expect(failed.stderr).toMatch(/The layout failed: rex is not on PATH\. Run `regent doctor`/);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("places the tab when rex is on the daemon's PATH", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();

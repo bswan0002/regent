@@ -25,7 +25,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import packageJson from "../../package.json" with { type: "json" };
 import { describeBuild, orderBuilds } from "../buildIdentity.ts";
-import { findRex, withRex } from "../attach/rexInstall.ts";
+import { findRex } from "../attach/rexInstall.ts";
 import * as Connection from "../client/Connection.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import * as Config from "../config/Config.ts";
@@ -93,9 +93,8 @@ const nodeCheck = (host: DoctorHost): Check =>
  */
 const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost, where: ToolPath) {
   const search = { home: host.home, systemRoot: host.systemRoot, platform: host.platform };
-  const env = where.daemon ? where.env : withRex({ ...search, env: where.env });
-  const found = findRex({ ...search, env });
-  if (found._tag === "Added") {
+  const found = findRex({ ...search, env: where.env });
+  if (found._tag === "Added" && where.daemon) {
     return {
       id: "rex",
       status: "fail",
@@ -111,7 +110,10 @@ const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost, where
       fix: `Install Rex from https://superlogical.com/rex, or ${ON_DAEMON_PATH}`,
     } satisfies Check;
   }
-  const probe = { ...host, env };
+  const probe = {
+    ...host,
+    env: found._tag === "Added" ? { ...where.env, PATH: found.PATH } : where.env,
+  };
   const run = yield* runCommand(probe, found.path, ["version"]);
   if (run._tag !== "Ran" || run.code !== 0) {
     return {

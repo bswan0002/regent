@@ -210,11 +210,9 @@ class AttachEndedEarly extends Schema.TaggedError<AttachEndedEarly>()("AttachEnd
 }
 
 /**
- * Waits until an attach's layout has opened its pane, and fails with why when it could not (#534),
- * so an attach that opens nothing is never silent. A layout runs in the Thread's queue, and fails
- * within the daemon's layout timeout. A hook's attach does not wait: a pre-start hook holds the
- * Thread's queue, so its layout runs only once the hook ends, and its failure raises
- * `attach-failed`, as a click's does.
+ * Waits until an attach's layout has opened its pane, and fails with why when it could not (#534).
+ * A hook's attach does not wait: a pre-start hook holds the Thread's queue, which the layout runs
+ * in, and a failure raises `attach-failed` for it, as for a click.
  */
 const awaitLayout = Effect.fn("cli/threads.awaitLayout")(function* (
   threadId: string,
@@ -1155,7 +1153,7 @@ const attachCommand = Command.make("attach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only that agent's own descendants, only while the agent is attached itself, with the agent's own block as the origin.",
+    "Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails; from a hook, it returns at once, and a failure raises an attention item. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only that agent's own descendants, only while the agent is attached itself, with the agent's own block as the origin.",
   ),
   Command.withHandler((flags) =>
     checkDryRun(flags.here, flags.dryRun).pipe(
