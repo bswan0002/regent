@@ -255,6 +255,34 @@ describe("regent tui's Inbox", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("takes a paste as the composer's text, never as a key, and ignores clicks there", () =>
+    Effect.gen(function* () {
+      const { tui, sent } = yield* inboxAt(140, 24, "fix-peek-scroll");
+      /** Text pasted in bracketed paste mode, as a terminal sends it. */
+      const paste = (text: string) => tui.press(`\u001B[200~${text}\u001B[201~`);
+      // A pasted Y on an approval allows nothing.
+      yield* paste("Y");
+      yield* tui.press("d");
+      yield* tui.renders("the composer", () =>
+        tui.lines().some((line) => line.startsWith(" deny fix-peek-scroll because ›")),
+      );
+      expect(sent).toEqual([]);
+      // A pasted line break is a space, and sends nothing.
+      yield* paste("Not\rnow.");
+      yield* tui.renders("the pasted reason", () =>
+        tui.lines().some((line) => line.startsWith(" deny fix-peek-scroll because › Not now.")),
+      );
+      expect(sent).toEqual([]);
+      // A click on another item leaves the selection on the one the composer answers.
+      const lead = tui.lines().findIndex((line) => / » {2}lead /.test(line));
+      yield* tui.press(`\u001B[<0;5;${lead + 1}M\u001B[<0;5;${lead + 1}m`);
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the denial", () => sent.length === 1);
+      expect(sent).toEqual(["approval fix-peek-scroll: deny Not now."]);
+      expect(tui.selectedLine()).toMatch(/^▌ ■ {2}fix-peek-scroll/);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("answers an approval on y and Y, and denies it with a reason on d", () =>
     Effect.gen(function* () {
       const { tui, sent } = yield* inboxAt(140, 24, "fix-peek-scroll");

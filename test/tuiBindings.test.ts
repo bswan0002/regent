@@ -6,6 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   BINDINGS,
   bindingFor,
+  type Binding,
   type BindingContext,
   dispatch,
   type FleetActions,
@@ -15,6 +16,7 @@ import {
   keyOf,
   type KeyName,
   type Selected,
+  type View,
 } from "../src/tui/bindings.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
 import { type InboxRow, inboxRows, noDetails } from "../src/tui/inbox.ts";
@@ -57,7 +59,7 @@ const LOST: BindingContext = { ...CALM, lost: true };
 const press = (
   key: KeyName | undefined,
   selected: Selected | undefined,
-  view: "fleet" | "inbox" | "help" | "compose" = "fleet",
+  view: View = "fleet",
   context: BindingContext = CALM,
 ) => {
   const calls: Array<string> = [];
@@ -377,13 +379,13 @@ describe("the help's entries", () => {
   // The composer's own keys are in its footer, which shows only them; the spec's help has none.
   it("list every Fleet and Inbox binding, or one on the same key, or that names its key", () => {
     const entries = helpEntries();
-    const listing = (view: unknown) => view !== "help" && view !== "compose";
-    for (const binding of BINDINGS.filter((each) => listing(each.view))) {
+    const hasHelpEntries = (view: Binding["view"]) => view !== "help" && view !== "compose";
+    for (const binding of BINDINGS.filter((each) => hasHelpEntries(each.view))) {
       const listed =
         binding.help ??
         BINDINGS.find(
           (other) =>
-            listing(other.view) &&
+            hasHelpEntries(other.view) &&
             other.help !== undefined &&
             (other.keys.some((key) => binding.keys.includes(key)) ||
               other.help.keys.split(/\s+/).includes(binding.hint)),

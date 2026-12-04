@@ -34,7 +34,15 @@
  * Written with `createElement`, not JSX, because Node runs regent's `.ts` files by stripping
  * types (ADR-0009), and type stripping does not transform JSX.
  */
-import { Box, type DOMElement, measureElement, useApp, useInput, useWindowSize } from "ink";
+import {
+  Box,
+  type DOMElement,
+  measureElement,
+  useApp,
+  useInput,
+  usePaste,
+  useWindowSize,
+} from "ink";
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
 import {
@@ -62,7 +70,7 @@ import {
   type FleetSelected,
 } from "./bindings.ts";
 import { Body, InboxBody, Pane } from "./body.ts";
-import { Composer, type Composing, composerRows, edited, sendable } from "./composer.ts";
+import { Composer, type Composing, composerRows, edited, sendable, withTyped } from "./composer.ts";
 import { detailLayout, paneLines, stripLines } from "./detail.ts";
 import { FOOTER_LINES, Footer } from "./footer.ts";
 import { HEADER_LINES, Header, talliesOf } from "./header.ts";
@@ -527,24 +535,26 @@ export const App = ({
       setComposing(null);
       const { row, purpose } = composing;
       const text = composing.text.trim();
-      const asked = busy(
+      /** What the status line says while it goes, and the write. */
+      const [doing, write]: [string, () => Promise<Status>] =
         purpose === "deny"
-          ? `Denying ${row.name}'s call…`
+          ? [
+              `Denying ${row.name}'s call…`,
+              () =>
+                inbox.answerApproval(row, {
+                  decision: "deny",
+                  ...(text === "" ? {} : { reason: text }),
+                }),
+            ]
           : purpose === "answer"
-            ? `Answering ${row.name}…`
-            : `Sending your ${purpose === "reply" ? "reply" : "Message"} to ${row.name}…`,
-      );
+            ? [`Answering ${row.name}…`, () => inbox.answerQuestion(row, text)]
+            : [
+                `Sending your ${purpose === "reply" ? "reply" : "Message"} to ${row.name}…`,
+                () => inbox.send(row, text),
+              ];
+      const asked = busy(doing);
       setStatus(asked);
-      const sent =
-        purpose === "deny"
-          ? inbox.answerApproval(row, {
-              decision: "deny",
-              ...(text === "" ? {} : { reason: text }),
-            })
-          : purpose === "answer"
-            ? inbox.answerQuestion(row, text)
-            : inbox.send(row, text);
-      void sent.then((result) => follow(asked, result));
+      void write().then((result) => follow(asked, result));
     },
     cancelCompose: () => setComposing(null),
     peek: (thread) => {
@@ -576,6 +586,11 @@ export const App = ({
       return setComposing({ ...open, text: edited(open.text, input, key) });
     }
     dispatch(view, keyOf(input, key), actions, chosen, context);
+  });
+  // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
+  usePaste((pasted) => {
+    const open = composingNow.current;
+    if (open !== null) setComposing({ ...open, text: withTyped(open.text, pasted) });
   });
 
   // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
@@ -625,7 +640,8 @@ export const App = ({
 
   // After `useInput`, so Ink's stdin listener is in place before this one.
   useClicks(({ row: screenRow, column }) => {
-    if (help || column > listWidth) return;
+    // While the composer is open, the selection stays on the item it answers.
+    if (help || composingNow.current !== null || column > listWidth) return;
     const line = screenRow - 1 - listStart;
     if (line < 0 || line >= listHeight) return;
     if (inInbox) {

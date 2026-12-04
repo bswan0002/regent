@@ -11,6 +11,7 @@ import {
   edited,
   replyPurpose,
   sendable,
+  withTyped,
 } from "../src/tui/composer.ts";
 import { inboxRows, noDetails } from "../src/tui/inbox.ts";
 import { cells, type Line } from "../src/tui/line.ts";
@@ -89,6 +90,14 @@ describe("the composer", () => {
     expect(composerRows(null, 80)).toBe(0);
   });
 
+  it("wraps a word too wide for a line whole, so what shows is what is sent", () => {
+    const word = "x".repeat(100);
+    const lines = text(composerLines({ row: lead, purpose: "reply", text: `See ${word} ok` }, 48));
+    expect(lines.join("").replace(/[ █]/g, "")).toBe(`replytolead›See${word}ok`);
+    expect(lines.join("")).not.toContain("…");
+    for (const line of lines) expect(cells(line)).toBeLessThanOrEqual(48);
+  });
+
   it("puts the cursor on a line of its own when the last is full", () => {
     // 1 + "reply to lead ›" + 1 + "abcd" = 21 cells: the room at 22 columns.
     expect(text(composerLines({ row: lead, purpose: "reply", text: "abcd" }, 22))).toEqual([
@@ -104,6 +113,10 @@ describe("the composer", () => {
       " reply to lead ›",
       "             abcde█",
     ]);
+  });
+
+  it("adds pasted text, a line break as a space", () => {
+    expect(withTyped("Merged.", "\nRetry it.")).toBe("Merged. Retry it.");
   });
 
   it("adds typed and pasted text, drops a character on Backspace, and ignores other keys", () => {

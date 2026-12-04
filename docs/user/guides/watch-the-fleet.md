@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and answers it. Besides opening, settling, and unsettling a Thread, `regent tui` changes only what you answer there, each on a key you press.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, and unsettling a Thread, `regent tui` changes only what you answer there, each on a key you press.
 
 ## 1. Open the tree
 
@@ -125,18 +125,18 @@ Press `i` or Tab. The Inbox tab lists every open attention item in the projects 
 
 Each row shows the call an approval asks to run, the question, the Message, or what went wrong. A wide pane shows more of the selected item beside the list; a narrower one shows its first lines under it.
 
-| Key       | Action                                                                                  |
-| --------- | --------------------------------------------------------------------------------------- |
-| y         | Allow the approval's call                                                               |
-| Y         | Allow it, and the same call for the rest of the Thread's session                        |
-| d         | Deny it. Type a reason for the agent, or press Enter for none                           |
-| r         | Answer the question, reply to the Message, or else message the Thread the item is about |
-| x         | Mark the selected Message read                                                          |
-| b         | Reset a spent Wake budget, which releases the Messages it held                          |
-| o         | Open the Thread the item is about                                                       |
-| v         | Peek at that Thread, on a problem                                                       |
-| a         | Show or hide the Messages you've read                                                   |
-| i, or Tab | Go back to the tree                                                                     |
+| Key       | Action                                                                                                      |
+| --------- | ----------------------------------------------------------------------------------------------------------- |
+| y         | Allow the approval's call                                                                                   |
+| Y         | Allow it, and the same call for the rest of the [harness session](../reference/glossary.md#harness-session) |
+| d         | Deny it. Type a reason for the agent, or press Enter for none                                               |
+| r         | Answer the question, reply to the Message, or else message the Thread the item is about                     |
+| x         | Mark the selected Message read                                                                              |
+| b         | Reset a spent Wake budget, which releases the Messages it held                                              |
+| o         | Open the Thread the item is about                                                                           |
+| v         | Peek at that Thread, on a problem                                                                           |
+| a         | Show or hide the Messages you've read                                                                       |
+| i, or Tab | Go back to the tree                                                                                         |
 
 Deny is `d`, never `n`, so reaching for "next" can't deny a call. The footer shows only the keys for the selected item.
 
@@ -149,9 +149,9 @@ Deny is `d`, never `n`, so reaching for "next" can't deny a call. The footer sho
  ⏎ send  Esc cancel                                                      ? help
 ```
 
-Enter sends it, and Esc closes it without sending anything. The status line says how it went, such as `✓ Sent your reply to lead, which wakes for it.`
+Enter sends it, and Esc closes it without sending anything. While it's open, every other key, `q` included, is text, and pasted text never acts as a key. The status line says how it went, such as `✓ Sent your reply to lead, which wakes for it.`
 
-Moving the selection never marks anything read. A Message leaves the Inbox tab when you reply to it, press `x`, run `regent inbox`, or message its sender.
+Moving the selection never marks anything read. A Message leaves the Inbox tab when you reply to it with `r`, press `x`, or run `regent inbox`.
 
 ## 8. Act on what you see
 
