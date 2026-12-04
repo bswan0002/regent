@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The seal: regent's one emblem. A disc of green wax with a hairline ring
+// The seal: Regent's one emblem. A disc of green wax with a hairline ring
 // and a Libre Baskerville R. It closes documents; it doesn't announce them.
 </script>
 

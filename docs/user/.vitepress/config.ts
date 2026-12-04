@@ -50,7 +50,7 @@ function numberedOrders(md: MarkdownRenderer) {
 }
 
 export default defineConfig({
-  title: "regent",
+  title: "Regent",
   description: "Harness-agnostic orchestrator for coding agents",
   cleanUrls: true,
   srcExclude: ["CONTRIBUTING.md", "examples/**"],
