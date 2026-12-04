@@ -237,11 +237,13 @@ describe("Attach", () => {
       const { layout, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
-      expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
-        outcome: "focused",
-      });
+      expect(
+        (yield* verbs.human.attach({ thread: { ref: thread.id }, origin: "block:tree" })).attached,
+      ).toMatchObject({ outcome: "focused" });
       yield* drain();
       expect(layout.focuses).toEqual(["block:test"]);
+      // The origin says which Rex apps show the block.
+      expect(layout.focusOrigins).toEqual(["block:tree"]);
       expect(layout.opens).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
