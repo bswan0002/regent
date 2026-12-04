@@ -185,6 +185,96 @@ test("says why when the attach fails", async ($, on) => {
   await ui.unmount();
 });
 
+test("marks each child by its attach: a dot when attached, and the attach under way", async ($, on) => {
+  const threads = [
+    thread("a", "attached-one", { attach: { status: "running", block: "block:a" } }),
+    thread("b", "handing-off", {
+      turnState: "working",
+      attach: { status: "handoff", block: null },
+    }),
+    thread("c", "opening-one", { attach: { status: "opening", block: null } }),
+    thread("d", "closing-one", { attach: { status: "closing", block: "block:d" } }),
+    thread("e", "headless-one", { attach: null }),
+  ];
+  const { clock } = regentSession(on, [[threads]]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ui = await $.ui.mount(BAND);
+  expect((await ui.findAll({ type: "Button" })).map((row) => row.text)).toEqual([
+    "● attached-one claude idle attached",
+    "handing-off claude working opening…",
+    "opening-one claude idle opening…",
+    "closing-one claude idle closing…",
+    "headless-one claude idle",
+  ]);
+  expect((await ui.find({ type: "Text", text: "● " }))?.props).toMatchObject({ color: "green" });
+  expect((await ui.find({ type: "Text", text: " opening…" }))?.props).toMatchObject({
+    dimColor: true,
+  });
+  expect((await ui.find({ type: "Text", text: " attached" }))?.props).toMatchObject({
+    dimColor: false,
+  });
+  await ui.unmount();
+});
+
+test("keeps each row inside the band: the Request is cut first, then the attach's word", async ($, on) => {
+  const child = thread("c1", "reviewer", {
+    turnState: "working",
+    attentionCount: 2,
+    servedRequest: {
+      firstLine: "Review the parser change for edge cases",
+      openedAt: "2026-12-03T11:55:00Z",
+    },
+    attach: { status: "running", block: "block:c1" },
+  });
+  const opening = thread("c2", "integration-tester", {
+    harness: "codex",
+    attach: { status: "opening", block: null },
+  });
+  const { clock } = regentSession(on, [[[child, opening]]]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const rowsAt = async (bodyColumns: number) => {
+    const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, bodyColumns } });
+    const texts = (await ui.findAll({ type: "Button" })).map((row) => row.text);
+    await ui.unmount();
+    return texts;
+  };
+  expect(await rowsAt(60)).toEqual([
+    "● reviewer claude working attached Review the parser… 5m !2",
+    "integration-tester codex idle opening…",
+  ]);
+  expect(await rowsAt(40)).toEqual([
+    "● reviewer claude working attached 5m !2",
+    "integration-tester codex idle opening…",
+  ]);
+  expect(await rowsAt(36)).toEqual([
+    "● reviewer claude working Rev… 5m !2",
+    "integration-tester codex idle",
+  ]);
+});
+
+test("a click on a child whose attach is under way says it is opening, and runs nothing", async ($, on) => {
+  const { clock, ran } = regentSession(on, [
+    [[thread("c1", "reviewer", { attach: { status: "opening", block: null } })]],
+  ]);
+  const toasts: Array<string | undefined> = [];
+  on("ui.toast", (_, e) => {
+    toasts.push(e.text);
+    return { value: undefined };
+  });
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ui = await $.ui.mount(BAND);
+  await ui.press({ key: "c1" });
+  expect(ran).toEqual([]);
+  expect(toasts).toEqual(["reviewer is opening; its TUI appears when it is ready."]);
+  await ui.unmount();
+});
+
 /** In a session with `env`, the band draws nothing and starts no watch. */
 const quiet =
   (env: Readonly<Record<string, string>>): TestBody =>

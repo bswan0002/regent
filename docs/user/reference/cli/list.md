@@ -2,7 +2,7 @@
 
 # regent list
 
-List Threads with their project, harness, mode, turn state, inbox count, and Wake budget left. Inside a project's directory, lists that project's.
+List Threads with their project, harness, mode, turn state, inbox count, and Wake budget left. Inside a project's directory, lists that project's. With --json, a Thread's attach is null while it is headless, and its block is null until its TUI's Rex block is known.
 
 ```sh
 regent list [flags]
