@@ -1,9 +1,11 @@
 /**
  * A test run under a live Thread inherits its `REGENT_*` variables (#595). The setup file
- * (`test/setup.ts`) removes them before any test runs, so nothing a test's Daemon starts can
- * reach the Daemon those variables name.
+ * removes them before any test runs, so nothing a test's Daemon starts can reach the Daemon they
+ * name. The first test starts a second run, of the inner test only, with a live Thread's
+ * variables in its env and a recording socket as its `REGENT_SOCKET`.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- A real socket records connections; real scripts try to make them.
+// @effect-diagnostics nodeBuiltinImport:off -- A real socket records connections; a real test run and real scripts try to make them.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
@@ -48,46 +50,62 @@ if (socket) {
 }
 `;
 
-/** Variables a live Thread's shell holds, as a worker's `vp test` inherits them. */
-const LIVE_THREAD_ENV = (socket: string): Record<string, string> => ({
-  REGENT_SOCKET: socket,
-  REGENT_THREAD: "00000000-0000-0000-0000-000000000000",
-  REGENT_TOKEN: "a".repeat(64),
-});
+/** Set only in the run the first test starts, which runs the inner test alone. */
+const INNER = process.env["REGENT_TEST_ENV_INNER"] === "1";
+/** This worker's env as the setup file left it, before any test changed it. */
+const STARTING_ENV = { ...process.env };
+const INNER_NAME = "inner run";
 
-/** Sets `vars` on this process's env, and returns what removes them again. */
-const setEnv = (vars: Record<string, string>) => {
-  Object.assign(process.env, vars);
-  return () => {
-    for (const name of Object.keys(vars)) delete process.env[name];
-  };
-};
+const VP = NodePath.resolve(import.meta.dirname, "../node_modules/.bin/vp");
 
-const inherit = (socket: string) =>
-  Effect.acquireRelease(
-    Effect.sync(() => setEnv(LIVE_THREAD_ENV(socket))),
-    (unset) => Effect.sync(unset),
-  );
-
-describe("the test setup", () => {
-  // First in the file: the tests below scrub this process's env themselves.
-  it("removes a live Thread's REGENT_* variables before any test runs, and keeps the run's", () => {
-    expect(
-      Object.keys(process.env).filter(
-        (name) => name.startsWith("REGENT_") && !/^REGENT_(TEST_|LIVE)/.test(name),
-      ),
-    ).toEqual([]);
-    // `vite.config.ts` sets it, and the Daemons a test starts stop with the runner by it (#371).
-    expect(process.env["REGENT_TEST_RUNNER_PID"]).toMatch(/^\d+$/);
+/** Runs this file's inner test in a run of its own, with `env` added to this process's. */
+const innerRun = (env: Record<string, string>) =>
+  Effect.callback<{ code: number | null; output: string }>((resume) => {
+    const child = NodeChildProcess.spawn(
+      VP,
+      ["test", "run", NodePath.relative(process.cwd(), import.meta.filename), "-t", INNER_NAME],
+      {
+        env: {
+          ...Object.fromEntries(
+            Object.entries(process.env).filter(([name]) => !name.startsWith("VITEST")),
+          ),
+          ...env,
+          REGENT_TEST_ENV_INNER: "1",
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let output = "";
+    child.stdout.setEncoding("utf8").on("data", (text: string) => (output += text));
+    child.stderr.setEncoding("utf8").on("data", (text: string) => (output += text));
+    child.once("close", (code) => resume(Effect.succeed({ code, output })));
   });
 
-  it("keeps the variables that configure the test run", () => {
+describe.skipIf(INNER)("the test setup", () => {
+  it.effect(
+    "keeps a live Thread's REGENT_SOCKET from a workspace command and a hook a test Daemon runs",
+    () =>
+      Effect.gen(function* () {
+        const live = yield* recordingSocket;
+        const run = yield* innerRun({
+          REGENT_SOCKET: live.path,
+          REGENT_THREAD: "00000000-0000-0000-0000-000000000000",
+          REGENT_TOKEN: "a".repeat(64),
+        });
+        expect(live.connections()).toBe(0);
+        expect(run.output).toMatch(/Tests {2}1 passed/);
+        expect(run.code).toBe(0);
+      }).pipe(Effect.scoped),
+  );
+
+  it("keeps only the variables that configure the test run", () => {
     const env: NodeJS.ProcessEnv = {
       REGENT_LIVE: "1",
       REGENT_LIVE_CODEX_WORKSPACE: "/w",
       REGENT_TEST_BIN: "/b",
+      REGENT_TEST_RUNNER_PID: "1",
+      REGENT_TEST_TOKEN: "t",
       REGENT_STATE_DIR: "/s",
-      REGENT_BUILD: "x",
       PATH: "/bin",
     };
     scrubRegentEnv(env);
@@ -95,58 +113,58 @@ describe("the test setup", () => {
       REGENT_LIVE: "1",
       REGENT_LIVE_CODEX_WORKSPACE: "/w",
       REGENT_TEST_BIN: "/b",
+      REGENT_TEST_RUNNER_PID: "1",
       PATH: "/bin",
     });
   });
+});
 
-  it.effect(
-    "keeps a live Thread's REGENT_SOCKET from a workspace command and a hook a test Daemon runs",
-    () =>
-      Effect.gen(function* () {
-        const live = yield* recordingSocket;
-        yield* inherit(live.path);
-        scrubRegentEnv();
+describe.runIf(INNER)("the test setup, in a run started with a live Thread's variables", () => {
+  it.effect(`${INNER_NAME}: starts with no REGENT_* variable but the run's`, () =>
+    Effect.gen(function* () {
+      const bin = yield* tempStateDir;
+      const probe = NodePath.join(bin, "probe.mjs");
+      NodeFS.writeFileSync(probe, PROBE);
+      const node = JSON.stringify(process.execPath);
+      const createLog = NodePath.join(bin, "create.json");
+      const hookLog = NodePath.join(bin, "hook.json");
+      const create = NodePath.join(bin, "create.sh");
+      NodeFS.writeFileSync(
+        create,
+        [
+          `${node} "${probe}" "${createLog}"`,
+          'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH" "$REGENT_WORKSPACE_BASE" >&2',
+          'echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
+        ].join("\n"),
+      );
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "true"\n`,
+        config: `[hooks.post-create]\nprobe = [${node}, ${JSON.stringify(probe)}, ${JSON.stringify(hookLog)}]\n`,
+        hookRunner: processHookRunner,
+      });
 
-        const bin = yield* tempStateDir;
-        const probe = NodePath.join(bin, "probe.mjs");
-        NodeFS.writeFileSync(probe, PROBE);
-        const node = JSON.stringify(process.execPath);
-        const createLog = NodePath.join(bin, "create.json");
-        const hookLog = NodePath.join(bin, "hook.json");
-        const create = NodePath.join(bin, "create.sh");
-        NodeFS.writeFileSync(
-          create,
-          [
-            `${node} "${probe}" "${createLog}"`,
-            'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH" "$REGENT_WORKSPACE_BASE" >&2',
-            'echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
-          ].join("\n"),
-        );
-        const fixture = yield* setupDelegate({
-          git: true,
-          project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "true"\n`,
-          config: `[hooks.post-create]\nprobe = [${node}, ${JSON.stringify(probe)}, ${JSON.stringify(hookLog)}]\n`,
-          hookRunner: processHookRunner,
-        });
+      const started = yield* fixture.dispatch("thread.delegate", {
+        project: "alpha",
+        task: "Work in your own checkout.",
+        isolation: "isolated",
+      });
+      expect("thread" in started).toBe(true);
+      if (!("thread" in started)) return;
+      expect(yield* fixture.regent.settled(started.thread.id)).toMatchObject({ state: "ready" });
+      // The hook's process runs inside the hook run's effect, so the drain waits for it to exit.
+      yield* fixture.drain();
 
-        const started = yield* fixture.dispatch("thread.delegate", {
-          project: "alpha",
-          task: "Work in your own checkout.",
-          isolation: "isolated",
-        });
-        expect("thread" in started).toBe(true);
-        if (!("thread" in started)) return;
-        expect(yield* fixture.regent.settled(started.thread.id)).toMatchObject({ state: "ready" });
-        // The hook's process runs inside the hook run's effect, so the drain waits for it to exit.
-        yield* fixture.drain();
-
-        const seen = (log: string) => JSON.parse(NodeFS.readFileSync(log, "utf8")) as string[];
-        for (const log of [createLog, hookLog]) {
-          expect(seen(log)).not.toContain("REGENT_SOCKET");
-          expect(seen(log)).not.toContain("REGENT_THREAD");
-          expect(seen(log)).not.toContain("REGENT_TOKEN");
-        }
-        expect(live.connections()).toBe(0);
-      }).pipe(Effect.scoped),
+      const seen = (log: string) => JSON.parse(NodeFS.readFileSync(log, "utf8")) as string[];
+      for (const log of [createLog, hookLog]) {
+        expect(seen(log)).not.toContain("REGENT_SOCKET");
+        expect(seen(log)).not.toContain("REGENT_THREAD");
+        expect(seen(log)).not.toContain("REGENT_TOKEN");
+      }
+      expect(STARTING_ENV["REGENT_SOCKET"]).toBeUndefined();
+      expect(STARTING_ENV["REGENT_THREAD"]).toBeUndefined();
+      expect(STARTING_ENV["REGENT_TOKEN"]).toBeUndefined();
+      expect(STARTING_ENV["REGENT_TEST_RUNNER_PID"]).toMatch(/^\d+$/);
+    }).pipe(Effect.scoped),
   );
 });
