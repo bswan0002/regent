@@ -28,6 +28,7 @@ import {
 } from "../protocol.ts";
 import * as Database from "./Database.ts";
 import { REGENT_ROOT } from "../regentFiles.ts";
+import { attachRoots } from "../attach/attachRoots.ts";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import * as OwnershipLock from "./OwnershipLock.ts";
 import * as RuntimeRecord from "./RuntimeRecord.ts";
@@ -143,11 +144,7 @@ export const start: (
     sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM threads WHERE archived_at IS NULL
     `,
-    // An attach whose TUI was launched: its root, or none when a daemon from before #590
-    // launched it.
-    sql<{ readonly root: string | null }>`
-      SELECT root FROM attachments WHERE root IS NOT NULL OR status = 'running'
-    `,
+    attachRoots(sql),
   ]).pipe(
     NodeSqliteClient.readOnly,
     Effect.orDie,
@@ -159,7 +156,7 @@ export const start: (
       threads: Number(threads[0]?.count ?? 0),
       ...(process.env["PATH"] === undefined ? {} : { path: process.env["PATH"] }),
       root,
-      attachRoots: attaches.map((row) => row.root),
+      attachRoots: attaches,
     })),
   );
   // Attached as `regent list` counts it: an attach recorded, since a shared one holds no lease.

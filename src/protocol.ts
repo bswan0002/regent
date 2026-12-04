@@ -233,10 +233,8 @@ export const StatusResult = Schema.Struct({
    */
   root: Schema.optionalKey(Schema.String),
   /**
-   * The root each attached TUI was launched from (#590), one entry per attach, null for one a
-   * daemon from before #590 launched. The daemon may since have moved to another build, while
-   * the TUI still loads its adapter from this one, so `regent upgrade` keeps it. An older daemon
-   * does not report it.
+   * The root each attached TUI was launched from (#590), which `regent upgrade` keeps: null for
+   * one a daemon from before #590 launched. An older daemon does not report it.
    */
   attachRoots: Schema.optionalKey(Schema.Array(Schema.NullOr(Schema.String))),
 });

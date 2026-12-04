@@ -32,6 +32,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { orderBuilds } from "../buildIdentity.ts";
+import { recordsAttaches } from "../attach/attachRoots.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { defaultStateDir, statePaths } from "../paths.ts";
 import {
@@ -102,9 +103,9 @@ export interface UpgradeResult {
   readonly built: boolean;
   /** The builds this upgrade removed. */
   readonly pruned: ReadonlyArray<string>;
-  /** Builds besides the live one and the one it replaced, kept since a process runs them (#583). */
+  /** Builds besides the live one and the one it replaced, kept since a process or attached TUI runs them (#583, #590). */
   readonly keptRunning: ReadonlyArray<string>;
-  /** Why no build was removed, when the running processes could not be listed. */
+  /** Why no build was removed: the running processes or the attached TUIs' builds are unknown. */
   readonly pruneSkipped: string | undefined;
   /** Undefined when the request asked for no restart. */
   readonly restart: RestartReport | undefined;
@@ -297,43 +298,40 @@ const processCommands = () =>
   });
 
 /**
- * The roots the daemon launched its attached TUIs from (#590), as its status reports them. A pi
- * TUI hides the extension it loads from `ps`, and the attach wrapper's command line may name the
- * build only through `current`, so only the daemon knows. Fails, with why, when it cannot tell:
- * no daemon answers while the state database holds attaches it may have launched, the daemon is
- * too old to say, or it launched an attach before it recorded where from.
+ * The roots the daemon launched its attached TUIs from (#590), or why it cannot say: it is too
+ * old to report them, or launched an attach before it recorded where from. A stopped daemon
+ * whose database records no attach has none.
  */
-const attachRoots = (env: UpgradeRequest["env"]) => {
-  const paths = statePaths(defaultStateDir(env as NodeJS.ProcessEnv));
+const attachedTuiRoots = (env: UpgradeRequest["env"]) => {
+  const paths = statePaths(defaultStateDir(env));
+  const unsaid = (why: string) =>
+    `the daemon could not say which builds its attached TUIs run from: ${why}`;
   return DaemonClient.connect(paths.socket, { client: "cli" }).pipe(
     Effect.flatMap((client) => client.status),
     Effect.scoped,
-    Effect.mapError((error) =>
-      error._tag === "DaemonUnreachable" &&
-      error.reason !== "other" &&
-      !NodeFS.existsSync(paths.database)
-        ? ("none" as const)
-        : `the daemon could not say which builds its attached TUIs run from: ${error.message}`,
+    Effect.map((status) => status.attachRoots),
+    Effect.catch((error) =>
+      error._tag === "DaemonUnreachable" && error.reason !== "other"
+        ? Effect.try({ try: () => recordsAttaches(paths.database), catch: String }).pipe(
+            Effect.mapError(unsaid),
+            Effect.flatMap((recorded) =>
+              recorded
+                ? Effect.fail(unsaid(error.message))
+                : Effect.succeed<ReadonlyArray<string | null>>([]),
+            ),
+          )
+        : Effect.fail(unsaid(error.message)),
     ),
-    Effect.flatMap(({ attachRoots: roots }) => {
-      if (roots === undefined) {
-        return Effect.fail(
-          "the daemon runs a build too old to say which builds its attached TUIs run from",
-        );
-      }
-      const unknown = roots.filter((root) => root === null).length;
-      if (unknown > 0) {
-        return Effect.fail(
-          `${unknown} attached TUI${unknown === 1 ? " was" : "s were"} launched by a daemon too old to record its build; detach ${unknown === 1 ? "it" : "them"} first`,
-        );
-      }
-      return Effect.succeed(roots as ReadonlyArray<string>);
+    Effect.flatMap((roots) => {
+      if (roots === undefined) return Effect.fail(unsaid("it runs a build too old to report them"));
+      const known = roots.filter((root): root is string => root !== null);
+      const unknown = roots.length - known.length;
+      return unknown === 0
+        ? Effect.succeed(known)
+        : Effect.fail(
+            `${unknown} attached TUI${unknown === 1 ? " was" : "s were"} launched by a daemon too old to record its build; detach ${unknown === 1 ? "it" : "them"} first`,
+          );
     }),
-    // No daemon has run on this state directory, so no TUI is attached.
-    Effect.catchIf(
-      (error) => error === "none",
-      () => Effect.succeed([] as ReadonlyArray<string>),
-    ),
   );
 };
 
@@ -353,7 +351,7 @@ const prune = Effect.fn("upgrade.prune")(function* (
   if (commands._tag === "Failure") {
     return skip(`the running processes could not be listed: ${commands.failure}`);
   }
-  const roots = yield* Effect.result(attachRoots(request.env));
+  const roots = yield* Effect.result(attachedTuiRoots(request.env));
   if (roots._tag === "Failure") return skip(roots.failure);
   return yield* sync("removing old builds", () => {
     const installed = installedBuilds(paths);

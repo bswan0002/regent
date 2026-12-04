@@ -92,7 +92,9 @@ const formatResult = (result: UpgradeResult): string => {
         ]),
     ...(result.pruned.length > 0 ? [`Removed old builds: ${result.pruned.join(", ")}.`] : []),
     ...(result.keptRunning.length > 0
-      ? [`Kept old builds a running process runs from: ${result.keptRunning.join(", ")}.`]
+      ? [
+          `Kept old builds a running process or attached TUI runs from: ${result.keptRunning.join(", ")}.`,
+        ]
       : []),
     ...(result.pruneSkipped === undefined ? [] : [`Removed no old build: ${result.pruneSkipped}.`]),
     ...(result.restart === undefined
