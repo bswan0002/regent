@@ -523,10 +523,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     // A TUI regent can't steer gets nothing while its turn runs, as a send to it waits: Claude
     // Code would take a push into that turn, not run it as the next (#553). The turn's end
     // delivers what waits. An adapter reconnecting after a daemon restart lands here mid-turn.
+    // A Stop lost while the daemon was down leaves the turn open until the user's next prompt
+    // cuts it; that turn's end delivers.
     const thread = yield* threadById(row.thread_id);
     const steers = options.harnesses.get(thread?.harness ?? "")?.steersWhileAttached === true;
-    const busy = !steers && (yield* readModel.openTurn(row.thread_id)) !== undefined;
-    const next = busy
+    const waitsForTurnEnd = !steers && (yield* readModel.openTurn(row.thread_id)) !== undefined;
+    const next = waitsForTurnEnd
       ? { events: [], effects: [] }
       : yield* inbox.deliver(commandId, row.thread_id, intent);
     yield* stage([...(continuing ? [newEvent(AttachContinued, {})] : []), ...next.events]);

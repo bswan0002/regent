@@ -32,14 +32,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { SqlError } from "effect/sql/SqlError";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
-import {
-  CommandRejected,
-  command,
-  type Decision,
-  type NewEvent,
-  stage,
-  Staging,
-} from "../engine/Module.ts";
+import { CommandRejected, command, type Decision, stage, Staging } from "../engine/Module.ts";
 import { commandOperation, type ResultOf } from "../engine/Operation.ts";
 import {
   SessionEnding,
@@ -162,24 +155,6 @@ export const claudeTurns: TurnTranslator = ({
     return unfinished.find(
       (delivery) => delivery.status === "sent" && delivery.delivery_id === named,
     )?.delivery_id;
-  });
-
-  /**
-   * The read of each sent delivery that the turn's transcript shows Claude Code took into the
-   * running turn (`absorbedDeliveries`). Such a delivery starts no turn, so nothing else reads it.
-   */
-  const readAbsorbed = Effect.fn("claudeTurns.readAbsorbed")(function* (
-    threadId: string,
-    payload: typeof HookPayload.Type,
-  ) {
-    const absorbed = new Set(payload.transcript?.absorbed ?? []);
-    if (absorbed.size === 0) return [];
-    const sent = (yield* readModel.unfinishedDeliveries(threadId)).filter(
-      (delivery) => delivery.status === "sent" && absorbed.has(delivery.delivery_id),
-    );
-    const events: Array<NewEvent> = [];
-    for (const delivery of sent) events.push(...(yield* inbox.read(delivery.delivery_id)));
-    return events;
   });
 
   /**
@@ -318,9 +293,6 @@ export const claudeTurns: TurnTranslator = ({
           // nothing there.
           if (event === "Interrupt" && !attached) return {};
           const finalText = hookString(input, "last_assistant_message");
-          // Deliveries the turn took in mid-turn were read in it (#553). Staged before its end,
-          // which then delivers what waited behind them.
-          if (attached) yield* stage(yield* readAbsorbed(threadId, payload));
           // A turn whose UserPromptSubmit never arrived (`unstartedTurnOrigin`) took the
           // delivery Claude accepted, if one waited.
           const sent = (yield* readModel.unfinishedDeliveries(threadId)).find(isAccepted);
@@ -335,6 +307,9 @@ export const claudeTurns: TurnTranslator = ({
             // An interrupt holds nothing: what waits is delivered as to an idle Thread (#494).
             humanStopped: false,
             dropped: [],
+            // Deliveries an attached TUI took into the turn while it ran were read in it, and
+            // start no turn of their own (#553). Headless, the SDK result lists what was read.
+            ...(attached ? { read: payload.transcript?.absorbed ?? [] } : {}),
             backgroundPending: Requests.backgroundHolds(
               (input as { readonly background_tasks?: unknown }).background_tasks,
             ),
