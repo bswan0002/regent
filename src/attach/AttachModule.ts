@@ -878,7 +878,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                       {
                         id: `effect:focus:${commandId}`,
                         type: ATTACH_FOCUS_EFFECT,
-                        payload: { block },
+                        payload: {
+                          block,
+                          ...(asked.origin === null ? {} : { origin: asked.origin }),
+                        },
                       },
                     ]
                   : [],
@@ -1562,18 +1565,22 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       }),
       // A block the human closed cannot be focused, and needs no attention item: the attach's
       // watch closes its TUI, and the CLI told whoever asked (#493).
-      [ATTACH_FOCUS_EFFECT]: effect(Schema.Struct({ block: Schema.String }), {
-        processBound: false,
-        execute: ({ payload }): Effect.Effect<void, LayoutFailed> =>
-          options.layout.focus(payload.block).pipe(
-            Effect.catch((error) =>
-              options.layout.blockOpen(payload.block).pipe(
-                Effect.orElseSucceed(() => true),
-                Effect.flatMap((open) => (open ? Effect.fail(error) : Effect.void)),
+      // The origin, where the attach was asked from, says which Rex apps show the block (#535).
+      [ATTACH_FOCUS_EFFECT]: effect(
+        Schema.Struct({ block: Schema.String, origin: Schema.optionalKey(Schema.String) }),
+        {
+          processBound: false,
+          execute: ({ payload }): Effect.Effect<void, LayoutFailed> =>
+            options.layout.focus(payload.block, payload.origin).pipe(
+              Effect.catch((error) =>
+                options.layout.blockOpen(payload.block).pipe(
+                  Effect.orElseSucceed(() => true),
+                  Effect.flatMap((open) => (open ? Effect.fail(error) : Effect.void)),
+                ),
               ),
             ),
-          ),
-      }),
+        },
+      ),
     },
     queries: {
       // Refuses what `thread.attach` refuses, and an attached Thread whose project is gone, for

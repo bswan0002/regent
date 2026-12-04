@@ -246,6 +246,17 @@ describe("Attach", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("tells the layout where a focus was asked from, so Rex's apps there show it", () =>
+    Effect.gen(function* () {
+      const { layout, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* attachRunning(thread.id);
+      yield* verbs.human.attach({ thread: { ref: thread.id }, origin: "block:tree" });
+      yield* drain();
+      expect(layout.focusOrigins).toEqual(["block:tree"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses to archive an attached Thread", () =>
     Effect.gen(function* () {
       const { regent, idleThread, attachRunning } = yield* setupAttach();
