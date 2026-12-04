@@ -1595,7 +1595,8 @@ const formatRequests = (
     party(request.requester),
     party(request.responder),
     request.state,
-    requestAge(request.ageSeconds),
+    // An ended Request's age stops at its end, so it says how long it ran.
+    `${request.state === "open" ? "" : "ran "}${requestAge(request.ageSeconds)}`,
     request.firstLine,
   ];
   if (!("wake" in shown)) {
