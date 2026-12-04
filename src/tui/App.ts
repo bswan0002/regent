@@ -24,10 +24,9 @@
  * Written with `createElement`, not JSX, because Node runs regent's `.ts` files by stripping
  * types (ADR-0009), and type stripping does not transform JSX.
  */
-import { Box, type DOMElement, measureElement, Text, useApp, useInput, useWindowSize } from "ink";
+import { Box, type DOMElement, measureElement, useApp, useInput, useWindowSize } from "ink";
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
-import type { AttachStatus } from "./attach.ts";
 import {
   applyFleetEvent,
   attachFailures,
@@ -50,12 +49,14 @@ import {
 } from "./bindings.ts";
 import { Body, bodyHeadingLines } from "./body.ts";
 import { Footer, withAttention } from "./footer.ts";
-import { HEADER_LINES, Header } from "./header.ts";
+import { HEADER_LINES, Header, talliesOf } from "./header.ts";
 import { Help, helpScrollMax } from "./help.ts";
+import { Rule } from "./line.ts";
 import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
-import { Disconnected, StatusLine } from "./statusLine.ts";
+import { DaemonLost, lostLines, noticeLines } from "./states.ts";
+import { afterKey, busy, err, ok, type Status, StatusLine } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
 
 /** The `fleet` stream, as the app follows it. */
@@ -73,8 +74,8 @@ export interface FleetFeed {
 
 export interface AppProps {
   readonly feed: FleetFeed;
-  /** Attaches the Thread, resolving with what the status line says. */
-  readonly attach: (thread: FleetThread) => Promise<AttachStatus>;
+  /** Attaches the Thread, resolving with what the status line says: busy while it opens. */
+  readonly attach: (thread: FleetThread) => Promise<Status>;
   /** Opens peek on the Thread. Resolves with a status line, or rejects with why it did not. */
   readonly peek: (thread: FleetThread) => Promise<string>;
   /** Settles the Thread unless it is busy, resolving with what the status line says (`s`). */
@@ -118,8 +119,8 @@ const toggled = (set: ReadonlySet<string>, id: string, collapse: boolean) => {
 interface Opening {
   readonly threadId: string;
   readonly name: string;
-  /** The status line's message, which its end replaces unless another message has. */
-  readonly message: string;
+  /** The attach's reply on the status line, which its end replaces unless another status has. */
+  readonly status: Status;
   /** The `attach-failed` items open when it was asked, which are not its outcome. */
   readonly earlierFailures: ReadonlySet<string>;
   /**
@@ -162,7 +163,7 @@ export const App = ({
   // The selection as the latest input left it, for a settle that resolves after the user moved.
   const selectedNow = useRef(selected);
   selectedNow.current = selected;
-  const [status, setStatus] = useState<string>("");
+  const [status, setStatus] = useState<Status | null>(null);
   const [ended, setEnded] = useState<string | null>(null);
   const [clock, setClock] = useState(now);
   const [opening, setOpening] = useState<Opening | null>(null);
@@ -196,7 +197,8 @@ export const App = ({
     );
     if (failed !== undefined) {
       setOpening(null);
-      setStatus(fleet.attention.find((item) => item.id === failed)!.summary);
+      // A failure shows over any other status: its reason may show nowhere else.
+      setStatus(err(fleet.attention.find((item) => item.id === failed)!.summary));
       return;
     }
     const phase = attachPhaseOf(fleet.threads.find((thread) => thread.id === opening.threadId));
@@ -206,8 +208,8 @@ export const App = ({
     }
     if (phase === "headless" && !opening.caughtUp) return;
     setOpening(null);
-    const next = phase === "running" ? `Opened ${opening.name}.` : "";
-    setStatus((shown) => (shown === opening.message ? next : shown));
+    const next = phase === "running" ? ok(`Opened ${opening.name}.`) : null;
+    setStatus((shown) => (shown === opening.status || shown === null ? next : shown));
   }, [fleet, opening]);
 
   useEffect(() => {
@@ -247,22 +249,32 @@ export const App = ({
   const firstShown = firstShownFor(lastFirstShown, selectedRow, listHeight, rows.length);
   if (firstShown !== lastFirstShown) setFirstShown(firstShown);
   // The screen rows above the list.
-  const listStart = HEADER_LINES + bodyHeadingLines(narrow, rows.length);
+  const listStart = HEADER_LINES + lostLines(ended) + bodyHeadingLines(narrow, rows.length);
+
+  /**
+   * Puts an action's outcome up in place of `asked`, its busy status, or of nothing once a key
+   * cleared that, but never over another action's status, unless the outcome is a failure.
+   */
+  const follow = (asked: Status, next: Status) =>
+    setStatus((shown) => (next.kind === "err" || shown === asked || shown === null ? next : shown));
+  const settled = (result: SettleStatus) =>
+    result.done ? ok(result.message) : err(result.message);
 
   const foldSettled = (row: SettledRow, collapse: boolean) =>
     setExpandedSettled((set) => toggled(set, row.key, !collapse));
 
   const open = (thread: FleetThread) => {
     setOpening(null);
-    setStatus(`Opening ${thread.name}…`);
+    const asked = busy(`Opening ${thread.name}…`);
+    setStatus(asked);
     const earlierFailures = new Set(attachFailures(fleet, thread.id));
-    void attach(thread).then((result) => {
-      setStatus(result.message);
-      if (result.opening) {
+    void attach(thread).then((replied) => {
+      follow(asked, replied);
+      if (replied.kind === "busy") {
         setOpening({
           threadId: thread.id,
           name: thread.name,
-          message: result.message,
+          status: replied,
           earlierFailures,
           caughtUp: false,
         });
@@ -278,16 +290,18 @@ export const App = ({
     },
     toggleArchived: () => {
       setArchived((shown) => !shown);
-      setStatus("");
+      setStatus(null);
     },
     toggleScope: () => {
       if (home === null) {
         return setStatus(
-          "regent tui is not in a project's directory, so it shows every project. Run regent tui --project <name> to show one.",
+          err(
+            "regent tui is not in a project's directory, so it shows every project. Run regent tui --project <name> to show one.",
+          ),
         );
       }
       setEveryProject((every) => !every);
-      setStatus("");
+      setStatus(null);
     },
     select: setSelected,
     foldThread: (row, collapse) => setCollapsed((set) => toggled(set, row.thread.id, collapse)),
@@ -298,15 +312,17 @@ export const App = ({
       // not moved meanwhile, as t3code's `attemptSettle` (`Sidebar.tsx:1693-1733`) does (#514).
       const next = nextUnsettled(rows, thread.id);
       const from = selected;
-      setStatus(`Settling ${thread.name}…`);
+      const asked = busy(`Settling ${thread.name}…`);
+      setStatus(asked);
       void settle(thread).then((result) => {
-        setStatus(result.message);
+        follow(asked, settled(result));
         if (result.done && next !== null && selectedNow.current === from) setSelected(next);
       });
     },
     unsettle: (thread) => {
-      setStatus(`Unsettling ${thread.name}…`);
-      void unsettle(thread).then((result) => setStatus(result.message));
+      const asked = busy(`Unsettling ${thread.name}…`);
+      setStatus(asked);
+      void unsettle(thread).then((result) => follow(asked, settled(result)));
     },
     toggleHelp: () => {
       setHelp((shown) => !shown);
@@ -320,17 +336,24 @@ export const App = ({
         ),
       ),
     peek: (thread) => {
-      setStatus(`Opening peek on ${thread.name}…`);
+      const asked = busy(`Opening peek on ${thread.name}…`);
+      setStatus(asked);
       peek(thread).then(
-        (message) => setStatus(message),
+        (message) => follow(asked, ok(message)),
         (error: unknown) =>
-          setStatus(`Peek failed: ${error instanceof Error ? error.message : String(error)}`),
+          follow(
+            asked,
+            err(`Peek failed: ${error instanceof Error ? error.message : String(error)}`),
+          ),
       );
     },
   };
 
   const view = help ? "help" : "fleet";
-  useInput((input, key) => dispatch(view, keyOf(input, key), actions, current));
+  useInput((input, key) => {
+    setStatus(afterKey);
+    dispatch(view, keyOf(input, key), actions, current);
+  });
 
   // After `useInput`, so Ink's stdin listener is in place before this one.
   useClicks(({ row: screenRow }) => {
@@ -347,7 +370,8 @@ export const App = ({
     open(row.thread);
   });
 
-  const attentionCount = fleetIn(fleet, project).attention.length;
+  const shown = fleetIn(fleet, project);
+  const attentionCount = shown.attention.length;
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
   const hints = hintsFor(view, current, { everyProject });
 
@@ -357,7 +381,15 @@ export const App = ({
     h(
       Box,
       { flexDirection: "column", flexShrink: 0 },
-      h(Header, { project, archived, narrow, columns }),
+      h(Header, {
+        project,
+        archived,
+        view: "fleet",
+        inbox: attentionCount,
+        tallies: talliesOf(shown.threads),
+        columns,
+      }),
+      h(DaemonLost, { reason: ended, columns }),
     ),
     help
       ? h(Help, {
@@ -375,18 +407,17 @@ export const App = ({
           narrow,
           columns,
           now: clock,
-          loaded: fleet.loaded,
-          ended: ended !== null,
+          notice: noticeLines({ loaded: fleet.loaded, lost: ended, rows: rows.length, project }),
+          dimmed: ended !== null,
           listRef: list,
         }),
     h(Strip),
     h(
       Box,
       { flexDirection: "column", flexShrink: 0 },
-      h(Text, {}, " "),
-      h(Disconnected, { reason: ended }),
+      h(StatusLine, { status, columns }),
+      h(Rule, { width: columns }),
       h(Footer, { hints: help ? hints : withAttention(hints, attentionCount), columns }),
-      h(StatusLine, { status }),
     ),
   );
 };

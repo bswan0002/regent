@@ -21,7 +21,7 @@ import {
 import { cells, clipLine, type Line, padCells, seg, TextLine } from "./line.ts";
 import type { Role } from "./theme.ts";
 
-const STATE_ROLES: Readonly<Record<TurnState, Role>> = {
+export const STATE_ROLES: Readonly<Record<TurnState, Role>> = {
   working: "ok",
   waiting: "info",
   "cut-off": "warn",
@@ -29,7 +29,7 @@ const STATE_ROLES: Readonly<Record<TurnState, Role>> = {
   idle: "muted",
 };
 
-const STATE_GLYPHS: Readonly<Record<TurnState, string>> = {
+export const STATE_GLYPHS: Readonly<Record<TurnState, string>> = {
   working: "●",
   waiting: "◐",
   "cut-off": "◌",
@@ -185,10 +185,10 @@ export interface BodyProps {
   readonly columns: number;
   /** Epoch milliseconds, for the served Requests' ages. */
   readonly now: number;
-  /** The first snapshot has arrived. */
-  readonly loaded: boolean;
-  /** The fleet stream has ended. */
-  readonly ended: boolean;
+  /** What the body says in place of the tree (`states.ts`), when it has none to show. */
+  readonly notice: ReadonlyArray<Line>;
+  /** The tree is the last one before the Daemon was lost, so it is dimmed. */
+  readonly dimmed: boolean;
   /** The list, which the app measures for its height. */
   readonly listRef: Ref<DOMElement>;
 }
@@ -201,8 +201,8 @@ export const Body = ({
   narrow,
   columns,
   now,
-  loaded,
-  ended,
+  notice,
+  dimmed,
   listRef,
 }: BodyProps): ReactElement => {
   const isSelected = (key: string) => key === selected;
@@ -212,7 +212,7 @@ export const Body = ({
       line,
       width: columns,
       ellipsis: true,
-      ...(role === undefined ? {} : { role }),
+      ...(dimmed ? { role: "faint" as const } : role === undefined ? {} : { role }),
       ...(bold === undefined ? {} : { bold }),
     });
   const projectRow = (project: ProjectRow) =>
@@ -260,9 +260,6 @@ export const Body = ({
       chosen ? "selection" : undefined,
     );
   };
-  const notice =
-    !loaded && !ended ? "Connecting…" : loaded && rows.length === 0 ? "No Threads." : null;
-
   return h(
     Box,
     { flexDirection: "column", flexGrow: 1, flexShrink: 1, flexBasis: 0 },
@@ -279,7 +276,7 @@ export const Body = ({
         flexBasis: 0,
         overflow: "hidden",
       },
-      ...(notice === null ? [] : [row("notice", [seg(notice)], "faint")]),
+      ...notice.map((line, at) => h(TextLine, { key: `notice:${at}`, line, width: columns })),
       ...rows.slice(firstShown, firstShown + listHeight).map((shown) => {
         if (shown.kind === "project") return projectRow(shown);
         if (shown.kind === "settled") return settledRow(shown);

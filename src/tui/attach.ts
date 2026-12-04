@@ -5,12 +5,7 @@
 import * as Effect from "effect/Effect";
 import { type AttachResult, whereTuiOpens } from "../attach/operations.ts";
 import type { FleetThread } from "./fleetModel.ts";
-
-/** What the status line says about an attach, and whether its TUI is still opening. */
-export interface AttachStatus {
-  readonly message: string;
-  readonly opening: boolean;
-}
+import { busy, err, ok, type Status } from "./statusLine.ts";
 
 export interface AttachFromTuiOptions {
   /** Dispatches `thread.attach` on the Thread over the daemon socket. */
@@ -22,29 +17,24 @@ export interface AttachFromTuiOptions {
   readonly origin: string | undefined;
 }
 
-const statusOf = (thread: FleetThread, result: AttachResult): AttachStatus => {
+/** What the status line says about an attach: busy while its Thread's TUI is still opening. */
+const statusOf = (thread: FleetThread, result: AttachResult): Status => {
   switch (result.outcome) {
     case "attaching":
-      return {
-        message: `Opening ${thread.name} ${whereTuiOpens(result)}…`,
-        opening: true,
-      };
+      return busy(`Opening ${thread.name} ${whereTuiOpens(result)}…`);
     case "pending":
-      return { message: `${thread.name} is already opening.`, opening: true };
+      return busy(`${thread.name} is already opening.`);
     case "focused":
-      return { message: `Focused ${thread.name}, already open in Rex.`, opening: false };
+      return ok(`Focused ${thread.name}, already open in Rex.`);
     case "attached":
-      return {
-        message: `${thread.name} is already open in a terminal Regent cannot focus.`,
-        opening: false,
-      };
+      return err(`${thread.name} is already open in a terminal Regent cannot focus.`);
   }
 };
 
 /** Attaches the Thread, resolving with what the status line says; never rejects. */
 export const attachFromTui =
   (options: AttachFromTuiOptions) =>
-  (thread: FleetThread): Promise<AttachStatus> =>
+  (thread: FleetThread): Promise<Status> =>
     Effect.runPromise(
       options
         .dispatch(thread.id, {
@@ -54,10 +44,7 @@ export const attachFromTui =
         .pipe(
           Effect.map((result) => statusOf(thread, result)),
           Effect.catch((error) =>
-            Effect.succeed({
-              message: `Couldn't open ${thread.name}: ${error.message}`,
-              opening: false,
-            }),
+            Effect.succeed(err(`Couldn't open ${thread.name}: ${error.message}`)),
           ),
         ),
     );

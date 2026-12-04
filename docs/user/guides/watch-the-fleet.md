@@ -7,15 +7,18 @@ See a [project](../reference/glossary.md#project)'s [Threads](../reference/gloss
 Run `regent tui` in a Rex pane inside a project's directory. It shows that project's Threads. `--project <name>` shows another project, and `--all`, or running it outside any project, shows every project.
 
 ```text
-Regent fleet · Project demo
+ regent · demo   Fleet  Inbox 1                                                            ● 2 working  ■ 1 approval
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
   THREAD          ROLE      HARNESS  MODE      STATE                INBOX       !   SERVING
 ▾ demo (3)
 › ▾ lead          general   claude   attached  working              0
       general-1   general   claude   headless  working              0               Add tests for the date parser in src/dates.ts. · 4m from demo/lead
       reviewer-1  reviewer  claude   headless  blocked-on-approval  0           !1  Review the date parser tests · 1m from demo/lead
-
- ⏎ focus  !1 open  v peek  s settle  ←→ fold  p all projects  a archived  q quit             ? help
+─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ ⏎ focus  !1 open  v peek  s settle  ←→ fold  p all projects  a archived  q quit                              ? help
 ```
+
+The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item).
 
 Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live.
 
@@ -30,21 +33,24 @@ Each project is a tree. A [child](../reference/glossary.md#child) sits under its
 | `!`         | Open [attention items](../concepts/attention-and-inbox.md) for the Thread                                                                                                                                                                                         |
 | `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                                                                                                                                            |
 
-The footer shows the keys for the selected row, and how many [attention items](../reference/glossary.md#attention-item) are open in the projects shown, such as `!1 open`. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
+The footer shows the keys for the selected row, and how many attention items are open in the projects shown, such as `!1 open`. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
 In a narrow pane, such as a side pane beside your orchestrator, each Thread gets one line: its name, a mark for its state, and its `!` count.
 
 ```text
-regent · demo
+ regent · demo   Fleet  Inbox 1   ●2 ■1
+────────────────────────────────────────
 ▾ demo (3)
 › ▾ lead ●
       general-1 ●
       reviewer-1 ■ !1
-
+────────────────────────────────────────
  ⏎ focus  !1 open  v peek        ? help
 ```
 
 The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` blocked on an [approval](../reference/glossary.md#approval). Widen the pane and the full table comes back.
+
+Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`. If the [daemon](../reference/glossary.md#daemon) goes away, a line under the header says `✗ Lost the Daemon:` and why, and the last tree stays on screen, dimmed.
 
 ## 2. Move around
 
@@ -67,7 +73,7 @@ You can also click. A click on a Thread opens it, as Enter does, and a click on 
 
 ## 3. Open a Thread
 
-Select a Thread and press Enter, or click it. Its TUI opens through its [layout](../reference/config.md#layouts), by default in a new Rex tab after the tree's tab, and takes the focus. If it's already open, it gets the focus instead. The line under the footer says what happened, or why the Thread didn't open. Close the Thread's TUI and it goes back to [headless](../reference/glossary.md#headless).
+Select a Thread and press Enter, or click it. Its TUI opens through its [layout](../reference/config.md#layouts), by default in a new Rex tab after the tree's tab, and takes the focus. If it's already open, it gets the focus instead. The status line above the footer shows `◌` while the Thread opens, `✓` once it's open, or `✗` and why it didn't open. A failure stays until your next action, and any other message clears at your next key. Close the Thread's TUI and it goes back to [headless](../reference/glossary.md#headless).
 
 ## 4. Peek at a Thread
 
@@ -77,7 +83,7 @@ Outside Rex, the TUI can't float peek. Run `regent peek <thread>` in another ter
 
 ## 5. Settle what's done
 
-Press `s` to settle the selected Thread when you're done with it for now. It folds away, unless a child is still in play, and the selection moves to the next Thread in play, so you can work down the tree. A Thread that is mid-turn or has work outstanding stays, and the line under the footer says why.
+Press `s` to settle the selected Thread when you're done with it for now. It folds away, unless a child is still in play, and the selection moves to the next Thread in play, so you can work down the tree. A Thread that is mid-turn or has work outstanding stays, and the status line says why.
 
 Press `u` on a settled Thread to put it back in the tree. A Message that wakes it, or opening it, puts it back too.
 
