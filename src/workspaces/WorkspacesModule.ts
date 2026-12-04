@@ -45,6 +45,7 @@ import {
   discoverCheckouts,
   inspectWorkspace,
   removeWorkspace,
+  restoreWorkspace,
   WORKSPACE_TIMEOUT_MS,
   WorkspacePlan,
 } from "./providers.ts";
@@ -67,6 +68,7 @@ import {
   WORKSPACE_EVENTS,
   WORKSPACE_FIND,
   WORKSPACE_REMOVE,
+  WORKSPACE_RESTORE_EFFECT,
   WORKSPACE_SETTLED,
   WORKSPACE_START_EFFECT,
   WorkspaceFailed,
@@ -74,6 +76,7 @@ import {
   WorkspaceReady,
   WorkspaceRemoved,
   WorkspaceRemoving,
+  WorkspaceRestoring,
   type WorkspaceState,
   type WorkspaceStatus,
 } from "./workspaces.ts";
@@ -411,6 +414,13 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           WHERE thread_id = ${p.threadId}
         `.pipe(Effect.asVoid);
       }),
+      projector(WorkspaceRestoring, (event) => {
+        const p = event.payload;
+        return sql`
+          UPDATE threads SET workspace_state = 'creating', workspace_reason = NULL
+          WHERE thread_id = ${p.threadId}
+        `.pipe(Effect.asVoid);
+      }),
       projector(WorkspaceKept, (event) => {
         const p = event.payload;
         return sql`
@@ -457,6 +467,34 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
                     payload: reported,
                   })),
                 ),
+      }),
+      [WORKSPACE_RESTORE_EFFECT]: effect(Schema.Struct({ threadId: Schema.String }), {
+        processBound: false,
+        execute: Effect.fn("WorkspacesModule.restoreEffect")(function* ({ payload }) {
+          const row = yield* rowOf(payload.threadId).pipe(Effect.orDie);
+          if (row === undefined || row.workspace_state !== "creating") return;
+          const restore =
+            row.workspace_branch === null || row.workspace_checkouts === null
+              ? Effect.fail({ detail: "it has no recorded branch and checkouts to make again." })
+              : restoreWorkspace({
+                  path: row.cwd,
+                  branch: row.workspace_branch,
+                  checkouts: decodeCheckouts(row.workspace_checkouts),
+                  timeoutMs,
+                });
+          // The create effect's lock key.
+          const reported = yield* locks.withLock(projectOf(row)?.root ?? row.cwd, restore).pipe(
+            Effect.map((made) => ({
+              outcome: "ready" as const,
+              path: made.path,
+              checkouts: made.checkouts,
+            })),
+            Effect.catch((error) =>
+              Effect.succeed({ outcome: "failed" as const, reason: error.detail }),
+            ),
+          );
+          return { type: WORKSPACE_CREATED, threadId: payload.threadId, payload: reported };
+        }),
       }),
       [WORKSPACE_CLEANUP_EFFECT]: effect(CleanupEffectPayload, {
         processBound: false,

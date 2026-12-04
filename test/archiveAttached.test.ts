@@ -105,6 +105,66 @@ describe("the user's regent archive of an attached Thread", () => {
     }).pipe(Effect.scoped),
   );
 
+  // #566: an agent run with the human's environment archives as the human, so the guard is
+  // whether the human typed in the TUI lately, not who asks.
+  it.effect(
+    "--if-idle leaves live a Thread the human typed in lately, until --force or 30 quiet minutes",
+    () =>
+      Effect.gen(function* () {
+        const { regent, verbs, idleThread, attachRunning, drain, dirs, alpha } =
+          yield* setupAttach();
+        const { thread } = yield* idleThread;
+        const { pi, wrapper } = yield* attachRunning(thread.id);
+        yield* pi.humanTypes;
+        yield* pi.settles();
+        yield* drain();
+        expect((yield* regent.show(thread.id)).turnState).toBe("idle");
+
+        const cli = yield* makeCli(dirs).run(["archive", "--if-idle", thread.id], { cwd: alpha });
+        expect(cli.code).toBe(2);
+        expect(cli.stdout).toBe(
+          [
+            `Left alpha/${thread.name} (${thread.id}) live: it has work outstanding.`,
+            `  alpha/${thread.name} is attached, and the human typed in its TUI in the last 30 minutes.`,
+            "Archive it with --force to close that TUI anyway.",
+            "",
+          ].join("\n"),
+        );
+        yield* drain();
+        const kept = yield* regent.show(thread.id);
+        expect(kept.archivedAt).toBeNull();
+        expect(kept.attach?.status).toBe("running");
+        expect(kept.attach?.closingBy).toBeUndefined();
+
+        // Half an hour on, the human has stopped talking to it.
+        yield* TestClock.adjust("31 minutes");
+        const archiving = yield* verbs.human
+          .archive({ thread: { ref: thread.id }, ifIdle: true })
+          .pipe(Effect.forkScoped);
+        expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+        yield* wrapper.exited(0);
+        expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("--if-idle --force closes a TUI the human just typed in", () =>
+    Effect.gen(function* () {
+      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { pi, wrapper } = yield* attachRunning(thread.id);
+      yield* pi.humanTypes;
+      yield* pi.settles();
+      yield* drain();
+      const archiving = yield* verbs.human
+        .archive({ thread: { ref: thread.id }, ifIdle: true, force: true })
+        .pipe(Effect.forkScoped);
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.exited(0);
+      expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
+      expect((yield* regent.show(thread.id)).archivedAt).not.toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("--if-idle does not count the attach as work", () =>
     Effect.gen(function* () {
       const { regent, verbs, idleThread, attachRunning } = yield* setupAttach();

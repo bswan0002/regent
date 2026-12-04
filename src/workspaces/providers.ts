@@ -394,6 +394,54 @@ export const createWorkspace = (
   ).pipe(Effect.tapError(() => rollBack(plan, timeoutMs)));
 };
 
+/**
+ * Makes a removed workspace again for `regent unarchive` (#566): each missing checkout becomes a
+ * git worktree on the workspace's branch at its recorded path, whatever the provider, so the
+ * Thread's harness session, which Claude keys by directory, resumes there. A checkout still on
+ * the branch is kept. A branch deleted since is made again from the repo's HEAD.
+ *
+ * t3code's `recreateMissingWorktree` (`workspace/restoreMissingWorktree.ts:157-194`, commit
+ * 73c1866) does the same: prune, then add a worktree for the branch at the thread's path, else a
+ * new branch from a base. Deviations: it restores on the thread's next turn, regent on unarchive;
+ * and the `command` provider's `create` does not run again, since it may choose another path.
+ */
+export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function* (input: {
+  readonly path: string;
+  readonly branch: string;
+  readonly checkouts: ReadonlyArray<Checkout>;
+  readonly timeoutMs?: number;
+}) {
+  const timeoutMs = input.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
+  const repos = input.checkouts.map((checkout) => checkout.repo);
+  // A worktree removed without git leaves its registration behind (Worktrunk's
+  // `worktree_missing` hint): prune it first, so the branch counts as free.
+  for (const repo of repos) yield* git(repo, ["worktree", "prune"], timeoutMs);
+  const existing = yield* worktreesOn(repos, input.branch, timeoutMs);
+  if (input.checkouts.length > 1) {
+    yield* Effect.sync(() => NodeFS.mkdirSync(input.path, { recursive: true }));
+  }
+  for (const [index, { repo, path }] of input.checkouts.entries()) {
+    const entry = existing[index];
+    if (entry !== undefined) {
+      if (real(entry.path) === real(path)) continue;
+      return yield* new WorkspaceCommandFailed({
+        detail: `${repo} already has a worktree on ${input.branch}, at ${entry.path}.`,
+      });
+    }
+    const branchExists =
+      gitRead(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${input.branch}`]) !==
+      undefined;
+    yield* git(
+      repo,
+      branchExists
+        ? ["worktree", "add", path, input.branch]
+        : ["worktree", "add", "-b", input.branch, path, "HEAD"],
+      timeoutMs,
+    );
+  }
+  return { path: input.path, checkouts: input.checkouts } satisfies Created;
+});
+
 /** What `inspect` reports about a workspace (#44). */
 export interface Inspection {
   /** No uncommitted or untracked changes in any checkout. */

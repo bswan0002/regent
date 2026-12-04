@@ -117,7 +117,9 @@ import { Checkout, decodeCheckouts, planWorkspace } from "../workspaces/provider
 import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
 import {
   archiveCleanup,
+  keptCause,
   startEffect,
+  unarchiveWorkspace,
   WORKSPACE_CREATE_EFFECT,
   WORKSPACE_START_EFFECT,
   type WorkspaceState,
@@ -149,7 +151,9 @@ import {
   type MessageView,
   type ServedRequest,
   type SettleResult,
+  type UnarchiveResult,
   type UnsettleResult,
+  RECENT_HUMAN_PROMPT_MS,
   THREAD_ARCHIVE,
   THREAD_CREATE,
   THREAD_DELEGATE,
@@ -159,6 +163,7 @@ import {
   THREAD_SET,
   THREAD_SETTLE,
   THREAD_SHOW,
+  THREAD_UNARCHIVE,
   THREAD_UNSETTLE,
   ThreadArchive,
   ThreadCreate,
@@ -170,6 +175,7 @@ import {
   ThreadSet,
   ThreadSettle,
   ThreadShow,
+  ThreadUnarchive,
   ThreadUnsettle,
   type ThreadView,
   type WakePolicy,
@@ -358,6 +364,8 @@ const ThreadRenamed = eventDefinition("thread.renamed", {
 });
 /** The workspaces module also archives a child whose workspace could not be made. */
 export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
+/** `regent unarchive` (#566): the Thread is live again. */
+const ThreadUnarchived = eventDefinition("thread.unarchived", { payload: Schema.Struct({}) });
 /** `regent settle` (#511): the Thread is done for now, and the default views leave it out. */
 export const ThreadSettled = eventDefinition("thread.settled", { payload: Schema.Struct({}) });
 const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
@@ -1096,11 +1104,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   /**
    * What keeps `archive --if-idle` from archiving these Threads (#174). Attachment counts only
    * when the archive may not close the TUI (#513), and never for `settle` (#511): a settled
-   * Thread keeps its TUI.
+   * Thread keeps its TUI. An attached Thread the human typed in since `humanTypedSince` counts
+   * too (#566), whoever asks: an agent run with the human's environment reads as the human.
    */
   const busyWork = Effect.fn("ThreadsModule.busyWork")(function* (
     threads: ReadonlyArray<ThreadRow>,
     attachedIsBusy: boolean,
+    humanTypedSince?: number,
   ) {
     const busy: Array<ArchiveBusy> = [];
     const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -1123,9 +1133,24 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       const outgoing = (yield* Requests.openOutgoing(sql, id)).length;
       if (outgoing > 0)
         add("outgoing-requests", `waits on ${count(outgoing, "open Request")} it sent`);
-      if (attachedIsBusy) {
-        const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${id}`;
-        if (attached.length > 0) add("attached", "is attached");
+      const attached = yield* sql<{ readonly created_at: number }>`
+        SELECT created_at FROM attachments WHERE thread_id = ${id}
+      `;
+      if (attached[0] !== undefined && attachedIsBusy) add("attached", "is attached");
+      else if (attached[0] !== undefined && humanTypedSince !== undefined) {
+        // A turn the human started in this TUI, and that was running since `humanTypedSince`.
+        const typed = yield* sql`
+          SELECT 1 FROM turns
+          WHERE thread_id = ${id} AND origin = 'human' AND started_at >= ${attached[0].created_at}
+            AND COALESCE(ended_at, started_at) >= ${humanTypedSince}
+          LIMIT 1
+        `;
+        if (typed.length > 0) {
+          add(
+            "in-use",
+            `is attached, and the human typed in its TUI in the last ${RECENT_HUMAN_PROMPT_MS / 60_000} minutes`,
+          );
+        }
       }
     }
     return busy;
@@ -1647,7 +1672,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             }
             order.push(row);
             if (payload.ifIdle === true) {
-              const busy = yield* busyWork(order, !closes);
+              const busy = yield* busyWork(
+                order,
+                !closes,
+                payload.force === true ? undefined : now - RECENT_HUMAN_PROMPT_MS,
+              );
               if (busy.length > 0) {
                 return {
                   result: { outcome: "busy", ...empty, busy } satisfies ArchiveResult,
@@ -1797,6 +1826,96 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           };
         }),
       ),
+      // Unarchive (#566) undoes only the archive's mark: what the archive ended (its Requests,
+      // inbox, approvals, and process) stays ended, and the next Message resumes its session.
+      // Prior art: t3code's `thread.unarchive` (`Orchestrator.ts:4723`, `:5205-5206`, commit
+      // 73c1866) clears `archivedAt` alone and makes a missing worktree again on the thread's next
+      // turn (`restoreMissingWorktree.ts`). Deviations: regent makes it again here, so the
+      // unarchive reports a workspace it could not make; it unarchives one Thread, where t3code
+      // also restores the side chats its archive took; and it refuses under an archived parent.
+      [THREAD_UNARCHIVE]: command(ThreadUnarchive, ({ commandId, threadId, payload }) =>
+        Effect.gen(function* () {
+          const { config, settings } = yield* loadValidConfig;
+          if (threadId === undefined) return yield* reject("Unarchive needs a Thread.");
+          const row = yield* threadById(threadId);
+          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          if (payload.from !== undefined) {
+            yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "unarchive");
+          }
+          const named = `${row.project}/${row.name}`;
+          if (row.archived_at === null) {
+            return {
+              result: {
+                outcome: "not-archived",
+                thread: yield* viewOf(row, settings),
+              } satisfies UnarchiveResult,
+            };
+          }
+          if (
+            row.project !== NO_PROJECT &&
+            !config.projects.some((project) => project.name === row.project)
+          ) {
+            return yield* reject(
+              `${named} is in project ${row.project}, which is no longer in the config, so it cannot be unarchived.`,
+            );
+          }
+          const parent = row.parent === null ? undefined : yield* threadById(row.parent);
+          if (parent !== undefined && parent.archived_at !== null) {
+            return yield* reject(
+              `${named}'s parent ${parent.project}/${parent.name} is archived. Unarchive it first (\`regent unarchive ${parent.thread_id}\`).`,
+            );
+          }
+          const taken = (yield* liveInProject(row.project)).find((live) => live.name === row.name);
+          if (taken !== undefined) {
+            return yield* reject(
+              `A live Thread already has the name ${named} (${taken.thread_id}). Rename or archive it, then unarchive ${row.thread_id}.`,
+            );
+          }
+          const isolated = row.workspace_provider !== null && row.workspace_provider !== "shared";
+          let workspace: { events: ReadonlyArray<NewEvent>; effects: ReadonlyArray<NewEffect> } = {
+            events: [],
+            effects: [],
+          };
+          if (!isolated) {
+            // A directory the user made is theirs to put back, as for a Thread outside any
+            // project (#242).
+            if (Config.realDirectory(row.cwd) === undefined) {
+              return yield* reject(
+                `${named}'s directory ${row.cwd} is missing, and Regent makes again only a workspace it made. Put the directory back, then unarchive it.`,
+              );
+            }
+          } else if (row.workspace_state === "creating" || row.workspace_state === "removing") {
+            return yield* reject(
+              `${named}'s workspace is being ${row.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
+            );
+          } else if (row.workspace_checkouts === null || row.workspace_branch === null) {
+            return yield* reject(
+              `${named}'s workspace was never made, so it has no session to go back to.`,
+            );
+          } else {
+            workspace = unarchiveWorkspace(
+              commandId,
+              row,
+              decodeCheckouts(row.workspace_checkouts),
+              (path) => Config.realDirectory(path) !== undefined,
+            );
+          }
+          const resolved = yield* resolveAttention(
+            sql,
+            { causeKeys: [keptCause(row.thread_id)] },
+            "The Thread was unarchived.",
+          );
+          yield* stage([newEvent(ThreadUnarchived, {}), ...workspace.events, ...resolved]);
+          const after = yield* threadById(row.thread_id);
+          return {
+            effects: workspace.effects,
+            result: {
+              outcome: "unarchived",
+              thread: yield* viewOf(after ?? { ...row, archived_at: null }, settings),
+            } satisfies UnarchiveResult,
+          };
+        }),
+      ),
       // A delivery woke a settled Thread (#511), from anyone: it is in play again. By the time
       // this runs it may be archived, unsettled, or settled again since, and then that stands.
       [ThreadDeliveryUnsettle.name]: command(ThreadDeliveryUnsettle, ({ threadId, payload }) =>
@@ -1919,6 +2038,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       projector(ThreadArchived, (event) =>
         sql`
             UPDATE threads SET archived_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}
+          `.pipe(Effect.asVoid),
+      ),
+      projector(ThreadUnarchived, (event) =>
+        sql`
+            UPDATE threads SET archived_at = NULL WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
       ),
     ],

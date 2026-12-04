@@ -24,6 +24,8 @@ export const THREAD_ARCHIVE = "thread.archive";
 export const THREAD_SETTLE = "thread.settle";
 /** `regent unsettle` (#511). */
 export const THREAD_UNSETTLE = "thread.unsettle";
+/** `regent unarchive` (#566): an archived Thread is live again, on its harness session. */
+export const THREAD_UNARCHIVE = "thread.unarchive";
 export const THREAD_LIST = "thread.list";
 /** `regent tui`'s stream: the fleet's snapshot, then its changes (#44). */
 export const FLEET = "fleet";
@@ -531,6 +533,12 @@ const FailedMessage = Schema.Struct({
  * Work that keeps `archive --if-idle` from archiving a Thread (#174), or `settle` from settling
  * one (#511), which never counts `attached`.
  */
+/**
+ * How long after the human last typed in an attached Thread's TUI an `archive --if-idle` without
+ * `--force` leaves it live (#566): long enough to read an answer and write back.
+ */
+export const RECENT_HUMAN_PROMPT_MS = 30 * 60_000;
+
 const ArchiveBusy = Schema.Struct({
   id: Schema.String,
   /** `project/name`. */
@@ -542,6 +550,11 @@ const ArchiveBusy = Schema.Struct({
     "incoming-requests",
     "outgoing-requests",
     "attached",
+    /**
+     * `--if-idle` without `--force` (#566): attached, and the human typed in its TUI within
+     * `RECENT_HUMAN_PROMPT_MS`, so they may still be talking to it.
+     */
+    "in-use",
   ]),
   /** One sentence naming the Thread and the work. */
   reason: Schema.String,
@@ -595,6 +608,7 @@ export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
     /**
      * `regent archive --force` (#513): a hook's or an agent's archive closes the TUIs of attached
      * Threads, even one the human opened or typed in. The human's archive closes them without it.
+     * With `ifIdle`, anyone's archive needs it to close a TUI the human typed in recently (#566).
      */
     force: Schema.optionalKey(Schema.Boolean),
     /**
@@ -652,6 +666,28 @@ export const ThreadUnsettle = commandOperation(THREAD_UNSETTLE, {
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: UnsettleResult,
+});
+
+export const UnarchiveResult = Schema.Struct({
+  /** `unarchived`, or `not-archived` when there was nothing to do. */
+  outcome: Schema.Literals(["unarchived", "not-archived"]),
+  /** The Thread as it is now: its workspace `creating` while a restore makes it again. */
+  thread: ThreadView,
+});
+export type UnarchiveResult = typeof UnarchiveResult.Type;
+
+/**
+ * `regent unarchive` (#566). The Thread is live again with its name, parent, and harness session,
+ * and the next Message resumes that session. An isolated workspace the archive removed is made
+ * again on its branch at its old path first. Refused while its parent is archived, its name is
+ * taken, or its directory is gone and regent did not make it.
+ */
+export const ThreadUnarchive = commandOperation(THREAD_UNARCHIVE, {
+  payload: Schema.Struct({
+    /** An agent's credentials, when an agent asks: it may unarchive only its descendants. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: UnarchiveResult,
 });
 
 /** Whether the default views leave the Thread out as settled (#511): a live, settled Thread. */
