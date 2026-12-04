@@ -73,6 +73,7 @@ import {
   command,
   CommandRejected,
   DaemonEngine,
+  DaemonRoot,
   DaemonSocketPath,
   type Decision,
   effect,
@@ -209,6 +210,8 @@ const AttachOpening = eventDefinition("attach.opening", {
 const AttachReady = eventDefinition("attach.ready", {
   payload: Schema.Struct({
     block: Schema.NullOr(Schema.String),
+    /** The root the daemon launches the TUI from (#590). Events from before it lack one. */
+    root: Schema.optionalKey(Schema.String),
     pid: Schema.optionalKey(Schema.Number),
     processStart: Schema.optionalKey(Schema.String),
     tokenHash: Schema.optionalKey(Schema.String),
@@ -387,6 +390,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
   const socketPath = yield* DaemonSocketPath;
+  const root = yield* DaemonRoot;
   const decisions = Decisions.make(sql);
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   const continuations = Continuations.make(sql, inbox);
@@ -1224,6 +1228,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             ...(row.shared === 1 ? [] : [attachedLease(row.attach_id, holder)]),
             newEvent(AttachReady, {
               block: payload.block ?? null,
+              root,
               ...(row.shared === 1 ? holder : {}),
             }),
           ]);
@@ -1405,7 +1410,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         const p = event.payload;
         return sql`
           UPDATE attachments SET block = ${p.block}, token_hash = ${p.tokenHash ?? null},
-            pid = ${p.pid ?? null}, process_start = ${p.processStart ?? null}
+            pid = ${p.pid ?? null}, process_start = ${p.processStart ?? null},
+            root = ${p.root ?? null}
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
       }),

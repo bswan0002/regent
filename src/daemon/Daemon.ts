@@ -16,7 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { coreModule } from "../engine/coreModule.ts";
 import * as Engine from "../engine/Engine.ts";
-import { DaemonEngine, DaemonModules, DaemonSocketPath } from "../engine/Module.ts";
+import { DaemonEngine, DaemonModules, DaemonRoot, DaemonSocketPath } from "../engine/Module.ts";
 import { HookRuns, makeHookRuns } from "../hooks/HookRuns.ts";
 import * as Worker from "../engine/Worker.ts";
 import { checkSocketPath, type SocketPathTooLong, type StatePaths, statePaths } from "../paths.ts";
@@ -99,11 +99,13 @@ export const start: (
     subscribe: Deferred.await(engineReady).pipe(Effect.flatMap((engine) => engine.subscribe)),
   });
   const hookRuns = makeHookRuns();
+  const root = config.root ?? REGENT_ROOT;
   const modules = yield* Effect.forEach([coreModule, ...factories], (factory) =>
     factory.pipe(
       Effect.provideService(SqlClient.SqlClient, sql),
       Effect.provideService(DaemonEngine, handle),
       Effect.provideService(DaemonSocketPath, paths.socket),
+      Effect.provideService(DaemonRoot, root),
       Effect.provideService(HookRuns, hookRuns),
     ),
   );
@@ -137,19 +139,27 @@ export const start: (
   });
   yield* Effect.forkScoped(worker.run);
 
-  const status: Effect.Effect<StatusResult, never> = sql<{ readonly count: number }>`
+  const status: Effect.Effect<StatusResult, never> = Effect.all([
+    sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM threads WHERE archived_at IS NULL
-    `.pipe(
+    `,
+    // An attach whose TUI was launched: its root, or none when a daemon from before #590
+    // launched it.
+    sql<{ readonly root: string | null }>`
+      SELECT root FROM attachments WHERE root IS NOT NULL OR status = 'running'
+    `,
+  ]).pipe(
     NodeSqliteClient.readOnly,
     Effect.orDie,
-    Effect.map((rows) => ({
+    Effect.map(([threads, attaches]) => ({
       type: "status" as const,
       pid: process.pid,
       protocol: versions.protocol,
       build: versions.build,
-      threads: Number(rows[0]?.count ?? 0),
+      threads: Number(threads[0]?.count ?? 0),
       ...(process.env["PATH"] === undefined ? {} : { path: process.env["PATH"] }),
-      root: config.root ?? REGENT_ROOT,
+      root,
+      attachRoots: attaches.map((row) => row.root),
     })),
   );
   // Attached as `regent list` counts it: an attach recorded, since a shared one holds no lease.

@@ -32,6 +32,8 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { orderBuilds } from "../buildIdentity.ts";
+import * as DaemonClient from "../client/DaemonClient.ts";
+import { defaultStateDir, statePaths } from "../paths.ts";
 import {
   buildsInUse,
   cliEntry,
@@ -295,28 +297,68 @@ const processCommands = () =>
   });
 
 /**
+ * The roots the daemon launched its attached TUIs from (#590), as its status reports them. A pi
+ * TUI hides the extension it loads from `ps`, and the attach wrapper's command line may name the
+ * build only through `current`, so only the daemon knows. Fails, with why, when it cannot tell:
+ * no daemon answers while the state database holds attaches it may have launched, the daemon is
+ * too old to say, or it launched an attach before it recorded where from.
+ */
+const attachRoots = (env: UpgradeRequest["env"]) => {
+  const paths = statePaths(defaultStateDir(env as NodeJS.ProcessEnv));
+  return DaemonClient.connect(paths.socket, { client: "cli" }).pipe(
+    Effect.flatMap((client) => client.status),
+    Effect.scoped,
+    Effect.mapError((error) =>
+      error._tag === "DaemonUnreachable" &&
+      error.reason !== "other" &&
+      !NodeFS.existsSync(paths.database)
+        ? ("none" as const)
+        : `the daemon could not say which builds its attached TUIs run from: ${error.message}`,
+    ),
+    Effect.flatMap(({ attachRoots: roots }) => {
+      if (roots === undefined) {
+        return Effect.fail(
+          "the daemon runs a build too old to say which builds its attached TUIs run from",
+        );
+      }
+      const unknown = roots.filter((root) => root === null).length;
+      if (unknown > 0) {
+        return Effect.fail(
+          `${unknown} attached TUI${unknown === 1 ? " was" : "s were"} launched by a daemon too old to record its build; detach ${unknown === 1 ? "it" : "them"} first`,
+        );
+      }
+      return Effect.succeed(roots as ReadonlyArray<string>);
+    }),
+    // No daemon has run on this state directory, so no TUI is attached.
+    Effect.catchIf(
+      (error) => error === "none",
+      () => Effect.succeed([] as ReadonlyArray<string>),
+    ),
+  );
+};
+
+/**
  * Removes builds beyond the `keep` most recently live. It never removes the live build, the one
- * it replaced, which the rollback names, or one a running process runs from (#583), and those
- * count toward `keep`. It removes nothing when it cannot list the running processes.
+ * it replaced, which the rollback names, or one a running process or attached TUI runs from
+ * (#583, #590), and those count toward `keep`. It removes nothing when it cannot list the running
+ * processes or the attached TUIs' builds.
  */
 const prune = Effect.fn("upgrade.prune")(function* (
   request: UpgradeRequest,
   kept: ReadonlyArray<string>,
 ) {
   const { paths, keep } = request;
+  const skip = (why: string) => ({ pruned: [], keptRunning: [], pruneSkipped: why });
   const commands = yield* Effect.result(processCommands());
   if (commands._tag === "Failure") {
-    return {
-      pruned: [],
-      keptRunning: [],
-      pruneSkipped: `the running processes could not be listed: ${commands.failure}`,
-    };
+    return skip(`the running processes could not be listed: ${commands.failure}`);
   }
+  const roots = yield* Effect.result(attachRoots(request.env));
+  if (roots._tag === "Failure") return skip(roots.failure);
   return yield* sync("removing old builds", () => {
     const installed = installedBuilds(paths);
-    const keptRunning = buildsInUse(paths, installed, commands.success).filter(
-      (id) => !kept.includes(id),
-    );
+    const inUse = [...commands.success, ...roots.success];
+    const keptRunning = buildsInUse(paths, installed, inUse).filter((id) => !kept.includes(id));
     const keeps = [...kept, ...keptRunning];
     const pruned = installed
       .filter((id) => !keeps.includes(id))

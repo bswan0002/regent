@@ -30,6 +30,8 @@ describe("Daemon", () => {
         path: daemonPath(),
         // Where its Threads load the adapters from, which doctor checks (#555).
         root: REGENT_ROOT,
+        // The roots its attached TUIs were launched from, which upgrade keeps (#590): none yet.
+        attachRoots: [],
       });
     }).pipe(Effect.scoped),
   );

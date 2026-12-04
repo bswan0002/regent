@@ -114,7 +114,7 @@ export const upgradeCommand = Command.make("upgrade", {
   ),
   keep: Flag.Int("keep").pipe(
     Flag.withDescription(
-      `How many builds to keep installed, the live one among them. A build a running daemon or attached TUI still runs from is never removed, and counts toward it. Defaults to ${DEFAULT_KEEP}.`,
+      `How many builds to keep installed, the live one among them. A build a running daemon or attached TUI still runs from is never removed, and counts toward it; when the daemon cannot say which builds its attached TUIs run from, none is removed. Defaults to ${DEFAULT_KEEP}.`,
     ),
     Flag.withDefault(DEFAULT_KEEP),
   ),

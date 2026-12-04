@@ -510,11 +510,20 @@ export class DaemonSocketPath extends Context.Service<DaemonSocketPath, string>(
   "regent/engine/Module/DaemonSocketPath",
 ) {}
 
+/**
+ * The root the daemon runs from, its checkout or install (#555): each launch loads the pi
+ * extension, the Codex adapter, and the Claude channel server from it. An attach records it, so
+ * `regent upgrade` keeps the build an attached TUI was launched from (#590).
+ */
+export class DaemonRoot extends Context.Service<DaemonRoot, string>()(
+  "regent/engine/Module/DaemonRoot",
+) {}
+
 /** Built in the daemon's scope, which lasts until the daemon stops. */
 export type ModuleFactory = Effect.Effect<
   Module,
   never,
-  SqlClient.SqlClient | DaemonEngine | DaemonSocketPath | HookRuns | Scope.Scope
+  SqlClient.SqlClient | DaemonEngine | DaemonSocketPath | DaemonRoot | HookRuns | Scope.Scope
 >;
 
 /** The modules a daemon runs. Production and tests provide different lists. */
