@@ -9,6 +9,7 @@
  * that child as the parent: Rex's CLI sends keys, not clicks, and a click is the same press.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { bandRow } from "../plugins/regent/tests/bandRow.ts";
 import {
   CLEANUP_TIMEOUT,
   CLAUDE_MODEL,
@@ -51,17 +52,19 @@ describe.skipIf(!LIVE)("The Claude band, live", () => {
         );
 
       await delegate("scout");
-      await expect.poll(() => screen(block), POLL).toMatch(/^ *scout claude /m);
+      await expect.poll(() => screen(block), POLL).toMatch(bandRow("scout"));
       await delegate("second");
-      await expect.poll(() => screen(block), POLL).toMatch(/^ *second claude /m);
-      expect(screen(block)).toMatch(/^ *scout claude [\s\S]*^ *second claude /m);
+      await expect.poll(() => screen(block), POLL).toMatch(bandRow("second"));
+      const rows = screen(block);
+      expect(rows).toMatch(bandRow("scout"));
+      expect(rows.search(bandRow("scout"))).toBeLessThan(rows.search(bandRow("second")));
 
       rex("send-key", "-s", block, "-b", block, "ctrl+x", "tab");
       rex("send-key", "-s", block, "-b", block, "enter");
       const scout = await live.attached("band/scout");
       expect(scout.attach.block).not.toBe(block);
-      // The parent keeps its band.
-      expect(screen(block)).toMatch(/^ *scout claude /m);
+      // The parent keeps its band, which marks scout attached (#500).
+      await expect.poll(() => screen(block), POLL).toMatch(bandRow("scout", { attached: true }));
     },
     SCENARIO_TIMEOUT,
   );

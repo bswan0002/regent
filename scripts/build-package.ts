@@ -26,6 +26,8 @@ const PACKAGE = NodePath.join(DIST, "package");
  * lists, which Claude Code installs from the package's own root (#398).
  */
 const AS_IS = ["LICENSE", "THIRD_PARTY_NOTICES.md", ".claude-plugin", "plugins"];
+/** The plugin's own tests, which `claude plugin test` runs from the repo: no install needs them. */
+const PLUGIN_TESTS = NodePath.join(REPO, "plugins", "regent", "tests");
 
 const { values } = NodeUtil.parseArgs({ options: { version: { type: "string" } } });
 // A tag's leading `v` is not part of its version.
@@ -58,7 +60,10 @@ NodeFS.writeFileSync(
   `${JSON.stringify(manifest, null, 2)}\n`,
 );
 for (const file of AS_IS) {
-  NodeFS.cpSync(NodePath.join(REPO, file), NodePath.join(PACKAGE, file), { recursive: true });
+  NodeFS.cpSync(NodePath.join(REPO, file), NodePath.join(PACKAGE, file), {
+    recursive: true,
+    filter: (source) => source !== PLUGIN_TESTS,
+  });
 }
 
 // One tarball in dist/, so the smoke test cannot pick up an older one.
