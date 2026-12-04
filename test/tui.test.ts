@@ -228,7 +228,7 @@ describe("regent tui", () => {
       const link = yield* fixture.linkOf(leadProcess);
       const tui = yield* renderTui(fixture, { home: null });
       yield* tui.renders("lead's row", () => tui.row("lead") !== undefined);
-      expect(tui.frame()).toContain("Regent fleet · all projects");
+      expect(tui.lines()[0]).toMatch(/^ regent · all projects {3}Fleet {2}Inbox\b/);
       expect(tui.frame()).toContain("alpha (1)");
       expect(tui.footer()).not.toMatch(/!\d+ open/);
 
@@ -322,7 +322,7 @@ describe("regent tui", () => {
         "scout's archived row",
         () => tui.row("scout")?.includes("archived") === true,
       );
-      expect(tui.frame()).toContain("archived shown");
+      expect(tui.frame()).toContain("+archived");
     }).pipe(Effect.scoped),
   );
 
@@ -483,7 +483,7 @@ describe("regent tui", () => {
         expect(tui.row("impl")).toMatch(
           /\sarchived · workspace kept\s.*regent\/impl \(kept\)\s+!2$/,
         );
-        expect(tui.frame()).not.toContain("archived shown");
+        expect(tui.frame()).not.toContain("+archived");
 
         // The workspace goes, and the failed Request still waits on the user.
         yield* regent.removeWorkspace(started.thread.id, true);
@@ -539,7 +539,7 @@ describe("regent tui", () => {
       const fixture = yield* setupDelegate();
       const { verbs, pi, drain } = fixture;
       const tui = yield* renderTui(fixture);
-      yield* tui.renders("an empty fleet", () => tui.frame().includes("No Threads."));
+      yield* tui.renders("an empty fleet", () => tui.frame().includes("No Threads in alpha yet."));
       const started = single(
         (yield* verbs.human.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
       );
@@ -609,7 +609,7 @@ describe("regent tui", () => {
           tui
             .written()
             .slice(beforeReload)
-            .some((write) => plain(write).includes("Connecting…")),
+            .some((write) => plain(write).includes("Connecting to the Daemon…")),
         );
         yield* tui.renders("the reloaded fleet's items", () => tui.footer().includes("!2 open"));
         expect(tui.statuses().slice(2)).toEqual([
@@ -646,16 +646,16 @@ describe("regent tui", () => {
       yield* create("beta", "theirs");
       const tui = yield* renderTui(world, { home: "alpha" });
       yield* tui.renders("ours's row", () => tui.row("ours") !== undefined);
-      expect(tui.frame()).toContain("Regent fleet · Project alpha");
+      expect(tui.lines()[0]).toMatch(/^ regent · alpha {3}Fleet {2}Inbox\b/);
       expect(tui.row("theirs")).toBeUndefined();
 
       yield* tui.press("p");
       yield* tui.renders("every project", () => tui.row("theirs") !== undefined);
-      expect(tui.frame()).toContain("Regent fleet · all projects");
+      expect(tui.lines()[0]).toMatch(/^ regent · all projects {3}Fleet {2}Inbox\b/);
       expect(tui.row("ours")).toBeDefined();
       yield* tui.press("p");
       yield* tui.renders("its own project again", () => tui.row("theirs") === undefined);
-      expect(tui.frame()).toContain("Regent fleet · Project alpha");
+      expect(tui.lines()[0]).toMatch(/^ regent · alpha {3}Fleet {2}Inbox\b/);
 
       // `--all` starts with every project; outside any project, `p` has nowhere to go.
       const all = yield* renderTui(world, { home: "alpha", all: true });
@@ -722,7 +722,7 @@ describe("regent tui", () => {
         // Shown alone, as `regent tui --project ~` shows it, it is No project too.
         const alone = yield* renderTui(fixture, { home: "~" });
         yield* alone.renders("loose's row", () => alone.row("loose") !== undefined);
-        expect(alone.frame()).toContain("Regent fleet · No project");
+        expect(alone.lines()[0]).toMatch(/^ regent · No project {3}Fleet {2}Inbox\b/);
       }).pipe(Effect.scoped),
   );
 
@@ -754,8 +754,9 @@ describe("regent tui", () => {
         "greeter's open item",
         () => tui.row("greeter")?.endsWith("!1") === true && tui.footer().includes("!1"),
       );
-      // A one-line header, the tree with a state glyph per Thread, and a footer fitted to 40.
-      expect(tui.lines()[0]).toBe("Regent · alpha");
+      // A header with no room for the tallies, the tree with a state glyph per Thread, and a footer
+      // fitted to 40.
+      expect(tui.lines()[0]).toBe(" regent · alpha   Fleet  Inbox 1");
       expect(tui.row("lead")).toMatch(/^› ▾ lead [●◐◌■○]$/);
       expect(tui.row("scout")).toMatch(/^ {4}  scout [●◐◌■○]$/);
       expect(tui.row("greeter")).toMatch(/^ {4}greeter [●◐◌■○] !1$/);
@@ -772,7 +773,7 @@ describe("regent tui", () => {
       // Widening the pane brings the full table back; narrowing it again goes back.
       yield* tui.resize(100);
       yield* tui.renders("the full table", () => tui.frame().includes("HARNESS"));
-      expect(tui.lines()[0]).toBe("Regent fleet · Project alpha");
+      expect(tui.lines()[0]).toMatch(/^ regent · alpha {3}Fleet {2}Inbox 1 {3,}[●◐◌■] \d [a-z]/);
       expect(tui.row("lead")).toMatch(/^› ▾ lead\s+general\s+pi\s+headless\s/);
       yield* tui.resize(50);
       yield* tui.renders("the narrow layout", () => !tui.frame().includes("HARNESS"));
@@ -798,8 +799,9 @@ describe("regent tui", () => {
           requestedBy: "human",
           focus: true,
         });
+        // A busy status keeps to one line, cut to the pane's 40 columns.
         yield* tui.renders("the attach's status", () =>
-          tui.text().includes(`Opening ${thread.name} in Rex session alpha-rex`),
+          tui.lines().some((line) => line.startsWith(` ◌ Opening ${thread.name} in Rex session`)),
         );
 
         // The layout runs its command.
@@ -997,7 +999,7 @@ describe("regent tui", () => {
       for (const key of ["x", "d", "y", "n", "m", "r", "\u007F", "\t"]) yield* tui.press(key);
       // Input is read in order, so once `a` shows, the keys before it were read too.
       yield* tui.press("a");
-      yield* tui.renders("archived Threads shown", () => tui.frame().includes("archived shown"));
+      yield* tui.renders("archived Threads shown", () => tui.frame().includes("+archived"));
       expect(tui.attaches).toEqual([]);
       expect(yield* drain()).toBe(0);
       const after = yield* regent.show(thread.id);
@@ -1058,9 +1060,9 @@ describe("regent tui", () => {
       yield* tui.click(tui.screenRow((line) => line.endsWith("? help")));
       yield* tui.click(tui.rowOf(thread.name) + 1);
       // Input is read in order, so once `a` hides archived Threads again, the clicks were read.
-      expect(tui.frame()).toContain("archived shown");
+      expect(tui.frame()).toContain("+archived");
       yield* tui.press("a");
-      yield* tui.renders("archived Threads hidden", () => !tui.frame().includes("archived shown"));
+      yield* tui.renders("archived Threads hidden", () => !tui.frame().includes("+archived"));
       expect(tui.attaches).toHaveLength(2);
       expect(layout.opens).toHaveLength(1);
       expect(layout.focuses).toHaveLength(1);

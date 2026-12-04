@@ -5,10 +5,11 @@
 import * as Effect from "effect/Effect";
 import { type AttachResult, whereTuiOpens } from "../attach/operations.ts";
 import type { FleetThread } from "./fleetModel.ts";
+import { busy, err, ok, type Status } from "./statusLine.ts";
 
 /** What the status line says about an attach, and whether its TUI is still opening. */
 export interface AttachStatus {
-  readonly message: string;
+  readonly status: Status;
   readonly opening: boolean;
 }
 
@@ -25,17 +26,14 @@ export interface AttachFromTuiOptions {
 const statusOf = (thread: FleetThread, result: AttachResult): AttachStatus => {
   switch (result.outcome) {
     case "attaching":
-      return {
-        message: `Opening ${thread.name} ${whereTuiOpens(result)}…`,
-        opening: true,
-      };
+      return { status: busy(`Opening ${thread.name} ${whereTuiOpens(result)}…`), opening: true };
     case "pending":
-      return { message: `${thread.name} is already opening.`, opening: true };
+      return { status: busy(`${thread.name} is already opening.`), opening: true };
     case "focused":
-      return { message: `Focused ${thread.name}, already open in Rex.`, opening: false };
+      return { status: ok(`Focused ${thread.name}, already open in Rex.`), opening: false };
     case "attached":
       return {
-        message: `${thread.name} is already open in a terminal Regent cannot focus.`,
+        status: err(`${thread.name} is already open in a terminal Regent cannot focus.`),
         opening: false,
       };
   }
@@ -55,7 +53,7 @@ export const attachFromTui =
           Effect.map((result) => statusOf(thread, result)),
           Effect.catch((error) =>
             Effect.succeed({
-              message: `Couldn't open ${thread.name}: ${error.message}`,
+              status: err(`Couldn't open ${thread.name}: ${error.message}`),
               opening: false,
             }),
           ),

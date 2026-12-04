@@ -50,7 +50,7 @@ describe("regent tui's terminal", () => {
       const run = yield* startTui;
       yield* waitOutsideDaemon(
         "the TUI process turns mouse reporting on and renders",
-        () => run.output.includes(MOUSE_ON) && run.output.includes("Connecting…"),
+        () => run.output.includes(MOUSE_ON) && run.output.includes("Connecting to the Daemon…"),
         { timeoutMs: 15_000 },
       );
       expect(run.output.indexOf(ALTERNATE_ON)).toBeLessThan(run.output.indexOf(MOUSE_ON));

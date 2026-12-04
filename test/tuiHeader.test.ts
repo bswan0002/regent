@@ -1,0 +1,125 @@
+/**
+ * The TUI's header (#545, spec `docs/research/tui-redesign.md`, Header): the scope, the view tabs,
+ * and the fleet's tallies, fitted to a width as pure functions of a model, with no frame.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import { type HeaderModel, headerLine, talliesOf } from "../src/tui/header.ts";
+import type { FleetThread } from "../src/tui/fleetModel.ts";
+import { cells, type Line } from "../src/tui/line.ts";
+
+const text = (line: Line) => line.map((part) => part.text).join("");
+
+/** The spec's sample fleet in project `regent`: 3 working, 1 waiting, 1 cut off, 1 on approval. */
+const SAMPLE: HeaderModel = {
+  project: "regent",
+  archived: false,
+  view: "fleet",
+  inbox: 3,
+  tallies: { working: 3, waiting: 1, "cut-off": 1, "blocked-on-approval": 1, idle: 2 },
+};
+
+const FULL = "● 3 working  ◐ 1 waiting  ◌ 1 cut off  ■ 1 approval";
+const SHORT = "●3 ◐1 ◌1 ■1";
+
+describe("the TUI's header", () => {
+  it.each([
+    [48, SAMPLE, " regent · regent   Fleet  Inbox 3   ●3 ◐1 ◌1 ■1"],
+    [60, SAMPLE, " regent · regent   Fleet  Inbox 3               ●3 ◐1 ◌1 ■1"],
+    [80, SAMPLE, " regent · regent   Fleet  Inbox 3                                   ●3 ◐1 ◌1 ■1"],
+    // The spec's 100- and 140-column frames end the long form two cells short of the edge, where
+    // every other frame keeps one: a prototype artifact, so one cell is kept here too.
+    [
+      100,
+      SAMPLE,
+      " regent · regent   Fleet  Inbox 3               ● 3 working  ◐ 1 waiting  ◌ 1 cut off  ■ 1 approval",
+    ],
+    [
+      140,
+      {
+        ...SAMPLE,
+        project: null,
+        inbox: 6,
+        tallies: { working: 4, waiting: 2, "cut-off": 1, "blocked-on-approval": 1 },
+      },
+      " regent · all projects   Fleet  Inbox 6                                                 ● 4 working  ◐ 2 waiting  ◌ 1 cut off  ■ 1 approval",
+    ],
+  ] as const)("matches the spec's frame at %i columns", (width, model, frame) => {
+    expect(text(headerLine(model, width))).toBe(frame);
+  });
+
+  it("keeps to every width from 30 to 140 columns, with each group whole", () => {
+    const models: ReadonlyArray<HeaderModel> = [
+      SAMPLE,
+      { ...SAMPLE, archived: true },
+      { ...SAMPLE, project: null, inbox: 0 },
+      { ...SAMPLE, project: "a-project-with-a-rather-long-name" },
+      { ...SAMPLE, tallies: null },
+    ];
+    for (const model of models) {
+      for (let width = 30; width <= 140; width++) {
+        const line = text(headerLine(model, width));
+        expect(cells(line), `${line} at ${width}`).toBeLessThanOrEqual(width);
+        // The tallies, when shown, end the line in one form, never cut.
+        const right = line.match(/ {3}([●◐◌■].*)$/)?.[1];
+        if (right !== undefined) expect([FULL, SHORT]).toContain(right);
+        // The tabs show whole or not at all.
+        if (line.includes("Fleet")) expect(line).toMatch(/Fleet {2}Inbox/);
+      }
+    }
+  });
+
+  it("tries the short tallies, then drops them, the archived mark, and the tabs, in that order", () => {
+    const model = { ...SAMPLE, archived: true };
+    const at = (width: number) => text(headerLine(model, width));
+    expect(at(140)).toMatch(/^ regent · regent \+archived {3}Fleet {2}Inbox 3 +● 3 working/);
+    expect(at(80)).toMatch(/^ regent · regent \+archived {3}Fleet {2}Inbox 3 +●3 ◐1 ◌1 ■1$/);
+    expect(at(50)).toBe(" regent · regent +archived   Fleet  Inbox 3");
+    expect(at(40)).toBe(" regent · regent   Fleet  Inbox 3");
+    expect(at(30)).toBe(" regent · regent +archived");
+    expect(at(20)).toBe(" regent · regent");
+    // Only the scope itself is ever cut, once nothing else is left.
+    expect(at(12)).toBe(" regent · r…");
+  });
+
+  it("leaves the right side empty while there are no tallies, and the Inbox count off at 0", () => {
+    expect(text(headerLine({ ...SAMPLE, inbox: 0, tallies: null }, 80))).toBe(
+      " regent · regent   Fleet  Inbox",
+    );
+    expect(text(headerLine({ ...SAMPLE, tallies: { idle: 4 } }, 80))).toBe(
+      " regent · regent   Fleet  Inbox 3",
+    );
+    expect(text(headerLine({ ...SAMPLE, project: "~", tallies: null }, 80))).toMatch(
+      /^ regent · No project {3}Fleet/,
+    );
+  });
+
+  it("styles regent and the active tab in bold accent, and the Inbox count in bold amber", () => {
+    const line = headerLine(SAMPLE, 100);
+    expect(line.find((part) => part.text === "regent")).toMatchObject({
+      role: "accent",
+      bold: true,
+    });
+    expect(line.find((part) => part.text === "Fleet")).toMatchObject({
+      role: "accent",
+      bold: true,
+      underline: true,
+    });
+    expect(line.find((part) => part.text === "Inbox")).toMatchObject({ role: "muted" });
+    expect(line.find((part) => part.text === " 3")).toMatchObject({ role: "warn", bold: true });
+    expect(line.find((part) => part.text === "■")).toMatchObject({ role: "err" });
+  });
+
+  it("tallies Threads in play by state, leaving out settled and archived ones", () => {
+    const thread = (turnState: string, fields: Partial<FleetThread> = {}) =>
+      ({ turnState, archivedAt: null, settledAt: null, ...fields }) as unknown as FleetThread;
+    expect(
+      talliesOf([
+        thread("working"),
+        thread("working"),
+        thread("waiting"),
+        thread("working", { settledAt: "2026-12-04T00:00:00Z" }),
+        thread("cut-off", { archivedAt: "2026-12-04T00:00:00Z" }),
+      ]),
+    ).toEqual({ working: 2, waiting: 1 });
+  });
+});

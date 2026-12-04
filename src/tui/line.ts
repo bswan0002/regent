@@ -11,6 +11,7 @@ export interface Seg {
   readonly text: string;
   readonly role?: Role;
   readonly bold?: boolean;
+  readonly underline?: boolean;
 }
 
 export type Line = ReadonlyArray<Seg>;
@@ -127,8 +128,13 @@ export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): 
         {
           ...(part.role === undefined ? {} : theme[part.role]),
           ...(part.bold === undefined ? {} : { bold: part.bold }),
+          ...(part.underline === undefined ? {} : { underline: part.underline }),
         },
         part.text,
       ),
     ),
   );
+
+/** A full-width `─` rule, faint, as the header and footer draw under and over the body. */
+export const Rule = ({ width }: { readonly width: number }): ReactElement =>
+  h(TextLine, { line: [seg("─".repeat(Math.max(0, width)), "faint")], width });
