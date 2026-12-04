@@ -52,19 +52,31 @@ const tail = (text: string, chars = STDERR_TAIL_CHARS) => {
 
 // --- Synchronous reads, for deciders ---------------------------------------------------------
 
-/** git's stdout, trimmed, or undefined when git fails. */
-export const gitRead = (cwd: string, args: ReadonlyArray<string>): string | undefined => {
+/** git's stdout as written, given `input` on stdin, or undefined when git fails. */
+export const gitOutput = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  input?: string,
+): string | undefined => {
   try {
     return NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], {
       encoding: "utf8",
       env: cleanEnv(),
-      stdio: ["ignore", "pipe", "ignore"],
+      ...(input === undefined
+        ? { stdio: ["ignore", "pipe", "ignore"] }
+        : { input, stdio: ["pipe", "pipe", "ignore"] }),
       timeout: 30_000,
-    }).trim();
+      // A diff fed to `git patch-id` can be far past the 1 MiB default.
+      maxBuffer: 256 * 1024 * 1024,
+    });
   } catch {
     return undefined;
   }
 };
+
+/** git's stdout, trimmed, or undefined when git fails. */
+export const gitRead = (cwd: string, args: ReadonlyArray<string>): string | undefined =>
+  gitOutput(cwd, args)?.trim();
 
 /** The commit `ref` names in `repo`, or undefined. */
 export const commitOf = (repo: string, ref: string) =>

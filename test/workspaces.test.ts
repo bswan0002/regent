@@ -76,6 +76,19 @@ const delegateIsolated = (fixture: DelegateFixture, payload: Record<string, unkn
 
 const branches = (repo: string) => gitIn(repo, "branch", "--format=%(refname:short)").split("\n");
 
+/** Writes `name` in the checkout at `dir` and commits it. */
+const commitFile = (dir: string, name: string, content: string) => {
+  NodeFS.writeFileSync(NodePath.join(dir, name), content);
+  gitIn(dir, "add", name);
+  gitIn(dir, "commit", "-q", "-m", `edit ${name}`);
+};
+
+/** Squash-merges `branch` into the checkout at `repo` as one new commit, as a forge does. */
+const squashMerge = (repo: string, branch: string) => {
+  gitIn(repo, "merge", "-q", "--squash", branch);
+  gitIn(repo, "commit", "-q", "-m", `squash ${branch}`);
+};
+
 /** Writes an executable script and returns its path. */
 const script = (dir: string, name: string, body: string) => {
   const path = NodePath.join(dir, name);
@@ -301,6 +314,101 @@ describe("cleanup on archive", () => {
       expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "removed" });
       expect(NodeFS.existsSync(settled.path)).toBe(false);
       expect(branches(fixture.alpha)).toEqual(["main", "regent/impl"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "removes a squash-merged workspace and deletes its branch, with its remote branch deleted and pruned",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ git: true });
+        const remote = NodePath.join(yield* tempStateDir, "remote.git");
+        gitIn(NodePath.dirname(remote), "init", "-q", "--bare", remote);
+        gitIn(fixture.alpha, "remote", "add", "origin", remote);
+        const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+        commitFile(settled.path, "feature.txt", "feature\n");
+        commitFile(settled.path, "feature.txt", "feature, reviewed\n");
+        gitIn(settled.path, "push", "-q", "origin", "regent/impl");
+        squashMerge(fixture.alpha, "regent/impl");
+        gitIn(fixture.alpha, "push", "-q", "origin", "--delete", "regent/impl");
+        gitIn(fixture.alpha, "fetch", "-q", "--prune", "origin");
+
+        yield* fixture.regent.archive(settled.threadId);
+        expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "removed" });
+        expect(NodeFS.existsSync(settled.path)).toBe(false);
+        expect(branches(fixture.alpha)).toEqual(["main"]);
+        const kept = (yield* fixture.regent.attention()).filter(
+          (item) => item.kind === "workspace-kept",
+        );
+        expect(kept).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "counts a branch squash-merged after the base moved on with other files as merged (merge-tree)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ git: true });
+        const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+        commitFile(settled.path, "feature.txt", "feature\n");
+        commitFile(fixture.alpha, "other.txt", "landed first\n");
+        squashMerge(fixture.alpha, "regent/impl");
+        commitFile(fixture.alpha, "later.txt", "landed after\n");
+
+        yield* fixture.regent.archive(settled.threadId);
+        expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "removed" });
+        expect(branches(fixture.alpha)).toEqual(["main"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "counts a branch squash-merged before the base changed the same lines again as merged (patch-id)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ git: true });
+        const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+        commitFile(settled.path, "README.md", "hello, feature\n");
+        squashMerge(fixture.alpha, "regent/impl");
+        commitFile(fixture.alpha, "README.md", "hello, feature, revised\n");
+
+        yield* fixture.regent.archive(settled.threadId);
+        expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "removed" });
+        expect(branches(fixture.alpha)).toEqual(["main"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps a branch whose commits the base doesn't contain, after the base moved on and squash-merged other work",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ git: true });
+        const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+        commitFile(settled.path, "feature.txt", "feature\n");
+        squashMerge(fixture.alpha, "regent/impl");
+        commitFile(settled.path, "follow-up.txt", "not merged\n");
+        commitFile(fixture.alpha, "other.txt", "landed after\n");
+
+        yield* fixture.regent.archive(settled.threadId);
+        const kept = yield* fixture.regent.settled(settled.threadId);
+        expect(kept).toMatchObject({ state: "kept" });
+        expect(kept.reason).toContain("its branch regent/impl is neither merged nor pushed");
+        expect(NodeFS.existsSync(settled.path)).toBe(true);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("workspace rm without --force deletes a branch squash-merged after archive", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ git: true });
+      const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+      commitFile(settled.path, "feature.txt", "feature\n");
+      yield* fixture.regent.archive(settled.threadId);
+      expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "kept" });
+
+      squashMerge(fixture.alpha, "regent/impl");
+      yield* fixture.regent.removeWorkspace(settled.threadId);
+      expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "removed" });
+      expect(NodeFS.existsSync(settled.path)).toBe(false);
+      expect(branches(fixture.alpha)).toEqual(["main"]);
     }).pipe(Effect.scoped),
   );
 

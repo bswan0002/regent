@@ -17,7 +17,8 @@
  * the 10-minute timeout on layout commands; removing what a failed creation made) and
  * `storageCleanup.ts` (inspect first, and never force a dirty checkout). Deviations:
  * - The `command` provider's command chooses the path (ADR-0011). t3code passes a root it chose.
- * - `inspect` is the same for every provider: it reads git, not the provider.
+ * - `inspect` is the same for every provider: it reads git, not the provider. "Merged" is
+ *   Worktrunk's integration check (`integration.ts`), not t3code's merged-PR lookup.
  * - Branches start from the creator's workspace HEAD commit (or the project's `base`), not the
  *   repository's default branch, so a child sees its creator's committed work.
  * - Creation is idempotent per planned branch: a worktree already on it is adopted, so a
@@ -40,6 +41,7 @@ import {
   run,
   WorkspaceCommandFailed,
 } from "./git.ts";
+import { isIntegrated } from "./integration.ts";
 import type { WorkspaceSettings } from "./workspaceConfig.ts";
 import { requireWtGit } from "./wtGit.ts";
 
@@ -398,7 +400,7 @@ export interface Inspection {
   readonly clean: boolean;
   /** Each checkout's changed files, as `git status --porcelain` lists them. */
   readonly dirtyFiles: ReadonlyArray<string>;
-  /** In every repo, the branch's tip is in a merge target (or the branch is gone). */
+  /** In every repo, the branch is integrated into a merge target (or the branch is gone). */
   readonly branchMerged: boolean;
   /** In every repo, the branch's tip is merged or on a remote-tracking branch. */
   readonly branchPushed: boolean;
@@ -407,9 +409,10 @@ export interface Inspection {
 }
 
 /**
- * Inspects a workspace's checkouts. A branch counts as merged when its tip is an ancestor of one
- * of `mergeTargets` in that repo (refs or paths of checkouts whose HEAD counts), and as pushed
- * when some remote-tracking branch contains it.
+ * Inspects a workspace's checkouts. A branch counts as merged when it is integrated into one of
+ * `mergeTargets` in that repo (refs or paths of checkouts whose HEAD counts): merging it would
+ * change nothing, by Worktrunk's check (`integration.ts`), so a squash-merged branch counts. It
+ * counts as pushed when some remote-tracking branch contains its tip.
  */
 export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function* (input: {
   readonly checkouts: ReadonlyArray<Checkout>;
@@ -450,10 +453,7 @@ export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function
         : commitOf(checkout.repo, target);
       return commit === undefined ? [] : [commit];
     });
-    const isMerged = targets.some(
-      (target) =>
-        gitRead(checkout.repo, ["merge-base", "--is-ancestor", tip, target]) !== undefined,
-    );
+    const isMerged = targets.some((target) => isIntegrated(checkout.repo, tip, target));
     const isPushed =
       (gitRead(checkout.repo, [
         "for-each-ref",
