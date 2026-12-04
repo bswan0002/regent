@@ -1929,8 +1929,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // were cancelled and before the worker runs (amendment 1 of #1). Its lease holder was
       // checked by pid and start time: a headless process is gone (recovery
       // killed any survivor), and an attached TUI may still run.
-      // - An attached TUI still running stays attached. Its adapter reconnects and gets what
-      //   waited, including deliveries the cancelled effects never made.
+      // - An attached TUI still running stays attached, as does an attach whose wrapper claimed
+      //   it and still runs (#521). Its adapter reconnects and gets what waited, including
+      //   deliveries the cancelled effects never made.
       // - Otherwise the lease is released, the approvals of the lost process expire, scheduled
       //   deliveries go back to the inbox, and the holder kind's transition runs: an attach whose
       //   TUI died or never opened detaches; a headless Thread cut mid-turn is continued, and
@@ -1963,7 +1964,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               attachEnded(attachRow, "the daemon stopped before the headless start made a session"),
             );
           }
-          if (attached?.status === "running" && payload.attachedAlive) {
+          // An attach whose wrapper claimed it and still runs stays too, for the TUI that wrapper
+          // may be starting (#521). Its lease holds the wrapper's pid, and the watch the attach
+          // module starts at recovery ends it if the wrapper goes first.
+          if (
+            (attached?.status === "running" || attached?.status === "opening") &&
+            payload.attachedAlive
+          ) {
             events.push(...(yield* inbox.requeue("recovery", { threadId })).events);
             if (attached.adapter !== null) {
               events.push(newEvent(AttachAdapter, { connection: null }));
