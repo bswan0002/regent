@@ -21,9 +21,7 @@ Moving between them has three verbs:
 - **Detach** happens when you close that TUI. The Thread goes back to Headless and keeps working.
 - **Peek** is a read-only live view of a Thread's turns, Messages, and tool activity, usually a Headless one's.
 
-## What you'll see
-
-`regent list` shows each Thread's Project, Harness, Mode, turn state, Inbox count, and Wake budget left. `regent show` adds its Harness session, recent turns, and recent Messages.
+## When a turn is cut off
 
 Attaching a Claude Code or pi Thread mid-turn cuts the turn off, and it resumes in the TUI. So does closing the TUI mid-turn, or a crash. regent tells the Thread where it stopped. A Codex TUI joins the running turn instead, so nothing is cut off.
 

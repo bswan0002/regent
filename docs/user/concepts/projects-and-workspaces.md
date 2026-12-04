@@ -39,7 +39,7 @@ The Project's Workspace provider decides how an isolated Workspace is made. Set 
 | `command`                    | Whatever your own `create` and `remove` commands make. `preset = "wt"` uses Worktrunk (`wt`)                                    |
 | `shared`                     | No isolation: every Child shares the Workspace                                                                                  |
 
-## What you'll see
+## When a Workspace is made and removed
 
 An isolated Delegate returns once its Workspace exists. If it can't be made, the Delegate fails. In a Batch, only that task fails.
 

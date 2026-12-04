@@ -4,25 +4,15 @@ When you come back to a busy fleet, two commands tell you what needs you. `regen
 
 ## Attention items are what needs you
 
-An Attention item is something only you can unblock, or something you should know, raised instead of failing silently. You'll see one when:
+An Attention item is something only you can unblock, or something you should know, raised instead of failing silently.
 
-- a Thread waits for your Approval, or an Approval expired
-- a Question has gone unanswered
-- a Thread's Wake budget is spent
-- a Request has stayed open with nothing working on it
-- a turn has gone too long with no sign of its Harness working
-- a Thread sent you a Message
-- a delivery or other background step failed after retries
-- regent's Adapter inside a Harness doesn't match the running Daemon
-- regent answered a dialog a Headless Harness opened for a person
-- regent couldn't resume a Thread's session, or something outside regent wrote to it
-- a Thread kept crashing or hitting its usage limit, so regent stopped it
-- an Account hit its usage limit, so its Threads wait until the limit resets. Your own Messages still go through
-- archiving a Thread kept its Workspace, because removing it would lose work
-- a Thread's directory is missing
-- a Hook failed, or regent stopped a chain of Hooks
+**A Thread waits for you.** It asked for an Approval or asked a Question, sent you a Message, or spent its Wake budget.
 
-Each item says how to resolve it. Most items resolve themselves when their cause clears: you answer the Approval, or you message the Thread. You never dismiss an item by hand.
+**Work has stalled or failed.** A Request stayed open with nothing working on it, or a turn went quiet. A Thread kept crashing, its session couldn't resume, or its directory is missing. A Hook, a delivery, or regent's Adapter inside a Harness failed.
+
+**regent acted for you.** An Account hit its usage limit, so its Threads wait for the reset; your own Messages still go through. Archiving kept a Workspace that held unsaved work. regent answered a dialog a Headless Harness opened for a person.
+
+`regent attention` lists every open item with its Thread, how to resolve it, and the id `approve`, `deny`, or `answer` needs. `regent tui` shows how many are open. Most items resolve themselves when their cause clears: you answer the Approval, or you message the Thread. You never dismiss an item by hand.
 
 For a notification when an item opens, add a `post-attention` [Hook](../reference/config.md#hooks).
 
@@ -42,10 +32,6 @@ When you Attach a Thread, its TUI asks you natively instead, and regent raises n
 A Thread's Inbox holds the Messages sent to it that it hasn't received yet. You have one too, which agents send to as `human`.
 
 `regent inbox` prints your unread Messages, oldest first, and marks them read. Each Message to you also raises an Attention item, which resolves when you read it or message that Thread.
-
-## What you'll see
-
-`regent attention` lists every open item with its Thread, how to resolve it, and the id `approve`, `deny`, or `answer` needs. `regent tui` shows how many are open.
 
 ## What you can do
 

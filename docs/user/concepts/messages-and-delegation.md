@@ -12,6 +12,8 @@ A busy Thread gets a Message by its delivery mode, which you pick with `regent s
 - `steer` adds it to the running turn.
 - `interrupt` stops the running turn, then delivers it.
 
+`regent send` prints what happened first: woke, queued, held, or delayed.
+
 ## A Message can wait for its time
 
 `regent send --after 30m` holds a Message in the Inbox until then, and sends it as if sent then. An agent can send itself one, to Wake later.
@@ -57,10 +59,6 @@ The Wake budget limits how many times Messages from other Threads can Wake a Thr
 
 When the budget runs out, new Messages wait in the Thread's Inbox, and you get an Attention item. It refills when you speak to the Thread or a Thread above it, by a Message or in its TUI. Set its size with `wake_budget` in the [config file](../reference/config.md).
 
-## What you'll see
-
-`regent send` prints a Message's first outcome: woke, queued, held, or delayed. `regent show` lists delayed Messages with their times. `regent list` shows each Thread's Inbox count and Wake budget left. `regent requests` lists open Requests and their Batches. `regent wait` blocks a script until a Request or Batch ends.
-
 ## What you can do
 
 | To                                | Run                                        |
@@ -70,6 +68,8 @@ When the budget runs out, new Messages wait in the Thread's Inbox, and you get a
 | Hand off a task                   | `regent delegate <task>`                   |
 | Give any Thread a Child           | `regent delegate --parent <thread> <task>` |
 | Hand off several tasks as a Batch | `regent delegate <task> <task>…`           |
+| See open Requests and Batches     | `regent requests`                          |
+| Block a script until they end     | `regent wait <request or batch>`           |
 | Answer a Question                 | `regent answer <question> <answer>`        |
 | Check a Wake budget, or refill it | `regent budget <thread> [--reset]`         |
 

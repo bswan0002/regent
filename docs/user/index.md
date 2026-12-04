@@ -2,8 +2,8 @@
 layout: home
 pageClass: rg-home
 charter:
-  title: Coding agents that keep working while you're away
-  lede: Each agent is a durable Thread. It runs Headless while you're gone and hands off to its Harness's own TUI when you come back.
+  title: Rex is king. regent rules while you're away.
+  lede: Your coding agents live in Rex. When you step away, regent keeps them working, and when you come back, it hands each one back to you in its own TUI.
   actions:
     - theme: brand
       text: Get started
@@ -16,15 +16,17 @@ articles:
     details: Give a Thread a task, close the terminal, and come back to finished work. A Thread needs no open window, and it keeps its conversation across restarts.
   - title: Run a fleet, not a tab per agent
     details: Threads message and wake each other, delegate to Child Threads, and wait for Replies. Your Inbox and your Attention items tell you what needs you.
-  - title: Pick it up in the real TUI
-    details: Attach opens Claude Code or pi as you already use it, with the whole conversation. Close the TUI and the Thread carries on Headless.
+  - title: Pick it up in Rex
+    details: Attach opens Claude Code, pi, or Codex in a Rex tab, as you already use it, with the whole conversation. Close the TUI and the Thread carries on Headless.
 ---
 
 <div class="home-body">
 
 ## One Thread, two Modes
 
-regent is for developers who run several coding agents at once, with Claude Code, pi, or Codex. You start a Thread with a task, and regent runs it Headless, with no TUI. When you want to take over, you Attach, and the Harness's TUI opens in a Rex tab with the conversation so far. When you close the TUI, the Thread Detaches and goes back to Headless. Peek shows you what a Thread is doing without changing it, usually while it runs Headless.
+regent is for developers who run several coding agents at once, with Claude Code, pi, or Codex, in [Rex](https://superlogical.com/rex), the terminal multiplexer. Rex is where you work. regent is what works while you don't.
+
+You start a Thread with a task, and regent runs it Headless, with no TUI. When you want to take over, you Attach, and the Harness's TUI opens in a Rex tab with the conversation so far. When you close the TUI, the Thread Detaches and goes back to Headless. Peek shows you what a Thread is doing without changing it, usually while it runs Headless.
 
 <figure class="mode-diagram">
 <svg viewBox="0 0 640 300" role="img" aria-labelledby="mode-diagram-title mode-diagram-desc" xmlns="http://www.w3.org/2000/svg">

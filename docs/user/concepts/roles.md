@@ -40,7 +40,7 @@ regent reads Role files on every use, so an edit takes effect on the next comman
 
 A Role's `[hooks]` run for its Threads only, after global and Project Hooks. For example, a reviewer Role's Hooks can open each reviewer beside its Parent. See [Compose workflows](../guides/compose-workflows.md).
 
-## What you'll see
+## Check where a field came from
 
 `regent roles` lists the Roles a Project's Threads can start from. For each field, it shows where the value came from: built in, a global Role file, or the Project file. A disabled Role is listed with the file, the key, and the problem, so you can fix it.
 

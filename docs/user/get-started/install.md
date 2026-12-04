@@ -4,7 +4,7 @@ Before you install regent, you need these:
 
 - Node 24.15 or later, with npm.
 - Perl, which regent's Claude Code plugin runs. macOS ships it.
-- Rex, the terminal regent opens TUIs in.
+- [Rex](https://superlogical.com/rex), the terminal multiplexer that your agents' TUIs open in.
 - At least one Harness: Claude Code, pi, or Codex.
 
 Install regent from its latest release:

@@ -41,7 +41,7 @@ regent archive --if-idle "$id" || [ $? -eq 2 ]
 
 The JSON's `depth` counts the Hooks that led to an event. When Hooks keep causing each other, regent stops after a few levels and raises an Attention item that names the chain.
 
-## What you'll see
+## When a Hook fails
 
 A Hook that fails, or runs longer than its time limit, raises one Attention item for that Hook and Thread. The item clears when the Hook next succeeds there. `regent show` lists a Thread's recent Hook runs and how each ended.
 

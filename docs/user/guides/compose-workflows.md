@@ -1,6 +1,6 @@
 # Compose workflows
 
-Build five workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex:
+Build six workflows from Roles, [Hooks](../concepts/hooks.md), Layouts, and Rex:
 
 - an implementor whose pull requests a reviewer on another Harness reviews, in a minimized pane beside the implementor while you work with it
 - a Claude Code implementor that hands UI checks to several Headless Codex Threads at once
@@ -110,11 +110,11 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. I
 
 <<< @/examples/bin/regent-delegate-to{sh}
 
-A Codex agent's sandbox keeps the `regent` command from reaching the Daemon, so a Codex implementor needs `bypassPermissions`, or your approval when it asks to run the script outside the sandbox. A pi agent runs it with pi's own bash tool: a pi package whose shell tool replaces it must, as pi's does, drop the `PI_SESSION_FILE` it inherited and set its own session's, or `regent` refuses. An orchestrator the script creates gets its Project's defaults, and a Permission mode no broader than the agent's. To give it a Role, add `--role` to the script's `regent new`.
+A Codex agent's sandbox keeps the `regent` command from reaching the Daemon, so a Codex implementor needs `bypassPermissions`, or your approval when it asks to run the script outside the sandbox. An orchestrator the script creates gets its Project's defaults, and a Permission mode no broader than the agent's. To give it a Role, add `--role` to the script's `regent new`.
 
 The Child's Reply Wakes the orchestrator, which also gets a notice of who created the Child. Any flag after the task goes to `regent delegate`, such as `--role`. To try it yourself, run `regent delegate-to <project> "<task>"`.
 
-## 6. Nudge a stalled Request
+## 7. Nudge a stalled Request
 
 When a Thread stops working on a Request without Replying, or its turn serving the Request goes quiet, regent raises a `request-stalled` or `turn-silent` Attention item. This Hook nudges the Thread once, without resending the task. If the same Request stalls again, it tells the Thread's Parent instead, then leaves the Request to you. Add it to `~/.config/regent/config.toml`:
 
