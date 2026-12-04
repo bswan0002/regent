@@ -13,6 +13,10 @@
  * no origin Rex can place, at the end of the session `regent` (#241). The new tab takes focus only
  * when the request says to.
  *
+ * A Rex app keeps the tab it shows and ignores the server's active window (#535), so a focused
+ * tab or block is also shown with each app's own `session.select`. Rex reports only which sessions
+ * an app is attached to, not what it shows.
+ *
  * t3code has no TUI handoff and no terminal multiplexer (ADR-0003); its counterpart of the
  * origin is the `panelRef` a subagent opens beside. Deviation from #1: the request carries no
  * `env` and no credential. `command` is `regent attach <id> --here`, which makes its own token
@@ -90,8 +94,11 @@ export interface LayoutExecutor {
     request: LayoutRequest,
     layout: LayoutCommand | undefined,
   ) => Effect.Effect<void, LayoutFailed>;
-  /** Focuses the Rex block an attached Thread's TUI runs in. */
-  readonly focus: (block: string) => Effect.Effect<void, LayoutFailed>;
+  /**
+   * Focuses the Rex block an attached Thread's TUI runs in, and has the Rex apps attached to the
+   * origin's session show it.
+   */
+  readonly focus: (block: string, origin?: string) => Effect.Effect<void, LayoutFailed>;
   /**
    * Whether Rex has the block open: false once Rex finds no open block with its id. A person who
    * closes a tab in the Rex app can undo it for about a minute, and Rex keeps the tab's programs
@@ -139,6 +146,28 @@ const decodeBlockPlace = Schema.decodeUnknownEffect(
 );
 const decodeWindow = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ window_id: Schema.String })),
+);
+const decodeNewSession = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      session_id: Schema.String,
+      initial_windows: Schema.Array(Schema.Struct({ window_id: Schema.String })),
+    }),
+  ),
+);
+const decodeClients = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      clients: Schema.Array(
+        Schema.Struct({
+          client_id: Schema.String,
+          info: Schema.optionalKey(Schema.Struct({ kind: Schema.optionalKey(Schema.String) })),
+          session_ids: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
+          connection_state: Schema.optionalKey(Schema.String),
+        }),
+      ),
+    }),
+  ),
 );
 
 const unexpectedJson = (command: string) => (error: { readonly message: string }) =>
@@ -194,6 +223,11 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
 export interface RexLayoutOptions {
   /** The `rex` command. Defaults to `rex` on PATH. */
   readonly rex?: string;
+  /**
+   * Whether a focused tab or block is shown in the person's Rex apps too. Defaults to false: the
+   * Daemon sets it, and a test Daemon does not, so a test never moves the app its runner looks at.
+   */
+  readonly apps?: boolean;
 }
 
 /** Runs a user layout command with `request` as one line of JSON on stdin. */
@@ -207,6 +241,7 @@ const runCommand = (command: LayoutCommand, request: LayoutRequest | PeekRequest
 /** The production executor: the `rex` CLI, or the Thread's layout command. */
 export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor => {
   const rex = options.rex ?? "rex";
+  const apps = options.apps ?? false;
   /** The session and window of a block. Scoped by the block itself, as `focus` is. */
   const placeOf = (block: string) =>
     run(rex, ["block", "inspect", "-s", block, block, "--json"]).pipe(
@@ -231,7 +266,53 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
           ),
       ),
     );
-  /** Opens the tab in the session, right after the window `after` when there is one. */
+  /** Has the apps attached to the origin's session, or with none every app, show the window. */
+  const show = Effect.fn("RexLayout.show")(function* (
+    session: string,
+    window: string,
+    originSession: string | undefined,
+  ) {
+    if (!apps) return;
+    const listed = yield* run(rex, ["client", "ls", "--json"]).pipe(
+      Effect.flatMap((json) =>
+        decodeClients(json).pipe(Effect.mapError(unexpectedJson("rex client ls"))),
+      ),
+      Effect.catch((error) =>
+        Effect.as(
+          Effect.logWarning(`Rex's apps could not be asked to show the tab: ${error.detail}`),
+          undefined,
+        ),
+      ),
+    );
+    if (listed === undefined) return;
+    const targetApps = listed.clients.filter(
+      (client) =>
+        client.info?.kind === "app" &&
+        client.connection_state !== "lost" &&
+        (originSession === undefined || (client.session_ids ?? []).includes(originSession)),
+    );
+    yield* Effect.forEach(
+      targetApps,
+      (client) =>
+        run(rex, [
+          "-C",
+          client.client_id,
+          "do",
+          "session.select",
+          `session_id=${session}`,
+          `window_id=${window}`,
+        ]).pipe(
+          Effect.catch((error) =>
+            Effect.logWarning(`A Rex app could not show the tab: ${error.detail}`),
+          ),
+        ),
+      { discard: true },
+    );
+  });
+  /**
+   * Opens the tab in the session, right after the window `after` when there is one. Returns the
+   * new window, or undefined when Rex printed none the layout can read.
+   */
   const newTab = Effect.fn("RexLayout.newTab")(function* (
     request: LayoutRequest,
     sessionId: string,
@@ -250,25 +331,47 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       "--",
       ...request.command,
     ]);
-    if (after === undefined) return;
     // The tab is open and running the command: a tab left at the end beats a failed attach.
-    yield* decodeWindow(created).pipe(
-      Effect.mapError(unexpectedJson("rex window new")),
-      Effect.flatMap((window) =>
-        run(rex, ["window", "move", "-s", sessionId, window.window_id, "--after", after]),
+    const window = yield* decodeWindow(created).pipe(
+      Effect.map((window) => window.window_id),
+      Effect.catch((error) =>
+        Effect.as(
+          Effect.logWarning(
+            `The default layout cannot place or show its tab: ${unexpectedJson("rex window new")(error).detail}`,
+          ),
+          undefined,
+        ),
       ),
+    );
+    if (window === undefined || after === undefined) return window;
+    yield* run(rex, ["window", "move", "-s", sessionId, window, "--after", after]).pipe(
       Effect.catch((error) =>
         Effect.logWarning(`The default layout left its tab at the end: ${error.detail}`),
       ),
     );
+    return window;
   });
+  /** Opens the tab, and shows it in the Rex apps when the request asks for focus. */
+  const openTab = (
+    request: LayoutRequest,
+    sessionId: string,
+    after: string | undefined,
+    originSession: string | undefined,
+  ) =>
+    newTab(request, sessionId, after).pipe(
+      Effect.flatMap((window) =>
+        request.focus && window !== undefined
+          ? show(sessionId, window, originSession)
+          : Effect.void,
+      ),
+    );
   return {
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
       if (layout !== undefined) return yield* runCommand(layout, request);
       const place = request.origin === null ? undefined : yield* originPlace(request.origin.block);
       // Outside any project, the origin's own session holds the tab.
       if (request.project === null && place !== undefined) {
-        return yield* newTab(request, place.session_id, place.block.window_id);
+        return yield* openTab(request, place.session_id, place.block.window_id, place.session_id);
       }
       const label = request.project?.rexSession ?? NO_PROJECT_REX_SESSION;
       const listed = yield* run(rex, ["ls", "--json"]);
@@ -277,23 +380,56 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       );
       const session = sessions.sessions.find((session) => session.label === label);
       if (session === undefined) {
-        yield* run(rex, [
+        const created = yield* run(rex, [
           "new",
           label,
           "--window",
           request.thread.name,
           "-c",
           request.cwd,
+          "--json",
           "--",
           ...request.command,
         ]);
-        return;
+        if (!request.focus) return;
+        // The session is open and running the command: an unread reply only leaves it unshown.
+        const opened = yield* decodeNewSession(created).pipe(
+          Effect.catch((error) =>
+            Effect.as(
+              Effect.logWarning(
+                `The default layout cannot show its tab: ${unexpectedJson("rex new")(error).detail}`,
+              ),
+              undefined,
+            ),
+          ),
+        );
+        const window = opened?.initial_windows[0]?.window_id;
+        if (opened === undefined || window === undefined) return;
+        return yield* show(opened.session_id, window, place?.session_id);
       }
       const after = place?.session_id === session.session_id ? place.block.window_id : undefined;
-      yield* newTab(request, session.session_id, after);
+      yield* openTab(request, session.session_id, after, place?.session_id);
     }),
-    // Scoped by the block itself: rex otherwise looks in the caller's own session.
-    focus: (block) => run(rex, ["focus", "-s", block, block]).pipe(Effect.asVoid),
+    focus: Effect.fn("RexLayout.focus")(function* (block, origin) {
+      // Scoped by the block itself: rex otherwise looks in the caller's own session.
+      yield* run(rex, ["focus", "-s", block, block]);
+      if (!apps) return;
+      const place = yield* placeOf(block).pipe(
+        Effect.catch((error) =>
+          Effect.as(
+            Effect.logWarning(`Rex's apps could not be asked to show the block: ${error.detail}`),
+            undefined,
+          ),
+        ),
+      );
+      if (place === undefined) return;
+      // The block is focused: an origin Rex cannot place only widens which apps show it.
+      const originSession =
+        origin === undefined
+          ? undefined
+          : (yield* placeOf(origin).pipe(Effect.orElseSucceed(() => undefined)))?.session_id;
+      yield* show(place.session_id, place.block.window_id, originSession);
+    }),
     // `block ls`, not `block inspect`: it is small, and scoping by the block finds it or fails.
     blockOpen: (block) =>
       run(rex, ["block", "ls", "-s", block, "--json"]).pipe(
