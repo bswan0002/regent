@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import { afterAll, describe, expect, it } from "@effect/vitest";
 import {
   absorbedDeliveries,
+  endedTurn,
   endsWithUserInterrupt,
   promptOrigins,
 } from "../src/claude/transcript.ts";
@@ -157,5 +158,74 @@ describe("absorbedDeliveries", () => {
     ]);
     expect(absorbedDeliveries(path, "p1")).toEqual(["d1"]);
     expect(absorbedDeliveries(NodePath.join(dir, "missing.jsonl"), "p1")).toEqual([]);
+  });
+});
+
+describe("endedTurn", () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "regent-transcript-"));
+  afterAll(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
+  let files = 0;
+  const transcript = (lines: ReadonlyArray<string>) => {
+    const path = NodePath.join(dir, `${files++}.jsonl`);
+    NodeFS.writeFileSync(path, `${lines.join("\n")}\n`);
+    return path;
+  };
+  // The rows Claude Code 2.1.337 writes once a turn's Stop hooks have run (#560).
+  const turnEnd = [
+    JSON.stringify({ type: "attachment", attachment: { type: "hook_success" } }),
+    JSON.stringify({ type: "system", subtype: "stop_hook_summary", hookCount: 3 }),
+    JSON.stringify({ type: "system", subtype: "turn_duration", durationMs: 3521 }),
+  ];
+  const pushed = (id: string) =>
+    JSON.stringify({
+      type: "attachment",
+      attachment: {
+        type: "queued_command",
+        prompt: `<channel source="plugin:regent:regent" delivery_id="${id}">\nDone.\n</channel>`,
+      },
+    });
+
+  it("reads a turn that ended: its last text, what it took in, and who typed it", () => {
+    const path = transcript([
+      user("Earlier.", { promptId: "p1", turnOrigin: "peer" }),
+      assistant([{ type: "text", text: "Earlier reply." }]),
+      ...turnEnd,
+      user("Refactor the parser.", { promptId: "p2", turnOrigin: "human" }),
+      assistant([{ type: "tool_use", name: "Bash" }]),
+      user([{ type: "tool_result", content: "ok" }], { promptId: "p2" }),
+      pushed("d1"),
+      assistant([{ type: "text", text: "Refactored." }]),
+      ...turnEnd,
+      meta("last-prompt"),
+    ]);
+    expect(endedTurn(path, "p2")).toEqual({
+      finalText: "Refactored.",
+      read: ["d1"],
+      origin: "human",
+    });
+  });
+
+  it("reads nothing while the turn runs, after a later prompt, or for a missing file", () => {
+    const running = transcript([
+      user("Refactor the parser.", { promptId: "p2", turnOrigin: "human" }),
+      assistant([{ type: "tool_use", name: "Bash" }]),
+      user([{ type: "tool_result", content: "ok" }], { promptId: "p2" }),
+    ]);
+    expect(endedTurn(running, "p2")).toBeUndefined();
+    // The next prompt's own report ends the turn, should it reach the daemon.
+    const later = transcript([
+      user("Refactor the parser.", { promptId: "p2", turnOrigin: "human" }),
+      assistant([{ type: "text", text: "Refactored." }]),
+      ...turnEnd,
+      user("Now the tests.", { promptId: "p3", turnOrigin: "human" }),
+    ]);
+    expect(endedTurn(later, "p2")).toBeUndefined();
+    // Esc writes the marker and runs no Stop hook.
+    const stopped = transcript([
+      user("Refactor the parser.", { promptId: "p2", turnOrigin: "human" }),
+      user([{ type: "text", text: "[Request interrupted by user]" }], { promptId: "p2" }),
+    ]);
+    expect(endedTurn(stopped, "p2")).toBeUndefined();
+    expect(endedTurn(NodePath.join(dir, "missing.jsonl"), "p2")).toBeUndefined();
   });
 });

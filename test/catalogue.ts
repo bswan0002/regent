@@ -37,6 +37,8 @@ const operations = [
   Headless.WakeBudgetReset,
   AdapterEvents.AdapterEventReport,
   Headless.ThreadPeek,
+  Headless.DeliveriesStuck,
+  Headless.DeliveriesSettleStuck,
   Hooks.HookList,
   Hooks.HookTest,
   Projects.ProjectRename,

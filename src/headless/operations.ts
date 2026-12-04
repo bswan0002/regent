@@ -1,12 +1,13 @@
 /**
  * The headless module's operations that clients call (`engine/Operation.ts`): sending a Message,
- * resetting a Wake budget, peek, and an attached adapter's reports. The send payload is built
+ * resetting a Wake budget, peek, an attached adapter's reports, and `regent doctor`'s check and
+ * fix of stuck deliveries. The send payload is built
  * here once (`messagePayload`), so the CLI and the agent tools cannot drift.
  */
 import * as Schema from "effect/Schema";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { Dropped } from "../engine/boundedFeed.ts";
-import { commandOperation, streamOperation } from "../engine/Operation.ts";
+import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
 import { FailureView } from "./turnFailure.ts";
 
 export const MESSAGE_SEND = "message.send";
@@ -111,6 +112,50 @@ export const WakeBudgetReset = commandOperation(WAKE_BUDGET_RESET, {
   payload: Schema.Struct({}),
   result: BudgetResetResult,
   humanOnly: true,
+});
+
+/** `regent doctor` (#560): the attached Threads with a delivery stuck as sent. */
+export const DELIVERIES_STUCK = "deliveries.stuck";
+/** `regent doctor --fix` (#560): settles a Thread's stuck deliveries from its transcript. */
+export const DELIVERIES_SETTLE_STUCK = "deliveries.settle-stuck";
+
+/**
+ * How long a delivery handed to an idle attached TUI may stay sent, and its turn's end be past,
+ * before doctor calls it stuck: a TUI starts a turn for a push within a second or two.
+ */
+export const STUCK_AFTER_MS = 60_000;
+
+export const StuckThread = Schema.Struct({
+  threadId: Schema.String,
+  /** `project/name`. */
+  thread: Schema.String,
+  /** The stuck deliveries, oldest first. */
+  deliveryIds: Schema.Array(Schema.String),
+  /** The Messages they hold. */
+  messages: Schema.Number,
+  /** When the oldest was sent, as ISO 8601. */
+  sentAt: Schema.String,
+});
+export type StuckThread = typeof StuckThread.Type;
+
+/**
+ * Attached Threads with no open turn, and a delivery their TUI was handed that is still sent,
+ * past the end of the turn it should have started or joined (`STUCK_AFTER_MS`). Each holds every
+ * later Message to its Thread.
+ */
+export const DeliveriesStuck = queryOperation(DELIVERIES_STUCK, {
+  input: Schema.Struct({}),
+  result: Schema.Array(StuckThread),
+});
+
+/**
+ * Settles the Thread's stuck deliveries from its TUI's transcript, as a detach does, and leaves
+ * the TUI open: read ones are done, the rest go back to the inbox and out again. Not human-only:
+ * an attached agent may unstick itself (#560).
+ */
+export const DeliveriesSettleStuck = commandOperation(DELIVERIES_SETTLE_STUCK, {
+  payload: Schema.Struct({}),
+  result: Schema.Struct({ settling: Schema.Array(Schema.String) }),
 });
 
 /** The pause on a Thread's account (#421), while one holds its inbox. */

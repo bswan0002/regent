@@ -2,7 +2,7 @@
 
 # regent doctor
 
-Check Regent's setup: Node, Claude Code, pi, Codex, Rex, the adapters, the daemon, and Claude trust for each project. Prints the fix for each problem; changes nothing.
+Check Regent's setup: Node, Claude Code, pi, Codex, Rex, the adapters, the daemon, and Claude trust for each project, and that no attached Thread's queue is stuck. Prints the fix for each problem; changes nothing, except that --fix settles stuck deliveries.
 
 ```sh
 regent doctor [flags]
@@ -13,5 +13,6 @@ regent doctor [flags]
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
+| `--fix` |  | Settle each delivery stuck in an attached Thread's queue from its TUI's transcript, as a detach would, and leave the TUI open. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).
