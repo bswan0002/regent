@@ -217,6 +217,9 @@ importers:
       smol-toml:
         specifier: 1.9.1
         version: 1.9.1
+      string-width:
+        specifier: 8.3.0
+        version: 8.3.0
     devDependencies:
       '@effect/tsgo':
         specifier: 0.67.1
