@@ -123,14 +123,20 @@ const attentionOf = (
  */
 const guidesOf = (rows: ReadonlyArray<Row>): ReadonlyArray<string> => {
   const depth = (row: Row) => (row.kind === "project" ? -1 : row.depth);
-  const last = rows.map((row, at) => {
-    const own = depth(row);
-    for (const next of rows.slice(at + 1)) {
-      if (depth(next) < own) return true;
-      if (depth(next) === own) return false;
+  // Walked from the bottom: a row is its siblings' last unless a sibling follows before its
+  // parent's subtree ends.
+  const last = Array.from(rows, () => true);
+  const siblingBelow: Array<boolean> = [];
+  for (let at = rows.length - 1; at >= 0; at--) {
+    const own = depth(rows[at]!);
+    if (own < 0) {
+      siblingBelow.length = 0;
+      continue;
     }
-    return true;
-  });
+    last[at] = siblingBelow[own] !== true;
+    siblingBelow.length = own + 1;
+    siblingBelow[own] = true;
+  }
   // Whether the open ancestor at each depth was its siblings' last.
   const lastAt: Array<boolean> = [];
   return rows.map((row, at) => {
@@ -210,7 +216,7 @@ const threadLine = (
       : seg(STATE_GLYPHS[thread.turnState], archived ? "faint" : STATE_ROLES[thread.turnState]),
     seg(" "),
   ];
-  const nameRole: Role | undefined = settled || archived ? "faint" : undefined;
+  const nameRole = settled || archived ? "faint" : undefined;
   const badges = badgesOf(row, attention);
   const fixed = cells(lead) + cells(badges);
   // A name too long for the row is cut, so glyph and badges still show.
@@ -281,7 +287,7 @@ const foldLine = (
 };
 
 /** A project's heading in the all-projects view: `▾ regent  7  ●3 !3`. */
-const projectLine = (row: ProjectRow, threads: ReadonlyArray<FleetThread>): Line => {
+const projectLine = (row: ProjectRow, threads: ReadonlyArray<FleetThread>, room: number): Line => {
   const mine = threads.filter((thread) => thread.project === row.project);
   const working = mine.filter(
     (thread) => !hiddenAsSettled(thread) && thread.turnState === "working",
@@ -291,14 +297,19 @@ const projectLine = (row: ProjectRow, threads: ReadonlyArray<FleetThread>): Line
     ...(working === 0 ? [] : [seg(" "), seg(`●${working}`, "ok")]),
     ...(attention.count === 0 ? [] : [seg(" "), attentionBadge(attention)!]),
   ];
-  return [
-    seg(" "),
-    seg(row.collapsed ? "▸ " : "▾ ", "faint"),
-    seg(projectHeading(row.project), "accent", true),
+  const lead: Line = [seg(" "), seg(row.collapsed ? "▸ " : "▾ ", "faint")];
+  const after: Line = [
     seg(GAP),
     seg(String(row.threads), "muted"),
     ...(tallies.length === 0 ? [] : [seg(" "), ...tallies]),
   ];
+  // The name gives way first, so a narrow list still shows the project's `!`.
+  const name = clipLine(
+    [seg(projectHeading(row.project), "accent", true)],
+    room - cells(lead) - cells(after),
+    { ellipsis: true },
+  );
+  return [...lead, ...name, ...after];
 };
 
 /**
@@ -324,7 +335,7 @@ export const rowLines = (rows: ReadonlyArray<Row>, options: RowsOptions): Readon
   return rows.map((row, at) => {
     switch (row.kind) {
       case "project":
-        return clipLine(projectLine(row, threads), room);
+        return clipLine(projectLine(row, threads, room), room);
       case "settled":
         return clipLine(
           foldLine(row, guides[at]!, attention.get(row.key) ?? NONE, row.key === selected),

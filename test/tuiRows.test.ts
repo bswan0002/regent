@@ -34,7 +34,6 @@ interface Fields {
   readonly held?: number;
   readonly request?: { readonly text: string; readonly minutes: number };
   readonly settled?: boolean;
-  readonly archived?: boolean;
 }
 
 const thread = (name: string, fields: Fields = {}): FleetThread =>
@@ -63,7 +62,7 @@ const thread = (name: string, fields: Fields = {}): FleetThread =>
             openedAt: ago(fields.request.minutes),
           },
     createdAt: `2026-12-04T10:00:${String(created++).padStart(2, "0")}Z`,
-    archivedAt: fields.archived === true ? ago(1) : null,
+    archivedAt: null,
     settledAt: fields.settled === true ? ago(1) : null,
   }) as unknown as FleetThread;
 
@@ -351,6 +350,20 @@ describe("rowLines", () => {
       "  ○ old                          10000d",
       "  ○ new                              3m",
     ]);
+  });
+
+  it("cuts a project's long name before its tallies", () => {
+    const state: FleetState = {
+      ...SAMPLE,
+      threads: [thread("lone", { project: "a-very-long-project-name", attention: 1 })],
+    };
+    const lines = rowLines(treeRows(state, view({ project: null })), {
+      width: 24,
+      now: NOW,
+      selected: null,
+      threads: state.threads,
+    }).map(text);
+    expect(lines[0]).toBe(" ▾ a-very-long-…  1  !1");
   });
 
   it("cuts a name too long for the row, keeping its glyph and badges", () => {
