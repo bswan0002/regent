@@ -56,7 +56,7 @@ describe("Attention for a failure waiting won't fix", () => {
         expect(items[0]).toMatchObject({
           kind: "account-blocked",
           threadId: a.thread.id,
-          summary: expect.stringMatching(/^account pi:.+:openai-codex .*credentials/),
+          summary: expect.stringMatching(/^Account pi:.+:openai-codex .*credentials/),
         });
         expect(items[0]!.summary).toContain("authentication_failed");
         expect(

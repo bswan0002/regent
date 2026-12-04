@@ -594,7 +594,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             const asking = yield* asker(payload.from);
             const { batch, requests } = yield* cancelTarget(payload.requestId);
             if ((batch?.requester ?? requests[0]?.requester) !== asking) {
-              const what = batch === undefined ? "Request" : "Batch";
+              const what = batch === undefined ? "Request" : "batch";
               return yield* reject(
                 `No ${what} ${payload.requestId} that you sent. Only a ${what}'s requester may cancel it; regent_request lists yours.`,
               );

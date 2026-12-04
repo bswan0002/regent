@@ -175,7 +175,7 @@ describe("Hook layers", () => {
           file,
           key: "hooks",
           problem: expect.stringContaining(
-            "cannot define hooks, so cloning a repo, or an agent editing one, never makes regent run its code (ADR-0011)",
+            "cannot define hooks, so cloning a repo, or an agent editing one, never makes Regent run its code (ADR-0011)",
           ),
         },
       ]);

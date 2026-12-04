@@ -18,7 +18,7 @@ const commandLine = (argv: ReadonlyArray<string>) =>
   argv.map((arg) => (/^[\w@%+=:,./~-]+$/.test(arg) ? arg : JSON.stringify(arg))).join(" ");
 
 const layerOf = (hook: ConfiguredHook) =>
-  hook.layer === "role" ? `Role ${hook.role}` : hook.layer === "project" ? "Project" : "global";
+  hook.layer === "role" ? `role ${hook.role}` : hook.layer === "project" ? "project" : "global";
 
 const sourceOf = (hook: ConfiguredHook) => `${layerOf(hook)}: ${hook.source}, ${hook.key}`;
 
