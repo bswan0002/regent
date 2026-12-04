@@ -18,7 +18,7 @@ You land your own PR: you wait for its checks, fix what goes red, and merge it. 
    | Code | Means | You |
    | --- | --- | --- |
    | 0 | merged; it prints the merge commit | Reply (step 4). |
-   | 75 | checks still running | Run it again. |
+   | 75 | checks still running, or a `gh` call did not answer in time | Run it again. |
    | 1 | red; it names each failed check and its log URL | Read the log (`gh run view <run-id> --log-failed`), fix, commit, push. This is one red round. |
    | 3 | the PR conflicts with its base | `git fetch origin`, merge `origin/<base>` in (`gh pr view <pr> --json baseRefName`), resolve, run the tests the conflict touched, push. |
    | 4 | closed without merging | Reply stuck. |
