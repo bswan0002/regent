@@ -1,7 +1,6 @@
 ---
 name: improve-codebase-architecture
-description: Scan a codebase for deepening opportunities, present them as a visual HTML report, then grill through whichever one you pick.
-disable-model-invocation: true
+description: Improve a codebase's architecture: survey it for deepening refactors, then grill through the one picked.
 ---
 
 # Improve Codebase Architecture
@@ -57,7 +56,7 @@ End the report with a **Top recommendation** section: which candidate you'd tack
 
 See [HTML-REPORT.md](HTML-REPORT.md) for the full HTML scaffold, diagram patterns, and styling guidance.
 
-Do NOT propose interfaces yet. After the file is written, ask the user: "Which of these would you like to explore?"
+Do NOT propose interfaces yet. After the file is written, ask the user: "Which of these would you like to explore?" **Headless** (a Regent Thread with nobody at its terminal), ask as `docs/agents/headless.md` says, giving the report's path and each candidate's one-line summary. When a Request asked only for the survey, reply with the path and the Top recommendation instead.
 
 ### 3. Grilling loop
 
