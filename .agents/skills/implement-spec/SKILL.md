@@ -27,7 +27,7 @@ Each ticket goes to a **worker** Thread, which implements it in its own worktree
 
    Mark those tickets delegated, then end your turn: each worker's Reply wakes you.
 
-5. When a worker Replies `merged`, mark its ticket merged and archive the worker with `regent archive --if-idle <name>`; if that exits 2, the worker is busy, so archive it when its next Reply arrives. When a worker Replies `stuck`, delegate its PR to a fresh worker (merge in `origin/<spec-slug>`, land it with the `land` skill, Reply), so its Reply wakes you; the ticket stays delegated until that PR merges.
+5. When a worker Replies `merged`, mark its ticket merged and archive the worker with `regent archive --if-idle <name>`; if that exits 2 because the worker is busy, archive it when its next Reply arrives, and if because the human typed in its TUI lately, leave it to them. When a worker Replies `stuck`, delegate its PR to a fresh worker (merge in `origin/<spec-slug>`, land it with the `land` skill, Reply), so its Reply wakes you; the ticket stays delegated until that PR merges.
 
 6. If the merge moved the frontier, delegate it as in step 4. End your turn until every ticket is merged.
 

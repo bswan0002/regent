@@ -15,6 +15,11 @@
  * inspects the workspace and removes it only when clean and merged or pushed, else keeps it and
  * raises `workspace-kept`. `regent workspace rm` asks for the same effect with the user's `--force`.
  *
+ * Unarchiving a Thread (#566) whose checkouts are gone marks its workspace `creating` and enqueues
+ * `workspace.restore` on the Thread, which makes them again (`providers.ts` `restoreWorkspace`)
+ * and reports with `workspace.created`, as a creation does: `ready`, or `failed`, which archives
+ * the Thread again. A delivery to it queues behind the restore on the same Thread.
+ *
  * Deviations, from t3code at commit 73c1866 and from #44:
  * - t3code's `ThreadLaunchService` claims the thread first and prepares its folder in a forked
  *   fiber, reporting a failure on the thread. regent's delegate waits for the workspace, so its
@@ -63,6 +68,10 @@ export const WorkspaceRemoved = eventDefinition("workspace.removed", {
 export const WorkspaceKept = eventDefinition("workspace.kept", {
   payload: Schema.Struct({ threadId: Schema.String, reason: Schema.String }),
 });
+/** `regent unarchive` (#566) makes a removed workspace again: it is `creating` until reported. */
+export const WorkspaceRestoring = eventDefinition("workspace.restoring", {
+  payload: Schema.Struct({ threadId: Schema.String }),
+});
 
 /** Every workspace event above: the settled stream reads the workspace again after each. */
 export const WORKSPACE_EVENTS = [
@@ -71,6 +80,7 @@ export const WORKSPACE_EVENTS = [
   WorkspaceRemoving,
   WorkspaceRemoved,
   WorkspaceKept,
+  WorkspaceRestoring,
 ];
 
 /**
@@ -84,6 +94,11 @@ export const WORKSPACE_BEGIN = "workspace.begin";
 export const WORKSPACE_CREATE_EFFECT = "workspace.create";
 /** Inspects and removes (or keeps) a workspace, then dispatches `WORKSPACE_CLEANED`. */
 export const WORKSPACE_CLEANUP_EFFECT = "workspace.cleanup";
+/**
+ * Makes an unarchived Thread's workspace again at its recorded checkouts (#566), then dispatches
+ * `WORKSPACE_CREATED`, as the create effect does.
+ */
+export const WORKSPACE_RESTORE_EFFECT = "workspace.restore";
 
 /** The create effect's report. */
 export const WORKSPACE_CREATED = "workspace.created";
@@ -168,6 +183,40 @@ export const archiveCleanup = (
           cleanupEffect(commandId, { threadId: row.thread_id, force: false, explicit: false }),
         ],
       };
+
+/**
+ * What unarchiving a Thread (#566) adds for its own isolated workspace: nothing when every
+ * checkout is on disk, beyond marking a kept one `ready` again; else a restore, queued on the
+ * Thread itself, so a delivery to it waits until the workspace is back. `checkouts` is the
+ * recorded checkouts of a workspace that was made once.
+ */
+export const unarchiveWorkspace = (
+  commandId: string,
+  row: WorkspaceRow & { readonly thread_id: string; readonly cwd: string },
+  checkouts: ReadonlyArray<Checkout>,
+  onDisk: (path: string) => boolean,
+): { readonly events: ReadonlyArray<NewEvent>; readonly effects: ReadonlyArray<NewEffect> } => {
+  const threadId = row.thread_id;
+  if (onDisk(row.cwd) && checkouts.every((checkout) => onDisk(checkout.path))) {
+    return {
+      events:
+        row.workspace_state === "ready"
+          ? []
+          : [newEvent(WorkspaceReady, { threadId, path: row.cwd, checkouts })],
+      effects: [],
+    };
+  }
+  return {
+    events: [newEvent(WorkspaceRestoring, { threadId })],
+    effects: [
+      {
+        id: `effect:workspace:restore:${commandId}`,
+        type: WORKSPACE_RESTORE_EFFECT,
+        payload: { threadId },
+      },
+    ],
+  };
+};
 
 /** The `workspace-kept` attention item's cause key for a Thread. */
 export const keptCause = (threadId: string) => `workspace-kept:${threadId}`;

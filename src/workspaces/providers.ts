@@ -394,6 +394,75 @@ export const createWorkspace = (
   ).pipe(Effect.tapError(() => rollBack(plan, timeoutMs)));
 };
 
+/** Whether `path` is a checkout of `repo`: a worktree that shares its git directory. */
+export const isCheckoutOf = (repo: string, path: string): boolean => {
+  const common = (dir: string) =>
+    gitRead(dir, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+  const theirs = common(path);
+  return theirs !== undefined && real(theirs) === real(common(repo) ?? repo);
+};
+
+/**
+ * Makes a removed workspace again for `regent unarchive` (#566): each missing checkout becomes a
+ * git worktree on the workspace's branch at its recorded path, whatever the provider, so the
+ * Thread's harness session, which Claude keys by directory, resumes there. A branch deleted since
+ * is made again from the repo's HEAD.
+ *
+ * t3code's `recreateMissingWorktree` (`workspace/restoreMissingWorktree.ts:157-194`, commit
+ * 73c1866) prunes, then adds a worktree for the branch at the thread's path. Deviations:
+ * - It restores on the thread's next turn; regent on unarchive, so the unarchive reports a failure.
+ * - The `command` provider's `create` does not run again: it may choose another path, where the
+ *   session would not resume, and the branch exists. So its setup (wt's hooks) does not run.
+ * - Only this workspace's stale registrations go, not every missing one `git worktree prune`
+ *   drops (Worktrunk warns of the same, `src/git/repository/worktrees.rs:289-303`), as
+ *   `removeWorkspace` does.
+ * - A deleted branch comes back from HEAD, not from a remote branch: regent deletes a branch only
+ *   once it is merged, so HEAD holds its work, or when the user discarded it.
+ */
+export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function* (input: {
+  readonly path: string;
+  readonly branch: string;
+  readonly checkouts: ReadonlyArray<Checkout>;
+  readonly timeoutMs?: number;
+}) {
+  const timeoutMs = input.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
+  const repos = input.checkouts.map((checkout) => checkout.repo);
+  const unregister = (repo: string, path: string) =>
+    git(repo, ["worktree", "remove", "--force", path], timeoutMs).pipe(Effect.ignore);
+  for (const { repo, path } of input.checkouts) {
+    if (!NodeFS.existsSync(path)) yield* unregister(repo, path);
+  }
+  const existing = yield* worktreesOn(repos, input.branch, timeoutMs);
+  if (input.checkouts.length > 1) {
+    yield* Effect.try({
+      try: () => NodeFS.mkdirSync(input.path, { recursive: true }),
+      catch: (error) =>
+        new WorkspaceCommandFailed({ detail: `Could not make ${input.path}: ${String(error)}` }),
+    });
+  }
+  for (const [index, { repo, path }] of input.checkouts.entries()) {
+    const entry = existing[index];
+    if (entry !== undefined && NodeFS.existsSync(entry.path)) {
+      if (real(entry.path) === real(path)) continue;
+      return yield* new WorkspaceCommandFailed({
+        detail: `${repo} already has a worktree on ${input.branch}, at ${entry.path}.`,
+      });
+    }
+    if (entry !== undefined) yield* unregister(repo, entry.path);
+    const branchExists =
+      gitRead(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${input.branch}`]) !==
+      undefined;
+    yield* git(
+      repo,
+      branchExists
+        ? ["worktree", "add", path, input.branch]
+        : ["worktree", "add", "-b", input.branch, path, "HEAD"],
+      timeoutMs,
+    );
+  }
+  return { path: input.path, checkouts: input.checkouts } satisfies Created;
+});
+
 /** What `inspect` reports about a workspace (#44). */
 export interface Inspection {
   /** No uncommitted or untracked changes in any checkout. */

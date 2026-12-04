@@ -47,6 +47,7 @@ import {
   type ArchiveDone,
   Fleet,
   hiddenAsSettled,
+  RECENT_HUMAN_PROMPT_MS,
   type ListResult,
   type SettleResult,
   RoleList,
@@ -868,6 +869,9 @@ const formatArchived = (
     return [
       `Left ${qualified(target)} (${target.id}) live: it has work outstanding.`,
       ...result.busy.map((item) => `  ${item.reason}`),
+      ...(result.busy.some((item) => item.kind === "in-use")
+        ? ["Archive it with --force to close that TUI anyway."]
+        : []),
     ];
   }
   const failed = result.failedMessages;
@@ -891,13 +895,13 @@ const archiveCommand = Command.make("archive", {
   thread: threadArgument,
   ifIdle: Flag.Boolean("if-idle").pipe(
     Flag.withDescription(
-      `Archive only if the Thread and every Thread below it are idle, with nothing in their inboxes and no open Requests either way, and, from a hook or an agent without --force, not attached. Otherwise archive nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
+      `Archive only if the Thread and every Thread below it are idle, with nothing in their inboxes and no open Requests either way, and, without --force, none is attached with a turn the human typed in its TUI running in the last ${RECENT_HUMAN_PROMPT_MS / 60_000} minutes, nor, from a hook or an agent, attached at all. Otherwise archive nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE}. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default.`,
     ),
     Flag.withDefault(false),
   ),
   force: Flag.Boolean("force").pipe(
     Flag.withDescription(
-      "From a hook or an agent: close the TUIs of attached Threads, even one the human opened or typed in, then archive. Without it, an attached Thread refuses a hook's or an agent's archive. Off by default.",
+      "Close the TUIs of attached Threads, even one the human opened or typed in, then archive. Without it, an attached Thread refuses a hook's or an agent's archive, and --if-idle leaves live a Thread the human typed in recently. Off by default.",
     ),
     Flag.withDefault(false),
   ),
@@ -997,6 +1001,38 @@ const unsettleCommand = Command.make("unsettle", {
             result.outcome === "unsettled"
               ? `Unsettled ${named}.`
               : `${named} is not settled. Nothing changed.`,
+          );
+        }),
+      ),
+    ),
+  ),
+);
+
+const unarchiveCommand = Command.make("unarchive", {
+  thread: threadArgument,
+  project: projectFlag,
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path. What the archive ended stays ended: its Requests, its inbox, and its process. Unarchiving a live Thread changes nothing. Run from an agent's shell, it unarchives only that agent's own descendants.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+      verbs.unarchive({ thread }).pipe(
+        asCommand,
+        Effect.flatMap(({ thread: target, unarchived: result, workspaceRestored }) => {
+          if (flags.json) return printJson(result);
+          const named = `${qualified(target)} (${target.id})`;
+          if (result.outcome === "not-archived") {
+            return Console.log(`${named} is not archived. Nothing changed.`);
+          }
+          return Console.log(
+            [
+              `Unarchived ${named}.`,
+              ...(workspaceRestored
+                ? [`Made its workspace again at ${result.thread.workspace.path}.`]
+                : []),
+            ].join(" "),
           );
         }),
       ),
@@ -1945,6 +1981,7 @@ export const threadCommands = [
   showCommand,
   renameCommand,
   archiveCommand,
+  unarchiveCommand,
   settleCommand,
   unsettleCommand,
   stopCommand,

@@ -18,8 +18,8 @@ regent archive [flags] <thread>
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--if-idle` |  | Archive only if the Thread and every Thread below it are idle, with nothing in their inboxes and no open Requests either way, and, from a hook or an agent without --force, not attached. Otherwise archive nothing, say why, and exit with code 2. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default. |
-| `--force` |  | From a hook or an agent: close the TUIs of attached Threads, even one the human opened or typed in, then archive. Without it, an attached Thread refuses a hook's or an agent's archive. Off by default. |
+| `--if-idle` |  | Archive only if the Thread and every Thread below it are idle, with nothing in their inboxes and no open Requests either way, and, without --force, none is attached with a turn the human typed in its TUI running in the last 30 minutes, nor, from a hook or an agent, attached at all. Otherwise archive nothing, say why, and exit with code 2. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default. |
+| `--force` |  | Close the TUIs of attached Threads, even one the human opened or typed in, then archive. Without it, an attached Thread refuses a hook's or an agent's archive, and --if-idle leaves live a Thread the human typed in recently. Off by default. |
 | `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 

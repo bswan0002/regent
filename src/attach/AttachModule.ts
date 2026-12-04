@@ -134,6 +134,7 @@ import { HEADLESS_YIELD_EFFECT, HEADLESS_YIELD_SIGNAL_EFFECT } from "../headless
 import type { AttachSignal } from "../headless/Interrupter.ts";
 import { hashToken } from "../headless/launchToken.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
+import { WORKSPACE_RESTORE_EFFECT } from "../workspaces/workspaces.ts";
 import { REQUEST_STALL_WATCH_EFFECT } from "../requests/requests.ts";
 import { resolveLaunchCommand } from "../harness/executable.ts";
 import { threadEnv } from "../headless/launchEnv.ts";
@@ -656,6 +657,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           ATTACH_AFTER_START_EFFECT,
           REQUEST_STALL_WATCH_EFFECT,
           Decisions.HEADLESS_RELEASE_EFFECT,
+          // An unarchive's restore (#566) makes the directory the TUI runs in.
+          WORKSPACE_RESTORE_EFFECT,
         ],
       },
     } satisfies Decision;
