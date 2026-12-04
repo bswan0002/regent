@@ -21,6 +21,7 @@ import type { FakeProcess } from "./fakeDriver.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { crashImage, rejected, tempStateDir } from "./harness.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
+import { claimHere } from "../src/attach/wrapper.ts";
 
 const real = (path: string) => NodeFS.realpathSync(path);
 
@@ -747,6 +748,104 @@ describe("cleanup races and checks", () => {
         `regent: Archived impl of project alpha kept an isolated workspace that only ${file}'s remove command can remove. Remove it first, with \`regent workspace rm <thread> --project alpha\`.\n`,
       );
       expect(NodeFS.existsSync(file)).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("an attach while the workspace is being made (#581)", () => {
+  it.effect(
+    "keeps the workspace being made, then opens the TUI in it and births the Thread there",
+    () =>
+      Effect.gen(function* () {
+        const bin = yield* tempStateDir;
+        const made = NodePath.join(bin, "made");
+        const release = NodePath.join(bin, "release");
+        // The create prints a path other than the suggested one, which the TUI must start in.
+        const create = script(
+          bin,
+          "create.sh",
+          [
+            'target="$REGENT_WORKSPACE_SUGGESTED_PATH-custom"',
+            'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$target" "$REGENT_WORKSPACE_BASE" >&2',
+            `touch ${made}`,
+            `while [ ! -e ${release} ]; do sleep 0.05; done`,
+            'echo "$target"',
+          ].join("\n"),
+        );
+        const fixture = yield* setupDelegate({
+          git: true,
+          project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "git -C \\"$REGENT_PROJECT_ROOT\\" worktree remove \\"$REGENT_WORKSPACE_PATH\\""\n`,
+        });
+        const started = yield* startDelegate(fixture, {
+          task: "Fix the parser.",
+          name: "impl",
+          isolation: "isolated",
+        });
+        const childId = started.thread.id;
+        const path = `${started.workspace.path}-custom`;
+        // The create script holds the workspace's effect until `release`, so a drain would hang.
+        yield* waitOutsideDaemon("the create script has made the worktree", () =>
+          NodeFS.existsSync(made),
+        );
+        const { attached } = yield* fixture.verbs.human.attach({ thread: { ref: childId } });
+        expect(attached.outcome).toBe("attaching");
+        // The attach waits for the workspace: no pane opens on a directory not yet made.
+        yield* fixture.drain({ held: 1 });
+        expect(fixture.layout.opens).toEqual([]);
+
+        NodeFS.writeFileSync(release, "");
+        expect(yield* fixture.regent.settled(childId)).toMatchObject({ state: "ready", path });
+        yield* fixture.layout.opened(1);
+        expect(fixture.layout.opens[0]!.request).toMatchObject({
+          thread: { id: childId },
+          cwd: path,
+        });
+        const claimed = yield* claimHere(fixture.client, childId, { block: "block:test" });
+        expect(claimed._tag).toBe("Claimed");
+        if (claimed._tag !== "Claimed") return;
+        expect(claimed.launch.cwd).toBe(path);
+        // Born in its TUI, in the workspace: no headless process ran its Request.
+        const shown = yield* fixture.regent.show(childId);
+        expect(shown.workspace).toMatchObject({ state: "ready", path });
+        expect(shown.session.current).not.toBeNull();
+        expect(fixture.pi.processes.filter((p) => p.spec.threadId === childId)).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends the attach, with no pane opened, when the workspace cannot be made", () =>
+    Effect.gen(function* () {
+      const bin = yield* tempStateDir;
+      const made = NodePath.join(bin, "made");
+      const release = NodePath.join(bin, "release");
+      const create = script(
+        bin,
+        "create.sh",
+        [
+          `touch ${made}`,
+          `while [ ! -e ${release} ]; do sleep 0.05; done`,
+          "echo 'disk quota exceeded' >&2",
+          "exit 3",
+        ].join("\n"),
+      );
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "true"\n`,
+      });
+      const started = yield* startDelegate(fixture, {
+        task: "Fix the parser.",
+        name: "impl",
+        isolation: "isolated",
+      });
+      const childId = started.thread.id;
+      yield* waitOutsideDaemon("the create script has started", () => NodeFS.existsSync(made));
+      yield* fixture.verbs.human.attach({ thread: { ref: childId } });
+      NodeFS.writeFileSync(release, "");
+      expect((yield* fixture.regent.settled(childId)).state).toBe("failed");
+      yield* fixture.drain();
+      const shown = yield* fixture.regent.show(childId);
+      expect(shown.archivedAt).not.toBeNull();
+      expect(shown.attach).toBeNull();
+      expect(fixture.layout.opens).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });
