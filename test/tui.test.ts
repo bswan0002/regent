@@ -71,6 +71,10 @@ interface TuiOptions {
   readonly rows?: number;
   /** The TUI's own Rex block; null outside Rex. */
   readonly block?: string | null;
+  /** Holds the attach's reply back from the TUI until it resolves. */
+  readonly attachReply?: Promise<void>;
+  /** `App`'s `openingGraceMs`. */
+  readonly openingGraceMs?: number;
 }
 
 /**
@@ -94,7 +98,14 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
             attach: attachFromTui({
               dispatch: (threadId, payload) => {
                 attaches.push(threadId);
-                return world.dispatch(ThreadAttach, payload, threadId);
+                const reply = options.attachReply;
+                return world
+                  .dispatch(ThreadAttach, payload, threadId)
+                  .pipe(
+                    Effect.tap(() =>
+                      reply === undefined ? Effect.void : Effect.promise(() => reply),
+                    ),
+                  );
               },
               origin: block,
             }),
@@ -112,6 +123,9 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
             all: options.all ?? false,
             now: () => OPENED_AT_CLOCK,
             refreshMs: 0,
+            ...(options.openingGraceMs === undefined
+              ? {}
+              : { openingGraceMs: options.openingGraceMs }),
           }),
         ),
       ),
@@ -783,6 +797,11 @@ describe("regent tui", () => {
         const wrapper = fixture.wrapperFor(request);
         yield* wrapper.ready("block:opened");
         yield* wrapper.started;
+        yield* drain();
+        yield* tui.renders("the opened status", () =>
+          tui.text().includes(`Opened ${thread.name}.`),
+        );
+        expect(tui.text()).not.toContain("Opening");
 
         // Enter on a Thread already open focuses its block instead of opening another.
         yield* tui.press(KEYS.enter);
@@ -794,6 +813,65 @@ describe("regent tui", () => {
         expect(layout.opens).toHaveLength(1);
         expect((yield* regent.show(thread.id)).attach).toMatchObject({ status: "running" });
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("clears the opening status when the attach is cancelled before its TUI starts", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread, regent, drain } = fixture;
+      const { thread } = yield* idleThread;
+      const tui = yield* renderTui(fixture);
+      yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
+
+      yield* tui.press(KEYS.enter);
+      yield* layout.opened(1);
+      yield* tui.renders("the attach's status", () =>
+        tui.text().includes(`Opening ${thread.name} in Rex session alpha-rex`),
+      );
+      yield* tui.renders(
+        "the Thread attaching",
+        () => tui.row(thread.name)?.includes("attached") === true,
+      );
+
+      // Its pane closes before the TUI starts.
+      const wrapper = fixture.wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.exited(0);
+      yield* drain();
+      expect((yield* regent.show(thread.id)).attach).toBeNull();
+      yield* tui.renders("the opening status cleared", () => !tui.text().includes("Opening"));
+      expect(tui.text()).not.toContain("Opened");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("clears the opening status when the attach ended before the TUI had its reply", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread, regent, drain } = fixture;
+      const { thread } = yield* idleThread;
+      let release = () => {};
+      const reply = new Promise<void>((resolve) => (release = resolve));
+      const tui = yield* renderTui(fixture, { attachReply: reply, openingGraceMs: 50 });
+      yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
+
+      yield* tui.press(KEYS.enter);
+      yield* layout.opened(1);
+      // Its pane closes before the TUI starts.
+      const wrapper = fixture.wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.exited(0);
+      yield* drain();
+      expect((yield* regent.show(thread.id)).attach).toBeNull();
+      yield* tui.renders(
+        "the Thread headless",
+        () => tui.row(thread.name)?.includes("headless") === true,
+      );
+      expect(tui.text()).toContain(`Opening ${thread.name}…`);
+
+      // The fleet never shows this attach in progress after its reply, so the grace ends it.
+      release();
+      yield* tui.renders("the opening status cleared", () => !tui.text().includes("Opening"));
+    }).pipe(Effect.scoped),
   );
 
   it.effect("says why an attach failed: a layout's error, or the daemon's refusal", () =>
