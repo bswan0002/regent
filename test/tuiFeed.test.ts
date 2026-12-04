@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import { daemonLink } from "../src/tui/feed.ts";
 
@@ -22,12 +23,17 @@ describe("daemonLink", () => {
           Effect.sync(() => closed.push(name)),
         );
       });
-      const link = yield* daemonLink(client("first"), connect);
+      const firstScope = yield* Scope.fork(yield* Effect.scope);
+      yield* Scope.addFinalizer(
+        firstScope,
+        Effect.sync(() => closed.push("first")),
+      );
+      const link = yield* daemonLink({ client: client("first"), scope: firstScope }, connect);
       expect(nameOf(link.current())).toBe("first");
 
       yield* link.reconnect;
       expect(nameOf(link.current())).toBe("second");
-      expect(closed).toEqual([]);
+      expect(closed).toEqual(["first"]);
 
       // A failed connect leaves the client open now in place.
       expect(yield* Effect.flip(link.reconnect)).toEqual({ message: "no Daemon" });
@@ -35,7 +41,7 @@ describe("daemonLink", () => {
 
       yield* link.reconnect;
       expect(nameOf(link.current())).toBe("third");
-      expect(closed).toEqual(["second"]);
+      expect(closed).toEqual(["first", "second"]);
     }).pipe(Effect.scoped),
   );
 });

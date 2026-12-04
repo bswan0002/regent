@@ -7,6 +7,7 @@
 import { Command, Flag } from "effect/cli";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
@@ -100,7 +101,9 @@ export const tuiCommand = Command.make("tui", {
       const { env, cwd, paths } = yield* CliHost;
       const refused = json ? undefined : humanOnly(env, "open Threads from regent tui");
       if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
-      const daemon = yield* daemonClient;
+      // The link closes this first connection when a reconnect replaces it.
+      const firstScope = yield* Scope.fork(yield* Effect.scope);
+      const daemon = yield* daemonClient.pipe(Scope.provide(firstScope));
       const home = yield* homeProject(daemon, cwd, project);
       if (json) {
         const first = yield* daemon.subscribe(Fleet, { settled: true }).pipe(Stream.runHead);
@@ -111,7 +114,7 @@ export const tuiCommand = Command.make("tui", {
       }
       // A Daemon restart drops the connection, so the TUI's commands go on whichever is open now.
       const link = yield* daemonLink(
-        daemon,
+        { client: daemon, scope: firstScope },
         DaemonClient.connect(paths.socket, cliConnectOptions(env)),
       );
       const block = rexBlock(env);

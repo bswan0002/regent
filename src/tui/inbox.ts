@@ -8,13 +8,12 @@
  * each. Each Message already raises a `message-to-human` item, so the Inbox counts exactly the open
  * attention items. With `a`, the Messages you have read follow in a third group.
  *
- * An item's id ends in its cause key (`attention:<command>:<cause>`), which names the Message,
- * approval, or question it is about, so the TUI finds each one's text with the Daemon's own
- * queries (`HumanInbox`, `ApprovalGet`, `RequestGet`) and no Daemon change.
+ * An item's id names the Message, approval, or question it is about (`causeIdOf`), so the TUI
+ * finds each one's text with the Daemon's own queries and no Daemon change.
  */
 import type { ApprovalView } from "../approvals/approvals.ts";
 import { callDetail } from "../approvals/approvals.ts";
-import type { AttentionItemView, AttentionKind } from "../attention/attention.ts";
+import { type AttentionItemView, type AttentionKind, causeIdOf } from "../attention/attention.ts";
 import type { HumanMessageView } from "../attention/operations.ts";
 import { ageOf } from "../fleet/age.ts";
 import type { RequestView } from "../requests/operations.ts";
@@ -96,17 +95,6 @@ const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: bool
   other: { glyph: "!", role: "warn" },
 };
 
-/** The cause key's id after `marker`, at the end of an item's id. */
-const causeId = (item: AttentionItemView, marker: string) => {
-  const at = item.id.lastIndexOf(`:${marker}:`);
-  return at === -1 ? null : item.id.slice(at + marker.length + 2);
-};
-
-/** The Message an unread `message-to-human` item is about: the one whose id ends its own. */
-const messageOf = (item: AttentionItemView, details: InboxDetails) =>
-  details.messages.find((message) => item.id.endsWith(`:message-to-human:${message.id}`))?.id ??
-  causeId(item, "message-to-human");
-
 const nameOf = (path: string | null) =>
   path === null ? "regent" : path.slice(path.indexOf("/") + 1);
 
@@ -141,9 +129,9 @@ export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
       name: nameOf(item.thread),
       path: item.thread,
       createdAt: item.createdAt,
-      messageId: what === "message" ? messageOf(item, model.details) : null,
-      approvalId: what === "approval" ? causeId(item, "approval") : null,
-      questionId: what === "question" ? causeId(item, "question-unanswered") : null,
+      messageId: what === "message" ? causeIdOf(item.id, "message-to-human") : null,
+      approvalId: what === "approval" ? causeIdOf(item.id, "approval") : null,
+      questionId: what === "question" ? causeIdOf(item.id, "question-unanswered") : null,
     };
   });
   const forYou = open
@@ -181,7 +169,8 @@ export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
 };
 
 /** Whether the row is a Message you have not read yet, which `x` marks read. */
-export const unreadMessage = (row: InboxRow) => row.what === "message" && row.item !== null;
+export const unreadMessage = (row: InboxRow): boolean =>
+  row.what === "message" && row.item !== null;
 
 /** The Inbox's oldest open item about the Thread, where `i` opens it from the Thread's row. */
 export const oldestFor = (rows: ReadonlyArray<InboxRow>, threadId: string): InboxRow | null =>

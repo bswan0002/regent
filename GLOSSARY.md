@@ -162,7 +162,7 @@ The **Messages** addressed to a **Thread** that it has not yet received. Beside 
 _Avoid_: Queue, mailbox
 
 **user's inbox**:
-The **Messages** **Threads** sent the user. Each is an **attention item** until the user reads it or messages its sender.
+The **Messages** **Threads** sent the user. Each is an **attention item** until the user reads it.
 _Avoid_: Human inbox, Ben's inbox
 
 **delivery**:

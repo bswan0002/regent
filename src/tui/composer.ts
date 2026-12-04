@@ -1,11 +1,7 @@
 /**
- * The Inbox's composer (spec `docs/research/tui-redesign.md`, Inbox, "How you act"; #548): one
- * line above the footer's rule, `reply to <name> › <text>`, wrapping under its prompt as the text
- * grows. `r` opens it to reply to a Message, answer a question, or message the Thread an item is
- * about; `d` opens it for a denial's optional reason. `⏎` sends and `Esc` cancels, through the
- * binding table's `compose` view; every other key edits the text (`edited`).
- *
- * Pure functions of the text and a width, so every width is tested without a frame.
+ * The Inbox's composer (spec `docs/research/tui-redesign.md`, Inbox, "How you act"; #548):
+ * `reply to <name> › <text>` above the footer's rule, wrapping under its prompt. Pure functions
+ * of the text and a width, so every width is tested without a frame.
  */
 import type { Key } from "ink";
 import { createElement as h, Fragment, type ReactElement } from "react";

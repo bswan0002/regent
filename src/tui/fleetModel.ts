@@ -145,7 +145,9 @@ export const fleetIn = (state: FleetState, project: string | null): FleetState =
  * Its attach's status, or null while headless. An older Daemon that leaves `attach` out (#210)
  * shows only the mode, read as running.
  */
-export const attachStatusOf = (thread: FleetThread) =>
+export const attachStatusOf = (
+  thread: FleetThread,
+): NonNullable<FleetThread["attach"]>["status"] | null =>
   thread.attach === undefined
     ? thread.mode === "attached"
       ? ("running" as const)
@@ -272,7 +274,7 @@ export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> 
   placeRows(state, view, false).map((placed) => placed.row);
 
 /** Whether a Thread needs you: it has open attention items. */
-export const needsYou = (thread: FleetThread) => thread.attentionCount > 0;
+export const needsYou = (thread: FleetThread): boolean => thread.attentionCount > 0;
 
 /** The view with every fold open that hides a row behind `behind`. */
 const opening = (view: TreeView, behind: ReadonlyArray<Fold>): TreeView => {

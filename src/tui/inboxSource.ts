@@ -1,11 +1,8 @@
 /**
- * The Inbox's reads and writes in `regent tui` (#547, #548): the user's Messages (`HumanInbox`),
- * an approval's call (`ApprovalGet`), a question's text (`RequestGet`), and the answers only the
- * user gives: `x`'s `HumanInboxRead`, `y`, `Y`, and `d`'s `ApprovalAnswer`, `r`'s
- * `QuestionAnswer` or `MessageSend`, and `b`'s `WakeBudgetReset`, as `regent inbox`,
- * `regent approve`, `regent deny`, `regent answer`, `regent send`, and `regent budget --reset` send
- * them. Each resolves a Promise for the app, which renders outside any Effect runtime; a write
- * resolves with what the status line says, and never rejects.
+ * The Inbox's reads and writes in `regent tui` (#547, #548), on the operations `regent inbox`,
+ * `regent approve`, `regent deny`, `regent answer`, `regent send`, and `regent budget --reset`
+ * send. The app renders outside any Effect runtime, so each resolves a Promise; a write resolves
+ * with what the status line says, and never rejects.
  */
 import * as Effect from "effect/Effect";
 import type { ApprovalView } from "../approvals/approvals.ts";
@@ -70,7 +67,7 @@ export interface InboxFromTuiOptions {
 }
 
 /** Runs a write, turning its failure into the status line's `✗` with `failed` before it. */
-const settle = <A>(
+const writeStatus = <A>(
   effect: Effect.Effect<A, Failure>,
   done: (result: A) => Status,
   failed: string,
@@ -103,7 +100,7 @@ export const inboxFromTui = (options: InboxFromTuiOptions): InboxSource => {
     if (row.messageId === null) {
       return Promise.resolve(err(`Couldn't find the Message from ${row.name}.`));
     }
-    return settle(
+    return writeStatus(
       options.markRead([row.messageId]),
       ({ read }) =>
         read.length === 0
@@ -131,7 +128,7 @@ export const inboxFromTui = (options: InboxFromTuiOptions): InboxSource => {
       const approvalId = row.approvalId;
       if (approvalId === null) return Promise.resolve(err(`${row.name} asked for no approval.`));
       return addressed(row, (threadId) =>
-        settle(
+        writeStatus(
           options.answerApproval(threadId, { approvalId, ...choice }),
           ({ call }) =>
             choice.decision === "deny"
@@ -147,7 +144,7 @@ export const inboxFromTui = (options: InboxFromTuiOptions): InboxSource => {
       const questionId = row.questionId;
       if (questionId === null) return Promise.resolve(err(`${row.name} asked no question.`));
       return addressed(row, (threadId) =>
-        settle(
+        writeStatus(
           options.answerQuestion(threadId, { questionId, answer }),
           () => ok(`Answered ${row.name}'s question.`),
           `Couldn't answer ${row.name}'s question`,
@@ -188,7 +185,7 @@ export const inboxFromTui = (options: InboxFromTuiOptions): InboxSource => {
     },
     resetBudget: (row) =>
       addressed(row, (threadId) =>
-        settle(
+        writeStatus(
           options.resetBudget(threadId),
           ({ left, released }) =>
             ok(

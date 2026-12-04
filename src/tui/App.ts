@@ -1,35 +1,15 @@
 /**
- * `regent tui` (#54, #161): a live tree of the fleet, scoped to its own project or every one. One
- * tree per project, children under their parent. Each Thread gets a glyph-first row that reads at
- * any width: its state glyph, name, and badges, then its Request, role, harness, and age as width
- * allows (`rows.ts`). The footer fits the selected row's key hints and the open attention count
- * to the width, and `?` opens help in place of the body (`help.ts`). While attention items are
- * open the TUI reports Rex Program Status `blocked` (`programStatus.ts`).
+ * `regent tui` (#54, #161; spec `docs/research/tui-redesign.md`): the live fleet tree and the
+ * user's Inbox. It is a pure client of the daemon socket: everything it shows comes from the
+ * `fleet` stream (`feed.ts`) and the Inbox's queries (`inboxSource.ts`). Besides attaching,
+ * settling, and unsettling, it changes only what the user answers in the Inbox, each on a key
+ * pressed on a selected item; it never stops or archives a Thread, or sends a Message by itself
+ * (spec #156, reversing #44; decision 6). The frame fills the screen (`screen.ts`), so a click's
+ * screen row is a frame line.
  *
- * It is a pure client of the daemon socket: everything it shows comes from the `fleet` stream
- * (`feed`). When the stream ends, the last tree stays, dimmed, under a line that says why, while the
- * feed tries the Daemon again with backoff; `r` tries at once (#549). `n` and `N` select the next
- * and previous Thread that needs you, opening the folds it is behind (`nextNeedingYou`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
- * `v` opens peek through the Rex executor port (`peek`). `i` or Tab switches to the Inbox view (#547), which lists every open attention item in
- * scope with its Message, question, or call (`inbox.ts`), read through the Daemon's own queries
- * (`inboxSource.ts`); there `x` marks a Message read, `o` opens the item's Thread, `v` peeks at it,
- * and `a` shows the Messages already read. The Inbox answers what only the user can (#548): `y` and
- * `Y` allow an approval, `d` denies it, `r` answers a question, replies to a Message, or messages
- * the item's Thread, and `b` resets a spent Wake budget; `r` and `d` open the composer
- * (`composer.ts`), which takes keys as text until `⏎` sends or `Esc` cancels. Settled Threads fold
- * away (#514): `s` settles the selected Thread and moves on to the next one in play, and `u`
- * unsettles it (`settle`). Besides attaching, settling, and unsettling, it changes only what the
- * user answers in the Inbox, each on a key pressed on a selected item; it never stops or archives
- * a Thread, or sends a Message by itself (spec #156, reversing #44; spec #541's decision 6). The frame fills the screen (`screen.ts`), so a click's screen row is a frame
- * line.
- *
- * The app holds the state and lays out the sections, each in its own module: the header
- * (`header.ts`), the body (`body.ts`), the strip (`strip.ts`), the status line (`statusLine.ts`),
- * and the footer (`footer.ts`), with the selected row's detail (`detail.ts`) in the strip or in a pane
- * beside the list. The pane runs from the header's rule to the footer's, so in its layout the
- * lost-Daemon line and the status line keep to the list's column. Keys dispatch through the one binding table (`bindings.ts`), which
- * the footer and help read too; lines are measured in cells (`line.ts`), and colours come from
- * theme roles (`theme.ts`).
+ * The app holds the state and lays out the sections, each in its own module (header, body, strip,
+ * detail, status line, composer, footer). Keys dispatch through the one binding table
+ * (`bindings.ts`), which the footer and help read too.
  *
  * Written with `createElement`, not JSX, because Node runs regent's `.ts` files by stripping
  * types (ADR-0009), and type stripping does not transform JSX.
@@ -69,7 +49,7 @@ import {
   keyOf,
   type FleetSelected,
 } from "./bindings.ts";
-import { Body, InboxBody, Pane } from "./body.ts";
+import { Body, ListBody, Pane } from "./body.ts";
 import { Composer, type Composing, composerRows, edited, sendable, withTyped } from "./composer.ts";
 import { detailLayout, paneLines, stripLines } from "./detail.ts";
 import { FOOTER_LINES, Footer } from "./footer.ts";
@@ -401,6 +381,12 @@ export const App = ({
    */
   const follow = (asked: Status, next: Status) =>
     setStatus((shown) => (next.kind === "err" || shown === asked || shown === null ? next : shown));
+  /** Runs an Inbox write, saying `doing` on the status line until it says how it went. */
+  const writing = (doing: string, write: () => Promise<Status>) => {
+    const asked = busy(doing);
+    setStatus(asked);
+    void write().then((result) => follow(asked, result));
+  };
   const settled = (result: SettleStatus) =>
     result.done ? ok(result.message) : err(result.message);
 
@@ -512,23 +498,14 @@ export const App = ({
       if (oldest !== null) setInboxSelected(oldest.key);
     },
     showFleet: () => setMode("fleet"),
-    markRead: (row) => {
-      const asked = busy(`Marking the Message from ${row.name} read…`);
-      setStatus(asked);
-      void inbox.markRead(row).then((result) => follow(asked, result));
-    },
+    markRead: (row) =>
+      writing(`Marking the Message from ${row.name} read…`, () => inbox.markRead(row)),
     toggleRead: () => setShowRead((shown) => !shown),
-    answerApproval: (row, choice) => {
-      const asked = busy(`Allowing ${row.name}'s call…`);
-      setStatus(asked);
-      void inbox.answerApproval(row, choice).then((result) => follow(asked, result));
-    },
+    answerApproval: (row, choice) =>
+      writing(`Allowing ${row.name}'s call…`, () => inbox.answerApproval(row, choice)),
     compose: (row, purpose) => setComposing({ row, purpose, text: "" }),
-    resetBudget: (row) => {
-      const asked = busy(`Resetting ${row.name}'s Wake budget…`);
-      setStatus(asked);
-      void inbox.resetBudget(row).then((result) => follow(asked, result));
-    },
+    resetBudget: (row) =>
+      writing(`Resetting ${row.name}'s Wake budget…`, () => inbox.resetBudget(row)),
     send: () => {
       const composing = composingNow.current;
       if (composing === null || !sendable(composing)) return;
@@ -552,9 +529,7 @@ export const App = ({
                 `Sending your ${purpose === "reply" ? "reply" : "Message"} to ${row.name}…`,
                 () => inbox.send(row, text),
               ];
-      const asked = busy(doing);
-      setStatus(asked);
-      void write().then((result) => follow(asked, result));
+      writing(doing, write);
     },
     cancelCompose: () => setComposing(null),
     peek: (thread) => {
@@ -682,7 +657,7 @@ export const App = ({
         boxRef: list,
       })
     : inInbox
-      ? h(InboxBody, {
+      ? h(ListBody, {
           lines: listed,
           firstShown: itemFirstShown,
           listHeight,

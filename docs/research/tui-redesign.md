@@ -589,7 +589,7 @@ The status line shows the last action's outcome on one line above the footer's r
 
 - **Connecting**: the body says `◌ Connecting to the Daemon…`. The header shows no tallies, and the footer offers `p` and `q`.
 - **No Threads**: the body says `No Threads in <project> yet.`, then `Start one with regent new <name> "<task>"`, then `or press p to see every project.`
-- **Daemon lost**: a line under the header says `✗ Lost the Daemon: <reason>  · retrying in 4s`. The last tree stays, dimmed. The feed retries with backoff, and `r` retries at once. Today the TUI shows `Disconnected: …` once and stops.
+- **Daemon lost**: a line under the header says `✗ Lost the Daemon: <reason>  · retrying in 4s`. The last tree stays, dimmed. The feed retries with backoff, and `r` retries at once. Today the TUI shows `Disconnected: …` once and stops. Unlike t3code's connection supervisor (`connection/supervisor.ts`), which brackets each attempt and reconnects inside it, a connection outlives the attempt that opened it: the TUI's commands go on it until the next connection replaces it and closes it. A reconnect never starts a Daemon, so one stopped on purpose stays stopped.
 
 **Connecting, 80 columns**
 

@@ -31,21 +31,25 @@ export interface CurrentDaemon extends DaemonLink {
   readonly current: () => DaemonClient;
 }
 
+/** A connection, with the scope that closes it. */
+export interface OpenConnection {
+  readonly client: DaemonClient;
+  readonly scope: Scope.Closeable;
+}
+
 /**
  * The Daemon as `first` reaches it, until `connect` opens a connection in its place. Each
- * connection it opens closes when the next one opens, or with the scope, which owns each one, so
- * a connect still running when the scope closes is closed too. It never starts a Daemon: one
- * stopped on purpose stays stopped until the user starts it. Unlike t3code's connection
- * supervisor (`connection/supervisor.ts`), which brackets each attempt and reconnects inside it,
- * the connection outlives the attempt: the TUI's commands go on it until the next one replaces it.
+ * connection, `first` included, closes when the next one opens, or with the scope, which owns
+ * each one, so a connect still running when the scope closes is closed too. It never starts a
+ * Daemon: one stopped on purpose stays stopped until the user starts it.
  */
 export const daemonLink = Effect.fn("daemonLink")(function* (
-  first: DaemonClient,
+  first: OpenConnection,
   connect: Effect.Effect<DaemonClient, { readonly message: string }, Scope.Scope>,
 ): Effect.fn.Return<CurrentDaemon, never, Scope.Scope> {
   const outer = yield* Effect.scope;
-  let current = first;
-  let owned: Scope.Closeable | null = null;
+  let current = first.client;
+  let owned = first.scope;
   return {
     current: () => current,
     subscribe: (operation, input) => current.subscribe(operation, input),
@@ -62,7 +66,7 @@ export const daemonLink = Effect.fn("daemonLink")(function* (
       const dropped = owned;
       current = client;
       owned = scope;
-      if (dropped !== null) yield* Scope.close(dropped, Exit.void);
+      yield* Scope.close(dropped, Exit.void);
     }),
   } satisfies CurrentDaemon;
 });

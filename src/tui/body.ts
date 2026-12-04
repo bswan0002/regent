@@ -35,58 +35,43 @@ export interface BodyProps {
 export const Body = ({
   rows,
   threads,
-  firstShown,
-  listHeight,
   selected,
   columns,
   now,
-  notice,
-  dimmed,
-  listRef,
+  ...list
 }: BodyProps): ReactElement => {
   const lines = rowLines(rows, { width: columns, now, selected, threads });
-  const shown = rows.slice(firstShown, firstShown + listHeight).map((row, at) => {
-    const line = lines[firstShown + at]!;
-    const key = row.kind === "project" ? `project:${row.project}` : rowKey(row);
-    const chosen = row.kind !== "project" && key === selected;
-    // The tint spans the list's width, so the selected row is padded to it.
-    return chosen
-      ? h(TextLine, { key, line: fitLine(line, columns), width: columns, role: "selection" })
-      : h(TextLine, { key, line, width: columns, ...(dimmed ? { role: "faint" as const } : {}) });
+  return h(ListBody, {
+    ...list,
+    lines: rows.map((row, at) => ({
+      key: row.kind === "project" ? null : rowKey(row),
+      line: lines[at]!,
+    })),
+    selected,
+    columns,
   });
-
-  return h(
-    Box,
-    {
-      ref: listRef,
-      flexDirection: "column",
-      flexGrow: 1,
-      flexShrink: 1,
-      flexBasis: 0,
-      overflow: "hidden",
-    },
-    ...notice.map((line, at) => h(TextLine, { key: `notice:${at}`, line, width: columns })),
-    ...shown,
-  );
 };
 
-export interface InboxBodyProps {
-  /** The Inbox's lines: group headings and items (`inbox.ts`). */
+export interface ListBodyProps {
+  /** The list's lines; a null key is a heading, which can't be selected. */
   readonly lines: ReadonlyArray<ListLine>;
   readonly firstShown: number;
   readonly listHeight: number;
-  /** The selected item's key. */
+  /** The selected line's key. */
   readonly selected: string | null;
   readonly columns: number;
-  /** What the body says in place of the Inbox, when it has nothing to list. */
+  /** What the body says in place of the list, when it has nothing to show. */
   readonly notice: ReadonlyArray<Line>;
-  /** The items are the last ones before the Daemon was lost, so they are dimmed. */
+  /** The lines are the last ones before the Daemon was lost, so they are dimmed. */
   readonly dimmed: boolean;
   readonly listRef: Ref<DOMElement>;
 }
 
-/** The Inbox view's body: its groups and items, the selected one tinted across the list's width. */
-export const InboxBody = ({
+/**
+ * A body's list, the Fleet's tree or the Inbox's groups: the lines that fit, the selected one
+ * tinted across the list's width.
+ */
+export const ListBody = ({
   lines,
   firstShown,
   listHeight,
@@ -95,9 +80,10 @@ export const InboxBody = ({
   notice,
   dimmed,
   listRef,
-}: InboxBodyProps): ReactElement => {
+}: ListBodyProps): ReactElement => {
   const shown = lines.slice(firstShown, firstShown + listHeight).map(({ key, line }, at) => {
     const id = key ?? `heading:${firstShown + at}`;
+    // The tint spans the list's width, so the selected line is padded to it.
     return key !== null && key === selected
       ? h(TextLine, { key: id, line: fitLine(line, columns), width: columns, role: "selection" })
       : h(TextLine, {
