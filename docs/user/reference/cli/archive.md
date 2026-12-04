@@ -2,7 +2,7 @@
 
 # regent archive
 
-Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Run from an agent's shell, it archives only that agent's own descendants.
+Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Your archive closes an attached Thread's TUI first, as `regent detach` does, and archives nothing if it does not close. Run from an agent's shell, it archives only that agent's own descendants.
 
 ```sh
 regent archive [flags] <thread>
@@ -18,7 +18,8 @@ regent archive [flags] <thread>
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--if-idle` |  | Archive only if the Thread and every Thread below it are idle and not attached, with nothing in their inboxes and no open Requests either way. Otherwise change nothing, say why, and exit with code 2. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default. |
+| `--if-idle` |  | Archive only if the Thread and every Thread below it are idle, with nothing in their inboxes and no open Requests either way, and, from a hook or an agent without --force, not attached. Otherwise archive nothing, say why, and exit with code 2. A Thread already archived succeeds unchanged, so a script that may run twice names the Thread by id: a name stops resolving once its Thread is archived. Off by default. |
+| `--force` |  | From a hook or an agent: close the TUIs of attached Threads, even one the human opened or typed in, then archive. Without it, an attached Thread refuses a hook's or an agent's archive. Off by default. |
 | `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
