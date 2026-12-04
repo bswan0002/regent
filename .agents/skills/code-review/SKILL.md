@@ -63,7 +63,8 @@ Write one prompt per axis. Each reviewer starts with only its prompt, so the pro
 
 - The full diff command and commit list.
 - The list of standards-source files you found in step 3, **plus the smell baseline from step 3** pasted in full (the reviewer has no other access to it).
-- The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Skip anything tooling enforces. Under 400 words."
+- The decisions the spec makes on purpose: each choice it asks for by name, such as a wording, a behaviour, or a structure, quoted from the spec. With no spec, use the choices the user asked for in this conversation.
+- The brief: "Report, per file/hunk where relevant, (a) every place the diff violates a documented standard: cite the standard (file + the rule); and (b) any baseline smell you spot: name it and quote the hunk. Distinguish hard violations from judgement calls: documented-standard breaches can be hard, but baseline smells are always judgement calls, and a documented repo standard overrides the baseline. Do not report a choice the spec asked for, as quoted above, as a breach; if it is in tension with a standard, you may note that in one line. Skip anything tooling enforces. Under 400 words."
 
 **Spec prompt** includes:
 

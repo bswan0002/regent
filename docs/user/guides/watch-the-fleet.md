@@ -85,7 +85,7 @@ request-…   demo/lead       demo/reviewer-1  open   62s  Review the date parse
 question-…  demo/general-1  demo/lead        open   30s  Should the parser accept two-digit years?
 ```
 
-Add `--all` to include Requests that ended.
+Add `--all` to include Requests that ended. For an ended Request, AGE says how long it ran, such as `ran 39s`.
 
 ## 6. Act on what you see
 
