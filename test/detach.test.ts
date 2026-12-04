@@ -85,6 +85,47 @@ describe("regent detach", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("regent list --json shows the attach from its handoff until the detach (#500)", () =>
+    Effect.gen(function* () {
+      const { regent, verbs, idleThread, layout, wrapperFor, drain, dirs } = yield* setupAttach({
+        holdStops: true,
+      });
+      const { thread, process } = yield* idleThread;
+      const attachOf = () =>
+        Effect.gen(function* () {
+          const listed = yield* makeCli(dirs).json(["list", "--all"]);
+          return listed.threads.find((row: { id: string }) => row.id === thread.id).attach;
+        });
+      yield* drain();
+      expect(yield* attachOf()).toBeNull();
+
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
+      yield* process.stopRequest;
+      expect(yield* attachOf()).toEqual({ status: "handoff", block: null });
+
+      yield* process.exit(0);
+      yield* layout.opened(1);
+      expect(yield* attachOf()).toEqual({ status: "opening", block: null });
+
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.started;
+      yield* drain();
+      expect(yield* attachOf()).toEqual({ status: "running", block: "block:test" });
+
+      yield* verbs.human.detach({ thread: { ref: thread.id } });
+      expect(yield* attachOf()).toEqual({ status: "closing", block: "block:test" });
+      expect((yield* regent.show(thread.id)).attach).toMatchObject({
+        status: "running",
+        closingBy: "human",
+      });
+
+      yield* wrapper.exited(0);
+      yield* drain();
+      expect(yield* attachOf()).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("of a Thread mid-turn closes its TUI, and the turn continues headless", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();

@@ -17,13 +17,15 @@ regent is composable primitives, in the Unix tradition. What a user wants to hap
 
 Run the toolchain through Vite+ (`vp`), not pnpm, which `vp` delegates to. In a fresh worktree, run `vp i` first. `vp check` checks format and lint, and `vp check --fix` fixes what it can. Run any other package.json script as `vp run <script>`.
 
-CI owns the full test suite. While you work, run the test files your change touches, `vp test run <files>` (add `-t "<name>"` for a large file), and `vp run typecheck`; the pre-commit hook formats, lints, and runs knip. Then push to the pull request and read CI's result. This replaces the `implement` skill's full-suite run at the end; run the whole suite locally only when Ben asks.
+CI owns the full test suite. While you work, run the test files your change touches, `vp test run <files>` (add `-t "<name>"` for a large file), and `vp run typecheck`; the pre-commit hook formats, lints, and runs knip. Then push to the pull request and read CI's result. Run the whole suite locally only when Ben asks.
 
 In a test, drain, don't poll. After a command, `yield* world.drain()` (`drain` from `bootDaemon` in test/harness.ts) waits for the Daemon's effects, including follow-ups; `drain({ advance: true })` steps the TestClock to retries and timers. To show something did not happen, drain, then assert it did not. For a Driver event, await the fake process's `handled`, then drain. Every Daemon timer is an outbox effect, so drain reaches it. Drain cannot see an Ink frame or another process; for those, use the real-time waits in test/realWait.ts, with a reason that names the work.
 
 The full suite is about seven minutes of CPU, which CI splits across runners, and a Mac shares with other agents' suites. regent has no counterpart to t3code's `check:changed`: most source files are imported by most test files, so picking tests by import graph runs nearly the whole suite again (#266).
 
 ## Agent skills
+
+The skills in `.agents/skills/` are regent's own, forked from mattpocock/skills: edit them directly. See `.agents/skills/README.md`.
 
 ### Issue tracker
 

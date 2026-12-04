@@ -3,8 +3,9 @@
  * Message in this delivery mode, compose one, deliver what waited, put a delivery back, the user
  * spoke, hold) and the inbox decides each Message outcome and the deliveries: steer-or-queue,
  * which waiting Messages are delivered together, the Wake budget gate, the on-hold gates, and
- * the idle check. A prompt's text, with the 16 KB inline budget its endings share, is
- * `promptFor`'s (`./envelope.ts`).
+ * the idle check. A prompt's text, with the 16 KB inline budget its endings share, and the
+ * headline an attached Claude Thread's channel shows first (#504), are `promptFor`'s
+ * (`./envelope.ts`).
  *
  * It reads read models and returns events and effects; it never writes. The deciders of the
  * headless, Requests, and attach modules and the Turn ledger call it and commit what it returns
@@ -62,7 +63,7 @@ import {
 import * as Accounts from "./accounts.ts";
 import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
-import { formatPrompt, type SenderLabel } from "./envelope.ts";
+import { formatHeadline, formatPrompt, type SenderLabel } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
 import { type DeliveryMode, isDeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
@@ -929,11 +930,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         newEvent(DeliverySent, { deliveryId, messageIds, done: true }),
       ] satisfies Array<NewEvent>,
       effects: [],
-      text: yield* promptFor(threadId, joining),
+      text: (yield* promptFor(threadId, joining)).prompt,
     };
   });
 
-  /** The prompt for a delivery's Messages, with each sender's envelope. */
+  /** The prompt for a delivery's Messages, with each sender's envelope, and its headline. */
   const promptFor = Effect.fn("inbox.promptFor")(function* (
     threadId: string,
     messages: ReadonlyArray<ReadModel.MessageRow>,
@@ -980,12 +981,12 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
             Effect.map((concerns) => (concerns === undefined ? named : { ...named, concerns })),
           );
     });
-    return formatPrompt(
-      messages,
-      senders,
-      recipient?.project ?? "",
-      new Map(described.map((request) => [request.request_id, request] as const)),
-    );
+    const project = recipient?.project ?? "";
+    const byId = new Map(described.map((request) => [request.request_id, request] as const));
+    return {
+      prompt: formatPrompt(messages, senders, project, byId),
+      headline: formatHeadline(messages, senders, project, byId),
+    };
   });
 
   return planners({

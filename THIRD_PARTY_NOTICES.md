@@ -32,7 +32,7 @@ SOFTWARE.
 
 ## mattpocock/skills
 
-The agent skills under `.agents/skills/` come from https://github.com/mattpocock/skills (pinned in `skills-lock.json`).
+The agent skills under `.agents/skills/` were forked from https://github.com/mattpocock/skills at commit adadb05 on 2026-12-04 and are edited here since.
 
 ```
 MIT License

@@ -3,7 +3,12 @@
  * (#1, "Testing Decisions"). The socket-seam tests in `messaging.test.ts` cover it end to end.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { formatPrompt } from "../src/headless/envelope.ts";
+import {
+  type EnvelopeMessage,
+  type EnvelopeRequest,
+  formatHeadline,
+  formatPrompt,
+} from "../src/headless/envelope.ts";
 
 const senders = new Map([["t-a", { project: "alpha", name: "a" }]]);
 
@@ -223,6 +228,221 @@ describe("a complete all batch (#147)", () => {
   it("puts the batch line before a lone ending's note", () => {
     expect(formatPrompt([ending("r-1", "One.")], senders, "alpha", requests)).toBe(
       '[regent: Your batch batch-1 is complete: all 3 of its Requests have ended. 1 ending follows; you already know how the other 2 ended.]\n[regent: Thread "a" replied to your Request r-1 ("Task one."). Its Reply follows.]\n\nOne.',
+    );
+  });
+});
+
+// #504: Claude Code shows a channel Message as `← regent: <first line>`, so an attached Claude
+// Thread's delivery opens with a headline written for a person.
+describe("the headline of a delivery (#504)", () => {
+  const people = new Map([
+    ["t-touch", { project: "alpha", name: "touchups" }],
+    ["t-lead", { project: "alpha", name: "lead" }],
+    ["t-router", { project: "alpha", name: "router" }],
+    ["t-fork", { project: "alpha", name: "skills-fork" }],
+    ["t-std", { project: "alpha", name: "review-standards" }],
+    ["t-spec", { project: "alpha", name: "review-spec" }],
+    ["t-far", { project: "beta", name: "far" }],
+    ["t-me", { project: "alpha", name: "me", self: true }],
+  ]);
+  const task = "Four small follow-ups from #499.\nThe details.";
+  const delegate = (
+    id: string,
+    state: "open" | "replied" | "failed" | "cancelled",
+    extra: object = {},
+  ) => [id, { request_id: id, task, state, ...extra }] as const;
+  const question = (id: string, state: "open" | "replied" | "cancelled") =>
+    [id, { request_id: id, kind: "question" as const, task: "Which branch?", state }] as const;
+  const batch = { batch_id: "batch-9", size: 2 };
+  const requests = new Map<string, EnvelopeRequest>([
+    delegate("r-replied", "replied"),
+    delegate("r-failed", "failed", { ended_by: "t-touch" }),
+    delegate("r-lost", "failed", { ended_by: "regent" }),
+    delegate("r-cancelled", "cancelled", { ended_by: "human" }),
+    delegate("r-open", "open"),
+    delegate("r-std", "replied", { batch }),
+    delegate("r-spec", "failed", { batch, ended_by: "t-spec" }),
+    question("q-open", "open"),
+    question("q-replied", "replied"),
+    question("q-cancelled", "cancelled"),
+  ]);
+  const ending = (sender: string, requestId: string, body: string) => ({
+    sender,
+    body,
+    request_id: requestId,
+    request_part: "ending" as const,
+  });
+  const asking = (sender: string, requestId: string, body: string) => ({
+    sender,
+    body,
+    request_id: requestId,
+    request_part: "request" as const,
+  });
+  const headline = (messages: ReadonlyArray<EnvelopeMessage>, project = "alpha") =>
+    formatHeadline(messages, people, project, requests);
+
+  it.each<{
+    readonly name: string;
+    readonly messages: ReadonlyArray<EnvelopeMessage>;
+    readonly headline: string | undefined;
+  }>([
+    {
+      name: "a Reply, with its first line",
+      messages: [ending("t-touch", "r-replied", "PR #502 is up; all CI checks pass.\n\nDetails.")],
+      headline: "touchups replied: PR #502 is up; all CI checks pass.",
+    },
+    {
+      name: "a Request its responder failed, with the task and why",
+      messages: [ending("t-touch", "r-failed", "The branch is gone.\n\nLast message: …")],
+      headline: 'touchups failed "Four small follow-ups from #499.": The branch is gone.',
+    },
+    {
+      name: "a Request regent failed",
+      messages: [ending("t-touch", "r-lost", "Its Thread was archived.")],
+      headline:
+        'request to touchups failed "Four small follow-ups from #499.": Its Thread was archived.',
+    },
+    {
+      name: "a cancelled Request",
+      messages: [ending("t-touch", "r-cancelled", "")],
+      headline: 'request to touchups cancelled: "Four small follow-ups from #499."',
+    },
+    {
+      name: "a Request to the recipient",
+      messages: [asking("t-lead", "r-open", "Fork the Matt Pocock skills.\nThen the rest.")],
+      headline: "lead delegated: Fork the Matt Pocock skills.",
+    },
+    {
+      name: "the human's Request",
+      messages: [asking("human", "r-open", "Fork the Matt Pocock skills.")],
+      headline: "human delegated: Fork the Matt Pocock skills.",
+    },
+    {
+      name: "a Message",
+      messages: [{ sender: "t-fork", body: "How the pi reviewers went.\n\nWell." }],
+      headline: "skills-fork: How the pi reviewers went.",
+    },
+    {
+      name: "a Message from another project, as project/name",
+      messages: [{ sender: "t-far", body: "Hello." }],
+      headline: "beta/far: Hello.",
+    },
+    {
+      name: "a Message the recipient sent itself",
+      messages: [{ sender: "t-me", body: "Check CI." }],
+      headline: "note to self: Check CI.",
+    },
+    {
+      name: "a Message from the human's hook",
+      messages: [{ sender: "hook:lint", body: "Lint failed." }],
+      headline: "hook lint: Lint failed.",
+    },
+    {
+      name: "a question",
+      messages: [asking("t-router", "q-open", "Which branch?")],
+      headline: "router asks: Which branch?",
+    },
+    {
+      name: "an answer",
+      messages: [ending("t-lead", "q-replied", "main.\n\nBecause.")],
+      headline: "lead answered: main.",
+    },
+    {
+      name: "a cancelled question",
+      messages: [ending("human", "q-cancelled", "")],
+      headline: 'question cancelled: "Which branch?"',
+    },
+    {
+      name: "a complete batch",
+      messages: [ending("t-std", "r-std", "Fine."), ending("t-spec", "r-spec", "No spec.")],
+      headline: "batch complete: review-standards replied, review-spec failed",
+    },
+    {
+      name: "several Messages",
+      messages: [
+        ending("t-touch", "r-replied", "Done."),
+        asking("t-router", "q-open", "Which branch?"),
+        { sender: "t-fork", body: "FYI." },
+        { sender: "human", body: "Also." },
+        { sender: "t-me", body: "Check CI." },
+      ],
+      headline:
+        "5 messages: touchups replied, router asks, skills-fork wrote, human wrote, you wrote earlier",
+    },
+    {
+      name: "a Reply with no text, with no trailing colon",
+      messages: [ending("t-touch", "r-replied", "")],
+      headline: "touchups replied",
+    },
+    {
+      name: "no headline for one Message the human typed",
+      messages: [{ sender: "human", body: "Go." }],
+      headline: undefined,
+    },
+    {
+      name: "regent's continuation, without its note's brackets",
+      messages: [
+        {
+          sender: "regent",
+          body: "[regent: The human attached to this session.]\n\nContinue where you left off.",
+        },
+      ],
+      headline: "The human attached to this session.",
+    },
+    {
+      name: "a lone ending of a complete batch, the rest cancelled by the recipient",
+      messages: [ending("t-std", "r-std", "Fine.")],
+      headline: "batch complete: review-standards replied",
+    },
+    {
+      name: "several, naming a Request someone else ended by the Request, not its responder",
+      messages: [
+        ending("t-touch", "r-cancelled", ""),
+        ending("t-touch", "r-lost", "Archived."),
+        ending("human", "q-cancelled", ""),
+      ],
+      headline:
+        "3 messages: request to touchups cancelled, request to touchups failed, question cancelled",
+    },
+  ])("gives $name", ({ messages, headline: expected }) => {
+    expect(headline(messages)).toBe(expected);
+  });
+
+  it("names several who ended a batch the same way together", () => {
+    const three = new Map(
+      ["r-x", "r-y", "r-z"].map((id) => [
+        id,
+        { request_id: id, task, state: "replied" as const, batch: { batch_id: "b", size: 3 } },
+      ]),
+    );
+    expect(
+      formatHeadline(
+        [
+          ending("t-std", "r-x", "A."),
+          ending("t-spec", "r-y", "B."),
+          ending("t-touch", "r-z", "C."),
+        ],
+        people,
+        "alpha",
+        three,
+      ),
+    ).toBe("batch complete: review-standards, review-spec, and touchups replied");
+  });
+
+  it("names no Request or batch id", () => {
+    const all = [...requests.keys(), "batch-9"];
+    const lines = [
+      headline([ending("t-touch", "r-replied", "Done.")]),
+      headline([ending("t-touch", "r-failed", "Why.")]),
+      headline([ending("t-std", "r-std", "A."), ending("t-spec", "r-spec", "B.")]),
+      headline([asking("t-router", "q-open", "Which branch?")]),
+    ];
+    for (const line of lines) for (const id of all) expect(line).not.toContain(id);
+  });
+
+  it("is one line", () => {
+    expect(headline([{ sender: "t-fork", body: "\n\n  First.\nSecond." }])).toBe(
+      "skills-fork: First.",
     );
   });
 });

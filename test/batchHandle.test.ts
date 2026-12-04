@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as TestClock from "effect/testing/TestClock";
 import { makeCli } from "./cliInProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 
@@ -62,11 +63,13 @@ describe("regent_request with a batch id", () => {
       const fixture = yield* setupDelegate();
       const { lead, batchId, requestIds, children } = yield* batchOfThree(fixture);
       const [a] = children;
+      yield* TestClock.adjust("39 seconds");
       yield* a!.endTurn("completed", "Result A.");
       yield* a!.handled;
       yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(2);
       yield* piTurn(lead.process, "Noted A.");
+      yield* TestClock.adjust("20 seconds");
 
       const shown = yield* lead.link.request({ request_id: batchId });
       expect(shown.isError, shown.text).toBe(false);
@@ -75,14 +78,14 @@ describe("regent_request with a batch id", () => {
         `Batch ${batchId} from you, wake each: 2 of its 3 Requests are still open. Each Reply wakes you; do not poll.`,
       );
       expect(shown.text).toContain(
-        `Request ${requestIds[0]} (delegate) from alpha/lead to alpha/a: replied`,
+        `Request ${requestIds[0]} (delegate) from alpha/lead to alpha/a: replied, ended after 39s.`,
       );
       expect(shown.text).toContain("Reply:\nResult A.");
       expect(shown.text).toContain(
-        `Request ${requestIds[1]} (delegate) from alpha/lead to alpha/b: open`,
+        `Request ${requestIds[1]} (delegate) from alpha/lead to alpha/b: open, opened 59s ago.`,
       );
       expect(shown.text).toContain(
-        `Request ${requestIds[2]} (delegate) from alpha/lead to alpha/c: open`,
+        `Request ${requestIds[2]} (delegate) from alpha/lead to alpha/c: open, opened 59s ago.`,
       );
 
       // The human sees the same batch as data.
@@ -96,6 +99,12 @@ describe("regent_request with a batch id", () => {
       });
       expect(view.requests.map((request) => request.state)).toEqual(["replied", "open", "open"]);
       expect(view.requests.map((request) => request.batchId)).toEqual([batchId, batchId, batchId]);
+
+      // `regent requests` says how long an ended Request ran, and an open one's age.
+      const { run } = makeCli(fixture);
+      const table = yield* run(["requests", batchId], { cwd: fixture.alpha });
+      const rows = table.stdout.trimEnd().split("\n").slice(2);
+      expect(rows.map((row) => row.split(/\s{2,}/)[4])).toEqual(["ran 39s", "59s", "59s"]);
     }).pipe(Effect.scoped),
   );
 

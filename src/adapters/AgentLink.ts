@@ -775,7 +775,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
 
   const describeRequest = (request: RequestView, inBatch = request.batchId !== null) =>
     [
-      `Request ${request.id} (${request.kind}) from ${party(request.requester)} to ${party(request.responder)}${inBatch ? `, in batch ${request.batchId}` : ""}: ${request.state}, opened ${request.ageSeconds}s ago.`,
+      `Request ${request.id} (${request.kind}) from ${party(request.requester)} to ${party(request.responder)}${inBatch ? `, in batch ${request.batchId}` : ""}: ${request.state}, ${request.state === "open" ? `opened ${request.ageSeconds}s ago` : `ended after ${request.ageSeconds}s`}.`,
       `Task: ${request.task}`,
       ...(request.outcome === null
         ? []
