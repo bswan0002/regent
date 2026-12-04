@@ -107,6 +107,38 @@ const fakeGit = (bin: string, version: string) =>
     `if [ "$1" = --version ]; then echo "git version ${version}"; else exec "${REAL_GIT}" "$@"; fi`,
   );
 
+/**
+ * A fake wt on `bin`: logs its argv, and makes or removes the worktree at its own path template. As
+ * wt does, it removes a worktree named by path, and refuses a branch with no local worktree.
+ */
+const fakeWt = (bin: string) =>
+  script(
+    bin,
+    "wt",
+    [
+      'echo "$@" >> "$(dirname "$0")/wt.log"',
+      "root=$(git rev-parse --show-toplevel)",
+      'if [ "$1" = switch ]; then',
+      '  branch="$3"; base="$5"',
+      '  path="$(dirname "$root")/wt/$(basename "$root").$(echo "$branch" | tr / -)"',
+      '  git worktree add -q -b "$branch" "$path" "$base" >&2 || exit 1',
+      '  echo "✓ Created" >&2',
+      '  printf \'{"action":"created","branch":"%s","path":"%s"}\\n\' "$branch" "$path"',
+      "else",
+      '  case "$2" in',
+      '    /*) path="$2"; branch=$(git -C "$path" symbolic-ref --short -q HEAD);;',
+      '    *) branch="$2"',
+      '       path=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" \'/^worktree /{p=$2} $0=="branch " b {print p}\')',
+      '       if [ -z "$path" ]; then echo "✗ No branch named $branch" >&2; exit 1; fi;;',
+      "  esac",
+      '  case "$*" in',
+      '    *--force*) git worktree remove --force "$path" || exit 1; [ -z "$branch" ] || git branch -D "$branch";;',
+      '    *) git worktree remove "$path" || exit 1;;',
+      "  esac",
+      "fi",
+    ].join("\n"),
+  );
+
 describe("git-worktree", () => {
   it.effect(
     "an isolated delegate creates a sibling worktree on a new branch from the parent's HEAD, and the child runs there",
@@ -802,26 +834,7 @@ describe("the wt preset", () => {
     () =>
       Effect.gen(function* () {
         const bin = yield* tempStateDir;
-        // A fake wt: logs its argv, and makes or removes the worktree at its own path template.
-        script(
-          bin,
-          "wt",
-          [
-            'echo "$@" >> "$(dirname "$0")/wt.log"',
-            "root=$(git rev-parse --show-toplevel)",
-            'if [ "$1" = switch ]; then',
-            '  branch="$3"; base="$5"',
-            '  path="$(dirname "$root")/wt/$(basename "$root").$(echo "$branch" | tr / -)"',
-            '  git worktree add -q -b "$branch" "$path" "$base" >&2 || exit 1',
-            '  echo "✓ Created" >&2',
-            '  printf \'{"action":"created","branch":"%s","path":"%s"}\\n\' "$branch" "$path"',
-            "else",
-            '  branch="$2"',
-            '  path=$(git worktree list --porcelain | awk -v b="refs/heads/$branch" \'/^worktree /{p=$2} $0=="branch " b {print p}\')',
-            '  case "$*" in *--force*) git worktree remove --force "$path"; git branch -D "$branch";; *) git worktree remove "$path";; esac',
-            "fi",
-          ].join("\n"),
-        );
+        fakeWt(bin);
         // wt needs git 2.43 or newer, whatever git this machine has first on PATH.
         fakeGit(bin, "2.47.1");
         const fixture = yield* setupDelegate({
@@ -844,7 +857,7 @@ describe("the wt preset", () => {
         expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
         expect(NodeFS.readFileSync(NodePath.join(bin, "wt.log"), "utf8").split("\n")).toEqual([
           `switch --create regent/impl --base ${head} --no-cd --yes --format json`,
-          "remove regent/impl --foreground --yes --force --force-delete",
+          `remove ${path} --foreground --yes --force --force-delete`,
           "",
         ]);
         expect(NodeFS.existsSync(path)).toBe(false);
@@ -883,6 +896,120 @@ describe("the wt preset", () => {
         startDelegate(fixture, { task: "Go.", isolation: "isolated" }),
       );
       expect(refused.error.message).toContain("supports single-repo projects only");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a workspace whose branch or checkout is gone (#510)", () => {
+  /** A wt-preset project with a fake wt on PATH, and its isolated `impl`. */
+  const wtWorkspace = Effect.gen(function* () {
+    const bin = yield* tempStateDir;
+    fakeWt(bin);
+    fakeGit(bin, "2.47.1");
+    const fixture = yield* setupDelegate({
+      git: true,
+      project: '[workspace]\npreset = "wt"\n',
+      workspaces: { commandEnv: { PATH: `${bin}:${TEST_PATH}` } },
+    });
+    const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+    expect(settled.state).toBe("ready");
+    /** What wt ran after it created the workspace. */
+    const wtLog = () =>
+      NodeFS.readFileSync(NodePath.join(bin, "wt.log"), "utf8").split("\n").slice(1, -1);
+    const keptItems = Effect.map(fixture.regent.attention(), (items) =>
+      items.filter((item) => item.kind === "workspace-kept"),
+    );
+    return { fixture, path: settled.path, threadId: settled.threadId, wtLog, keptItems };
+  });
+
+  /** Deletes the local branch, as `gh pr merge --delete-branch` does, leaving the checkout detached. */
+  const deleteBranch = (fixture: DelegateFixture, path: string) => {
+    gitIn(path, "checkout", "-q", "--detach");
+    gitIn(fixture.alpha, "branch", "-D", "regent/impl");
+  };
+
+  it.effect("archive removes a clean checkout by path, and opens no attention item", () =>
+    Effect.gen(function* () {
+      const { fixture, path, threadId, wtLog, keptItems } = yield* wtWorkspace;
+      deleteBranch(fixture, path);
+      yield* fixture.regent.archive(threadId);
+      expect(yield* fixture.regent.settled(threadId)).toMatchObject({ state: "removed" });
+      expect(wtLog()).toEqual([`remove ${path} --foreground --yes`]);
+      expect(NodeFS.existsSync(path)).toBe(false);
+      expect(yield* keptItems).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("archive runs no remove command when the checkout is already gone", () =>
+    Effect.gen(function* () {
+      const { fixture, path, threadId, wtLog, keptItems } = yield* wtWorkspace;
+      NodeFS.rmSync(path, { recursive: true, force: true });
+      yield* fixture.regent.archive(threadId);
+      expect(yield* fixture.regent.settled(threadId)).toMatchObject({ state: "removed" });
+      expect(wtLog()).toEqual([]);
+      // Its stale worktree record is pruned, and its merged branch deleted.
+      expect(gitIn(fixture.alpha, "worktree", "list").split("\n")).toHaveLength(1);
+      expect(branches(fixture.alpha)).toEqual(["main"]);
+      expect(yield* keptItems).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps a dirty checkout without --force; once it is gone, workspace rm --force resolves the item and the Thread leaves the fleet",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, path, threadId, wtLog, keptItems } = yield* wtWorkspace;
+        deleteBranch(fixture, path);
+        NodeFS.writeFileSync(NodePath.join(path, "scratch.txt"), "unsaved\n");
+        yield* fixture.regent.archive(threadId);
+        expect((yield* fixture.regent.settled(threadId)).state).toBe("kept");
+        expect(yield* keptItems).toHaveLength(1);
+        const { run } = makeCli(fixture);
+        // impl's delegated Request failed when it was archived: reading that notice clears its
+        // item, so only the kept workspace holds impl in the fleet.
+        expect((yield* run(["inbox"])).code).toBe(0);
+        expect((yield* fixture.regent.list()).map((thread) => thread.name)).toContain("impl");
+
+        const refused = yield* run(["workspace", "rm", threadId]);
+        expect(refused.code).toBe(1);
+        expect(refused.stderr).toContain("scratch.txt");
+        expect(refused.stderr).toContain("Pass --force to discard it.");
+        expect(NodeFS.existsSync(NodePath.join(path, "scratch.txt"))).toBe(true);
+
+        // skills-fork on 2026-12-04: the checkout went too, and the item stayed open.
+        NodeFS.rmSync(path, { recursive: true, force: true });
+        const forced = yield* run(["workspace", "rm", threadId, "--force"]);
+        expect(forced).toMatchObject({ code: 0, stderr: "" });
+        expect(yield* fixture.regent.settled(threadId)).toMatchObject({ state: "removed" });
+        expect(wtLog()).toEqual([]);
+        const [item] = yield* keptItems;
+        expect(item!.resolvedAt).not.toBeNull();
+        expect((yield* fixture.regent.list()).map((thread) => thread.name)).not.toContain("impl");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("a forced remove that fails says why, and not to pass --force", () =>
+    Effect.gen(function* () {
+      const bin = yield* tempStateDir;
+      const create = script(
+        bin,
+        "create.sh",
+        'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH" "$REGENT_WORKSPACE_BASE" >&2 && echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
+      );
+      const remove = script(bin, "remove.sh", "echo 'the checkout is locked' >&2; exit 1");
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "sh ${remove}"\n`,
+      });
+      const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+      NodeFS.writeFileSync(NodePath.join(settled.path, "unsaved.txt"), "x\n");
+      yield* fixture.regent.archive(settled.threadId);
+      expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("kept");
+
+      const forced = yield* makeCli(fixture).run(["workspace", "rm", settled.threadId, "--force"]);
+      expect(forced.code).toBe(1);
+      expect(forced.stderr).toContain("the checkout is locked");
+      expect(forced.stderr).not.toContain("--force");
     }).pipe(Effect.scoped),
   );
 });

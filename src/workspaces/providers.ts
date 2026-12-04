@@ -494,6 +494,7 @@ export interface RemoveInput {
   readonly projectRoot: string;
   readonly path: string;
   readonly branch: string;
+  /** Its recorded checkouts, including any already gone from disk: their repos are pruned. */
   readonly checkouts: ReadonlyArray<Checkout>;
   /** Remove a dirty workspace and delete an unmerged branch: the user's `--force`. */
   readonly force: boolean;
@@ -503,9 +504,43 @@ export interface RemoveInput {
   readonly env?: Readonly<Record<string, string>>;
 }
 
+/** Runs the `command` provider's remove, and fails if it left a checkout. */
+const removeWithCommand = Effect.fn("providers.removeWithCommand")(function* (
+  settings: Extract<WorkspaceSettings, { readonly provider: "command" }>,
+  input: RemoveInput,
+  timeoutMs: number,
+) {
+  const command =
+    input.force && settings.forceRemove !== undefined ? settings.forceRemove : settings.remove;
+  yield* run(["sh", "-c", command], {
+    cwd: input.projectRoot,
+    env: {
+      ...input.env,
+      REGENT_PROJECT_ROOT: input.projectRoot,
+      REGENT_WORKSPACE_PATH: input.path,
+      REGENT_WORKSPACE_BRANCH: input.branch,
+      REGENT_WORKSPACE_REPOS: input.checkouts.map((checkout) => checkout.repo).join("\n"),
+      REGENT_WORKSPACE_FORCE: input.force ? "1" : "",
+    },
+    timeoutMs,
+    label:
+      settings.preset === undefined
+        ? "The workspace remove command"
+        : `The ${settings.preset} preset's remove command`,
+  });
+  const left = input.checkouts.filter((checkout) => NodeFS.existsSync(checkout.path));
+  if (left.length > 0) {
+    return yield* new WorkspaceCommandFailed({
+      detail: `The workspace remove command left ${left.map((checkout) => checkout.path).join(", ")}.`,
+    });
+  }
+});
+
 /**
  * Removes a workspace, and its branch when `deleteBranch`. Without `force`, git (or the user's command)
- * refuses a dirty checkout, and the failure says why.
+ * refuses a dirty checkout, and the failure says why. When no checkout is left on disk, the
+ * `command` provider's remove does not run (#510): there is nothing for it to remove, and the wt
+ * preset's would fail on a branch that is gone too. The worktree records are still pruned.
  */
 export const removeWorkspace = Effect.fn("providers.removeWorkspace")(function* (
   input: RemoveInput,
@@ -514,29 +549,8 @@ export const removeWorkspace = Effect.fn("providers.removeWorkspace")(function* 
   const { settings } = input;
   if (settings.provider === "shared") return;
   if (settings.provider === "command") {
-    const command =
-      input.force && settings.forceRemove !== undefined ? settings.forceRemove : settings.remove;
-    yield* run(["sh", "-c", command], {
-      cwd: input.projectRoot,
-      env: {
-        ...input.env,
-        REGENT_PROJECT_ROOT: input.projectRoot,
-        REGENT_WORKSPACE_PATH: input.path,
-        REGENT_WORKSPACE_BRANCH: input.branch,
-        REGENT_WORKSPACE_REPOS: input.checkouts.map((checkout) => checkout.repo).join("\n"),
-        REGENT_WORKSPACE_FORCE: input.force ? "1" : "",
-      },
-      timeoutMs,
-      label:
-        settings.preset === undefined
-          ? "The workspace remove command"
-          : `The ${settings.preset} preset's remove command`,
-    });
-    const left = input.checkouts.filter((checkout) => NodeFS.existsSync(checkout.path));
-    if (left.length > 0) {
-      return yield* new WorkspaceCommandFailed({
-        detail: `The workspace remove command left ${left.map((checkout) => checkout.path).join(", ")}.`,
-      });
+    if (input.checkouts.some((checkout) => NodeFS.existsSync(checkout.path))) {
+      yield* removeWithCommand(settings, input, timeoutMs);
     }
   } else {
     for (const checkout of input.checkouts) {

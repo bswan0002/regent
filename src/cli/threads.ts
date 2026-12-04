@@ -1730,7 +1730,7 @@ const workspaceRmCommand = Command.make("rm", {
           if (flags.json) yield* printJson({ ...status, thread: found.thread });
           if (status.state === "kept") {
             return yield* new WorkspaceKept({
-              reason: `${found.thread}'s workspace was kept. ${status.reason ?? ""}\nPass --force to discard it.`,
+              reason: `${found.thread}'s workspace was kept. ${status.reason ?? ""}${flags.force ? "" : "\nPass --force to discard it."}`,
             });
           }
           if (!flags.json) {
