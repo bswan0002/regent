@@ -130,6 +130,7 @@ import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { liveDescendants, refuseUnlessDescendant } from "./tree.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
+import { ThreadUnsettled } from "./unsettled.ts";
 import {
   type CreateResult,
   type DelegatedChild,
@@ -359,13 +360,6 @@ const ThreadRenamed = eventDefinition("thread.renamed", {
 export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
 /** `regent settle` (#511): the Thread is done for now, and the default views leave it out. */
 export const ThreadSettled = eventDefinition("thread.settled", { payload: Schema.Struct({}) });
-/**
- * The Thread is in play again (#511): `regent unsettle`, a delivery that wakes it, or the user's
- * attach, which the attach module stages.
- */
-export const ThreadUnsettled = eventDefinition("thread.unsettled", {
-  payload: Schema.Struct({ cause: Schema.Literals(["unsettle", "delivery", "attach"]) }),
-});
 const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
   payload: Schema.Struct({ model: Schema.NullOr(Schema.String), permissionMode: PermissionMode }),
 });

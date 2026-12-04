@@ -309,6 +309,46 @@ describe("unsettling", () => {
     }).pipe(Effect.scoped),
   );
 
+  // #526: the user typing in an attached pi TUI reports their input, then the turn it starts.
+  it.effect(
+    "a prompt the user types in its pi TUI unsettles it once; a delivered one does not",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupAttach({ config: '[hooks]\npost-unsettle = ["unsettled"]' });
+        const { regent, verbs, drain } = fixture;
+        const { thread } = yield* fixture.idleThread;
+        const { pi } = yield* fixture.attachRunning(thread.id);
+        const unsettles = () =>
+          fixture.hooks.runs.filter((run) => run.payload.event === "post-unsettle");
+        // The user's attach of a Thread in play unsettles nothing.
+        yield* drain();
+        expect(unsettles()).toEqual([]);
+        yield* settle(fixture)(thread.id);
+
+        yield* pi.humanTypes;
+        yield* drain();
+        expect(yield* regent.show(thread.id)).toMatchObject({
+          settledAt: null,
+          turnState: "working",
+        });
+        expect(unsettles()).toHaveLength(1);
+        yield* pi.settles();
+        yield* drain();
+
+        // A Message's delivery starts the next turn: only the delivery unsettles it.
+        yield* settle(fixture)(thread.id);
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Later." });
+        yield* pi.received(1);
+        yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
+        yield* drain();
+        expect(yield* regent.show(thread.id)).toMatchObject({
+          settledAt: null,
+          turnState: "working",
+        });
+        expect(unsettles()).toHaveLength(2);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("regent unsettle puts a Thread back, and changes nothing on one in play", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();

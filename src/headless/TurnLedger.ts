@@ -31,6 +31,7 @@ import {
 import { newEvent } from "../engine/Event.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Requests from "../requests/requests.ts";
+import { unsettle } from "../threads/unsettled.ts";
 import {
   DeliverySent,
   REGENT_SENDER,
@@ -231,6 +232,16 @@ export const make = (
   const humanSpoke = inbox.humanSpoke;
 
   /**
+   * The user typed a prompt in the Thread's TUI: a settled Thread is in play again (#526), as at
+   * their attach. It goes when the prompt starts a turn, not when the source confirms it was the
+   * user's (`confirmsHumanAtEnd`), so the Thread shows while it works. A turn a delivery started is
+   * not the user's, and that delivery unsettles it (`ThreadsModule`).
+   */
+  const humanPrompted = Effect.fn("TurnLedger.humanPrompted")(function* (threadId: string) {
+    return unsettle(yield* threadById(threadId), "prompt");
+  });
+
+  /**
    * Turns ending that the source read as the user's (`confirmsHumanAtEnd`): one its `typedBy` says
    * someone else typed becomes the harness's; any other counts as the user speaking, once.
    */
@@ -372,6 +383,7 @@ export const make = (
       },
       origin === "human" && !source.confirmsHumanAtEnd ? yield* humanSpoke(threadId) : {},
       { events: wakeSpend },
+      { events: origin === "human" ? yield* humanPrompted(threadId) : [] },
     );
     yield* stage(started.events);
     return { effects: started.effects };
@@ -457,6 +469,7 @@ export const make = (
           deliveryId: yield* unfinishedDelivery(deliveryId),
           promptId: started.promptId,
         })),
+        ...(started.origin === "human" ? yield* humanPrompted(threadId) : []),
       );
       ending = {
         turn_id: input.turnId,
@@ -644,7 +657,7 @@ export const make = (
   /** The user spoke to the Thread outside any turn. */
   const humanSpokeOutside = Effect.fn("TurnLedger.humanSpokeOutside")(function* (threadId: string) {
     const spoke = yield* humanSpoke(threadId);
-    yield* stage(spoke.events);
+    yield* stage([...spoke.events, ...(yield* humanPrompted(threadId))]);
     return { effects: spoke.effects };
   });
 

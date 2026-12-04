@@ -130,7 +130,7 @@ import { threadLaunchSettings } from "../roles/Roles.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
-import { ThreadUnsettled } from "../threads/ThreadsModule.ts";
+import { ThreadUnsettled } from "../threads/unsettled.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import {
