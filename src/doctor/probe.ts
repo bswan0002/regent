@@ -27,6 +27,11 @@ export interface Check {
   readonly summary: string;
   /** What to run or change, when the status is not ok. */
   readonly fix?: string;
+  /**
+   * The fix as a shell command to run as is, set only where `fix` is exactly that. `regent init`
+   * runs it; `fix` is text for a person, which may be prose.
+   */
+  readonly command?: string;
   /** The project a `claude-trust` check is about. */
   readonly project?: string;
 }

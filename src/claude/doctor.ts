@@ -163,6 +163,7 @@ const claudePluginChecks = (
   const claude = claudeFiles(host);
   const marketplace = findMarketplace(host, claude);
   if (marketplace === undefined) {
+    const command = `claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`;
     return {
       marketplace: PLUGIN,
       checks: [
@@ -171,16 +172,20 @@ const claudePluginChecks = (
           status: "fail",
           summary:
             "Regent's Claude plugin, which carries the adapter, is not installed: Claude knows no marketplace that lists it. Attached Claude sessions get no channel or hooks.",
-          fix: `claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`,
+          fix: command,
+          command,
         },
       ],
     };
   }
   const installed = findInstalledPlugin(claude, marketplace.name);
   const key = `${PLUGIN}@${marketplace.name}`;
-  const fail = (summary: string, fix: string) => ({
+  /** A failure whose fix is one shell command, which `regent init` runs. */
+  const fail = (summary: string, command: string) => ({
     marketplace: marketplace.name,
-    checks: [{ id: "claude-plugin", status: "fail", summary, fix } satisfies Check],
+    checks: [
+      { id: "claude-plugin", status: "fail", summary, fix: command, command } satisfies Check,
+    ],
   });
   if (installed === undefined) {
     return fail(

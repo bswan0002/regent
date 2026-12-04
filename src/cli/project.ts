@@ -32,6 +32,7 @@ import {
 import { runDoctor } from "../doctor/doctor.ts";
 import { type DoctorHost, findOnPath, runCommand } from "../doctor/probe.ts";
 import { BUILT_IN_HARNESS_NAMES, BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
+import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import { CliHost, requireHuman } from "./CliHost.ts";
 import { cliDoctorHost, printReport } from "./doctor.ts";
@@ -245,28 +246,37 @@ const PLUGIN_INSTALL_TIMEOUT = Duration.minutes(2);
 
 type PluginStep =
   | { readonly outcome: "skipped" | "no-claude" | "present" }
+  | { readonly outcome: "manual"; readonly fix: string }
   | { readonly outcome: "declined" | "installed"; readonly command: string }
   | { readonly outcome: "failed"; readonly command: string; readonly detail: string };
 
 /**
- * Installs Regent's Claude plugin with the fix of doctor's `claude-plugin` check, when Claude Code
- * is on PATH and that check fails. A lagging plugin fails other checks, whose fixes doctor prints.
+ * Installs Regent's Claude plugin with the `command` of doctor's failing `claude-plugin` check,
+ * when Claude Code is on PATH. A failure with no `command` gets its fix printed, as doctor prints
+ * it: `fix` is text for a person, never run. A lagging plugin fails other checks, which init
+ * leaves to doctor's report.
  */
-const pluginStep = Effect.fn("cli/project.pluginStep")(function* (
+export const pluginStep = Effect.fn("cli/project.pluginStep")(function* (
   doctorHost: DoctorHost,
   interactive: boolean,
   say: (line: string) => Effect.Effect<void>,
+  harnesses: ReadonlyArray<HarnessDefinition> = BUILT_IN_HARNESSES,
 ) {
-  const claude = BUILT_IN_HARNESSES.find((harness) => harness.name === "claude");
+  const claude = harnesses.find((harness) => harness.name === "claude");
   if (claude === undefined || findOnPath("claude", doctorHost.env) === undefined) {
     return { outcome: "no-claude" } satisfies PluginStep;
   }
   const checks = yield* claude.doctor.checks(doctorHost);
   const check = checks.find((candidate) => candidate.id === "claude-plugin");
-  if (check === undefined || check.status !== "fail" || check.fix === undefined) {
+  if (check === undefined || check.status !== "fail") {
     return { outcome: "present" } satisfies PluginStep;
   }
-  const command = check.fix;
+  if (check.command === undefined) {
+    const fix = check.fix ?? check.summary;
+    yield* say(`Regent's Claude plugin needs a fix that init does not run: ${fix}`);
+    return { outcome: "manual", fix } satisfies PluginStep;
+  }
+  const command = check.command;
   if (interactive) {
     const install = yield* ask(
       Prompt.Confirm({

@@ -6,12 +6,16 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Builds projects, repos, and fake commands in temporary directories.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Terminal from "effect/Terminal";
+import { pluginStep } from "../src/cli/project.ts";
+import type { DoctorHost } from "../src/doctor/probe.ts";
+import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { gitIn, initRepo } from "./delegateFixture.ts";
 import { tempStateDir } from "./harness.ts";
@@ -416,6 +420,38 @@ describe("regent init", () => {
       expect(run.code).toBe(1);
       expect(run.stderr).toMatch(/Only the human can set up Regent/);
       expect(m.claudeCalls()).toEqual([]);
+    }),
+  );
+});
+
+describe("init's plugin step", () => {
+  it.live("prints a failing check's fix that has no command, and runs nothing", () =>
+    Effect.gen(function* () {
+      const m = yield* machine;
+      const marker = NodePath.join(m.root, "ran");
+      const claude = BUILT_IN_HARNESSES.find((harness) => harness.name === "claude")!;
+      // A fix in prose, with a command in backticks that sh must never see.
+      const fix = `Update that checkout (\`touch ${marker}\`), or point Claude at this one.`;
+      const harness = {
+        ...claude,
+        doctor: {
+          checks: () =>
+            Effect.succeed([
+              { id: "claude-plugin", status: "fail" as const, summary: "Behind.", fix },
+            ]),
+        },
+      };
+      const said: Array<string> = [];
+      const host = { env: { PATH: NodePath.join(m.root, "bin") } } as unknown as DoctorHost;
+      const step = yield* pluginStep(
+        host,
+        false,
+        (line) => Effect.sync(() => void said.push(line)),
+        [harness],
+      ).pipe(Effect.provide(NodeServices.layer));
+      expect(step).toEqual({ outcome: "manual", fix });
+      expect(said).toEqual([`Regent's Claude plugin needs a fix that init does not run: ${fix}`]);
+      expect(NodeFS.existsSync(marker)).toBe(false);
     }),
   );
 });
