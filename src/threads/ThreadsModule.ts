@@ -613,14 +613,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const turns = yield* readModel.recentTurns(row.thread_id, RECENT_TURNS);
     const messages = yield* readModel.recentMessages(row.thread_id, RECENT_MESSAGES);
     const inbox = yield* readModel.inbox(row.thread_id);
-    const delivering = inbox.filter((message) => message.status === "delivering");
     const delayed = inbox
       .filter((message) => message.not_before !== null)
       .sort((a, b) => a.not_before! - b.not_before!);
     const hookRuns = yield* recentHookRuns(sql, row.thread_id, RECENT_HOOK_RUNS);
     // Stored by id, shown by name (#1, story 21).
     const senderIds = [
-      ...new Set([...messages, ...delivering, ...delayed].map((message) => message.sender)),
+      ...new Set([...messages, ...delayed].map((message) => message.sender)),
     ].filter((sender) => sender !== "human");
     const senders = new Map(
       (senderIds.length === 0
@@ -695,7 +694,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               }),
       })),
       recentMessages: messages.map(messageView),
-      delivering: delivering.map(messageView),
+      deliveringIds: inbox
+        .filter((message) => message.status === "delivering")
+        .map((message) => message.message_id),
       delayed: delayed.map(messageView),
       recentHookRuns: hookRuns,
     } satisfies ThreadDetail;
