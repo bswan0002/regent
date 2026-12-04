@@ -38,6 +38,8 @@ export interface FakeLayout {
   failWith: string | undefined;
   /** Runs inside each open, before it fails or returns: a layout starting its `command`. */
   whileOpen: ((request: LayoutRequest) => Effect.Effect<void>) | undefined;
+  /** Set to run each open on a real executor, such as the Rex layout, after recording it. */
+  realOpen: LayoutExecutor["open"] | undefined;
 }
 
 export const makeFakeLayout = (): FakeLayout => {
@@ -63,12 +65,14 @@ export const makeFakeLayout = (): FakeLayout => {
     onOpen: undefined,
     failWith: undefined,
     whileOpen: undefined,
+    realOpen: undefined,
     layout: {
       open: (request, layout) =>
         Effect.suspend(() => {
           fake.onOpen?.();
           fake.opens.push({ request, layout });
           Deferred.doneUnsafe(waiterFor(fake.opens.length), Effect.void);
+          if (fake.realOpen !== undefined) return fake.realOpen(request, layout);
           const failWith = fake.failWith;
           return (fake.whileOpen?.(request) ?? Effect.void).pipe(
             Effect.andThen(

@@ -11,8 +11,8 @@ regent doctor
 - **Node:** a recent enough version.
 - **Harnesses:** Claude Code, pi, and Codex are installed, and pi and Codex are new enough. A missing [harness](../reference/glossary.md#harness) fails only when one of your [projects](../reference/glossary.md#project) defaults to it.
 - **Adapters:** the Regent plugin for Claude Code, the pi extension, and the Codex adapter are in place, so Regent can talk to each running agent.
-- **Rex:** it's installed and its server is reachable.
-- **git:** it's on the [daemon](../reference/glossary.md#daemon)'s PATH, which your Threads' tools come from, so a Thread can get its own workspace. A project that uses the `wt` preset also needs `wt` there, and a recent git.
+- **Rex:** it's on the [daemon](../reference/glossary.md#daemon)'s PATH, which the default layout runs `rex` from, and its server is reachable. When `rex` isn't on PATH, the daemon looks for it in the Rex app.
+- **git:** it's on the daemon's PATH, which your Threads' tools come from, so a Thread can get its own workspace. A project that uses the `wt` preset also needs `wt` there, and a recent git.
 - **The daemon:** it's reachable and matches the CLI you're running. If no daemon runs yet, that's fine, because the next Regent command starts one.
 - **Claude trust, for each project:** Claude Code trusts the project's folder.
 
@@ -27,8 +27,8 @@ ok    claude: Claude Code 2.1.333.
 warn  pi: pi (`pi`) is not on PATH, so pi Threads cannot run. No project defaults to pi.
       fix: Install pi 0.84.4 or later and put it on PATH.
 …
-FAIL  rex: Rex (`rex`) is not on PATH. Attach opens a Thread's TUI in a Rex tab.
-      fix: Install Rex from https://superlogical.com/rex and put its `rex` command on PATH.
+FAIL  rex: rex is not on the daemon's PATH, so attach cannot open a Thread's TUI in a Rex tab. It is in /Applications/Rex.app/…, which a daemon started now adds to its PATH.
+      fix: regent daemon restart
 …
 
 1 failed, 1 warning.

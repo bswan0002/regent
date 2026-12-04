@@ -217,6 +217,26 @@ describe("the Rex layout", () => {
     }).pipe(Effect.scoped),
   );
 
+  // Before #534, a missing rex only logged a warning at the origin, and failed as `spawn ENOENT`.
+  it.effect("fails at once, naming rex, when rex is not on PATH", () =>
+    Effect.gen(function* () {
+      const failed = yield* makeRexLayout({ rex: "regent-test-no-such-rex" })
+        .open(request, undefined)
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({
+        detail: "regent-test-no-such-rex is not on PATH. Run `regent doctor`",
+        notRun: true,
+      });
+    }),
+  );
+
+  it.effect("fails naming a layout script that does not exist", () =>
+    Effect.gen(function* () {
+      const failed = yield* makeRexLayout().open(request, ["/no/such/layout.sh"]).pipe(Effect.flip);
+      expect(failed.message).toBe("The layout failed: /no/such/layout.sh does not exist");
+    }),
+  );
+
   describe("for a Thread outside any project", () => {
     const loose: LayoutRequest = { ...request, project: null, cwd: "/tmp/scratch" };
     const looseNew = (session: string) =>

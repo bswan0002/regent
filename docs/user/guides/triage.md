@@ -62,7 +62,7 @@ Run the command in each item's **To resolve** line. The common cases:
 | `turn-silent`       | See what the Thread last did with `regent peek <thread>`. If it's stuck, stop it with `regent stop <thread>`                                                                            |
 | `approval-expired`  | Tell the Thread what to do next with `regent send <thread> <text>`                                                                                                                      |
 | `workspace-kept`    | Merge or push the branch, then run `regent workspace rm <thread>`                                                                                                                       |
-| `attach-failed`     | Fix the Thread's [layout](../reference/glossary.md#layout), then run `regent attach <thread>` again, or `regent attach <thread> --here`                                                 |
+| `attach-failed`     | Fix the Thread's [layout](../reference/glossary.md#layout), or for the default layout run `regent doctor`, then run `regent attach <thread>` again, or `regent attach <thread> --here`  |
 | `usage-limit`       | Nothing. The account's Threads wait until its limit resets, then carry on, and the item clears                                                                                          |
 | `account-blocked`   | Fix the account's login, or its credits or spend limit. The item clears when a turn on the account next completes                                                                       |
 | `turn-failed`       | Fix the Thread's model or [role](../reference/glossary.md#role), or [attach](../reference/glossary.md#attach) and `/compact` its session. The item clears when it next completes a turn |

@@ -61,6 +61,8 @@ export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFail
   detail: Schema.String,
   /** The command's exit code, when it exited with one. */
   code: Schema.optionalKey(Schema.Number),
+  /** The command could not be run: it is not on PATH, or not there at all (#534). */
+  notRun: Schema.optionalKey(Schema.Boolean),
 }) {
   override get message(): string {
     return `The layout failed: ${this.detail}`;
@@ -158,8 +160,19 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
       stderr = (stderr + text).slice(-OUTPUT_TAIL_CHARS);
     });
     child.stdin.on("error", () => {});
-    child.once("error", (error) =>
-      resume(Effect.fail(new LayoutFailed({ detail: `${command}: ${error.message}` }))),
+    child.once("error", (error: NodeJS.ErrnoException) =>
+      resume(
+        Effect.fail(
+          error.code === "ENOENT"
+            ? new LayoutFailed({
+                detail: command.includes("/")
+                  ? `${command} does not exist`
+                  : `${command} is not on PATH. Run \`regent doctor\``,
+                notRun: true,
+              })
+            : new LayoutFailed({ detail: `${command}: ${error.message}`, notRun: true }),
+        ),
+      ),
     );
     child.once("exit", (code, signal) => {
       if (code === 0) return resume(Effect.succeed(stdout));
@@ -201,14 +214,21 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         decodeBlockPlace(json).pipe(Effect.mapError(unexpectedJson("rex block inspect"))),
       ),
     );
-  /** Where the origin is. An origin that is gone, or that Rex cannot place, gives none. */
+  /**
+   * Where the origin is. An origin that is gone, or that Rex cannot place, gives none; a `rex`
+   * that cannot run fails the layout, as its next call would.
+   */
   const originPlace = (block: string) =>
     placeOf(block).pipe(
-      Effect.catch((error) =>
-        Effect.as(
-          Effect.logWarning(`The default layout could not place the origin's tab: ${error.detail}`),
-          undefined,
-        ),
+      Effect.catchIf(
+        (error) => error.notRun !== true,
+        (error) =>
+          Effect.as(
+            Effect.logWarning(
+              `The default layout could not place the origin's tab: ${error.detail}`,
+            ),
+            undefined,
+          ),
       ),
     );
   /** Opens the tab in the session, right after the window `after` when there is one. */
