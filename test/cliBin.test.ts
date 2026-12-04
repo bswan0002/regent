@@ -5,7 +5,6 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI as a subprocess, reading and closing its stdout.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeEvents from "node:events";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -37,14 +36,16 @@ describe("bin/regent.ts", () => {
     );
     let stderr = "";
     watch.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
-    const exited = NodeEvents.once(watch, "close");
-    const [first] = (await NodeEvents.once(watch.stdout.setEncoding("utf8"), "data")) as [string];
+    const exited = new Promise<number | null>((resolve) => watch.on("close", resolve));
+    const first = await new Promise<string>((resolve) =>
+      watch.stdout.setEncoding("utf8").once("data", resolve),
+    );
     expect(JSON.parse(first)).toMatchObject({ project: null, threads: [] });
 
     watch.stdout.destroy();
     // A pipe tells its writer the reader is gone only when written to: change the list.
     expect((await runCli(["new", "--name", "one", "--json"], env, scratch)).code).toBe(0);
-    const [code] = await exited;
-    expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+    expect({ code: await exited, stderr }).toEqual({ code: 0, stderr: "" });
+    NodeFS.rmSync(scratch, { recursive: true, force: true });
   });
 });
