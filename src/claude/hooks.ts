@@ -27,6 +27,7 @@ const READS_TRANSCRIPT: ReadonlySet<string> = new Set([
   "UserPromptSubmit",
   "Stop",
   "StopFailure",
+  "Interrupt",
   "SessionEnd",
 ]);
 
@@ -38,6 +39,7 @@ const HOOK_EVENTS = [
   "UserPromptSubmit",
   "Stop",
   "StopFailure",
+  "Interrupt",
   "SubagentStart",
   "SubagentStop",
   "SessionEnd",

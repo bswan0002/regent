@@ -100,15 +100,27 @@ describe("the adapter plugin", () => {
   );
 
   it("registers the hook script for every event the daemon reads", () => {
-    const hooks = JSON.parse(
-      NodeFS.readFileSync(NodePath.join(NodePath.dirname(HOOK_SCRIPT), "hooks.json"), "utf8"),
-    ).hooks as Record<string, Array<{ hooks: Array<{ command: string }> }>>;
+    const hooksOf = (file: string) =>
+      JSON.parse(NodeFS.readFileSync(file, "utf8")).hooks as Record<
+        string,
+        Array<{ hooks: Array<{ command: string }> }>
+      >;
+    const plugin = NodePath.dirname(NodePath.dirname(HOOK_SCRIPT));
+    // `Interrupt` is in a file of its own, which the manifest names (#494).
+    const extra = JSON.parse(
+      NodeFS.readFileSync(NodePath.join(plugin, ".claude-plugin", "plugin.json"), "utf8"),
+    ).hooks as string;
+    const standard = hooksOf(NodePath.join(plugin, "hooks", "hooks.json"));
+    const interrupt = hooksOf(NodePath.join(plugin, extra));
+    expect(Object.keys(interrupt)).toEqual(["Interrupt"]);
+    const hooks = { ...standard, ...interrupt };
     for (const [event, entries] of Object.entries(hooks)) {
       expect(entries[0]!.hooks[0]!.command).toBe(
         `perl "\${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl" ${event}`,
       );
     }
     expect(Object.keys(hooks).toSorted()).toEqual([
+      "Interrupt",
       "PermissionRequest",
       "SessionEnd",
       "SessionStart",

@@ -23,3 +23,12 @@ The hook waits for the Daemon's answer only so that hook events reach the Daemon
 Until #81 the wait was shorter than it looked. The deadline counted whole seconds (Perl's `time`), so a welcome that arrived just after a second ticked over left no time for the result. Under load the hook then gave up after a few milliseconds. It now uses a monotonic clock with fractions of a second.
 
 Tests set `REGENT_HOOK_TIMEOUT` (seconds) to wait almost as long as a test may run. A test reads a hook's effect once the hook exits, so the hook's exit must mean the Daemon committed the event, however slow a loaded machine makes the Daemon. Only tests set it.
+
+## Amendment: an interrupt ends an Attached turn through the `Interrupt` hook (ticket #494)
+
+From Claude Code 2.1.335, the first consequence above is no longer true for an Attached TUI. Claude Code fires an `Interrupt` hook when an interrupt ends the main turn. The hook carries the turn's `prompt_id`, as `Stop` does. Esc, Ctrl+C, a declined permission prompt, and a rewind each fire it. A TUI that is exiting does not, and neither does an interrupt after which the work goes on by itself. The plugin sends `Interrupt` along the Stop hook's path, and the Daemon ends the turn `${thread}:${prompt_id}` as `interrupted`. It holds nothing: what waits is delivered as it is to an idle Thread, so a Reply wakes the Thread. A turn the hook ended is no longer open, so the next prompt and `SessionEnd` end nothing a second time.
+
+- The fallback stays: a turn still open at the next prompt or at `SessionEnd` was interrupted. It covers Claude Code before 2.1.335 and a TUI that is killed or closed mid-turn.
+- Only an Attached holder's `Interrupt` counts. An SDK `interrupt()` fires the hook too, but Headless, the SDK result already reports the interrupt and tells whether regent asked for it.
+- `Interrupt` is in its own hooks file, which `plugin.json` names. Claude Code 2.1.0 refuses a hooks file that names an event it does not know, and loads each file separately. So there only the `Interrupt` file fails to load, with a plugin error, and the other hooks still run. Claude Code 2.1.334 (the oldest checked after 2.1.0) drops an unknown event and loads the rest.
+- The plugin's mod could report the same end with `turn.complete{reason: 'aborted'}`. The hook needs no mod support, and it names the turn as `Stop` does.
