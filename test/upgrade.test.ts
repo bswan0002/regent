@@ -10,7 +10,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { installPaths, readLiveInstall, versionDir } from "../src/install/installHome.ts";
+import {
+  installPaths,
+  packageRoot,
+  readLiveInstall,
+  versionDir,
+} from "../src/install/installHome.ts";
+import { ENTRIES } from "../src/regentFiles.ts";
 import {
   type Build,
   processRun,
@@ -215,18 +221,15 @@ describe("regent upgrade", () => {
         yield* upgrade(request(first, { restart: false }));
         // A TUI attached now runs the first build's channel server, as the daemon named it.
         const server = NodePath.join(
-          NodeFS.realpathSync(versionDir(paths, first)),
-          "lib",
-          "node_modules",
-          "regent",
-          "channel-server.js",
+          packageRoot(NodeFS.realpathSync(versionDir(paths, first))),
+          `${ENTRIES.claudeChannel}.js`,
         );
+        NodeFS.mkdirSync(NodePath.dirname(server), { recursive: true });
         NodeFS.writeFileSync(server, "setInterval(() => {}, 1000);\n");
         const adapter = yield* Effect.acquireRelease(
           Effect.sync(() =>
             NodeChildProcess.spawn(process.execPath, [server], { stdio: "ignore" }),
           ),
-          // The pid this test spawned, and no other.
           (child) => Effect.sync(() => child.kill()),
         );
         yield* Effect.callback<void>((resume) => {
@@ -238,7 +241,7 @@ describe("regent upgrade", () => {
         const last = yield* upgrade(request(fourth, { restart: false }));
 
         expect(last.pruned).toEqual([second]);
-        expect(last.inUse).toEqual([first]);
+        expect(last.keptRunning).toEqual([first]);
         expect(NodeFS.readdirSync(paths.versions).toSorted()).toEqual(
           [first, third, fourth].toSorted(),
         );

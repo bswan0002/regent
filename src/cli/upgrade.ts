@@ -91,9 +91,10 @@ const formatResult = (result: UpgradeResult): string => {
               : `It replaces ${describeBuild(from.build)}, which stays installed: \`regent upgrade ${from.id}\` switches back.`,
         ]),
     ...(result.pruned.length > 0 ? [`Removed old builds: ${result.pruned.join(", ")}.`] : []),
-    ...(result.inUse.length > 0
-      ? [`Kept old builds a running process still runs from: ${result.inUse.join(", ")}.`]
+    ...(result.keptRunning.length > 0
+      ? [`Kept old builds a running process runs from: ${result.keptRunning.join(", ")}.`]
       : []),
+    ...(result.pruneSkipped === undefined ? [] : [`Removed no old build: ${result.pruneSkipped}.`]),
     ...(result.restart === undefined
       ? ["The daemon was not restarted; `regent daemon restart` moves it to the new build."]
       : restartLines(result, result.restart)),

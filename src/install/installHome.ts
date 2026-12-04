@@ -120,24 +120,20 @@ export const installedBuilds = (paths: InstallPaths): ReadonlyArray<string> => {
 };
 
 /**
- * The installed builds a running process still runs from (#583), read off the process table's
- * command lines: the daemon, and each adapter a daemon launched, start from a build's real
- * directory, as `REGENT_ROOT` resolves it, so a long-attached TUI's channel server names the build
- * whose daemon launched it. A command line that names a build only through `current` is not
- * counted; the live build is kept anyway.
+ * Which of the builds `ids` a running process runs from (#583), given every process's command
+ * line. A daemon launches each adapter from its build's real directory (`REGENT_ROOT`), so an
+ * attached TUI's channel server names the build whose daemon launched it. A process named only
+ * through `current` is not seen.
  */
 export const buildsInUse = (
   paths: InstallPaths,
+  ids: ReadonlyArray<string>,
   commands: ReadonlyArray<string>,
 ): ReadonlyArray<string> => {
-  const installed = installedBuilds(paths);
-  const roots = [paths.versions];
-  try {
-    roots.push(NodeFS.realpathSync(paths.versions));
-  } catch {
-    // No builds directory: nothing is installed, so nothing is in use.
-  }
-  return installed.filter((id) =>
+  const roots = NodeFS.existsSync(paths.versions)
+    ? [paths.versions, NodeFS.realpathSync(paths.versions)]
+    : [];
+  return ids.filter((id) =>
     roots.some((root) => {
       const dir = `${NodePath.join(root, id)}${NodePath.sep}`;
       return commands.some((command) => command.includes(dir));

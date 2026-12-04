@@ -100,11 +100,10 @@ export interface UpgradeResult {
   readonly built: boolean;
   /** The builds this upgrade removed. */
   readonly pruned: ReadonlyArray<string>;
-  /**
-   * Builds other than the live one and the one it replaced that it kept because a running process
-   * still runs from them (#583): a daemon, or an attached TUI's channel server.
-   */
-  readonly inUse: ReadonlyArray<string>;
+  /** Builds besides the live one and the one it replaced, kept since a process runs them (#583). */
+  readonly keptRunning: ReadonlyArray<string>;
+  /** Why no build was removed, when the running processes could not be listed. */
+  readonly pruneSkipped: string | undefined;
   /** Undefined when the request asked for no restart. */
   readonly restart: RestartReport | undefined;
   /** The restart refused, so `current` was put back to `from`, which the daemon still runs. */
@@ -284,44 +283,46 @@ const makeLive = (paths: InstallPaths, id: string) =>
     ),
   );
 
-/** Every running process's command line, or undefined when `ps` cannot say. */
-const processCommands = (): ReadonlyArray<string> | undefined => {
-  try {
-    return NodeChildProcess.execFileSync("ps", ["-A", "-ww", "-o", "args="], {
-      encoding: "utf8",
-      maxBuffer: 64 * 1024 * 1024,
-      stdio: ["ignore", "pipe", "ignore"],
-    }).split("\n");
-  } catch {
-    return undefined;
-  }
-};
+const processCommands = () =>
+  Effect.try({
+    try: () =>
+      NodeChildProcess.execFileSync("ps", ["-A", "-ww", "-o", "args="], {
+        encoding: "utf8",
+        maxBuffer: 64 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "ignore"],
+      }).split("\n"),
+    catch: (error) => String(error),
+  });
 
 /**
  * Removes builds beyond the `keep` most recently live. It never removes the live build, the one
- * it replaced, which the rollback names, or one a running process still runs from (#583): a TUI
- * attached before an earlier upgrade still runs the channel server of the build whose daemon
- * launched it. Those count toward `keep`. When it cannot read the running processes it removes
- * nothing.
+ * it replaced, which the rollback names, or one a running process runs from (#583), and those
+ * count toward `keep`. It removes nothing when it cannot list the running processes.
  */
 const prune = Effect.fn("upgrade.prune")(function* (
   request: UpgradeRequest,
   kept: ReadonlyArray<string>,
 ) {
   const { paths, keep } = request;
-  const commands = processCommands();
-  if (commands === undefined) {
-    yield* request.progress("Could not list the running processes, so no old build was removed.");
-    return { pruned: [], inUse: [] };
+  const commands = yield* Effect.result(processCommands());
+  if (commands._tag === "Failure") {
+    return {
+      pruned: [],
+      keptRunning: [],
+      pruneSkipped: `the running processes could not be listed: ${commands.failure}`,
+    };
   }
-  const inUse = buildsInUse(paths, commands).filter((id) => !kept.includes(id));
-  const keeps = [...kept, ...inUse];
   return yield* sync("removing old builds", () => {
-    const pruned = installedBuilds(paths)
+    const installed = installedBuilds(paths);
+    const keptRunning = buildsInUse(paths, installed, commands.success).filter(
+      (id) => !kept.includes(id),
+    );
+    const keeps = [...kept, ...keptRunning];
+    const pruned = installed
       .filter((id) => !keeps.includes(id))
       .slice(Math.max(0, keep - keeps.length));
     for (const id of pruned) NodeFS.rmSync(versionDir(paths, id), { recursive: true, force: true });
-    return { pruned, inUse };
+    return { pruned, keptRunning, pruneSkipped: undefined };
   });
 });
 
@@ -481,14 +482,13 @@ export const upgrade = Effect.fn("upgrade")(function* (request: UpgradeRequest) 
   }
   const kept = from === undefined || from.id === id ? [id] : [id, from.id];
   if (!request.restart) {
-    const { pruned, inUse } = yield* prune(request, kept);
+    const pruned = yield* prune(request, kept);
     return {
       from,
       to,
       commit,
       built,
-      pruned,
-      inUse,
+      ...pruned,
       restart: undefined,
       reverted: false,
     } satisfies UpgradeResult;
@@ -515,19 +515,19 @@ export const upgrade = Effect.fn("upgrade")(function* (request: UpgradeRequest) 
       commit,
       built,
       pruned: [],
-      inUse: [],
+      keptRunning: [],
+      pruneSkipped: undefined,
       restart,
       reverted: true,
     } satisfies UpgradeResult;
   }
-  const { pruned, inUse } = yield* prune(request, kept);
+  const pruned = yield* prune(request, kept);
   return {
     from,
     to,
     commit,
     built,
-    pruned,
-    inUse,
+    ...pruned,
     restart,
     reverted: false,
   } satisfies UpgradeResult;
