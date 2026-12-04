@@ -132,7 +132,7 @@ import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
-import { AttachAdapter, AttachEnded, attachEnded, detach } from "./detach.ts";
+import { AttachAdapter, AttachClosing, AttachEnded, attachEnded, detach } from "./detach.ts";
 import {
   decodeLayout,
   type LayoutExecutor,
@@ -203,11 +203,6 @@ const AttachHere = eventDefinition("attach.here", { payload: Schema.Struct({}) }
 const AttachServing = eventDefinition("attach.serving", {
   payload: Schema.Struct({ endpoint: Schema.String }),
 });
-/** `regent detach` asked the wrapper to close the TUI. */
-const AttachClosing = eventDefinition("attach.closing", {
-  payload: Schema.Struct({ requestedBy: RequestedBy, hook: Schema.optionalKey(HookPrincipal) }),
-});
-
 /** How often the daemon checks that each running attach's TUI is still alive. */
 const PID_WATCH_INTERVAL = Duration.seconds(2);
 

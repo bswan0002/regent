@@ -13,13 +13,17 @@ import type { Continuations } from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
 import type { Inbox } from "../headless/inbox.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
-import { DetachResult, EndedAttach, type HookAttach } from "./operations.ts";
+import { DetachResult, EndedAttach, type HookAttach, RequestedBy } from "./operations.ts";
 
 // Attach's events that more than the attach module emits. Their projectors are the attach
 // module's.
 /** The attach is over: the Thread is headless again. */
 export const AttachEnded = eventDefinition("attach.ended", {
   payload: Schema.Struct({ detail: Schema.String, attach: EndedAttach }),
+});
+/** `regent detach`, or an archive (#513), asked the wrapper to close the TUI. */
+export const AttachClosing = eventDefinition("attach.closing", {
+  payload: Schema.Struct({ requestedBy: RequestedBy, hook: Schema.optionalKey(HookPrincipal) }),
 });
 /** The Thread's live adapter changed: a connection id, or null when none is registered. */
 export const AttachAdapter = eventDefinition("attach.adapter", {

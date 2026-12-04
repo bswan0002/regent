@@ -530,18 +530,32 @@ const ArchiveBusy = Schema.Struct({
 });
 export type ArchiveBusy = typeof ArchiveBusy.Type;
 
+/** A Thread an archive is closing the TUI of (#513). */
+const ArchiveDetaching = Schema.Struct({
+  id: Schema.String,
+  /** `project/name`. */
+  thread: Schema.String,
+});
+export type ArchiveDetaching = typeof ArchiveDetaching.Type;
+
 export const ArchiveResult = Schema.Struct({
   /**
-   * `archived`; or, only with `ifIdle`, `busy` when work kept every Thread live, and
-   * `already-archived` when there was nothing to do.
+   * `archived`; or, only with `ifIdle` or `retry`, `already-archived` when there was nothing to
+   * do; only with `ifIdle`, `busy` when work kept every Thread live; only with `detach`,
+   * `detaching` when attached Threads kept every Thread live and their TUIs are closing.
    */
-  outcome: Schema.Literals(["archived", "busy", "already-archived"]),
+  outcome: Schema.Literals(["archived", "busy", "already-archived", "detaching"]),
   /** Every Thread archived. */
   archived: Schema.Array(ThreadView),
   /** Messages that were waiting in the inbox and will not be delivered. */
   failedMessages: Schema.Array(FailedMessage),
   /** Why nothing was archived, for each Thread the archive would reach, children first. */
   busy: Schema.Array(ArchiveBusy),
+  /**
+   * With `detaching`, the attached Threads whose TUIs are closing, children first. Archive again
+   * once each has detached.
+   */
+  detaching: Schema.optionalKey(Schema.Array(ArchiveDetaching)),
 });
 export type ArchiveResult = typeof ArchiveResult.Type;
 
@@ -549,6 +563,21 @@ export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
   payload: Schema.Struct({
     /** `regent archive --if-idle` (#174). */
     ifIdle: Schema.optionalKey(Schema.Boolean),
+    /**
+     * `regent archive --force` (#513): a hook's or an agent's archive closes the TUIs of attached
+     * Threads, even one the human opened or typed in. The human's archive closes them without it.
+     */
+    force: Schema.optionalKey(Schema.Boolean),
+    /**
+     * The caller waits for closing TUIs (#513): an attached Thread the speaker may close is
+     * `detaching`, not refused. Without it, as an older client asks, any attached Thread refuses.
+     */
+    detach: Schema.optionalKey(Schema.Boolean),
+    /**
+     * The archive again after its TUIs closed: a Thread already archived is `already-archived`,
+     * not refused, since a `post-detach` hook may have archived it meanwhile.
+     */
+    retry: Schema.optionalKey(Schema.Boolean),
     /** An agent's credentials, when an agent asks: it may archive only its descendants. */
     from: Schema.optionalKey(AgentCredentials),
   }),
