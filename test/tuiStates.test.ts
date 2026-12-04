@@ -196,7 +196,7 @@ describe("regent tui's status line", () => {
       // Input is read in order, so once the second move shows, the keys before it were read too.
       yield* tui.press(KEYS.down);
       yield* tui.renders("the selection moved", () =>
-        tui.lines().some((line) => line.startsWith("›") && line.includes("fix-peek-scroll")),
+        tui.lines().some((line) => line.startsWith("▌") && line.includes("fix-peek-scroll")),
       );
       expect(text()).toContain(" ✗ Peek failed: no window");
 

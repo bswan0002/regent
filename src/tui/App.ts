@@ -1,11 +1,10 @@
 /**
  * `regent tui` (#54, #161): a live tree of the fleet, scoped to its own project or every one. One
- * tree per project, children under their parent. A wide terminal gets a row per Thread with its
- * role, harness, mode, turn state, inbox and held counts, attention marker, and the Request it
- * serves; a narrow pane gets one compact line per Thread. The footer fits the selected row's key
- * hints and the open attention count to the width, and `?` opens help in place of the body
- * (`help.ts`). While attention items are open the TUI reports Rex Program Status `blocked`
- * (`programStatus.ts`).
+ * tree per project, children under their parent. Each Thread gets a glyph-first row that reads at
+ * any width: its state glyph, name, and badges, then its Request, role, harness, and age as width
+ * allows (`rows.ts`). The footer fits the selected row's key hints and the open attention count
+ * to the width, and `?` opens help in place of the body (`help.ts`). While attention items are
+ * open the TUI reports Rex Program Status `blocked` (`programStatus.ts`).
  *
  * It is a pure client of the daemon socket: everything it shows comes from the `fleet` stream
  * (`feed`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
@@ -47,7 +46,7 @@ import {
   keyOf,
   type Selected,
 } from "./bindings.ts";
-import { Body, bodyHeadingLines } from "./body.ts";
+import { Body } from "./body.ts";
 import { Footer, withAttention } from "./footer.ts";
 import { HEADER_LINES, Header, talliesOf } from "./header.ts";
 import { Help, helpScrollMax } from "./help.ts";
@@ -93,9 +92,6 @@ export interface AppProps {
   /** How long the fleet may lag an attach's reply, in milliseconds. */
   readonly openingGraceMs?: number;
 }
-
-/** Below about this many columns, each Thread gets one compact line instead of a table row. */
-const NARROW_BELOW = 60;
 
 /**
  * The first list row shown: the last one unless the selection has left the `height` rows shown
@@ -170,7 +166,6 @@ export const App = ({
   const [help, setHelp] = useState(false);
   const [helpOffset, setHelpOffset] = useState(0);
   const project = everyProject ? null : home;
-  const narrow = columns < NARROW_BELOW;
 
   useEffect(() => {
     setFleet(emptyFleet);
@@ -249,7 +244,7 @@ export const App = ({
   const firstShown = firstShownFor(lastFirstShown, selectedRow, listHeight, rows.length);
   if (firstShown !== lastFirstShown) setFirstShown(firstShown);
   // The screen rows above the list.
-  const listStart = HEADER_LINES + lostLines(ended) + bodyHeadingLines(narrow, rows.length);
+  const listStart = HEADER_LINES + lostLines(ended);
 
   /**
    * Puts an action's outcome up in place of `asked`, its busy status, or of nothing once a key
@@ -401,10 +396,10 @@ export const App = ({
         })
       : h(Body, {
           rows,
+          threads: fleet.threads,
           firstShown,
           listHeight,
           selected: current === undefined ? null : rowKey(current),
-          narrow,
           columns,
           now: clock,
           notice: noticeLines({ loaded: fleet.loaded, lost: ended, rows: rows.length, project }),

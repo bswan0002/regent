@@ -1,18 +1,7 @@
 /**
  * The TUI's theme (spec `docs/research/tui-redesign.md`, Theme): the only TUI module that names a
- * colour. The values are what the TUI drew before the redesign, because #542 changes nothing on
- * screen; the redesigned sections switch to the spec's:
- *
- * | Role      | Now               | Spec                 |
- * | --------- | ----------------- | -------------------- |
- * | accent    | `blue`            | `blueBright`         |
- * | muted     | `gray`            | `gray`               |
- * | faint     | dim               | `gray` + dim         |
- * | ok        | `green`           | `greenBright`        |
- * | info      | `cyan`            | `cyanBright`         |
- * | warn      | `yellow`          | `yellowBright`       |
- * | err       | `red`             | `redBright`          |
- * | selection | inverse video     | `#2c313a` background |
+ * colour. Each role maps to one of the terminal's 16 ANSI colours, so the TUI follows Rex's theme
+ * or any terminal's; the selection tint is the only truecolor value.
  */
 
 export type Role =
@@ -30,17 +19,16 @@ export interface RoleStyle {
   readonly color?: string;
   readonly backgroundColor?: string;
   readonly dimColor?: boolean;
-  readonly inverse?: boolean;
 }
 
 export const theme: Readonly<Record<Role, RoleStyle>> = {
-  accent: { color: "blue" },
+  accent: { color: "blueBright" },
   text: {},
   muted: { color: "gray" },
-  faint: { dimColor: true },
-  ok: { color: "green" },
-  info: { color: "cyan" },
-  warn: { color: "yellow" },
-  err: { color: "red" },
-  selection: { inverse: true },
+  faint: { color: "gray", dimColor: true },
+  ok: { color: "greenBright" },
+  info: { color: "cyanBright" },
+  warn: { color: "yellowBright" },
+  err: { color: "redBright" },
+  selection: { backgroundColor: "#2c313a" },
 };

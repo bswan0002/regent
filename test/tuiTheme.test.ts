@@ -1,5 +1,5 @@
 /**
- * The TUI's theme (#542): the theme module maps each role to an Ink style, and no other TUI module
+ * The TUI's theme (#542, #544): the theme module maps each role to an Ink style, and no other TUI module
  * names a colour, so restyling the TUI changes `theme.ts` alone.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -19,6 +19,20 @@ describe("the TUI's theme", () => {
     expect(Object.keys(theme).sort()).toEqual(
       ["accent", "err", "faint", "info", "muted", "ok", "selection", "text", "warn"].sort(),
     );
+  });
+
+  it("maps the roles to the spec's colours, with a tint for the selection, not inverse video", () => {
+    expect(theme).toEqual({
+      accent: { color: "blueBright" },
+      text: {},
+      muted: { color: "gray" },
+      faint: { color: "gray", dimColor: true },
+      ok: { color: "greenBright" },
+      info: { color: "cyanBright" },
+      warn: { color: "yellowBright" },
+      err: { color: "redBright" },
+      selection: { backgroundColor: "#2c313a" },
+    });
   });
 
   it("is the only TUI module that names a colour", () => {

@@ -31,6 +31,9 @@ const KEYS = { down: "\u001B[B", up: "\u001B[A", left: "\u001B[D", right: "\u001
 const OPENED_AT_CLOCK = Date.parse("2026-01-01T00:00:00Z");
 const PI_PROJECT = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n`;
 
+/** A Thread's row: the selection bar, tree guides, state glyph, then its name. */
+const ROW_NAME = /^[▌ ] (?:[├└│] | {2})*[●◐○◌■✓] (\S+)/;
+
 /** The frame without the ANSI styling Ink may add. */
 const plain = (frame: string | undefined) => (frame ?? "").replace(/\u001B\[[0-9;]*m/g, "");
 
@@ -155,14 +158,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
     /** The frame's words, as wrapped lines read on. */
     const text = () => lines().join(" ");
     /** The frame's line for a Thread, by name. */
-    const row = (name: string) =>
-      lines().find(
-        (line) =>
-          line
-            .slice(2)
-            .replace(/^[\s▾▸]+/, "")
-            .split(/\s+/)[0] === name,
-      );
+    const row = (name: string) => lines().find((line) => ROW_NAME.exec(line)?.[1] === name);
     const press = (key: string) => Effect.sync(() => app.stdin.write(key));
     /** The 1-based screen row of the frame's first line that matches: the frame fills the screen. */
     const screenRow = (matches: (line: string) => boolean) => {
@@ -229,7 +225,7 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture, { home: null });
       yield* tui.renders("lead's row", () => tui.row("lead") !== undefined);
       expect(tui.lines()[0]).toMatch(/^ regent · all projects {3}Fleet {2}Inbox\b/);
-      expect(tui.frame()).toContain("alpha (1)");
+      expect(tui.frame()).toContain(" ▾ alpha  1");
       expect(tui.footer()).not.toMatch(/!\d+ open/);
 
       yield* link.delegate({ task: "Count the files.\nThen report." });
@@ -241,28 +237,28 @@ describe("regent tui", () => {
       yield* tui.renders(
         "the child's task under a waiting lead",
         () =>
-          tui.row("general-1")?.includes("Count the files. · ") === true &&
-          tui.row("lead")?.includes("waiting") === true,
+          tui.row("general-1")?.includes("Count the files.") === true &&
+          tui.row("lead")?.includes("◐") === true,
       );
-      const lines = tui.frame().split("\n");
-      const leadLine = lines.findIndex((line) => line.includes("lead "));
-      // The child is indented under its parent, which shows it can collapse.
-      expect(lines[leadLine]).toMatch(/^› ▾ lead\s+general\s+pi\s+headless\s+waiting\s+0$/);
+      const lines = tui.lines();
+      const leadLine = lines.indexOf(tui.row("lead")!);
+      // The child sits under its parent's guide, with its Request, harness, and the Request's age.
+      expect(lines[leadLine]).toMatch(/^▌ ◐ lead\s+pi\s*$/);
       expect(lines[leadLine + 1]).toMatch(
-        /^ {4}  general-1\s+general\s+pi\s+headless\s+\S+\s+\d+\s+Count the files\. · \S+ from lead$/,
+        /^ {2}└ [●◐○◌■] general-1 {2}Count the files\.\s+pi\s+\d+[smhd]$/,
       );
 
       yield* piTurn(childProcess, "There are 42.");
       yield* tui.renders(
         "lead no longer waiting and the child's task done",
         () =>
-          tui.row("lead")?.includes("waiting") === false &&
+          tui.row("lead")?.includes("◐") === false &&
           tui.row("general-1")?.includes("Count the files.") === false,
       );
 
       yield* regent.archive(child.id);
       yield* tui.renders("the archived child gone", () => tui.row("general-1") === undefined);
-      expect(tui.row("lead")).toMatch(/^› {3}lead\s/);
+      expect(tui.row("lead")).toMatch(/^▌ [●◐○◌■] lead\s/);
     }).pipe(Effect.scoped),
   );
 
@@ -285,7 +281,7 @@ describe("regent tui", () => {
 
       // Down selects the child; `v` opens peek on it, floating over the TUI's tab.
       yield* tui.press(KEYS.down);
-      yield* tui.renders("scout selected", () => tui.row("scout")?.startsWith("›") === true);
+      yield* tui.renders("scout selected", () => tui.row("scout")?.startsWith("▌") === true);
       yield* tui.press("v");
       yield* tui.peeked(1);
       expect(tui.rex.peeks[0]).toEqual({
@@ -307,10 +303,10 @@ describe("regent tui", () => {
 
       // Left on a child selects its parent; left again collapses the parent's subtree.
       yield* tui.press(KEYS.left);
-      yield* tui.renders("lead selected", () => tui.row("lead")?.startsWith("›") === true);
+      yield* tui.renders("lead selected", () => tui.row("lead")?.startsWith("▌") === true);
       yield* tui.press(KEYS.left);
       yield* tui.renders("lead collapsed", () => tui.row("scout") === undefined);
-      expect(tui.row("lead")).toMatch(/^› ▸ lead \(\+1\)/);
+      expect(tui.row("lead")).toMatch(/^▌ [●◐○◌■] lead \+1\b/);
       yield* tui.press(KEYS.right);
       yield* tui.renders("lead expanded", () => tui.row("scout") !== undefined);
 
@@ -318,10 +314,7 @@ describe("regent tui", () => {
       yield* regent.archive(started.thread.id);
       yield* tui.renders("the archived scout gone", () => tui.row("scout") === undefined);
       yield* tui.press("a");
-      yield* tui.renders(
-        "scout's archived row",
-        () => tui.row("scout")?.includes("archived") === true,
-      );
+      yield* tui.renders("scout's archived row", () => tui.row("scout") !== undefined);
       expect(tui.frame()).toContain("+archived");
     }).pipe(Effect.scoped),
   );
@@ -353,8 +346,7 @@ describe("regent tui", () => {
           yield* verbs.human.settle({ thread: { ref: ids.get(name)! } });
         }
         const tui = yield* renderTui(fixture);
-        const foldLine = () =>
-          tui.lines().find((line) => line.includes(" settled") && !line.includes("THREAD"));
+        const foldLine = () => tui.lines().find((line) => /\d+ settled/.test(line));
         yield* tui.renders("the folded line", () => foldLine()?.includes("3 settled") === true);
         expect(tui.row("busy")).toBeDefined();
         for (const name of ["kid-1", "kid-2", "kid-3"]) expect(tui.row(name)).toBeUndefined();
@@ -363,30 +355,30 @@ describe("regent tui", () => {
         expect(tui.footer()).not.toContain("u unsettle");
         // The live child, then the fold, both under lead.
         const lines = tui.lines();
-        const leadLine = lines.findIndex((line) => line.includes("lead "));
-        expect(lines[leadLine + 1]).toMatch(/^ {4} {2}busy\s/);
-        expect(lines[leadLine + 2]).toMatch(/^ {4}▸ 3 settled$/);
+        const leadLine = lines.indexOf(tui.row("lead")!);
+        expect(lines[leadLine + 1]).toMatch(/^ {2}├ [●◐○◌■] busy\s/);
+        expect(lines[leadLine + 2]).toMatch(/^ {2}└ ▸ 3 settled$/);
 
         // The line is selectable, and space expands it.
         yield* tui.press(KEYS.down);
-        yield* tui.renders("busy selected", () => tui.row("busy")?.startsWith("›") === true);
+        yield* tui.renders("busy selected", () => tui.row("busy")?.startsWith("▌") === true);
         yield* tui.press(KEYS.down);
-        yield* tui.renders("the fold selected", () => foldLine()?.startsWith("›") === true);
+        yield* tui.renders("the fold selected", () => foldLine()?.startsWith("▌") === true);
         expect(tui.footer()).toMatch(/^ ⏎ show settled {2}←→ fold /);
         yield* tui.press(" ");
         yield* tui.renders("the settled children", () => tui.row("kid-1") !== undefined);
-        expect(foldLine()).toMatch(/^› {3}▾ 3 settled$/);
-        expect(tui.row("kid-2")).toMatch(/^ {6} {2}kid-2\s+general\s+pi\s+settled\s/);
+        expect(foldLine()).toMatch(/^▌ └ ▾ 3 settled\s*$/);
+        expect(tui.row("kid-2")).toMatch(/^ {4}├ ✓ kid-2\s/);
 
         // u on a settled child puts it back in the tree.
         yield* tui.press(KEYS.down);
-        yield* tui.renders("kid-1 selected", () => tui.row("kid-1")?.startsWith("›") === true);
+        yield* tui.renders("kid-1 selected", () => tui.row("kid-1")?.startsWith("▌") === true);
         // And unsettle, not settle, on a settled one.
         expect(tui.footer()).toContain("u unsettle");
         expect(tui.footer()).not.toContain("s settle");
         yield* tui.press("u");
         yield* tui.renders("kid-1 back in play", () => foldLine()?.includes("2 settled") === true);
-        expect(tui.row("kid-1")).toMatch(/^› {5}kid-1\s+general\s+pi\s+headless\s/);
+        expect(tui.row("kid-1")).toMatch(/^▌ ├ [●◐○◌■] kid-1\s/);
         expect(tui.frame()).toContain("Unsettled kid-1.");
         expect((yield* fixture.regent.show("kid-1")).settledAt).toBeNull();
 
@@ -394,7 +386,7 @@ describe("regent tui", () => {
         yield* verbs.human.send({ to: { ref: ids.get("kid-2")! }, body: "One more thing." });
         yield* drain();
         yield* tui.renders("kid-2 back in play", () => foldLine()?.includes("1 settled") === true);
-        expect(tui.row("kid-2")).not.toMatch(/\ssettled\s/);
+        expect(tui.row("kid-2")).not.toContain("✓");
       }).pipe(Effect.scoped),
   );
 
@@ -417,7 +409,7 @@ describe("regent tui", () => {
         yield* drain();
         const tui = yield* renderTui(fixture);
         yield* tui.renders("c's row", () => tui.row("c") !== undefined);
-        const selected = (name: string) => tui.row(name)?.startsWith("›") === true;
+        const selected = (name: string) => tui.row(name)?.startsWith("▌") === true;
 
         yield* tui.press(KEYS.down);
         yield* tui.renders("a selected", () => selected("a"));
@@ -427,7 +419,7 @@ describe("regent tui", () => {
           () => selected("b") && tui.row("a") === undefined,
         );
         expect(tui.frame()).toContain("Settled a.");
-        expect(tui.frame()).toContain("▸ settled (1)");
+        expect(tui.frame()).toContain("▸ settled · 1");
         expect((yield* fixture.regent.show("a")).settledAt).not.toBeNull();
 
         // From the last live row, the selection wraps to the first.
@@ -438,7 +430,7 @@ describe("regent tui", () => {
           "scout selected and c folded away",
           () => selected("scout") && tui.row("c") === undefined,
         );
-        expect(tui.frame()).toContain("▸ settled (2)");
+        expect(tui.frame()).toContain("▸ settled · 2");
 
         // scout serves an open Request, so it stays, and so does the selection.
         yield* tui.press("s");
@@ -451,7 +443,7 @@ describe("regent tui", () => {
   );
 
   it.effect(
-    "keeps an archived Thread whose workspace was kept in sight, labelled, with its branch and marker",
+    "keeps an archived Thread whose workspace was kept in sight, with its attention marker",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
@@ -466,32 +458,19 @@ describe("regent tui", () => {
         );
         const settled = yield* regent.settled(started.thread.id);
         const tui = yield* renderTui(fixture);
-        yield* tui.renders(
-          "impl's branch",
-          () => tui.row("impl")?.includes("regent/impl") === true,
-        );
+        yield* tui.renders("impl's row", () => tui.row("impl") !== undefined);
 
         NodeFS.writeFileSync(NodePath.join(settled.path, "scratch.txt"), "unsaved\n");
         yield* regent.archive(started.thread.id);
         // Archived Threads are hidden, but this one waits on the user, so its row stays.
-        yield* tui.renders(
-          "impl's kept marker",
-          () => tui.row("impl")?.includes("(kept)") === true,
-        );
         // Two items: the kept workspace, and the user's failed Request (archiving fails it).
+        yield* tui.renders("impl's two items", () => / impl !2\b/.test(tui.row("impl") ?? ""));
         expect(tui.footer()).toContain("!2 open");
-        expect(tui.row("impl")).toMatch(
-          /\sarchived · workspace kept\s.*regent\/impl \(kept\)\s+!2$/,
-        );
         expect(tui.frame()).not.toContain("+archived");
 
         // The workspace goes, and the failed Request still waits on the user.
         yield* regent.removeWorkspace(started.thread.id, true);
-        yield* tui.renders(
-          "impl's row with its workspace removed",
-          () => tui.row("impl")?.includes("(removed)") === true,
-        );
-        expect(tui.row("impl")).toMatch(/\sarchived · needs you\s.*\s!1$/);
+        yield* tui.renders("impl's one item left", () => / impl !1\b/.test(tui.row("impl") ?? ""));
       }).pipe(Effect.scoped),
   );
 
@@ -519,15 +498,13 @@ describe("regent tui", () => {
 
       NodeFS.writeFileSync(NodePath.join(settled.path, "scratch.txt"), "unsaved\n");
       yield* regent.archive(started.thread.id);
-      yield* tui.renders(
-        "impl labelled as a kept workspace",
-        () => tui.row("impl")?.includes("archived · workspace kept") === true,
+      yield* tui.renders("impl's kept workspace item", () =>
+        / impl !1\b/.test(tui.row("impl") ?? ""),
       );
-      expect(tui.row("impl")).toMatch(/\s!1$/);
-      // A narrow pane, which has no MODE column, says it too.
+      // A narrow pane shows it too.
       yield* tui.resize(40);
-      yield* tui.renders("the narrow layout", () => !tui.frame().includes("HARNESS"));
-      expect(tui.row("impl")).toMatch(/impl ○ !1 archived · workspace kept$/);
+      yield* tui.renders("the narrow pane", () => tui.lines()[1] === "─".repeat(40));
+      expect(tui.row("impl")).toMatch(/^▌ [●◐○◌■] impl !1\s*$/);
 
       yield* regent.removeWorkspace(started.thread.id, true);
       yield* tui.renders("impl gone from the tree", () => tui.row("impl") === undefined);
@@ -551,7 +528,8 @@ describe("regent tui", () => {
       // The footer and the Thread's mark can land in separate frames, so wait for both.
       yield* tui.renders(
         "the open item in the footer and on the Thread",
-        () => tui.footer().includes("!1 open") && /\s!1$/.test(tui.row("general-1") ?? ""),
+        () =>
+          tui.footer().includes("!1 open") && / general-1 !1\b/.test(tui.row("general-1") ?? ""),
       );
     }).pipe(Effect.scoped),
   );
@@ -695,14 +673,14 @@ describe("regent tui", () => {
         yield* tui.press("p");
         yield* tui.renders("loose's row", () => tui.row("loose") !== undefined);
         const lines = tui.lines();
-        const heading = lines.findIndex((line) => line.includes("No project (1)"));
-        expect(heading).toBeGreaterThan(lines.findIndex((line) => line.includes("alpha (1)")));
+        const heading = lines.findIndex((line) => line.includes("▾ No project  1"));
+        expect(heading).toBeGreaterThan(lines.findIndex((line) => line.includes("▾ alpha  1")));
         expect(lines[heading + 1]).toBe(tui.row("loose"));
         expect(tui.text()).not.toContain("~");
 
         // v peeks on it with no project in the request.
         yield* tui.press(KEYS.down);
-        yield* tui.renders("loose selected", () => tui.row("loose")?.startsWith("›") === true);
+        yield* tui.renders("loose selected", () => tui.row("loose")?.startsWith("▌") === true);
         yield* tui.press("v");
         yield* tui.peeked(1);
         expect(tui.rex.peeks[0]!.request).toMatchObject({
@@ -726,7 +704,7 @@ describe("regent tui", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("fits a narrow pane with a line per Thread, and follows live resizes", () =>
+  it.effect("keeps glyph, name, and badges in a narrow pane, and follows live resizes", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { verbs, pi, drain } = fixture;
@@ -752,15 +730,16 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture, { columns: 40 });
       yield* tui.renders(
         "greeter's open item",
-        () => tui.row("greeter")?.endsWith("!1") === true && tui.footer().includes("!1"),
+        () => tui.row("greeter")?.endsWith(" !1") === true && tui.footer().includes("!1"),
       );
-      // A header with no room for the tallies, the tree with a state glyph per Thread, and a footer
-      // fitted to 40.
+      // A header with no room for the tallies, a row per Thread with its glyph and its Request's
+      // age, and a footer fitted to 40. The project's heading is left out, as the header names it.
       expect(tui.lines()[0]).toBe(" regent · alpha   Fleet  Inbox 1");
-      expect(tui.row("lead")).toMatch(/^› ▾ lead [●◐◌■○]$/);
-      expect(tui.row("scout")).toMatch(/^ {4}  scout [●◐◌■○]$/);
-      expect(tui.row("greeter")).toMatch(/^ {4}greeter [●◐◌■○] !1$/);
-      expect(tui.frame()).not.toContain("HARNESS");
+      expect(tui.lines()[2]).toBe(tui.row("lead"));
+      expect(tui.row("lead")).toMatch(/^▌ [●◐◌■○] lead\s*$/);
+      expect(tui.row("scout")).toMatch(/^ {2}└ [●◐◌■○] scout +\d+[smhd]$/);
+      expect(tui.row("greeter")).toMatch(/^ {2}[●◐◌■○] greeter !1$/);
+      expect(tui.row("scout")).not.toContain("Look around.");
       expect(tui.frame()).not.toContain("quit");
       expect(
         tui
@@ -770,13 +749,16 @@ describe("regent tui", () => {
       ).toBe(` ⏎ open  !1 open  v peek${" ".repeat(9)}? help`);
       expect(Math.max(...tui.lines().map((line) => line.length))).toBeLessThanOrEqual(40);
 
-      // Widening the pane brings the full table back; narrowing it again goes back.
+      // Widening the pane adds the Request and the harness; narrowing it again drops them.
       yield* tui.resize(100);
-      yield* tui.renders("the full table", () => tui.frame().includes("HARNESS"));
+      yield* tui.renders("the Request and the harness", () =>
+        / {2}Look around\.\s+pi\s+\d+[smhd]$/.test(tui.row("scout") ?? ""),
+      );
       expect(tui.lines()[0]).toMatch(/^ regent · alpha {3}Fleet {2}Inbox 1 {3,}[●◐◌■] \d [a-z]/);
-      expect(tui.row("lead")).toMatch(/^› ▾ lead\s+general\s+pi\s+headless\s/);
+      expect(tui.row("lead")).toMatch(/^▌ [●◐◌■○] lead\s+pi\s*$/);
       yield* tui.resize(50);
-      yield* tui.renders("the narrow layout", () => !tui.frame().includes("HARNESS"));
+      yield* tui.renders("the narrow rows", () => !/ pi\b/.test(tui.row("lead") ?? " pi"));
+      expect(tui.row("scout")).toMatch(/^ {2}└ [●◐◌■○] scout +\d+[smhd]$/);
     }).pipe(Effect.scoped),
   );
 
@@ -839,10 +821,7 @@ describe("regent tui", () => {
       yield* tui.renders("the attach's status", () =>
         tui.text().includes(`Opening ${thread.name} in Rex session alpha-rex`),
       );
-      yield* tui.renders(
-        "the Thread attaching",
-        () => tui.row(thread.name)?.includes("attached") === true,
-      );
+      yield* tui.renders("the Thread attaching", () => /[◆◇]/.test(tui.row(thread.name) ?? ""));
 
       // Its pane closes before the TUI starts.
       const wrapper = fixture.wrapperFor(layout.opens[0]!.request);
@@ -875,7 +854,7 @@ describe("regent tui", () => {
       expect((yield* regent.show(thread.id)).attach).toBeNull();
       yield* tui.renders(
         "the Thread headless",
-        () => tui.row(thread.name)?.includes("headless") === true,
+        () => tui.row(thread.name) !== undefined && !/[◆◇]/.test(tui.row(thread.name)!),
       );
       expect(tui.text()).toContain(`Opening ${thread.name}…`);
 
@@ -914,7 +893,7 @@ describe("regent tui", () => {
       yield* tui.press("a");
       yield* tui.renders(
         "the Thread's archived row",
-        () => tui.row(thread.name)?.includes("archived") === true,
+        () => tui.frame().includes("+archived") && tui.row(thread.name) !== undefined,
       );
       yield* tui.press(KEYS.enter);
       yield* tui.renders("the daemon's refusal", () =>
@@ -1049,7 +1028,7 @@ describe("regent tui", () => {
       // In the wide layout too, where the click lands past the name; the Thread is open, so it is
       // focused.
       yield* tui.resize(100);
-      yield* tui.renders("the full table", () => tui.frame().includes("HARNESS"));
+      yield* tui.renders("the wide layout", () => tui.lines()[1] === "─".repeat(100));
       yield* tui.click(tui.rowOf(thread.name), 60);
       yield* tui.renders("the focus's status", () => tui.text().includes(`Focused ${thread.name}`));
       yield* drain();
@@ -1097,15 +1076,15 @@ describe("regent tui", () => {
         name: "scout",
         parent: { ref: lead.id },
       });
-      const tui = yield* renderTui(fixture, { columns: 40 });
+      const tui = yield* renderTui(fixture, { columns: 40, all: true });
       yield* tui.renders("scout's row", () => tui.row("scout") !== undefined);
-      const header = () => tui.screenRow((line) => line.includes("alpha (2)"));
-      expect(tui.lines()[header() - 1]).toBe("▾ alpha (2)");
+      const header = () => tui.screenRow((line) => line.includes("alpha  2"));
+      expect(tui.lines()[header() - 1]).toMatch(/^ ▾ alpha {2}2\b/);
 
       yield* tui.click(header());
       yield* tui.renders("alpha collapsed", () => tui.row("lead") === undefined);
       expect(tui.row("scout")).toBeUndefined();
-      expect(tui.lines()[header() - 1]).toBe("▸ alpha (2)");
+      expect(tui.lines()[header() - 1]).toMatch(/^ ▸ alpha {2}2\b/);
 
       yield* tui.click(header());
       yield* tui.renders(
@@ -1124,7 +1103,7 @@ describe("regent tui", () => {
       const names = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
       for (const name of names)
         yield* verbs.human.create({ where: { project: "alpha" }, name: name });
-      // Header, project, 8 Threads, blank, footer: 12 lines into 8 rows leaves room for 5 list rows.
+      // Header, 8 Threads, blank, footer: 11 lines into 8 rows leaves room for 5 list rows.
       const tui = yield* renderTui(fixture, { columns: 40, rows: 8 });
       yield* tui.renders("t0's row", () => tui.row("t0") !== undefined);
       expect(tui.lines()).toHaveLength(8);
@@ -1133,7 +1112,7 @@ describe("regent tui", () => {
 
       for (const name of names.slice(1)) {
         yield* tui.press(KEYS.down);
-        yield* tui.renders(`${name} selected`, () => tui.row(name)?.startsWith("›") === true);
+        yield* tui.renders(`${name} selected`, () => tui.row(name)?.startsWith("▌") === true);
       }
       expect(tui.row("t0")).toBeUndefined();
       expect(tui.lines()).toHaveLength(8);
@@ -1144,7 +1123,7 @@ describe("regent tui", () => {
         tui.text().includes("Opening t5 in Rex session alpha-rex"),
       );
       // The status line takes list rows; the selection stays in what is left.
-      yield* tui.renders("t5 selected", () => tui.row("t5")?.startsWith("›") === true);
+      yield* tui.renders("t5 selected", () => tui.row("t5")?.startsWith("▌") === true);
       expect(tui.lines()).toHaveLength(8);
       yield* layout.opened(1);
       expect(layout.opens[0]!.request.thread.name).toBe("t5");

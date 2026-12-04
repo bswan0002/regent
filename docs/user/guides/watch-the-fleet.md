@@ -7,48 +7,37 @@ See a [project](../reference/glossary.md#project)'s [Threads](../reference/gloss
 Run `regent tui` in a Rex pane inside a project's directory. It shows that project's Threads. `--project <name>` shows another project, and `--all`, or running it outside any project, shows every project.
 
 ```text
- regent · demo   Fleet  Inbox 1                                                            ● 2 working  ■ 1 approval
-─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-  THREAD          ROLE      HARNESS  MODE      STATE                INBOX       !   SERVING
-▾ demo (3)
-› ▾ lead          general   claude   attached  working              0
-      general-1   general   claude   headless  working              0               Add tests for the date parser in src/dates.ts. · 4m from demo/lead
-      reviewer-1  reviewer  claude   headless  blocked-on-approval  0           !1  Review the date parser tests · 1m from demo/lead
-─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
- ⏎ focus  !1 open  v peek  s settle  ←→ fold  p all projects  a archived  q quit                              ? help
+ regent · demo   Fleet  Inbox 1                       ● 2 working  ■ 1 approval
+────────────────────────────────────────────────────────────────────────────────
+  ● lead ◆
+▌ ├ ● general-1  Add tests for the date parser in src/dates.ts.              4m
+  ├ ■ reviewer-1 !1  Review the date parser tests                            1m
+  └ ▸ 2 settled
+  ▸ settled · 1
+────────────────────────────────────────────────────────────────────────────────
+ ⏎ open  !1 open  v peek  s settle  p all projects  a archived  q quit   ? help
 ```
 
 The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item).
 
-Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live.
+Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live. When the TUI shows every project, each one gets a heading, such as `▾ demo  3  ●2 !1`: its Threads, how many are working, and its open attention items.
 
-[Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one dim line under it, such as `▸ 3 settled`, and a project's settled top-level Threads become a `▸ settled (2)` group at its bottom. Select the line and press → or Space to list them. A settled parent with a child still in play keeps its row, dimmed.
+Each row leads with what you need most, so it reads at any width:
 
-| Column      | What it shows                                                                                                                                                                                                                                                     |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MODE`      | `headless` or `attached`, or `settled` for a settled Thread. An archived Thread that still needs you shows `archived · workspace kept` or `archived · needs you`, and `a` shows the rest as `archived`. See [Threads and modes](../concepts/threads-and-modes.md) |
-| `STATE`     | `working`, `waiting`, `idle`, `cut-off`, or `blocked-on-approval`                                                                                                                                                                                                 |
-| `INBOX`     | [Messages](../reference/glossary.md#message) waiting for the Thread, and how many its [Wake budget](../concepts/messages-and-delegation.md#the-wake-budget-stops-runaway-loops) holds                                                                             |
-| `WORKSPACE` | The branch of an isolated workspace, with its state, such as `(kept)`, unless it's ready. The column shows only when some Thread has one                                                                                                                          |
-| `!`         | Open [attention items](../concepts/attention-and-inbox.md) for the Thread                                                                                                                                                                                         |
-| `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                                                                                                                                            |
+| Part          | What it shows                                                                                                                                                                                                                                                                             |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mark          | `●` working, `◐` waiting on a Reply, `○` idle, `◌` cut off, `■` blocked on an [approval](../reference/glossary.md#approval), or `✓` settled. Each state has its own shape, so you can tell them apart without colour                                                                      |
+| Name          | The Thread's name, in bold when it needs you                                                                                                                                                                                                                                              |
+| Badges        | `+3` children folded away, `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), and `⏸1` [Messages](../reference/glossary.md#message) held by its [Wake budget](../concepts/messages-and-delegation.md#the-wake-budget-stops-runaway-loops) |
+| Request       | The first line of the Request the Thread works on, cut with `…` when it doesn't fit                                                                                                                                                                                                       |
+| Role, harness | At the right edge, in a wide pane                                                                                                                                                                                                                                                         |
+| Age           | How long ago the Request came                                                                                                                                                                                                                                                             |
+
+As the pane narrows, the role goes first, then the harness, the Request, and the age. The mark, name, and badges always show. In a pane narrower than 72 columns, such as a side pane beside your orchestrator, the Request is left out.
+
+[Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one line under it, such as `└ ▸ 2 settled`, and a project's settled top-level Threads become `▸ settled · 1` at its bottom. Select the line and press → or Space to list them, each marked `✓`. A settled parent with a child still in play keeps its row. A collapsed Thread or fold counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
 
 The footer shows the keys for the selected row, and how many attention items are open in the projects shown, such as `!1 open`. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
-
-In a narrow pane, such as a side pane beside your orchestrator, each Thread gets one line: its name, a mark for its state, and its `!` count.
-
-```text
- regent · demo   Fleet  Inbox 1   ●2 ■1
-────────────────────────────────────────
-▾ demo (3)
-› ▾ lead ●
-      general-1 ●
-      reviewer-1 ■ !1
-────────────────────────────────────────
- ⏎ focus  !1 open  v peek        ? help
-```
-
-The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` blocked on an [approval](../reference/glossary.md#approval). Widen the pane and the full table comes back.
 
 Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`. If the [daemon](../reference/glossary.md#daemon) goes away, a line under the header says `✗ Lost the Daemon:` and why, and the last tree stays on screen, dimmed.
 
@@ -89,7 +78,7 @@ Press `u` on a settled Thread to put it back in the tree. A Message that wakes i
 
 ## 6. List the open Requests
 
-The tree shows the Request each Thread serves. To see every open Request in one list, including [questions](../reference/glossary.md#question), run:
+In a wide enough pane, the tree shows the Request each Thread serves. To see every open Request in one list, including [questions](../reference/glossary.md#question), run:
 
 ```sh
 regent requests
@@ -108,5 +97,5 @@ Add `--all` to include Requests that ended. For an ended Request, AGE says how l
 
 The TUI never stops, archives, messages, approves, or answers. Do those from another pane, or from the Thread's own TUI:
 
-- A `!` or a `blocked-on-approval` state means a Thread needs you. Work through [Triage after being away](./triage.md).
+- A `!` badge or a `■` mark means a Thread needs you. Work through [Triage after being away](./triage.md).
 - To message a Thread, run `regent send <thread> <text>`.

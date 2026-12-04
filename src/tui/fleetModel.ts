@@ -11,7 +11,7 @@
  * Settled Threads fold (#514), as t3code's Settled shelf shelves them
  * (`packages/client-runtime/src/state/olderSettledThreads.ts:25-26`), adapted to the tree: a
  * parent's settled children into one `N settled` line under it, and a project's settled roots into
- * one `settled (N)` group at its bottom. Both are collapsed until expanded.
+ * one `settled · N` group at its bottom. Both are collapsed until expanded.
  */
 import type { AttentionItemView } from "../attention/attention.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
@@ -86,7 +86,7 @@ export interface ProjectRow {
 
 /**
  * Settled Threads folded into one line (#514): a live parent's settled children, `▸ N settled`,
- * or, with no parent, the project's settled roots, `settled (N)`. Collapsed until expanded.
+ * or, with no parent, the project's settled roots, `settled · N`. Collapsed until expanded.
  */
 export interface SettledRow {
   readonly kind: "settled";
@@ -148,7 +148,7 @@ export const attachFailures = (state: FleetState, threadId: string): ReadonlyArr
     .map((item) => item.id);
 
 /**
- * The rows shown: a heading per project, then its Threads depth first. Settled Threads fold
+ * The rows shown: a heading per project, unless one project is shown, then its Threads depth first. Settled Threads fold
  * (#514): a parent's settled children into one line after the rest, and the project's settled
  * roots into one group at its bottom. A settled Thread with a live descendant keeps its row, so
  * the tree holds.
@@ -179,13 +179,16 @@ export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> 
       holds.set(thread.id, held);
       return held;
     };
-    const collapsedProject = view.collapsedProjects.has(project);
-    rows.push({
-      kind: "project",
-      project,
-      threads: threads.filter((thread) => !hiddenAsSettled(thread)).length,
-      collapsed: collapsedProject,
-    });
+    // One project shown has no heading: the header names it.
+    const collapsedProject = view.project === null && view.collapsedProjects.has(project);
+    if (view.project === null) {
+      rows.push({
+        kind: "project",
+        project,
+        threads: threads.filter((thread) => !hiddenAsSettled(thread)).length,
+        collapsed: collapsedProject,
+      });
+    }
     if (collapsedProject) continue;
     /**
      * Siblings under `parent` (null for roots): those that hold a row, then the rest folded into
