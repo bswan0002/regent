@@ -1,11 +1,11 @@
 /**
- * Headless Codex Threads (ADR-0012), driven over the Daemon socket as the CLI and the Adapters
- * drive it, with the fake Driver playing Codex, pi, and Claude. The real Codex Driver is tested
- * against a scripted app-server in `codexDriver.test.ts`; the Codex Adapter here is the real MCP
+ * Headless Codex Threads (ADR-0012), driven over the daemon socket as the CLI and the adapters
+ * drive it, with the fake driver playing Codex, pi, and Claude. The real Codex driver is tested
+ * against a scripted app-server in `codexDriver.test.ts`; the Codex adapter here is the real MCP
  * server, run as Codex runs it: a subprocess a real MCP client speaks to.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write a real config file and spawn the Adapter.
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write a real config file and spawn the adapter.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -20,7 +20,7 @@ const ADAPTER = NodePath.resolve(import.meta.dirname, "../src/adapters/codex/mai
 
 const CODEX = { harness: "codex", model: "gpt-6-luna@low" };
 
-/** The env the Codex Driver puts in the thread's `mcp_servers.regent` config. */
+/** The env the Codex driver puts in the thread's `mcp_servers.regent` config. */
 const adapterEnv = (socketPath: string, process: FakeProcess): Record<string, string> => ({
   ...PATH_ENV,
   REGENT_THREAD: process.spec.threadId,
@@ -29,7 +29,7 @@ const adapterEnv = (socketPath: string, process: FakeProcess): Record<string, st
   REGENT_HEADLESS: "1",
 });
 
-/** PATH for the Adapter subprocess, read once outside any Effect. */
+/** PATH for the adapter subprocess, read once outside any Effect. */
 const PATH_ENV = { PATH: process.env["PATH"] ?? "" };
 
 const startAdapter = (env: Record<string, string>) =>
@@ -70,8 +70,8 @@ const call = (
     })),
   );
 
-describe("a Headless Codex Thread", () => {
-  it.effect("is created by `regent new --harness codex`, and Wakes", () =>
+describe("a headless Codex Thread", () => {
+  it.effect("is created by `regent new --harness codex`, and wakes", () =>
     Effect.gen(function* () {
       const { verbs, wake } = yield* setupMessaging;
       const created = (yield* verbs.human.create({
@@ -159,11 +159,11 @@ describe("a Headless Codex Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  // Codex settles a pending request when a turn ends, and the Driver reports it withdrawn, so
-  // the Turn ledger leaves Codex's Approvals to it (#93, story 18). codexDriver.test owns the
+  // Codex settles a pending request when a turn ends, and the driver reports it withdrawn, so
+  // the Turn ledger leaves Codex's approvals to it (#93, story 18). codexDriver.test owns the
   // report.
   it.effect(
-    "raises an Attention item for a Codex Approval while Headless, and expires it when withdrawn",
+    "raises an attention item for a Codex approval while headless, and expires it when withdrawn",
     () =>
       Effect.gen(function* () {
         const { regent, verbs, wake, notifier, drain } = yield* setupMessaging;
@@ -206,7 +206,7 @@ describe("a Headless Codex Thread", () => {
   );
 });
 
-describe("the Codex Adapter", () => {
+describe("the Codex adapter", () => {
   it.effect(
     "lets a Codex Thread exchange Messages with Claude and pi Threads through the regent tools",
     () =>
@@ -230,7 +230,7 @@ describe("the Codex Adapter", () => {
 
         expect(client.getInstructions()).toContain("regent_send");
         const { tools } = yield* Effect.promise(() => client.listTools());
-        // The tools every Adapter registers (#44, "Agent tools added").
+        // The tools every adapter registers (#44, "Agent tools added").
         expect(tools.map((tool) => tool.name)).toEqual(
           AgentLink.agentTools(undefined).map((tool) => tool.name),
         );
@@ -258,9 +258,9 @@ describe("the Codex Adapter", () => {
           ).toBe(true);
         }
         const piProcess = fake.processes.find((p) => p.spec.threadId === pi.id)!;
-        expect(piProcess.prompts[0]).toContain('[regent: Thread "cx" in Project "alpha" sent this');
+        expect(piProcess.prompts[0]).toContain('[regent: Thread "cx" in project "alpha" sent this');
 
-        // And back: the pi Thread answers the Codex Thread, which Wakes to read it.
+        // And back: the pi Thread answers the Codex Thread, which wakes to read it.
         yield* processCx.startTurn;
         yield* processCx.endTurn("completed");
         yield* processCx.handled;

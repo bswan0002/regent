@@ -1,6 +1,6 @@
 /**
  * `regent daemon stop`'s and `restart`'s report of Threads whose sent deliveries did not settle
- * (#384). cliDaemon.test.ts stops a real Daemon with nothing in flight; this covers the report.
+ * (#384). cliDaemon.test.ts stops a real daemon with nothing in flight; this covers the report.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Console from "effect/Console";
@@ -34,7 +34,7 @@ describe("regent daemon stop's report", () => {
         [
           "unsettled: alpha/reviewer",
           "unsettled: beta/builder",
-          "regent Daemon stopped (pid 4242).",
+          "Regent daemon stopped (pid 4242).",
         ].join("\n"),
       );
     }),
@@ -71,7 +71,7 @@ describe("regent daemon restart's report", () => {
     Effect.gen(function* () {
       const lines = (yield* printedRestart(restarted, false)).split("\n");
       expect(lines[0]).toBe("unsettled: alpha/reviewer");
-      expect(lines[1]).toMatch(/^regent Daemon restarted: pid 4343/);
+      expect(lines[1]).toMatch(/^Regent daemon restarted: pid 4343/);
     }),
   );
 

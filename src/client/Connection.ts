@@ -1,7 +1,7 @@
 /**
- * A client connection to the Daemon socket: the handshake and the frames. Commands, queries, and
- * streams go through the typed client over it (`DaemonClient.ts`), which the CLI, the Adapters,
- * the TUI, and the tests share, so tests drive the Daemon exactly as the CLI does.
+ * A client connection to the daemon socket: the handshake and the frames. Commands, queries, and
+ * streams go through the typed client over it (`DaemonClient.ts`), which the CLI, the adapters,
+ * the TUI, and the tests share, so tests drive the daemon exactly as the CLI does.
  */
 import * as NodeNet from "node:net";
 import * as Deferred from "effect/Deferred";
@@ -27,7 +27,7 @@ import {
 } from "../protocol.ts";
 import { checkSocketPath, type SocketPathTooLong } from "../paths.ts";
 
-/** No Daemon took the connection, so nothing the client meant to do happened. */
+/** No daemon took the connection, so nothing the client meant to do happened. */
 export class DaemonUnreachable extends Schema.TaggedError<DaemonUnreachable>()(
   "DaemonUnreachable",
   {
@@ -37,7 +37,7 @@ export class DaemonUnreachable extends Schema.TaggedError<DaemonUnreachable>()(
   },
 ) {
   override get message(): string {
-    return `No regent Daemon is listening on ${this.socketPath} (${this.detail}).`;
+    return `No Regent daemon is listening on ${this.socketPath} (${this.detail}).`;
   }
 }
 
@@ -45,7 +45,7 @@ export class HandshakeRejected extends Schema.TaggedError<HandshakeRejected>()(
   "HandshakeRejected",
   {
     error: ProtocolError,
-    /** The Daemon's own report, from Daemons that send one (#25 on). */
+    /** The daemon's own report, from daemons that send one (#25 on). */
     daemon: Schema.optionalKey(
       Schema.Struct({
         protocol: Schema.Number,
@@ -60,7 +60,7 @@ export class HandshakeRejected extends Schema.TaggedError<HandshakeRejected>()(
   }
 }
 
-/** The Daemon answered the call with an error. */
+/** The daemon answered the call with an error. */
 export class CallFailed extends Schema.TaggedError<CallFailed>()("CallFailed", {
   error: ProtocolError,
 }) {
@@ -77,14 +77,14 @@ export class ConnectionLost extends Schema.TaggedError<ConnectionLost>()("Connec
   socketPath: Schema.String,
 }) {
   override get message(): string {
-    return `The connection to the regent Daemon at ${this.socketPath} closed before it answered. The call may or may not have taken effect.`;
+    return `The connection to the Regent daemon at ${this.socketPath} closed before it answered. The call may or may not have taken effect.`;
   }
 }
 
 export interface Connection {
   readonly welcome: Welcome;
   readonly call: (call: Call) => Effect.Effect<unknown, CallFailed | ConnectionLost>;
-  /** A `subscribe` call's events. Ends if the Daemon ends the stream. */
+  /** A `subscribe` call's events. Ends if the daemon ends the stream. */
   readonly subscribe: (
     name: string,
     input: unknown,
@@ -96,9 +96,9 @@ export interface ConnectOptions {
   /** Overrides for tests that play an out-of-date client. */
   readonly protocol?: number;
   readonly build?: string;
-  /** An Adapter's identity, sent in `hello`. */
+  /** An adapter's identity, sent in `hello`. */
   readonly adapter?: AdapterIdentity;
-  /** A Hook run's credential, sent in `hello` (`../hooks/HookRuns.ts`). */
+  /** A hook run's credential, sent in `hello` (`../hooks/HookRuns.ts`). */
   readonly hook?: { readonly credential: string };
 }
 

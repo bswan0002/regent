@@ -1,6 +1,6 @@
 /**
  * The Thread commands, `regent tui`, `regent delegate` with several targets, and the user's attention
- * and Inbox, run in-process against a world's Daemon (`cliInProcess.ts`). They spawn nothing.
+ * and inbox, run in-process against a world's daemon (`cliInProcess.ts`). They spawn nothing.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes real --targets files for the CLI to read.
 import * as NodeFS from "node:fs";
@@ -14,7 +14,7 @@ import { makeWorld } from "./world.ts";
 const OPUS = `[defaults]\nmodel = "opus"\n`;
 
 describe("regent Thread commands", () => {
-  it.effect("default to the Project of the cwd and print JSON with --json", () =>
+  it.effect("default to the project of the cwd and print JSON with --json", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { demo: OPUS } });
       const { run, json } = makeCli(world);
@@ -53,7 +53,7 @@ describe("regent Thread commands", () => {
       expect(yield* run(["show", "leda"], at)).toEqual({
         code: 1,
         stdout: "",
-        stderr: 'regent: No live Thread named "leda" in Project "demo".\n',
+        stderr: 'regent: No live Thread named "leda" in project "demo".\n',
       });
     }).pipe(Effect.scoped),
   );
@@ -86,7 +86,7 @@ describe("regent exit codes", () => {
       const { attachRunning, child, asParent, dirs, alpha } = yield* setupFamily();
       yield* attachRunning(child.id);
       const { run } = makeCli(dirs);
-      // The Parent agent's shell: it may Detach its Child, but not a TUI the user opened.
+      // The parent agent's shell: it may detach its child, but not a TUI the user opened.
       const shell = {
         env: {
           REGENT_THREAD: asParent.threadId,
@@ -110,16 +110,16 @@ describe("regent exit codes", () => {
   );
 });
 
-describe("regent outside every Project's directories", () => {
+describe("regent outside every project's directories", () => {
   it.effect(
-    "makes a Thread with no Project there, and finds it as ~/name even when the shell expands ~",
+    "makes a Thread with no project there, and finds it as ~/name even when the shell expands ~",
     () =>
       Effect.gen(function* () {
         const world = yield* makeWorld({ projects: { demo: OPUS } });
         const { run } = makeCli(world);
         const home = world.dir("home");
         const scratch = world.dir("scratch");
-        // The Daemon keeps the cwd with its symlinks resolved, as macOS's temp directory has.
+        // The daemon keeps the cwd with its symlinks resolved, as macOS's temp directory has.
         const runsIn = NodeFS.realpathSync(scratch);
         const env = { HOME: home };
 
@@ -129,7 +129,7 @@ describe("regent outside every Project's directories", () => {
         });
         expect(created.stderr).toBe("");
         expect(created.stdout.split("\n")[1]).toBe(
-          `It belongs to no Project, so only global Roles, limits, and Hooks apply, and it runs in ${runsIn} for life.`,
+          `It belongs to no project, so only global roles, limits, and hooks apply, and it runs in ${runsIn} for life.`,
         );
 
         const list = yield* run(["list"], { env, cwd: scratch });
@@ -151,7 +151,7 @@ describe("regent outside every Project's directories", () => {
 
 describe("regent tui", () => {
   it.effect(
-    "shows the Project of the cwd, --project's, or with --all or outside any Project, every one",
+    "shows the project of the cwd, --project's, or with --all or outside any project, every one",
     () =>
       Effect.gen(function* () {
         const world = yield* makeWorld({ projects: { demo: OPUS, other: OPUS } });
@@ -199,7 +199,7 @@ describe("regent tui", () => {
 });
 
 describe("regent delegate with several targets", () => {
-  /** A Project, and `regent delegate ... --json` in it, expected to fail: its message. */
+  /** A project, and `regent delegate ... --json` in it, expected to fail: its message. */
   const delegateProject = Effect.gen(function* () {
     const world = yield* makeWorld({ projects: { demo: OPUS } });
     const { run } = makeCli(world);
@@ -218,7 +218,7 @@ describe("regent delegate with several targets", () => {
     return { root: world.root, fail };
   });
 
-  it.effect("checks the tasks and a --targets file before it asks the Daemon", () =>
+  it.effect("checks the tasks and a --targets file before it asks the daemon", () =>
     Effect.gen(function* () {
       const { root, fail } = yield* delegateProject;
       expect(yield* fail([])).toBe("Give a task, or --targets.");
@@ -231,7 +231,7 @@ describe("regent delegate with several targets", () => {
         JSON.stringify([{ task: "One." }, { overrides: { colour: "red" } }]),
       );
       expect(yield* fail(["--targets", targets])).toBe(
-        "targets[1] cannot override colour. Overridable fields: harness, model, permission_mode, layout (if the Role allows them).",
+        "targets[1] cannot override colour. Overridable fields: harness, model, permission_mode, layout (if the role allows them).",
       );
       NodeFS.writeFileSync(targets, JSON.stringify([{ task: "One." }]));
       expect(yield* fail(["--targets", targets, "One.", "Two."])).toBe(
@@ -253,15 +253,15 @@ describe("regent delegate with several targets", () => {
     }).pipe(Effect.scoped),
   );
 
-  // The Daemon names the target that fails a check, so each task reached it as a target.
-  it.effect("sends several tasks, or a --targets file, to the Daemon as targets", () =>
+  // The daemon names the target that fails a check, so each task reached it as a target.
+  it.effect("sends several tasks, or a --targets file, to the daemon as targets", () =>
     Effect.gen(function* () {
       const { root, fail } = yield* delegateProject;
       expect(yield* fail(["--name", "x", "One.", "Two."])).toBe(
-        "name names one Child. Give each target its own name instead.",
+        "name names one child. Give each target its own name instead.",
       );
       expect(yield* fail(["One.", "Two.", "--role", "nobody", "--wake", "each"])).toMatch(
-        /^targets\[0\]: No Role/,
+        /^targets\[0\]: No role/,
       );
       const targets = NodePath.join(root, "targets.json");
       NodeFS.writeFileSync(
@@ -269,7 +269,7 @@ describe("regent delegate with several targets", () => {
         JSON.stringify([{ task: "One." }, { task: "Two.", name: "two", role: "nobody" }]),
       );
       expect(yield* fail(["--targets", targets, "--wake", "all"])).toMatch(
-        /^targets\[1\] \("two"\): No Role/,
+        /^targets\[1\] \("two"\): No role/,
       );
     }).pipe(Effect.scoped),
   );
@@ -324,13 +324,13 @@ describe("regent text given as -", () => {
 });
 
 describe("regent attention and inbox", () => {
-  it.effect("show nothing needs the user on a new Daemon", () =>
+  it.effect("show nothing needs the user on a new daemon", () =>
     Effect.gen(function* () {
       const { run, json } = makeCli(yield* makeWorld());
       expect(yield* json(["attention"])).toEqual({ items: [] });
       expect((yield* run(["attention"])).stdout).toBe("Nothing needs your attention.\n");
       expect(yield* json(["inbox"])).toEqual({ messages: [] });
-      expect((yield* run(["inbox"])).stdout).toBe("Your Inbox is empty.\n");
+      expect((yield* run(["inbox"])).stdout).toBe("Your inbox is empty.\n");
     }).pipe(Effect.scoped),
   );
 });

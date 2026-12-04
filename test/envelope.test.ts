@@ -12,7 +12,7 @@ describe("the sender envelope", () => {
     expect(formatPrompt([{ sender: "human", body: "Go." }], senders, "alpha")).toBe("Go.");
   });
 
-  it("names an agent sender, and the Delivery mode when it is not queue", () => {
+  it("names an agent sender, and the delivery mode when it is not queue", () => {
     expect(
       formatPrompt(
         [{ sender: "t-a", body: "Stop that.", requested_mode: "steer" }],
@@ -20,15 +20,15 @@ describe("the sender envelope", () => {
         "alpha",
       ),
     ).toBe(
-      '[regent: Thread "a" in Project "alpha" (Delivery mode steer) sent this Message, not the human. Answer it with regent_send to "a".]\n\nStop that.',
+      '[regent: Thread "a" in project "alpha" (delivery mode steer) sent this Message, not the human. Answer it with regent_send to "a".]\n\nStop that.',
     );
   });
 
-  it("leaves an agent's slash command as sent, so the Harness parses it", () => {
+  it("leaves an agent's slash command as sent, so the harness parses it", () => {
     expect(formatPrompt([{ sender: "t-a", body: "/compact" }], senders, "alpha")).toBe("/compact");
   });
 
-  it("addresses a sender in another Project as project/name", () => {
+  it("addresses a sender in another project as project/name", () => {
     expect(formatPrompt([{ sender: "t-a", body: "hi" }], senders, "beta")).toContain(
       'regent_send to "alpha/a"',
     );
@@ -189,7 +189,7 @@ describe("the inline cap on Replies (#49, #145)", () => {
   });
 });
 
-describe("a complete all Batch (#147)", () => {
+describe("a complete all batch (#147)", () => {
   const batch = { batch_id: "batch-1", size: 3 };
   const request = (requestId: string, task: string) =>
     [requestId, { request_id: requestId, task, state: "replied" as const, batch }] as const;
@@ -201,7 +201,7 @@ describe("a complete all Batch (#147)", () => {
     request_part: "ending" as const,
   });
 
-  it("names the Batch above its endings, and how many of them follow", () => {
+  it("names the batch above its endings, and how many of them follow", () => {
     expect(
       formatPrompt(
         [ending("r-1", "One."), { sender: "human", body: "Also." }, ending("r-2", "Two.")],
@@ -212,7 +212,7 @@ describe("a complete all Batch (#147)", () => {
     ).toBe(
       [
         "3 Messages arrived while you were working. Read them all before you answer.",
-        "[regent: Your Batch batch-1 is complete: all 3 of its Requests have ended. 2 endings follow; you already know how the other 1 ended.]",
+        "[regent: Your batch batch-1 is complete: all 3 of its Requests have ended. 2 endings follow; you already know how the other 1 ended.]",
         '[1] [regent: Thread "a" replied to your Request r-1 ("Task one."). Its Reply follows.]\nOne.',
         "[2] From the human:\nAlso.",
         '[3] [regent: Thread "a" replied to your Request r-2 ("Task two."). Its Reply follows.]\nTwo.',
@@ -220,9 +220,9 @@ describe("a complete all Batch (#147)", () => {
     );
   });
 
-  it("puts the Batch line before a lone ending's note", () => {
+  it("puts the batch line before a lone ending's note", () => {
     expect(formatPrompt([ending("r-1", "One.")], senders, "alpha", requests)).toBe(
-      '[regent: Your Batch batch-1 is complete: all 3 of its Requests have ended. 1 ending follows; you already know how the other 2 ended.]\n[regent: Thread "a" replied to your Request r-1 ("Task one."). Its Reply follows.]\n\nOne.',
+      '[regent: Your batch batch-1 is complete: all 3 of its Requests have ended. 1 ending follows; you already know how the other 2 ended.]\n[regent: Thread "a" replied to your Request r-1 ("Task one."). Its Reply follows.]\n\nOne.',
     );
   });
 });

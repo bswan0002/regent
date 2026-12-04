@@ -107,7 +107,7 @@ export interface Outbox {
     input: { readonly error: string; readonly now: number },
   ) => Effect.Effect<boolean, SqlError>;
   /**
-   * After a Daemon ended, before per-Thread recovery: cancel every unsettled process-bound
+   * After a daemon ended, before per-Thread recovery: cancel every unsettled process-bound
    * effect, since its process is gone (t3code `EffectOutbox.ts:556-588`).
    */
   readonly cancelProcessBound: (input: {
@@ -116,7 +116,7 @@ export interface Outbox {
   }) => Effect.Effect<number, SqlError>;
   /**
    * After per-Thread recovery, before the worker starts: requeue the replay-safe effects that
-   * were running when the Daemon ended.
+   * were running when the daemon ended.
    */
   readonly requeueReplaySafe: (now: number) => Effect.Effect<number, SqlError>;
 }
@@ -129,7 +129,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
 
     // A row is claimable only when no earlier pending row and no running row exist for its
     // Thread, so retry backoff holds back the Thread's later effects. A timer (an effect enqueued
-    // with `delayMs` and not yet tried) holds back only effects due after it, so a Question's
+    // with `delayMs` and not yet tried) holds back only effects due after it, so a question's
     // timer never delays the Thread's deliveries (#51). `skip` names rows that hold back nothing
     // while they are not yet due: `drain`'s quiet watches (#443).
     const notSkipped = (skip: Skip | undefined, row: "active" | "candidate") => {
@@ -320,7 +320,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
         const cancelled = yield* sql`
           UPDATE effect_outbox
           SET status = 'cancelled', claim_owner = NULL, completed_at = ${now}, updated_at = ${now},
-              last_error = 'Cancelled because the Daemon ended before the effect completed.'
+              last_error = 'Cancelled because the daemon ended before the effect completed.'
           WHERE status IN ('pending', 'running') AND ${sql.in("effect_type", processBoundTypes)}
           RETURNING effect_id
         `;
@@ -330,7 +330,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
         const requeued = yield* sql`
           UPDATE effect_outbox
           SET status = 'pending', claim_owner = NULL, available_at = ${now}, updated_at = ${now},
-              last_error = 'Requeued after the previous Daemon ended.'
+              last_error = 'Requeued after the previous daemon ended.'
           WHERE status = 'running'
           RETURNING effect_id
         `;

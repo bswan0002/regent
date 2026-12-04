@@ -1,16 +1,16 @@
 /**
- * The Codex Adapter (ADR-0012): a stdio MCP server the Codex Driver puts in its thread's config
+ * The Codex adapter (ADR-0012): a stdio MCP server the Codex driver puts in its thread's config
  * (`mcp_servers.regent`), serving `regent_send` and `regent_threads`.
  *
- * Codex passes its own env to no stdio MCP server, so the Driver sets `REGENT_THREAD`,
+ * Codex passes its own env to no stdio MCP server, so the driver sets `REGENT_THREAD`,
  * `REGENT_TOKEN`, and `REGENT_SOCKET` in the server's `env` (Codex spike, Q3 #4). The session
  * that proves the Thread comes with each call instead: Codex puts the calling thread's id in
  * `_meta["x-codex-turn-metadata"].thread_id`, the counterpart of Claude's
  * `CLAUDE_CODE_SESSION_ID`. A nested `codex` started from the agent's shell inherits the token
- * but calls as its own thread, so the Daemon refuses it (`agentIdentity.ts`).
+ * but calls as its own thread, so the daemon refuses it (`agentIdentity.ts`).
  *
  * There is no push: Codex shows the model no MCP notification (Codex spike, Q3 #5), and the
- * Driver delivers Messages through the app-server, so the server only serves tools.
+ * driver delivers Messages through the app-server, so the server only serves tools.
  *
  * Follows the Claude channel server (`../claude/channelServer.ts`) and t3code's
  * `T3CODE_THREAD_ID` in `mcp_servers.*.env` (`CodexAdapterV2.ts:1728-1810`, commit 73c1866).
@@ -100,14 +100,14 @@ export const makeCodexAdapterServer = (
     const tool = tools.find((candidate) => candidate.name === request.params.name);
     let reply: AgentLink.ToolReply;
     if (link === undefined) {
-      reply = { text: "regent tools work only in sessions regent launched.", isError: true };
+      reply = { text: "Regent tools work only in sessions Regent launched.", isError: true };
     } else if (calling === undefined) {
       reply = {
-        text: "regent cannot tell which Codex thread made this call (no x-codex-turn-metadata), so it cannot act for it.",
+        text: "Regent cannot tell which Codex thread made this call (no x-codex-turn-metadata), so it cannot act for it.",
         isError: true,
       };
     } else if (tool === undefined) {
-      reply = { text: `No regent tool named ${request.params.name}.`, isError: true };
+      reply = { text: `No Regent tool named ${request.params.name}.`, isError: true };
     } else {
       if (session !== undefined && session !== calling) {
         // Another Codex thread: drop the connection, so the next handshake proves the new one.

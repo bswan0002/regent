@@ -1,5 +1,5 @@
 /**
- * The real-time waits for work outside the Daemon (realWait.ts).
+ * The real-time waits for work outside the daemon (realWait.ts).
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

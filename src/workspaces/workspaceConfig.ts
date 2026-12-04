@@ -1,6 +1,6 @@
 /**
- * A Project's Workspace settings: the user's Project file, then the Project root's `.regent.toml` for
- * the keys the user left unset (#44, "Workspace providers"; ADR-0011).
+ * A project's workspace settings: the user's project file, then the project root's `.regent.toml` for
+ * the keys the user left unset (#44, "workspace providers"; ADR-0011).
  *
  * A `.regent.toml` may choose the provider, the preset, the branch prefix, and the base. It may
  * never define `create`, `remove`, or any other command: those live only in the user's config
@@ -9,7 +9,7 @@
  * project's own `t3.json` and gates them on approval; regent deviates (ADR-0011).
  *
  * Read on every use, like the rest of the config. A problem here refuses only what needs the
- * Workspace settings (an isolated Delegate), not the Project.
+ * workspace settings (an isolated delegate), not the project.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Config is read synchronously on every use by plain functions, outside Effect.
 import * as NodeFS from "node:fs";
@@ -53,10 +53,10 @@ const COMMAND_KEYS = new Set(["create", "remove"]);
 const hooksProblem = (file: string): Config.ConfigProblem => ({
   file,
   key: "hooks",
-  problem: `a repo's ${REPO_FILE} cannot define Hooks, so cloning a repo, or an agent editing one, never makes regent run its code (ADR-0011). Put [hooks] in your Project file instead.`,
+  problem: `a repo's ${REPO_FILE} cannot define hooks, so cloning a repo, or an agent editing one, never makes Regent run its code (ADR-0011). Put [hooks] in your project file instead.`,
 });
 
-/** The problem a `[hooks]` table in the Project root's `.regent.toml` raises, if it has one. */
+/** The problem a `[hooks]` table in the project root's `.regent.toml` raises, if it has one. */
 export const repoHooksProblem = (root: string): Config.ConfigProblem | undefined => {
   const file = NodePath.join(root, REPO_FILE);
   if (!NodeFS.existsSync(file)) return undefined;
@@ -66,7 +66,7 @@ export const repoHooksProblem = (root: string): Config.ConfigProblem | undefined
     : undefined;
 };
 
-/** The Repo file's keys, or a problem. Absent file: no keys. */
+/** The repo file's keys, or a problem. Absent file: no keys. */
 const readRepoFile = (
   root: string,
 ): { readonly keys: Config.WorkspaceKeys } | { readonly problem: Config.ConfigProblem } => {
@@ -89,7 +89,7 @@ const readRepoFile = (
       problem: {
         file,
         key,
-        problem: `a repo's ${REPO_FILE} cannot define Workspace commands, so cloning a repo never makes regent run its code. Put create and remove in your Project file instead.`,
+        problem: `a repo's ${REPO_FILE} cannot define workspace commands, so cloning a repo never makes Regent run its code. Put create and remove in your project file instead.`,
       },
     };
   }
@@ -109,8 +109,8 @@ const readRepoFile = (
 };
 
 /**
- * The Project's Workspace settings, or a problem as "file: key: problem". The user's Project file wins
- * key by key over the Repo file. With nothing set, the provider is `git-worktree`.
+ * The project's workspace settings, or a problem as "file: key: problem". The user's project file wins
+ * key by key over the repo file. With nothing set, the provider is `git-worktree`.
  */
 export const resolveWorkspaceSettings = (
   project: Config.Project,
@@ -155,7 +155,7 @@ export const resolveWorkspaceSettings = (
         if (project.repos.length !== 1) {
           return fileProblem(
             "workspace.preset",
-            `the ${preset} preset supports single-repo Projects only, and this one has ${project.repos.length} Repos. Write create and remove commands instead`,
+            `the ${preset} preset supports single-repo projects only, and this one has ${project.repos.length} repos. Write create and remove commands instead`,
           );
         }
         return { settings: { provider, preset, ...WT_PRESET, branchPrefix, base } };
@@ -163,7 +163,7 @@ export const resolveWorkspaceSettings = (
       if (human.create === undefined || human.remove === undefined) {
         return fileProblem(
           "workspace",
-          `workspace_provider = "command" needs both create and remove in your Project file, or preset = "wt"`,
+          `workspace_provider = "command" needs both create and remove in your project file, or preset = "wt"`,
         );
       }
       return {

@@ -1,6 +1,6 @@
 /**
- * `regent wait` (#387), run in-process against a Daemon with fake pi Children: it prints each
- * ending as the Daemon's stream brings it, and exits with a code that says how the wait ended.
+ * `regent wait` (#387), run in-process against a daemon with fake pi children: it prints each
+ * ending as the daemon's stream brings it, and exits with a code that says how the wait ended.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -17,7 +17,7 @@ import {
 } from "./delegateFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
-/** The user delegates one task to a Child named `name`, whose process has the Request. */
+/** The user delegates one task to a child named `name`, whose process has the Request. */
 const delegated = (fixture: DelegateFixture, name = "a") =>
   Effect.gen(function* () {
     const result = single(
@@ -58,7 +58,7 @@ describe("regent wait", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("on a Batch of 3, prints each ending as it arrives, and exits 0 after the third", () =>
+  it.effect("on a batch of 3, prints each ending as it arrives, and exits 0 after the third", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const batch = startedBatch(
@@ -148,13 +148,13 @@ describe("regent wait", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("carries on across a Daemon restart, and prints the later ending", () =>
+  it.effect("carries on across a daemon restart, and prints the later ending", () =>
     Effect.gen(function* () {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
       const first = yield* Scope.make();
       const before = yield* setupDelegate({ dirs }).pipe(Scope.provide(first));
       const { requestId, threadId } = yield* delegated(before);
-      // The real clock, so its reconnect retries run while the next Daemon boots.
+      // The real clock, so its reconnect retries run while the next daemon boots.
       const wait = yield* TestClock.withLive(makeCli(dirs).start(["wait", requestId]));
       expect(yield* wait.next).toEqual(waiting(requestId));
       yield* Scope.close(first, Exit.void);
@@ -180,7 +180,7 @@ describe("regent wait", () => {
       const result = yield* makeCli(fixture).run(["wait", requestId], { env });
       expect(result.code).toBe(1);
       expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("arrives as a Message that Wakes you once your turn ends");
+      expect(result.stderr).toContain("arrives as a Message that wakes you once your turn ends");
     }).pipe(Effect.scoped),
   );
 
@@ -197,13 +197,13 @@ describe("regent wait", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("exits 1 for an id that names no Request or Batch", () =>
+  it.effect("exits 1 for an id that names no Request or batch", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       expect(yield* makeCli(fixture).run(["wait", "nope"])).toEqual({
         code: 1,
         stdout: "",
-        stderr: "regent: No Request or Batch nope.\n",
+        stderr: "regent: No Request or batch nope.\n",
       });
     }).pipe(Effect.scoped),
   );

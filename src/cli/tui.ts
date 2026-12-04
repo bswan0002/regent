@@ -1,6 +1,6 @@
 /**
- * `regent tui` (#54, #161): the live fleet tree (`src/tui/App.ts`), connected to the Daemon only
- * through its socket, scoped to the Project of its cwd as the other commands are. With `--json` it
+ * `regent tui` (#54, #161): the live fleet tree (`src/tui/App.ts`), connected to the daemon only
+ * through its socket, scoped to the project of its cwd as the other commands are. With `--json` it
  * prints the scope's part of the `fleet` stream's first snapshot instead, as every command
  * supports `--json`.
  */
@@ -23,9 +23,9 @@ import { CliHost, daemonClient } from "./CliHost.ts";
 import { AgentShellRefused, humanOnly, type ShellEnv } from "./shellIdentity.ts";
 
 /**
- * This regent, as Peek's command runs it. Rex starts a block's command in its own environment,
+ * This regent, as peek's command runs it. Rex starts a block's command in its own environment,
  * not this one's, so the state and config directories are passed on: Peek must reach this TUI's
- * Daemon, not start one of its own.
+ * daemon, not start one of its own.
  */
 const regentCommand = (env: ShellEnv, stateDir: string) => [
   "/usr/bin/env",
@@ -35,12 +35,12 @@ const regentCommand = (env: ShellEnv, stateDir: string) => [
   entryFile("cli"),
 ];
 
-/** The Rex block this shell runs in: the Origin of its Attaches and of Peek. */
+/** The Rex block this shell runs in: the origin of its attaches and of peek. */
 const rexBlock = (env: ShellEnv) => env["REX_BLOCK"] || undefined;
 
 /**
- * The TUI's own Project: `--project`, checked by the Daemon, or the one whose directory holds the
- * cwd, resolved as `regent list` resolves it. Null outside any Project.
+ * The TUI's own project: `--project`, checked by the daemon, or the one whose directory holds the
+ * cwd, resolved as `regent list` resolves it. Null outside any project.
  */
 const homeProject = (daemon: DaemonClient, cwd: string, project: Option.Option<string>) =>
   daemon
@@ -51,7 +51,7 @@ const homeProject = (daemon: DaemonClient, cwd: string, project: Option.Option<s
     .pipe(Effect.map((list) => list.project));
 
 /**
- * React, Ink, and the app, loaded only when the TUI opens, as Harness Drivers are loaded only when
+ * React, Ink, and the app, loaded only when the TUI opens, as harness drivers are loaded only when
  * a Thread runs (`loadDriver`). Ink's dependencies are over half the modules a `regent` command
  * would otherwise load at startup, `--version` included (#266).
  */
@@ -67,24 +67,24 @@ const wallClock = () => Date.now();
 export const tuiCommand = Command.make("tui", {
   project: Flag.String("project").pipe(
     Flag.withDescription(
-      "Show this Project. Defaults to the Project whose directory holds this one, or every Project outside any.",
+      "Show this project. Defaults to the project whose directory holds this one, or every project outside any.",
     ),
     Flag.optional,
   ),
   all: Flag.Boolean("all").pipe(
     Flag.withDescription(
-      "Start with every Project shown. p switches back to this one. Off by default.",
+      "Start with every project shown. p switches back to this one. Off by default.",
     ),
     Flag.withDefault(false),
   ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the Project's Threads, Children under their Parent, with the Requests they serve and the open Attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its Layout, a click on a Project collapses it, v opens Peek floating over this Rex tab, or through peek_layout, and p switches between this Project and every Project. It changes nothing else.",
+    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. It changes nothing else.",
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
-      // Enter Attaches as the user, so only the user's shell may run it.
+      // Enter attaches as the user, so only the user's shell may run it.
       const { env, cwd, paths } = yield* CliHost;
       const refused = json ? undefined : humanOnly(env, "open Threads from regent tui");
       if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });

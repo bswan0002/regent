@@ -1,5 +1,5 @@
 /**
- * A stand-in for the Agent SDK's `query()`. It starts a real child through the Claude Driver's
+ * A stand-in for the Agent SDK's `query()`. It starts a real child through the Claude driver's
  * own spawn hook (so the pid, the watchdog, and exit are real), records the options and prompts
  * it gets, and lets the test play the SDK's message stream.
  */
@@ -24,11 +24,11 @@ export interface FakeQuery {
    * may also not end it (`ignored`), or never answer the call at all (`unanswered`).
    */
   interruptStyle: "throws" | "result" | "ignored" | "unanswered";
-  /** The Driver has handled every message pushed so far and waits for the next. */
+  /** The driver has handled every message pushed so far and waits for the next. */
   drained: () => boolean;
-  /** Resolves once the Driver has sent this many messages. */
+  /** Resolves once the driver has sent this many messages. */
   untilReceived: (count: number) => Promise<void>;
-  /** Resolves once `drained` holds: the Driver has handled every message pushed so far. */
+  /** Resolves once `drained` holds: the driver has handled every message pushed so far. */
   untilDrained: () => Promise<void>;
   /** The CLI exits by itself with this code, as on a crash. */
   exit: (code: number) => void;
@@ -42,7 +42,7 @@ export interface FakeQuery {
  */
 export type FakeCli = "exits-on-input-end" | "ignores-stop";
 
-/** A stand-in for the SDK's `query()`: one per Driver start. */
+/** A stand-in for the SDK's `query()`: one per driver start. */
 export const makeFakeQuery = (options: { readonly cli?: FakeCli } = {}) => {
   const ignoresStop = options.cli === "ignores-stop";
   const fake: FakeQuery = {

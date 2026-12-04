@@ -1,5 +1,5 @@
 /**
- * An operation the Daemon serves: its name, payload or input Schema, result or event Schema, and
+ * An operation the daemon serves: its name, payload or input Schema, result or event Schema, and
  * for a command whether only the user may send it (ADR-0008, #99 amendment). A result or event Schema's
  * decoded and encoded forms are the same type, so a client can check a stored result without
  * rewriting it.
@@ -20,15 +20,15 @@ export interface CommandOperation<
   readonly payload: Payload;
   readonly result: Wire<Result>;
   /**
-   * Only the user may send it, so the Daemon takes it only from a `cli` connection: an agent's Adapter
-   * or hook can never answer an Approval (#1, story 90) or change a Permission mode. Not
+   * Only the user may send it, so the daemon takes it only from a `cli` connection: an agent's adapter
+   * or hook can never answer an approval (#1, story 90) or change a permission mode. Not
    * authentication: the socket is the user's, and the CLI refuses these in an agent's shell too
    * (`cli/shellIdentity.ts`).
    */
   readonly humanOnly: boolean;
   /**
-   * A Hook may not send it (ADR-0015): it would answer for the user or lift a guardrail on agents.
-   * Every `humanOnly` command is also Hook-forbidden.
+   * A hook may not send it (ADR-0015): it would answer for the user or lift a guardrail on agents.
+   * Every `humanOnly` command is also hook-forbidden.
    */
   readonly hookForbidden: boolean;
 }
@@ -55,7 +55,7 @@ export interface StreamOperation<
   readonly event: Wire<Event>;
 }
 
-/** What a client sends: the payload's encoded form, which the Daemon decodes and checks. */
+/** What a client sends: the payload's encoded form, which the daemon decodes and checks. */
 export type PayloadOf<Op extends CommandOperation> = Op["payload"]["Encoded"];
 export type InputOf<Op extends QueryOperation | StreamOperation> = Op["input"]["Encoded"];
 export type ResultOf<Op extends CommandOperation | QueryOperation> = Op["result"]["Type"];

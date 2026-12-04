@@ -1,6 +1,6 @@
 /**
- * The Claude Adapter's channel server, run as Claude Code runs it: a real subprocess spoken to
- * by a real MCP client (the relay spike's `test-client.ts` lesson), against an in-process Daemon.
+ * The Claude adapter's channel server, run as Claude Code runs it: a real subprocess spoken to
+ * by a real MCP client (the relay spike's `test-client.ts` lesson), against an in-process daemon.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Spawns the channel server and an intermediate parent as real processes.
@@ -105,7 +105,7 @@ describe("the Claude channel server", () => {
       const toHuman = yield* Effect.promise(() =>
         client.callTool({ name: "regent_send", arguments: { to: "human", body: "Done." } }),
       );
-      expect(textOf(toHuman)).toMatch(/^Delivered to the human's Inbox/);
+      expect(textOf(toHuman)).toMatch(/^Delivered to the human's inbox/);
       expect(yield* regent.inbox()).toEqual([expect.objectContaining({ body: "Done." })]);
     }).pipe(Effect.scoped),
   );
@@ -229,7 +229,7 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("still runs a checkout's channel server for a Daemon from before #398", () =>
+  it.effect("still runs a checkout's channel server for a daemon from before #398", () =>
     Effect.gen(function* () {
       const { wake, verbs, socketPath } = yield* setupMessaging;
       const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -318,7 +318,7 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
             );
           }),
       );
-      // The hook waits for the Daemon's answer before it exits, so the turn is recorded
+      // The hook waits for the daemon's answer before it exits, so the turn is recorded
       // (`HOOK_TEST_ENV` lets it wait for as long as the test may run).
       const shown = yield* regent.show(a.id);
       expect(shown.recentTurns[0]).toMatchObject({

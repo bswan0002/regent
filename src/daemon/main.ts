@@ -1,6 +1,6 @@
 /**
- * The Daemon process entry. The CLI starts it detached (see `src/client/ensureDaemon.ts`);
- * it reads its state directory from `REGENT_STATE_DIR`. A test Daemon also stops when its test
+ * The daemon process entry. The CLI starts it detached (see `src/client/ensureDaemon.ts`);
+ * it reads its state directory from `REGENT_STATE_DIR`. A test daemon also stops when its test
  * runner is gone (`./runnerWatch.ts`).
  */
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
@@ -23,7 +23,7 @@ const armGraceExit = () => {
   // @effect-diagnostics-next-line globalTimers:off -- The grace exit must fire even when the Effect runtime is stuck, so it is a plain unref'd Node timer.
   setTimeout(() => {
     process.stderr.write(
-      `regent Daemon did not shut down within ${Duration.format(STOP_GRACE)}; exiting.\n`,
+      `Regent daemon did not shut down within ${Duration.format(STOP_GRACE)}; exiting.\n`,
     );
     process.exit(1);
   }, Duration.toMillis(STOP_GRACE)).unref();
@@ -37,7 +37,7 @@ const program = Effect.scoped(
   Effect.gen(function* () {
     yield* hydratePathFromLoginShell(process.env);
     const daemon = yield* Daemon.start({ stateDir: defaultStateDir() });
-    yield* Effect.logInfo(`regent Daemon ready on ${daemon.paths.socket}`);
+    yield* Effect.logInfo(`Regent daemon ready on ${daemon.paths.socket}`);
     yield* daemon.untilStop.pipe(
       Effect.tapError((error) =>
         Effect.sync(() => {
@@ -47,7 +47,7 @@ const program = Effect.scoped(
       Effect.ignore,
       Effect.raceFirst(awaitRunnerExit(testRunnerPid(process.env))),
     );
-    yield* Effect.logInfo("regent Daemon stopping");
+    yield* Effect.logInfo("Regent daemon stopping");
     armGraceExit();
   }),
 ).pipe(

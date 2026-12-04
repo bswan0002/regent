@@ -1,5 +1,5 @@
 /**
- * The Codex Driver (ADR-0012): one `codex app-server --listen unix://…` per Thread, driven over
+ * The Codex driver (ADR-0012): one `codex app-server --listen unix://…` per Thread, driven over
  * JSON-RPC (`./appServer/`). The Turn ledger comes from the app-server's own events, and Messages
  * go in through Codex's native `turn/start`, `thread/queue/add`, and `turn/steer`.
  *
@@ -26,9 +26,9 @@
  * - One app-server per Thread on a unix socket, not one over stdio for every thread, so a TUI
  *   can join it (ADR-0012).
  * - regent's prompts go as `turn/start` when idle and `thread/queue/add` while a turn runs, so
- *   Codex's persistent queue implements the `queue` Delivery mode. t3code queues in its own
+ *   Codex's persistent queue implements the `queue` delivery mode. t3code queues in its own
  *   orchestrator. Every regent prompt is tagged `turnTrigger: "regent"` and
- *   `clientUserMessageId: "regent:<delivery id>"` (`codexPromptId`), which a restarted Daemon
+ *   `clientUserMessageId: "regent:<delivery id>"` (`codexPromptId`), which a restarted daemon
  *   can rebuild to find the prompt in the thread's turns or queue (ADR-0017). A turn that
  *   starts while regent has nothing waiting is reported once its first item shows whose it is:
  *   The user's (`byHuman`) when it opens with input from another client (an attached TUI), Codex's
@@ -39,14 +39,14 @@
  *   If any is left, the interrupt fails, and the Supervisor kills the app-server instead.
  * - A steer is read when Codex echoes it as a `userMessage` with its `clientUserMessageId`.
  *   t3code follows no steer past `turn/steer`'s answer. Codex loses a steer its turn ended
- *   without echoing, so the Driver reports it `input-dropped` and the Inbox requeues it (#338).
+ *   without echoing, so the driver reports it `input-dropped` and the inbox requeues it (#338).
  * - Each start names the thread `regent <project>/<name>` (`thread/name/set`), which also
  *   persists a new thread's rollout, so a TUI can resume it before its first turn.
  * - Attach (#60) opens `codex resume <id> --remote <socket>` on the running app-server
  *   (`attachEndpoint`), a second client of it: t3code has no TUI. A turn that ends
  *   `interrupted` without regent asking was the user's Esc in that TUI (`turn-ended.byHuman`).
  * - Headless only answers what the user can answer later: MCP elicitations and `request_user_input`
- *   are cancelled and reported, as the pi Driver cancels extension dialogs.
+ *   are cancelled and reported, as the pi driver cancels extension dialogs.
  * - regent's instructions go as `developerInstructions`, which persist with the thread, in
  *   place of t3code's per-turn `additionalContext`.
  */
@@ -97,7 +97,7 @@ import { codexPolicy, parseCodexModel } from "./policy.ts";
 /** The name of regent's MCP server in the thread's config. */
 export const CODEX_MCP_SERVER = "regent";
 
-/** regent's Codex Adapter, a stdio MCP server, run by the Daemon's own Node. */
+/** regent's Codex adapter, a stdio MCP server, run by the daemon's own Node. */
 const CODEX_ADAPTER_SERVER = entryFile("codexAdapter");
 
 /** The `clientUserMessageId` prefix that marks regent's own prompts. */
@@ -129,10 +129,10 @@ export const stringField = (value: unknown, key: string): string | undefined => 
 
 const textInput = (text: string) => [{ type: "text", text, text_elements: [] }];
 
-/** A request's failure: Codex's, or the Driver's own (a refused send, or no answer in time). */
+/** A request's failure: Codex's, or the driver's own (a refused send, or no answer in time). */
 type CodexFailure = CodexError.CodexAppServerError | DriverError;
 
-/** A Codex error as the Driver's; a refused send (`handOver`) is one already. */
+/** A Codex error as the driver's; a refused send (`handOver`) is one already. */
 const toDriverError =
   (operation: string) =>
   (error: CodexFailure): DriverError =>
@@ -164,7 +164,7 @@ const isWriterLocked = (error: CodexFailure) =>
 const isNoActiveTurn = (error: CodexFailure) =>
   isRequestError(error) && /no active turn|expected.*turn|turn.*mismatch/i.test(error.errorMessage);
 
-/** What Codex's approval requests carry, for the Approval the user reads. */
+/** What Codex's approval requests carry, for the approval the user reads. */
 const approvalRequest = (
   request: CodexAppServerIncomingRequest,
   fileChanges: ReadonlyMap<string, ReadonlyArray<string>>,
@@ -245,7 +245,7 @@ const changedPaths = (item: unknown): ReadonlyArray<string> => {
     : [];
 };
 
-/** A tool item's name and summary, for Peek. */
+/** A tool item's name and summary, for peek. */
 const toolActivity = (item: unknown): { tool: string; summary: string } | undefined => {
   switch (stringField(item, "type")) {
     case "commandExecution":
@@ -292,11 +292,11 @@ export interface CodexDriverOptions {
   /** The `codex` CLI. Defaults to `codex` on PATH. */
   readonly command?: string;
   /**
-   * Starts the app-server, as the Claude Driver's `query` option starts Claude. Defaults to a
+   * Starts the app-server, as the Claude driver's `query` option starts Claude. Defaults to a
    * `codex app-server` process on a unix socket (`./appServer/transport.ts`).
    */
   readonly appServer?: AppServerFactory;
-  /** The Adapter's MCP server command line. Defaults to the repo's, on the Daemon's Node. */
+  /** The adapter's MCP server command line. Defaults to the repo's, on the daemon's Node. */
   readonly adapter?: { readonly command: string; readonly args: ReadonlyArray<string> };
 }
 
@@ -371,17 +371,17 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
      * own. Its `turn-started` waits for the turn's first item, whose `clientId` tells which.
      */
     let unannounced = false;
-    /** The paths each file-change item touches, for its Approval. */
+    /** The paths each file-change item touches, for its approval. */
     const fileChanges = new Map<string, ReadonlyArray<string>>();
     /**
-     * A TUI shares the process (#60). Its Approvals and dialogs are the user's to answer there: every
-     * client gets the request (Codex spike, Q4 #4), so the Driver reports none and waits for
+     * A TUI shares the process (#60). Its approvals and dialogs are the user's to answer there: every
+     * client gets the request (Codex spike, Q4 #4), so the driver reports none and waits for
      * `serverRequest/resolved`.
      */
     let tuiAttached = false;
     /** Approvals waiting for the user, by request id. */
     const approvals = new Map<string, Deferred.Deferred<ApprovalAnswer>>();
-    /** The Account's rate limits, merged from Codex's sparse updates. */
+    /** The account's rate limits, merged from Codex's sparse updates. */
     let rateLimits: RateLimitSnapshot | undefined;
     /** The running turn's error that Codex will not retry, from its `error` notification. */
     let finalError: unknown;
@@ -493,7 +493,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           // Interrupted without regent asking, while a TUI is on the process: the user's Esc there.
           const byHuman = status === "interrupted" && !interruptRequested && tuiAttached;
           activeTurnId = undefined;
-          // Codex loses a steer the turn ended without reading (#338): the Inbox requeues it. A
+          // Codex loses a steer the turn ended without reading (#338): the inbox requeues it. A
           // steer still unanswered is settled by its answer.
           for (const [steerRef, steer] of pendingSteers) {
             if (!steer.answered) continue;
@@ -530,7 +530,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       }
     });
 
-    /** Asks Codex for the Account's rate limits. A notification during the read is newer. */
+    /** Asks Codex for the account's rate limits. A notification during the read is newer. */
     const readLimits = Effect.suspend(() => {
       const sent = rateLimits;
       return server.request("account/rateLimits/read").pipe(
@@ -560,13 +560,13 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       return codexFailure(errorInfo, rateLimits, yield* Clock.currentTimeMillis);
     });
 
-    /** Server requests waiting for a person, each with its Headless handling. */
+    /** Server requests waiting for a person, each with its headless handling. */
     const waiting = new Map<
       string,
       { announced: boolean; readonly goHeadless: Effect.Effect<void> }
     >();
 
-    /** Waits for a person's answer: the user's through regent when Headless, or in the TUI. */
+    /** Waits for a person's answer: the user's through regent when headless, or in the TUI. */
     const awaitPerson = Effect.fn("CodexDriver.awaitPerson")(function* <A>(
       requestId: string,
       reply: Deferred.Deferred<A>,
@@ -590,7 +590,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       );
     });
 
-    /** A dialog Headless cannot show: cancelled and reported, unless the TUI shows it. */
+    /** A dialog headless cannot show: cancelled and reported, unless the TUI shows it. */
     const cancelDialog = Effect.fn("CodexDriver.cancelDialog")(function* (
       request: CodexAppServerIncomingRequest,
       report: Extract<DriverEvent, { readonly type: "dialog-cancelled" }>,
@@ -601,7 +601,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
         String(request.id),
         reply,
         Effect.gen(function* () {
-          yield* Effect.logWarning("Cancelled a dialog in a Headless Codex Thread", {
+          yield* Effect.logWarning("Cancelled a dialog in a headless Codex Thread", {
             threadId: spec.threadId,
             method: request.method,
           });
@@ -642,7 +642,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           );
         case "item/tool/requestUserInput": {
           const questions = field(request.params, "questions");
-          // A Child asks its Parent instead, with regent_ask (#51): each question's answer
+          // A child asks its parent instead, with regent_ask (#51): each question's answer
           // says so, since the response carries no other text for the model.
           if (spec.hasParent === true) {
             const ids = Array.isArray(questions)
@@ -755,7 +755,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     if (ran !== undefined) yield* emit({ type: "model-reported", model: ran });
     // Names the thread in Codex's own session list. It also makes Codex write a new thread's
     // rollout, which it otherwise does at the first turn: until then, `codex resume` cannot
-    // open it, and an Attach before the first Message would fail (#60).
+    // open it, and an attach before the first Message would fail (#60).
     if (spec.label !== undefined) {
       yield* server
         .request("thread/name/set", { threadId: codexThread, name: `regent ${spec.label}` })
@@ -945,7 +945,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
         Effect.suspend(() => {
           tuiAttached = attached;
           if (attached) return Effect.void;
-          // The TUI left: what it never answered goes to the user through regent, as Headless.
+          // The TUI left: what it never answered goes to the user through regent, as headless.
           const unannounced = [...waiting.values()].filter((entry) => !entry.announced);
           return Effect.forEach(unannounced, (entry) => entry.goHeadless, { discard: true });
         }),

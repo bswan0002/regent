@@ -1,4 +1,4 @@
-/** pi's entry in the Harness registry (ADR-0010). */
+/** pi's entry in the harness registry (ADR-0010). */
 import * as Effect from "effect/Effect";
 import { normalizeDirectory } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
@@ -11,7 +11,7 @@ import { flagValue, newPiSessionFile } from "./sessionFile.ts";
 
 export interface PiHarnessOptions {
   /**
-   * The Adapter extension an Attached TUI loads. Defaults to the repo's. `null`: none, as on a
+   * The adapter extension an attached TUI loads. Defaults to the repo's. `null`: none, as on a
    * test machine whose `pi` never runs.
    */
   readonly extensionPath?: string | null;
@@ -81,7 +81,7 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
       }),
     // pi has no permission prompts: it records the mode only.
     enforcesPermissionModes: false,
-    // The extension steers and stops turns while Attached (#1, stories 71-72).
+    // The extension steers and stops turns while attached (#1, stories 71-72).
     steersWhileAttached: true,
     subagentTool: undefined,
     contextReinjection: "adapter",

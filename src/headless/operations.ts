@@ -1,6 +1,6 @@
 /**
- * The Headless module's operations that clients call (`engine/Operation.ts`): sending a Message,
- * resetting a Wake budget, Peek, and an Attached Adapter's reports. The send payload is built
+ * The headless module's operations that clients call (`engine/Operation.ts`): sending a Message,
+ * resetting a Wake budget, peek, and an attached adapter's reports. The send payload is built
  * here once (`messagePayload`), so the CLI and the agent tools cannot drift.
  */
 import * as Schema from "effect/Schema";
@@ -19,7 +19,7 @@ export type DeliveryMode = typeof DeliveryMode.Type;
 export const isDeliveryMode = Schema.is(DeliveryMode);
 
 /**
- * The Delivery mode of a quiet Message, which only regent composes (#227): it never starts a
+ * The delivery mode of a quiet Message, which only regent composes (#227): it never starts a
  * turn, and goes with the Thread's next one. No sender asks for it, so it is no `DeliveryMode`.
  */
 export const QUIET_MODE = "quiet";
@@ -27,7 +27,7 @@ export const QUIET_MODE = "quiet";
 export const isQuiet = (message: { readonly requested_mode?: string | null }) =>
   message.requested_mode === QUIET_MODE;
 
-/** `waiting`: idle with open outgoing Requests (Delegates or Questions), whose Replies Wake it. */
+/** `waiting`: idle with open outgoing Requests (delegates or questions), whose Replies wake it. */
 export const TurnState = Schema.Literals([
   "idle",
   "waiting",
@@ -36,7 +36,7 @@ export const TurnState = Schema.Literals([
   "blocked-on-approval",
 ]);
 
-/** `delayed`: sent with `after`, it waits in the Inbox until its time (#388). */
+/** `delayed`: sent with `after`, it waits in the inbox until its time (#388). */
 const SendOutcome = Schema.Literals([
   "woke",
   "queued",
@@ -86,7 +86,7 @@ export const messagePayload = (input: {
 export const SendResult = Schema.Struct({
   messageId: Schema.String,
   outcome: SendOutcome,
-  /** Why the requested Delivery mode fell back to `queue`, when it did (story 73 of #1). */
+  /** Why the requested delivery mode fell back to `queue`, when it did (story 73 of #1). */
   fallback: Schema.optionalKey(Schema.String),
   /** A `delayed` Message's time, as ISO 8601. */
   dueAt: Schema.optionalKey(Schema.String),
@@ -113,15 +113,15 @@ export const WakeBudgetReset = commandOperation(WAKE_BUDGET_RESET, {
   humanOnly: true,
 });
 
-/** The pause on a Thread's Account (#421), while one holds its Inbox. */
+/** The pause on a Thread's account (#421), while one holds its inbox. */
 export const AccountPause = Schema.Struct({
-  /** The Account's key: its Harness and config directory, and for pi its model provider. */
+  /** The account's key: its harness and config directory, and for pi its model provider. */
   account: Schema.String,
   /** When the pause lifts, as an ISO time. */
   until: Schema.String,
   /**
-   * Why `until` is not simply the reset the Harness reported (#425): `fallback`, an estimate, as
-   * the Harness gave none; `far`, a reset more than 8 days away, which no timer waits for.
+   * Why `until` is not simply the reset the harness reported (#425): `fallback`, an estimate, as
+   * the harness gave none; `far`, a reset more than 8 days away, which no timer waits for.
    */
   basis: Schema.optionalKey(Schema.Literals(["fallback", "far"])),
 });
@@ -131,7 +131,7 @@ const at = { at: Schema.String };
 const ids = { ...at, messageIds: Schema.optionalKey(Schema.Array(Schema.String)) };
 
 /**
- * One Peek event: the Thread's snapshot first, then what is recorded for it and its live tool
+ * One peek event: the Thread's snapshot first, then what is recorded for it and its live tool
  * and text activity. Every field but `type` and `at` is optional, from when recorded events were
  * built from untyped payloads; it stays so, so that clients of other builds still agree.
  */
@@ -151,7 +151,7 @@ export const PeekEvent = Schema.Union([
         dueAt: Schema.optionalKey(Schema.String),
       }),
     ),
-    /** The Inbox waits for the Thread's paused Account (#421). Absent otherwise. */
+    /** The inbox waits for the Thread's paused account (#421). Absent otherwise. */
     paused: Schema.optionalKey(AccountPause),
   }),
   Schema.Struct({
@@ -171,7 +171,7 @@ export const PeekEvent = Schema.Union([
     type: Schema.Literals(["delivering", "steering", "delivered", "held"]),
     ...ids,
   }),
-  /** The delivery's send was recorded: its prompt is being written to the Harness (#412). */
+  /** The delivery's send was recorded: its prompt is being written to the harness (#412). */
   Schema.Struct({
     type: Schema.Literal("sent"),
     ...ids,
@@ -179,7 +179,7 @@ export const PeekEvent = Schema.Union([
     /** It carries a Message settling could not account for (#413). */
     possibleRepeat: Schema.optionalKey(Schema.Boolean),
   }),
-  /** A delivery whose process was gone was settled on the Harness's record (#413). */
+  /** A delivery whose process was gone was settled on the harness's record (#413). */
   Schema.Struct({
     type: Schema.Literal("settled"),
     ...ids,

@@ -2,7 +2,7 @@
 
 # regent answer
 
-Answer a Question a Thread asked with regent_ask. The first answer wins, the Parent's or yours; a later one is refused. The answer Wakes the Thread that asked.
+Answer a question a Thread asked with regent_ask. The first answer wins, the parent's or yours; a later one is refused. The answer wakes the Thread that asked.
 
 ```sh
 regent answer [flags] <question> <answer>
@@ -12,8 +12,8 @@ regent answer [flags] <question> <answer>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `question` | `string` | The Question's id, as `regent requests` or `regent attention` shows it. |
-| `answer` | `string` | The answer, sent to the Child, or - to read it from stdin. |
+| `question` | `string` | The question's id, as `regent requests` or `regent attention` shows it. |
+| `answer` | `string` | The answer, sent to the child, or - to read it from stdin. |
 
 ## Flags
 

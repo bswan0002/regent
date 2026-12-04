@@ -1,8 +1,8 @@
 /**
- * Running the real `regent` CLI as a subprocess, and finding the Daemon processes it starts.
+ * Running the real `regent` CLI as a subprocess, and finding the daemon processes it starts.
  * Shared by the tests that drive real processes.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and Daemon as subprocesses.
+// @effect-diagnostics nodeBuiltinImport:off -- Runs the real CLI and daemon as subprocesses.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -27,8 +27,8 @@ export interface CliRun {
 }
 
 /**
- * Runs as the user, even when the tests run inside a regent Thread's or Hook's shell, or a Harness's:
- * a test that plays one Harness's shell must not also carry the session of the one running it.
+ * Runs as the user, even when the tests run inside a regent Thread's or hook's shell, or a harness's:
+ * a test that plays one harness's shell must not also carry the session of the one running it.
  */
 const asHuman = (env: Record<string, string>) => ({
   ...process.env,
@@ -46,7 +46,7 @@ const asHuman = (env: Record<string, string>) => ({
 
 /**
  * Runs `bin` (`BIN` by default) with `args`, adding `env` to this process's. It runs
- * as the user: `REGENT_THREAD`, `REGENT_TOKEN`, `REGENT_HOOK_CREDENTIAL`, and the Harness session
+ * as the user: `REGENT_THREAD`, `REGENT_TOKEN`, `REGENT_HOOK_CREDENTIAL`, and the harness session
  * variables are cleared unless `env` sets them. `signal`, such as a test's, kills the CLI and
  * rejects, so a test that timed out starts nothing after its cleanup.
  */
@@ -90,7 +90,7 @@ export const isAlive = (pid: number) => {
   }
 };
 
-/** Whether a Daemon holds `stateDir`'s lock: one that is starting, running, or shutting down. */
+/** Whether a daemon holds `stateDir`'s lock: one that is starting, running, or shutting down. */
 const lockHeld = (stateDir: string) => {
   const { lock } = statePaths(stateDir);
   if (!NodeFS.existsSync(lock)) return false;
@@ -106,8 +106,8 @@ const lockHeld = (stateDir: string) => {
 };
 
 /**
- * SIGKILLs `stateDir`'s Daemons until none holds its lock: each pid from `daemon.json`, if it still
- * runs a regent Daemon (as `src/client/stopDaemon.ts` checks). A starting Daemon has no record yet,
+ * SIGKILLs `stateDir`'s daemons until none holds its lock: each pid from `daemon.json`, if it still
+ * runs a regent daemon (as `src/client/stopDaemon.ts` checks). A starting daemon has no record yet,
  * so this polls every 100ms, `checks` times at most, inside an afterEach hook's 10s limit.
  */
 export const killDaemonsIn = async (stateDir: string, checks = 80): Promise<void> => {
@@ -123,17 +123,17 @@ export const killDaemonsIn = async (stateDir: string, checks = 80): Promise<void
         // Exited between the checks.
       }
     }
-    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- cleanup after a test, of Daemon processes that signal nothing to it (see above).
+    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- cleanup after a test, of daemon processes that signal nothing to it (see above).
     await NodeTimersPromises.setTimeout(100);
   }
 };
 
 /**
- * Pids of Daemon processes started for this state directory, from any checkout or install.
+ * Pids of daemon processes started for this state directory, from any checkout or install.
  * BSD-style `axeww`: on macOS, `-axeww` omits the environment of some processes, so it can find
  * nothing.
  * For assertions only: these pids come from matching `ps` output, so never signal them (AGENTS.md
- * rule 1). To kill a test's Daemons, use `killDaemonsIn`.
+ * rule 1). To kill a test's daemons, use `killDaemonsIn`.
  */
 export const daemonsFor = (stateDir: string): Array<number> =>
   NodeChildProcess.execFileSync("ps", ["axeww", "-o", "pid=,command="], {

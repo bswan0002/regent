@@ -1,10 +1,10 @@
 /**
- * Git and shell for Workspace providers (#44, "Workspace providers").
+ * Git and shell for workspace providers (#44, "workspace providers").
  *
- * Two kinds of call: quick synchronous reads that a decider may make while it plans a Workspace
+ * Two kinds of call: quick synchronous reads that a decider may make while it plans a workspace
  * (branch names, HEAD commits; config is read the same way), and runs with a timeout that only
  * effects make (`git worktree add`, the user's `create` command). Every call drops the `GIT_DIR`
- * family the Daemon may have inherited, as t3code's `unsetInheritedRepositoryEnv` does, so a
+ * family the daemon may have inherited, as t3code's `unsetInheritedRepositoryEnv` does, so a
  * command never acts on another repository.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Short git reads run synchronously from deciders; runs need a kill on timeout.
@@ -113,7 +113,7 @@ export interface RunResult {
 
 /**
  * Runs `argv` in `cwd` and succeeds on exit 0. A run past `timeoutMs` is killed with its process
- * group, so a hung `create` command cannot hold its Project's lock forever.
+ * group, so a hung `create` command cannot hold its project's lock forever.
  */
 export const run = (
   argv: ReadonlyArray<string>,
@@ -121,7 +121,7 @@ export const run = (
     readonly cwd: string;
     readonly env?: Readonly<Record<string, string>>;
     readonly timeoutMs: number;
-    /** What the error names, such as "The Workspace create command". */
+    /** What the error names, such as "The workspace create command". */
     readonly label?: string;
   },
 ): Effect.Effect<RunResult, WorkspaceCommandFailed> => {

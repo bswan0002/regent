@@ -51,7 +51,7 @@ describe("the CLI in an agent's shell", () => {
     }
   });
 
-  it("refuses a shell of one Harness started inside another's (#234)", () => {
+  it("refuses a shell of one harness started inside another's (#234)", () => {
     const agent = { REGENT_THREAD: "t", REGENT_TOKEN: "k" };
     for (const env of [
       // pi inside a Claude agent's shell: pi leaves CLAUDE_CODE_SESSION_ID as it found it.
@@ -69,7 +69,7 @@ describe("the CLI in an agent's shell", () => {
   });
 });
 
-describe("a Hook's shell", () => {
+describe("a hook's shell", () => {
   it("sends the run's credential, and an agent's shell cannot present one", () => {
     const hook = { [HOOK_CREDENTIAL_VARIABLE]: "c" };
     expect(shellIdentity(hook)).toEqual({ kind: "hook", credential: "c" });

@@ -1,25 +1,25 @@
 /**
- * The pi Adapter: a pi extension the pi Driver loads from this repo path with `-e` (#1,
- * "Adapters"). In a session regent launched (`REGENT_THREAD` set) it registers `regent_send` and
- * `regent_threads` and handshakes with the Daemon at `session_start`. In any other session it
+ * The pi adapter: a pi extension the pi driver loads from this repo path with `-e` (#1,
+ * "adapters"). In a session regent launched (`REGENT_THREAD` set) it registers `regent_send` and
+ * `regent_threads` and handshakes with the daemon at `session_start`. In any other session it
  * does nothing, so the user's own pi sessions are unaffected.
  *
- * In an Attached TUI (no `REGENT_HEADLESS`), it is also the Thread's delivery path and Turn
- * ledger (#9; #1, "Adapters"): it registers as the live Adapter, delivers pushed Messages with
+ * In an attached TUI (no `REGENT_HEADLESS`), it is also the Thread's delivery path and Turn
+ * ledger (#9; #1, "adapters"): it registers as the live adapter, delivers pushed Messages with
  * `pi.sendMessage(..., {triggerTurn, deliverAs})`, aborts the turn for an interrupt, and
  * reports `input{source}`, each turn's start (with what started it), each delivery pi read,
  * and each turn's end at `agent_settled`, with who stopped an aborted one. As each turn starts
  * (`before_agent_start`), it fetches the quiet Messages waiting and adds them to the turn as a
  * `nextTurn` message, as Claude's `UserPromptSubmit` hook does (#231). Headless pi Threads
- * get their Messages from the Driver's RPC prompt, and the Driver keeps their ledger.
+ * get their Messages from the driver's RPC prompt, and the driver keeps their ledger.
  *
  * In both modes it puts regent's context back (#44, "Context after compaction and `/clear`";
  * the registry's `adapter` method): after a compaction, and after `/new`, it sends the context
- * reminder the Daemon composes as a message for the next turn.
+ * reminder the daemon composes as a message for the next turn.
  *
  * A TUI that is closed mid-turn (its Rex block closing sends SIGHUP) aborts the turn on the
  * way out. That abort is not the user's Esc, so the extension reports no end for it: the turn stays
- * open, and the wrapper's exit report Detaches the Thread as died mid-turn (#1, "Detach").
+ * open, and the wrapper's exit report detaches the Thread as died mid-turn (#1, "detach").
  *
  * Follows t3code's generated pi extension (`packages/provider-pi/src/server/mcpExtensionSource.ts`,
  * commit 73c1866):
@@ -30,8 +30,8 @@
  * - `exposure: "direct"` keeps the tools loaded up front, pi's counterpart of Claude Code's
  *   `alwaysLoad`.
  * Deviations: t3code's extension is generated into a cache directory and bridges to an HTTP MCP
- * endpoint with a bearer token. regent's lives in the repo and talks to the Daemon socket through
- * the same `AgentLink` as the Claude Adapter, proving its Thread with the launch token and the
+ * endpoint with a bearer token. regent's lives in the repo and talks to the daemon socket through
+ * the same `AgentLink` as the Claude adapter, proving its Thread with the launch token and the
  * session file (`agentIdentity.ts`).
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -116,7 +116,7 @@ export interface PiExtensionEnv {
   readonly REGENT_THREAD?: string | undefined;
   readonly REGENT_TOKEN?: string | undefined;
   readonly REGENT_SOCKET?: string | undefined;
-  /** Set for a Headless launch; absent in an Attached TUI. */
+  /** Set for a headless launch; absent in an attached TUI. */
   readonly REGENT_HEADLESS?: string | undefined;
 }
 
@@ -180,7 +180,7 @@ export const makeExtension =
     if (token === "" || socketPath === "") {
       pi.on("session_start", (_event, ctx) => {
         ctx.ui?.notify?.(
-          "regent: REGENT_TOKEN or REGENT_SOCKET is missing, so regent tools are off.",
+          "regent: REGENT_TOKEN or REGENT_SOCKET is missing, so Regent tools are off.",
           "warning",
         );
       });
@@ -331,7 +331,7 @@ export const makeExtension =
             ? {}
             : { source: lastInput };
       lastInput = undefined;
-      // The quiet Messages waiting join this turn, however it started (#231). The Daemon counts
+      // The quiet Messages waiting join this turn, however it started (#231). The daemon counts
       // them delivered when it answers, so only a pi that can take them asks.
       if (pi.sendMessage === undefined) return;
       const joined = await inTurn(link.turnStarting);

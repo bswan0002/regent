@@ -50,7 +50,7 @@ describe("Daemon", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses to start while another Daemon holds the state directory", () =>
+  it.effect("refuses to start while another daemon holds the state directory", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;
       yield* bootDaemon({ stateDir });
@@ -59,7 +59,7 @@ describe("Daemon", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("starts again on the same state directory after the first Daemon stops", () =>
+  it.effect("starts again on the same state directory after the first daemon stops", () =>
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;
       yield* Effect.scoped(bootDaemon({ stateDir }));

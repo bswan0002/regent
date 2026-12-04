@@ -1,6 +1,6 @@
 /**
  * One `codex app-server --listen unix://…` process and the JSON-RPC connection to it (ADR-0012).
- * The Daemon starts one per Codex Thread, so an Attached TUI can later join the same process as
+ * The daemon starts one per Codex Thread, so an attached TUI can later join the same process as
  * a second client (`codex resume <id> --remote unix://…`).
  *
  * The app-server speaks JSON-RPC as WebSocket text messages on its unix socket. This module
@@ -16,8 +16,8 @@
  *   a unix socket.
  * - The socket lives in a fresh `0700` directory: the app-server authenticates no one on it,
  *   so only the user's user may connect.
- * - The process runs under `../../headless/watchedProcess.ts`, which stops it if the Daemon
- *   dies and removes the socket's directory, which a dead Daemon cannot. Its stdin is a pipe
+ * - The process runs under `../../headless/watchedProcess.ts`, which stops it if the daemon
+ *   dies and removes the socket's directory, which a dead daemon cannot. Its stdin is a pipe
  *   that module never closes: the app-server exits when stdin ends, even when it listens on a
  *   socket (observed on 0.172.0).
  * - One app-server serves one Thread, so t3code's `thread_unload_delay_secs=0` and its

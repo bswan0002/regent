@@ -1,10 +1,10 @@
 /**
- * The Harness registry (ADR-0010): every built-in definition is complete, and a Harness that
- * only the registry knows can be created, listed, and run, driven over the Daemon socket as the
- * CLI drives it, with a fake Driver playing the third Harness.
+ * The harness registry (ADR-0010): every built-in definition is complete, and a harness that
+ * only the registry knows can be created, listed, and run, driven over the daemon socket as the
+ * CLI drives it, with a fake driver playing the third harness.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- A test writes a real Project file, and one imports the CLI in a fresh Node.
+// @effect-diagnostics nodeBuiltinImport:off -- A test writes a real project file, and one imports the CLI in a fresh Node.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -22,13 +22,13 @@ import { rejected } from "./harness.ts";
 const decodes = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
   Schema.decodeUnknownExit(schema)(value)._tag === "Success";
 
-describe("the built-in Harness registry", () => {
-  it("lists each Harness once, Claude first as the default", () => {
+describe("the built-in harness registry", () => {
+  it("lists each harness once, Claude first as the default", () => {
     expect(BUILT_IN_HARNESS_NAMES).toEqual(["claude", "pi", "codex"]);
     expect(makeHarnessRegistry().default.name).toBe("claude");
   });
 
-  it.effect("has a complete definition for every Harness", () =>
+  it.effect("has a complete definition for every harness", () =>
     Effect.gen(function* () {
       for (const harness of BUILT_IN_HARNESSES) {
         // Every fact is stated, as a value or as undefined for "none".
@@ -52,14 +52,14 @@ describe("the built-in Harness registry", () => {
         expect(decodes(harness.roleLaunch, { args: "--verbose" })).toBe(false);
         expect(typeof harness.doctor.checks).toBe("function");
 
-        // The Driver only starts a process.
+        // The driver only starts a process.
         const driver = yield* Effect.promise(() => harness.loadDriver());
         expect(Object.keys(driver)).toEqual(["start"]);
       }
     }),
   );
 
-  it("loads no Harness SDK or Driver into the CLI", () => {
+  it("loads no harness SDK or driver into the CLI", () => {
     // A fresh Node imports the CLI's entry module and lists every module it loaded.
     const loaded = JSON.parse(
       NodeChildProcess.execFileSync(
@@ -77,7 +77,7 @@ describe("the built-in Harness registry", () => {
       ),
     ) as ReadonlyArray<string>;
     expect(loaded).toContain(NodeURL.pathToFileURL(CLI_MAIN).href);
-    // The Driver port (`src/headless/Driver.ts`) imports only Effect. The Harnesses' Drivers
+    // The driver port (`src/headless/Driver.ts`) imports only Effect. The harnesses' drivers
     // import their SDKs and process clients: Claude's Agent SDK, pi's RPC, Codex's app-server.
     expect(
       loaded.filter((url) =>
@@ -89,7 +89,7 @@ describe("the built-in Harness registry", () => {
   });
 });
 
-/** Every member of a Harness definition, sorted. */
+/** Every member of a harness definition, sorted. */
 const DEFINITION_KEYS = [
   "account",
   "attach",
@@ -109,10 +109,10 @@ const DEFINITION_KEYS = [
 
 const CLI_MAIN = NodePath.resolve(import.meta.dirname, "../src/cli/main.ts");
 
-/** A third Harness that no code outside the registry names. */
+/** A third harness that no code outside the registry names. */
 const FAKE_HARNESS: HarnessDefinition = {
   name: "fake",
-  loadDriver: () => Promise.reject(new Error("tests pass the fake Driver to the registry")),
+  loadDriver: () => Promise.reject(new Error("tests pass the fake driver to the registry")),
   turnLedger: "driver",
   attach: undefined,
   transcript: undefined,
@@ -131,7 +131,7 @@ const setup = Effect.gen(function* () {
   const world = yield* makeWorld({
     projects: { alpha: `[defaults]\nmodel = "m"\n` },
     definitions: (builtIn) => [...builtIn, FAKE_HARNESS],
-    // A fake Driver plays the third Harness, and is the only Driver the registry runs.
+    // A fake driver plays the third harness, and is the only driver the registry runs.
     drivers: ({ pi }) => ({ fake: pi.driver }),
   });
   const alpha = world.dir("alpha");
@@ -148,7 +148,7 @@ const setup = Effect.gen(function* () {
   };
 });
 
-describe("a Harness only the registry knows", () => {
+describe("a harness only the registry knows", () => {
   it.effect("can be created, listed, and run, with no other change", () =>
     Effect.gen(function* () {
       const { fake, dispatch, drain, create, list } = yield* setup;
@@ -168,17 +168,17 @@ describe("a Harness only the registry knows", () => {
   );
 });
 
-describe("an unknown Harness", () => {
-  it.effect("is refused on the socket, naming the Harnesses regent knows", () =>
+describe("an unknown harness", () => {
+  it.effect("is refused on the socket, naming the harnesses regent knows", () =>
     Effect.gen(function* () {
       const { create } = yield* setup;
       expect(yield* rejected(create({ harness: "gemini" }))).toMatchObject({
-        error: { message: 'Unknown Harness "gemini". regent knows: claude, pi, codex, fake.' },
+        error: { message: 'Unknown harness "gemini". Regent knows: claude, pi, codex, fake.' },
       });
     }).pipe(Effect.scoped),
   );
 
-  it.effect("in a Project file disables that Project, naming the Harnesses regent knows", () =>
+  it.effect("in a project file disables that project, naming the harnesses regent knows", () =>
     Effect.gen(function* () {
       const { fixture, list } = yield* setup;
       NodeFS.writeFileSync(
@@ -187,7 +187,7 @@ describe("an unknown Harness", () => {
       );
       expect((yield* list).problems).toEqual([
         expect.stringContaining(
-          'defaults.harness: Expected a Harness regent knows (claude, pi, codex), got "gemini"',
+          'defaults.harness: Expected a harness Regent knows (claude, pi, codex), got "gemini"',
         ),
       ]);
     }).pipe(Effect.scoped),

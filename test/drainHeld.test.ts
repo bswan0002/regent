@@ -1,7 +1,7 @@
 /**
- * A drain while the test holds an effect running on purpose (#307): the fake Driver's `steered`
+ * A drain while the test holds an effect running on purpose (#307): the fake driver's `steered`
  * and `interrupted` say the held effect has reached the process, and `drain({ held })` then waits
- * for every other Thread's work. Driven over the Daemon socket, with a fake pi Driver.
+ * for every other Thread's work. Driven over the daemon socket, with a fake pi driver.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -101,7 +101,7 @@ describe("a drain with held effects", () => {
   );
 });
 
-describe("the fake Driver's steered", () => {
+describe("the fake driver's steered", () => {
   it.effect(
     "under echoSteersEarly, resolves once the echo is emitted, so handled waits for it",
     () =>

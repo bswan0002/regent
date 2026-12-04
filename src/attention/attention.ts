@@ -4,12 +4,12 @@
  * The read model is opened and resolved only by engine events. A decider that finds a cause
  * calls `openAttention` and commits its events and effects in its own transaction; a decider that
  * sees the cause clear calls `resolveAttention`. This is t3code's shape for cross-concern work:
- * the owning decider makes explicit calls, as `thread.archive` calls Headless's
- * `archiveContribution`. t3code has no Attention model (prior-art comment on #1, section 17).
+ * the owning decider makes explicit calls, as `thread.archive` calls headless's
+ * `archiveContribution`. t3code has no attention model (prior-art comment on #1, section 17).
  *
  * Each item has a cause key, and at most one item per cause key is open, so a repeated cause
- * (a second failed delivery, a second mismatched Adapter) never stacks items. A new item runs
- * the `post-attention` Hooks once (`../hooks/HooksModule.ts`), which replaced `notify_command`.
+ * (a second failed delivery, a second mismatched adapter) never stacks items. A new item runs
+ * the `post-attention` hooks once (`../hooks/HooksModule.ts`), which replaced `notify_command`.
  */
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -24,39 +24,39 @@ import type { NewEffect, NewEvent } from "../engine/Module.ts";
 const AttentionKind = Schema.Literals([
   /** A Thread sent `human` a Message. Resolved when the user reads it or messages that Thread. */
   "message-to-human",
-  /** An Adapter's versions do not match the Daemon's, so it went inert. */
+  /** An adapter's versions do not match the daemon's, so it went inert. */
   "adapter-mismatch",
-  /** A delivery failed after every retry. Resolved when a later delivery reaches the Harness. */
+  /** A delivery failed after every retry. Resolved when a later delivery reaches the harness. */
   "headless-failure",
   /**
-   * An effect failed after every retry. Resolved when the Thread's next Headless process starts,
-   * or, for an effect with no Thread, when the Daemon next starts.
+   * An effect failed after every retry. Resolved when the Thread's next headless process starts,
+   * or, for an effect with no Thread, when the daemon next starts.
    */
   "effect-failed",
   /**
-   * A Headless Harness asked for a person in a way that is not an Approval (a pi extension
+   * A headless harness asked for a person in a way that is not an approval (a pi extension
    * dialog, Claude's AskUserQuestion or ExitPlanMode, an MCP elicitation), and regent answered it
    * so the run never hangs. Resolved when the user next messages the Thread.
    */
   "dialog-cancelled",
   /**
-   * A tool call waits for the user's Approval (#12). Resolved when they answer it, or when it expires,
-   * is superseded by Attach, or its Thread is archived.
+   * A tool call waits for the user's approval (#12). Resolved when they answer it, or when it expires,
+   * is superseded by attach, or its Thread is archived.
    */
   "approval-pending",
   /**
-   * An Approval expired before its tool call could run, so the Thread will not continue on its
+   * An approval expired before its tool call could run, so the Thread will not continue on its
    * own. Resolved when the user next messages the Thread, or archives it.
    */
   "approval-expired",
   /**
-   * A Thread's Wake budget is spent, so Messages from other Threads wait in its Inbox (#7).
+   * A Thread's Wake budget is spent, so Messages from other Threads wait in its inbox (#7).
    * Resolved when the user speaks to the Thread or resets its budget.
    */
   "wake-budget-spent",
   /**
-   * A Claude Thread meant to be born in a TUI was born Headless (#11). No longer raised: every
-   * Thread is born Headless now (#208). Kept so earlier items still list.
+   * A Claude Thread meant to be born in a TUI was born headless (#11). No longer raised: every
+   * Thread is born headless now (#208). Kept so earlier items still list.
    */
   "birth-fallback",
   /**
@@ -65,7 +65,7 @@ const AttentionKind = Schema.Literals([
    */
   "lost-session",
   /**
-   * A Thread's session could not be resumed, but it may still be live (its Lease holder may be
+   * A Thread's session could not be resumed, but it may still be live (its lease holder may be
    * running, or its file changed recently), so the Thread waits instead of forking it (#14).
    * Resolved when the user messages the Thread, which tells regent to replace the session.
    */
@@ -88,55 +88,55 @@ const AttentionKind = Schema.Literals([
    */
   "request-stalled",
   /**
-   * A turn regent watches (Headless, or an Attached Codex turn the user did not start) has had no
-   * Driver event for `turn_silent_after_seconds`, or `turn_silent_tool_after_seconds` while a tool
+   * A turn regent watches (headless, or an attached Codex turn the user did not start) has had no
+   * driver event for `turn_silent_after_seconds`, or `turn_silent_tool_after_seconds` while a tool
    * runs (#385). Nothing is stopped. Resolved by the turn's next event, or its end.
    */
   "turn-silent",
   /**
-   * A Child's Question (#51) is unanswered after `question_attention_after_seconds`, or at once
-   * when its Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived),
-   * or a parentless Thread asked the user. Resolved when the Question ends.
+   * A child's question (#51) is unanswered after `question_attention_after_seconds`, or at once
+   * when its parent cannot be woken for it (Wake budget spent, blocked on an approval, archived),
+   * or a parentless Thread asked the user. Resolved when the question ends.
    */
   "question-unanswered",
   /**
-   * Archiving a Thread kept its isolated Workspace, because it has uncommitted files or its branch
+   * Archiving a Thread kept its isolated workspace, because it has uncommitted files or its branch
    * is neither merged nor pushed, or because removing it failed (#53). Resolved when `regent
    * workspace rm` removes it.
    */
   "workspace-kept",
   /**
-   * A Hook exited non-zero or ran past its timeout (ADR-0015). One per Hook and Thread, resolved
-   * when that Hook next succeeds for that Thread.
+   * A hook exited non-zero or ran past its timeout (ADR-0015). One per hook and Thread, resolved
+   * when that hook next succeeds for that Thread.
    */
   "hook-failed",
   /**
-   * A chain of Hooks, each acting on what the one before caused, went past the causation depth
-   * cap, so regent ran no more of it (ADR-0015). Resolved when the Daemon restarts: nothing
+   * A chain of hooks, each acting on what the one before caused, went past the causation depth
+   * cap, so regent ran no more of it (ADR-0015). Resolved when the daemon restarts: nothing
    * later shows the chain has stopped.
    */
   "hook-chain",
   /**
-   * An Attach's Layout failed, or never started `regent attach --here`, so the Thread stayed
-   * Headless (#157). Resolved when an Attach of the Thread next starts its TUI.
+   * An attach's layout failed, or never started `regent attach --here`, so the Thread stayed
+   * headless (#157). Resolved when an attach of the Thread next starts its TUI.
    */
   "attach-failed",
   /**
-   * A Thread outside any Project found its directory missing when a turn would start, so its
-   * Inbox is held (#242). regent never recreates the directory. Resolved when a delivery next
+   * A Thread outside any project found its directory missing when a turn would start, so its
+   * inbox is held (#242). regent never recreates the directory. Resolved when a delivery next
    * reaches the Thread, when the user next speaks to it (a delivery then tries again), or when it is
    * archived.
    */
   "directory-missing",
   /**
-   * An Account hit its usage limit, so its Threads' Inboxes wait until it resets (#421). One per
-   * Account, on the Thread whose failure paused it. Resolved when the pause lifts.
+   * An account hit its usage limit, so its Threads' inboxes wait until it resets (#421). One per
+   * account, on the Thread whose failure paused it. Resolved when the pause lifts.
    */
   "usage-limit",
   /**
-   * A turn failed for the Account's credentials or billing (#427), which waiting won't fix. One
-   * per Account and class, on the Thread whose failure raised it. Resolved when a turn on the
-   * Account next completes.
+   * A turn failed for the account's credentials or billing (#427), which waiting won't fix. One
+   * per account and class, on the Thread whose failure raised it. Resolved when a turn on the
+   * account next completes.
    */
   "account-blocked",
   /**
@@ -146,7 +146,7 @@ const AttentionKind = Schema.Literals([
    */
   "turn-failed",
   /**
-   * A Thread's turn failed at its Account's usage limit right after each of three known resets in
+   * A Thread's turn failed at its account's usage limit right after each of three known resets in
    * a row, with no completed turn between, so regent stopped continuing it (#426). Resolved when
    * the user next messages the Thread.
    */
@@ -163,7 +163,7 @@ export const AttentionOpened = eventDefinition("attention.opened", {
     summary: Schema.String,
     hint: Schema.String,
     /**
-     * The Request the item is about, which `post-attention` gives its Hooks (#404). Absent for an
+     * The Request the item is about, which `post-attention` gives its hooks (#404). Absent for an
      * item about none, and in an event an earlier build stored.
      */
     requestId: Schema.optionalKey(Schema.String),

@@ -1,4 +1,4 @@
-/** The Attach module's operations that clients call (`engine/Operation.ts`). */
+/** The attach module's operations that clients call (`engine/Operation.ts`). */
 import * as Schema from "effect/Schema";
 import { AdapterFrame } from "../adapters/AdapterHub.ts";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
@@ -15,7 +15,7 @@ export const ATTACH_INSTRUCTIONS = "attach.instructions";
 export const ATTACH_DRY_RUN = "attach.dry-run";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
-/** Who asked for an Attach: the user, an agent Attaching its own descendant, or a Hook by name. */
+/** Who asked for an attach: the user, an agent attaching its own descendant, or a hook by name. */
 export const RequestedBy = Schema.Union([
   Schema.Literals(["human", "agent"]),
   Schema.TemplateLiteral(["hook:", Schema.String]),
@@ -29,38 +29,38 @@ const attachViewFields = {
   block: Schema.NullOr(Schema.String),
 };
 
-/** The Attach a Mode Hook is told of: the Thread's own, or its Parent's. */
+/** The attach a mode hook is told of: the Thread's own, or its parent's. */
 export const HookAttach = Schema.Struct({
   ...attachViewFields,
-  /** After a Detach: who ran `regent detach`, or null when the TUI closed by itself. */
+  /** After a detach: who ran `regent detach`, or null when the TUI closed by itself. */
   detachedBy: Schema.optionalKey(Schema.NullOr(RequestedBy)),
 });
 export type HookAttach = typeof HookAttach.Type;
 
-/** The Attach an `attach.ended` event ended, for the Hooks it runs (`../hooks/HooksModule.ts`). */
+/** The attach an `attach.ended` event ended, for the hooks it runs (`../hooks/HooksModule.ts`). */
 export const EndedAttach = Schema.Struct({
   ...attachViewFields,
-  /** Its TUI ran: an Attach that never got one changed no Mode a Hook follows. */
+  /** Its TUI ran: an attach that never got one changed no mode a hook follows. */
   ran: Schema.Boolean,
   /** Who asked `regent detach` to close it, or null when its TUI ended by itself. */
   detachedBy: Schema.NullOr(RequestedBy),
-  /** The Hook that asked to close it, whose causation depth the Detach carries. */
+  /** The hook that asked to close it, whose causation depth the detach carries. */
   hook: Schema.optionalKey(HookPrincipal),
 });
 export type EndedAttach = typeof EndedAttach.Type;
-/** What a Layout gets on stdin. Fields may be added; `version` changes only when one changes. */
+/** What a layout gets on stdin. Fields may be added; `version` changes only when one changes. */
 export const LayoutRequest = Schema.Struct({
   version: Schema.Literal(1),
   thread: Schema.Struct({ id: Schema.String, name: Schema.String }),
-  /** Null for a Thread outside any Project (ADR-0016). */
+  /** Null for a Thread outside any project (ADR-0016). */
   project: Schema.NullOr(
     Schema.Struct({ name: Schema.String, root: Schema.String, rexSession: Schema.String }),
   ),
   harness: Schema.String,
   cwd: Schema.String,
-  /** The Rex block the Attach was asked from, when the asker named one. */
+  /** The Rex block the attach was asked from, when the asker named one. */
   origin: Schema.NullOr(Schema.Struct({ block: Schema.String })),
-  /** The Thread's Parent, with the block its TUI runs in while it is Attached. */
+  /** The Thread's parent, with the block its TUI runs in while it is attached. */
   parent: Schema.NullOr(
     Schema.Struct({ id: Schema.String, name: Schema.String, block: Schema.NullOr(Schema.String) }),
   ),
@@ -68,8 +68,8 @@ export const LayoutRequest = Schema.Struct({
   /** Whether the new block should take focus. */
   focus: Schema.Boolean,
   /**
-   * `regent attach <id> --here`, with absolute paths to Node and regent and the Daemon's state
-   * and config directories. Run it as is, with no shell, in the block the Layout chooses.
+   * `regent attach <id> --here`, with absolute paths to Node and regent and the daemon's state
+   * and config directories. Run it as is, with no shell, in the block the layout chooses.
    */
   command: Schema.Array(Schema.String),
 });
@@ -77,37 +77,37 @@ export type LayoutRequest = typeof LayoutRequest.Type;
 
 export const AttachResult = Schema.Struct({
   /**
-   * `attaching`: the TUI opens once the Headless process has exited. `focused`: the Thread was
-   * already Attached, and its block was focused. `attached`: it was already Attached, and
+   * `attaching`: the TUI opens once the headless process has exited. `focused`: the Thread was
+   * already attached, and its block was focused. `attached`: it was already attached, and
    * nothing was focused: its block is unknown (its TUI runs outside Rex), or focus was not asked.
-   * `pending`: an earlier Attach is still opening.
+   * `pending`: an earlier attach is still opening.
    */
   outcome: Schema.Literals(["attaching", "focused", "attached", "pending"]),
   thread: Schema.String,
-  /** The Headless turn was running, so it stops at its next tool boundary first. */
+  /** The headless turn was running, so it stops at its next tool boundary first. */
   midTurn: Schema.Boolean,
   /**
-   * The Rex session the default Layout opens the TUI in, or null when it opens beside the Origin
-   * in whichever session holds it (a Thread outside any Project). A best guess: a Role's or
-   * Project's own Layout places it as it likes, and an Origin Rex can't find sends it to `regent`.
+   * The Rex session the default layout opens the TUI in, or null when it opens beside the origin
+   * in whichever session holds it (a Thread outside any project). A best guess: a role's or
+   * project's own layout places it as it likes, and an origin Rex can't find sends it to `regent`.
    */
   rexSession: Schema.NullOr(Schema.String),
-  /** With `here`, while `attaching`: the Attach that `attach.claimable` waits on. */
+  /** With `here`, while `attaching`: the attach that `attach.claimable` waits on. */
   attachId: Schema.optionalKey(Schema.String),
-  /** The Rex block the Thread's TUI already runs in, when it is Attached and regent knows it. */
+  /** The Rex block the Thread's TUI already runs in, when it is attached and regent knows it. */
   block: Schema.optionalKey(Schema.String),
 });
 export type AttachResult = typeof AttachResult.Type;
 
-/** Where an Attach's TUI opens, for a sentence: "its TUI opens <where>". */
+/** Where an attach's TUI opens, for a sentence: "its TUI opens <where>". */
 export const whereTuiOpens = (result: AttachResult) =>
-  result.rexSession === null ? "beside the Origin's tab" : `in Rex session ${result.rexSession}`;
+  result.rexSession === null ? "beside the origin's tab" : `in Rex session ${result.rexSession}`;
 
-/** Who asks for an Attach and from where: `thread.attach` and its dry run take the same. */
+/** Who asks for an attach and from where: `thread.attach` and its dry run take the same. */
 const AttachAsk = {
-  /** The Rex block the Attach was asked from (GLOSSARY: Origin). */
+  /** The Rex block the attach was asked from (GLOSSARY: Origin). */
   origin: Schema.optionalKey(Schema.String),
-  /** Whether the Layout takes focus. Defaults to true for the user's Attach, false otherwise. */
+  /** Whether the layout takes focus. Defaults to true for the user's attach, false otherwise. */
   focus: Schema.optionalKey(Schema.Boolean),
   /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
   from: Schema.optionalKey(AgentCredentials),
@@ -118,8 +118,8 @@ export const ThreadAttach = commandOperation(THREAD_ATTACH, {
   payload: Schema.Struct({
     ...AttachAsk,
     /**
-     * `regent attach --here`: the caller runs the TUI itself, so no Layout opens. It claims the
-     * Thread's pending Attach, or starts its own.
+     * `regent attach --here`: the caller runs the TUI itself, so no layout opens. It claims the
+     * Thread's pending attach, or starts its own.
      */
     here: Schema.optionalKey(Schema.Boolean),
   }),
@@ -128,9 +128,9 @@ export const ThreadAttach = commandOperation(THREAD_ATTACH, {
 
 export const DetachRequestResult = Schema.Struct({
   /**
-   * `headless`: the Thread was not Attached, so nothing changed. `closing`: its TUI was told to
-   * close, and the Thread Detaches when it exits; a TUI still opening closes once it starts.
-   * `kept`: a Hook's or an agent's Detach of a TUI that is the user's.
+   * `headless`: the Thread was not attached, so nothing changed. `closing`: its TUI was told to
+   * close, and the Thread detaches when it exits; a TUI still opening closes once it starts.
+   * `kept`: a hook's or an agent's detach of a TUI that is the user's.
    */
   outcome: Schema.Literals(["headless", "closing", "kept"]),
   thread: Schema.String,
@@ -139,10 +139,10 @@ export const DetachRequestResult = Schema.Struct({
 });
 export type DetachRequestResult = typeof DetachRequestResult.Type;
 
-/** `regent detach`: close the Thread's TUI, which Detaches it as closing the TUI would. */
+/** `regent detach`: close the Thread's TUI, which detaches it as closing the TUI would. */
 export const ThreadDetach = commandOperation(THREAD_DETACH, {
   payload: Schema.Struct({
-    /** A Hook's Detach of a TUI the user opened or typed in. Refused for agents. */
+    /** A hook's detach of a TUI the user opened or typed in. Refused for agents. */
     force: Schema.optionalKey(Schema.Boolean),
     /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
     from: Schema.optionalKey(AgentCredentials),
@@ -150,7 +150,7 @@ export const ThreadDetach = commandOperation(THREAD_DETACH, {
   result: DetachRequestResult,
 });
 
-/** Which Layout an Attach runs: the Thread's own (set from its Role), its Project's, or the default. */
+/** Which layout an attach runs: the Thread's own (set from its role), its project's, or the default. */
 export const ChosenLayout = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("default") }),
   Schema.Struct({
@@ -167,8 +167,8 @@ export const ChosenLayout = Schema.Union([
 export type ChosenLayout = typeof ChosenLayout.Type;
 
 /**
- * `regent attach --dry-run`: the Layout request `thread.attach` with the same payload would send
- * now, and the Layout that would get it. It reads only, so it takes no Lease and records nothing.
+ * `regent attach --dry-run`: the layout request `thread.attach` with the same payload would send
+ * now, and the layout that would get it. It reads only, so it takes no lease and records nothing.
  */
 export const AttachDryRun = queryOperation(ATTACH_DRY_RUN, {
   input: Schema.Struct({ threadId: Schema.String, ...AttachAsk }),
@@ -177,8 +177,8 @@ export const AttachDryRun = queryOperation(ATTACH_DRY_RUN, {
     layout: ChosenLayout,
     request: LayoutRequest,
     /**
-     * Set when the Thread is already Attached or being Attached, so an Attach now would run no
-     * Layout: what it would do instead, as `thread.attach`'s outcome.
+     * Set when the Thread is already attached or being attached, so an attach now would run no
+     * layout: what it would do instead, as `thread.attach`'s outcome.
      */
     instead: Schema.optionalKey(
       Schema.Struct({
@@ -190,8 +190,8 @@ export const AttachDryRun = queryOperation(ATTACH_DRY_RUN, {
 });
 
 /**
- * What `regent attach --here` waits for before it reports `attach.wrapper-ready`: the Attach is
- * ready for its TUI (the Headless process has exited, or a shared one serves it), or it ended
+ * What `regent attach --here` waits for before it reports `attach.wrapper-ready`: the attach is
+ * ready for its TUI (the headless process has exited, or a shared one serves it), or it ended
  * first, and why.
  */
 export const AttachClaimable = streamOperation(ATTACH_CLAIMABLE, {
@@ -203,13 +203,13 @@ export const AttachClaimable = streamOperation(ATTACH_CLAIMABLE, {
 });
 
 /**
- * The attached-run wrapper (`regent attach --here`) proves itself with the Attach id and a token
+ * The attached-run wrapper (`regent attach --here`) proves itself with the attach id and a token
  * it made: its first report records the token's hash, and later reports must match it.
  */
 const WrapperReport = { attachId: Schema.String, token: Schema.String };
 
 /**
- * What the Daemon tells a running wrapper: `close` its TUI (`regent detach`), or that its Attach
+ * What the daemon tells a running wrapper: `close` its TUI (`regent detach`), or that its attach
  * is `over`, so nothing more will come.
  */
 export const AttachInstructions = streamOperation(ATTACH_INSTRUCTIONS, {
@@ -222,11 +222,11 @@ export const WrapperLaunch = Schema.Struct({
   command: Schema.String,
   args: Schema.Array(Schema.String),
   cwd: Schema.String,
-  /** The Role's `[launch] env` (#64), which the wrapper sets under regent's variables. */
+  /** The role's `[launch] env` (#64), which the wrapper sets under regent's variables. */
   env: Schema.Record(Schema.String, Schema.String),
   /**
-   * The PATH the Thread's Headless process gets, whose entries the pane lacks the wrapper adds
-   * after the pane's (#220). Unset from a Daemon older than it, or one with no PATH.
+   * The PATH the Thread's headless process gets, whose entries the pane lacks the wrapper adds
+   * after the pane's (#220). Unset from a daemon older than it, or one with no PATH.
    */
   path: Schema.optionalKey(Schema.String),
 });
@@ -244,8 +244,8 @@ export const AttachWrapperReady = commandOperation(ATTACH_WRAPPER_READY, {
 });
 
 /**
- * How a Detach went, for the wrapper's last words and the tests. `shared`: the TUI left the
- * Headless process it shared (Codex), which runs on.
+ * How a detach went, for the wrapper's last words and the tests. `shared`: the TUI left the
+ * headless process it shared (Codex), which runs on.
  */
 export const DetachResult = Schema.Struct({
   /** `settling`: the Thread resumes once what the TUI was handed is settled (#414). */
@@ -267,7 +267,7 @@ export const AttachExited = commandOperation(ATTACH_EXITED, {
 });
 
 /**
- * An Attached Thread's Adapter registers here and gets its deliveries, every one: a reader that
+ * An attached Thread's adapter registers here and gets its deliveries, every one: a reader that
  * falls behind gets them late, never a `dropped` marker in their place (#107).
  */
 export const AdapterDeliveries = streamOperation(ADAPTER_DELIVERIES, {

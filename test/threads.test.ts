@@ -1,7 +1,7 @@
 /**
- * Projects and Thread identity, driven over the Daemon socket as the CLI drives it.
+ * Projects and Thread identity, driven over the daemon socket as the CLI drives it.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config and Project files and directories.
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config and project files and directories.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -20,7 +20,7 @@ import { makeWorld } from "./world.ts";
 interface Fixture {
   readonly root: string;
   readonly configDir: string;
-  /** A Project directory, already declared as Project `alpha`. */
+  /** A project directory, already declared as project `alpha`. */
   readonly alpha: string;
   readonly beta: string;
   readonly outside: string;
@@ -54,7 +54,7 @@ const makeFixture: Effect.Effect<Fixture, never, Scope.Scope> = Effect.gen(funct
   return { root, configDir, alpha, beta, outside: dir("outside"), writeProject, writeSettings };
 });
 
-/** Boots the Daemon on the fixture's config, with pi and Claude on fake Drivers. */
+/** Boots the daemon on the fixture's config, with pi and Claude on fake drivers. */
 const bootWorld = (fixture: Fixture, stateDir?: string) =>
   makeWorld({
     root: fixture.root,
@@ -86,7 +86,7 @@ const names = (list: ListResult | Rejection) =>
   accepted(list).threads.map((thread) => `${thread.project}/${thread.name}`);
 
 describe("regent new", () => {
-  it.effect("defaults to the Project whose directory holds the cwd, and to its defaults", () =>
+  it.effect("defaults to the project whose directory holds the cwd, and to its defaults", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       NodeFS.mkdirSync(NodePath.join(fixture.beta, "src"));
@@ -111,7 +111,7 @@ describe("regent new", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("takes the Harness, model, Permission mode, and name from the command", () =>
+  it.effect("takes the harness, model, permission mode, and name from the command", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       const created = yield* regent.create({
@@ -133,7 +133,7 @@ describe("regent new", () => {
   );
 
   it.effect(
-    "outside every Project directory makes a Thread with no Project, unless one is named",
+    "outside every project directory makes a Thread with no project, unless one is named",
     () =>
       Effect.gen(function* () {
         const { fixture, regent } = yield* setup;
@@ -144,13 +144,13 @@ describe("regent new", () => {
         });
         const unknown = yield* regent.create({ cwd: fixture.outside, project: "alpah" });
         expect(unknown).toMatchObject({
-          error: { message: expect.stringContaining('No Project named "alpah". ') },
+          error: { message: expect.stringContaining('No project named "alpah". ') },
         });
         expect(refusal(unknown).error.message).toContain("Did you mean: alpha?");
       }).pipe(Effect.scoped),
   );
 
-  it.effect("names Threads by Harness and the lowest counter free among live Threads", () =>
+  it.effect("names Threads by harness and the lowest counter free among live Threads", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       const cwd = fixture.alpha;
@@ -176,7 +176,7 @@ describe("regent new", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a name already live in the Project, and invalid names", () =>
+  it.effect("refuses a name already live in the project, and invalid names", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       yield* regent.create({ cwd: fixture.alpha, name: "dev" });
@@ -200,7 +200,7 @@ describe("regent new", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("with no model named anywhere, leaves it to the Harness (#245)", () =>
+  it.effect("with no model named anywhere, leaves it to the harness (#245)", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       fixture.writeProject("bare", `root = "${fixture.outside}"\n`);
@@ -230,7 +230,7 @@ describe("regent new", () => {
 
 describe("config", () => {
   it.effect(
-    "a bad Project file disables only that Project, naming the file, key, and problem",
+    "a bad project file disables only that project, naming the file, key, and problem",
     () =>
       Effect.gen(function* () {
         const { fixture, regent } = yield* setup;
@@ -250,7 +250,7 @@ describe("config", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("inside a disabled Project's directory, commands stay scoped to it and fail", () =>
+  it.effect("inside a disabled project's directory, commands stay scoped to it and fail", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       yield* regent.create({ cwd: fixture.alpha });
@@ -272,7 +272,7 @@ describe("config", () => {
       expect(list.project).toBe("beta");
       expect(names(list)).toEqual(["beta/dev"]);
       expect(shown.name).toBe("dev");
-      expect(other.error.message).toBe('No live Thread named "claude-1" in Project "beta".');
+      expect(other.error.message).toBe('No live Thread named "claude-1" in project "beta".');
     }).pipe(Effect.scoped),
   );
 
@@ -318,7 +318,7 @@ describe("config", () => {
 });
 
 describe("Thread addressing", () => {
-  it.effect("resolves name in the current Project, project/name, and id", () =>
+  it.effect("resolves name in the current project, project/name, and id", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       const a = accepted(yield* regent.create({ cwd: fixture.alpha, name: "dev" }));
@@ -364,18 +364,18 @@ describe("Thread addressing", () => {
 
       expect(typo.error).toEqual({
         code: "rejected",
-        message: 'No live Thread named "reveiwer" in Project "alpha". Did you mean: reviewer?',
+        message: 'No live Thread named "reveiwer" in project "alpha". Did you mean: reviewer?',
       });
       expect(qualified.error.message).toBe(
-        'No live Thread named "planer" in Project "alpha". Did you mean: alpha/planner?',
+        'No live Thread named "planer" in project "alpha". Did you mean: alpha/planner?',
       );
       expect(nothingClose.error.message).toBe(
-        'No live Thread named "zzzzzzzz" in Project "alpha".',
+        'No live Thread named "zzzzzzzz" in project "alpha".',
       );
     }).pipe(Effect.scoped),
   );
 
-  it.effect("outside a Project, matches a bare name only when one Project has it", () =>
+  it.effect("outside a project, matches a bare name only when one project has it", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       const only = accepted(yield* regent.create({ cwd: fixture.alpha, name: "solo" }));
@@ -397,7 +397,7 @@ describe("Thread addressing", () => {
 
       expect(solo.id).toBe(only.id);
       expect(ambiguous.error.message).toBe(
-        '"dev" names a Thread in more than one Project: alpha/dev, beta/dev. Use project/name.',
+        '"dev" names a Thread in more than one project: alpha/dev, beta/dev. Use project/name.',
       );
     }).pipe(Effect.scoped),
   );
@@ -430,12 +430,12 @@ describe("regent rename", () => {
         name: "lead",
         previousName: "claude-1",
       });
-      expect(byOld.error.message).toBe('No live Thread named "claude-1" in Project "alpha".');
+      expect(byOld.error.message).toBe('No live Thread named "claude-1" in project "alpha".');
       expect(byNew.id).toBe(created.id);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a name another live Thread in the Project holds", () =>
+  it.effect("refuses a name another live Thread in the project holds", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       yield* regent.create({ cwd: fixture.alpha, name: "taken" });
@@ -513,7 +513,7 @@ describe("regent archive", () => {
 });
 
 describe("regent list and show", () => {
-  it.effect("list defaults to the current Project; --all lists every Project", () =>
+  it.effect("list defaults to the current project; --all lists every project", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       yield* regent.create({ cwd: fixture.alpha });
@@ -531,7 +531,7 @@ describe("regent list and show", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("show prints the record, Harness session, Lease, recent turns, and Messages", () =>
+  it.effect("show prints the record, harness session, lease, recent turns, and Messages", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       yield* regent.create({ cwd: fixture.alpha });
@@ -547,7 +547,7 @@ describe("regent list and show", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("Threads survive a Daemon restart", () =>
+  it.effect("Threads survive a daemon restart", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture;
       const stateDir = yield* tempStateDir;

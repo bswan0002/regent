@@ -1,7 +1,7 @@
 /**
  * `regent_fail` (#389; ADR-0006, "Amendment: a responder can fail its Request"): a responder that
- * can't do its task ends the Request it serves as failed, with why. Driven over the Daemon socket
- * as the Adapters drive it, with fake pi Drivers playing every Thread.
+ * can't do its task ends the Request it serves as failed, with why. Driven over the daemon socket
+ * as the adapters drive it, with fake pi drivers playing every Thread.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -15,7 +15,7 @@ const fields = (text: string, key: string) =>
     .filter((line) => line.startsWith(`${key}: `))
     .map((line) => line.slice(key.length + 2));
 
-/** A Thread with a live process and Adapter, idle after its first turn. */
+/** A Thread with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name }))
@@ -27,7 +27,7 @@ const agent = (fixture: DelegateFixture, name: string) =>
   });
 type Agent = Effect.Success<ReturnType<typeof agent>>;
 
-/** A Child that `parent` delegated to, with its Request delivered, and its Adapter. */
+/** A child that `parent` delegated to, with its Request delivered, and its adapter. */
 const childOf = (fixture: DelegateFixture, parent: Agent, name: string, task: string) =>
   Effect.gen(function* () {
     const reply = yield* parent.link.delegate({ task, name });
@@ -120,7 +120,7 @@ describe("regent_fail", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("counts as one ending of an all Batch: the requester Wakes once, after both", () =>
+  it.effect("counts as one ending of an all batch: the requester wakes once, after both", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const lead = yield* agent(fixture, "lead");
@@ -161,7 +161,7 @@ describe("regent_fail", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is refused while the Thread's own Delegate or Question is open", () =>
+  it.effect("is refused while the Thread's own delegate or question is open", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const lead = yield* agent(fixture, "lead");

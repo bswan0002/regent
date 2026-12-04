@@ -1,7 +1,7 @@
 /**
- * `regent tui` (#54, #161), rendered with Ink's test renderer against a real in-process Daemon's
- * `fleet` stream, with keys typed into it, Attaches dispatched over the socket, and Layout opens,
- * focuses, and Peeks recorded by the fake Rex executor.
+ * `regent tui` (#54, #161), rendered with Ink's test renderer against a real in-process daemon's
+ * `fleet` stream, with keys typed into it, attaches dispatched over the socket, and layout opens,
+ * focuses, and peeks recorded by the fake Rex executor.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Leaves an untracked file in a real worktree.
@@ -59,7 +59,7 @@ interface TuiWorld {
 }
 
 interface TuiOptions {
-  /** The TUI's own Project (`--project`, or the cwd's); null outside any. */
+  /** The TUI's own project (`--project`, or the cwd's); null outside any. */
   readonly home?: string | null;
   /** `--all`. */
   readonly all?: boolean;
@@ -72,7 +72,7 @@ interface TuiOptions {
 }
 
 /**
- * `regent tui` on the world's Daemon, in Rex block `block:tui` unless `block` says otherwise,
+ * `regent tui` on the world's daemon, in Rex block `block:tui` unless `block` says otherwise,
  * unmounted when the scope closes.
  */
 const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
@@ -157,7 +157,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       press(`\u001B[<0;${column};${screenRow}M\u001B[<0;${column};${screenRow}m`);
     /**
      * Waits for Ink to render what `check` looks for. The fleet reaches the TUI over the socket
-     * and Ink renders on its own schedule, so no Daemon signal marks it.
+     * and Ink renders on its own schedule, so no daemon signal marks it.
      */
     const renders = (what: string, check: () => boolean) =>
       waitOutsideDaemon(`the TUI renders ${what}`, check);
@@ -166,10 +166,10 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
         `the TUI has written ${count} Program Status reports`,
         () => statuses().length === count,
       );
-    /** The TUI calls the Layout for a Peek itself, not through the Daemon. */
+    /** The TUI calls the layout for a peek itself, not through the daemon. */
     const peeked = (count: number) =>
       waitOutsideDaemon(
-        `the TUI has asked the Layout for ${count} Peeks`,
+        `the TUI has asked the layout for ${count} peeks`,
         () => rex.peeks.length === count,
       );
     return {
@@ -194,7 +194,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
   });
 
 describe("regent tui", () => {
-  it.effect("shows a live tree that follows a Delegate, its Reply, and an archive", () =>
+  it.effect("shows a live tree that follows a delegate, its Reply, and an archive", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { regent, verbs, pi, drain } = fixture;
@@ -204,7 +204,7 @@ describe("regent tui", () => {
       const link = yield* fixture.linkOf(leadProcess);
       const tui = yield* renderTui(fixture, { home: null });
       yield* tui.renders("lead's row", () => tui.row("lead") !== undefined);
-      expect(tui.frame()).toContain("regent fleet · all Projects");
+      expect(tui.frame()).toContain("Regent fleet · all projects");
       expect(tui.frame()).toContain("alpha (1)");
       expect(tui.frame()).toContain("Attention: 0 open");
 
@@ -215,14 +215,14 @@ describe("regent tui", () => {
       const childProcess = yield* fixture.processOf(pi, child.id);
       expect(childProcess.prompts).toHaveLength(1);
       yield* tui.renders(
-        "the Child's task under a waiting lead",
+        "the child's task under a waiting lead",
         () =>
           tui.row("general-1")?.includes("Count the files. · ") === true &&
           tui.row("lead")?.includes("waiting") === true,
       );
       const lines = tui.frame().split("\n");
       const leadLine = lines.findIndex((line) => line.includes("lead "));
-      // The Child is indented under its Parent, which shows it can collapse.
+      // The child is indented under its parent, which shows it can collapse.
       expect(lines[leadLine]).toMatch(/^› ▾ lead\s+general\s+pi\s+headless\s+waiting\s+0$/);
       expect(lines[leadLine + 1]).toMatch(
         /^ {4}  general-1\s+general\s+pi\s+headless\s+\S+\s+\d+\s+Count the files\. · \S+ from lead$/,
@@ -230,19 +230,19 @@ describe("regent tui", () => {
 
       yield* piTurn(childProcess, "There are 42.");
       yield* tui.renders(
-        "lead no longer waiting and the Child's task done",
+        "lead no longer waiting and the child's task done",
         () =>
           tui.row("lead")?.includes("waiting") === false &&
           tui.row("general-1")?.includes("Count the files.") === false,
       );
 
       yield* regent.archive(child.id);
-      yield* tui.renders("the archived Child gone", () => tui.row("general-1") === undefined);
+      yield* tui.renders("the archived child gone", () => tui.row("general-1") === undefined);
       expect(tui.row("lead")).toMatch(/^› {3}lead\s/);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("moves, collapses, toggles archived, and opens Peek on v", () =>
+  it.effect("moves, collapses, toggles archived, and opens peek on v", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { regent, verbs } = fixture;
@@ -259,7 +259,7 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture);
       yield* tui.renders("scout's row", () => tui.row("scout") !== undefined);
 
-      // Down selects the Child; `v` opens Peek on it, floating over the TUI's tab.
+      // Down selects the child; `v` opens peek on it, floating over the TUI's tab.
       yield* tui.press(KEYS.down);
       yield* tui.renders("scout selected", () => tui.row("scout")?.startsWith("›") === true);
       yield* tui.press("v");
@@ -279,9 +279,9 @@ describe("regent tui", () => {
         },
         layout: undefined,
       });
-      yield* tui.renders("the Peek's status", () => tui.frame().includes("Peek on scout opened."));
+      yield* tui.renders("the peek's status", () => tui.frame().includes("Peek on scout opened."));
 
-      // Left on a Child selects its Parent; left again collapses the Parent's subtree.
+      // Left on a child selects its parent; left again collapses the parent's subtree.
       yield* tui.press(KEYS.left);
       yield* tui.renders("lead selected", () => tui.row("lead")?.startsWith("›") === true);
       yield* tui.press(KEYS.left);
@@ -303,7 +303,7 @@ describe("regent tui", () => {
   );
 
   it.effect(
-    "keeps an archived Thread whose Workspace was kept in sight, with its branch and marker",
+    "keeps an archived Thread whose workspace was kept in sight, with its branch and marker",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
@@ -330,13 +330,13 @@ describe("regent tui", () => {
           "impl's kept marker",
           () => tui.row("impl")?.includes("(kept)") === true,
         );
-        // Two items: the kept Workspace, and the user's failed Request (archiving fails it).
+        // Two items: the kept workspace, and the user's failed Request (archiving fails it).
         expect(tui.frame()).toContain("Attention: 2 open");
         expect(tui.row("impl")).toMatch(/\sarchived\s.*regent\/impl \(kept\)\s+!2$/);
       }).pipe(Effect.scoped),
   );
 
-  it.effect("counts the open Attention items in the footer and marks their Thread", () =>
+  it.effect("counts the open attention items in the footer and marks their Thread", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { verbs, pi, drain } = fixture;
@@ -359,7 +359,7 @@ describe("regent tui", () => {
   );
 
   it.effect(
-    "reports Rex Program Status blocked while Attention items are open in its scope, and clears it",
+    "reports Rex Program Status blocked while attention items are open in its scope, and clears it",
     () =>
       Effect.gen(function* () {
         const world = yield* makeWorld({ projects: { alpha: PI_PROJECT, beta: PI_PROJECT } });
@@ -376,7 +376,7 @@ describe("regent tui", () => {
             yield* world.dispatch("human.inbox.read", { messageIds: read.map((m) => m.id) });
           });
 
-        // An item in another Project is outside the TUI's scope, so it reports nothing.
+        // An item in another project is outside the TUI's scope, so it reports nothing.
         yield* theirs.send({ to: "human", body: "Not yours." });
         yield* world.drain();
         expect(yield* world.regent.attention()).toHaveLength(1);
@@ -398,7 +398,7 @@ describe("regent tui", () => {
           "blocked question regent: 2 need you",
         ]);
 
-        // Every Project's items count once every Project is shown; reloading the fleet to show
+        // Every project's items count once every project is shown; reloading the fleet to show
         // archived Threads reports nothing new.
         yield* tui.press("p");
         yield* tui.reported(3);
@@ -440,7 +440,7 @@ describe("regent tui", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("shows its own Project, and p switches between it and every Project", () =>
+  it.effect("shows its own project, and p switches between it and every project", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { alpha: PI_PROJECT, beta: PI_PROJECT } });
       const create = (project: string, name: string) =>
@@ -449,35 +449,35 @@ describe("regent tui", () => {
       yield* create("beta", "theirs");
       const tui = yield* renderTui(world, { home: "alpha" });
       yield* tui.renders("ours's row", () => tui.row("ours") !== undefined);
-      expect(tui.frame()).toContain("regent fleet · Project alpha");
+      expect(tui.frame()).toContain("Regent fleet · Project alpha");
       expect(tui.row("theirs")).toBeUndefined();
 
       yield* tui.press("p");
-      yield* tui.renders("every Project", () => tui.row("theirs") !== undefined);
-      expect(tui.frame()).toContain("regent fleet · all Projects");
+      yield* tui.renders("every project", () => tui.row("theirs") !== undefined);
+      expect(tui.frame()).toContain("Regent fleet · all projects");
       expect(tui.row("ours")).toBeDefined();
       yield* tui.press("p");
-      yield* tui.renders("its own Project again", () => tui.row("theirs") === undefined);
-      expect(tui.frame()).toContain("regent fleet · Project alpha");
+      yield* tui.renders("its own project again", () => tui.row("theirs") === undefined);
+      expect(tui.frame()).toContain("Regent fleet · Project alpha");
 
-      // `--all` starts with every Project; outside any Project, `p` has nowhere to go.
+      // `--all` starts with every project; outside any project, `p` has nowhere to go.
       const all = yield* renderTui(world, { home: "alpha", all: true });
       yield* all.renders(
-        "both Projects' rows",
+        "both projects' rows",
         () => all.row("theirs") !== undefined && all.row("ours") !== undefined,
       );
       const outside = yield* renderTui(world, { home: null });
       yield* outside.renders("theirs's row", () => outside.row("theirs") !== undefined);
       yield* outside.press("p");
       yield* outside.renders("why p does nothing", () =>
-        outside.text().includes("not in a Project's directory"),
+        outside.text().includes("not in a project's directory"),
       );
       expect(outside.row("ours")).toBeDefined();
     }).pipe(Effect.scoped),
   );
 
   it.effect(
-    "groups Threads outside any Project under No Project, which p reaches, and Peeks and opens them",
+    "groups Threads outside any project under No project, which p reaches, and peeks and opens them",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
@@ -494,16 +494,16 @@ describe("regent tui", () => {
         yield* tui.renders("ours's row", () => tui.row("ours") !== undefined);
         expect(tui.row("loose")).toBeUndefined();
 
-        // From inside a Project, p shows every Project, the Threads outside any last.
+        // From inside a project, p shows every project, the Threads outside any last.
         yield* tui.press("p");
         yield* tui.renders("loose's row", () => tui.row("loose") !== undefined);
         const lines = tui.lines();
-        const heading = lines.findIndex((line) => line.includes("No Project (1)"));
+        const heading = lines.findIndex((line) => line.includes("No project (1)"));
         expect(heading).toBeGreaterThan(lines.findIndex((line) => line.includes("alpha (1)")));
         expect(lines[heading + 1]).toBe(tui.row("loose"));
         expect(tui.text()).not.toContain("~");
 
-        // v Peeks on it with no Project in the request.
+        // v peeks on it with no project in the request.
         yield* tui.press(KEYS.down);
         yield* tui.renders("loose selected", () => tui.row("loose")?.startsWith("›") === true);
         yield* tui.press("v");
@@ -518,14 +518,14 @@ describe("regent tui", () => {
         yield* tui.press(KEYS.enter);
         yield* tui.rex.opened(1);
         expect(tui.rex.opens[0]!.request).toMatchObject({ project: null, cwd: loose.cwd });
-        yield* tui.renders("the Attach's status", () =>
-          tui.text().includes("Opening loose beside the Origin's tab"),
+        yield* tui.renders("the attach's status", () =>
+          tui.text().includes("Opening loose beside the origin's tab"),
         );
 
-        // Shown alone, as `regent tui --project ~` shows it, it is No Project too.
+        // Shown alone, as `regent tui --project ~` shows it, it is No project too.
         const alone = yield* renderTui(fixture, { home: "~" });
         yield* alone.renders("loose's row", () => alone.row("loose") !== undefined);
-        expect(alone.frame()).toContain("regent fleet · No Project");
+        expect(alone.frame()).toContain("Regent fleet · No project");
       }).pipe(Effect.scoped),
   );
 
@@ -557,8 +557,8 @@ describe("regent tui", () => {
         "greeter's open item",
         () => tui.row("greeter")?.endsWith("!1") === true && tui.frame().includes("Attention: 1"),
       );
-      // A one-line header, the tree with a state glyph per Thread, and an Attention footer.
-      expect(tui.lines()[0]).toBe("regent · alpha");
+      // A one-line header, the tree with a state glyph per Thread, and an attention footer.
+      expect(tui.lines()[0]).toBe("Regent · alpha");
       expect(tui.row("lead")).toMatch(/^› ▾ lead [●◐◌■○]$/);
       expect(tui.row("scout")).toMatch(/^ {4}  scout [●◐◌■○]$/);
       expect(tui.row("greeter")).toMatch(/^ {4}greeter [●◐◌■○] !1$/);
@@ -575,7 +575,7 @@ describe("regent tui", () => {
       // Widening the pane brings the full table back; narrowing it again goes back.
       yield* tui.resize(100);
       yield* tui.renders("the full table", () => tui.frame().includes("HARNESS"));
-      expect(tui.lines()[0]).toBe("regent fleet · Project alpha");
+      expect(tui.lines()[0]).toBe("Regent fleet · Project alpha");
       expect(tui.row("lead")).toMatch(/^› ▾ lead\s+general\s+pi\s+headless\s/);
       yield* tui.resize(50);
       yield* tui.renders("the narrow layout", () => !tui.frame().includes("HARNESS"));
@@ -601,11 +601,11 @@ describe("regent tui", () => {
           requestedBy: "human",
           focus: true,
         });
-        yield* tui.renders("the Attach's status", () =>
+        yield* tui.renders("the attach's status", () =>
           tui.text().includes(`Opening ${thread.name} in Rex session alpha-rex`),
         );
 
-        // The Layout runs its command.
+        // The layout runs its command.
         const wrapper = fixture.wrapperFor(request);
         yield* wrapper.ready("block:opened");
         yield* wrapper.started;
@@ -622,7 +622,7 @@ describe("regent tui", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("says why an Attach failed: a Layout's error, or the Daemon's refusal", () =>
+  it.effect("says why an attach failed: a layout's error, or the daemon's refusal", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { layout, idleThread, regent, drain } = fixture;
@@ -632,7 +632,7 @@ describe("regent tui", () => {
 
       layout.failWith = "float.sh exited with code 1: no block named block:gone";
       yield* tui.press(KEYS.enter);
-      yield* tui.renders("the Layout's error", () =>
+      yield* tui.renders("the layout's error", () =>
         tui.text().includes("no block named block:gone"),
       );
       expect(tui.text()).toContain(`${thread.name}'s TUI did not open`);
@@ -642,11 +642,11 @@ describe("regent tui", () => {
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
       layout.failWith = "float.sh exited with code 2: rex is not running";
       yield* tui.press(KEYS.enter);
-      yield* tui.renders("the second Layout error", () =>
+      yield* tui.renders("the second layout error", () =>
         tui.text().includes("rex is not running"),
       );
 
-      // An archived Thread cannot be Attached; the Daemon's reason reaches the status line.
+      // An archived Thread cannot be attached; the daemon's reason reaches the status line.
       yield* regent.archive(thread.id);
       yield* tui.press("a");
       yield* tui.renders(
@@ -654,14 +654,14 @@ describe("regent tui", () => {
         () => tui.row(thread.name)?.includes("archived") === true,
       );
       yield* tui.press(KEYS.enter);
-      yield* tui.renders("the Daemon's refusal", () =>
+      yield* tui.renders("the daemon's refusal", () =>
         tui.text().includes(`Couldn't open ${thread.name}: `),
       );
       expect(layout.opens).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("opens Peek through peek_layout, and says why a Peek did not open", () =>
+  it.effect("opens peek through peek_layout, and says why a peek did not open", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { layout, idleThread, configDir } = fixture;
@@ -671,7 +671,7 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture);
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
 
-      // A peek_layout gets the Peek request instead; config.toml is read at each Peek.
+      // A peek_layout gets the peek request instead; config.toml is read at each peek.
       writeConfig(`peek_layout = ["peek-tab", "--narrow"]\n`);
       yield* tui.press("v");
       yield* tui.peeked(1);
@@ -688,10 +688,10 @@ describe("regent tui", () => {
       yield* tui.peeked(2);
       expect(layout.peeks[1]!.layout).toEqual([NodePath.join(configDir, "layouts", "peek.sh")]);
 
-      // A failed Peek, and a config.toml regent cannot read, say why on the status line.
+      // A failed peek, and a config.toml regent cannot read, say why on the status line.
       layout.failWith = "peek.sh exited with code 1: no window";
       yield* tui.press("v");
-      yield* tui.renders("the failed Peek's error", () =>
+      yield* tui.renders("the failed peek's error", () =>
         tui.text().includes("Peek failed: peek.sh exited with code 1: no window"),
       );
       writeConfig(`peek_layout = 3\n`);
@@ -703,7 +703,7 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("outside Rex, says to run regent peek unless a peek_layout places Peek", () =>
+  it.effect("outside Rex, says to run regent peek unless a peek_layout places peek", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { layout, idleThread, configDir } = fixture;
@@ -770,7 +770,7 @@ describe("regent tui", () => {
       expect(tui.attaches).toEqual([]);
       expect(layout.opens).toHaveLength(0);
 
-      // A click on the Thread's line Attaches it, focused, from the TUI's own block.
+      // A click on the Thread's line attaches it, focused, from the TUI's own block.
       yield* tui.click(tui.rowOf(thread.name));
       yield* layout.opened(1);
       expect(layout.opens[0]!.request).toMatchObject({
@@ -822,7 +822,7 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("collapses and expands a Project when its header is clicked", () =>
+  it.effect("collapses and expands a project when its header is clicked", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { verbs } = fixture;
@@ -857,11 +857,11 @@ describe("regent tui", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { layout, verbs } = fixture;
-      // Never-run Threads, each born in its TUI when Attached.
+      // Never-run Threads, each born in its TUI when attached.
       const names = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
       for (const name of names)
         yield* verbs.human.create({ where: { project: "alpha" }, name: name });
-      // Header, Project, 8 Threads, blank, footer: 12 lines into 8 rows leaves room for 5 list rows.
+      // Header, project, 8 Threads, blank, footer: 12 lines into 8 rows leaves room for 5 list rows.
       const tui = yield* renderTui(fixture, { columns: 40, rows: 8 });
       yield* tui.renders("t0's row", () => tui.row("t0") !== undefined);
       expect(tui.lines()).toHaveLength(8);
@@ -875,9 +875,9 @@ describe("regent tui", () => {
       expect(tui.row("t0")).toBeUndefined();
       expect(tui.lines()).toHaveLength(8);
 
-      // The click reaches the Daemon as t5's Attach.
+      // The click reaches the daemon as t5's attach.
       yield* tui.click(tui.rowOf("t5"));
-      yield* tui.renders("the Attach's status", () =>
+      yield* tui.renders("the attach's status", () =>
         tui.text().includes("Opening t5 in Rex session alpha-rex"),
       );
       // The status line takes list rows; the selection stays in what is left.

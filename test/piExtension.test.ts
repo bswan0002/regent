@@ -1,6 +1,6 @@
 /**
- * The pi Adapter extension, loaded into a fake pi API as pi loads it (t3code's
- * `mcpBridge.testkit.ts` pattern), against an in-process Daemon.
+ * The pi adapter extension, loaded into a fake pi API as pi loads it (t3code's
+ * `mcpBridge.testkit.ts` pattern), against an in-process daemon.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -43,7 +43,7 @@ const envOf = (socketPath: string, process: FakeProcess) => ({
   REGENT_SOCKET: socketPath,
 });
 
-describe("the pi Adapter extension", () => {
+describe("the pi adapter extension", () => {
   it.effect("registers every regent tool up front and sends as its Thread", () =>
     Effect.gen(function* () {
       const { fake, verbs, wake, socketPath, drain } = yield* setupMessaging;
@@ -90,7 +90,7 @@ describe("the pi Adapter extension", () => {
   );
 
   it.effect(
-    "goes inert at session start on a protocol mismatch, and raises an Attention item",
+    "goes inert at session start on a protocol mismatch, and raises an attention item",
     () =>
       Effect.gen(function* () {
         const { notifier, verbs, wake, socketPath } = yield* setupMessaging;
@@ -100,7 +100,7 @@ describe("the pi Adapter extension", () => {
         makeExtension(envOf(socketPath, processA), { protocol: 1 })(pi.api);
         yield* pi.emit("session_start");
         expect(pi.notices).toEqual([
-          expect.stringMatching(/^regent: inert: The Daemon speaks protocol/),
+          expect.stringMatching(/^regent: inert: The daemon speaks protocol/),
         ]);
         expect(yield* notifier.next).toMatchObject({ kind: "adapter-mismatch", thread: "alpha/a" });
         const sent = yield* pi.call("regent_send", { to: "human", body: "hi" });

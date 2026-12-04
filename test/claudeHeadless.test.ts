@@ -1,7 +1,7 @@
 /**
- * Headless Claude Threads (ticket #5), driven over the Daemon socket as the CLI drives them.
- * A fake Claude Driver stands in for the Agent SDK, and the Adapter plugin's real hook script
- * reports hook events, with the env the Daemon gave the launch.
+ * Headless Claude Threads (ticket #5), driven over the daemon socket as the CLI drives them.
+ * A fake Claude driver stands in for the Agent SDK, and the adapter plugin's real hook script
+ * reports hook events, with the env the daemon gave the launch.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config files and run the real hook script.
@@ -50,7 +50,7 @@ const setupWith = (
       }),
     });
     const alpha = world.dir("alpha");
-    /** Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249). */
+    /** Queries, and the daemon commands no verb runs. Verbs run through `verbs` (#249). */
     const regent = {
       show: world.regent.show,
       peek: world.regent.peek,
@@ -104,7 +104,7 @@ const hooksOf = (process: FakeProcess) => {
 };
 
 /**
- * Subscribes to a Thread's Peek, then returns a wait for its next `count` events that pass
+ * Subscribes to a Thread's peek, then returns a wait for its next `count` events that pass
  * `check`. Peek's first event is its snapshot, so the subscription is live once that arrives.
  */
 const watchPeek = <E>(
@@ -139,7 +139,7 @@ const woken = (fixture: Effect.Success<typeof setup>, body = "Say hello.") =>
     return { thread, process, hooks: hooksOf(process) };
   });
 
-describe("a Headless Claude Thread", () => {
+describe("a headless Claude Thread", () => {
   it.effect("starts with the fixed launch env and records its session id and cwd", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
@@ -211,7 +211,7 @@ describe("a Headless Claude Thread", () => {
   );
 
   it.effect(
-    "queues a second Continuation when the process dies in another turn before reading the first",
+    "queues a second continuation when the process dies in another turn before reading the first",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setup;
@@ -224,14 +224,14 @@ describe("a Headless Claude Thread", () => {
         expect(fixture.fake.latest.prompts).toHaveLength(1);
         const relaunched = fixture.fake.latest;
         expect(relaunched.prompts[0]).toContain(CONTINUATION_TEXT);
-        // The new process accepted the Continuation, but a background task's notice starts a
+        // The new process accepted the continuation, but a background task's notice starts a
         // turn first, and the process dies in that turn.
         yield* hooksOf(relaunched).prompt("n1", "<task-notification>done</task-notification>");
         yield* relaunched.exit(1);
         yield* relaunched.released;
 
-        // That turn gets a Continuation of its own, though the first one waits unread: the check
-        // for a waiting Continuation does not see one this exit requeues. This pins main's
+        // That turn gets a continuation of its own, though the first one waits unread: the check
+        // for a waiting continuation does not see one this exit requeues. This pins main's
         // behaviour through the staging migration (#283); #289 decides whether it is right.
         yield* fixture.drain();
         expect(fixture.fake.processes).toHaveLength(3);
@@ -286,7 +286,7 @@ describe("a Headless Claude Thread", () => {
   );
 
   it.effect(
-    "tells Messages, Continuations, subagent hand-backs, and self-started turns apart",
+    "tells Messages, continuations, subagent hand-backs, and self-started turns apart",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setup;
@@ -430,7 +430,7 @@ describe("a Headless Claude Thread", () => {
   );
 
   it.effect(
-    "pauses its Account for the fallback period once the SDK result, too, gives no reset time (#425)",
+    "pauses its account for the fallback period once the SDK result, too, gives no reset time (#425)",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setup;
@@ -474,7 +474,7 @@ describe("a Headless Claude Thread", () => {
   );
 
   it.effect(
-    "spends the Wake budget on a Continuation, and never resets it for self-started or subagent turns",
+    "spends the Wake budget on a continuation, and never resets it for self-started or subagent turns",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setup;
@@ -569,7 +569,7 @@ describe("a Headless Claude Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("accepts hooks only from the Lease holder's launch and session", () =>
+  it.effect("accepts hooks only from the lease holder's launch and session", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
       const { thread, process, hooks } = yield* woken(fixture);
@@ -665,7 +665,7 @@ describe("a Headless Claude Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("shows turns and tool activity in Peek", () =>
+  it.effect("shows turns and tool activity in peek", () =>
     Effect.gen(function* () {
       const fixture = yield* setup;
       const { thread, process, hooks } = yield* woken(fixture);
@@ -684,7 +684,7 @@ describe("a Headless Claude Thread", () => {
   );
 });
 
-describe("Delivery modes for a Headless Claude Thread", () => {
+describe("Delivery modes for a headless Claude Thread", () => {
   const messageOf = (detail: ThreadDetail, body: string) =>
     detail.recentMessages.find((message) => message.body === body);
 
@@ -722,8 +722,8 @@ describe("Delivery modes for a Headless Claude Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #65: the hook opens the turn before the Supervisor has handled the Driver's `turn-started`.
-  it.effect("steers a turn the hook opened before the Driver's turn start was handled", () =>
+  // #65: the hook opens the turn before the Supervisor has handled the driver's `turn-started`.
+  it.effect("steers a turn the hook opened before the driver's turn start was handled", () =>
     Effect.gen(function* () {
       const fixture = yield* setupWith(undefined, { lateTurnStarts: true });
       const { thread, process, hooks } = yield* woken(fixture);
@@ -847,10 +847,10 @@ describe("Delivery modes for a Headless Claude Thread", () => {
 });
 
 /**
- * The real Claude Driver over a fake Agent SDK (`fakeClaudeQuery.ts`), so the Supervisor sees
- * the Driver's own account of when a turn runs.
+ * The real Claude driver over a fake Agent SDK (`fakeClaudeQuery.ts`), so the Supervisor sees
+ * the driver's own account of when a turn runs.
  */
-describe("a turn a Headless Claude starts by itself (#268)", () => {
+describe("a turn a headless Claude starts by itself (#268)", () => {
   const messageOf = (detail: ThreadDetail, body: string) =>
     detail.recentMessages.find((message) => message.body === body);
 
@@ -858,7 +858,7 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
   const selfStarted = Effect.gen(function* () {
     const { fake, query } = makeFakeQuery();
     fake.interruptStyle = "result";
-    /** The Supervisor has recorded the Driver's account of the first turn's result. */
+    /** The Supervisor has recorded the driver's account of the first turn's result. */
     const resulted = yield* Deferred.make<void>();
     const world = yield* makeWorld({
       projects: { alpha: `[defaults]\nharness = "claude"\nmodel = "${MODEL}"\n` },
@@ -906,7 +906,7 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
     fake.push({ type: "system", subtype: "task_notification", task_id: "b1" });
     yield* hook("UserPromptSubmit", { prompt_id: "p2", prompt: "<task-notification>done" });
     fake.push({ type: "system", subtype: "init", session_id: sessionId });
-    // The hook alone already reads as working: wait for the Driver to have handled init.
+    // The hook alone already reads as working: wait for the driver to have handled init.
     yield* Effect.promise(() => fake.untilDrained());
     return { fake, world, thread };
   });
@@ -927,7 +927,7 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
       yield* Effect.promise(() => fake.untilReceived(2));
       const steer = fake.received[1]!;
       expect(steer).toMatchObject({ priority: "next" });
-      // The Driver reports the steer read, and the Supervisor records its delivery.
+      // The driver reports the steer read, and the Supervisor records its delivery.
       const delivered = yield* watchPeek(
         world.regent.peek(thread.id),
         (e) => e.type === "delivered",
@@ -966,7 +966,7 @@ describe("a turn a Headless Claude starts by itself (#268)", () => {
   );
 });
 
-describe("a planned Daemon stop with a Headless Claude Thread (#435)", () => {
+describe("a planned daemon stop with a headless Claude Thread (#435)", () => {
   it.effect("closes the database before the grace exit when claude ignores its stop", () =>
     Effect.gen(function* () {
       // Claude never answers the interrupt, and its CLI ignores its input ending and TERM.
@@ -1001,13 +1001,13 @@ describe("a planned Daemon stop with a Headless Claude Thread (#435)", () => {
       );
       // The close reaches the Supervisor's shutdown, which interrupts the running turn.
       yield* waitOutsideDaemon(
-        "the stopping Daemon interrupts claude's turn",
+        "the stopping daemon interrupts claude's turn",
         () => fake.interrupts > 0,
       );
       // The Supervisor's shutdown gives up on claude in time to kill it, so the close is done
-      // before the Daemon's grace exit fires at STOP_GRACE.
+      // before the daemon's grace exit fires at STOP_GRACE.
       yield* TestClock.setTime(stopAt + Duration.toMillis(STOP_GRACE) - 1);
-      yield* waitOutsideDaemon("the stopping Daemon's database writer closes", () => closed);
+      yield* waitOutsideDaemon("the stopping daemon's database writer closes", () => closed);
     }).pipe(Effect.scoped),
   );
 });

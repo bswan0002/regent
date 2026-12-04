@@ -1,7 +1,7 @@
 /**
- * The loop bound on a paused Account's resume (#426): a Thread whose turn fails at the usage
+ * The loop bound on a paused account's resume (#426): a Thread whose turn fails at the usage
  * limit right after a known reset, three times in a row with no completed turn between, stops as
- * the crash-loop cap stops one. pi Threads on the fake Driver play the Harness.
+ * the crash-loop cap stops one. pi Threads on the fake driver play the harness.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -49,7 +49,7 @@ const loopItems = (daemon: Running) =>
     Effect.map((items) => items.filter((item) => item.kind === "usage-limit-loop")),
   );
 
-/** A Child of an idle Parent, at work on the Parent's Request. */
+/** A child of an idle parent, at work on the parent's Request. */
 const delegated = (daemon: Running) =>
   Effect.gen(function* () {
     const parent = yield* daemon.idleThread;
@@ -91,14 +91,14 @@ describe("a Thread that keeps hitting the usage limit", () => {
         });
         expect(daemon.notifier.items.map((item) => item.kind)).toContain("usage-limit-loop");
 
-        // The reset continues nothing. The Parent, on the same Account, hears then that its
+        // The reset continues nothing. The parent, on the same account, hears then that its
         // Request failed, and why; and another Thread's Message waits for the user.
         const prompts = promptsOf(daemon, child.id).length;
         yield* daemon.drain({ advance: true });
         expect(promptsOf(daemon, child.id)).toHaveLength(prompts);
         expect(promptsOf(daemon, parent.thread.id)).toHaveLength(parentPrompts + 1);
         expect(promptsOf(daemon, parent.thread.id).at(-1)).toContain(
-          "usage limit right after each of 3 resets in a row, so regent stopped continuing it before it replied",
+          "usage limit right after each of 3 resets in a row, so Regent stopped continuing it before it replied",
         );
         const sent = yield* daemon.verbs
           .of(latestOf(daemon, parent.thread.id))
@@ -154,7 +154,7 @@ describe("a Thread that keeps hitting the usage limit", () => {
         const prompts = promptsOf(daemon, child.id).length;
         yield* daemon.drain({ advance: true });
         expect(promptsOf(daemon, child.id)).toHaveLength(prompts);
-        // The reset continued nothing, so the Parent, woken by the user, asks again.
+        // The reset continued nothing, so the parent, woken by the user, asks again.
         yield* daemon.verbs.human.send({ to: { ref: parent.thread.id }, body: "Nudge it." });
         yield* daemon.drain();
         yield* daemon.verbs

@@ -1,5 +1,5 @@
 /**
- * Claude Code hook events as the Adapter plugin's hook command reports them
+ * Claude Code hook events as the adapter plugin's hook command reports them
  * (`plugins/regent/hooks/regent-hook.pl`), and the engine command each becomes.
  *
  * The command id is derived from the event, so a duplicate event (a retried hook write, or the
@@ -11,8 +11,8 @@
  * before dispatch so that the decider stays pure.
  *
  * t3code has no counterpart: it reads turn boundaries from the Agent SDK stream only (prior-art
- * comment on #1, section 13). regent reads them from hooks so that one path serves Headless and
- * Attached sessions (ADR-0007).
+ * comment on #1, section 13). regent reads them from hooks so that one path serves headless and
+ * attached sessions (ADR-0007).
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous hash of a hook input that has no prompt_id, for its command id.
 import * as NodeCrypto from "node:crypto";
@@ -21,7 +21,7 @@ import { transcriptFacts } from "./transcript.ts";
 
 /**
  * Events that end a turn, or may: their command carries what the transcript says about it
- * (`transcript.ts`), for an Attached TUI's Turn ledger (#10).
+ * (`transcript.ts`), for an attached TUI's Turn ledger (#10).
  */
 const READS_TRANSCRIPT: ReadonlySet<string> = new Set([
   "UserPromptSubmit",

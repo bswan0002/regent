@@ -1,5 +1,5 @@
 /**
- * The Daemon composition: its ports in, its domain modules out, in the order the engine runs
+ * The daemon composition: its ports in, its domain modules out, in the order the engine runs
  * them. Production passes real adapters; the test world (`test/world.ts`) passes fakes.
  */
 import * as AdapterHub from "../adapters/AdapterHub.ts";
@@ -23,16 +23,16 @@ import {
 
 export interface DaemonPorts {
   readonly configDir: string;
-  /** The Harnesses and the Drivers that run them. */
+  /** The harnesses and the drivers that run them. */
   readonly harnesses: HarnessRegistry;
   readonly layout: LayoutExecutor;
-  /** Runs Hook commands (ADR-0015). */
+  /** Runs hook commands (ADR-0015). */
   readonly hooks: HookRunner;
-  /** The Workspace command timeout and extra command environment. */
+  /** The workspace command timeout and extra command environment. */
   readonly workspaces?: Omit<WorkspacesModuleOptions, "configDir">;
 }
 
-/** The Daemon's modules by name, in the order the engine runs them. */
+/** The daemon's modules by name, in the order the engine runs them. */
 export interface DaemonModuleSet {
   readonly threads: ModuleFactory;
   readonly attention: ModuleFactory;
@@ -45,10 +45,10 @@ export interface DaemonModuleSet {
 }
 
 /**
- * Every module reads the one Harness registry. Headless delivers to Attached Threads through
- * the Adapter hub where Attach registers their Adapters, so the two share it. The Turn ledger's
- * translators for reports other than Driver events are wired here, so the Headless module
- * imports no Harness's code.
+ * Every module reads the one harness registry. Headless delivers to attached Threads through
+ * the adapter hub where attach registers their adapters, so the two share it. The Turn ledger's
+ * translators for reports other than driver events are wired here, so the headless module
+ * imports no harness's code.
  */
 export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
   const { configDir, harnesses } = ports;
@@ -82,7 +82,7 @@ export const moduleList = (set: DaemonModuleSet): ReadonlyArray<ModuleFactory> =
   set.hooks,
 ];
 
-/** The production ports: Rex, real Hook processes, and every built-in Driver. */
+/** The production ports: Rex, real hook processes, and every built-in driver. */
 export const productionPorts = async (configDir: string): Promise<DaemonPorts> => ({
   configDir,
   harnesses: await loadHarnessRegistry(),

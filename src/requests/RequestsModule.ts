@@ -4,63 +4,63 @@
  *
  * A Request opens in the command that creates it (`thread.delegate`), which enqueues an effect;
  * the effect asks the responder's Thread to queue it (`request.deliver`, under that Thread's
- * lock), so a Daemon restart between the two only delays it: the replay-safe effect is requeued.
+ * lock), so a daemon restart between the two only delays it: the replay-safe effect is requeued.
  * Its ending goes back the same way to a requester Thread, as a Message that never spends the
  * Wake budget. The lifecycle rules themselves are helpers the owning deciders call
  * (`requests.ts`).
  *
- * Reply delivery (#49). An ending waits in the requester's Inbox, and an effect then asks the
+ * Reply delivery (#49). An ending waits in the requester's inbox, and an effect then asks the
  * requester to deliver every ending waiting there at once (`REQUEST_ENDINGS_DELIVER`), so endings
  * that arrive together go out together:
- * - an idle requester Wakes with them, in one prompt;
- * - a busy one with a running turn its Harness and Mode can steer (Headless, or Attached pi and
+ * - an idle requester wakes with them, in one prompt;
+ * - a busy one with a running turn its harness and mode can steer (headless, or attached pi and
  *   Codex) gets them steered into that turn, in one steer, with each responder's earlier waiting
  *   Messages ahead of its ending, since order is per sender (amendment 14 of #1);
- * - otherwise they wait, and the turn's end delivers them with the rest of the Inbox.
+ * - otherwise they wait, and the turn's end delivers them with the rest of the inbox.
  * Endings never spend the Wake budget, so it never holds them. One prompt inlines at most 16 KB
  * of them (`envelope.ts`).
  *
- * The `all` Wake policy (#147). An ending of an `all` Batch waits in the Inbox, and no delivery
- * takes it until the Batch is complete (`batchAwaits`). Completion is read from committed rows
+ * The `all` wake policy (#147). An ending of an `all` batch waits in the inbox, and no delivery
+ * takes it until the batch is complete (`batchAwaits`). Completion is read from committed rows
  * under the requester's lock (`human` for the user), never from what one command ends: every ending,
  * even one nobody is told of, arrives there after its own commit, so the last to arrive sees the
- * Batch complete, whichever commands ended its Requests, and across a restart.
+ * batch complete, whichever commands ended its Requests, and across a restart.
  *
  * `regent_fail` (#389; ADR-0006, "Amendment: a responder can fail its Request") ends the Request
  * its caller serves as failed, by that responder, under the caller's lock. It is refused while the
- * caller's own Requests are open, so no Child goes on working for a Request that has failed. The
+ * caller's own Requests are open, so no child goes on working for a Request that has failed. The
  * turn's end then finds nothing served, so the implicit Reply does nothing.
  *
- * Questions (#51) are Requests of kind `question`, from a Thread to its Parent, or to the user without
+ * Questions (#51) are Requests of kind `question`, from a Thread to its parent, or to the user without
  * one. `question.ask` opens one under the asker's lock, with a timer effect that opens its
- * `question-unanswered` Attention item if it is still open after
- * `question_attention_after_seconds`; its delivery to the Parent opens that item at once when the
- * Parent cannot be Woken for it (Wake budget spent, blocked on an Approval, archived).
+ * `question-unanswered` attention item if it is still open after
+ * `question_attention_after_seconds`; its delivery to the parent opens that item at once when the
+ * parent cannot be woken for it (Wake budget spent, blocked on an approval, archived).
  * `question.answer` runs under the asker's lock too, so of two answers the first wins and the
- * second is refused with who answered. Only the Parent asked, or the user, may answer.
+ * second is refused with who answered. Only the parent asked, or the user, may answer.
  *
  * `request-stalled` (#44, "Requests"): each Request a Thread serves gets a watch (an outbox
  * effect that runs again, #343) once it is `request_attention_after_seconds` old, and every minute
  * after while it is open. A watch that finds its Request open past the threshold, with a responder
  * idle and nothing holding its Reply, dispatches `REQUEST_STALLED_CHECK`, which opens its item.
  * The item resolves when the Request ends (`endRequest`) or the responder starts a turn
- * (`responderStarted`, called where the Headless module starts turns).
+ * (`responderStarted`, called where the headless module starts turns).
  *
  * Prior art, t3code at commit 73c1866: `OrchestratorMcpService` serves `delegate_task` and
  * `task_status` from one projection of tasks; regent's Request record plays that part.
  * `planDelegatedCompletionDelivery` (`Orchestrator.ts:15559-15760`) folds completions into one
  * queued wake while that wake has not started, and steers into a live run. Deviations:
- * - t3code folds a completion into the parent's already-queued wake run; regent's Inbox holds
+ * - t3code folds a completion into the parent's already-queued wake run; regent's inbox holds
  *   endings as Messages, and one effect per arrival delivers whatever waits, which delivers them
  *   together the same way without editing a delivery that may already be on its way.
- * - t3code has no Batch: completions arriving close together share one wake, but nothing holds
- *   one back for another. regent's `all` Batch holds every ending until the last (#147).
- * - t3code has no Attention model; its `request-stalled` counterpart is none. The check follows
+ * - t3code has no batch: completions arriving close together share one wake, but nothing holds
+ *   one back for another. regent's `all` batch holds every ending until the last (#147).
+ * - t3code has no attention model; its `request-stalled` counterpart is none. The check follows
  *   the quiescence rule (`delegatedTaskProgress`) for what holds a Reply.
- * - t3code's child asks through the Harness's own question tool, and
+ * - t3code's child asks through the harness's own question tool, and
  *   `DelegatedTaskQuestionReactor` wakes the parent to answer it with `t3_pending_request respond`;
- *   regent has a dedicated `regent_ask`, since a Headless native question has nobody to answer it,
- *   and redirects the native tools to it (#44, "Questions").
+ *   regent has a dedicated `regent_ask`, since a headless native question has nobody to answer it,
+ *   and redirects the native tools to it (#44, "questions").
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -145,17 +145,17 @@ import {
   ThreadStop,
 } from "./operations.ts";
 
-/** A Question's timer ran out: opens its Attention item if it is still open. */
+/** A question's timer ran out: opens its attention item if it is still open. */
 const QUESTION_OVERDUE = "question.overdue";
 const QUESTION_TIMER_EFFECT = "question.timer";
-/** Delivers every Request ending waiting in a Thread's Inbox: steered, prompted, or left. */
+/** Delivers every Request ending waiting in a Thread's inbox: steered, prompted, or left. */
 const REQUEST_ENDINGS_DELIVER = "request.endings.deliver";
 const REQUEST_ENDINGS_EFFECT = "request.endings";
 /** Opens `request-stalled` for each Request that has stalled. */
 const REQUEST_STALLED_CHECK = "request.stalled.check";
 /** How often a Request's watch looks again once it is past the threshold. */
 const STALLED_CHECK_INTERVAL = Duration.minutes(1);
-/** At Daemon start, watches every open Request, including one an older build left unwatched. */
+/** At daemon start, watches every open Request, including one an older build left unwatched. */
 const REQUEST_STALL_WATCH_ALL = "request.stall-watch-all";
 
 const DeliverPayload = Schema.Struct({ requestId: Schema.String });
@@ -184,11 +184,11 @@ const SendEffectPayload = Schema.Struct({ requestId: Schema.String, to: Schema.S
 
 /** What `regent_ask` tells the asker to do next (#44, story 64). */
 const ASK_NEXT =
-  "The answer will Wake you. Do not poll or wait. Continue what you can without it, and end your turn when nothing is left.";
+  "The answer will wake you. Do not poll or wait. Continue what you can without it, and end your turn when nothing is left.";
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-/** Asks the command's Thread to deliver the Request endings waiting in its Inbox. */
+/** Asks the command's Thread to deliver the Request endings waiting in its inbox. */
 const endingsEffect = (commandId: string) => ({
   id: `effect:request-endings:${commandId}`,
   type: REQUEST_ENDINGS_EFFECT,
@@ -239,7 +239,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
 
   /**
    * The open Requests that have stalled, but for those whose responder waits for its paused
-   * Account (#425): it is not stuck, and its pause has an Attention item of its own.
+   * account (#425): it is not stuck, and its pause has an attention item of its own.
    */
   const stalled = Effect.fn("RequestsModule.stalled")(function* (now: number) {
     const rows = yield* stalledRequests(sql, now, stalledAfterMs(options.configDir));
@@ -249,7 +249,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
   });
 
   /**
-   * Delivers the Request endings waiting in the Thread's Inbox, all at once, as a steer of them
+   * Delivers the Request endings waiting in the Thread's inbox, all at once, as a steer of them
    * would go (`Inbox.offer`): a prompt for an idle Thread, a steer into a running turn regent
    * can reach, or nothing, for the turn's end to deliver.
    */
@@ -270,9 +270,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
   });
 
   /**
-   * The user's `all` Batch, once complete: one `message-to-human` item with every ending they are told of
+   * The user's `all` batch, once complete: one `message-to-human` item with every ending they are told of
    * (#147, story 43). Runs on the `human` lock key, so of two endings arriving together, the later
-   * sees the Batch complete and the item is raised once.
+   * sees the batch complete and the item is raised once.
    */
   const deliverBatchToHuman = Effect.fn("RequestsModule.deliverBatchToHuman")(function* (
     commandId: string,
@@ -317,7 +317,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         }`,
         ...told.map((member) => endingText(member, member.state, member.outcome ?? "")),
       ].join("\n\n"),
-      what: `${others === 0 ? "" : `and ${others} other${others === 1 ? "" : "s"} `}ended the Requests of your Batch ${batchId}`,
+      what: `${others === 0 ? "" : `and ${others} other${others === 1 ? "" : "s"} `}ended the Requests of your batch ${batchId}`,
     });
     yield* stage(received.events);
     return { effects: received.effects };
@@ -357,7 +357,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       }).pipe(Effect.as(again(STALLED_CHECK_INTERVAL))),
     ),
   );
-  /** The Daemon settings, or the defaults while `config.toml` is invalid. */
+  /** The daemon settings, or the defaults while `config.toml` is invalid. */
   const loadSettings = () => {
     const settings = Config.load(options.configDir).settings;
     return "problem" in settings ? Config.DEFAULT_SETTINGS : settings;
@@ -431,7 +431,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     return { threads };
   });
 
-  /** What a cancel of `id` covers: a Batch and every Request in it, or one Request. */
+  /** What a cancel of `id` covers: a batch and every Request in it, or one Request. */
   const cancelTarget = Effect.fn("RequestsModule.cancelTarget")(function* (id: string) {
     const batch = yield* batchById(sql, id);
     if (batch !== undefined) return { batch, requests: yield* batchRequests(sql, id) };
@@ -448,7 +448,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
   });
 
   /**
-   * Who a stop is recorded as: the asker, or a Hook acting with the user's reach. A Hook is not its
+   * Who a stop is recorded as: the asker, or a hook acting with the user's reach. A hook is not its
    * requester, so the Request's ending still reaches the user (#187).
    */
   const stopper = (asking: string, hook: HookPrincipal | undefined) =>
@@ -492,7 +492,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
 
   return {
     name: "requests",
-    // Watches every open Request, as one open across a Daemon restart has none from an older
+    // Watches every open Request, as one open across a daemon restart has none from an older
     // build. A watch already enqueued is kept, its id being the Request's.
     recover: engine
       .dispatch({
@@ -538,7 +538,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       ),
       /**
        * Stops a Thread and its subtree (#44, "Cancel and stop"). The user may stop any Thread; an
-       * agent only one below it in the Parent chain (stories 53-54).
+       * agent only one below it in the parent chain (stories 53-54).
        */
       [THREAD_STOP]: command(
         ThreadStop,
@@ -558,7 +558,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               return yield* reject(
                 asking === threadId
                   ? "A Thread cannot stop itself with regent_stop: end your turn instead."
-                  : `Only the human or a Thread above ${targetLabel} in its Parent chain may stop it, and you are not above it.`,
+                  : `Only the human or a Thread above ${targetLabel} in its parent chain may stop it, and you are not above it.`,
               );
             }
             const { cascade, decision } = yield* decideStop(
@@ -583,9 +583,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       ),
       /**
        * `regent_cancel` (#44, "Cancel and stop"; #148): only the requester may cancel a Request,
-       * or a Batch, and the cancel stops the responder of each Request still open, in one cascade.
+       * or a batch, and the cancel stops the responder of each Request still open, in one cascade.
        * A Request that already ended reports how, with its outcome, so a Reply that arrived first
-       * is never lost (story 56). The canceller is never Woken.
+       * is never lost (story 56). The canceller is never woken.
        */
       [REQUEST_CANCEL]: command(
         RequestCancel,
@@ -594,7 +594,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             const asking = yield* asker(payload.from);
             const { batch, requests } = yield* cancelTarget(payload.requestId);
             if ((batch?.requester ?? requests[0]?.requester) !== asking) {
-              const what = batch === undefined ? "Request" : "Batch";
+              const what = batch === undefined ? "Request" : "batch";
               return yield* reject(
                 `No ${what} ${payload.requestId} that you sent. Only a ${what}'s requester may cancel it; regent_request lists yours.`,
               );
@@ -633,7 +633,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           }
           const reason = payload.reason.trim();
           if (reason === "") return yield* reject("regent_fail needs a `reason`: why you can't.");
-          // A Thread serves at most one Request: every Delegate creates a new Child.
+          // A Thread serves at most one Request: every delegate creates a new child.
           const request = (yield* servedRequests(sql, threadId))[0];
           if (request === undefined) return yield* reject("You aren't serving a Request.");
           const outgoing = yield* openOutgoing(sql, threadId);
@@ -673,7 +673,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                 : undefined;
           const question = request.kind === "question" && part === "request";
           // An archived Thread takes nothing; its own Requests were failed when it was archived.
-          // A Question to an archived Parent waits for the user.
+          // A question to an archived parent waits for the user.
           if (thread === undefined || thread.archived_at !== null) {
             if (!question) return {};
             const raised = yield* questionUnanswered(
@@ -681,14 +681,14 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               commandId,
               now,
               request,
-              "its Parent is archived",
+              "its parent is archived",
             );
             yield* stage(raised.events);
             return {};
           }
           if (part === undefined) return {};
-          // A canceller is never Woken by its own cancel (#44, story 57), nor a requester by an
-          // ending it is not told of; in an `all` Batch, either may still complete the Batch.
+          // A canceller is never woken by its own cancel (#44, story 57), nor a requester by an
+          // ending it is not told of; in an `all` batch, either may still complete the batch.
           if (
             part === "ending" &&
             (request.ended_by === request.requester || request.quiet === 1)
@@ -698,7 +698,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const messageId = `${part}:${request.request_id}`;
           const exists = yield* sql`SELECT 1 FROM messages WHERE message_id = ${messageId}`;
           if (exists.length > 0) return {};
-          // A Question's answer comes from whoever answered it: the Parent, or the user.
+          // A question's answer comes from whoever answered it: the parent, or the user.
           const sender =
             part === "request"
               ? request.requester
@@ -715,18 +715,18 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             body: part === "request" ? request.task : (request.outcome ?? ""),
             requestId: request.request_id,
             requestPart: part,
-            // A Request or Question spends its responder's Wake budget; an ending, an answer
+            // A Request or question spends its responder's Wake budget; an ending, an answer
             // included, never spends its requester's (#44, stories 39, 71, and 79).
             free: ending,
             wake: !ending,
           });
-          // A Parent that cannot be Woken for a Question sends the user to it at once (#44, story 72).
+          // A parent that cannot be woken for a question sends the user to it at once (#44, story 72).
           const blocked = !question
             ? undefined
             : queued.outcome === "held"
-              ? "its Parent's Wake budget is spent"
+              ? "its parent's Wake budget is spent"
               : (yield* pendingApprovals(sql, threadId)).length > 0
-                ? "its Parent is blocked on an Approval"
+                ? "its parent is blocked on an approval"
                 : undefined;
           const attention =
             blocked === undefined
@@ -743,7 +743,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             return yield* reject("An agent asks from its own Thread.");
           }
           const text = payload.question.trim();
-          if (text === "") return yield* reject("The Question is empty.");
+          if (text === "") return yield* reject("The question is empty.");
           const parentId = (yield* sql<{ readonly parent: string | null }>`
             SELECT parent FROM threads WHERE thread_id = ${threadId}
           `)[0]?.parent;
@@ -772,7 +772,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             created_at: now,
             ended_at: null,
           };
-          // A parentless Thread asks the user, whose Attention item is the Question itself.
+          // A parentless Thread asks the user, whose attention item is the question itself.
           if (parent === undefined) {
             const raised = yield* questionUnanswered(
               sql,
@@ -808,16 +808,16 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const question = yield* requestById(sql, payload.questionId);
           if (question === undefined || question.kind !== "question") {
-            return yield* reject(`No Question ${payload.questionId}.`);
+            return yield* reject(`No question ${payload.questionId}.`);
           }
           // Under the asking Thread's lock, so two answers are decided one after the other.
           if (threadId !== question.requester) {
-            return yield* reject("A Question is answered on the Thread that asked it.");
+            return yield* reject("A question is answered on the Thread that asked it.");
           }
           const who = yield* asker(payload.from);
           if (who !== "human" && who !== question.responder) {
             return yield* reject(
-              `Only the Parent that was asked, or the human, can answer Question ${question.request_id}.`,
+              `Only the parent that was asked, or the human, can answer question ${question.request_id}.`,
             );
           }
           const named = yield* labels([question.requester, question.ended_by ?? "human"]);
@@ -947,7 +947,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const batch = yield* batchById(sql, input.requestId);
           if (batch !== undefined) {
             if (who !== "human" && batch.requester !== who) {
-              return yield* reject(`No Batch ${input.requestId} that you sent.`);
+              return yield* reject(`No batch ${input.requestId} that you sent.`);
             }
             return yield* batchView(batch);
           }
@@ -966,7 +966,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       [REQUEST_CONTEXT]: query(RequestContext, (input) =>
         Effect.gen(function* () {
           const thread = yield* authenticateAgent(sql, input.from);
-          // Only a Harness whose registry entry puts the context back through its Adapter.
+          // Only a harness whose registry entry puts the context back through its adapter.
           if (options.harnesses.get(thread.harness)?.contextReinjection !== "adapter") {
             return { text: null };
           }
@@ -1004,7 +1004,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             batch === undefined
               ? [yield* requestById(sql, requestId)].filter((row) => row !== undefined)
               : yield* batchRequests(sql, batch.batch_id);
-          if (rows.length === 0) return yield* reject(`No Request or Batch ${requestId}.`);
+          if (rows.length === 0) return yield* reject(`No Request or batch ${requestId}.`);
           const open = new Set(
             rows.filter((row) => row.state === "open").map((row) => row.request_id),
           );

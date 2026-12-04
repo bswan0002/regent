@@ -1,56 +1,56 @@
 # Roles
 
-A Role is a named preset that a new Thread starts from. It captures how a kind of agent works, such as a reviewer on a cheap model in a read-only mode, so that nobody repeats its flags.
+A role is a named preset that a new Thread starts from. It captures how a kind of agent works, such as a reviewer on a cheap model in a read-only mode, so that nobody repeats its flags.
 
-## What a Role sets
+## What a role sets
 
 Each field is optional:
 
-| Field             | What it sets                                                               |
-| ----------------- | -------------------------------------------------------------------------- |
-| `description`     | One line that tells you and your agents what the Role is for               |
-| `harness`         | Claude Code, pi, or Codex                                                  |
-| `model`           | The model the Harness runs                                                 |
-| `permission_mode` | What the Thread may do without asking                                      |
-| `isolation`       | Whether a Child shares its Parent's Workspace or gets its own              |
-| `layout`          | The command that places the Thread's TUI in Rex when you Attach it         |
-| `instructions`    | Standing instructions the Thread gets before its first Message             |
-| `overridable`     | Which of these fields an agent may change when it Delegates with this Role |
-| `[launch]`        | Extra arguments and environment for the Harness itself                     |
-| `[hooks]`         | [Hooks](./hooks.md) that run only for Threads started from this Role       |
+| Field             | What it sets                                                                                                                       |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `description`     | One line that tells you and your agents what the role is for                                                                       |
+| `harness`         | Claude Code, pi, or Codex                                                                                                          |
+| `model`           | The model the [harness](../reference/glossary.md#harness) runs                                                                     |
+| `permission_mode` | What the Thread may do without asking                                                                                              |
+| `isolation`       | Whether a [child](../reference/glossary.md#child) shares its [parent](../reference/glossary.md#parent)'s workspace or gets its own |
+| `layout`          | The command that places the Thread's TUI in Rex when you [attach](../reference/glossary.md#attach) it                              |
+| `instructions`    | Standing instructions the Thread gets before its first Message                                                                     |
+| `overridable`     | Which of these fields an agent may change when it [delegates](../reference/glossary.md#delegate) with this role                    |
+| `[launch]`        | Extra arguments and environment for the harness itself                                                                             |
+| `[hooks]`         | [Hooks](./hooks.md) that run only for Threads started from this role                                                               |
 
-When a Role leaves out the Harness, model, or Permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another Project or under another Parent. Then the Project's defaults apply. Last come Regent's own Harness and Permission mode, and the Harness's own default model, which the Thread then keeps.
+When a role leaves out the harness, model, or permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another [project](../reference/glossary.md#project) or under another parent. Then the project's defaults apply. Last come Regent's own harness and permission mode, and the harness's own default model, which the Thread then keeps.
 
-Flags on `regent new` and `regent delegate` override the Role's fields. An agent that Delegates may change only the fields the Role lists as `overridable`. You may change any of them.
+Flags on `regent new` and `regent delegate` override the role's fields. An agent that delegates may change only the fields the role lists as `overridable`. You may change any of them.
 
-## The built-in Role is `general`
+## The built-in role is `general`
 
-Regent ships one Role, `general`. It sets no Harness, model, or Permission mode, so a Thread made from it gets them as above, in a shared Workspace. `general` is the default when you name no Role. A Project can choose a different default for Delegates with `default_role`.
+Regent ships one role, `general`. It sets no harness, model, or permission mode, so a Thread made from it gets them as above, in a shared workspace. `general` is the default when you name no role. A project can choose a different default for delegates with `default_role`.
 
 ## Role files come from two places
 
-- **Global**. One file per Role, at `roles/<name>.toml` in Regent's config directory (`~/.config/regent` by default). Every Project sees it.
-- **Project**. A `[roles.<name>]` table in the Project's file. It overrides the global Role of the same name key by key, or defines a Role only that Project has.
+- **Global**. One file per role, at `roles/<name>.toml` in Regent's config directory (`~/.config/regent` by default). Every project sees it.
+- **Project**. A `[roles.<name>]` table in the project's file. It overrides the global role of the same name key by key, or defines a role only that project has.
 
-When both set a field, the Project's value wins. A Project's `[launch]` replaces the global table whole, and its entry for a Hook event replaces the global Role's entry for that event. A global `general.toml` replaces the built-in `general`.
+When both set a field, the project's value wins. A project's `[launch]` replaces the global table whole, and its entry for a [hook](../reference/glossary.md#hook) event replaces the global role's entry for that event. A global `general.toml` replaces the built-in `general`.
 
-Regent reads Role files on every use, so an edit takes effect on the next command. A Role with a mistake is disabled on its own, and other Roles keep working.
+Regent reads role files on every use, so an edit takes effect on the next command. A role with a mistake is disabled on its own, and other roles keep working.
 
-## A Role's Hooks shape how its Threads behave
+## A role's hooks shape how its Threads behave
 
-A Role's `[hooks]` run for its Threads only, after global and Project Hooks. For example, a reviewer Role's Hooks can open each reviewer beside its Parent. See [Compose workflows](../guides/compose-workflows.md).
+A role's `[hooks]` run for its Threads only, after global and project hooks. For example, a reviewer role's hooks can open each reviewer beside its parent. See [Compose workflows](../guides/compose-workflows.md).
 
 ## Check where a field came from
 
-`regent roles` lists the Roles a Project's Threads can start from. For each field, it shows where the value came from: built in, a global Role file, or the Project file. A disabled Role is listed with the file, the key, and the problem, so you can fix it.
+`regent roles` lists the roles a project's Threads can start from. For each field, it shows where the value came from: built in, a global role file, or the project file. A disabled role is listed with the file, the key, and the problem, so you can fix it.
 
 ## What you can do
 
 | To                                           | Run                                        |
 | -------------------------------------------- | ------------------------------------------ |
-| See the Roles and where each field came from | `regent roles`                             |
-| Start a Thread from a Role                   | `regent new --role <name>`                 |
-| Delegate to a Child with a Role              | `regent delegate --role <name> <task>`     |
+| See the roles and where each field came from | `regent roles`                             |
+| Start a Thread from a role                   | `regent new --role <name>`                 |
+| Delegate to a child with a role              | `regent delegate --role <name> <task>`     |
 | Override one field for one Thread            | `regent new --role <name> --model <model>` |
 
-To write your own, see [Write a Role](../guides/write-a-role.md).
+To write your own, see [Write a role](../guides/write-a-role.md).

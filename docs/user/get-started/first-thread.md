@@ -1,10 +1,10 @@
 # Your first Thread
 
-This walkthrough starts a Claude Code Thread, Peeks at its work, takes it over in its TUI, and hands it back. It takes about five minutes. Before you start, [`regent doctor`](/get-started/doctor) passes for Claude Code and Rex, and Rex is open.
+This walkthrough starts a Claude Code Thread, [peeks](../reference/glossary.md#peek) at its work, takes it over in its TUI, and hands it back. It takes about five minutes. Before you start, [`regent doctor`](/get-started/doctor) passes for Claude Code and Rex, and Rex is open.
 
-## 1. Declare a Project
+## 1. Declare a project
 
-A Thread belongs to a Project, which is a directory that Regent knows about. Create a file for it, `~/.config/regent/projects/demo.toml`:
+A Thread belongs to a [project](../reference/glossary.md#project), which is a directory that Regent knows about. Create a file for it, `~/.config/regent/projects/demo.toml`:
 
 ```toml
 root = "~/code/demo"
@@ -13,11 +13,11 @@ root = "~/code/demo"
 model = "sonnet"
 ```
 
-The file name is the Project's name. `root` is the directory, which must already exist, and `defaults.model` is the model new Threads use. Leave it out to use your Harness's own default model. [Config files](/reference/config) lists the other keys.
+The file name is the project's name. `root` is the directory, which must already exist, and `defaults.model` is the model new Threads use. Leave it out to use your [harness](../reference/glossary.md#harness)'s own default model. [Config files](/reference/config) lists the other keys.
 
 ## 2. Start a Thread
 
-From inside the Project's directory, give Regent a task:
+From inside the project's directory, give Regent a task:
 
 ```sh
 cd ~/code/demo
@@ -25,7 +25,7 @@ regent new "Add a README that explains how to run the tests"
 ```
 
 ```text
-Created Thread demo/claude-1 (…) from Role general: claude, model sonnet, Permission mode auto.
+Created Thread demo/claude-1 (…) from role general: claude, model sonnet, permission mode auto.
 Message … woke demo/claude-1, which runs a turn on it now.
 ```
 
@@ -51,7 +51,7 @@ regent peek claude-1
 ```
 
 ```text
-Peeking at demo/claude-1: working, pid 48213, 0 in Inbox. Ctrl-C stops.
+Peeking at demo/claude-1: working, pid 48213, 0 in inbox. Ctrl-C stops.
            tool Read {"file_path":"/Users/you/code/demo/package.json"}
            tool Read done
            tool Write {"file_path":"/Users/you/code/demo/README.md","content":"# demo\n\n## Running the tests…
@@ -76,11 +76,11 @@ Attaching demo/claude-1: its TUI opens in Rex session demo.
 
 A new Rex tab opens with Claude Code and the whole conversation so far. This is the ordinary Claude Code TUI: type to it, run its commands, and approve its tools as usual. `regent list` now shows the Thread as `attached`.
 
-If you Attach while the Thread is mid-turn, the TUI opens once the agent reaches a safe stopping point, and the TUI finishes the turn.
+If you [attach](../reference/glossary.md#attach) while the Thread is mid-turn, the TUI opens once the agent reaches a safe stopping point, and the TUI finishes the turn.
 
 ## 6. Close the TUI
 
-Quit Claude Code as you normally would, for example with `/exit`. The Thread Detaches: `regent list` shows it `headless` again, with the conversation you just had.
+Quit Claude Code as you normally would, for example with `/exit`. The Thread [detaches](../reference/glossary.md#detach): `regent list` shows it `headless` again, with the conversation you just had.
 
 ## 7. See it carry on
 
@@ -94,9 +94,9 @@ regent send claude-1 "Now add a CONTRIBUTING.md"
 Message … woke demo/claude-1, which runs a turn on it now.
 ```
 
-`regent peek claude-1` shows it working again, Headless, with everything from both the Headless turn and your TUI session in its context. Attach again whenever you want it back on screen.
+`regent peek claude-1` shows it working again, [headless](../reference/glossary.md#headless), with everything from both the headless turn and your TUI session in its context. Attach again whenever you want it back on screen.
 
 ## Next
 
-- [Threads and Modes](/concepts/threads-and-modes) explains what you just saw.
+- [Threads and modes](/concepts/threads-and-modes) explains what you just saw.
 - [Delegate and walk away](/guides/delegate-and-walk-away) hands a Thread a bigger task.

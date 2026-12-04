@@ -1,5 +1,5 @@
 /**
- * How a regent Permission mode maps to Codex's three settings (ADR-0012), and how a Codex
+ * How a regent permission mode maps to Codex's three settings (ADR-0012), and how a Codex
  * Thread's model names its reasoning effort.
  *
  * Follows t3code's `codexRuntimeModeTurnDefaults`
@@ -75,7 +75,7 @@ export const codexPolicy = (mode: PermissionMode): CodexPolicy => {
 /**
  * A Codex Thread's model, with an optional reasoning effort after `@`: `gpt-6-luna@low`.
  * regent has no effort setting of its own, and Codex keeps the model with a thread but not the
- * effort (Codex spike, Q2 #5), so the Driver passes both on every start, resume, and turn.
+ * effort (Codex spike, Q2 #5), so the driver passes both on every start, resume, and turn.
  * Without `@`, Codex's own configured effort applies; without a model, its configured model
  * (#245).
  */

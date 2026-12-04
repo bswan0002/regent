@@ -1,5 +1,5 @@
 /**
- * The Approval commands and the answer's delivery (ticket #12), registered by the Headless
+ * The approval commands and the answer's delivery (ticket #12), registered by the headless
  * module, whose Supervisor holds the processes that ask. See `approvals.ts` for the flow.
  *
  * Prior art, t3code at commit 73c1866: `RuntimeRequestService.respond`
@@ -7,9 +7,9 @@
  * delivers it as an effect after checking the session is live; regent's process-bound
  * `approval.deliver` does the same through the Supervisor. Deviations:
  * - t3code answers from its own UI. regent's answer is a CLI command only the user may send
- *   (`operations.ts` `ApprovalAnswer` is user-only), addressed to the Approval's Thread so it is decided in
+ *   (`operations.ts` `ApprovalAnswer` is user-only), addressed to the approval's Thread so it is decided in
  *   order with the turn end or exit that would expire it.
- * - An answer that finds the process no longer waiting expires the Approval with an Attention
+ * - An answer that finds the process no longer waiting expires the approval with an attention
  *   item, where t3code marks the request `not_resumable` (`PSM:971-1030`) and shows it in place.
  * - Approvals get short ids the user can type; t3code's are UUIDs behind a card.
  */
@@ -63,7 +63,7 @@ const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 const normalize = (approvalId: string) => approvalId.trim().toLowerCase();
 
 const noSuchApproval = (approvalId: string) =>
-  `No Approval has id ${approvalId}. \`regent attention\` lists the pending ones.`;
+  `No approval has id ${approvalId}. \`regent attention\` lists the pending ones.`;
 
 const STATUS_TEXT = {
   approved: "already approved",
@@ -85,12 +85,12 @@ export const makeApprovalCommands = (deps: {
   const { sql, supervisor } = deps;
   return {
     commands: {
-      // The Supervisor records a held tool call. Only the Lease holder's process may ask.
+      // The Supervisor records a held tool call. Only the lease holder's process may ask.
       [Reports.APPROVAL_REQUEST]: command(
         Reports.ApprovalRequest,
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
-            if (threadId === undefined) return yield* reject("An Approval needs a Thread.");
+            if (threadId === undefined) return yield* reject("An approval needs a Thread.");
             const existing = yield* approvalByRequest(
               sql,
               threadId,
@@ -110,7 +110,7 @@ export const makeApprovalCommands = (deps: {
               SELECT generation FROM leases WHERE thread_id = ${threadId}
             `;
             if (lease[0]?.generation !== payload.generation) {
-              return yield* reject("Only the Thread's Lease holder can ask for an Approval.");
+              return yield* reject("Only the Thread's lease holder can ask for an approval.");
             }
             const approvalId = yield* newApprovalId(sql);
             const label = (yield* threadLabel(sql, threadId)) ?? threadId;
@@ -119,7 +119,7 @@ export const makeApprovalCommands = (deps: {
               kind: "approval-pending",
               threadId,
               causeKey: pendingCause(approvalId),
-              summary: `${label} waits for your Approval ${approvalId} to run ${call}${payload.reason === undefined ? "" : ` (${payload.reason})`}.`,
+              summary: `${label} waits for your approval ${approvalId} to run ${call}${payload.reason === undefined ? "" : ` (${payload.reason})`}.`,
               hint: `Run \`regent approve ${approvalId}\` (add --session to allow it for the rest of the session) or \`regent deny ${approvalId} [reason]\`.`,
             });
             yield* stage([
@@ -129,7 +129,7 @@ export const makeApprovalCommands = (deps: {
             return { result: { approvalId } };
           }),
       ),
-      // The Harness withdrew the call, as an interrupt does: it did not run. Claude and Codex both
+      // The harness withdrew the call, as an interrupt does: it did not run. Claude and Codex both
       // withdraw, so the reason names neither (#346).
       [Reports.APPROVAL_WITHDRAWN]: command(
         Reports.ApprovalWithdrawn,
@@ -149,7 +149,7 @@ export const makeApprovalCommands = (deps: {
               commandId,
               now,
               [row],
-              "the Harness withdrew the request",
+              "the harness withdrew the request",
             );
             yield* stage(expired.events);
             return { effects: expired.effects };
@@ -214,7 +214,7 @@ export const makeApprovalCommands = (deps: {
             commandId,
             now,
             [row],
-            "the Headless process that asked was gone before your answer reached it",
+            "the headless process that asked was gone before your answer reached it",
           );
           yield* stage(expired.events);
           return { effects: expired.effects };
@@ -233,8 +233,8 @@ export const makeApprovalCommands = (deps: {
       ),
     },
     effects: {
-      // Process-bound: after a Daemon crash the process that asked is gone, and recovery has
-      // expired the Approval.
+      // Process-bound: after a daemon crash the process that asked is gone, and recovery has
+      // expired the approval.
       [APPROVAL_DELIVER_EFFECT]: effect(DeliverPayload, {
         processBound: true,
         execute: Effect.fn("ApprovalCommands.deliver")(function* ({ threadId, payload }) {

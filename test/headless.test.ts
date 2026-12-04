@@ -1,6 +1,6 @@
 /**
- * Headless pi Threads and Messages that wake (ticket #4), driven over the Daemon socket as the
- * CLI drives it, with a fake pi Driver standing in for `pi --mode rpc`.
+ * Headless pi Threads and Messages that wake (ticket #4), driven over the daemon socket as the
+ * CLI drives it, with a fake pi driver standing in for `pi --mode rpc`.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Tests read real paths and write log files.
@@ -41,7 +41,7 @@ const boot = (
     readonly stateDir?: string;
     readonly driver?: FakeDriverOptions;
     readonly probes?: ReadonlyArray<ModuleFactory>;
-    /** Wraps the engine the Headless module reports to, to act at a report's commit. */
+    /** Wraps the engine the headless module reports to, to act at a report's commit. */
     readonly wrapEngine?: (engine: EngineHandle) => EngineHandle;
   } = {},
 ) =>
@@ -64,7 +64,7 @@ const boot = (
       probes: options.probes ?? [],
     });
     const alpha = world.dir("alpha");
-    /** Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249). */
+    /** Queries, and the daemon commands no verb runs. Verbs run through `verbs` (#249). */
     const regent = {
       archive: world.regent.archive,
       show: world.regent.show,
@@ -87,8 +87,8 @@ const setup = (
   wrapEngine?: (engine: EngineHandle) => EngineHandle,
 ) => boot({ driver, probes, ...(wrapEngine === undefined ? {} : { wrapEngine }) });
 
-describe("a Headless pi Thread", () => {
-  it.effect("is created with a first Message and runs its first turn Headless", () =>
+describe("a headless pi Thread", () => {
+  it.effect("is created with a first Message and runs its first turn headless", () =>
     Effect.gen(function* () {
       const { fixture, fake, regent, verbs, drain } = yield* setup();
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -210,7 +210,7 @@ describe("a Headless pi Thread", () => {
   );
 
   it.effect(
-    "exits after the idle timeout, releases the Lease only on exit, and resumes the same session",
+    "exits after the idle timeout, releases the lease only on exit, and resumes the same session",
     () =>
       Effect.gen(function* () {
         const { fake, regent, verbs, drain } = yield* setup({ holdStops: true });
@@ -231,7 +231,7 @@ describe("a Headless pi Thread", () => {
         yield* drain({ advance: true, held: 1 });
         // The timer counts from the turn's end, and asks at the timeout to the millisecond.
         expect(yield* first.stopRequest).toBe(idleFrom + 120_000);
-        // Asked to stop, but not exited: the Lease stays held.
+        // Asked to stop, but not exited: the lease stays held.
         expect((yield* regent.show(thread.id)).lease).toMatchObject({ pid: first.pid });
 
         yield* first.exit(0);
@@ -248,7 +248,7 @@ describe("a Headless pi Thread", () => {
         const detail = yield* regent.show(thread.id);
         expect(detail.lease!.pid).toBe(fake.latest.pid);
         expect(detail.session).toEqual({ current: first.sessionRef, superseded: [] });
-        // Stops are held in this test, so let the process go for the Daemon's shutdown.
+        // Stops are held in this test, so let the process go for the daemon's shutdown.
         yield* fake.latest.exit(0);
       }).pipe(Effect.scoped),
   );
@@ -304,7 +304,7 @@ describe("a Headless pi Thread", () => {
   );
 
   it.effect(
-    "puts a prompt back in the Inbox when it settles as unread after the process dies",
+    "puts a prompt back in the inbox when it settles as unread after the process dies",
     () =>
       Effect.gen(function* () {
         const { fake, regent, verbs, drain } = yield* setup();
@@ -353,7 +353,7 @@ describe("a Headless pi Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("follows the Harness to a new session and keeps the old one", () =>
+  it.effect("follows the harness to a new session and keeps the old one", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -391,7 +391,7 @@ describe("a Headless pi Thread", () => {
   );
 
   it.effect(
-    "refuses a Message to a Harness it cannot run Headless, and to an archived Thread",
+    "refuses a Message to a harness it cannot run headless, and to an archived Thread",
     () =>
       Effect.gen(function* () {
         const { regent, verbs } = yield* setup();
@@ -407,7 +407,7 @@ describe("a Headless pi Thread", () => {
         ).toMatchObject({
           error: {
             code: "rejected",
-            message: expect.stringMatching(/cannot run claude Threads Headless/),
+            message: expect.stringMatching(/cannot run claude Threads headless/),
           },
         });
         expect(
@@ -441,7 +441,7 @@ const refuseFailedMessages = () => {
   };
 };
 
-describe("archiving a Headless Thread", () => {
+describe("archiving a headless Thread", () => {
   it.effect("stops the process, cancels its pending delivery, and fails undelivered Messages", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();
@@ -474,7 +474,7 @@ describe("archiving a Headless Thread", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("fails the Inbox, cancels deliveries, and stops the process in one transaction", () =>
+  it.effect("fails the inbox, cancels deliveries, and stops the process in one transaction", () =>
     Effect.gen(function* () {
       const refusal = refuseFailedMessages();
       const { fake, regent, verbs, drain } = yield* setup({}, [refusal.module]);
@@ -569,7 +569,7 @@ describe("regent peek", () => {
       yield* process.activity({ kind: "tool-started", tool: "bash", summary: '{"command":"ls"}' });
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.activity({ kind: "text", text: "Two files." });
-      // Live activity and recorded events are separate streams that Peek merges unordered, so
+      // Live activity and recorded events are separate streams that peek merges unordered, so
       // the turn ends only once its activity has been seen.
       const isText = (event: PeekEvent) => event.type === "activity" && event.kind === "text";
       while (!isText(seen.at(-1)!)) seen.push(yield* Queue.take(events));
@@ -616,7 +616,7 @@ describe("regent peek", () => {
   );
 });
 
-describe("a Daemon restart", () => {
+describe("a daemon restart", () => {
   it.effect(
     "interrupts a running turn on the way down, records it cut off, and continues it on the next start",
     () =>
@@ -629,7 +629,7 @@ describe("a Daemon restart", () => {
             const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
             yield* verbs.human.send({
               to: { ref: thread.id },
-              body: "Mid-turn when the Daemon stops.",
+              body: "Mid-turn when the daemon stops.",
             });
             yield* drain();
             expect(fake.prompts).toHaveLength(1);
@@ -646,16 +646,16 @@ describe("a Daemon restart", () => {
         yield* drain();
         expect(fake.prompts).toHaveLength(1);
         expect(fake.latest.spec.sessionRef).toBe(before.process.sessionRef);
-        expect(fake.latest.prompts[0]).toContain("regent was restarted");
+        expect(fake.latest.prompts[0]).toContain("Regent was restarted");
         const detail = yield* regent.show(before.thread.id);
         expect(detail.recentTurns[0]).toMatchObject({ status: "interrupted" });
       }).pipe(Effect.scoped),
   );
 });
 
-describe("a planned Daemon stop", () => {
+describe("a planned daemon stop", () => {
   /**
-   * Boots a Daemon with one Thread mid-turn and starts closing it, as its stop does. The close
+   * Boots a daemon with one Thread mid-turn and starts closing it, as its stop does. The close
    * reads and writes the database on its writer thread, which the TestClock does not wait for:
    * a test moves the clock only once the close reaches the timer it waits on.
    */
@@ -667,7 +667,7 @@ describe("a planned Daemon stop", () => {
         const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
         yield* verbs.human.send({
           to: { ref: thread.id },
-          body: "Mid-turn when the Daemon stops.",
+          body: "Mid-turn when the daemon stops.",
         });
         yield* drain();
         yield* fake.latest.startTurn;
@@ -695,7 +695,7 @@ describe("a planned Daemon stop", () => {
     Effect.gen(function* () {
       const { process, closed } = yield* stopMidTurn({ holdInterrupts: true });
       // The rest of the close runs at this time, well inside the grace.
-      yield* waitOutsideDaemon("the stopping Daemon's database writer closes", closed);
+      yield* waitOutsideDaemon("the stopping daemon's database writer closes", closed);
       expect(process.exited).toBe(true);
     }).pipe(Effect.scoped),
   );
@@ -704,16 +704,16 @@ describe("a planned Daemon stop", () => {
     Effect.gen(function* () {
       const { stopAt, closed } = yield* stopMidTurn({ holdInterrupts: true, holdStops: true });
       // The Supervisor gives up on the process within its shutdown timeout, so the close is done
-      // before the Daemon's grace exit fires at STOP_GRACE.
+      // before the daemon's grace exit fires at STOP_GRACE.
       yield* TestClock.setTime(stopAt + Duration.toMillis(STOP_GRACE) - 1);
-      yield* waitOutsideDaemon("the stopping Daemon's database writer closes", closed);
+      yield* waitOutsideDaemon("the stopping daemon's database writer closes", closed);
     }).pipe(Effect.scoped),
   );
 });
 
 describe("a stop request lets sent deliveries settle (#384)", () => {
   /**
-   * Boots a Daemon whose `begun` completes once a stop request has stopped new deliveries: the
+   * Boots a daemon whose `begun` completes once a stop request has stopped new deliveries: the
    * settle wait subscribes to the engine's events only then.
    */
   const bootStopping = (

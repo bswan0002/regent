@@ -1,5 +1,5 @@
 /**
- * The command catalogue (#99): one typed Daemon client in front of the socket. A result field
+ * The command catalogue (#99): one typed daemon client in front of the socket. A result field
  * that does not exist fails to compile, and a result an earlier build stored replays as stored.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -22,7 +22,7 @@ export const readsAFieldTheResultLacks = (daemon: DaemonClient) =>
     }),
   );
 
-describe("the typed Daemon client", () => {
+describe("the typed daemon client", () => {
   it("rejects, at compile time, a result field that does not exist", () => {
     expect(readsAFieldTheResultLacks).toBeTypeOf("function");
   });

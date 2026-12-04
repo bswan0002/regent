@@ -1,4 +1,4 @@
-/** The Attention module's operations that clients call (`engine/Operation.ts`). */
+/** The attention module's operations that clients call (`engine/Operation.ts`). */
 import * as Schema from "effect/Schema";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { commandOperation, queryOperation } from "../engine/Operation.ts";
@@ -11,7 +11,7 @@ export const HUMAN_INBOX = "human.inbox";
 
 const HumanReceiveResult = Schema.Struct({
   messageId: Schema.String,
-  /** Always `delivered`: the user's Inbox takes every Message at once. */
+  /** Always `delivered`: the user's inbox takes every Message at once. */
   outcome: Schema.Literal("delivered"),
 });
 export type HumanReceiveResult = typeof HumanReceiveResult.Type;
@@ -25,7 +25,7 @@ export const HumanReceive = commandOperation(HUMAN_RECEIVE, {
   result: HumanReceiveResult,
 });
 
-/** `regent inbox` marks what it showed as read. A Hook reads the user's Inbox without marking it. */
+/** `regent inbox` marks what it showed as read. A hook reads the user's inbox without marking it. */
 export const HumanInboxRead = commandOperation(HUMAN_INBOX_READ, {
   hookForbidden: true,
   payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
@@ -54,8 +54,8 @@ export const HumanInbox = queryOperation(HUMAN_INBOX, {
 });
 
 /**
- * The same operations under their names from before #477. An Adapter of another build works
- * while the protocol matches, and an older CLI works against a newer Daemon, so they still send
+ * The same operations under their names from before #477. An adapter of another build works
+ * while the protocol matches, and an older CLI works against a newer daemon, so they still send
  * these.
  */
 export const LegacyHumanReceive = commandOperation("ben.receive", {

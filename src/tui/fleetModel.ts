@@ -2,8 +2,8 @@
  * What `regent tui` holds of the fleet, and the tree it shows: pure functions over the `fleet`
  * stream's events, so they are tested without a terminal.
  *
- * The tree follows #44: one tree per Project, each Child indented under its Parent. A Child whose
- * Parent is not shown (archived and hidden, or in another Project) is a root. Deviation from
+ * The tree follows #44: one tree per project, each child indented under its parent. A child whose
+ * parent is not shown (archived and hidden, or in another project) is a root. Deviation from
  * t3code, which hides subagent Threads from its sidebar and badges their parent
  * (`isListedThreadLineage` in `packages/contracts`, commit 73c1866): the tree is the user's only
  * overview of the fleet, so every Thread gets a row.
@@ -17,7 +17,7 @@ export type FleetThread = ThreadView;
 export interface FleetState {
   /** False until the first snapshot arrives. */
   readonly loaded: boolean;
-  /** In fleet order: by Project, then by creation. */
+  /** In fleet order: by project, then by creation. */
   readonly threads: ReadonlyArray<FleetThread>;
   readonly attention: ReadonlyArray<AttentionItemView>;
 }
@@ -49,7 +49,7 @@ export const applyFleetEvent = (state: FleetState, event: FleetEvent<FleetThread
       const added = event.threads.filter((thread) => !known.has(thread.id));
       return {
         loaded: state.loaded,
-        // A stable sort: an added Thread created at the same instant keeps the Daemon's order.
+        // A stable sort: an added Thread created at the same instant keeps the daemon's order.
         threads: [...kept, ...added].sort(byFleetOrder),
         attention: event.attention ?? state.attention,
       };
@@ -82,18 +82,18 @@ export interface TreeView {
   readonly collapsed: ReadonlySet<string>;
   /** Projects whose Threads are hidden. */
   readonly collapsedProjects: ReadonlySet<string>;
-  /** The one Project shown, or null for all. */
+  /** The one project shown, or null for all. */
   readonly project: string | null;
 }
 
-/** The Projects the fleet has Threads in, in order. */
+/** The projects the fleet has Threads in, in order. */
 const projectsOf = (state: FleetState): ReadonlyArray<string> => [
   ...new Set(state.threads.map((thread) => thread.project)),
 ];
 
 /**
- * The fleet as one Project, or with null every Project, shows it. An Attention item that concerns
- * no Thread belongs to no Project.
+ * The fleet as one project, or with null every project, shows it. An attention item that concerns
+ * no Thread belongs to no project.
  */
 export const fleetIn = (state: FleetState, project: string | null): FleetState =>
   project === null
@@ -106,13 +106,13 @@ export const fleetIn = (state: FleetState, project: string | null): FleetState =
         ),
       };
 
-/** The ids of a Thread's open `attach-failed` items: its Layout's failures. */
+/** The ids of a Thread's open `attach-failed` items: its layout's failures. */
 export const attachFailures = (state: FleetState, threadId: string): ReadonlyArray<string> =>
   state.attention
     .filter((item) => item.kind === "attach-failed" && item.threadId === threadId)
     .map((item) => item.id);
 
-/** The rows shown: a heading per Project, then its Threads depth first. */
+/** The rows shown: a heading per project, then its Threads depth first. */
 export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> => {
   const rows: Array<Row> = [];
   for (const project of projectsOf(state)) {

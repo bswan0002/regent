@@ -1,9 +1,9 @@
 /**
- * The Claude Driver: runs a Thread's Claude session Headless through the Agent SDK's `query()`
- * with streaming input, and turns its messages into Driver events.
+ * The Claude driver: runs a Thread's Claude session headless through the Agent SDK's `query()`
+ * with streaming input, and turns its messages into driver events.
  *
  * Its turn events keep the process warm and cross-check the Turn ledger, which comes from the
- * Adapter plugin's hooks (`turnLedger: "hooks"` on the registry entry, ADR-0007). The plugin is
+ * adapter plugin's hooks (`turnLedger: "hooks"` on the registry entry, ADR-0007). The plugin is
  * loaded into every session it starts, so the ledger works whether or not the user installed it.
  *
  * Follows t3code's Claude adapter (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts`,
@@ -11,16 +11,16 @@
  * - The prompt is a queue-backed async iterable (`:1753-1760`), and the `Query` object itself is
  *   iterated, not its raw generator, whose `return()` deadlocks interruption (`:1236-1240`).
  * - The CLI runs in its own process group, killed whole on exit, beside a watcher that
- *   stops it with the Daemon (`spawnClaudeProcessGroup`, `:421-490`): `../headless/watchedProcess.ts`.
+ *   stops it with the daemon (`spawnClaudeProcessGroup`, `:421-490`): `../headless/watchedProcess.ts`.
  * - New versus resume (`:14379-14384`): a session id with a transcript is resumed; a fresh one
  *   is passed as `sessionId`. Reusing `sessionId` on a session with turns fails "already in use".
  * - Lost sessions (#14): a session with turns whose transcript is missing or holds no
  *   conversation (`claudeTranscriptState`, `:15529-15564`) cannot be resumed, and neither can one
  *   Claude answers "No conversation found with session ID:" for, as a result error or on stderr
- *   (`:418-419,2007-2035`). Either is a `SessionLost`, which the Daemon recovers from.
+ *   (`:418-419,2007-2035`). Either is a `SessionLost`, which the daemon recovers from.
  * - The `resume_return` dialog ("compact or keep history" on resuming an old session,
  *   `:13972-14030,14435`) is not declared in `supportedDialogKinds`, so Claude never raises it
- *   Headless and resumes with the full history. One that arrives anyway is a failed resume
+ *   headless and resumes with the full history. One that arrives anyway is a failed resume
  *   (amendment 14 of #1): it is cancelled and the process ends. t3code declares it and asks the
  *   user instead.
  * - The result classifier (`terminalStatusFromResult`, `:5228-5259`): `aborted_*` terminal
@@ -29,8 +29,8 @@
  *   (`:13122-13145`): an `aborted_*` result regent did not ask for can only come from one.
  * - A failed turn's class comes from its last assistant `error`, else the result's
  *   `api_error_status`, and a usage limit's reset time from its last rejected `rate_limit_event`
- *   (#424). Claude never continues a Headless session at the reset (#419): regent's
- *   Continuation is the only one.
+ *   (#424). Claude never continues a headless session at the reset (#419): regent's
+ *   continuation is the only one.
  * - After `interrupt()`, the stream's exception is a normal cut-off (`finalizeActiveTurnAfterQueryExit`,
  *   `:10832-10887`): the turn is `interrupted`, never `failed`.
  * - A steer is a user message with `priority: "next"` (`:15312-15472`); `"now"`
@@ -44,29 +44,29 @@
  * Deviations:
  * - `settingSources` is passed explicitly (ADR-0003); t3code leaves it out (`:2613`).
  * - Artifacts (#207): t3code sets `CLAUDE_CODE_ENTRYPOINT=t3-code` (`ClaudeHome.ts:75-90`), which
- *   gives its Headless turns the built-in `Artifact` tool. regent keeps the SDK's `sdk-ts` and
+ *   gives its headless turns the built-in `Artifact` tool. regent keeps the SDK's `sdk-ts` and
  *   sets `CLAUDE_CODE_ARTIFACT=1`: Claude Code 2.1.334 turns `Artifact` off for `sdk-*` unless it
  *   is truthy ("not `claude -p` or the SDK, unless CLAUDE_CODE_ARTIFACT=1 is set"). A non-SDK
  *   entrypoint would change the `cc_entrypoint` billing attribution and leave Claude Code's
- *   known-entrypoint lists (the 400k auto-compact default among them). A Role's env wins.
+ *   known-entrypoint lists (the 400k auto-compact default among them). A role's env wins.
  * - `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is not set (t3code sets it, `:1786-1800`): regent
- *   picks up a cut-off turn with its own Continuation (#13), and two "continue" signals would
+ *   picks up a cut-off turn with its own continuation (#13), and two "continue" signals would
  *   make the agent repeat work.
  * - Approvals (#12) follow `canUseToolEffect` (`:13541-13808`): `canUseTool` is installed in
  *   every mode, the call waits on a Deferred raced against the SDK's abort signal, and the
  *   answer maps as `permissionResultFromDecision` does (`:5020-5083`), "allow for session"
- *   included. A withdrawn request (the signal aborted) is reported, so the Daemon expires it.
+ *   included. A withdrawn request (the signal aborted) is reported, so the daemon expires it.
  *   Deviations: AskUserQuestion and ExitPlanMode are denied at once and reported as dialogs, not
  *   held for answers, and every MCP elicitation is cancelled (t3code shows a card for some,
- *   `:13810-13970`): a Headless Thread has no one to ask, so the user gets an Attention item instead
+ *   `:13810-13970`): a headless Thread has no one to ask, so the user gets an attention item instead
  *   (amendment 9 of #1).
- * - `regent set` applies a new model or Permission mode to the running query with `setModel`
+ * - `regent set` applies a new model or permission mode to the running query with `setModel`
  *   and `setPermissionMode`, as t3code does (`:2080-2113`).
  * - No `resumeSessionAt` trimming, MCP injection, or usage accounting: lost sessions arrive
  *   with #14.
  * - Stop interrupts a running turn, then ends the input so the CLI exits, and resolves on the
  *   child's exit (prior-art comment on #1, section 6). t3code closes the query and moves on.
- *   A stop cut short kills the CLI, so the Daemon's stop budget bounds it (#435).
+ *   A stop cut short kills the CLI, so the daemon's stop budget bounds it (#435).
  * - Interrupt keeps the process (#1, "Interrupt keeps the process"); t3code always closes the
  *   query after `interrupt()` (`:15205`). A spike against Claude Code 2.x with the SDK at
  *   0.3.332 confirmed the query takes more input after `interrupt()` and runs it as a new turn.
@@ -74,7 +74,7 @@
  *   t3code notes (`:10360-10364`). It is not reported here; the Supervisor settles it at the
  *   turn's end.
  * - A prompt's or steer's `uuid` is derived from its delivery id (`promptUuid.ts`), not fresh as
- *   t3code's is, so a restarted Daemon can find it in the transcript (ADR-0017).
+ *   t3code's is, so a restarted daemon can find it in the transcript (ADR-0017).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The transcript and PATH checks are synchronous.
 import * as NodeFS from "node:fs";
@@ -147,7 +147,7 @@ const isConversationLine = (line: string): boolean => {
 /**
  * Whether a session's transcript can be resumed: it holds a conversation, holds only metadata
  * (`empty`), or is `missing`. Follows t3code's `claudeTranscriptState`, which also scans other
- * Projects' folders; regent's Threads keep their cwd, so only the cwd's is read.
+ * projects' folders; regent's Threads keep their cwd, so only the cwd's is read.
  */
 const claudeTranscriptState = (
   path: string,
@@ -167,7 +167,7 @@ const claudeTranscriptState = (
 };
 
 /**
- * Claude Code's names for Permission modes, which the CLI takes as given. The SDK's type
+ * Claude Code's names for permission modes, which the CLI takes as given. The SDK's type
  * still calls `manual` `default`.
  */
 type SdkPermissionMode = NonNullable<Options["permissionMode"]>;
@@ -279,12 +279,12 @@ const permissionResult = (input: {
   };
 };
 
-/** What a Headless Thread tells Claude when it asks a question no one is there to answer. */
+/** What a headless Thread tells Claude when it asks a question no one is there to answer. */
 export const ASK_DENIED =
-  "No one is watching this regent Thread, so regent cannot ask the human this now. It raised an Attention item showing the human your question. If you can go on without the answer, do; otherwise end your turn and say what you need. The human answers with a Message.";
-/** What a Headless Thread tells Claude when it proposes a plan. */
+  "No one is watching this Regent Thread, so Regent cannot ask the human this now. It raised an attention item showing the human your question. If you can go on without the answer, do; otherwise end your turn and say what you need. The human answers with a Message.";
+/** What a headless Thread tells Claude when it proposes a plan. */
 export const PLAN_DENIED =
-  "regent showed your plan to the human in an Attention item. Stop here and wait for the human's feedback or go-ahead, which comes as a Message.";
+  "Regent showed your plan to the human in an attention item. Stop here and wait for the human's feedback or go-ahead, which comes as a Message.";
 
 const MAX_DIALOG_DETAIL_CHARS = 2_000;
 
@@ -304,8 +304,8 @@ const questionsOf = (input: Record<string, unknown>): ReadonlyArray<string> => {
 };
 
 /**
- * A request for a person that is not an Approval, answered at once for a Headless Thread
- * (amendment 9 of #1): what to report, and what to tell Claude. Undefined for an Approval.
+ * A request for a person that is not an approval, answered at once for a headless Thread
+ * (amendment 9 of #1): what to report, and what to tell Claude. Undefined for an approval.
  */
 const dialogFor = (
   toolName: string,
@@ -344,7 +344,7 @@ const dialogFor = (
   return undefined;
 };
 
-/** A tool call's input for Peek, cut short. */
+/** A tool call's input for peek, cut short. */
 const summarize = (input: unknown): string => {
   try {
     return (JSON.stringify(input ?? {}) ?? "").slice(0, TOOL_SUMMARY_MAX_CHARS);
@@ -369,7 +369,7 @@ export interface ClaudeDriverOptions {
   readonly query?: typeof sdkQuery;
   /** The `claude` executable. Defaults to `claude` on the launch's PATH. */
   readonly claudePath?: string;
-  /** The Adapter plugin directory. Defaults to the repo's. */
+  /** The adapter plugin directory. Defaults to the repo's. */
   readonly pluginDir?: string;
 }
 
@@ -416,7 +416,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
           ? "Claude found no conversation to resume"
           : undefined);
       if (why === undefined) return undefined;
-      // No `modifiedAt`: this process held the Lease and may have written the file itself, so
+      // No `modifiedAt`: this process held the lease and may have written the file itself, so
       // a recent write says nothing about another writer.
       return new SessionLost({ sessionRef, detail: why });
     };
@@ -468,8 +468,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       toolInput: Record<string, unknown>,
       callback: Parameters<CanUseTool>[2],
     ) {
-      // A Child asks its Parent instead, with regent_ask (#51); a parentless Thread's question
-      // stays an Attention item (amendment 9 of #1).
+      // A child asks its parent instead, with regent_ask (#51); a parentless Thread's question
+      // stays an attention item (amendment 9 of #1).
       if (toolName === "AskUserQuestion" && spec.hasParent === true) {
         return {
           behavior: "deny",
@@ -556,7 +556,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       cwd: spec.cwd,
       pathToClaudeCodeExecutable: claudePath,
       ...(spec.model === undefined ? {} : { model: spec.model }),
-      // Artifacts Headless (#207; see the header).
+      // Artifacts headless (#207; see the header).
       env: { CLAUDE_CODE_ARTIFACT: "1", ...spec.env },
       plugins: [{ type: "local", path: options.pluginDir ?? ADAPTER_PLUGIN_DIR }, ...role.plugins],
       ...(role.additionalDirectories.length === 0
@@ -568,7 +568,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       onElicitation,
       stderr: () => {},
       spawnClaudeCodeProcess,
-      // No `supportedDialogKinds`, so Claude raises no dialog Headless (see the header). A
+      // No `supportedDialogKinds`, so Claude raises no dialog headless (see the header). A
       // `resume_return` that comes anyway fails the resume; anything else is cancelled.
       onUserDialog: (request) => {
         if (request.dialogKind === "resume_return" && resume && resumeFailed === undefined) {
@@ -826,7 +826,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       ),
       Effect.ensuring(Queue.end(out)),
       // With no one reading its messages the CLI is useless: end its input so it exits, and
-      // its exit puts any unread prompt back in the Inbox.
+      // its exit puts any unread prompt back in the inbox.
       Effect.ensuring(Queue.end(prompts)),
       Effect.forkScoped,
     );
@@ -882,7 +882,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     });
 
     const stopInOrder = Effect.gen(function* () {
-      // An interrupt already asked for this turn is not asked again: on a Daemon stop, the
+      // An interrupt already asked for this turn is not asked again: on a daemon stop, the
       // Supervisor has waited for it already (#435).
       if (inTurn && !interruptRequested) {
         interruptRequested = true;
@@ -902,7 +902,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     /**
      * Runs once: a second stop, such as the scope's after the Supervisor's, waits for the exit
      * rather than starting the waits again. Cutting a stop short kills claude, so a caller's
-     * timeout bounds it: the Supervisor's shutdown, within the Daemon's stop grace (#435).
+     * timeout bounds it: the Supervisor's shutdown, within the daemon's stop grace (#435).
      */
     const stop: Effect.Effect<ProcessExit> = Effect.gen(function* () {
       if (stopping || (yield* Deferred.isDone(exitDeferred))) return yield* exited;

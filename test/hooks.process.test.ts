@@ -1,10 +1,10 @@
 /**
- * Lifecycle Hooks as real processes (#173): a Hook script reads its payload from stdin and calls
+ * Lifecycle hooks as real processes (#173): a hook script reads its payload from stdin and calls
  * the real `regent` CLI back with its credential, across a process boundary. Also the runner's
  * exit and timeout reports. `hookConfig.test.ts` covers `[hooks]`, and `shellIdentity.test.ts` and
- * `env.test.ts` a Hook's shell and env.
+ * `env.test.ts` a hook's shell and env.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Writes a real Hook script and reads what it wrote.
+// @effect-diagnostics nodeBuiltinImport:off -- Writes a real hook script and reads what it wrote.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -16,8 +16,8 @@ import { setupDelegate } from "./delegateFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
 /**
- * A Hook that, for Thread `trigger` only, saves its stdin and env, and runs `regent send` as the
- * Hook.
+ * A hook that, for Thread `trigger` only, saves its stdin and env, and runs `regent send` as the
+ * hook.
  */
 const hookScript = (out: string) => `
 import * as fs from "node:fs";
@@ -47,7 +47,7 @@ interface ScriptResults {
   readonly send: { readonly code: number; readonly stdout: string; readonly stderr: string };
 }
 
-describe("a Hook process", () => {
+describe("a hook process", () => {
   it.effect("calls regent back as itself", () =>
     Effect.gen(function* () {
       const scratch = yield* tempStateDir;
@@ -63,7 +63,7 @@ describe("a Hook process", () => {
         name: "target",
       })).thread;
       yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
-      // The Hook's process runs inside the Hook run's effect, so the drain waits for it to exit.
+      // The hook's process runs inside the hook run's effect, so the drain waits for it to exit.
       yield* fixture.drain();
       expect(NodeFS.existsSync(out)).toBe(true);
       const results = JSON.parse(NodeFS.readFileSync(out, "utf8")) as ScriptResults;
@@ -84,7 +84,7 @@ describe("a Hook process", () => {
   );
 });
 
-describe("the Hook runner", () => {
+describe("the hook runner", () => {
   const run = (argv: ReadonlyArray<string>, timeoutMs = 10_000) =>
     processHookRunner({
       argv,
@@ -105,7 +105,7 @@ describe("the Hook runner", () => {
     }),
   );
 
-  it.live("kills a Hook that runs past its timeout", () =>
+  it.live("kills a hook that runs past its timeout", () =>
     Effect.gen(function* () {
       expect(yield* run(["/bin/sh", "-c", "echo started >&2; sleep 30"], 300)).toEqual({
         ok: false,

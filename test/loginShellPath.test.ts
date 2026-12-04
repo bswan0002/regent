@@ -1,7 +1,7 @@
 /**
- * The Daemon's PATH from the login shell (#480), with scripted shells in place of the user's.
- * `cliDaemon.test.ts` covers a real Daemon started from a minimal PATH; `attach.test.ts` and
- * `env.test.ts` that a Headless launch and a Hook copy the Daemon's PATH.
+ * The daemon's PATH from the login shell (#480), with scripted shells in place of the user's.
+ * `cliDaemon.test.ts` covers a real daemon started from a minimal PATH; `attach.test.ts` and
+ * `env.test.ts` that a headless launch and a hook copy the daemon's PATH.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes scripted login shells to a temporary directory.
 import * as NodeFS from "node:fs";
@@ -39,8 +39,8 @@ const hydrate = (env: NodeJS.ProcessEnv, timeout = Duration.seconds(5)) =>
     return lines;
   });
 
-describe("the Daemon's PATH from the login shell", () => {
-  it.live("puts the login shell's PATH first, then the Daemon's own entries", () =>
+describe("the daemon's PATH from the login shell", () => {
+  it.live("puts the login shell's PATH first, then the daemon's own entries", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const shell = writeShell(
@@ -55,7 +55,7 @@ describe("the Daemon's PATH from the login shell", () => {
     }),
   );
 
-  it.live("finds printenv on the Daemon's PATH when the profile's PATH lacks it", () =>
+  it.live("finds printenv on the daemon's PATH when the profile's PATH lacks it", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const shell = writeShell(dir, "PATH=/login/only\nexport PATH");
@@ -65,7 +65,7 @@ describe("the Daemon's PATH from the login shell", () => {
     }),
   );
 
-  it.live("keeps the Daemon's PATH when the login shell is too slow, and logs it", () =>
+  it.live("keeps the daemon's PATH when the login shell is too slow, and logs it", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const shell = writeShell(dir, "sleep 30");
@@ -76,7 +76,7 @@ describe("the Daemon's PATH from the login shell", () => {
     }),
   );
 
-  it.live("keeps the Daemon's PATH when the login shell fails, and logs it", () =>
+  it.live("keeps the daemon's PATH when the login shell fails, and logs it", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const shell = writeShell(dir, "echo broken profile >&2\nexit 3");
@@ -87,7 +87,7 @@ describe("the Daemon's PATH from the login shell", () => {
     }),
   );
 
-  it.live("keeps the Daemon's PATH when the login shell cannot run, and logs it", () =>
+  it.live("keeps the daemon's PATH when the login shell cannot run, and logs it", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const shell = NodePath.join(dir, "missing-shell");
@@ -98,7 +98,7 @@ describe("the Daemon's PATH from the login shell", () => {
     }),
   );
 
-  it.live("keeps the Daemon's PATH when the login shell prints none, and logs it", () =>
+  it.live("keeps the daemon's PATH when the login shell prints none, and logs it", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { SHELL: "/usr/bin/true", PATH: "/usr/bin:/bin" };
       const lines = yield* hydrate(env);

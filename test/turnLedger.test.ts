@@ -5,8 +5,8 @@
  * own test file checks only what its reports translate to.
  *
  * Two rules are tested where their module is: the implicit Reply (`replyDelivery.test.ts`), and
- * Approval expiry at a turn's end (`approvals.test.ts` for Claude, `codexThreads.test.ts` for a
- * Harness that settles its own).
+ * approval expiry at a turn's end (`approvals.test.ts` for Claude, `codexThreads.test.ts` for a
+ * harness that settles its own).
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -36,7 +36,7 @@ const boot = (harness: "pi" | "claude", config?: string) =>
     return { world, thread, show, turns, fake: world[harness] };
   });
 
-/** Claude's hooks for one launch, run through the Adapter plugin's real hook script. */
+/** Claude's hooks for one launch, run through the adapter plugin's real hook script. */
 const hooksOf = (process: FakeProcess) => {
   const fire = (event: string, input: Record<string, unknown>) =>
     runHookScript(
@@ -66,7 +66,7 @@ describe("the Turn ledger", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records who started each turn: a delivery, the Harness, or the user", () =>
+  it.effect("records who started each turn: a delivery, the harness, or the user", () =>
     Effect.gen(function* () {
       const { world, thread, turns, fake } = yield* boot("pi");
       const process = yield* world.wake(fake, thread.id, "Say hello.");
@@ -87,7 +87,7 @@ describe("the Turn ledger", () => {
   );
 
   it.effect(
-    "holds the Inbox after the user's stop, and delivers what waited once they speak and the turn ends",
+    "holds the inbox after the user's stop, and delivers what waited once they speak and the turn ends",
     () =>
       Effect.gen(function* () {
         const { world, thread, show, fake } = yield* boot("pi");
@@ -114,7 +114,7 @@ describe("the Turn ledger", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("spends a Wake on a Continuation's turn", () =>
+  it.effect("spends a wake on a continuation's turn", () =>
     Effect.gen(function* () {
       const { world, thread, show, fake } = yield* boot("pi", "wake_budget = 2\n");
       const first = yield* world.wake(fake, thread.id, "Say hello.");

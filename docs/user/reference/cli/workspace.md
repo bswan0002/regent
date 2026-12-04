@@ -2,7 +2,7 @@
 
 # regent workspace
 
-Manage isolated Workspaces.
+Manage isolated workspaces.
 
 ```sh
 regent workspace <subcommand> [flags]
@@ -10,11 +10,11 @@ regent workspace <subcommand> [flags]
 
 ## Subcommands
 
-- [`regent workspace rm`](#regent-workspace-rm): Remove an archived Thread's isolated Workspace that archiving kept, and resolve its Attention item. Without --force, a Workspace with uncommitted files stays, and its branch is deleted only if merged.
+- [`regent workspace rm`](#regent-workspace-rm): Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays, and its branch is deleted only if merged.
 
 ## regent workspace rm
 
-Remove an archived Thread's isolated Workspace that archiving kept, and resolve its Attention item. Without --force, a Workspace with uncommitted files stays, and its branch is deleted only if merged.
+Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays, and its branch is deleted only if merged.
 
 ```sh
 regent workspace rm [flags] <thread>
@@ -24,13 +24,13 @@ regent workspace rm [flags] <thread>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
+| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
 
 ### Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--force` |  | Remove it even with uncommitted files, and delete its branch even if unmerged. Their work is lost. Off by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 

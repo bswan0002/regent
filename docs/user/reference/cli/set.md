@@ -2,7 +2,7 @@
 
 # regent set
 
-Change a Thread's model or Permission mode. A running Headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.
+Change a Thread's model or permission mode. A running headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.
 
 ```sh
 regent set [flags] <thread>
@@ -12,15 +12,15 @@ regent set [flags] <thread>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
+| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
 
 ## Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--model` | `string` | The new model. |
-| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | The new Permission mode. pi records it but does not enforce it. |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | The new permission mode. pi records it but does not enforce it. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

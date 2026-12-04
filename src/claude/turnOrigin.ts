@@ -3,23 +3,23 @@
  * amendment 7).
  *
  * - `regent`: a prompt regent delivered, carrying Messages.
- * - `continuation`: regent's Continuation after a cut-off turn. Its text follows t3code's
+ * - `continuation`: regent's continuation after a cut-off turn. Its text follows t3code's
  *   (`apps/server/src/orchestration-v2/RestartContinuation.ts:39-40`, commit 73c1866); crash
- *   recovery (#13) and Detach (#10) deliver it.
+ *   recovery (#13) and detach (#10) deliver it.
  * - `subagent`: a background subagent's hand-back, which Claude delivers as
  *   `<agent-message from=…>` (turn spike, A3e).
- * - `human`: a prompt typed in an Attached TUI.
+ * - `human`: a prompt typed in an attached TUI.
  * - `harness`: a turn Claude started by itself: a background task's notification, a scheduled
- *   wakeup, or a Monitor event. In a Headless session nobody types, so any prompt regent did
+ *   wakeup, or a Monitor event. In a headless session nobody types, so any prompt regent did
  *   not deliver is one of these. These never count as the user speaking.
  *
  * t3code tells these apart from the SDK stream (`ClaudeAdapterV2.ts:6698-6721,6864-6875`).
  * regent reads hooks, which see the prompt text but not its source, so it matches the text
  * against what it delivered (turn spike, candidate decision 4).
  *
- * Limit: in an Attached TUI, a scheduled wakeup's or Monitor event's prompt has no marker, so it
+ * Limit: in an attached TUI, a scheduled wakeup's or Monitor event's prompt has no marker, so it
  * reads as the user here. The transcript row's `turnOrigin` settles it when the turn ends
- * (`transcript.ts`; the Turn ledger's `confirmsHumanAtEnd`): only then does a turn reset the Wake
+ * (`transcript.ts`; the Turn ledger's `confirmsHumanAtEnd`): only then does a turn reset the wake
  * budget, and one that was not the user's becomes `harness`. A turn with no `UserPromptSubmit` takes
  * its origin from that row alone (`unstartedTurnOrigin`).
  */
@@ -32,7 +32,7 @@ export interface OriginInput {
   readonly prompt: string;
   /** Whether the prompt carries a delivery regent made. */
   readonly delivered: boolean;
-  /** Whether the session runs in an Attached TUI, where the user types. */
+  /** Whether the session runs in an attached TUI, where the user types. */
   readonly attached: boolean;
 }
 
@@ -41,7 +41,7 @@ export const claudeTurnOrigin = ({ prompt, delivered, attached }: OriginInput): 
   if (text.startsWith("<agent-message")) return "subagent";
   if (text.includes(CONTINUATION_TEXT)) return "continuation";
   if (delivered) return "regent";
-  // A background task's notice reads the same Headless or Attached.
+  // A background task's notice reads the same headless or attached.
   if (text.startsWith("<task-notification")) return "harness";
   return attached ? "human" : "harness";
 };
@@ -49,7 +49,7 @@ export const claudeTurnOrigin = ({ prompt, delivered, attached }: OriginInput): 
 export interface UnstartedInput {
   /** Whether a delivery regent sent was waiting for its turn. */
   readonly delivered: boolean;
-  /** Whether the session runs in an Attached TUI, where the user types. */
+  /** Whether the session runs in an attached TUI, where the user types. */
   readonly attached: boolean;
   /** The transcript row's `turnOrigin` for the turn's prompt, if a row was read. */
   readonly transcriptOrigin: string | undefined;
@@ -61,7 +61,7 @@ export interface UnstartedInput {
  * run is one: Claude Code queues it and fires no `UserPromptSubmit` for it (#58).
  *
  * With no prompt text to read, only a transcript row saying `human` makes it the user's. Without a
- * row it is the Harness's, unlike a turn with a `UserPromptSubmit`, whose text stands.
+ * row it is the harness's, unlike a turn with a `UserPromptSubmit`, whose text stands.
  */
 export const unstartedTurnOrigin = ({
   delivered,

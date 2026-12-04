@@ -1,6 +1,6 @@
 /**
- * Interrupting a Headless turn at once or at the next tool boundary, with the acknowledgement
- * timeout that kills a Harness that never answers. Time moves only with the TestClock.
+ * Interrupting a headless turn at once or at the next tool boundary, with the acknowledgement
+ * timeout that kills a harness that never answers. Time moves only with the TestClock.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -36,7 +36,7 @@ describe("the interrupter", () => {
     }),
   );
 
-  it.effect("kills the process when the Harness never acknowledges", () =>
+  it.effect("kills the process when the harness never acknowledges", () =>
     Effect.gen(function* () {
       const { calls, interrupter } = yield* setup({ ack: false });
       const running = yield* Effect.forkChild(interrupter.interrupt());

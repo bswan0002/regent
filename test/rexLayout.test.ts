@@ -1,5 +1,5 @@
 /**
- * The production Layout executor (ticket #9) against a fake `rex` and a fake Layout script, both
+ * The production layout executor (ticket #9) against a fake `rex` and a fake layout script, both
  * small shell scripts that record how they were called.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes fake executables and reads what they recorded.
@@ -49,11 +49,11 @@ const peekRequest: PeekRequest = {
   ],
 };
 
-/** The `rex` call that opens the default Layout's tab in the Project's session. */
+/** The `rex` call that opens the default layout's tab in the project's session. */
 const windowNew = (focus: boolean) =>
   `window new -s session:alpha-rex worker -c /tmp/alpha --focus=${focus} --json -- ${request.command.join(" ")}`;
 
-describe("the Rex Layout", () => {
+describe("the Rex layout", () => {
   it.effect.each(DEFAULT_LAYOUT_CASES)("$name", (row) =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
@@ -87,7 +87,7 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("appends the tab to the Project's session when there is no Origin", () =>
+  it.effect("appends the tab to the project's session when there is no origin", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"]);
@@ -96,7 +96,7 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("appends the tab to the Project's session when the Origin block is gone", () =>
+  it.effect("appends the tab to the project's session when the origin block is gone", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"]);
@@ -109,7 +109,7 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps the tab at the end when it cannot be moved after the Origin's", () =>
+  it.effect("keeps the tab at the end when it cannot be moved after the origin's", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"], {
@@ -122,7 +122,7 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("opens Peek in a large floating layer over the window of the block it came from", () =>
+  it.effect("opens peek in a large floating layer over the window of the block it came from", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"], {
@@ -150,7 +150,7 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("fails Peek with Rex's error when the block it came from is gone", () =>
+  it.effect("fails peek with Rex's error when the block it came from is gone", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"]);
@@ -162,7 +162,7 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("hands a peek_layout command the Peek request as JSON instead", () =>
+  it.effect("hands a peek_layout command the peek request as JSON instead", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const got = NodePath.join(dir, "got.txt");
@@ -178,7 +178,7 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("hands a Layout script the request as JSON", () =>
+  it.effect("hands a layout script the request as JSON", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const got = NodePath.join(dir, "request.json");
@@ -189,7 +189,7 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("runs a Layout argv with its arguments and the request on stdin", () =>
+  it.effect("runs a layout argv with its arguments and the request on stdin", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const got = NodePath.join(dir, "got.txt");
@@ -217,12 +217,12 @@ describe("the Rex Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  describe("for a Thread outside any Project", () => {
+  describe("for a Thread outside any project", () => {
     const loose: LayoutRequest = { ...request, project: null, cwd: "/tmp/scratch" };
     const looseNew = (session: string) =>
       `window new -s ${session} worker -c /tmp/scratch --focus=true --json -- ${request.command.join(" ")}`;
 
-    it.effect("opens the tab right after the Origin's, in the Origin's own session", () =>
+    it.effect("opens the tab right after the origin's, in the origin's own session", () =>
       Effect.gen(function* () {
         const dir = yield* tempStateDir;
         const rex = fakeRex(dir, ["other", "regent"], {
@@ -237,7 +237,7 @@ describe("the Rex Layout", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect("appends the tab to the Rex session named regent when there is no Origin", () =>
+    it.effect("appends the tab to the Rex session named regent when there is no origin", () =>
       Effect.gen(function* () {
         const dir = yield* tempStateDir;
         const rex = fakeRex(dir, ["other", "regent"]);
@@ -247,7 +247,7 @@ describe("the Rex Layout", () => {
     );
 
     it.effect(
-      "creates the regent session when the Origin block is gone and it does not exist",
+      "creates the regent session when the origin block is gone and it does not exist",
       () =>
         Effect.gen(function* () {
           const dir = yield* tempStateDir;

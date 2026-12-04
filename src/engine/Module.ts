@@ -3,8 +3,8 @@
  * effect executors, and read-only queries.
  *
  * The engine owns ordering, idempotency, transactions, and retries. A module owns
- * meaning. Each later ticket (Threads, Messages, Lease, ...) adds a module; tests add
- * probe modules. Modules are built with the Daemon's `SqlClient`, so their handlers
+ * meaning. Each later ticket (Threads, Messages, lease, ...) adds a module; tests add
+ * probe modules. Modules are built with the daemon's `SqlClient`, so their handlers
  * close over it and over any ports they need.
  */
 import * as Context from "effect/Context";
@@ -29,9 +29,9 @@ import type {
 } from "./Operation.ts";
 
 /**
- * A Hook as the sender of a command (ADR-0015): its name, the causation depth its commands carry
- * (the depth of the event that ran it, plus one), the chain of events and Hooks that led here,
- * and the Permission mode that caps the Threads it creates.
+ * A hook as the sender of a command (ADR-0015): its name, the causation depth its commands carry
+ * (the depth of the event that ran it, plus one), the chain of events and hooks that led here,
+ * and the permission mode that caps the Threads it creates.
  */
 export interface HookPrincipal {
   readonly name: string;
@@ -50,10 +50,10 @@ export const HookPrincipal: Schema.Codec<HookPrincipal> = Schema.Struct({
 
 const HOOK_SENDER_PREFIX = "hook:";
 
-/** The principal a Hook's Messages, Attaches, Threads, and stops are recorded under (ADR-0015). */
+/** The principal a hook's Messages, attaches, Threads, and stops are recorded under (ADR-0015). */
 export const hookSenderOf = (name: string): `hook:${string}` => `${HOOK_SENDER_PREFIX}${name}`;
 
-/** Whether a recorded principal (a sender, Creator, or canceller) is a Hook. */
+/** Whether a recorded principal (a sender, creator, or canceller) is a hook. */
 export const isHookSender = (id: string): boolean => id.startsWith(HOOK_SENDER_PREFIX);
 
 export const hookNameOf = (id: string): string => id.slice(HOOK_SENDER_PREFIX.length);
@@ -63,7 +63,7 @@ export interface Command<P = unknown> {
   readonly type: string;
   readonly threadId: string | undefined;
   readonly payload: P;
-  /** The Hook that sent it. Absent for the user, agents, and regent itself: depth 0. */
+  /** The hook that sent it. Absent for the user, agents, and regent itself: depth 0. */
   readonly hook?: HookPrincipal;
 }
 
@@ -102,7 +102,7 @@ export interface NewEffect {
   readonly delayMs?: number;
   /**
    * The Thread whose effect queue it joins, when not the command's (a cascade, #50). Null: no
-   * Thread's, so archiving or stopping the command's Thread leaves it be (a paused Account's
+   * Thread's, so archiving or stopping the command's Thread leaves it be (a paused account's
    * timer, #421).
    */
   readonly threadId?: string | null;
@@ -140,7 +140,7 @@ export interface Decision<Result = never> {
  * The engine's staging for one dispatch (#283). The engine inserts and projects each staged event
  * at once, in the write transaction it holds, so a later read in the same decision sees it. Only a
  * command's `decide`, and the functions that decide for it, have it. A helper deciders share, such
- * as the Inbox, returns what it plans, so a decider can still discard it (`planners`).
+ * as the inbox, returns what it plans, so a decider can still discard it (`planners`).
  */
 export class Staging extends Context.Service<
   Staging,
@@ -169,7 +169,7 @@ type StagesNothing<Helper> = Helper extends (
   : Helper;
 
 /**
- * Helpers that deciders call, such as the Inbox: each returns what it plans and never stages, so
+ * Helpers that deciders call, such as the inbox: each returns what it plans and never stages, so
  * the type checker refuses one that tries.
  */
 export const planners = <const Helpers extends Record<string, unknown>>(
@@ -177,7 +177,7 @@ export const planners = <const Helpers extends Record<string, unknown>>(
 ): Helpers => helpers;
 
 export interface DecideContext {
-  /** Epoch milliseconds from the Daemon clock. */
+  /** Epoch milliseconds from the daemon clock. */
   readonly now: number;
 }
 
@@ -204,7 +204,7 @@ export interface CommandHandler {
    * Reads read models, the clock, and config only. It runs inside the command's write
    * transaction, holding up every Thread's commands, so it awaits nothing but SQL and never
    * dispatches (that would deadlock on the writer). One exception reads more: an isolated
-   * Delegate plans its Workspace with quick synchronous git reads (`workspaces/providers.ts`
+   * delegate plans its workspace with quick synchronous git reads (`workspaces/providers.ts`
    * `planWorkspace`), which block the event loop anyway, so its branch and base are fixed at
    * commit. Its events go to `stage`, after it reads the state as the command found it, and its
    * side effects go in `effects`.
@@ -220,7 +220,7 @@ export interface FollowUp {
   readonly type: string;
   readonly threadId?: string;
   readonly payload: unknown;
-  /** Reports as this Hook, so what the report causes keeps the Hook's causation depth. */
+  /** Reports as this hook, so what the report causes keeps the hook's causation depth. */
   readonly hook?: HookPrincipal;
 }
 
@@ -262,8 +262,8 @@ export interface ClaimedEffect<P = unknown> {
 export interface EffectHandler {
   readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   /**
-   * Process-bound effects act on a live Harness process (deliver, steer, interrupt, answer an
-   * Approval). After a Daemon crash they are cancelled, not re-run. Others are replay-safe and
+   * Process-bound effects act on a live harness process (deliver, steer, interrupt, answer an
+   * approval). After a daemon crash they are cancelled, not re-run. Others are replay-safe and
    * are requeued (t3code `EffectOutbox.ts:150-172`).
    */
   readonly processBound: boolean;
@@ -343,19 +343,19 @@ export interface Module {
   readonly queries?: Readonly<Record<string, QueryHandler>>;
   readonly streams?: Readonly<Record<string, StreamHandler>>;
   /**
-   * Runs at Daemon start, after the process-bound effects are cancelled and before the
-   * replay-safe ones are requeued, the worker starts, and the socket listens, so the Daemon is
+   * Runs at daemon start, after the process-bound effects are cancelled and before the
+   * replay-safe ones are requeued, the worker starts, and the socket listens, so the daemon is
    * ready only once it is done (amendment 1 of #1).
    */
   readonly recover?: Effect.Effect<void>;
   /**
-   * How many Threads have work in progress that the database does not show and a Daemon stop
-   * would cut off, such as a Harness's background tasks. A CLI restarts an older Daemon only
+   * How many Threads have work in progress that the database does not show and a daemon stop
+   * would cut off, such as a harness's background tasks. A CLI restarts an older daemon only
    * when every module reports 0 (#25).
    */
   readonly busy?: Effect.Effect<number>;
   /**
-   * A stop request is about to stop the Daemon (#384): start no new work that a stop would cut,
+   * A stop request is about to stop the daemon (#384): start no new work that a stop would cut,
    * and wait up to `within` for work already handed over to settle. Returns the Threads, as
    * `project/name`, whose work did not.
    */
@@ -480,7 +480,7 @@ export function stream(
  * it; call them from fibers and effects, not from the factory itself.
  */
 export interface DispatchOptions {
-  /** The Hook sending or asking it, from its credential (see `../hooks/HookRuns.ts`). */
+  /** The hook sending or asking it, from its credential (see `../hooks/HookRuns.ts`). */
   readonly hook?: HookPrincipal;
 }
 
@@ -503,21 +503,21 @@ export class DaemonEngine extends Context.Service<DaemonEngine, EngineHandle>()(
 ) {}
 
 /**
- * The Daemon socket's path, for modules that hand it to the processes they start (hooks and
- * Adapters connect back on it).
+ * The daemon socket's path, for modules that hand it to the processes they start (hooks and
+ * adapters connect back on it).
  */
 export class DaemonSocketPath extends Context.Service<DaemonSocketPath, string>()(
   "regent/engine/Module/DaemonSocketPath",
 ) {}
 
-/** Built in the Daemon's scope, which lasts until the Daemon stops. */
+/** Built in the daemon's scope, which lasts until the daemon stops. */
 export type ModuleFactory = Effect.Effect<
   Module,
   never,
   SqlClient.SqlClient | DaemonEngine | DaemonSocketPath | HookRuns | Scope.Scope
 >;
 
-/** The modules a Daemon runs. Production and tests provide different lists. */
+/** The modules a daemon runs. Production and tests provide different lists. */
 export class DaemonModules extends Context.Service<DaemonModules, ReadonlyArray<ModuleFactory>>()(
   "regent/engine/Module/DaemonModules",
 ) {}

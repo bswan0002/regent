@@ -2,7 +2,7 @@
  * `v` in `regent tui` (#164): `regent peek <thread>` in a large floating layer over the TUI's own
  * Rex window, or wherever `config.toml`'s `peek_layout` places it, through the Rex executor port
  * (`Layout.ts`). Peek reads only the fleet, so the TUI opens it itself rather than asking the
- * Daemon, and reads `peek_layout` at each Peek, as regent reads config on every use.
+ * daemon, and reads `peek_layout` at each peek, as regent reads config on every use.
  */
 import * as Effect from "effect/Effect";
 import {
@@ -16,22 +16,22 @@ import type { FleetThread } from "./fleetModel.ts";
 
 export interface PeekFromTuiOptions {
   readonly rex: Pick<LayoutExecutor, "peek">;
-  /** The TUI's own Rex block (`REX_BLOCK`), the request's Origin; undefined outside Rex. */
+  /** The TUI's own Rex block (`REX_BLOCK`), the request's origin; undefined outside Rex. */
   readonly origin: string | undefined;
   /** How to run this regent: the Node binary and the CLI script. */
   readonly regent: ReadonlyArray<string>;
-  /** Where `config.toml` and the Project files are read from. */
+  /** Where `config.toml` and the project files are read from. */
   readonly configDir: string;
 }
 
-/** The Peek request for the Thread and the `peek_layout` to run, or why Peek cannot open. */
+/** The peek request for the Thread and the `peek_layout` to run, or why peek cannot open. */
 const planPeek = (options: PeekFromTuiOptions, thread: FleetThread) => {
   const config = load(options.configDir);
   if ("problem" in config.settings) return { refused: formatProblem(config.settings) };
   const layout = config.settings.peekLayout;
   if (layout === undefined && options.origin === undefined) {
     return {
-      refused: `regent tui is not running in Rex, so it cannot float Peek. Run regent peek ${thread.project}/${thread.name} instead.`,
+      refused: `regent tui is not running in Rex, so it cannot float peek. Run regent peek ${thread.project}/${thread.name} instead.`,
     };
   }
   const project = projectFor(config, thread.project);
@@ -55,7 +55,7 @@ const planPeek = (options: PeekFromTuiOptions, thread: FleetThread) => {
   return { request, layout };
 };
 
-/** Opens Peek on the Thread, resolving with a status line or rejecting with why it could not. */
+/** Opens peek on the Thread, resolving with a status line or rejecting with why it could not. */
 export const peekFromTui =
   (options: PeekFromTuiOptions) =>
   (thread: FleetThread): Promise<string> => {

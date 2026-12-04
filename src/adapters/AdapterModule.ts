@@ -1,16 +1,16 @@
 /**
- * Adapter handshakes (ticket #6; #1 story 57, amendment 14). Every Adapter opens its connection
+ * Adapter handshakes (ticket #6; #1 story 57, amendment 14). Every adapter opens its connection
  * with a `hello` that carries its protocol and build versions and its identity. When its protocol
- * differs from the Daemon's, the socket refuses it, the Adapter goes inert, and this module
- * raises an Attention item naming the fix. A later Adapter for the Thread that matches resolves
+ * differs from the daemon's, the socket refuses it, the adapter goes inert, and this module
+ * raises an attention item naming the fix. A later adapter for the Thread that matches resolves
  * the item: its cause has cleared.
  *
  * A differing build alone is not refused, only logged once by the socket: the user's installed plugin
- * runs code from their checkout, so every pull would otherwise make new sessions' Adapters inert
- * until the Daemon restarted, breaking the tools just when they are used.
+ * runs code from their checkout, so every pull would otherwise make new sessions' adapters inert
+ * until the daemon restarted, breaking the tools just when they are used.
  *
  * t3code refuses an incompatible client with a structured `orchestration_protocol_incompatible`
- * error (`apps/server/src/environment.ts:13-23`, commit 73c1866) and has no Attention model.
+ * error (`apps/server/src/environment.ts:13-23`, commit 73c1866) and has no attention model.
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -40,7 +40,7 @@ const MismatchPayload = Schema.Struct({
   daemonProtocol: Schema.Number,
   daemonBuild: Schema.String,
 });
-/** An Adapter's handshake, recorded by the socket server: its versions matched, or not. */
+/** An adapter's handshake, recorded by the socket server: its versions matched, or not. */
 const AdapterConnected = commandOperation(ADAPTER_CONNECTED, {
   payload: ConnectedPayload,
   result: NoResult,
@@ -50,7 +50,7 @@ const AdapterMismatch = commandOperation(ADAPTER_MISMATCH, {
   result: NoResult,
 });
 
-/** The command a handshake becomes, for an Adapter `hello` that names its Thread. */
+/** The command a handshake becomes, for an adapter `hello` that names its Thread. */
 export const handshakeCommand = (
   connectionId: string,
   hello: Hello & { readonly adapter: AdapterIdentity },
@@ -101,20 +101,20 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
             ...(yield* resolveAttention(
               sql,
               { threadId, kinds: ["adapter-mismatch"] },
-              "An Adapter with matching versions connected.",
+              "An adapter with matching versions connected.",
             )),
             ...recordModel(thread, payload.model),
           ]);
           return {};
         }),
       ),
-      // Only the token is checked: a refused Adapter may be too old to report its session.
+      // Only the token is checked: a refused adapter may be too old to report its session.
       [ADAPTER_MISMATCH]: command(AdapterMismatch, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           if (!(yield* holdsLeaseToken(sql, threadId, payload.token))) {
             return yield* new CommandRejected({
-              reason: "The Adapter's token does not belong to the Thread's Lease holder.",
+              reason: "The adapter's token does not belong to the Thread's lease holder.",
             });
           }
           const label = (yield* threadLabel(sql, threadId)) ?? threadId;
@@ -122,8 +122,8 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
             kind: "adapter-mismatch",
             threadId,
             causeKey: adapterMismatchCause(threadId),
-            summary: `${label}'s ${payload.harness} Adapter runs protocol ${payload.adapterProtocol}, build ${payload.adapterBuild}; the Daemon runs protocol ${payload.daemonProtocol}, build ${payload.daemonBuild}. The Adapter is inert, so the agent cannot use regent_send or regent_threads.`,
-            hint: "Run `regent daemon stop` so the next command starts a Daemon from the current checkout, and load regent's Claude plugin and pi extension from that checkout. The item clears when an Adapter on the Daemon's protocol connects.",
+            summary: `${label}'s ${payload.harness} adapter runs protocol ${payload.adapterProtocol}, build ${payload.adapterBuild}; the daemon runs protocol ${payload.daemonProtocol}, build ${payload.daemonBuild}. The adapter is inert, so the agent cannot use regent_send or regent_threads.`,
+            hint: "Run `regent daemon stop` so the next command starts a daemon from the current checkout, and load Regent's Claude plugin and pi extension from that checkout. The item clears when an adapter on the daemon's protocol connects.",
           });
           yield* stage(raised.events);
           return {};

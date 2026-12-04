@@ -1,6 +1,6 @@
 /**
- * Codex's doctor checks (ADR-0012): the `codex` CLI and its version, and the Adapter's MCP
- * server the Codex Driver runs. As pi's (`../pi/doctor.ts`); t3code probes `codex --version` the
+ * Codex's doctor checks (ADR-0012): the `codex` CLI and its version, and the adapter's MCP
+ * server the Codex driver runs. As pi's (`../pi/doctor.ts`); t3code probes `codex --version` the
  * same way (`apps/server/src/provider/CodexProvider.ts`, commit 73c1866).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Checks that one file exists.
@@ -12,7 +12,7 @@ import { compareVersions } from "../version.ts";
 
 /**
  * The version the Codex spike ran (`docs/research/codex-spike-findings.md`): the app-server
- * methods the Driver uses, `thread/queue/*` and `thread/backgroundTerminals/*` among them.
+ * methods the driver uses, `thread/queue/*` and `thread/backgroundTerminals/*` among them.
  */
 const MIN_CODEX_VERSION = "0.171.0";
 
@@ -26,27 +26,27 @@ const codexCheck = Effect.fn("doctor.codexCheck")(function* (host: DoctorHost) {
     return {
       id: "codex",
       status: "fail",
-      summary: `Codex ${version} is older than ${MIN_CODEX_VERSION}, which the Codex Driver needs (its queue and background-terminal methods).`,
+      summary: `Codex ${version} is older than ${MIN_CODEX_VERSION}, which the Codex driver needs (its queue and background-terminal methods).`,
       fix: `Update the Codex CLI to ${MIN_CODEX_VERSION} or later.`,
     } satisfies Check;
   }
   return { id: "codex", status: "ok", summary: `Codex ${version}.` } satisfies Check;
 });
 
-/** The Driver runs the Adapter from this regent, so existence is the whole check. */
+/** The driver runs the adapter from this regent, so existence is the whole check. */
 const codexAdapterCheck = (host: DoctorHost): Check => {
   const adapter = entryFile("codexAdapter", host.repoRoot);
   return NodeFS.existsSync(adapter)
-    ? { id: "codex-adapter", status: "ok", summary: `Codex Adapter at ${adapter}.` }
+    ? { id: "codex-adapter", status: "ok", summary: `Codex adapter at ${adapter}.` }
     : {
         id: "codex-adapter",
         status: "fail",
-        summary: `The Codex Adapter is missing from ${adapter}, so Codex Threads get no regent tools.`,
+        summary: `The Codex adapter is missing from ${adapter}, so Codex Threads get no Regent tools.`,
         fix: restoreFix(host, "codexAdapter"),
       };
 };
 
-/** The CLI and its version, then the Adapter. */
+/** The CLI and its version, then the adapter. */
 export const codexChecks = Effect.fn("doctor.codexChecks")(function* (host: DoctorHost) {
   return [yield* codexCheck(host), codexAdapterCheck(host)];
 });

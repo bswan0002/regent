@@ -1,10 +1,10 @@
 /**
  * `regent daemon restart` (#210): a planned stop, then a start of this CLI's build. It checks
  * this build against the state database and announces what it does to each Thread first. It
- * refuses to end an Attach: a Codex TUI shares the Headless process the stop ends, and an Attach
- * not yet running never starts, while recovery keeps a running Claude or pi TUI Attached.
+ * refuses to end an attach: a Codex TUI shares the headless process the stop ends, and an attach
+ * not yet running never starts, while recovery keeps a running Claude or pi TUI attached.
  * After t3code's "Update everything" and `servicePreflight.ts`, at main fc5ddf3d: the `.repos`
- * pin, 73c1866, predates both. t3code has no Attached TUI.
+ * pin, 73c1866, predates both. t3code has no attached TUI.
  */
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -21,42 +21,42 @@ import * as Connection from "./Connection.ts";
 import * as DaemonClient from "./DaemonClient.ts";
 import { connectOrStart, type DaemonLauncher, processLauncher } from "./ensureDaemon.ts";
 
-/** `regent daemon restart` left the running Daemon as it was, for `reason`. */
+/** `regent daemon restart` left the running daemon as it was, for `reason`. */
 export class DaemonRestartRefused extends Schema.TaggedError<DaemonRestartRefused>()(
   "DaemonRestartRefused",
   { reason: Schema.String },
 ) {
   override get message(): string {
-    return `regent did not restart the Daemon, which keeps running: ${this.reason}.`;
+    return `Regent did not restart the daemon, which keeps running: ${this.reason}.`;
   }
 }
 
-/** A running Daemon. */
+/** A running daemon. */
 type DaemonIdentity = Versions & { readonly pid: number };
 
-/** What a restart does to the running Daemon's Threads, each as `project/name`. */
+/** What a restart does to the running daemon's Threads, each as `project/name`. */
 export interface RestartPlan {
-  /** The pid is unknown for a Daemon on another protocol that has no runtime record. */
+  /** The pid is unknown for a daemon on another protocol that has no runtime record. */
   readonly daemon: Versions & { readonly pid: number | undefined };
-  /** Threads with a Headless turn the stop cuts, which the new Daemon continues free. */
+  /** Threads with a headless turn the stop cuts, which the new daemon continues free. */
   readonly turns: number;
-  /** Those Threads, when this CLI can ask the Daemon for them. */
+  /** Those Threads, when this CLI can ask the daemon for them. */
   readonly continued: ReadonlyArray<string>;
-  /** Their Approvals expire, so they are not continued. */
+  /** Their approvals expire, so they are not continued. */
   readonly approvals: ReadonlyArray<string>;
   readonly attached: ReadonlyArray<string>;
-  /** How many Threads' Harness background work the stop ends. */
+  /** How many Threads' harness background work the stop ends. */
   readonly background: number;
 }
 
 export type RestartOutcome =
-  /** No Daemon ran, so this only started one. */
+  /** No daemon ran, so this only started one. */
   | { readonly _tag: "Started"; readonly to: DaemonIdentity }
   | {
       readonly _tag: "Restarted";
       readonly plan: RestartPlan;
       readonly to: DaemonIdentity;
-      /** Threads whose sent deliveries did not settle before the old Daemon stopped (#384). */
+      /** Threads whose sent deliveries did not settle before the old daemon stopped (#384). */
       readonly unsettled: ReadonlyArray<string>;
     };
 
@@ -71,16 +71,16 @@ const label = (thread: { readonly project: string; readonly name: string }) =>
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
-/** Why an Attach would end, or undefined if its TUI survives a restart. */
+/** Why an attach would end, or undefined if its TUI survives a restart. */
 const attachEnds = (attach: NonNullable<ThreadDetail["attach"]>) => {
-  if (attach.shared) return "its Codex TUI shares the Headless process, which a restart stops";
+  if (attach.shared) return "its Codex TUI shares the headless process, which a restart stops";
   if (attach.status !== "running")
-    return `its Attach is still ${attach.status === "handoff" ? "handing off" : "opening"}`;
+    return `its attach is still ${attach.status === "handoff" ? "handing off" : "opening"}`;
   return undefined;
 };
 
 /**
- * A Daemon newer than this CLI stays: restarting would move it to an older build, as
+ * A daemon newer than this CLI stays: restarting would move it to an older build, as
  * `connectOrStart` never does.
  */
 const refuseNewer = (daemon: Versions, client: Versions) =>
@@ -92,7 +92,7 @@ const refuseNewer = (daemon: Versions, client: Versions) =>
       )
     : Effect.void;
 
-/** The plan for a Daemon this CLI can talk to, or a refusal naming the Attaches it would end. */
+/** The plan for a daemon this CLI can talk to, or a refusal naming the attaches it would end. */
 const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClient.DaemonClient) {
   const list = yield* daemon.query(ThreadList, { all: true });
   const ending: Array<string> = [];
@@ -106,7 +106,7 @@ const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClie
   }
   if (ending.length > 0) {
     return yield* new DaemonRestartRefused({
-      reason: `it would end the Attach of ${ending.join(", ")}. Detach ${ending.length === 1 ? "it" : "them"} with \`regent detach\`, then retry`,
+      reason: `it would end the attach of ${ending.join(", ")}. Detach ${ending.length === 1 ? "it" : "them"} with \`regent detach\`, then retry`,
     });
   }
   const headless = list.threads.filter((thread) => thread.mode === "headless");
@@ -121,7 +121,7 @@ const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClie
   } satisfies RestartPlan;
 });
 
-/** The plan for a Daemon on another protocol, from what its handshake refusal reports. */
+/** The plan for a daemon on another protocol, from what its handshake refusal reports. */
 const planAcrossProtocols = (
   paths: StatePaths,
   daemon: Versions & { readonly activity?: DaemonActivity },
@@ -132,13 +132,13 @@ const planAcrossProtocols = (
       new DaemonRestartRefused({
         reason:
           activity === undefined
-            ? `it runs protocol ${daemon.protocol} and does not report whether a Thread is Attached`
-            : `it runs protocol ${daemon.protocol}, so this CLI cannot ask which of its ${plural(activity.attached, "Attached Thread", "Attached Threads")} a restart would Detach. Detach them with that build's \`regent detach\`, or run \`regent daemon stop\` to stop it anyway, then retry`,
+            ? `it runs protocol ${daemon.protocol} and does not report whether a Thread is attached`
+            : `it runs protocol ${daemon.protocol}, so this CLI cannot ask which of its ${plural(activity.attached, "attached Thread", "attached Threads")} a restart would detach. Detach them with that build's \`regent detach\`, or run \`regent daemon stop\` to stop it anyway, then retry`,
       }),
     );
   }
   return Effect.succeed({
-    // A refusal does not carry the pid; the Daemon publishes it once ready.
+    // A refusal does not carry the pid; the daemon publishes it once ready.
     daemon: {
       pid: RuntimeRecord.read(paths.runtime)?.pid,
       protocol: daemon.protocol,
@@ -166,7 +166,7 @@ const preflight = (paths: StatePaths) =>
   );
 
 /**
- * Restarts the Daemon onto this CLI's build. `announce` hears the plan once the checks pass,
+ * Restarts the daemon onto this CLI's build. `announce` hears the plan once the checks pass,
  * before the stop.
  */
 export const restartDaemon = Effect.fn("restartDaemon")(function* (

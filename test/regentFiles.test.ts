@@ -27,7 +27,7 @@ describe("regentFiles", () => {
     expect(entryFile("daemon", "/elsewhere")).toBe("/elsewhere/src/daemon/main.ts");
   });
 
-  it("knows a Daemon from either layout, and nothing else", () => {
+  it("knows a daemon from either layout, and nothing else", () => {
     expect(isDaemonCommand("/usr/bin/node /Users/me/regent/src/daemon/main.ts\n")).toBe(true);
     expect(isDaemonCommand("node /opt/npm/lib/node_modules/regent/src/daemon/main.js --flag")).toBe(
       true,

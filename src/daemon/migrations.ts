@@ -57,7 +57,7 @@ const engineFoundation = Effect.gen(function* () {
   `;
   yield* sql`CREATE INDEX effect_outbox_claimable ON effect_outbox (status, available_at)`;
   yield* sql`CREATE INDEX effect_outbox_by_thread ON effect_outbox (thread_id, status)`;
-  // The Threads read model. Migration 2 rebuilds it with identity, Project, and Harness columns.
+  // The Threads read model. Migration 2 rebuilds it with identity, project, and harness columns.
   yield* sql`
     CREATE TABLE threads (
       thread_id TEXT PRIMARY KEY,
@@ -88,7 +88,7 @@ const threadIdentity = Effect.gen(function* () {
       archived_at INTEGER
     )
   `;
-  // A Thread name is unique among the Project's live Threads (amendment 14 of #1). Archiving
+  // A Thread name is unique among the project's live Threads (amendment 14 of #1). Archiving
   // frees it.
   yield* sql`
     CREATE UNIQUE INDEX threads_live_name ON threads (project, name) WHERE archived_at IS NULL
@@ -96,12 +96,12 @@ const threadIdentity = Effect.gen(function* () {
 });
 
 /**
- * Headless Threads, Messages, and the Lease (ticket #4). Read models only: every row is
+ * Headless Threads, Messages, and the lease (ticket #4). Read models only: every row is
  * written by a projector from an event.
  */
 const headless = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // A pi session file or a Claude session id. Null until the first Headless start.
+  // A pi session file or a Claude session id. Null until the first headless start.
   yield* sql`ALTER TABLE threads ADD COLUMN session_ref TEXT`;
   yield* sql`
     CREATE TABLE superseded_sessions (
@@ -123,8 +123,8 @@ const headless = Effect.gen(function* () {
       acquired_at INTEGER NOT NULL
     )
   `;
-  // A Message is in the Inbox while `pending` or `delivering` (assigned to a delivery that has
-  // not reached the Harness yet). Inbox order is rowid order.
+  // A Message is in the inbox while `pending` or `delivering` (assigned to a delivery that has
+  // not reached the harness yet). Inbox order is rowid order.
   yield* sql`
     CREATE TABLE messages (
       message_id TEXT PRIMARY KEY,
@@ -169,7 +169,7 @@ const headless = Effect.gen(function* () {
 });
 
 /**
- * Headless Claude Threads (ticket #5): the Lease's per-launch token, Claude's turn origins and
+ * Headless Claude Threads (ticket #5): the lease's per-launch token, Claude's turn origins and
  * hook keys in the Turn ledger, and subagents. SQLite cannot change a CHECK constraint, so
  * `turns` is rebuilt.
  */
@@ -252,7 +252,7 @@ const attention = Effect.gen(function* () {
     WHERE resolved_at IS NULL
   `;
   yield* sql`CREATE INDEX attention_items_by_thread ON attention_items (thread_id, resolved_at)`;
-  // The user's Inbox: Messages Threads sent to `ben`. Unread while read_at is null.
+  // The user's inbox: Messages Threads sent to `ben`. Unread while read_at is null.
   yield* sql`
     CREATE TABLE ben_messages (
       message_id TEXT PRIMARY KEY,
@@ -265,8 +265,8 @@ const attention = Effect.gen(function* () {
 });
 
 /**
- * The Wake budget (ticket #7). A Message the spent budget holds waits in the Inbox as `held`;
- * `budget_spent` marks a Message that has paid for its Wake, so a Message put back in the Inbox
+ * The Wake budget (ticket #7). A Message the spent budget holds waits in the inbox as `held`;
+ * `budget_spent` marks a Message that has paid for its wake, so a Message put back in the inbox
  * never pays twice. SQLite cannot change a CHECK constraint, so `messages` is rebuilt.
  */
 const wakeBudget = Effect.gen(function* () {
@@ -311,16 +311,16 @@ const wakeBudget = Effect.gen(function* () {
 
 /**
  * Session changes and lost sessions (ticket #14).
- * - `turns.session_ref`: the Harness session a turn ran in, so a start knows whether the
+ * - `turns.session_ref`: the harness session a turn ran in, so a start knows whether the
  *   Thread's session has turns and must be resumed, never started anew. Older turns are taken
  *   to belong to the Thread's current session.
  * - `threads.session_ending` and `session_ending_generation`: the Thread's Claude session ended
- *   for `/clear` under that Lease generation, so the `SessionStart` that follows is its new one.
+ *   for `/clear` under that lease generation, so the `SessionStart` that follows is its new one.
  * - `threads.session_held`: a session that could not be resumed but may still be live, so the
  *   Thread waits for the user. `session_released`: the one the user told regent to replace.
  * - `threads.session_seed`: the summary a replacement session's first prompt opens with. Since
  *   #52 it also holds the context reminder a Codex Thread's next prompt opens with after its
- *   Driver reports a compaction.
+ *   driver reports a compaction.
  */
 const sessionChanges = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -379,12 +379,12 @@ const approvals = Effect.gen(function* () {
 });
 
 /**
- * Attach and Detach (ticket #9). Read models only: every row is written by a projector from an
+ * Attach and detach (ticket #9). Read models only: every row is written by a projector from an
  * event.
  */
 const attach = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // One row per Thread while it is being Attached or is Attached. Detach deletes it.
+  // One row per Thread while it is being attached or is attached. Detach deletes it.
   yield* sql`
     CREATE TABLE attachments (
       thread_id TEXT PRIMARY KEY,
@@ -398,7 +398,7 @@ const attach = Effect.gen(function* () {
       created_at INTEGER NOT NULL
     )
   `;
-  // Threads whose Inbox waits until the user next speaks to them, because they stopped a turn.
+  // Threads whose inbox waits until the user next speaks to them, because they stopped a turn.
   yield* sql`
     CREATE TABLE inbox_holds (
       thread_id TEXT PRIMARY KEY,
@@ -408,8 +408,8 @@ const attach = Effect.gen(function* () {
 });
 
 /**
- * The Harness registry (ADR-0010): the `harness` column loses its CHECK, so a new Harness needs
- * no migration. The Daemon checks names against its registry instead. SQLite cannot drop a
+ * The harness registry (ADR-0010): the `harness` column loses its CHECK, so a new harness needs
+ * no migration. The daemon checks names against its registry instead. SQLite cannot drop a
  * CHECK, so `threads` is rebuilt with the same columns, in the same order, and its index.
  */
 const harnessRegistry = Effect.gen(function* () {
@@ -455,11 +455,11 @@ const harnessRegistry = Effect.gen(function* () {
 /**
  * Crash recovery and restart (#13): when regent last let go of each Thread's session, for the
  * transcript-tip check; the turns a planned stop cut, for the next start to continue; the
- * automatic Continuations each Thread had, for the crash-loop cap; and why an Inbox is held.
+ * automatic continuations each Thread had, for the crash-loop cap; and why an inbox is held.
  */
 const crashRecovery = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // When regent's Lease on the Thread's current session was last released. A transcript entry
+  // When regent's lease on the Thread's current session was last released. A transcript entry
   // newer than this was written by something regent did not run.
   yield* sql`ALTER TABLE threads ADD COLUMN session_left_at INTEGER`;
   // A Thread `regent daemon stop` cut off mid-turn (`turn_id`) or with a delivery on its way
@@ -471,7 +471,7 @@ const crashRecovery = Effect.gen(function* () {
       created_at INTEGER NOT NULL
     )
   `;
-  // Automatic Continuations after a process was lost, for the cap of 3 in 5 minutes.
+  // Automatic continuations after a process was lost, for the cap of 3 in 5 minutes.
   yield* sql`
     CREATE TABLE automatic_continuations (
       thread_id TEXT NOT NULL,
@@ -490,7 +490,7 @@ const crashRecovery = Effect.gen(function* () {
 });
 
 /**
- * Roles (#47): the Role a Thread was created from, its Layout for Attach, its `[launch]` table
+ * Roles (#47): the role a Thread was created from, its layout for attach, its `[launch]` table
  * (JSON), and its standing instructions, which the first delivered prompt opens with until a
  * Message has been delivered.
  */
@@ -503,7 +503,7 @@ const roles = Effect.gen(function* () {
 });
 
 /**
- * Delegate and Requests (#48): a Thread's Parent, Creator, and Workspace; the Requests record;
+ * Delegate and Requests (#48): a Thread's parent, creator, and workspace; the Requests record;
  * which Request a Message carries and in what part (the Request itself, or its ending); and
  * whether a Claude turn ended with background work pending, which holds its implicit Reply.
  */
@@ -511,9 +511,9 @@ const requests = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   // The supervising Thread, or null. Fixed at creation in step 4.
   yield* sql`ALTER TABLE threads ADD COLUMN parent TEXT`;
-  // The creating Thread's id, or 'ben'. Null on Threads from before Delegate.
+  // The creating Thread's id, or 'ben'. Null on Threads from before delegate.
   yield* sql`ALTER TABLE threads ADD COLUMN creator TEXT`;
-  // How the Workspace (the Thread's cwd) was made: 'shared' only, until isolated Workspaces.
+  // How the workspace (the Thread's cwd) was made: 'shared' only, until isolated workspaces.
   yield* sql`ALTER TABLE threads ADD COLUMN workspace_provider TEXT`;
   yield* sql`ALTER TABLE threads ADD COLUMN workspace_branch TEXT`;
   yield* sql`CREATE INDEX threads_by_parent ON threads (parent)`;
@@ -546,8 +546,8 @@ const requests = Effect.gen(function* () {
 });
 
 /**
- * Cancel and stop (#50): a stop holds the Thread's Inbox for a new reason, `stopped`, and leaves
- * a note for whatever next Wakes it. SQLite cannot change a CHECK, so `inbox_holds` is rebuilt.
+ * Cancel and stop (#50): a stop holds the Thread's inbox for a new reason, `stopped`, and leaves
+ * a note for whatever next wakes it. SQLite cannot change a CHECK, so `inbox_holds` is rebuilt.
  */
 const cancelStop = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -571,8 +571,8 @@ const cancelStop = Effect.gen(function* () {
 });
 
 /**
- * Isolated Workspaces (#53): where a Workspace is in its lifecycle, each Repo's checkout in it
- * (JSON), and why it failed or was kept. Null state on Threads from before: their Workspaces are
+ * Isolated workspaces (#53): where a workspace is in its lifecycle, each repo's checkout in it
+ * (JSON), and why it failed or was kept. Null state on Threads from before: their workspaces are
  * shared, and ready.
  */
 const workspaces = Effect.gen(function* () {
@@ -586,23 +586,23 @@ const workspaces = Effect.gen(function* () {
 });
 
 /**
- * Attach for Codex (#60, ADR-0012): a TUI that joins the running Headless process instead of
- * taking its session over. Its Attach holds no Lease, so the row itself keeps the app-server's
+ * Attach for Codex (#60, ADR-0012): a TUI that joins the running headless process instead of
+ * taking its session over. Its attach holds no lease, so the row itself keeps the app-server's
  * endpoint and the wrapper's TUI pid and token.
  */
 const sharedAttach = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ALTER TABLE attachments ADD COLUMN shared INTEGER NOT NULL DEFAULT 0`;
-  // The endpoint the TUI joins (`unix://…`), once the Headless process serves it.
+  // The endpoint the TUI joins (`unix://…`), once the headless process serves it.
   yield* sql`ALTER TABLE attachments ADD COLUMN endpoint TEXT`;
-  // The wrapper's token hash, then the TUI's pid and start time, as the Lease holds them.
+  // The wrapper's token hash, then the TUI's pid and start time, as the lease holds them.
   yield* sql`ALTER TABLE attachments ADD COLUMN token_hash TEXT`;
   yield* sql`ALTER TABLE attachments ADD COLUMN pid INTEGER`;
   yield* sql`ALTER TABLE attachments ADD COLUMN process_start TEXT`;
 });
 
 /**
- * Batches (#146): the Requests one sender sends in one call, sharing one Wake policy. A Batch is
+ * Batches (#146): the Requests one sender sends in one call, sharing one wake policy. A batch is
  * fixed when it is sent; its endings are recorded on its Requests.
  */
 const batches = Effect.gen(function* () {
@@ -621,8 +621,8 @@ const batches = Effect.gen(function* () {
 });
 
 /**
- * The `all` Wake policy (#147): an ending its requester is never told of (its own cancel, or a
- * requester stopped in the same cascade) still completes an `all` Batch, so it is recorded.
+ * The `all` wake policy (#147): an ending its requester is never told of (its own cancel, or a
+ * requester stopped in the same cascade) still completes an `all` batch, so it is recorded.
  */
 const quietEndings = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -630,8 +630,8 @@ const quietEndings = Effect.gen(function* () {
 });
 
 /**
- * Layouts as commands (#157): who asked for each Attach, where from, whether its Layout takes
- * focus, and whether `regent attach --here` runs its TUI. A Role's Layout becomes a JSON argv.
+ * Layouts as commands (#157): who asked for each attach, where from, whether its layout takes
+ * focus, and whether `regent attach --here` runs its TUI. A role's layout becomes a JSON argv.
  */
 const attachOrigin = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -643,7 +643,7 @@ const attachOrigin = Effect.gen(function* () {
 });
 
 /**
- * `regent detach` and the Mode Hooks (#177): the Hook that asked for each Attach, and who asked
+ * `regent detach` and the mode hooks (#177): the hook that asked for each attach, and who asked
  * to close its TUI, with their causation depths (ADR-0015), as JSON principals.
  */
 const detachRequests = Effect.gen(function* () {
@@ -654,8 +654,8 @@ const detachRequests = Effect.gen(function* () {
 });
 
 /**
- * Every Thread is born Headless (#208): the hidden TUI that ran a Claude Thread's first turn is
- * retired, and `born` with it. A `birth` Lease that a crashed Daemon left becomes a Headless
+ * Every Thread is born headless (#208): the hidden TUI that ran a Claude Thread's first turn is
+ * retired, and `born` with it. A `birth` lease that a crashed daemon left becomes a headless
  * one, which recovery stops and releases like any other. If that birth's first turn never
  * started, the Thread is unborn again, as recovery used to make it, so its next Message births
  * a new session instead of resuming one that may not exist.
@@ -672,8 +672,8 @@ const retireBorn = Effect.gen(function* () {
 });
 
 /**
- * The Harness's own model (#245): a Thread that nothing names a model for has none until its
- * Harness reports the one it ran, so `model` loses its NOT NULL. SQLite cannot drop one, so
+ * The harness's own model (#245): a Thread that nothing names a model for has none until its
+ * harness reports the one it ran, so `model` loses its NOT NULL. SQLite cannot drop one, so
  * `threads` is rebuilt with the same columns, in the same order, and its indexes.
  */
 const harnessModel = Effect.gen(function* () {
@@ -736,8 +736,8 @@ const harnessModel = Effect.gen(function* () {
 });
 
 /**
- * An Attach asked while its Thread's Headless start is pending waits for the session that start
- * makes, holding the Thread Headless until then (#363).
+ * An attach asked while its Thread's headless start is pending waits for the session that start
+ * makes, holding the Thread headless until then (#363).
  */
 const attachAwaitsSession = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -745,8 +745,8 @@ const attachAwaitsSession = Effect.gen(function* () {
 });
 
 /**
- * A failed turn keeps why it failed (#420): its class, the reset time its Harness gave, and the
- * Harness's own label. Turns that failed before this have no class, so they are `unknown`.
+ * A failed turn keeps why it failed (#420): its class, the reset time its harness gave, and the
+ * harness's own label. Turns that failed before this have no class, so they are `unknown`.
  */
 const turnFailures = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -757,7 +757,7 @@ const turnFailures = Effect.gen(function* () {
 });
 
 /**
- * A delayed Message (#388) waits in the Inbox until `not_before`, which its release clears.
+ * A delayed Message (#388) waits in the inbox until `not_before`, which its release clears.
  */
 const sendAfter = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -765,9 +765,9 @@ const sendAfter = Effect.gen(function* () {
 });
 
 /**
- * Paused Accounts (#418, #421): an Account whose usage limit was hit, until it resets. The row
+ * Paused accounts (#418, #421): an account whose usage limit was hit, until it resets. The row
  * outlives the pause (`lifted_at`), so the fallback streak carries across pauses. `reported`: the
- * Harness gave the reset time; 0 for a fallback period. `paused_by`: the Thread whose failure
+ * harness gave the reset time; 0 for a fallback period. `paused_by`: the Thread whose failure
  * paused it.
  */
 const pausedAccounts = Effect.gen(function* () {
@@ -787,7 +787,7 @@ const pausedAccounts = Effect.gen(function* () {
 });
 
 /**
- * A delivery records its send (#412, ADR-0017): the exact text, the Lease generation it went to,
+ * A delivery records its send (#412, ADR-0017): the exact text, the lease generation it went to,
  * and when. `sent` now means sent, not accepted, so acceptance gets its own time; a delivery that
  * was `sent` before this was accepted.
  */
@@ -936,8 +936,8 @@ const renameInJson = Effect.fnUntraced(function* (table: string, key: string, co
 
 /**
  * The user is `human`, no longer `ben` (#477): in every stored party, the CHECKs and DEFAULTs
- * that name it, the stop that holds an Inbox (`human-stopped`), the Attention kind
- * (`message-to-human`), the Inbox's table and its Message ids (`human:<id>`), the operation and
+ * that name it, the stop that holds an inbox (`human-stopped`), the attention kind
+ * (`message-to-human`), the inbox's table and its Message ids (`human:<id>`), the operation and
  * event names, and the JSON of events, effects, and command results.
  */
 const humanIdentity = Effect.gen(function* () {

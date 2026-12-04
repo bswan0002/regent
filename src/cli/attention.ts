@@ -2,10 +2,10 @@
  * `regent attention` and `regent inbox`: what needs the user, and the Messages Threads sent them.
  *
  * Each maps to one query, and `inbox` then marks what it showed as read with one command, as
- * the other CLI commands do (#1, "Daemon socket protocol"). Reading resolves those Messages'
- * Attention items.
+ * the other CLI commands do (#1, "daemon socket protocol"). Reading resolves those Messages'
+ * attention items.
  *
- * t3code has no counterpart: it has no Attention model and shows its user messages in its own
+ * t3code has no counterpart: it has no attention model and shows its user messages in its own
  * UI (prior-art comment on #1, section 17).
  */
 import { Command, Flag } from "effect/cli";
@@ -17,7 +17,7 @@ import { jsonFlag, localTime, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
 import { cliConnectOptions } from "./shellIdentity.ts";
 
-/** An Attention item as `regent attention` prints it, under its kind as `--json` names it. */
+/** An attention item as `regent attention` prints it, under its kind as `--json` names it. */
 export const formatAttentionItem = (item: AttentionItemView): string =>
   [
     `${localTime(item.createdAt)}  ${item.kind}${item.thread === null ? "" : `  ${item.thread}`}${item.resolvedAt === null ? "" : `  (resolved ${localTime(item.resolvedAt)}: ${item.resolution})`}`,
@@ -33,7 +33,7 @@ const attentionCommand = Command.make("attention", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "List what needs you: every open Attention item, with how to resolve it. Items resolve themselves when their cause clears.",
+    "List what needs you: every open attention item, with how to resolve it. Items resolve themselves when their cause clears.",
   ),
   Command.withHandler(({ all, json }) =>
     Effect.gen(function* () {
@@ -59,14 +59,14 @@ const inboxCommand = Command.make("inbox", {
       const daemon = yield* daemonClient;
       const { messages } = yield* daemon.query(HumanInbox, { all });
       const unread = messages.filter((message) => message.readAt === null);
-      // A Hook reads the user's Inbox but leaves it unread for them.
+      // A hook reads the user's inbox but leaves it unread for them.
       if (unread.length > 0 && !hook) {
         yield* daemon.dispatch(HumanInboxRead, {
           messageIds: unread.map((message) => message.id),
         });
       }
       if (json) return yield* printJson({ messages });
-      if (messages.length === 0) return yield* Console.log("Your Inbox is empty.");
+      if (messages.length === 0) return yield* Console.log("Your inbox is empty.");
       for (const message of messages) {
         yield* Console.log(
           `${localTime(message.createdAt)}  from ${message.from}${message.readAt === null ? "" : "  (read)"}\n${message.body

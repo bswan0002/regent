@@ -1,8 +1,8 @@
 /**
  * Attention for failures that waiting won't fix (#427): a `credentials` or `billing` failure
- * raises one `account-blocked` item per Account and class, and a `thread` failure one
- * `turn-failed` item on its Thread. Neither pauses nor retries. pi Threads on the fake Driver play
- * the Harness; their Account is pi's agent directory and the provider of their model.
+ * raises one `account-blocked` item per account and class, and a `thread` failure one
+ * `turn-failed` item on its Thread. Neither pauses nor retries. pi Threads on the fake driver play
+ * the harness; their account is pi's agent directory and the provider of their model.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ import type { FakeProcess } from "./fakeDriver.ts";
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
 type Failure = Parameters<FakeProcess["endTurn"]>[2];
 
-/** A Role that puts its Threads on another Account: another model provider. */
+/** A role that puts its Threads on another account: another model provider. */
 const ROLES = [`[roles.anthropic]`, `model = "anthropic/claude-opus-5-5"`, ``].join("\n");
 
 const setup = (options: AttachSetupOptions = {}) => setupAttach({ projectToml: ROLES, ...options });
@@ -41,7 +41,7 @@ const open = (daemon: Running) =>
 
 describe("Attention for a failure waiting won't fix", () => {
   it.effect(
-    "raises one account-blocked item for an Account's credentials, resolved by a completed turn",
+    "raises one account-blocked item for an account's credentials, resolved by a completed turn",
     () =>
       Effect.gen(function* () {
         const daemon = yield* setup();
@@ -62,7 +62,7 @@ describe("Attention for a failure waiting won't fix", () => {
         expect(
           daemon.notifier.items.filter((item) => item.kind === "account-blocked"),
         ).toHaveLength(1);
-        // No pause: the Account's Threads still take deliveries.
+        // No pause: the account's Threads still take deliveries.
         expect((yield* daemon.regent.show(b.thread.id)).paused).toBeUndefined();
 
         yield* turn(daemon, b.thread.id, b.process, "completed");
@@ -98,7 +98,7 @@ describe("Attention for a failure waiting won't fix", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves an Account's item open when a turn on another Account completes", () =>
+  it.effect("leaves an account's item open when a turn on another account completes", () =>
     Effect.gen(function* () {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
@@ -136,7 +136,7 @@ describe("Attention for a failure waiting won't fix", () => {
         expect(items[0]!.summary).toContain("model_not_found");
         expect(daemon.notifier.items.map((item) => item.kind)).toContain("turn-failed");
 
-        // Another Thread on the same Account completing a turn fixes nothing of a's.
+        // Another Thread on the same account completing a turn fixes nothing of a's.
         yield* turn(daemon, b.thread.id, b.process, "completed");
         expect((yield* open(daemon)).map((item) => item.kind)).toEqual(["turn-failed"]);
 

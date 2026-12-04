@@ -1,9 +1,9 @@
 /**
- * The client half of an isolated Delegate (#53): a Delegate result whose Workspace is `creating`
- * waits on the Daemon's `workspace.settled` stream, so the caller gets the Workspace's real path,
- * or the Delegate fails with why the Workspace could not be made (#44, story 107). The CLI and
- * the Adapters' `regent_delegate` share it. In a Batch, a failed Workspace fails only its own
- * target (#149). A replayed Delegate (the same client request id) waits the same way, so a retry
+ * The client half of an isolated delegate (#53): a delegate result whose workspace is `creating`
+ * waits on the daemon's `workspace.settled` stream, so the caller gets the workspace's real path,
+ * or the delegate fails with why the workspace could not be made (#44, story 107). The CLI and
+ * the adapters' `regent_delegate` share it. In a batch, a failed workspace fails only its own
+ * target (#149). A replayed delegate (the same client request id) waits the same way, so a retry
  * after a lost connection learns every target's outcome.
  */
 import * as Effect from "effect/Effect";
@@ -19,7 +19,7 @@ import type {
 } from "../threads/operations.ts";
 import { WorkspaceSettled } from "./operations.ts";
 
-/** The Workspace could not be made, so the Delegate failed and no live Thread was left. */
+/** The workspace could not be made, so the delegate failed and no live Thread was left. */
 export class WorkspaceFailed extends Schema.TaggedError<WorkspaceFailed>()("WorkspaceFailed", {
   reason: Schema.String,
 }) {
@@ -28,7 +28,7 @@ export class WorkspaceFailed extends Schema.TaggedError<WorkspaceFailed>()("Work
   }
 }
 
-/** `regent workspace rm` left the Workspace in place, and why. */
+/** `regent workspace rm` left the workspace in place, and why. */
 export class WorkspaceKept extends Schema.TaggedError<WorkspaceKept>()("WorkspaceKept", {
   reason: Schema.String,
 }) {
@@ -38,7 +38,7 @@ export class WorkspaceKept extends Schema.TaggedError<WorkspaceKept>()("Workspac
 }
 
 /**
- * A target of a Batch whose isolated Workspace could not be made, and why (#149). Its Request
+ * A target of a batch whose isolated workspace could not be made, and why (#149). Its Request
  * ended as failed, and no live Thread is left for it.
  */
 export interface FailedTarget {
@@ -46,8 +46,8 @@ export interface FailedTarget {
 }
 
 /**
- * A Delegate result once the client half has waited for every isolated Workspace: in a Batch,
- * each target is its Child or how it failed.
+ * A delegate result once the client half has waited for every isolated workspace: in a batch,
+ * each target is its child or how it failed.
  */
 export type FinishedDelegate =
   | SingleDelegateResult
@@ -57,18 +57,18 @@ export type FinishedDelegate =
 
 type Subscribe = DaemonClient["subscribe"];
 
-/** The Thread's Workspace once it is no longer being created or removed. */
+/** The Thread's workspace once it is no longer being created or removed. */
 export const settledWorkspace = (subscribe: Subscribe, threadId: string) =>
   subscribe(WorkspaceSettled, { threadId }).pipe(
     Stream.runHead,
     Effect.flatMap((first) =>
       Option.isSome(first)
         ? Effect.succeed(first.value)
-        : Effect.die(new Error("The Daemon ended workspace.settled without an answer.")),
+        : Effect.die(new Error("The daemon ended workspace.settled without an answer.")),
     ),
   );
 
-/** One Child of a Delegate with its Workspace made, or `WorkspaceFailed`. */
+/** One child of a delegate with its workspace made, or `WorkspaceFailed`. */
 const finishChild = (
   subscribe: Subscribe,
   child: DelegatedChild,
@@ -82,7 +82,7 @@ const finishChild = (
             : status.state !== "ready"
               ? Effect.fail(
                   new WorkspaceFailed({
-                    reason: `${child.thread.project}/${child.thread.name} was archived before its Workspace was ready, so it will not do the task.`,
+                    reason: `${child.thread.project}/${child.thread.name} was archived before its workspace was ready, so it will not do the task.`,
                   }),
                 )
               : Effect.succeed({
@@ -102,9 +102,9 @@ const finishChild = (
       );
 
 /**
- * The Delegate result with every Child's Workspace made, or `WorkspaceFailed` for a single
- * target. In a Batch, it waits for every target's Workspace, and a target whose Workspace failed
- * becomes `{failed}`: its Request ended as failed, and the other Children work all the same (#149).
+ * The delegate result with every child's workspace made, or `WorkspaceFailed` for a single
+ * target. In a batch, it waits for every target's workspace, and a target whose workspace failed
+ * becomes `{failed}`: its Request ended as failed, and the other children work all the same (#149).
  */
 export const finishDelegate = (
   subscribe: Subscribe,

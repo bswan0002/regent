@@ -1,7 +1,7 @@
 /**
- * A fake Hook runner: records each run with its payload, and plays the Hook through a handler the
- * test sets, which can call the Daemon with the run's credential as a real Hook's `regent` would.
- * Without one, every Hook succeeds at once.
+ * A fake hook runner: records each run with its payload, and plays the hook through a handler the
+ * test sets, which can call the daemon with the run's credential as a real hook's `regent` would.
+ * Without one, every hook succeeds at once.
  */
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";

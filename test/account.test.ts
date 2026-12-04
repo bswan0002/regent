@@ -1,8 +1,8 @@
 /**
- * Account keys (#421): each Harness's registry entry names the Account a launch bills to, from
+ * Account keys (#421): each harness's registry entry names the account a launch bills to, from
  * its config directory, normalized, and for pi its model provider.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- A real symlink, to show one directory is one Account.
+// @effect-diagnostics nodeBuiltinImport:off -- A real symlink, to show one directory is one account.
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -28,7 +28,7 @@ describe("Account keys", () => {
     expect(CODEX_HARNESS.account(launch({ CODEX_HOME: "/srv/codex" }))).toBe("codex:/srv/codex");
   });
 
-  it("name one directory one Account, however it is spelled", () => {
+  it("name one directory one account, however it is spelled", () => {
     const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-account-"));
     try {
       const real = NodePath.join(dir, "real");

@@ -1,13 +1,13 @@
 /**
- * A Claude Role's `[launch]` table (#64): which args a Role may set, and how they reach the
- * Agent SDK. The Attached TUI's launch passes them as written.
+ * A Claude role's `[launch]` table (#64): which args a role may set, and how they reach the
+ * Agent SDK. The attached TUI's launch passes them as written.
  *
  * Follows t3code's `buildClaudeQueryOptions` (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:2616-2650`,
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md: launch args are parsed into flags, which
  * reach the CLI through the SDK's `extraArgs`, except `--add-dir` and `--plugin-dir`, which the
  * SDK takes as `additionalDirectories` and `plugins` (each repeatable), and
  * `--append-system-prompt`, whose text Claude takes from the SDK's system prompt. Deviations:
- * - Args that collide with regent's flags or the SDK's own are refused when the Role is
+ * - Args that collide with regent's flags or the SDK's own are refused when the role is
  *   validated; t3code strips some (`--permission-mode`) and lets the rest collide.
  * - A flag `extraArgs` cannot carry is refused, as the ticket asks: a short flag (`extraArgs`
  *   writes `--<key>`), a flag set twice other than the repeatable two (`extraArgs` is a map),
@@ -40,7 +40,7 @@ const RESERVED: ReadonlyArray<string> = [
   "--settings",
   "--system-prompt",
   "--system-prompt-file",
-  // regent's channel, and the Headless process's protocol.
+  // regent's channel, and the headless process's protocol.
   "--channels",
   "--dangerously-load-development-channels",
   "--print",
@@ -50,9 +50,9 @@ const RESERVED: ReadonlyArray<string> = [
   "--include-partial-messages",
   "--replay-user-messages",
   "--sdk-url",
-  // Skips plugin hooks, which would silence regent's Adapter.
+  // Skips plugin hooks, which would silence regent's adapter.
   "--bare",
-  // The Thread's Workspace is regent's.
+  // The Thread's workspace is regent's.
   "--worktree",
   "-w",
   "--tmux",
@@ -71,16 +71,16 @@ export const CLAUDE_ROLE_LAUNCH = makeRoleLaunch({
   repeatable: REPEATABLE,
   unsupported: (flag) => {
     if (!flag.startsWith("--")) {
-      return `"${flag}" has no Agent SDK option, which Headless Claude Threads need. Use its long form, and write a value that starts with "-" as --flag=value.`;
+      return `"${flag}" has no Agent SDK option, which headless Claude Threads need. Use its long form, and write a value that starts with "-" as --flag=value.`;
     }
     if (flag === "--append-system-prompt-file") {
-      return `"${flag}" has no Agent SDK option, which Headless Claude Threads need. Use --append-system-prompt.`;
+      return `"${flag}" has no Agent SDK option, which headless Claude Threads need. Use --append-system-prompt.`;
     }
     return undefined;
   },
 });
 
-/** The SDK options a Role's args set. */
+/** The SDK options a role's args set. */
 export interface SdkLaunchOptions {
   readonly extraArgs: Readonly<Record<string, string | null>>;
   readonly additionalDirectories: Array<string>;
@@ -89,8 +89,8 @@ export interface SdkLaunchOptions {
 }
 
 /**
- * Maps a Role's args onto the SDK's options. They were checked by `CLAUDE_ROLE_LAUNCH` when the
- * Role was validated, so args that do not parse map to nothing.
+ * Maps a role's args onto the SDK's options. They were checked by `CLAUDE_ROLE_LAUNCH` when the
+ * role was validated, so args that do not parse map to nothing.
  */
 export const sdkLaunchOptions = (args: ReadonlyArray<string>): SdkLaunchOptions => {
   const extraArgs: Record<string, string | null> = {};

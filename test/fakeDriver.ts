@@ -1,7 +1,7 @@
 /**
- * A fake Headless Driver for socket-seam tests. It records every start, prompt, and stop, and
- * the test plays the Harness: it starts and ends turns, reports activity, and exits. It replaces
- * only the process: what regent knows about a Harness without running it is on the registry
+ * A fake headless driver for socket-seam tests. It records every start, prompt, and stop, and
+ * the test plays the harness: it starts and ends turns, reports activity, and exits. It replaces
+ * only the process: what regent knows about a harness without running it is on the registry
  * entry (`test/world.ts` builds the test machine's).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- `realProcesses` spawns a real child per start.
@@ -56,9 +56,9 @@ export interface FakeProcess {
   readonly ackInterrupt: Effect.Effect<void>;
   /** Lets the steer waiting under `echoSteersEarly` return. */
   readonly releaseSteer: Effect.Effect<void>;
-  /** The Harness read a steer into the running turn. */
+  /** The harness read a steer into the running turn. */
   readonly readSteer: (ref: string) => Effect.Effect<void>;
-  /** The Harness dropped a prompt or steer unread. */
+  /** The harness dropped a prompt or steer unread. */
   readonly dropInput: (ref: string) => Effect.Effect<void>;
   stopRequested: boolean;
   /** Waits until regent asks the process to stop, and gives the clock's time when it asked. */
@@ -71,14 +71,14 @@ export interface FakeProcess {
    */
   readonly handled: Effect.Effect<void>;
   /**
-   * Waits until the Supervisor has let go of the process: its exit is recorded, or its Lease was
+   * Waits until the Supervisor has let go of the process: its exit is recorded, or its lease was
    * refused. The Supervisor closes the process's scope only after it reports the exit.
    */
   readonly released: Effect.Effect<void>;
   readonly startTurn: Effect.Effect<void>;
   /** A turn the user typed, in a TUI that shares the process (Codex, ADR-0012). */
   readonly startTurnByHuman: Effect.Effect<void>;
-  /** `failure`: why a failed turn failed, as a Driver classes its Harness's error (#418). */
+  /** `failure`: why a failed turn failed, as a driver classes its harness's error (#418). */
   readonly endTurn: (
     outcome?: TurnOutcome,
     finalText?: string,
@@ -105,25 +105,25 @@ export interface FakeProcess {
     activity: Extract<DriverEvent, { readonly type: "activity" }>["activity"],
   ) => Effect.Effect<void>;
   readonly changeSession: (sessionRef: string) => Effect.Effect<void>;
-  /** Reports the model the Harness runs, as each Driver does once it learns it. */
+  /** Reports the model the harness runs, as each driver does once it learns it. */
   readonly reportModel: (model: string) => Effect.Effect<void>;
-  /** The Harness compacted its context, as the Codex Driver reports it. */
+  /** The harness compacted its context, as the Codex driver reports it. */
   readonly compact: Effect.Effect<void>;
   /**
-   * The Harness asks a person a question of its own (Claude's AskUserQuestion, Codex's
-   * `request_user_input`), and is told what the Driver answers: a Child is sent to `regent_ask`
+   * The harness asks a person a question of its own (Claude's AskUserQuestion, Codex's
+   * `request_user_input`), and is told what the driver answers: a child is sent to `regent_ask`
    * (unless `noAskRedirect`), and anyone else's question is cancelled and reported.
    */
   readonly ask: (question: string) => Effect.Effect<string>;
-  /** Reports a dialog the Driver cancelled, as the pi Driver does. */
+  /** Reports a dialog the driver cancelled, as the pi driver does. */
   readonly dialog: (method: string, title: string, detail?: string) => Effect.Effect<void>;
-  /** Holds a tool call for the user, as the Claude Driver's `canUseTool` does. */
+  /** Holds a tool call for the user, as the Claude driver's `canUseTool` does. */
   readonly requestApproval: (
     request: Partial<ApprovalRequest> & { readonly requestId: string },
   ) => Effect.Effect<void>;
-  /** The Harness withdrew a held call, as an interrupt does. */
+  /** The harness withdrew a held call, as an interrupt does. */
   readonly withdrawApproval: (requestId: string) => Effect.Effect<void>;
-  /** The Harness stops waiting for a held call without reporting it. */
+  /** The harness stops waiting for a held call without reporting it. */
   readonly forgetApproval: (requestId: string) => void;
   /** Answers the process received, in order. */
   readonly answers: Array<{ readonly requestId: string; readonly answer: ApprovalAnswer }>;
@@ -140,48 +140,48 @@ export interface FakeProcess {
 
 export interface FakeDriverOptions {
   /**
-   * As Claude's process: a prompt starts the Harness working (`turn-started`) by itself. Claude's
+   * As Claude's process: a prompt starts the harness working (`turn-started`) by itself. Claude's
    * Turn ledger comes from its hooks, so the test plays those.
    */
   readonly startsTurnOnPrompt?: boolean;
   /** When set, `stop` waits for the test to call `exit`, so it can watch the gap. */
   readonly holdStops?: boolean;
-  /** When set, `interrupt` waits for `ackInterrupt`, as a Harness that is slow to answer. */
+  /** When set, `interrupt` waits for `ackInterrupt`, as a harness that is slow to answer. */
   readonly holdInterrupts?: boolean;
   /**
-   * When set, the Harness reads each steer before `steer` returns, which then waits for
+   * When set, the harness reads each steer before `steer` returns, which then waits for
    * `releaseSteer`: the echo wins the race with the steer's own reply.
    */
   readonly echoSteersEarly?: boolean;
   /**
    * With `startsTurnOnPrompt`: a prompt does not emit `turn-started`, so the test emits it with
-   * `startTurn` later, as a Driver event the Supervisor has not handled yet when the hook arrives.
+   * `startTurn` later, as a driver event the Supervisor has not handled yet when the hook arrives.
    */
   readonly lateTurnStarts?: boolean;
-  /** As pi's Driver: no live settings, so `regent set` restarts the process. */
+  /** As pi's driver: no live settings, so `regent set` restarts the process. */
   readonly noLiveSettings?: boolean;
   /** When set, `start` waits for `releaseStarts`, so a delivery's effect stays running. */
   readonly holdStarts?: boolean;
   /**
    * When set, each process has a real pid: a `sleep` that leads its own process group and
-   * outlives the fake's exit, as a Headless process whose watchdog failed outlives its Daemon.
+   * outlives the fake's exit, as a headless process whose watchdog failed outlives its daemon.
    * `killSurvivors` ends the ones still running.
    */
   readonly realProcesses?: boolean;
   /** As Codex's process: a TUI joins it at its `attachEndpoint` (#60). */
   readonly sharesProcess?: boolean;
   /**
-   * As pi's process: a Child's own question is cancelled and reported, as anyone else's is.
+   * As pi's process: a child's own question is cancelled and reported, as anyone else's is.
    * pi has no native question; its extension dialogs are never sent to `regent_ask`.
    */
   readonly noAskRedirect?: boolean;
   /**
-   * As pi's and Codex's Drivers: a prompt delivered while a turn runs is `queued`, and an
-   * interrupt reports it `input-dropped`, as the Driver clears the Harness's queue.
+   * As pi's and Codex's drivers: a prompt delivered while a turn runs is `queued`, and an
+   * interrupt reports it `input-dropped`, as the driver clears the harness's queue.
    */
   readonly dropsQueuedPromptsOnInterrupt?: boolean;
   /**
-   * As Claude's and Codex's Drivers: the ref of a prompt or steer is the id the Harness records
+   * As Claude's and Codex's drivers: the ref of a prompt or steer is the id the harness records
    * with it, derived from its delivery id.
    */
   readonly promptId?: (deliveryId: string) => string;
@@ -189,8 +189,8 @@ export interface FakeDriverOptions {
 
 /**
  * Where the test holds or fails a prompt or steer: before its send is recorded, or after the send
- * is recorded and the process has the prompt, before the Driver's call returns. `refused`: after
- * the send, the Harness refuses it and holds nothing of it (pi `success:false`, a Codex error
+ * is recorded and the process has the prompt, before the driver's call returns. `refused`: after
+ * the send, the harness refuses it and holds nothing of it (pi `success:false`, a Codex error
  * reply); the process records no prompt. Only failures take it.
  */
 export type WritePoint = "before-send" | "after-send" | "refused";
@@ -216,7 +216,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   const writeHeld = Deferred.makeUnsafe<void>();
   let writeGate = Deferred.makeUnsafe<void>();
   /**
-   * Runs a prompt's or steer's write as a Driver does: the send (`handOver`) just before it,
+   * Runs a prompt's or steer's write as a driver does: the send (`handOver`) just before it,
    * nothing written when the send is refused, and the test's holds and failures around it.
    */
   const write = <A>(
@@ -467,7 +467,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                       queued.push(ref);
                       return { disposition: "queued" as const, ref };
                     }
-                    // As the Claude Driver does: a prompt starts the Harness working.
+                    // As the Claude driver does: a prompt starts the harness working.
                     if (options.startsTurnOnPrompt === true && options.lateTurnStarts !== true) {
                       yield* fake.startTurn;
                     }
@@ -564,7 +564,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     },
     /**
      * The Thread's newest process, once one has started. It waits on the start alone, not on
-     * `drain`, so it works while the test holds other effects running, such as a Hook.
+     * `drain`, so it works while the test holds other effects running, such as a hook.
      */
     started: (threadId: string): Effect.Effect<FakeProcess> =>
       Effect.suspend(() => {

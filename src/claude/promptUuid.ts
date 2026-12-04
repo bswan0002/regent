@@ -1,6 +1,6 @@
 /**
  * The `uuid` regent gives a Claude prompt: a UUIDv5 (RFC 9562) of its delivery id. Claude Code
- * writes it to the transcript as the user row's `uuid`, so a restarted Daemon can rebuild it from
+ * writes it to the transcript as the user row's `uuid`, so a restarted daemon can rebuild it from
  * the delivery id alone and look for the prompt there (ADR-0017).
  */
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous SHA-1, as UUIDv5 defines it.

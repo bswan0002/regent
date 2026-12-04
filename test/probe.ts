@@ -1,6 +1,6 @@
 /**
  * A probe domain module for engine tests. Its fake port records every effect execution,
- * as the spec's fake Driver records deliveries. Tests read state only through its query
+ * as the spec's fake driver records deliveries. Tests read state only through its query
  * and the recorded calls.
  */
 import * as Clock from "effect/Clock";

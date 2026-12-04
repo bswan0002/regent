@@ -22,7 +22,7 @@ const ledgerTheme = (name: string, type: "light" | "dark", c: Record<string, str
   ],
 });
 
-// A step heading such as "## 1. Declare a Project" is a numbered order. Wrap
+// A step heading such as "## 1. Declare a project" is a numbered order. Wrap
 // its number so the theme can hang it in the margin. The heading's text, and
 // so its anchor and outline entry, don't change.
 function numberedOrders(md: MarkdownRenderer) {
@@ -95,12 +95,12 @@ export default defineConfig({
       {
         text: "Concepts",
         items: [
-          { text: "Threads and Modes", link: "/concepts/threads-and-modes" },
+          { text: "Threads and modes", link: "/concepts/threads-and-modes" },
           { text: "Messages, Requests, and delegation", link: "/concepts/messages-and-delegation" },
-          { text: "Attention, Approvals, and the Inbox", link: "/concepts/attention-and-inbox" },
+          { text: "Attention, approvals, and the inbox", link: "/concepts/attention-and-inbox" },
           { text: "Roles", link: "/concepts/roles" },
           { text: "Hooks", link: "/concepts/hooks" },
-          { text: "Projects and Workspaces", link: "/concepts/projects-and-workspaces" },
+          { text: "Projects and workspaces", link: "/concepts/projects-and-workspaces" },
           { text: "Harnesses", link: "/concepts/harnesses" },
         ],
       },
@@ -110,7 +110,7 @@ export default defineConfig({
           { text: "Delegate and walk away", link: "/guides/delegate-and-walk-away" },
           { text: "Triage after being away", link: "/guides/triage" },
           { text: "Watch the fleet with <code>regent tui</code>", link: "/guides/watch-the-fleet" },
-          { text: "Write a Role", link: "/guides/write-a-role" },
+          { text: "Write a role", link: "/guides/write-a-role" },
           { text: "Compose workflows", link: "/guides/compose-workflows" },
         ],
       },

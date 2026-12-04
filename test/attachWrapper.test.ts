@@ -1,7 +1,7 @@
 /**
  * The real attached-run wrapper process (ticket #9), `regent attach --here` (#157), run with the
- * command line the Layout was given, against an in-process Daemon. Its TUI is a small Node script
- * that records its env and exits. Also the CLI's Origin and `regent detach`, run in-process
+ * command line the layout was given, against an in-process daemon. Its TUI is a small Node script
+ * that records its env and exits. Also the CLI's origin and `regent detach`, run in-process
  * (`cliInProcess.ts`), and `regent new --attach --here`, which spawns the real CLI as the wrapper.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the wrapper as a real child process and reads what its TUI recorded.
@@ -42,7 +42,7 @@ const start = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv)
 const run = (argv: ReadonlyArray<string>, cwd: string, env: NodeJS.ProcessEnv) =>
   Effect.scoped(Effect.flatMap(start(argv, cwd, env), (started) => started.exited));
 
-/** Sets this process's PATH, the in-process Daemon's, from its current value; returns that. */
+/** Sets this process's PATH, the in-process daemon's, from its current value; returns that. */
 const setPath = (next: (before: string | undefined) => string | undefined) => {
   const before = process.env["PATH"];
   const value = next(before);
@@ -54,7 +54,7 @@ const setPath = (next: (before: string | undefined) => string | undefined) => {
 const inheritedNodeOptions = process.env.NODE_OPTIONS ?? "";
 
 describe("the attached-run wrapper", () => {
-  it.effect("runs the TUI with regent's and the Role's launch env and Detaches on its exit", () =>
+  it.effect("runs the TUI with regent's and the role's launch env and detaches on its exit", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const envFile = NodePath.join(dir, "tui-env.json");
@@ -67,7 +67,7 @@ describe("the attached-run wrapper", () => {
             spec.sessionRef,
           ],
         }),
-        // The Thread starts from general, which the Project file gives a [launch] env.
+        // The Thread starts from general, which the project file gives a [launch] env.
         projectToml: `[roles.general.launch]\nenv = { ROLE_VAR = "yes" }\n`,
       });
       const { thread, process: headless } = yield* idleThread;
@@ -75,7 +75,7 @@ describe("the attached-run wrapper", () => {
       yield* layout.opened(1);
       const { request } = layout.opens[0]!;
 
-      // The env of the pane the Layout opened: its own REX_*, and a tmux pane as a Layout script
+      // The env of the pane the layout opened: its own REX_*, and a tmux pane as a layout script
       // in tmux would give. The Claude host-session variable is not the TUI's.
       const blockEnv = {
         ...process.env,
@@ -111,7 +111,7 @@ describe("the attached-run wrapper", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("finds the Harness on the Daemon's PATH when the pane's PATH lacks it (#214)", () =>
+  it.effect("finds the harness on the daemon's PATH when the pane's PATH lacks it (#214)", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const bin = NodePath.join(dir, "bin");
@@ -122,7 +122,7 @@ describe("the attached-run wrapper", () => {
         `#!/bin/sh\nprintf '%s\\n%s\\n' "$0" "$1" > ${JSON.stringify(recordFile)}\nexit 3\n`,
         { mode: 0o755 },
       );
-      // The in-process Daemon's PATH has the Harness, as the user's Daemon has theirs.
+      // The in-process daemon's PATH has the harness, as the user's daemon has theirs.
       yield* Effect.acquireRelease(
         Effect.sync(() => setPath((before) => `${bin}${NodePath.delimiter}${before ?? ""}`)),
         (before) => Effect.sync(() => setPath(() => before)),
@@ -144,7 +144,7 @@ describe("the attached-run wrapper", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("sends this terminal's Rex block as the Origin, and --rex-block overrides it", () =>
+  it.effect("sends this terminal's Rex block as the origin, and --rex-block overrides it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { layout, regent, idleThread } = fixture;
@@ -203,7 +203,7 @@ describe("the attached-run wrapper", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("closes its TUI when regent detach asks, and the exit Detaches the Thread", () =>
+  it.effect("closes its TUI when regent detach asks, and the exit detaches the Thread", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const hupFile = NodePath.join(dir, "hup");
@@ -252,7 +252,7 @@ describe("the attached-run wrapper", () => {
 
       const again = yield* cli.run(["detach", thread.id]);
       expect(again.code).toBe(0);
-      expect(again.stdout).toMatch(/is not Attached; nothing to close/);
+      expect(again.stdout).toMatch(/is not attached; nothing to close/);
     }).pipe(Effect.scoped),
   );
 
@@ -316,7 +316,7 @@ describe("the attached-run wrapper", () => {
           expect(NodeFS.readFileSync(termFile, "utf8")).toBe("term");
           expect(isAlive(Number(NodeFS.readFileSync(pidFile, "utf8")))).toBe(false);
         }
-        // Only the wrapper's exit report Detaches, and it came before the wrapper's exit.
+        // Only the wrapper's exit report detaches, and it came before the wrapper's exit.
         const detail = yield* regent.show(thread.id);
         expect(detail.mode).toBe("headless");
         expect(detail.lease).toBeNull();

@@ -392,7 +392,7 @@ describe("engine effects", () => {
 
 describe("engine retries and cancellation", () => {
   it.effect(
-    "retries a failing effect with backoff up to the limit, then raises an Attention item",
+    "retries a failing effect with backoff up to the limit, then raises an attention item",
     () =>
       Effect.gen(function* () {
         const { probe, client, notifier, drain } = yield* bootWithProbe;
@@ -524,7 +524,7 @@ describe("engine retries and cancellation", () => {
 });
 
 describe("engine storage", () => {
-  // `regent show` read a crashed process's Lease beside the Attach its exit had ended (#193).
+  // `regent show` read a crashed process's lease beside the attach its exit had ended (#193).
   it.effect(
     "answers a query from one snapshot, even when a command commits between its reads",
     () =>
@@ -646,7 +646,7 @@ describe("engine cancellation within one command", () => {
 
 describe("engine recovery", () => {
   it.effect(
-    "settles a re-run effect whose outcome was already reported before the Daemon died",
+    "settles a re-run effect whose outcome was already reported before the daemon died",
     () =>
       Effect.gen(function* () {
         const stateDir = yield* tempStateDir;
@@ -665,7 +665,7 @@ describe("engine recovery", () => {
             expect(yield* historyTypes(client, "t-1")).toEqual(["probe.started", "probe.done"]);
           }),
         );
-        // The Daemon died after the effect's report committed but before the effect was settled.
+        // The daemon died after the effect's report committed but before the effect was settled.
         const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
         db.prepare("UPDATE effect_outbox SET status = 'running' WHERE effect_id = ?").run(
           "probe:c-1",
@@ -683,7 +683,7 @@ describe("engine recovery", () => {
   );
 
   it.effect(
-    "after a restart, re-runs a replay-safe effect that was running when the Daemon stopped",
+    "after a restart, re-runs a replay-safe effect that was running when the daemon stopped",
     () =>
       Effect.gen(function* () {
         const stateDir = yield* tempStateDir;

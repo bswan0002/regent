@@ -6,22 +6,22 @@
  *
  * - `openRequest` records a Request and sends it: an effect asks the responder's Thread to queue
  *   it (`REQUEST_DELIVER`, decided by `RequestsModule`).
- * - `implicitReply` is the one rule every turn end shares (pi's Driver ledger, an Attached pi's
- *   Adapter, Claude's Stop hook, and the SDK result cross-check): a completed turn's final
+ * - `implicitReply` is the one rule every turn end shares (pi's driver ledger, an attached pi's
+ *   adapter, Claude's Stop hook, and the SDK result cross-check): a completed turn's final
  *   message is the Reply when the Thread serves exactly one open Request and nothing holds it.
- * - `endRequestsOnArchive` ends what an archived Thread leaves open: it fails the Delegates it was
- *   to answer, cancels the Questions it asked, and sends the user to the Questions it was asked.
- * - `questionUnanswered` opens a Question's `question-unanswered` Attention item (#51).
- * - `questionConcerns` finds the Request a Question is about, for its envelope.
- * - `failServedRequests` fails the Delegates a live Thread can no longer answer: it hit the
+ * - `endRequestsOnArchive` ends what an archived Thread leaves open: it fails the delegates it was
+ *   to answer, cancels the questions it asked, and sends the user to the questions it was asked.
+ * - `questionUnanswered` opens a question's `question-unanswered` attention item (#51).
+ * - `questionConcerns` finds the Request a question is about, for its envelope.
+ * - `failServedRequests` fails the delegates a live Thread can no longer answer: it hit the
  *   crash-loop cap, or lost a session regent cannot re-seed by itself (on hold).
  * - `cancelRequestsTo` ends a stopped Thread's open Requests as cancelled (#50, `stop.ts`).
- * - `endRequest` records an ending and delivers it to the requester: the user's Inbox at once, or the
- *   requester's Thread through the same effect. The user is not told of a Reply to a Request a Hook
- *   opened for them. An ending of an `all` Batch always goes through the effect, even one nobody
- *   is told of, since it may complete the Batch (#147).
- * - `batchAwaits` is the rule that holds an `all` Batch's endings: until every Request in it has
- *   ended and every ending its requester is told of has reached its Inbox.
+ * - `endRequest` records an ending and delivers it to the requester: the user's inbox at once, or the
+ *   requester's Thread through the same effect. The user is not told of a Reply to a Request a hook
+ *   opened for them. An ending of an `all` batch always goes through the effect, even one nobody
+ *   is told of, since it may complete the batch (#147).
+ * - `batchAwaits` is the rule that holds an `all` batch's endings: until every Request in it has
+ *   ended and every ending its requester is told of has reached its inbox.
  *
  * A Thread serves a Request from the turn that delivers it until the Request ends: here, while
  * the Request is open and its Message has been delivered, or is being delivered by the turn that
@@ -33,7 +33,7 @@
  * it (`backgroundWorkHoldsCompletion`, `packages/shared/src/orchestrationV2PendingBackgroundWork.ts:102-121`:
  * subagents and background tasks hold, commands and monitors do not). Deviations:
  * - t3code's child is waiting on its own delegated tasks through the subagent records of the
- *   same parent/child edge; regent reads the Thread's open outgoing Requests, Questions included.
+ *   same parent/child edge; regent reads the Thread's open outgoing Requests, questions included.
  * - A turn the user started never counts as the Reply (#44, story 32). t3code has no such origin.
  * - Delivery is a plain queued Message to the requester (#48). #49 refines it into t3code's
  *   `planDelegatedCompletionDelivery` (steer or queue, endings delivered together, the 16 KB cap).
@@ -104,7 +104,7 @@ export interface RequestRow {
   readonly outcome: string | null;
   readonly ended_by: string | null;
   readonly reply_turn_id: string | null;
-  /** The Batch it was sent in, if any. */
+  /** The batch it was sent in, if any. */
   readonly batch_id: string | null;
   /** 1 when its requester is never told of its ending (#147). */
   readonly quiet: number;
@@ -143,7 +143,7 @@ export const batchById = (sql: SqlClient.SqlClient, batchId: string) =>
     Effect.map((rows) => rows[0]),
   );
 
-/** The Batches with these ids, in the order they were sent, each with how many Requests it holds. */
+/** The batches with these ids, in the order they were sent, each with how many Requests it holds. */
 export const batchesWithSize = (sql: SqlClient.SqlClient, batchIds: ReadonlyArray<string>) =>
   batchIds.length === 0
     ? Effect.succeed([])
@@ -155,21 +155,21 @@ export const batchesWithSize = (sql: SqlClient.SqlClient, batchIds: ReadonlyArra
         ORDER BY MIN(r.rowid)
       `;
 
-/** Every Request in a Batch, in the order they were sent. */
+/** Every Request in a batch, in the order they were sent. */
 export const batchRequests = (sql: SqlClient.SqlClient, batchId: string) =>
   sql<RequestRow>`SELECT * FROM requests WHERE batch_id = ${batchId} ORDER BY rowid`;
 
-/** Whether the Request was sent in an `all` Batch (#147). */
+/** Whether the Request was sent in an `all` batch (#147). */
 export const inAllBatch = (sql: SqlClient.SqlClient, request: RequestRow) =>
   request.batch_id === null
     ? Effect.succeed(false)
     : batchById(sql, request.batch_id).pipe(Effect.map((batch) => batch?.wake_policy === "all"));
 
 /**
- * Whether the ending of the Request in `requestIdColumn` belongs to an `all` Batch not yet
+ * Whether the ending of the Request in `requestIdColumn` belongs to an `all` batch not yet
  * complete for its requester (#147): a Request in it is open, or an ending it is told of has not
- * reached its Inbox (`ending:<id>`, as `REQUEST_DELIVER` names it). The second keeps the Batch
- * whole when something delivers the Inbox between the last ending's commit and its arrival.
+ * reached its inbox (`ending:<id>`, as `REQUEST_DELIVER` names it). The second keeps the batch
+ * whole when something delivers the inbox between the last ending's commit and its arrival.
  */
 export const batchAwaits = (sql: SqlClient.SqlClient, requestIdColumn: string) => sql`
   EXISTS (
@@ -192,8 +192,8 @@ const sendEffect = (requestId: string, part: RequestPart, to: string): NewEffect
 
 /**
  * Records a new Request and sends it to its responder. With `deferSend`, it is only recorded:
- * a Child whose isolated Workspace is still being made gets it from `sendRequest` once the
- * Workspace is ready (#53).
+ * a child whose isolated workspace is still being made gets it from `sendRequest` once the
+ * workspace is ready (#53).
  */
 export const openRequest = (
   input: {
@@ -202,7 +202,7 @@ export const openRequest = (
     readonly requester: string;
     readonly responder: string;
     readonly task: string;
-    /** The Batch it is sent in, which `openBatch` opened in the same command. */
+    /** The batch it is sent in, which `openBatch` opened in the same command. */
     readonly batchId?: string;
   },
   options: { readonly deferSend?: boolean } = {},
@@ -213,8 +213,8 @@ export const openRequest = (
 });
 
 /**
- * Records a Batch: the Requests its sender sends in this same command, each opened with its id,
- * sharing one Wake policy. No Request joins it later.
+ * Records a batch: the Requests its sender sends in this same command, each opened with its id,
+ * sharing one wake policy. No Request joins it later.
  */
 export const openBatch = (input: {
   readonly batchId: string;
@@ -229,10 +229,10 @@ export const sendRequest = (request: RequestRow): Planned => ({
 });
 
 /**
- * Fails a Thread's open Requests for a Delegate whose Workspace could not be made: no Thread
+ * Fails a Thread's open Requests for a delegate whose workspace could not be made: no Thread
  * remains to serve them (#44, story 107; #149). The caller already got the failure as the
- * Delegate's result, so it is not told again, except in an `all` Batch: there the ending counts
- * toward completion and goes out with the Batch's other endings, so the Batch arrives whole.
+ * delegate's result, so it is not told again, except in an `all` batch: there the ending counts
+ * toward completion and goes out with the batch's other endings, so the batch arrives whole.
  */
 export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")(function* (
   sql: SqlClient.SqlClient,
@@ -256,7 +256,7 @@ export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")
   return planned;
 });
 
-/** Whether a Hook opened the Request for the user: its responder is a Child the Hook created. */
+/** Whether a hook opened the Request for the user: its responder is a child the hook created. */
 const hookStarted = (sql: SqlClient.SqlClient, request: RequestRow) =>
   request.requester !== "human" || request.kind !== "delegate"
     ? Effect.succeed(false)
@@ -265,7 +265,7 @@ const hookStarted = (sql: SqlClient.SqlClient, request: RequestRow) =>
       `.pipe(Effect.map((rows) => isHookSender(rows[0]?.creator ?? "")));
 
 /**
- * Ends an open Request, and delivers the ending to its requester: to the user's Inbox in this same
+ * Ends an open Request, and delivers the ending to its requester: to the user's inbox in this same
  * command, or to the requester's Thread through an effect, which never spends its Wake budget.
  */
 export const endRequest = Effect.fn("requests.endRequest")(function* (
@@ -292,7 +292,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
     { causeKeys: [stalledCause(request.request_id)] },
     `The Request ended: ${input.state}.`,
   );
-  // An unanswered Question's Attention item goes when the Question ends (#44, story 77).
+  // An unanswered question's attention item goes when the question ends (#44, story 77).
   const resolved =
     request.kind === "question"
       ? [
@@ -300,11 +300,11 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
           ...(yield* resolveAttention(
             sql,
             { causeKeys: [questionCause(request.request_id)] },
-            `The Question ${input.state === "replied" ? "was answered" : `was ${input.state}`}.`,
+            `The question ${input.state === "replied" ? "was answered" : `was ${input.state}`}.`,
           )),
         ]
       : stalledResolved;
-  // A Hook's Delegate made with no Parent asks for the user, but its Reply is the Hook's business: its
+  // A hook's delegate made with no parent asks for the user, but its Reply is the hook's business: its
   // `post-request-end` runs. A failure or cancel still reaches them (#187).
   const quiet =
     input.quiet === true || (input.state === "replied" && (yield* hookStarted(sql, request)));
@@ -316,8 +316,8 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
     turnId: input.turnId ?? null,
     ...(quiet ? { quiet: true } : {}),
   });
-  // Any ending of an `all` Batch may be its last, so the requester's side always hears of it,
-  // under its own lock, once this commits: the user's Batch included (#147).
+  // Any ending of an `all` batch may be its last, so the requester's side always hears of it,
+  // under its own lock, once this commits: the user's batch included (#147).
   const all = yield* inAllBatch(sql, request);
   if (quiet && !all) return { events: [ended, ...resolved], effects: [] } satisfies Planned;
   if (request.requester !== "human" || all) {
@@ -349,13 +349,13 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
   } satisfies Planned;
 });
 
-/** What the user reads for an ending in their Inbox. A Thread's envelope adds the same header itself. */
+/** What the user reads for an ending in their inbox. A Thread's envelope adds the same header itself. */
 export const endingText = (request: RequestRow, state: RequestState, outcome: string) =>
   state === "replied"
     ? `Reply to Request ${request.request_id} ("${firstLine(request.task)}"):\n\n${outcome}`
     : `Request ${request.request_id} ("${firstLine(request.task)}") ${state}: ${outcome}`;
 
-/** The open Requests a Thread sent, Delegates and Questions both. Each holds its own Reply. */
+/** The open Requests a Thread sent, delegates and questions both. Each holds its own Reply. */
 export const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<RequestRow>`
     SELECT * FROM requests WHERE requester = ${threadId} AND state = 'open' ORDER BY rowid
@@ -363,8 +363,8 @@ export const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
 
 /**
  * The open Requests the Thread serves: those whose Message it has received. A turn's end stages
- * the deliveries the turn read before it asks, so they count. A Question is never served this
- * way: only `regent_answer` or `regent answer` ends it, so a Parent's final message never
+ * the deliveries the turn read before it asks, so they count. A question is never served this
+ * way: only `regent_answer` or `regent answer` ends it, so a parent's final message never
  * answers one.
  */
 export const servedRequests = (sql: SqlClient.SqlClient, threadId: string) =>
@@ -382,7 +382,7 @@ export interface EndingTurn {
   readonly outcome: "completed" | "interrupted" | "failed";
   readonly origin: TurnRow["origin"];
   readonly finalText: string | null;
-  /** The Harness reported background work that holds a Reply (`backgroundHolds`). */
+  /** The harness reported background work that holds a Reply (`backgroundHolds`). */
   readonly backgroundPending: boolean;
 }
 
@@ -394,7 +394,7 @@ export interface EndingTurn {
  *   folded into it, so their Requests count;
  * - the turn completed (not interrupted, failed, or cut off) with a final message;
  * - the user did not start it;
- * - the Thread has no open outgoing Requests (Delegates or Questions);
+ * - the Thread has no open outgoing Requests (delegates or questions);
  * - no background subagent or background task the Thread started is pending.
  * Otherwise nothing: a later turn's end tries again.
  */
@@ -435,7 +435,7 @@ export const openIncoming = (sql: SqlClient.SqlClient, threadId: string) =>
     SELECT * FROM requests WHERE responder = ${threadId} AND state = 'open' ORDER BY rowid
   `;
 
-/** The Messages of these Requests still waiting in their responder's Inbox, not yet handed over. */
+/** The Messages of these Requests still waiting in their responder's inbox, not yet handed over. */
 const waitingRequestMessages = (sql: SqlClient.SqlClient, requestIds: ReadonlyArray<string>) =>
   requestIds.length === 0
     ? Effect.succeed([] as ReadonlyArray<string>)
@@ -447,9 +447,9 @@ const waitingRequestMessages = (sql: SqlClient.SqlClient, requestIds: ReadonlyAr
 
 /**
  * Ends what an archived Thread leaves open (#44, stories 35 and 72):
- * - each Delegate Request it was to answer fails, with the reason and its last assistant message;
- * - each Question it asked is cancelled, since nobody waits for the answer any more;
- * - each Question it was asked stays open for the user, who gets its `question-unanswered` item now.
+ * - each delegate Request it was to answer fails, with the reason and its last assistant message;
+ * - each question it asked is cancelled, since nobody waits for the answer any more;
+ * - each question it was asked stays open for the user, who gets its `question-unanswered` item now.
  */
 export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(function* (
   sql: SqlClient.SqlClient,
@@ -497,7 +497,7 @@ export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(f
         }),
       );
     } else {
-      add(yield* questionUnanswered(sql, commandId, now, question, "its Parent was archived"));
+      add(yield* questionUnanswered(sql, commandId, now, question, "its parent was archived"));
     }
   }
   return planned;
@@ -520,10 +520,10 @@ const withLastMessage = Effect.fn("requests.withLastMessage")(function* (
 });
 
 /**
- * Fails the open Delegate Requests a live Thread is the responder of, when it can no longer answer
+ * Fails the open delegate Requests a live Thread is the responder of, when it can no longer answer
  * them by itself: it hit the crash-loop cap, or lost a session regent cannot re-seed on its own
  * (on hold) (#44, story 35; #50). The failure carries the reason and its last assistant message.
- * Their Messages still waiting leave its Inbox, so the user's next word does not hand it work that
+ * Their Messages still waiting leave its inbox, so the user's next word does not hand it work that
  * already ended. Questions it was asked stay open: the user can still answer them.
  */
 export const failServedRequests = Effect.fn("requests.failServedRequests")(function* (
@@ -562,7 +562,7 @@ export const failServedRequests = Effect.fn("requests.failServedRequests")(funct
 });
 
 /**
- * The Request a Question is about: the one its asker serves, else the last it was sent before
+ * The Request a question is about: the one its asker serves, else the last it was sent before
  * asking. Undefined when it serves none.
  */
 export const questionConcerns = (sql: SqlClient.SqlClient, question: RequestRow) =>
@@ -573,12 +573,12 @@ export const questionConcerns = (sql: SqlClient.SqlClient, question: RequestRow)
     ORDER BY state = 'open' DESC, rowid DESC LIMIT 1
   `.pipe(Effect.map((rows) => rows[0]));
 
-/** The cause key of a Question's `question-unanswered` Attention item. */
+/** The cause key of a question's `question-unanswered` attention item. */
 const questionCause = (requestId: string) => `question-unanswered:${requestId}`;
 
 /**
- * Opens a Question's `question-unanswered` Attention item, once (#44, story 72): after
- * `question_attention_after_seconds`, or at once when its Parent cannot be Woken for it (`why`).
+ * Opens a question's `question-unanswered` attention item, once (#44, story 72): after
+ * `question_attention_after_seconds`, or at once when its parent cannot be woken for it (`why`).
  */
 export const questionUnanswered = Effect.fn("requests.questionUnanswered")(function* (
   sql: SqlClient.SqlClient,
@@ -605,16 +605,16 @@ export const questionUnanswered = Effect.fn("requests.questionUnanswered")(funct
     threadId: question.requester,
     causeKey: questionCause(question.request_id),
     requestId: question.request_id,
-    summary: `${label(question.requester)} asked ${label(question.responder)} a Question (${question.request_id}) that is still unanswered, because ${why}: ${firstLine(question.task)}`,
+    summary: `${label(question.requester)} asked ${label(question.responder)} a question (${question.request_id}) that is still unanswered, because ${why}: ${firstLine(question.task)}`,
     hint: `Read it with \`regent requests\`, and answer it with \`regent answer ${question.request_id} "..."\`.`,
   });
 });
 
 /**
  * Ends every open Request the Thread is the responder of as cancelled, for a stop (#50): the one
- * it serves and those still on their way to it, and the Questions it asked. Each requester hears who cancelled it and why,
+ * it serves and those still on their way to it, and the questions it asked. Each requester hears who cancelled it and why,
  * like a Reply, unless it is in `quiet` (the canceller, or a Thread the same stop stops). Returns
- * the cancelled Requests, and their Messages still in the Inbox, for the stop to withdraw.
+ * the cancelled Requests, and their Messages still in the inbox, for the stop to withdraw.
  */
 export const cancelRequestsTo = Effect.fn("requests.cancelRequestsTo")(function* (
   sql: SqlClient.SqlClient,
@@ -644,8 +644,8 @@ export const cancelRequestsTo = Effect.fn("requests.cancelRequestsTo")(function*
     sql,
     open.map((request) => request.request_id),
   );
-  // Its own open Questions (#51): nobody waits for their answers now. It asked them, so it is
-  // never told; the Parent asked sees them end.
+  // Its own open questions (#51): nobody waits for their answers now. It asked them, so it is
+  // never told; the parent asked sees them end.
   const asked = yield* sql<RequestRow>`
     SELECT * FROM requests
     WHERE requester = ${threadId} AND kind = 'question' AND state = 'open' ORDER BY rowid

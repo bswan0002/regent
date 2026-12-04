@@ -4,7 +4,7 @@ Before you install Regent, you need these:
 
 - Node 24.15 or later, with npm.
 - [Rex](https://superlogical.com/rex), the terminal multiplexer that your agents' TUIs open in.
-- At least one Harness: Claude Code, pi, or Codex.
+- At least one [harness](../reference/glossary.md#harness): Claude Code, pi, or Codex.
 
 Install Regent from its latest release:
 
@@ -16,7 +16,7 @@ Then [check your setup](/get-started/doctor). If you use Claude Code, `regent do
 
 ## Upgrade
 
-Run the install command again. The next `regent` command restarts the Daemon on the new build. If a Thread is busy, Regent leaves the Daemon running and tells you what to run when you're ready.
+Run the install command again. The next `regent` command restarts the [daemon](../reference/glossary.md#daemon) on the new build. If a Thread is busy, Regent leaves the daemon running and tells you what to run when you're ready.
 
 To install a specific version, put it in the URL twice. For version 0.1.0:
 

@@ -1,6 +1,6 @@
 /**
  * Codex's `codexErrorInfo` variants, classed as #418's table maps them, and the reset a
- * rate-limit snapshot gives (#422). The Driver's use of both is in `codexDriver.test.ts`.
+ * rate-limit snapshot gives (#422). The driver's use of both is in `codexDriver.test.ts`.
  */
 import { describe, expect, it } from "vite-plus/test";
 import { codexFailure, mergeRateLimits } from "../src/codex/failure.ts";

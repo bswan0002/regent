@@ -1,6 +1,6 @@
 /**
- * What only the pi Driver does, against a scripted pi connection (`scriptedPi.ts`). The lifecycle
- * every Driver shares is in the Driver contract table (`driverContract.test.ts`). The transport
+ * What only the pi driver does, against a scripted pi connection (`scriptedPi.ts`). The lifecycle
+ * every driver shares is in the driver contract table (`driverContract.test.ts`). The transport
  * tests at the end spawn `fixtures/fake-pi.ts`, for JSONL framing, stop, and exit. The
  * watchdog is `watchedProcess.test.ts`'s.
  */
@@ -28,8 +28,8 @@ const start = (spec: Partial<StartSpec> = {}, initial: Partial<PiState> = {}) =>
 const turnEvents = (events: ReadonlyArray<DriverEvent>) =>
   events.filter((event) => event.type === "turn-started" || event.type === "turn-ended");
 
-describe("the pi Driver", () => {
-  it.effect("launches pi in RPC mode: regent's flags, then the Role's args, then its Adapter", () =>
+describe("the pi driver", () => {
+  it.effect("launches pi in RPC mode: regent's flags, then the role's args, then its adapter", () =>
     Effect.gen(function* () {
       const { scripted, pi } = yield* start({
         model: "openai-codex/gpt-6.2-sol",
@@ -44,7 +44,7 @@ describe("the pi Driver", () => {
           "openai-codex/gpt-6.2-sol",
           "--thinking",
           "high",
-          // Every session loads regent's pi Adapter from the repo.
+          // Every session loads regent's pi adapter from the repo.
           "-e",
           PI_ADAPTER_EXTENSION,
         ],
@@ -234,7 +234,7 @@ describe("the pi Driver", () => {
     },
     {
       why: "a full context pi compacts and retries",
-      // The Driver probes pi after any compaction, and finds it still streaming.
+      // The driver probes pi after any compaction, and finds it still streaming.
       probed: true,
       records: [
         ...retried("prompt is too long", { willRetry: false }).slice(0, -1),
@@ -309,7 +309,7 @@ describe("the pi Driver", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("answers an extension dialog as cancelled so Headless pi never hangs", () =>
+  it.effect("answers an extension dialog as cancelled so headless pi never hangs", () =>
     Effect.gen(function* () {
       const { pi, events } = yield* start();
       yield* pi.write({

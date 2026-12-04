@@ -1,15 +1,15 @@
 /**
- * Interrupting one Headless process's running turn: at once, or at the next tool boundary, with
+ * Interrupting one headless process's running turn: at once, or at the next tool boundary, with
  * an acknowledgement timeout after which the process is killed.
  *
  * Prior art, t3code at commit 73c1866: Claude's `interruptTurn` (`ClaudeAdapterV2.ts:15161-15247`)
  * waits 10 s for `interrupt()`, and the stop tests (`O2/ThreadStop.test.ts:1770+,2340-2365`)
  * cover an interrupt that is never acknowledged. Deviations:
  * - On a missed acknowledgement t3code leaves the turn open for the user to Force stop. regent
- *   has no one to ask Headless, so it kills the process (amendment 14 of #1); the exit then
- *   cuts the turn and puts unread prompts back in the Inbox.
- * - Interrupt at the next tool boundary is regent's own (#1, "Driver interface"), used by
- *   Attach. A boundary is the end of a tool call, which both Drivers report as `tool-ended`
+ *   has no one to ask headless, so it kills the process (amendment 14 of #1); the exit then
+ *   cuts the turn and puts unread prompts back in the inbox.
+ * - Interrupt at the next tool boundary is regent's own (#1, "driver interface"), used by
+ *   attach. A boundary is the end of a tool call, which both drivers report as `tool-ended`
  *   activity. Once an interrupt is under way, boundaries are ignored: pi's abort ends the tool
  *   it cuts with its own `tool_execution_end` (amendment 6), which must not fire a second one.
  */
@@ -18,20 +18,20 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import type { DriverError } from "./Driver.ts";
 
-/** How long a Harness may take to acknowledge an interrupt before regent kills it. */
+/** How long a harness may take to acknowledge an interrupt before regent kills it. */
 const INTERRUPT_ACK_TIMEOUT = Duration.seconds(15);
 /** How long an interrupt waits for a tool boundary before it interrupts at once. */
 const TOOL_BOUNDARY_TIMEOUT = Duration.seconds(30);
 
-/** `interrupted`: the Harness acknowledged. `killed`: it did not, so the process was stopped. */
+/** `interrupted`: the harness acknowledged. `killed`: it did not, so the process was stopped. */
 export type InterruptResult = "interrupted" | "killed";
 
 export interface InterrupterOptions {
-  /** The Driver's interrupt: resolves when the Harness acknowledges. */
+  /** The driver's interrupt: resolves when the harness acknowledges. */
   readonly interrupt: Effect.Effect<void, DriverError>;
   /** Stops the process for good and resolves once it has exited. */
   readonly kill: Effect.Effect<void>;
-  /** Runs once an interrupt is waiting for a tool boundary, so Peek can show it. */
+  /** Runs once an interrupt is waiting for a tool boundary, so peek can show it. */
   readonly onArmed?: Effect.Effect<void>;
   readonly ackTimeout?: Duration.Input;
   readonly boundaryTimeout?: Duration.Input;
@@ -63,7 +63,7 @@ export const makeInterrupter = (options: InterrupterOptions): Interrupter => {
       Effect.flatMap((acked) =>
         acked._tag === "Some"
           ? Effect.succeed("interrupted" as const)
-          : Effect.logWarning("The Harness never acknowledged an interrupt; killing it").pipe(
+          : Effect.logWarning("The harness never acknowledged an interrupt; killing it").pipe(
               Effect.andThen(options.kill),
               Effect.as("killed" as const),
             ),

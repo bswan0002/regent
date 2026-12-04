@@ -2,7 +2,7 @@
 
 # regent list
 
-List Threads with their Project, Harness, Mode, turn state, Inbox count, and Wake budget left. Inside a Project's directory, lists that Project's.
+List Threads with their project, harness, mode, turn state, inbox count, and Wake budget left. Inside a project's directory, lists that project's.
 
 ```sh
 regent list [flags]
@@ -12,8 +12,8 @@ regent list [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
-| `--all` |  | List every Project's Threads, even inside a Project's directory. Off by default. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
+| `--all` |  | List every project's Threads, even inside a project's directory. Off by default. |
 | `--archived` |  | Include archived Threads. Off by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 

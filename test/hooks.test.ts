@@ -1,10 +1,10 @@
 /**
- * Lifecycle Hooks (#173, ADR-0015), driven over the Daemon socket. The fake Hook runner records
- * each run's payload and plays a Hook's `regent` calls by connecting with the run's credential,
- * as a real Hook's CLI does.
+ * Lifecycle hooks (#173, ADR-0015), driven over the daemon socket. The fake hook runner records
+ * each run's payload and plays a hook's `regent` calls by connecting with the run's credential,
+ * as a real hook's CLI does.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- Compares a Hook's cwd with the Project's real path.
+// @effect-diagnostics nodeBuiltinImport:off -- Compares a hook's cwd with the project's real path.
 import * as NodeFS from "node:fs";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -23,11 +23,11 @@ import { connect, isRejection, tempStateDir } from "./harness.ts";
 
 const OK: HookOutcome = { ok: true };
 
-/** A client speaking as the Hook of `run`, as its `regent` would. */
+/** A client speaking as the hook of `run`, as its `regent` would. */
 const asHook = (fixture: DelegateFixture, run: FakeHookRun) =>
   connect(fixture.socketPath, { hook: { credential: run.credential } });
 
-/** A pi Parent with a live process and Adapter. */
+/** A pi parent with a live process and adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
@@ -42,9 +42,9 @@ const runsOf = (fixture: DelegateFixture, event: string) =>
 
 const reasonOf = (reply: unknown) => (isRejection(reply) ? reply.error.message : undefined);
 
-describe("lifecycle Hooks", () => {
+describe("lifecycle hooks", () => {
   it.effect(
-    "each event runs its Hooks with the documented payload, in the Thread's Workspace",
+    "each event runs its hooks with the documented payload, in the Thread's workspace",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({
@@ -98,7 +98,7 @@ describe("lifecycle Hooks", () => {
           request: { responderId: child.id, state: "replied", outcome: "done" },
         });
 
-        // Each Hook in a named table runs, in order, with the same item notify_command got.
+        // Each hook in a named table runs, in order, with the same item notify_command got.
         yield* parent.link.send({ to: "human", body: "Look at this." });
         const item = yield* fixture.notifier.next;
         const [first, second] = [yield* hooks.next, yield* hooks.next];
@@ -115,7 +115,7 @@ describe("lifecycle Hooks", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a Hook that archives its own Thread finishes, and post-archive still runs", () =>
+  it.effect("a hook that archives its own Thread finishes, and post-archive still runs", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         config: '[hooks]\npost-request-end = ["close"]\npost-archive = ["archived"]',
@@ -156,7 +156,7 @@ describe("lifecycle Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("runs no Hook for an event the config leaves out", () =>
+  it.effect("runs no hook for an event the config leaves out", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks]\npost-archive = ["archived"]' });
       const thread = (yield* fixture.verbs.human.create({
@@ -170,7 +170,7 @@ describe("lifecycle Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Hook's Message is from hook:<name>, unsolicited, and spends a Wake", () =>
+  it.effect("a hook's Message is from hook:<name>, unsolicited, and spends a wake", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nnudge = ["nudge"]' });
       const { regent, verbs, hooks } = fixture;
@@ -193,7 +193,7 @@ describe("lifecycle Hooks", () => {
       yield* verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
       const process = yield* fixture.processOf(fixture.pi, target.id);
       expect(process.prompts).toHaveLength(1);
-      expect(process.prompts[0]).toContain(`the human's Hook "nudge"`);
+      expect(process.prompts[0]).toContain(`the human's hook "nudge"`);
       expect(process.prompts[0]).toContain("Check the build.");
       const shown = yield* regent.show(target.id);
       expect(shown.recentMessages[0]).toMatchObject({ sender: "hook:nudge" });
@@ -201,7 +201,7 @@ describe("lifecycle Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a Hook's Approval, Question answer, Wake budget reset, and Inbox read", () =>
+  it.effect("refuses a hook's approval, question answer, Wake budget reset, and inbox read", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nmeddle = ["meddle"]' });
       const replies: Array<unknown> = [];
@@ -231,7 +231,7 @@ describe("lifecycle Hooks", () => {
   );
 
   it.effect(
-    "a Hook's credential works only while it runs, under a variable agents never hold",
+    "a hook's credential works only while it runs, under a variable agents never hold",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nlook = ["look"]' });
@@ -249,9 +249,9 @@ describe("lifecycle Hooks", () => {
         yield* fixture.drain();
         const attempt = yield* Effect.result(Effect.scoped(asHook(fixture, run)));
         expect(attempt._tag === "Failure" && attempt.failure.message).toContain(
-          "Hook credential is unknown or its run has ended",
+          "hook credential is unknown or its run has ended",
         );
-        // A Hook connection's commands are refused at once once the run has ended.
+        // A hook connection's commands are refused at once once the run has ended.
         const gate = yield* Deferred.make<void>();
         const replied = yield* Deferred.make<unknown>();
         fixture.hooks.play((next) =>
@@ -276,17 +276,17 @@ describe("lifecycle Hooks", () => {
         yield* fixture.drain();
         yield* Deferred.succeed(gate, undefined);
         expect(reasonOf(yield* Deferred.await(replied))).toContain(
-          "Hook credential is unknown or its run has ended",
+          "hook credential is unknown or its run has ended",
         );
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a chain of Hooks past depth 8 stops, with an Attention item naming it", () =>
+  it.effect("a chain of hooks past depth 8 stops, with an attention item naming it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         config: '[hooks.post-create]\nspawn = ["spawn"]\n[hooks.post-attention]\ntell = ["tell"]',
       });
-      // Each new Thread's Hook creates the next one, and so does the post-attention Hook.
+      // Each new Thread's hook creates the next one, and so does the post-attention hook.
       fixture.hooks.play((run) =>
         Effect.scoped(
           Effect.gen(function* () {
@@ -312,7 +312,7 @@ describe("lifecycle Hooks", () => {
       expect(chain.summary).toContain(
         "post-create alpha/t0 → hook:spawn; post-create alpha/t1 → hook:spawn;",
       );
-      // The user hears of the stopped chain, at the cap, so what that Hook does runs no more Hooks.
+      // The user hears of the stopped chain, at the cap, so what that hook does runs no more hooks.
       const told = runsOf(fixture, "post-attention");
       expect(told).toHaveLength(1);
       expect(told[0]!.payload).toMatchObject({ depth: 8, attention: { id: chain.id } });
@@ -324,7 +324,7 @@ describe("lifecycle Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("runs a Thread's Hooks in event order, and other Threads' alongside them", () =>
+  it.effect("runs a Thread's hooks in event order, and other Threads' alongside them", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         config: '[hooks]\npost-create = ["created"]\npost-archive = ["archived"]',
@@ -355,7 +355,7 @@ describe("lifecycle Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a failing Hook raises one Attention item per Hook and Thread until it succeeds", () =>
+  it.effect("a failing hook raises one attention item per hook and Thread until it succeeds", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         config:
@@ -403,7 +403,7 @@ describe("lifecycle Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Hook cut off by a Daemon restart runs again", () =>
+  it.effect("a hook cut off by a daemon restart runs again", () =>
     Effect.gen(function* () {
       const root = yield* tempStateDir;
       const stateDir = yield* tempStateDir;
@@ -479,7 +479,7 @@ describe("post-attention and the Request an item is about", () => {
   );
 
   it.effect(
-    "a question-unanswered item's payload carries the Question, and an item about no Request has none",
+    "a question-unanswered item's payload carries the question, and an item about no Request has none",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({
@@ -507,7 +507,7 @@ describe("post-attention and the Request an item is about", () => {
             return field(asked.text, "question_id")!;
           });
 
-        // The first Question spends the Parent's only Wake, so the second opens its item at once.
+        // The first question spends the parent's only wake, so the second opens its item at once.
         yield* ask("First?");
         expect(leadProcess.prompts).toHaveLength(2);
         yield* piTurn(leadProcess, "Not now.");

@@ -1,7 +1,7 @@
 /**
- * A paused Account (#421): a Headless turn that fails at its Account's usage limit, with a reset
- * time, holds the Inbox of every Thread on the Account until the reset, and the reset continues
- * the Thread the limit cut off. pi Threads on the fake Driver play the Harness; their Account is
+ * A paused account (#421): a headless turn that fails at its account's usage limit, with a reset
+ * time, holds the inbox of every Thread on the account until the reset, and the reset continues
+ * the Thread the limit cut off. pi Threads on the fake driver play the harness; their account is
  * pi's agent directory and the provider of their model.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -18,7 +18,7 @@ type Running = Effect.Success<ReturnType<typeof setupAttach>>;
 
 const TWO_HOURS = 2 * 60 * 60_000;
 
-/** Roles that put a Thread on another Account: another model provider, another agent directory. */
+/** Roles that put a Thread on another account: another model provider, another agent directory. */
 const ROLES = [
   `[roles.anthropic]`,
   `model = "anthropic/claude-opus-5-5"`,
@@ -60,9 +60,9 @@ const hitsLimit = (daemon: Running, threadId: string, process: FakeProcess) =>
     return resetsAt;
   });
 
-describe("a paused Account", () => {
+describe("a paused account", () => {
   it.effect(
-    "holds its Threads' Inboxes until the reset, then continues the cut-off Thread and delivers what waited",
+    "holds its Threads' inboxes until the reset, then continues the cut-off Thread and delivers what waited",
     () =>
       Effect.gen(function* () {
         const daemon = yield* setup();
@@ -144,7 +144,7 @@ describe("a paused Account", () => {
       expect(after.recentTurns[0]).toMatchObject({ origin: "continuation", status: "open" });
       expect(after.wakeBudgetLeft).toBe(before);
 
-      // The cap allows 3 Continuations after lost processes within 5 minutes: the resume took
+      // The cap allows 3 continuations after lost processes within 5 minutes: the resume took
       // none of them.
       for (let i = 0; i < 3; i++) {
         const dying = latestOf(daemon, a.thread.id);
@@ -161,7 +161,7 @@ describe("a paused Account", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("holds an Attached Thread's Inbox, and sends it no Continuation", () =>
+  it.effect("holds an attached Thread's inbox, and sends it no continuation", () =>
     Effect.gen(function* () {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
@@ -211,7 +211,7 @@ describe("a paused Account", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps one item for the Account, naming the latest reset, however many hit it", () =>
+  it.effect("keeps one item for the account, naming the latest reset, however many hit it", () =>
     Effect.gen(function* () {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
@@ -270,7 +270,7 @@ describe("a paused Account", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("stays paused across a Daemon restart, and resumes on time", () =>
+  it.effect("stays paused across a daemon restart, and resumes on time", () =>
     Effect.gen(function* () {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
@@ -283,7 +283,7 @@ describe("a paused Account", () => {
       const next = yield* setup({ dirs });
       yield* next.drain();
       expect((yield* next.regent.show(b.thread.id)).paused?.until).toBe(iso(resetsAt));
-      // A Thread on another Account sends: a turn completing on this one would lift the pause.
+      // A Thread on another account sends: a turn completing on this one would lift the pause.
       const { thread: c } = yield* next.verbs.human.create({
         where: { project: "alpha" },
         role: "anthropic",

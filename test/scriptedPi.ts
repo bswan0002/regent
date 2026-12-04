@@ -1,10 +1,10 @@
 /**
- * The pi Driver with pi played in-process: its RPC connection (`PiConnect`) is a scripted one
- * that answers the Driver's requests as `pi --mode rpc` does and lets the test write pi's
- * records. The Driver contract table runs it, and the pi-only tests reach the connection through
+ * The pi driver with pi played in-process: its RPC connection (`PiConnect`) is a scripted one
+ * that answers the driver's requests as `pi --mode rpc` does and lets the test write pi's
+ * records. The driver contract table runs it, and the pi-only tests reach the connection through
  * `pi`. Only the transport tests spawn `fixtures/fake-pi.ts`.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Sessions are real files, which the Driver stats.
+// @effect-diagnostics nodeBuiltinImport:off -- Sessions are real files, which the driver stats.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type * as Cause from "effect/Cause";
@@ -40,16 +40,16 @@ export interface PiState {
 
 /** One scripted `pi --mode rpc` connection: pi's side of it, played by the test. */
 export interface ScriptedPi {
-  /** How the Driver launched pi. */
+  /** How the driver launched pi. */
   readonly launch: PiRpcSpawnOptions;
   readonly state: PiState;
   /** Prompts pi started a run on, not yet echoed as the run's user message. */
   readonly started: Array<string>;
   /** Steers and follow-ups pi holds unread, oldest first, as `clear_queue` returns them. */
   readonly queue: { readonly steering: Array<string>; readonly followUp: Array<string> };
-  /** Every command the Driver sent, in order, without its request id. */
+  /** Every command the driver sent, in order, without its request id. */
   readonly commands: Array<PiRpcRecord>;
-  /** Takes the Driver's commands in order until one of this type, and returns it. */
+  /** Takes the driver's commands in order until one of this type, and returns it. */
   readonly next: (type: string) => Effect.Effect<PiRpcRecord>;
   /** pi writes a record to its stdout. */
   readonly write: (...records: ReadonlyArray<PiRpcRecord>) => Effect.Effect<void>;
@@ -57,7 +57,7 @@ export interface ScriptedPi {
   readonly exit: (code: number) => Effect.Effect<void>;
   /** The transport is down: pi exited or was stopped. */
   readonly stopped: boolean;
-  /** Drops the commands `next` has not taken, so it takes only what the Driver sends later. */
+  /** Drops the commands `next` has not taken, so it takes only what the driver sends later. */
   readonly forget: Effect.Effect<void>;
   /**
    * How pi answers its next `prompt`: `refused` is `success:false`; `withheld` is never, so the
@@ -139,7 +139,7 @@ const makeScriptedPi = (
     let down: PiRpcError | undefined;
     const wentDown = yield* Deferred.make<never, PiRpcError>();
 
-    /** The transport goes down: the Driver's requests fail and its events end. */
+    /** The transport goes down: the driver's requests fail and its events end. */
     const goDown = (error: PiRpcError) =>
       Effect.suspend(() => {
         if (down !== undefined) return Effect.void;
@@ -211,7 +211,7 @@ const makeScriptedPi = (
     yield* Effect.addFinalizer(() => terminate);
 
     const connection: PiRpcConnection = {
-      // A live pid, so the Driver can read a start time for the Lease. Nothing ever signals it.
+      // A live pid, so the driver can read a start time for the lease. Nothing ever signals it.
       pid: process.pid,
       send: record,
       // pi answers from its state when the command arrives, before the test can change it.
@@ -304,7 +304,7 @@ const readLaunch = (args: ReadonlyArray<string>): Launched & { readonly extensio
   };
 };
 
-/** The pi Driver over scripted connections; each launch's pi starts in `initial`'s state. */
+/** The pi driver over scripted connections; each launch's pi starts in `initial`'s state. */
 export const scriptPiWith = (initial: Partial<PiState> = {}) =>
   Effect.gen(function* () {
     const dir = NodeFS.realpathSync(yield* tempStateDir);
@@ -314,7 +314,7 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
     let defaultModel: string | undefined;
     let launching: ScriptedPi | undefined;
     const latest = () => {
-      if (launching === undefined) throw new Error("The pi Driver has not started");
+      if (launching === undefined) throw new Error("The pi driver has not started");
       return launching;
     };
     const play = <A>(run: (pi: ScriptedPi) => Effect.Effect<A>) =>
@@ -375,7 +375,7 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
         const { model, resumed, roleArgs } = readLaunch(latest().launch.args);
         return { model, resumed, roleArgs };
       }),
-      // pi answers each prompt before the Driver's call returns, so it has them all by now.
+      // pi answers each prompt before the driver's call returns, so it has them all by now.
       received: () =>
         Effect.sync(() => {
           const prompts = latest().commands.filter((command) => command["type"] === "prompt");
@@ -418,7 +418,7 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
           }),
         // pi ended the run as it took the abort (`abortedRun`).
         endInterruptedTurn: Effect.void,
-        // pi reads its oldest steer: it knows no refs, so the Driver matches the echo by text.
+        // pi reads its oldest steer: it knows no refs, so the driver matches the echo by text.
         readSteer: () =>
           play((pi) => {
             const text = pi.queue.steering.shift();
@@ -448,7 +448,7 @@ export const scriptPiWith = (initial: Partial<PiState> = {}) =>
 
 export const scriptPi = scriptPiWith();
 
-/** Waits for the Driver's answer to the dialog with this id. */
+/** Waits for the driver's answer to the dialog with this id. */
 const untilAnswered = (pi: ScriptedPi, id: string): Effect.Effect<PiRpcRecord> =>
   pi.next("extension_ui_response").pipe(
     Effect.filterOrElse(

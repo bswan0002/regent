@@ -1,21 +1,21 @@
 /**
- * The Wake budget (ticket #7; #1, "Messages, Inbox, Wake, Wake budget"): how many Wakes by
+ * The Wake budget (ticket #7; #1, "Messages, inbox, wake, Wake budget"): how many wakes by
  * unsolicited Messages a Thread may take before the user next speaks to it, so two agents cannot keep
  * each other running forever. It counts turns, not Messages (#35): a loop costs turns.
  *
- * - A prompt that regent hands to the Harness starts a turn: a Wake. It spends one when it
+ * - A prompt that regent hands to the harness starts a turn: a wake. It spends one when it
  *   carries at least one Message from another Thread that has not paid yet, however many it
  *   carries; a prompt of only `human` Messages spends none. A steer read into a running turn is no
- *   Wake and spends nothing; one that arrives too late and runs as the next prompt is a Wake.
- *   Each Message in a paid Wake is marked paid: one put back in the Inbox goes out again for
+ *   wake and spends nothing; one that arrives too late and runs as the next prompt is a wake.
+ *   Each Message in a paid wake is marked paid: one put back in the inbox goes out again for
  *   free.
- * - A Continuation spends one when its turn starts (amendment 7's origins; crash recovery and
- *   Detach deliver them). Whoever delivers one should check `left` first and hold it when the
+ * - A continuation spends one when its turn starts (amendment 7's origins; crash recovery and
+ *   detach deliver them). Whoever delivers one should check `left` first and hold it when the
  *   budget is spent; it must not spend again.
- * - When the budget is spent, unsolicited Messages wait in the Inbox as `held`, and one
- *   Attention item is raised. Messages from `human` never spend it and are never held.
+ * - When the budget is spent, unsolicited Messages wait in the inbox as `held`, and one
+ *   attention item is raised. Messages from `human` never spend it and are never held.
  * - Known gaps, both rare: a steer that arrives late, and an interrupt-mode Message whose turn
- *   ends after the budget ran out. The late steer is already in the Harness, so it spends even
+ *   ends after the budget ran out. The late steer is already in the harness, so it spends even
  *   past the budget. The interrupt's Message is held after its turn was stopped.
  * - the user speaking (a `human` Message, a turn the user typed, or `regent budget --reset`) resets it to
  *   full and releases what it held. Released Messages go out free: the user let them through, so
@@ -24,7 +24,7 @@
  *
  * The reset is written as "The user spoke to this Thread or an ancestor": `humanSpokeTo` resets every
  * Thread for which the user speaking to `threadId` counts, which is the Thread and its descendants
- * through the Parent chain.
+ * through the parent chain.
  *
  * The deciders that own a Message's route call these helpers and commit their events in their
  * own transaction, as `attention.ts` is called (t3code's explicit calls from the owning decider).
@@ -45,8 +45,8 @@ import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, projector } from "../engine/Module.ts";
 
 /**
- * One Wake spent, by a prompt carrying the unsolicited `messageIds`, which it marks paid, or by
- * the Continuation `continuation`. `count` is 1 from #35 on, one per Message in events written
+ * One wake spent, by a prompt carrying the unsolicited `messageIds`, which it marks paid, or by
+ * the continuation `continuation`. `count` is 1 from #35 on, one per Message in events written
  * before.
  */
 export const WakeSpent = eventDefinition("wake.spent", {
@@ -103,7 +103,7 @@ export const remaining = Effect.fn("wakeBudget.remaining")(function* (
 
 /**
  * The Threads the user speaking to `threadId` resets: the Thread and every descendant, since each of
- * those has the user speaking to it or an ancestor in its Parent chain (#48).
+ * those has the user speaking to it or an ancestor in its parent chain (#48).
  */
 const reachedBy = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<{ readonly thread_id: string }>`
@@ -120,24 +120,24 @@ const reachedBy = (sql: SqlClient.SqlClient, threadId: string) =>
 export interface Candidate {
   readonly message_id: string;
   readonly sender: string;
-  /** 1 when the Message already paid for a Wake. */
+  /** 1 when the Message already paid for a wake. */
   readonly budget_spent: number;
 }
 
 export interface Allotment {
   readonly deliver: ReadonlyArray<string>;
-  /** The unsolicited Messages one Wake pays for: empty when the prompt is free. */
+  /** The unsolicited Messages one wake pays for: empty when the prompt is free. */
   readonly spend: ReadonlyArray<string>;
   readonly hold: ReadonlyArray<string>;
 }
 
-/** Whether a Message still has to pay for a Wake: one from another Thread, not yet paid. */
+/** Whether a Message still has to pay for a wake: one from another Thread, not yet paid. */
 export const paysForWake = (message: Candidate): boolean =>
   message.sender !== "human" && message.budget_spent === 0;
 
 /**
  * Splits Messages bound for one prompt, in arrival order, into those that go and those the
- * budget holds. The prompt is one Wake: with any Wake left, they all go together and their
+ * budget holds. The prompt is one wake: with any wake left, they all go together and their
  * unsolicited Messages that have not paid share one. With none left, every such Message is held
  * and the rest go, which keeps each sender's order.
  */
@@ -153,8 +153,8 @@ export const allot = (candidates: ReadonlyArray<Candidate>, remaining: number): 
 };
 
 /**
- * Events that spend one Wake: for a prompt carrying the unsolicited `messageIds`, which it marks
- * paid, or for a Continuation turn. None for a prompt with no unsolicited Message to pay for.
+ * Events that spend one wake: for a prompt carrying the unsolicited `messageIds`, which it marks
+ * paid, or for a continuation turn. None for a prompt with no unsolicited Message to pay for.
  */
 export const spend = (
   input: { readonly messageIds: ReadonlyArray<string> } | { readonly continuation: string },
@@ -167,7 +167,7 @@ export const spend = (
 };
 
 /**
- * Holds Messages in the Inbox and raises the Thread's one spent-budget Attention item, unless
+ * Holds Messages in the inbox and raises the Thread's one spent-budget attention item, unless
  * it is already open.
  */
 export const hold = Effect.fn("wakeBudget.hold")(function* (
@@ -186,7 +186,7 @@ export const hold = Effect.fn("wakeBudget.hold")(function* (
     kind: "wake-budget-spent",
     threadId,
     causeKey: `wake-budget-spent:${threadId}`,
-    summary: `${label} spent its Wake budget of ${size}: Messages from other Threads wait in its Inbox instead of waking it.`,
+    summary: `${label} spent its Wake budget of ${size}: Messages from other Threads wait in its inbox instead of waking it.`,
     hint: `Read them with \`regent show ${label}\`. Release them with \`regent budget ${label} --reset\`, or by sending ${label} a Message yourself.`,
   });
   return {
@@ -197,8 +197,8 @@ export const hold = Effect.fn("wakeBudget.hold")(function* (
 
 /**
  * The user spoke to `threadId`: reset the budget of every Thread that reaches, release the Messages
- * it held, and resolve the spent-budget Attention items. `released` are the Messages this puts
- * back in the Inbox, by Thread, for the caller to deliver when the Thread is idle.
+ * it held, and resolve the spent-budget attention items. `released` are the Messages this puts
+ * back in the inbox, by Thread, for the caller to deliver when the Thread is idle.
  */
 export const humanSpokeTo = Effect.fn("wakeBudget.humanSpokeTo")(function* (
   sql: SqlClient.SqlClient,

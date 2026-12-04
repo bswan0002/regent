@@ -1,7 +1,7 @@
 /**
  * Delayed Messages (#388): `regent send --after` and `regent_send`'s `after`. The Message waits
- * in the Inbox until its time, then goes as a send at that time would. Driven over the Daemon
- * socket, with fake pi Drivers; the release is an outbox timer, so `drain({ advance: true })`
+ * in the inbox until its time, then goes as a send at that time would. Driven over the daemon
+ * socket, with fake pi drivers; the release is an outbox timer, so `drain({ advance: true })`
  * reaches it.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write a real config file.
@@ -83,7 +83,7 @@ describe("a delayed Message", () => {
         isError: false,
         text: expect.stringMatching(
           new RegExp(
-            `^Delayed: your Message \\(.+\\) waits in b's Inbox until ${iso(start + TEN_MINUTES)}`,
+            `^Delayed: your Message \\(.+\\) waits in b's inbox until ${iso(start + TEN_MINUTES)}`,
           ),
         ),
       });
@@ -103,7 +103,7 @@ describe("a delayed Message", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("lets a Thread Wake itself later, and still refuses an immediate self-send", () =>
+  it.effect("lets a Thread wake itself later, and still refuses an immediate self-send", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -127,7 +127,7 @@ describe("a delayed Message", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("survives a Daemon restart, and is delivered on time afterwards", () =>
+  it.effect("survives a daemon restart, and is delivered on time afterwards", () =>
     Effect.gen(function* () {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
       const testScope = yield* Effect.scope;
@@ -166,7 +166,7 @@ describe("a delayed Message", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("waits with a stopped Thread's Inbox, and goes when the human next speaks", () =>
+  it.effect("waits with a stopped Thread's inbox, and goes when the human next speaks", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -223,7 +223,7 @@ describe("a delayed Message", () => {
       yield* processB.handled;
 
       yield* linkA.send({ to: "b", body: "Later.", after: "10m" });
-      // b's one Wake goes to an immediate Message first.
+      // b's one wake goes to an immediate Message first.
       yield* linkA.send({ to: "b", body: "Now." });
       yield* drain();
       yield* processB.startTurn;

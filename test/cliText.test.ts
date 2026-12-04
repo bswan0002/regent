@@ -48,7 +48,7 @@ describe("naming the human in output", () => {
     expect(partyNamer(HUMAN_SHELL)("app/reviewer")).toBe("app/reviewer");
   });
 
-  it("names Peek's senders and turn origins that way, and agents by their Thread", () => {
+  it("names peek's senders and turn origins that way, and agents by their Thread", () => {
     const at = "2026-12-01T10:00:00.000Z";
     const message = (sender: string) =>
       formatPeek(
@@ -96,7 +96,7 @@ describe("a failed turn's text (#420)", () => {
   });
   const party = partyNamer(HUMAN_SHELL);
 
-  it("says why in Peek, with the reset time the same day as the turn", () => {
+  it("says why in peek, with the reset time the same day as the turn", () => {
     expect(
       formatPeek(
         { type: "turn-ended", at, outcome: "failed", failure: failure("2026-12-03T16:10:00.000Z") },
@@ -150,8 +150,8 @@ describe("a failed turn's text (#420)", () => {
   });
 });
 
-describe("a paused Account's text (#421)", () => {
-  it("says in Peek's first line that the Inbox waits for the Account, until when", () => {
+describe("a paused account's text (#421)", () => {
+  it("says in peek's first line that the inbox waits for the account, until when", () => {
     const snapshot = {
       type: "snapshot" as const,
       thread: "alpha/a",
@@ -160,7 +160,7 @@ describe("a paused Account's text (#421)", () => {
       inbox: [],
     };
     expect(formatPeek(snapshot, partyNamer(HUMAN_SHELL))).toBe(
-      "Peeking at alpha/a: idle, no process, 0 in Inbox. Ctrl-C stops.",
+      "Peeking at alpha/a: idle, no process, 0 in inbox. Ctrl-C stops.",
     );
     expect(
       formatPeek(
@@ -171,7 +171,7 @@ describe("a paused Account's text (#421)", () => {
         partyNamer(HUMAN_SHELL),
       ),
     ).toBe(
-      "Peeking at alpha/a: idle, no process, 0 in Inbox, which waits for Account claude:/home/b/.claude, paused at its usage limit until 2026-12-03T18:00:00.000Z. Ctrl-C stops.",
+      "Peeking at alpha/a: idle, no process, 0 in inbox, which waits for account claude:/home/b/.claude, paused at its usage limit until 2026-12-03T18:00:00.000Z. Ctrl-C stops.",
     );
   });
 
@@ -190,7 +190,7 @@ describe("a paused Account's text (#421)", () => {
 });
 
 describe("regent delegate's text", () => {
-  /** A Child with the fields the text reads; the rest of its Thread view is never printed. */
+  /** A child with the fields the text reads; the rest of its Thread view is never printed. */
   const child = (name: string) =>
     ({
       thread: {
@@ -215,7 +215,7 @@ describe("regent delegate's text", () => {
     status: "started" as const,
     batchId: "batch-1",
     wake,
-    children: [child("a"), { failed: "Could not create the Workspace for app/b: no disk." }],
+    children: [child("a"), { failed: "Could not create the workspace for app/b: no disk." }],
     next: "",
   });
 
@@ -223,28 +223,28 @@ describe("regent delegate's text", () => {
     const all = formatDelegate(batch("all"), "human").split("\n");
     expect(all[0]).toBe("Batch batch-1 (wake all):");
     expect(all[1]).toContain("Delegated Request request-a to app/a");
-    expect(all[3]).toBe("Failed: Could not create the Workspace for app/b: no disk.");
+    expect(all[3]).toBe("Failed: Could not create the workspace for app/b: no disk.");
     expect(all[4]).toBe(
-      "The Replies come to your Inbox (`regent inbox`) together, once every Request has ended. `regent requests` lists open Requests.",
+      "The Replies come to your inbox (`regent inbox`) together, once every Request has ended. `regent requests` lists open Requests.",
     );
     expect(formatDelegate(batch("all"), "parent").split("\n")[4]).toBe(
-      "The Replies go to its Parent together, once every Request has ended. `regent requests` lists open Requests.",
+      "The Replies go to its parent together, once every Request has ended. `regent requests` lists open Requests.",
     );
     expect(formatDelegate(batch("each"), "human").split("\n")[4]).toBe(
-      "Each Reply comes to your Inbox (`regent inbox`) as it comes. `regent requests` lists open Requests.",
+      "Each Reply comes to your inbox (`regent inbox`) as it comes. `regent requests` lists open Requests.",
     );
     expect(formatDelegate(batch("each"), "parent").split("\n")[4]).toBe(
-      "Each Reply goes to its Parent as it comes. `regent requests` lists open Requests.",
+      "Each Reply goes to its parent as it comes. `regent requests` lists open Requests.",
     );
   });
 });
 
 describe("regent answer's refusals", () => {
-  it("words a reference to something other than a Question as the Daemon's rejection", () => {
+  it("words a reference to something other than a question as the daemon's rejection", () => {
     const refusal = answerRefusal(HUMAN_SHELL, new NoSuchQuestion({ reference: "request-1" }));
     expect(refusal).toMatchObject({
       _tag: "CallFailed",
-      error: { code: "rejected", message: "No Question request-1." },
+      error: { code: "rejected", message: "No question request-1." },
     });
   });
 });

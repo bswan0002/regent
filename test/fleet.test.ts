@@ -1,5 +1,5 @@
 /**
- * The `fleet` stream (#54), driven over the Daemon socket as `regent tui` reads it, and the
+ * The `fleet` stream (#54), driven over the daemon socket as `regent tui` reads it, and the
  * snapshot `regent list` and `regent_threads` share with it.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -49,8 +49,8 @@ const watchFleet = (fixture: DelegateFixture, input: { readonly archived?: boole
   });
 
 /**
- * Drains the Daemon, then applies the stream's events until they match what `regent list` reads:
- * the Daemon can commit a change the stream has not delivered yet.
+ * Drains the daemon, then applies the stream's events until they match what `regent list` reads:
+ * the daemon can commit a change the stream has not delivered yet.
  */
 const listMatches = (
   fixture: DelegateFixture,
@@ -64,7 +64,7 @@ const listMatches = (
 
 describe("the fleet stream", () => {
   it.effect(
-    "starts from the snapshot regent list shows, then follows a Delegate, its Reply, and an archive",
+    "starts from the snapshot regent list shows, then follows a delegate, its Reply, and an archive",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
@@ -84,7 +84,7 @@ describe("the fleet stream", () => {
         expect(childProcess.prompts).toHaveLength(1);
         // What the stream built matches what `regent list` reads.
         yield* listMatches(fixture, fleet);
-        // The Child sits under its Parent and serves the Request; the idle Parent waits on it.
+        // The child sits under its parent and serves the Request; the idle parent waits on it.
         expect(fleet.thread("general-1")).toMatchObject({
           parent: lead.id,
           role: "general",
@@ -105,12 +105,12 @@ describe("the fleet stream", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("shows archived Threads on request, and the open Attention items", () =>
+  it.effect("shows archived Threads on request, and the open attention items", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { regent, verbs, pi } = fixture;
       const fleet = yield* watchFleet(fixture, { archived: true });
-      // The user's own Delegate: its Reply opens a message-to-human Attention item.
+      // The user's own delegate: its Reply opens a message-to-human attention item.
       const started = single(
         (yield* verbs.human.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
       );
@@ -129,7 +129,7 @@ describe("the fleet stream", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("regent_threads names each Thread's Role, Parent, and the Request it serves", () =>
+  it.effect("regent_threads names each Thread's role, parent, and the Request it serves", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { regent, verbs, pi } = fixture;
@@ -147,7 +147,7 @@ describe("the fleet stream", () => {
       const line = listed.text.split("\n").find((text) => text.startsWith("- general-1"));
       expect(line).toMatch(
         new RegExp(
-          `^- general-1 \\(you\\): pi, headless, \\w+, \\d+ waiting in its Inbox; role general; Parent lead; serving Request ${requestId} from lead, open \\d+s: Check the tests\\.$`,
+          `^- general-1 \\(you\\): pi, headless, \\w+, \\d+ waiting in its inbox; role general; parent lead; serving Request ${requestId} from lead, open \\d+s: Check the tests\\.$`,
         ),
       );
     }).pipe(Effect.scoped),

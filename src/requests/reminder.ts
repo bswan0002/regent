@@ -1,21 +1,21 @@
 /**
  * The context reminder (#44, "Context after compaction and `/clear`"): what a Thread must not
- * lose when its Harness compacts or clears its context, or when regent re-seeds a lost session.
- * It holds the Role's standing instructions, the Delegate guidance, the Request the Thread
+ * lose when its harness compacts or clears its context, or when regent re-seeds a lost session.
+ * It holds the role's standing instructions, the delegate guidance, the Request the Thread
  * serves with its requester, and its open outgoing Requests, each with its responder and first
- * line, those in a Batch under the Batch and its Wake policy (#150). After compaction the task is cut to its first ~2 KB; after `/clear`, a pi new session,
+ * line, those in a batch under the batch and its wake policy (#150). After compaction the task is cut to its first ~2 KB; after `/clear`, a pi new session,
  * or a re-seed it is whole, with a note that the Thread still serves it, since the session no
  * longer holds it at all. Re-delivering it this way keeps the Request open.
  *
- * Each Harness's registry entry says how the reminder gets in (`contextReinjection`): Claude's
- * `SessionStart` hook returns it, pi's extension sends it, and the Codex Driver's next prompt
+ * Each harness's registry entry says how the reminder gets in (`contextReinjection`): Claude's
+ * `SessionStart` hook returns it, pi's extension sends it, and the Codex driver's next prompt
  * opens with it. The owning decider calls `contextReminder` and commits nothing of it: it only
  * reads.
  *
  * Prior art, t3code at commit 73c1866: t3code re-sends its orchestration instructions with every
  * turn (`packages/provider-core/src/server/orchestrationInstructions.ts`) and keeps the task in its own thread
  * record, so it needs no reminder after a provider compacts: its Codex adapter only shows the
- * `contextCompaction` item (`CodexAdapterV2.ts:5928-5935,6110-6117`). regent runs the Harness's own session, which forgets,
+ * `contextCompaction` item (`CodexAdapterV2.ts:5928-5935,6110-6117`). regent runs the harness's own session, which forgets,
  * so it re-injects at the moment of forgetting instead.
  */
 import * as Effect from "effect/Effect";
@@ -27,7 +27,7 @@ import { batchesWithSize, firstLine, type RequestRow, servedRequests } from "./r
 
 /** Why the context is put back: compaction, a cleared or new session, or a re-seeded lost one. */
 export type ReminderKind = "compact" | "clear" | "reseed";
-/** The kinds an Adapter or hook asks for: a re-seed is regent's own. */
+/** The kinds an adapter or hook asks for: a re-seed is regent's own. */
 export type HarnessReminderKind = Exclude<ReminderKind, "reseed">;
 
 /** How much of the task a reminder after compaction carries (#44: "the task's first ~2 KB"). */
@@ -35,21 +35,21 @@ export const COMPACT_TASK_CHARS = 2048;
 
 const OPENING: Record<ReminderKind, string> = {
   compact:
-    "[regent: Your context was compacted. This is what regent keeps for you, so the compaction loses none of it.]",
+    "[regent: Your context was compacted. This is what Regent keeps for you, so the compaction loses none of it.]",
   clear:
-    "[regent: Your session was cleared. This is what regent keeps for you, so the new session starts with it.]",
-  reseed: "[regent: This is what regent keeps for you, so the new session starts with it.]",
+    "[regent: Your session was cleared. This is what Regent keeps for you, so the new session starts with it.]",
+  reseed: "[regent: This is what Regent keeps for you, so the new session starts with it.]",
 };
 
 /**
- * The reminder for the Thread, or undefined when there is nothing to keep: no Role instructions,
- * no Request it serves, and no open Request it sent. The Delegate guidance alone is not worth a
- * reminder, since every Adapter already shows it in the agent's instructions, which compaction
+ * The reminder for the Thread, or undefined when there is nothing to keep: no role instructions,
+ * no Request it serves, and no open Request it sent. The delegate guidance alone is not worth a
+ * reminder, since every adapter already shows it in the agent's instructions, which compaction
  * keeps.
  */
 export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   sql: SqlClient.SqlClient,
-  /** For the Delegate guidance: the Thread's Harness's own subagent tool. */
+  /** For the delegate guidance: the Thread's harness's own subagent tool. */
   harnesses: HarnessRegistry,
   input: { readonly threadId: string; readonly kind: ReminderKind },
 ) {
@@ -124,15 +124,15 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
         const members = open.get(batch.batch_id) ?? [];
         const wakes =
           batch.wake_policy === "all"
-            ? "Their Replies Wake you once, when all have ended."
-            : "Each Reply Wakes you.";
+            ? "Their Replies wake you once, when all have ended."
+            : "Each Reply wakes you.";
         return [
           `- Batch ${batch.batch_id}, wake ${batch.wake_policy}: ${members.length} of its ${batch.size} Requests ${members.length === 1 ? "is" : "are"} still open. ${wakes}`,
           ...members.map((member) => line(member, "  ")),
         ];
       }),
     ];
-    parts.push(["Your open Requests. Their Replies Wake you; don't poll:", ...lines].join("\n"));
+    parts.push(["Your open Requests. Their Replies wake you; don't poll:", ...lines].join("\n"));
   }
   return `<regent-context>\n${parts.join("\n\n")}\n</regent-context>`;
 });

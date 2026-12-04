@@ -1,6 +1,6 @@
 /**
- * Delegate with implicit Reply in a shared Workspace (#48), driven over the Daemon socket as the
- * CLI and the Adapters drive it. Fake Drivers play pi, Codex, and Headless Claude; the Adapter
+ * Delegate with implicit Reply in a shared workspace (#48), driven over the daemon socket as the
+ * CLI and the adapters drive it. Fake drivers play pi, Codex, and headless Claude; the adapter
  * plugin's real hook script reports Claude's turns.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -12,7 +12,7 @@ import { crashImage, tempStateDir } from "./harness.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { type DelegateFixture, hooksOf, setupDelegate, single } from "./delegateFixture.ts";
 
-/** A pi Parent with a live process and Adapter. */
+/** A pi parent with a live process and adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
@@ -43,13 +43,13 @@ const piTurn = (
 
 describe("Delegate", () => {
   it.effect(
-    "a pi Parent delegates to a pi Child and its final message Wakes the Parent as the Reply",
+    "a pi parent delegates to a pi child and its final message wakes the parent as the Reply",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
         const { regent, pi } = fixture;
         const parent = yield* piParent(fixture);
-        // The Parent's own turn ends; it is idle when the Reply comes.
+        // The parent's own turn ends; it is idle when the Reply comes.
         const reply = yield* parent.link.delegate({
           task: "Count the files in src.\nThen report.",
         });
@@ -57,7 +57,7 @@ describe("Delegate", () => {
         expect(field(reply.text, "status")).toBe("started");
         expect(field(reply.text, "thread")).toBe("general-1");
         expect(field(reply.text, "next")).toBe(
-          "Its Reply will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.",
+          "Its Reply will wake you. Do not poll or wait. Continue other work, and end your turn when none is left.",
         );
         const requestId = field(reply.text, "request_id")!;
         yield* piTurn(parent.process, "Delegated.");
@@ -97,7 +97,7 @@ describe("Delegate", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a Reply never spends the Parent's Wake budget", () =>
+  it.effect("a Reply never spends the parent's Wake budget", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
       const parent = yield* piParent(fixture);
@@ -118,7 +118,7 @@ describe("Delegate", () => {
   );
 
   it.effect(
-    "The user's Delegate with no Parent creates a parentless Child whose Reply goes to their Inbox",
+    "The user's delegate with no parent creates a parentless child whose Reply goes to their inbox",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
@@ -152,7 +152,7 @@ describe("Delegate", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("The user's Delegate with --parent sends the Reply to the Parent", () =>
+  it.effect("The user's delegate with --parent sends the Reply to the parent", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ project: "max_live_children = 1" });
       const parent = yield* piParent(fixture);
@@ -185,7 +185,7 @@ describe("Delegate", () => {
 });
 
 describe("the implicit Reply's holds", () => {
-  it.effect("a Child with its own open Delegate replies only after its grandchild's Reply", () =>
+  it.effect("a child with its own open delegate replies only after its grandchild's Reply", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { regent, pi } = fixture;
@@ -211,7 +211,7 @@ describe("the implicit Reply's holds", () => {
       yield* fixture.drain();
       expect(leafProcess.prompts).toHaveLength(1);
       yield* piTurn(leafProcess, "Leaf result.");
-      // The grandchild's Reply Wakes mid; mid's next completed turn is its Reply.
+      // The grandchild's Reply wakes mid; mid's next completed turn is its Reply.
       yield* fixture.drain();
       expect(midProcess.prompts).toHaveLength(2);
       expect(midProcess.prompts[1]).toContain("Leaf result.");
@@ -253,7 +253,7 @@ describe("the implicit Reply's holds", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a turn the user typed in the Attached Child is never its Reply", () =>
+  it.effect("a turn the user typed in the attached child is never its Reply", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
@@ -281,7 +281,7 @@ describe("the implicit Reply's holds", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("archiving the Child fails its Request, and the Parent hears why", () =>
+  it.effect("archiving the child fails its Request, and the parent hears why", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const parent = yield* piParent(fixture);
@@ -314,8 +314,8 @@ describe("the implicit Reply's holds", () => {
   );
 });
 
-describe("a Claude Child", () => {
-  /** A Claude Child of a pi Parent, with its first prompt delivered to its process. */
+describe("a Claude child", () => {
+  /** A Claude child of a pi parent, with its first prompt delivered to its process. */
   const claudeChild = (fixture: DelegateFixture) =>
     Effect.gen(function* () {
       const parent = yield* piParent(fixture);
@@ -334,7 +334,7 @@ describe("a Claude Child", () => {
       return { parent, result, process, hooks: hooksOf(process) };
     });
 
-  it.effect("replies to a pi Parent once the SDK result confirms the Stop", () =>
+  it.effect("replies to a pi parent once the SDK result confirms the Stop", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { parent, process, hooks, result } = yield* claudeChild(fixture);
@@ -431,7 +431,7 @@ describe("a Claude Child", () => {
 });
 
 describe("Delegate refusals", () => {
-  it.effect("max_live_children refuses an agent's Delegate and says how to free room", () =>
+  it.effect("max_live_children refuses an agent's delegate and says how to free room", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ project: "max_live_children = 1" });
       const parent = yield* piParent(fixture);
@@ -440,11 +440,11 @@ describe("Delegate refusals", () => {
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain("max_live_children (1)");
       expect(refused.text).toContain("general-1");
-      expect(refused.text).toContain("Archive finished Children");
+      expect(refused.text).toContain("Archive finished children");
     }).pipe(Effect.scoped),
   );
 
-  it.effect("max_delegate_depth refuses a Child too far below a parentless Thread", () =>
+  it.effect("max_delegate_depth refuses a child too far below a parentless Thread", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "max_delegate_depth = 1\n" });
       const parent = yield* piParent(fixture);
@@ -454,7 +454,7 @@ describe("Delegate refusals", () => {
       const refused = yield* (yield* fixture.linkOf(midProcess)).delegate({ task: "Deeper." });
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain("max_delegate_depth (1)");
-      // The user's own Delegate under mid is not limited.
+      // The user's own delegate under mid is not limited.
       const human = single(
         (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
@@ -466,7 +466,7 @@ describe("Delegate refusals", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses an override the Role does not allow, naming what it allows", () =>
+  it.effect("refuses an override the role does not allow, naming what it allows", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         roles: { reviewer: 'description = "Reviews."\noverridable = ["model"]\n' },
@@ -488,7 +488,7 @@ describe("Delegate refusals", () => {
   );
 
   it.effect(
-    "refuses an explicit broader Permission mode, and steps a Role's broader mode down",
+    "refuses an explicit broader permission mode, and steps a role's broader mode down",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({
@@ -514,23 +514,23 @@ describe("Delegate refusals", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses an isolated Workspace outside a git repo, and creates no Thread", () =>
+  it.effect("refuses an isolated workspace outside a git repo, and creates no Thread", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const parent = yield* piParent(fixture);
       const refused = yield* parent.link.delegate({ task: "Go.", isolation: "isolated" });
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain(
-        "is not a git repository, so it cannot get an isolated Workspace",
+        "is not a git repository, so it cannot get an isolated workspace",
       );
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual(["lead"]);
     }).pipe(Effect.scoped),
   );
 });
 
-describe("the Wake budget and Parents", () => {
+describe("the Wake budget and parents", () => {
   it.effect(
-    "The user speaking to a Parent resets its Child's budget and releases what it held",
+    "The user speaking to a parent resets its child's budget and releases what it held",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
@@ -542,7 +542,7 @@ describe("the Wake budget and Parents", () => {
         const kidProcess = yield* fixture.processOf(pi, kid.id);
         yield* fixture.drain();
         expect(kidProcess.prompts).toHaveLength(1);
-        // The Request spent kid's one Wake. It holds the Parent's next plain Message.
+        // The Request spent kid's one wake. It holds the parent's next plain Message.
         yield* piTurn(kidProcess, "half", "interrupted");
         const held = yield* parent.link.send({ to: "kid", body: "Also this." });
         expect(held.text).toMatch(/^Held:/);
@@ -554,9 +554,9 @@ describe("the Wake budget and Parents", () => {
       }).pipe(Effect.scoped),
   );
 
-  // #103: a turn the user types in a Codex TUI comes as the Driver's `turn-started`, not a Message.
+  // #103: a turn the user types in a Codex TUI comes as the driver's `turn-started`, not a Message.
   it.effect(
-    "a turn the user types to a Codex Parent releases what its Child held, and delivers it",
+    "a turn the user types to a Codex parent releases what its child held, and delivers it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
@@ -588,9 +588,9 @@ describe("the Wake budget and Parents", () => {
   );
 });
 
-describe("Delegate across a Daemon crash", () => {
+describe("Delegate across a daemon crash", () => {
   it.effect(
-    "a Child created just before a crash gets its Request once, and its Reply reaches the Parent",
+    "a child created just before a crash gets its Request once, and its Reply reaches the parent",
     () =>
       Effect.gen(function* () {
         const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };

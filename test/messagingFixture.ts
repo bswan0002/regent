@@ -1,6 +1,6 @@
 /**
- * Messaging scenario: two Projects (alpha and beta) of pi Threads, with every Harness on one fake
- * Driver so Threads of different Harnesses exchange Messages. For the messaging, channel server,
+ * Messaging scenario: two projects (alpha and beta) of pi Threads, with every harness on one fake
+ * driver so Threads of different harnesses exchange Messages. For the messaging, channel server,
  * and pi extension tests.
  */
 import * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ const PROJECT = `[defaults]\nharness = "pi"\nmodel = "${MODEL}"\n`;
 
 export const setupMessagingWith = (
   piOptions: FakeDriverOptions = {},
-  /** Reuse a root and state directory, to boot a second Daemon on them. */
+  /** Reuse a root and state directory, to boot a second daemon on them. */
   dirs?: { readonly root: string; readonly stateDir: string },
 ) =>
   Effect.gen(function* () {
@@ -25,7 +25,7 @@ export const setupMessagingWith = (
     const fake = world.pi;
     const { dispatch, query } = world;
 
-    /** Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249). */
+    /** Queries, and the daemon commands no verb runs. Verbs run through `verbs` (#249). */
     const regent = {
       archive: world.regent.archive,
       show: world.regent.show,
@@ -37,7 +37,7 @@ export const setupMessagingWith = (
         dispatch("human.inbox.read", { messageIds }),
     };
 
-    /** Wakes a Thread with a Message from the user, so it has a process and a Lease. */
+    /** Wakes a Thread with a Message from the user, so it has a process and a lease. */
     const wake = (threadId: string) => world.wake(fake, threadId);
 
     return {
