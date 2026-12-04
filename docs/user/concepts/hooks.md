@@ -10,11 +10,11 @@ Each hook names the event it runs on:
 - **`post-settle`** and **`post-unsettle`** run after a Thread is [settled](../reference/glossary.md#settled) or back in play.
 - **`post-attach`** and **`post-detach`** run after the Thread's TUI opens or closes.
 - **`post-parent-attach`** and **`post-parent-detach`** run for each [child](../reference/glossary.md#child) when its [parent](../reference/glossary.md#parent)'s TUI opens or closes.
-- **`post-request-end`** runs after a Request the Thread serves ends.
+- **`post-request-end`** runs after a [Request](../reference/glossary.md#request) the Thread serves ends.
 - **`post-attention`** runs after an [attention item](../reference/glossary.md#attention-item) opens.
-- **`pre-start`** runs before a new Thread's first turn, which waits for it. If it [attaches](../reference/glossary.md#attach) the Thread, the first turn runs in that TUI.
+- **`pre-start`** runs before a new Thread's first turn, which waits for it. It can't stop the Thread. If it [attaches](../reference/glossary.md#attach) the Thread, the first turn runs in that TUI.
 
-A hook reads JSON about the event on stdin, such as the Thread and the Request that ended. It runs in the Thread's workspace. [Config files](../reference/config.md#hooks) gives each event's JSON.
+A hook reads JSON about the event on stdin, such as the Thread and the Request that ended. It runs in the Thread's [workspace](../reference/glossary.md#workspace). [Config files](../reference/config.md#hooks) gives each event's JSON.
 
 Hooks come from `config.toml` for every Thread, a [project](../reference/glossary.md#project) file for that project's Threads, and a [role](../reference/glossary.md#role) for the Threads started from it. All of them run. A repository's `.regent.toml` can't define one, so cloning a repository never runs its code.
 
@@ -22,7 +22,7 @@ Hooks come from `config.toml` for every Thread, a [project](../reference/glossar
 
 A hook's `regent` commands act as `hook:<name>`, not as you or an agent. A hook can attach, [detach](../reference/glossary.md#detach), archive, send, [delegate](../reference/glossary.md#delegate), and stop. It can't answer an [approval](../reference/glossary.md#approval) or a [question](../reference/glossary.md#question), or reset a Wake budget: only you unblock agents. Its Messages use up the receiving Thread's Wake budget, as an agent's do.
 
-A Thread a hook creates gets a [permission mode](../reference/glossary.md#permission-mode) no broader than that of the Thread whose event ran the hook, so an agent can't gain a mode through a hook. A hook's delegate counts toward its parent's limits. Without a parent, only its failure or cancel reaches your [inbox](../reference/glossary.md#inbox).
+A Thread a hook creates gets a [permission mode](../reference/glossary.md#permission-mode) no broader than that of the Thread whose event ran the hook, so an agent can't gain a mode through a hook. Your own events, such as your attach, leave it uncapped. A hook's delegate counts toward its parent's limits. Without a parent, only its failure or cancel reaches your [inbox](../reference/glossary.md#inbox).
 
 A hook never takes over your screen: its `regent attach` doesn't take focus.
 
@@ -36,15 +36,11 @@ A hook can run twice for one event if the [daemon](../reference/glossary.md#daem
 
 ## Settle a worker when it replies
 
-This `post-request-end` hook, in a worker's role, settles the worker once it replies. A failed or cancelled Request leaves it in sight. A follow-up Message brings it back:
-
-<<< @/examples/hooks/settle-when-replied.sh{sh}
-
-Archive the worker once you've merged its branch.
+A `post-request-end` hook in a worker's role can run `regent settle --if-idle` once the worker replies, as [Compose workflows](../guides/compose-workflows.md#_6-work-in-another-project) shows. A follow-up Message brings it back.
 
 ## When hooks fail or loop
 
-A hook that fails, or runs past its time limit, raises one attention item for that hook and Thread, which clears when the hook next succeeds there. When hooks keep causing each other, Regent stops after a few levels, which the JSON's `depth` counts, and raises an item that names the chain.
+A hook that fails, or runs past its time limit, raises one attention item, which clears when the hook next succeeds on that Thread. When hooks keep causing each other, Regent stops after a few levels, which the JSON's `depth` counts, and raises an item that names the chain.
 
 ## What you can do
 

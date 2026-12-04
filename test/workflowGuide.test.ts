@@ -451,6 +451,18 @@ describe("settle-when-replied.sh, against a fake regent", () => {
       expect(regent.calls()).toEqual([]);
     }).pipe(Effect.scoped),
   );
+
+  it.effect("fails on input it can't read, so regent reports the hook", () =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* againstFakes(
+        example("hooks", "settle-when-replied.sh"),
+        {},
+        { input: "not json\n" },
+      );
+      expect(run.code).not.toBe(0);
+      expect(regent.calls()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("nudge-stalled.sh, against a fake regent", () => {

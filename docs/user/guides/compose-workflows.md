@@ -114,7 +114,7 @@ A Codex agent's sandbox keeps the `regent` command from reaching the [daemon](..
 
 The child's Reply wakes the orchestrator, which also gets a notice of who created the child. Any flag after the task goes to `regent delegate`, such as `--role`. To try it yourself, run `regent delegate-to <project> "<task>"`.
 
-The role's `post-request-end` hook [settles](../reference/glossary.md#settled) an implementor once it replies, so `regent list` leaves it out. A failed or cancelled Request leaves it in sight. A follow-up Message wakes it and brings it back:
+Delegate a task to an implementor, as `regent delegate --role implementor "<task>"` does, and the role's `post-request-end` hook [settles](../reference/glossary.md#settled) it once it replies, so `regent list` leaves it out. If it still has work, such as an open Request of its own, it stays in play. A failed or cancelled Request leaves it in sight. A follow-up Message wakes it and brings it back:
 
 <<< @/examples/hooks/settle-when-replied.sh{sh}
 

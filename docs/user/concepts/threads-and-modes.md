@@ -33,7 +33,7 @@ If a Thread can't continue on its own, such as when its harness session is gone,
 | ------------------------------------------------ | ------------------------------------------ |
 | Create a Thread, optionally with a first Message | `regent new [message]`                     |
 | Create one and open it straight in its TUI       | `regent new --attach`                      |
-| See every Thread                                 | `regent list`                              |
+| See every Thread in play                         | `regent list`                              |
 | Read one Thread's record                         | `regent show <thread>`                     |
 | See what a Thread is doing                       | `regent peek <thread>`                     |
 | Take over in the native TUI                      | `regent attach <thread>`                   |
@@ -46,7 +46,7 @@ To say something to a Thread you peek at, use `regent send`. See [Messages, Requ
 
 A stopped Thread is idle, not gone. Its [inbox](../reference/glossary.md#inbox) waits until you next message it.
 
-A settled Thread is done for now. `regent list` leaves it out, but it keeps its name, workspace, and any open TUI. A Message that wakes it, your attach, or `regent unsettle` brings it back. Settle a Thread you may follow up with, such as a worker whose branch isn't merged yet.
+A [settled](../reference/glossary.md#settled) Thread is done for now. `regent list` leaves it out until you add `--settled`, but it keeps its name, workspace, and any open TUI. A Message that wakes it, your attach, or `regent unsettle` brings it back. Settle a Thread you may follow up with, such as a worker whose branch isn't merged yet.
 
 An archived Thread is never deleted, and never comes back. `regent show` still reads it, and its name is free for a new Thread. Archive it once you're finished with it.
 

@@ -4,6 +4,7 @@
 # so regent left it live. A follow-up Message wakes it and puts it back in play.
 set -eu
 input=$(cat)
-[ "$(printf '%s' "$input" | jq -r .request.state)" = replied ] || exit 0
+state=$(printf '%s' "$input" | jq -r .request.state)
+[ "$state" = replied ] || exit 0
 id=$(printf '%s' "$input" | jq -r .thread.id)
 regent settle --if-idle "$id" || [ $? -eq 2 ]
