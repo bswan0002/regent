@@ -249,6 +249,39 @@ describe("a daemon that crashed", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("keeps an attach whose wrapper claimed it and still runs, for its TUI (#521)", () =>
+    Effect.gen(function* () {
+      const daemons = yield* restartable();
+      const { thread } = yield* daemons.first.idleThread;
+      const before = daemons.first.layout.opens.length;
+      yield* daemons.first.verbs.human.attach({ thread: { ref: thread.id } });
+      yield* daemons.first.layout.opened(before + 1);
+      const wrapper = daemons.first.wrapperFor(daemons.first.layout.opens.at(-1)!.request);
+      // The wrapper, this process, claimed the attach and has not started its TUI yet.
+      yield* wrapper.ready();
+
+      const next = yield* daemons.crash();
+
+      const kept = yield* next.regent.show(thread.id);
+      expect(kept.attach).toMatchObject({ status: "opening" });
+      expect(kept.lease).toMatchObject({ holder: "attached", pid: process.pid });
+      // Its TUI starts on the new daemon, as the wrapper reports it there.
+      yield* next.dispatch(
+        "attach.started",
+        {
+          attachId: wrapper.attachId,
+          token: wrapper.env.REGENT_TOKEN,
+          pid: process.pid,
+          processStart: processStart(process.pid)!,
+        },
+        thread.id,
+      );
+      yield* next.drain();
+      expect((yield* next.regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+      expect(next.fake.processes).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("watches a running attach that a build without its watch left behind", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
