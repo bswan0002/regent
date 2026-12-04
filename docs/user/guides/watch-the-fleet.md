@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s Threads at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Opening a Thread is the only change `regent tui` makes.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Opening, settling, and unsettling a Thread are the only changes `regent tui` makes.
 
 ## 1. Open the tree
 
@@ -14,19 +14,21 @@ Regent fleet · Project demo
       general-1   general   claude   headless  working              0               Add tests for the date parser in src/dates.ts. · 4m from demo/lead
       reviewer-1  reviewer  claude   headless  blocked-on-approval  0           !1  Review the date parser tests · 1m from demo/lead
 
-Attention: 1 open  ·  ↑↓ move  ←→ collapse  space toggle  p scope  a archived  ⏎ open  v peek  q quit
+Attention: 1 open  ·  ⏎ open  v peek  s settle  u unsettle  ↑↓ move  ←→ space fold  a archived  p scope  q quit
 ```
 
 Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live.
 
-| Column      | What it shows                                                                                                                                                                                                                  |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `MODE`      | `headless` or `attached`. An archived Thread that still needs you shows `archived · workspace kept` or `archived · needs you`, and `a` shows the rest as `archived`. See [Threads and modes](../concepts/threads-and-modes.md) |
-| `STATE`     | `working`, `waiting`, `idle`, `cut-off`, or `blocked-on-approval`                                                                                                                                                              |
-| `INBOX`     | Messages waiting for the Thread, and how many its [Wake budget](../concepts/messages-and-delegation.md#the-wake-budget-stops-runaway-loops) holds                                                                              |
-| `WORKSPACE` | The branch of an isolated workspace, with its state, such as `(kept)`, unless it's ready. The column shows only when some Thread has one                                                                                       |
-| `!`         | Open [attention items](../concepts/attention-and-inbox.md) for the Thread                                                                                                                                                      |
-| `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                                                                                                         |
+[Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one dim line under it, such as `▸ 3 settled`, and a project's settled top-level Threads become a `▸ settled (2)` group at its bottom. Select the line and press → or Space to list them. A settled parent with a child still in play keeps its row, dimmed.
+
+| Column      | What it shows                                                                                                                                                                                                                                                     |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MODE`      | `headless` or `attached`, or `settled` for a settled Thread. An archived Thread that still needs you shows `archived · workspace kept` or `archived · needs you`, and `a` shows the rest as `archived`. See [Threads and modes](../concepts/threads-and-modes.md) |
+| `STATE`     | `working`, `waiting`, `idle`, `cut-off`, or `blocked-on-approval`                                                                                                                                                                                                 |
+| `INBOX`     | [Messages](../reference/glossary.md#message) waiting for the Thread, and how many its [Wake budget](../concepts/messages-and-delegation.md#the-wake-budget-stops-runaway-loops) holds                                                                             |
+| `WORKSPACE` | The branch of an isolated workspace, with its state, such as `(kept)`, unless it's ready. The column shows only when some Thread has one                                                                                                                          |
+| `!`         | Open [attention items](../concepts/attention-and-inbox.md) for the Thread                                                                                                                                                                                         |
+| `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                                                                                                                                            |
 
 The footer shows how many [attention items](../reference/glossary.md#attention-item) are open in the projects shown. While any are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
@@ -46,19 +48,21 @@ The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` bl
 
 ## 2. Move around
 
-| Key         | Action                                                                               |
-| ----------- | ------------------------------------------------------------------------------------ |
-| ↑ ↓, or k j | Select the previous or next Thread                                                   |
-| ←, or h     | Collapse the selected Thread, or go to its [parent](../reference/glossary.md#parent) |
-| →, or l     | Expand the selected Thread                                                           |
-| Space       | Collapse or expand the selected Thread                                               |
-| p           | Switch between this project and every project                                        |
-| a           | Show or hide the archived Threads that need nothing from you                         |
-| Enter       | Open the selected Thread                                                             |
-| v           | [Peek](../reference/glossary.md#peek) at the selected Thread                         |
-| q, or Esc   | Quit                                                                                 |
+| Key         | Action                                                                            |
+| ----------- | --------------------------------------------------------------------------------- |
+| ↑ ↓, or k j | Select the previous or next row                                                   |
+| ←, or h     | Collapse the selected row, or go to its [parent](../reference/glossary.md#parent) |
+| →, or l     | Expand the selected row                                                           |
+| Space       | Collapse or expand the selected row                                               |
+| s           | Settle the selected Thread and select the next one in play                        |
+| u           | Unsettle the selected Thread                                                      |
+| p           | Switch between this project and every project                                     |
+| a           | Show or hide the archived Threads that need nothing from you                      |
+| Enter       | Open the selected Thread, or expand a settled line                                |
+| v           | [Peek](../reference/glossary.md#peek) at the selected Thread                      |
+| q, or Esc   | Quit                                                                              |
 
-You can also click. A click on a Thread opens it, as Enter does, and a click on a project collapses or expands it. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
+You can also click. A click on a Thread opens it, as Enter does, and a click on a project or a settled line collapses or expands it. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
 
 ## 3. Open a Thread
 
@@ -70,7 +74,13 @@ Select a Thread and press `v`. Peek floats over the tree's tab and follows the T
 
 Outside Rex, the TUI can't float peek. Run `regent peek <thread>` in another terminal instead.
 
-## 5. List the open Requests
+## 5. Settle what's done
+
+Press `s` to settle the selected Thread when you're done with it for now. It folds away, unless a child is still in play, and the selection moves to the next Thread in play, so you can work down the tree. A Thread that is mid-turn or has work outstanding stays, and the line under the footer says why.
+
+Press `u` on a settled Thread to put it back in the tree. A Message that wakes it, or opening it, puts it back too.
+
+## 6. List the open Requests
 
 The tree shows the Request each Thread serves. To see every open Request in one list, including [questions](../reference/glossary.md#question), run:
 
@@ -87,7 +97,7 @@ question-…  demo/general-1  demo/lead        open   30s  Should the parser acc
 
 Add `--all` to include Requests that ended. For an ended Request, AGE says how long it ran, such as `ran 39s`.
 
-## 6. Act on what you see
+## 7. Act on what you see
 
 The TUI never stops, archives, messages, approves, or answers. Do those from another pane, or from the Thread's own TUI:
 
