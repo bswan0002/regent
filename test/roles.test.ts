@@ -501,4 +501,32 @@ describe("Role instructions", () => {
       expect(fake.prompts[1]).toBe("And PR 8.");
     }),
   );
+
+  it.effect("are the role's as the config sets them when the first prompt is sent (#497)", () =>
+    Effect.gen(function* () {
+      const { create, writeRole, dispatch, fake, world } = yield* setup;
+      writeRole("reviewer", `instructions = "Review carefully."\n`);
+      const thread = yield* create({ role: "reviewer" });
+      writeRole("reviewer", `instructions = "Review quickly."\n`);
+      yield* dispatch("message.send", { body: "Review PR 7." }, thread.id);
+      yield* world.drain();
+      expect(fake.prompts[0]).toBe(
+        `<regent-role name="reviewer">\nReview quickly.\n</regent-role>\n\nReview PR 7.`,
+      );
+    }),
+  );
+
+  it.effect("fall back to the Thread's copy while its role is disabled (#497)", () =>
+    Effect.gen(function* () {
+      const { create, writeRole, dispatch, fake, world } = yield* setup;
+      writeRole("reviewer", `instructions = "Review carefully."\n`);
+      const thread = yield* create({ role: "reviewer" });
+      writeRole("reviewer", `instructions = "Review quickly."\ncolour = "red"\n`);
+      yield* dispatch("message.send", { body: "Review PR 7." }, thread.id);
+      yield* world.drain();
+      expect(fake.prompts[0]).toBe(
+        `<regent-role name="reviewer">\nReview carefully.\n</regent-role>\n\nReview PR 7.`,
+      );
+    }),
+  );
 });

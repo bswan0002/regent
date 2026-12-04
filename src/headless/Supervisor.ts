@@ -633,7 +633,6 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       token,
       headless: true,
       thread: threadEnv(role.env),
-      roleEnv: role.env,
     });
     // Read before the process writes, for the divergence check (amendment 5 of #1).
     const tipAt =

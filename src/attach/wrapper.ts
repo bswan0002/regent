@@ -80,8 +80,8 @@ export interface Claimed {
   readonly attachId: string;
   readonly token: string;
   readonly launch: WrapperLaunch;
-  /** The Thread's launch environment, from the daemon (`AttachLaunchEnv`). */
-  readonly env: Readonly<Record<string, string>>;
+  /** The Thread's launch environment, and the names its role sets, from the daemon (`AttachLaunchEnv`). */
+  readonly env: typeof AttachLaunchEnv.result.Type;
   readonly attach: AttachResult;
 }
 
@@ -147,11 +147,12 @@ export const claimAsked = Effect.fn("wrapper.claimAsked")(function* (
         (error) => new WrapperFailed({ detail: `Regent refused the attach: ${error.message}` }),
       ),
     );
-  const { env } = yield* daemon.query(AttachLaunchEnv, { threadId, attachId, token }).pipe(
+  // A daemon older than this wrapper has no such query: only `regent daemon restart` helps.
+  const env = yield* daemon.query(AttachLaunchEnv, { threadId, attachId, token }).pipe(
     Effect.mapError(
       (error) =>
         new WrapperFailed({
-          detail: `Regent did not send the Thread's environment: ${error.message}`,
+          detail: `Regent did not send the Thread's environment: ${error.message}${error.message.includes("has no query named") ? " Run `regent daemon restart` once its Threads are idle." : ""}`,
         }),
     ),
   );
@@ -302,8 +303,8 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, 
     socketPath: paths.socket,
     token: claimed.token,
     headless: false,
-    thread: claimed.env,
-    roleEnv: claimed.launch.env,
+    thread: claimed.env.env,
+    roleNames: claimed.env.roleNames,
     // This process's env is the pane the TUI runs in, so its terminal and pane variables are the
     // TUI's own. Nothing else of it is: not its PATH, which in a layout's pane is Rex's (#497).
     pane: paneEnv(process.env),

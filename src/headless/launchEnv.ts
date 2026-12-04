@@ -77,14 +77,14 @@ export const launchEnv = (input: {
   readonly headless: boolean;
   /** The Thread's environment, from the daemon (`threadEnv`). */
   readonly thread: Readonly<Record<string, string>>;
-  /** The role's `[launch] env`, already in `thread`; a pane variable it names is not taken. */
-  readonly roleEnv: Readonly<Record<string, string>>;
   /** For an attached TUI: the variables of the pane it runs in (`paneEnv`). */
   readonly pane?: Readonly<Record<string, string>>;
+  /** The variables the role's `[launch] env` names, already in `thread`: the pane's do not win. */
+  readonly roleNames?: ReadonlyArray<string>;
 }): Record<string, string> => {
   const pane: Record<string, string> = {};
   for (const [name, value] of Object.entries(input.pane ?? {})) {
-    if (name !== "PATH" && !Object.hasOwn(input.roleEnv, name)) pane[name] = value;
+    if (name !== "PATH" && !(input.roleNames ?? []).includes(name)) pane[name] = value;
   }
   return {
     ...input.thread,

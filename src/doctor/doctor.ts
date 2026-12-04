@@ -132,6 +132,10 @@ interface ToolPath {
   readonly name: string;
 }
 
+/** The end of a fix that puts a tool on the daemon's PATH. */
+const ON_DAEMON_PATH =
+  "put it on PATH in your shell profile, then run `regent daemon stop` so the next daemon reads that PATH.";
+
 const toolPath = (host: DoctorHost, daemonPath: string | undefined): ToolPath =>
   daemonPath === undefined
     ? { env: host.env, name: "this shell's PATH (no daemon reported its own)" }
@@ -143,17 +147,16 @@ const toolPath = (host: DoctorHost, daemonPath: string | undefined): ToolPath =>
  */
 const gitCheck = Effect.fn("doctor.gitCheck")(function* (
   host: DoctorHost,
-  projects: ReadonlyArray<Config.Project>,
+  wtProjects: ReadonlyArray<string>,
   where: ToolPath,
 ) {
-  const wtProjects = projects.filter(usesWtPreset).map((project) => project.name);
   const run = yield* runCommand({ ...host, env: where.env }, "git", ["--version"]);
   if (run._tag === "Missing") {
     return {
       id: "git",
       status: "warn",
       summary: `git is not on ${where.name}, so no delegate can get an isolated workspace.`,
-      fix: "Install git, for example `brew install git`, and put it on PATH in your shell profile, then run `regent daemon stop` so the next daemon reads that PATH.",
+      fix: `Install git, for example \`brew install git\`, and ${ON_DAEMON_PATH}`,
     } satisfies Check;
   }
   const version = run._tag === "Ran" && run.code === 0 ? parseVersion(run.output) : undefined;
@@ -183,12 +186,7 @@ const gitCheck = Effect.fn("doctor.gitCheck")(function* (
 });
 
 /** `wt` on the daemon's PATH, which the wt preset runs (#497). Only when a project uses it. */
-const wtCheck = (
-  host: DoctorHost,
-  projects: ReadonlyArray<Config.Project>,
-  where: ToolPath,
-): ReadonlyArray<Check> => {
-  const wtProjects = projects.filter(usesWtPreset).map((project) => project.name);
+const wtCheck = (wtProjects: ReadonlyArray<string>, where: ToolPath): ReadonlyArray<Check> => {
   if (wtProjects.length === 0) return [];
   const path = findOnPath("wt", where.env);
   return [
@@ -197,7 +195,7 @@ const wtCheck = (
           id: "wt",
           status: "warn",
           summary: `wt is not on ${where.name}, so the wt preset fails for ${wtProjects.join(", ")}.`,
-          fix: "Install Worktrunk, for example `brew install worktrunk`, and put `wt` on PATH in your shell profile, then run `regent daemon stop` so the next daemon reads that PATH.",
+          fix: `Install Worktrunk, for example \`brew install worktrunk\`, and ${ON_DAEMON_PATH}`,
         }
       : { id: "wt", status: "ok", summary: `wt (${path}), first on ${where.name}.` },
   ];
@@ -234,14 +232,13 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
   return { check: describeDaemon(host, socket, read), path };
 });
 
-/** The daemon's check, from what `readDaemon` read. */
 const describeDaemon = (
   host: DoctorHost,
   socket: string,
-  welcome: Effect.Success<ReturnType<typeof readDaemon>>,
+  read: Effect.Success<ReturnType<typeof readDaemon>>,
 ): Check => {
-  if (welcome._tag === "Failure") {
-    const error = welcome.failure;
+  if (read._tag === "Failure") {
+    const error = read.failure;
     switch (error._tag) {
       case "DaemonUnreachable":
         return error.reason === "other"
@@ -279,7 +276,7 @@ const describeDaemon = (
         } satisfies Check;
     }
   }
-  if (Option.isNone(welcome.success)) {
+  if (Option.isNone(read.success)) {
     return {
       id: "daemon",
       status: "fail",
@@ -287,7 +284,7 @@ const describeDaemon = (
       fix: checkLogFix(host),
     } satisfies Check;
   }
-  const daemon = welcome.success.value.welcome;
+  const daemon = read.success.value.welcome;
   const running = `Daemon pid ${daemon.pid} on ${socket}, protocol ${daemon.protocol}, build ${describeBuild(daemon.build)}`;
   const cli = describeBuild(host.build);
   switch (orderBuilds(daemon.build, host.build)) {
@@ -350,6 +347,7 @@ export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
   harnesses: ReadonlyArray<HarnessDefinition> = BUILT_IN_HARNESSES,
 ) {
   const projects = Config.load(host.configDir).projects;
+  const wtProjects = projects.filter(usesWtPreset).map((project) => project.name);
   // A project that names no harness gets the first, as a Thread created in it does.
   const defaults = new Set(
     projects.map((project) => project.defaults.harness ?? harnesses[0]?.name),
@@ -362,12 +360,11 @@ export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
         { concurrency: "unbounded" },
       ),
       rexCheck(host),
-      // git and wt are checked on the PATH the daemon reports.
       daemonCheck(host).pipe(
         Effect.flatMap((daemon) => {
           const where = toolPath(host, daemon.path);
-          return gitCheck(host, projects, where).pipe(
-            Effect.map((git) => [daemon.check, [git, ...wtCheck(host, projects, where)]] as const),
+          return gitCheck(host, wtProjects, where).pipe(
+            Effect.map((git) => [daemon.check, [git, ...wtCheck(wtProjects, where)]] as const),
           );
         }),
       ),

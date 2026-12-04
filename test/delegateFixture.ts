@@ -191,6 +191,7 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       root,
       configDir: world.configDir,
       stateDir: world.stateDir,
+      writeRole: world.writeRole,
       alpha,
     };
   });

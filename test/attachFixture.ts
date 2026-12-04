@@ -341,7 +341,7 @@ export const setupAttach = ({
         /** The Thread's launch environment the daemon sent the wrapper (`attach.launch-env`). */
         get threadEnv() {
           if (claimed === undefined) throw new Error("The wrapper has not claimed the attach yet.");
-          return claimed.env;
+          return claimed.env.env;
         },
         /** The env the wrapper gives the TUI, as the pi extension reads it, once it is ready. */
         get env() {

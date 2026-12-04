@@ -708,6 +708,8 @@ export interface TranslatorContext {
   readonly inbox: Inbox;
   readonly ledger: TurnLedger;
   readonly harnesses: HarnessRegistry;
+  /** Where Thread roles are read from now (#497). */
+  readonly configDir: string;
 }
 
 /**

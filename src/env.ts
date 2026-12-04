@@ -212,7 +212,7 @@ const TERMINAL_KIND_VARIABLES: ReadonlyArray<string> = [
  * a project's layout script uses.
  */
 export const paneEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
-  const names = new Set([...TERMINAL_KIND_VARIABLES, ...TERMINAL_PANE_VARIABLES, REX_SERVER]);
+  const names = new Set([...TERMINAL_KIND_VARIABLES, ...TERMINAL_PANE_VARIABLES]);
   const own: Record<string, string> = {};
   for (const [name, value] of Object.entries(env)) {
     if (value !== undefined && (names.has(name) || name.startsWith("REX_"))) own[name] = value;

@@ -46,10 +46,10 @@ describe("threadEnv (#497)", () => {
 
 describe("launchEnv", () => {
   const thread = threadEnv({ ROLE_VAR: "yes", REX_SERVER: "unix:///role" }, DAEMON);
-  const roleEnv = { ROLE_VAR: "yes", REX_SERVER: "unix:///role" };
+  const roleNames = ["ROLE_VAR", "REX_SERVER"];
 
   it("gives a headless process the Thread's environment and regent's variables", () => {
-    const env = launchEnv({ ...base, headless: true, thread, roleEnv });
+    const env = launchEnv({ ...base, headless: true, thread });
     expect(env).toMatchObject({
       PATH: DAEMON.PATH,
       ROLE_VAR: "yes",
@@ -66,7 +66,7 @@ describe("launchEnv", () => {
       ...base,
       headless: false,
       thread,
-      roleEnv,
+      roleNames,
       pane: { TERM: "xterm-rex", REX_BLOCK: "block:own", REX_SERVER: "unix:///own" },
     });
     expect(env["TERM"]).toBe("xterm-rex");
@@ -80,15 +80,15 @@ describe("launchEnv", () => {
       ...base,
       headless: false,
       thread,
-      roleEnv,
+      roleNames,
       pane: { PATH: "/usr/bin:/bin:/opt/homebrew/bin" },
     });
     expect(env["PATH"]).toBe(DAEMON.PATH);
   });
 
   it("gives the same environment headless and attached, apart from the pane and the mode", () => {
-    const headless = launchEnv({ ...base, headless: true, thread, roleEnv });
-    const attached = launchEnv({ ...base, headless: false, thread, roleEnv, pane: {} });
+    const headless = launchEnv({ ...base, headless: true, thread });
+    const attached = launchEnv({ ...base, headless: false, thread, roleNames, pane: {} });
     const { REGENT_HEADLESS: _, ...rest } = headless;
     expect(attached).toEqual(rest);
   });

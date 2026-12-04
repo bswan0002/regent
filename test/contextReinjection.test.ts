@@ -95,6 +95,17 @@ describe("a Claude Thread after compaction", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("gets its role's instructions as the config sets them now (#497)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ roles: { reviewer: REVIEWER_ROLE } });
+      const { hooks } = yield* claudeChild(fixture, "Review the diff.");
+      fixture.writeRole("reviewer", REVIEWER_ROLE.replace("Review strictly.", "Review gently."));
+      expect(yield* hooks.sessionStart("compact")).toContain(
+        '<regent-role name="reviewer">\nReview gently. Cite file and line.\n</regent-role>',
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("prints nothing for a Thread with nothing to keep", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();

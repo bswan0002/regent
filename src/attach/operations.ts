@@ -223,11 +223,6 @@ export const WrapperLaunch = Schema.Struct({
   command: Schema.String,
   args: Schema.Array(Schema.String),
   cwd: Schema.String,
-  /**
-   * The role's `[launch] env` (#64), already in the Thread's environment (`AttachLaunchEnv`): the
-   * wrapper takes no pane variable it names.
-   */
-  env: Schema.Record(Schema.String, Schema.String),
 });
 export type WrapperLaunch = typeof WrapperLaunch.Type;
 
@@ -254,12 +249,16 @@ export const DetachResult = Schema.Struct({
 /**
  * The Thread's launch environment (#497, `../headless/launchEnv.ts`), for the wrapper that took
  * the attach, which proves it with its token. A query, not part of `attach.wrapper-ready`'s
- * result, because the engine stores a command's result, and this holds the daemon's whole
- * environment, secrets and all.
+ * result, because the engine stores a command's result, and this holds the daemon's and the
+ * role's environment, secrets and all.
  */
 export const AttachLaunchEnv = queryOperation(ATTACH_LAUNCH_ENV, {
   input: Schema.Struct({ threadId: Schema.String, ...WrapperReport }),
-  result: Schema.Struct({ env: Schema.Record(Schema.String, Schema.String) }),
+  result: Schema.Struct({
+    env: Schema.Record(Schema.String, Schema.String),
+    /** The variables the role's `[launch] env` names, which the pane does not override. */
+    roleNames: Schema.Array(Schema.String),
+  }),
 });
 
 export const AttachStarted = commandOperation(ATTACH_STARTED, {

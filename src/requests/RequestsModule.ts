@@ -970,7 +970,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           if (options.harnesses.get(thread.harness)?.contextReinjection !== "adapter") {
             return { text: null };
           }
-          const text = yield* contextReminder(sql, options.harnesses, {
+          const text = yield* contextReminder(sql, options, {
             threadId: thread.thread_id,
             kind: input.kind,
           });

@@ -160,7 +160,7 @@ import { realDirectory } from "../config/Config.ts";
 import type { EvidenceSpec, HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach, resumeDetached } from "../attach/detach.ts";
-import { roleBlock, threadLaunchSettings } from "../roles/Roles.ts";
+import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import { threadEnv } from "./launchEnv.ts";
 import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
 import { isSameProcess } from "./processIdentity.ts";
@@ -764,7 +764,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const ledger = TurnLedger.make(sql, inbox, accounts, continuations);
   const translated: Record<string, CommandHandler> = {};
   for (const translate of options.turnTranslators) {
-    const commands = translate({ sql, decisions, inbox, ledger, harnesses: options.harnesses });
+    const commands = translate({
+      sql,
+      decisions,
+      inbox,
+      ledger,
+      harnesses: options.harnesses,
+      configDir: options.configDir,
+    });
     for (const [type, handler] of Object.entries(commands)) {
       // Two sources claiming one command would silently drop one's reports.
       if (type in translated) throw new Error(`Two turn translators handle ${type}.`);
@@ -831,7 +838,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       .sort((a, b) => a.at - b.at)
       .slice(-SEED_ENTRIES);
     // The Request it serves, role instructions included, survives the lost session too (#44).
-    const reminder = yield* contextReminder(sql, options.harnesses, {
+    const reminder = yield* contextReminder(sql, options, {
       threadId: thread.thread_id,
       kind: "reseed",
     });
@@ -1266,12 +1273,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
           const seeded = seed === null ? noted : `${seed}\n\n${noted}`;
           // The Thread's first Message opens with its role's instructions (#44, story 87).
-          const role = thread?.role ?? null;
-          const instructions = thread?.role_instructions ?? null;
-          const prompt =
-            role !== null && instructions !== null && !(yield* decisions.anyDelivered(threadId))
-              ? `${roleBlock(role, instructions)}\n\n${seeded}`
-              : seeded;
+          const role =
+            thread === undefined || (yield* decisions.anyDelivered(threadId))
+              ? undefined
+              : threadRoleBlock(options, thread);
+          const prompt = role === undefined ? seeded : `${role}\n\n${seeded}`;
           if ((yield* decisions.attachment(threadId)) !== undefined) {
             // Attached: through the TUI's adapter, the send recorded for the TUI's lease just
             // before the push. If it has no adapter, the Messages go back to the inbox, and the
@@ -1699,7 +1705,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const thread = threadId === undefined ? undefined : yield* threadById(threadId);
           if (thread === undefined || thread.archived_at !== null) return {};
           if (options.harnesses.get(thread.harness)?.contextReinjection !== "driver") return {};
-          const reminder = yield* contextReminder(sql, options.harnesses, {
+          const reminder = yield* contextReminder(sql, options, {
             threadId: thread.thread_id,
             kind: "compact",
           });

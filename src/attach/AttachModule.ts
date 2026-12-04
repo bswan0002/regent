@@ -397,13 +397,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => rows[0]!));
 
-  /** The role's `[launch]` settings the Thread's next launch applies (#497). */
-  const roleLaunchOf = (settings: {
-    readonly launch: string | null;
-    readonly project: string;
-    readonly role: string | null;
-  }) => threadLaunchSettings(options, settings);
-
   const attachmentById = (threadId: string, attachId: string) =>
     anyAttachment(threadId).pipe(
       Effect.map((row) => (row?.attach_id === attachId ? row : undefined)),
@@ -637,7 +630,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     at: number,
   ) {
     const settings = yield* launchSettings(threadId);
-    const role = roleLaunchOf(settings);
+    const role = threadLaunchSettings(options, settings);
     const sessionRef = newSessionRef({
       id: SecureRandom.uuidV4Unsafe(),
       at,
@@ -1036,7 +1029,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (row.shared === 1 && row.endpoint === null) {
             return yield* reject("The headless process has not served this attach yet.");
           }
-          const role = roleLaunchOf(settings);
+          const role = threadLaunchSettings(options, settings);
           const launch = attach?.command({
             cwd: settings.cwd,
             model: settings.model ?? undefined,
@@ -1067,7 +1060,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               command: resolveLaunchCommand(launch.command, role.env),
               args: launch.args,
               cwd: settings.cwd,
-              env: role.env,
             },
           } satisfies Decision<WrapperLaunch>;
         }),
@@ -1393,7 +1385,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_LAUNCH_ENV]: query(AttachLaunchEnv, ({ threadId, attachId, token }) =>
         Effect.gen(function* () {
           const { row } = yield* wrapperAttachment(threadId, { attachId, token });
-          return { env: threadEnv(roleLaunchOf(yield* launchSettings(row.thread_id)).env) };
+          const role = threadLaunchSettings(options, yield* launchSettings(row.thread_id));
+          return { env: threadEnv(role.env), roleNames: Object.keys(role.env) };
         }),
       ),
       [ATTACH_DRY_RUN]: query(AttachDryRun, ({ threadId, ...payload }, { hook }) =>

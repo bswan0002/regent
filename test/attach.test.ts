@@ -145,7 +145,6 @@ describe("Attach", () => {
           "high",
         ],
         cwd: expect.any(String),
-        env: { ROLE_VAR: "yes" },
       });
       // The environment its headless process got, from the daemon, never the pane's (#497).
       expect(wrapper.threadEnv).toMatchObject({ ROLE_VAR: "yes", PATH: daemonPath });
