@@ -4,10 +4,10 @@
  * test:live` (see `liveFixture.ts`). It needs `regent doctor` to pass, and Claude Code 2.1.335 or
  * later, which fires `Interrupt`.
  *
- * An attached lead runs a long turn the user typed, and a child it delegated to replies meanwhile,
- * so the Reply waits. Esc, sent through Rex, interrupts the lead's turn: the turn ends, and the
- * Reply wakes the lead in a new turn. Before #494 the turn stayed open until the user's next
- * prompt, and the Reply waited with it.
+ * An attached lead runs a turn the user typed, held at a permission prompt, and a child it
+ * delegated to replies meanwhile, so the Reply waits. Esc, sent through Rex, cancels the prompt
+ * and so interrupts the lead's turn: the turn ends, and the Reply wakes the lead in a new turn.
+ * Before #494 the turn stayed open until the user's next prompt, and the Reply waited with it.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
@@ -35,13 +35,17 @@ describe.skipIf(!LIVE)("An interrupted attached Claude turn, live", () => {
     "ends at Esc, and a child's Reply that waited for it wakes the Thread",
     async () => {
       live.project("irq", CLAUDE);
+      // Claude asks before it runs a shell command.
+      live.appendProject("irq", `[roles.general]\npermission_mode = "default"\n`);
       await live.regent("new", "--project", "irq", "--name", "lead", "--attach");
       const ref = "irq/lead";
       const block: string = (await live.attached(ref)).attach.block;
 
+      // The Bash call waits at Claude's permission prompt, which holds the turn open however long
+      // the child takes. A long `sleep` did not: Haiku sometimes ended the turn without it.
       typeInto(
         block,
-        "Run the shell command `sleep 300` with your Bash tool, in the foreground (not in the background), then reply with just: slept",
+        "Run the shell command `touch irq-check` with your Bash tool, then reply with just: done",
       );
       await live.turnOpened(ref, undefined);
       const stopped = await live.mark(ref);
@@ -65,6 +69,9 @@ describe.skipIf(!LIVE)("An interrupted attached Claude turn, live", () => {
       await expect.poll(reply, POLL).toMatchObject({ status: "pending" });
       expect(await live.latestTurn(ref)).toMatchObject({ id: stopped, status: "open" });
 
+      await expect
+        .poll(() => rex("capture", "-s", block, "-b", block, "--trim"), POLL)
+        .toMatch(/Do you want to proceed\?/);
       rex("send-key", "-s", block, "-b", block, "Escape");
       // The interrupted turn ends, and the Reply starts the next one.
       const woken = await live.turnEnded(ref, stopped);
