@@ -153,6 +153,8 @@ const WorkspaceTable = Schema.Struct({
   create: Schema.optionalKey(NonEmptyString),
   /** A shell command that removes a workspace. */
   remove: Schema.optionalKey(NonEmptyString),
+  /** A shell command that sets up a workspace `regent unarchive` made again at its old path. */
+  restore: Schema.optionalKey(NonEmptyString),
   branch_prefix: Schema.optionalKey(BranchPrefix),
   /** The ref an isolated workspace starts from, instead of its creator's HEAD. */
   base: Schema.optionalKey(NonEmptyString),
@@ -176,6 +178,7 @@ export interface WorkspaceKeys {
   readonly preset?: WorkspacePreset;
   readonly create?: string;
   readonly remove?: string;
+  readonly restore?: string;
   readonly branchPrefix?: string;
   readonly base?: string;
 }
@@ -473,6 +476,7 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
       ...(value.workspace?.preset === undefined ? {} : { preset: value.workspace.preset }),
       ...(value.workspace?.create === undefined ? {} : { create: value.workspace.create }),
       ...(value.workspace?.remove === undefined ? {} : { remove: value.workspace.remove }),
+      ...(value.workspace?.restore === undefined ? {} : { restore: value.workspace.restore }),
       ...(value.workspace?.branch_prefix === undefined
         ? {}
         : { branchPrefix: value.workspace.branch_prefix }),

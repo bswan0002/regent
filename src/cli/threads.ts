@@ -1014,7 +1014,7 @@ const unarchiveCommand = Command.make("unarchive", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path. What the archive ended stays ended: its Requests, its inbox, and its process. Unarchiving a live Thread changes nothing. Run from an agent's shell, it unarchives only that agent's own descendants.",
+    "Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. Unarchiving a live Thread changes nothing. Run from an agent's shell, it unarchives only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -1189,7 +1189,7 @@ const attachCommand = Command.make("attach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails; from a hook, it returns at once, and a failure raises an attention item. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only the Threads that agent created and its own descendants, only while the agent is attached itself, with the agent's own block as the origin.",
+    "Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails; from a hook, it returns at once, and a failure raises an attention item. A Thread whose isolated workspace is still being made opens once its workspace is made, and its attach ends if the workspace cannot be made. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only the Threads that agent created and its own descendants, only while the agent is attached itself, with the agent's own block as the origin.",
   ),
   Command.withHandler((flags) =>
     checkDryRun(flags.here, flags.dryRun).pipe(

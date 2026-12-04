@@ -10,7 +10,13 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { installPaths, readLiveInstall, versionDir } from "../src/install/installHome.ts";
+import {
+  installPaths,
+  packageRoot,
+  readLiveInstall,
+  versionDir,
+} from "../src/install/installHome.ts";
+import { ENTRIES } from "../src/regentFiles.ts";
 import {
   type Build,
   processRun,
@@ -202,6 +208,44 @@ describe("regent upgrade", () => {
       expect(last.pruned).toEqual([first]);
       expect(NodeFS.readdirSync(paths.versions).toSorted()).toEqual([second, third].toSorted());
     }),
+  );
+
+  it.live(
+    "keeps a build a running adapter still runs from, and removes the next oldest instead",
+    () =>
+      Effect.gen(function* () {
+        const { source, paths, request } = yield* setup;
+        const [first, second, third, fourth] = ["0.0.1", "0.0.2", "0.0.3", "0.0.4"].map((version) =>
+          source.commit(version).slice(0, 12),
+        ) as [string, string, string, string];
+        yield* upgrade(request(first, { restart: false }));
+        // A TUI attached now runs the first build's channel server, as the daemon named it.
+        const server = NodePath.join(
+          packageRoot(NodeFS.realpathSync(versionDir(paths, first))),
+          `${ENTRIES.claudeChannel}.js`,
+        );
+        NodeFS.mkdirSync(NodePath.dirname(server), { recursive: true });
+        NodeFS.writeFileSync(server, "setInterval(() => {}, 1000);\n");
+        const adapter = yield* Effect.acquireRelease(
+          Effect.sync(() =>
+            NodeChildProcess.spawn(process.execPath, [server], { stdio: "ignore" }),
+          ),
+          (child) => Effect.sync(() => child.kill()),
+        );
+        yield* Effect.callback<void>((resume) => {
+          adapter.once("spawn", () => resume(Effect.void));
+        });
+        yield* upgrade(request(second, { restart: false }));
+        yield* upgrade(request(third, { restart: false }));
+
+        const last = yield* upgrade(request(fourth, { restart: false }));
+
+        expect(last.pruned).toEqual([second]);
+        expect(last.keptRunning).toEqual([first]);
+        expect(NodeFS.readdirSync(paths.versions).toSorted()).toEqual(
+          [first, third, fourth].toSorted(),
+        );
+      }),
   );
 
   it.live("keeps the build it replaced even with --keep 1, so the rollback it names exists", () =>

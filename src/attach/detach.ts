@@ -71,6 +71,25 @@ export const attachEnded = (row: Decisions.AttachmentRow, detail: string): NewEv
   });
 };
 
+/**
+ * Ends an attach still waiting for its Thread's workspace (#581), for a detach or an archive: it
+ * has no TUI to close yet. It reads as closed by `requestedBy`, as a closed TUI's end does.
+ */
+export const endWaiting = (
+  row: Decisions.AttachmentRow,
+  requestedBy: RequestedBy,
+  hook: HookPrincipal | undefined,
+  detail: string,
+): NewEvent =>
+  attachEnded(
+    {
+      ...row,
+      closing_by: row.closing_by ?? requestedBy,
+      closing_hook: row.closing_hook ?? (hook === undefined ? null : encodePrincipal(hook)),
+    },
+    detail,
+  );
+
 type DetachOutcome = (typeof DetachResult.Type)["outcome"];
 
 interface DetachKit {

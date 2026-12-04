@@ -6,7 +6,7 @@
  * `claimHere` asks for the attach with `here`, which claims the attach a layout started for the
  * Thread or starts its own, waits until the headless process has handed it off, and reports
  * `attach.wrapper-ready` with a token it made, getting the TUI's command line back. The layout
- * runs as soon as the attach is decided (#501), so in a terminal the wait shows what it waits for
+ * runs as soon as the attach is decided (#501), or once the Thread's workspace is made (#581), so in a terminal the wait shows what it waits for
  * (`waitingPane.ts`): Ctrl-C there stops the headless turn now (`attach.hurry`), and closing the
  * pane calls the attach off (`attach.cancel`). `runTui`
  * then starts the TUI as its child with regent's launch env, reports the TUI's pid, waits, and
