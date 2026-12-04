@@ -76,6 +76,10 @@ export interface ThreadRow {
 export interface ProjectRow {
   readonly kind: "project";
   readonly project: string;
+  /**
+   * The Threads its heading counts: those `regent list` shows (#530), so settled ones are left
+   * out, though their fold lines count them, and an archived one kept in sight (#53) is counted.
+   */
   readonly threads: number;
   readonly collapsed: boolean;
 }
@@ -176,7 +180,12 @@ export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> 
       return held;
     };
     const collapsedProject = view.collapsedProjects.has(project);
-    rows.push({ kind: "project", project, threads: threads.length, collapsed: collapsedProject });
+    rows.push({
+      kind: "project",
+      project,
+      threads: threads.filter((thread) => !hiddenAsSettled(thread)).length,
+      collapsed: collapsedProject,
+    });
     if (collapsedProject) continue;
     /**
      * Siblings under `parent` (null for roots): those that hold a row, then the rest folded into
