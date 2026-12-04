@@ -6,7 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   BINDINGS,
   bindingFor,
-  type Context,
+  type BindingContext,
   dispatch,
   type FleetActions,
   HELP_GROUPS,
@@ -42,15 +42,15 @@ const settledRow = (fields: Partial<SettledRow> = {}): SettledRow => ({
 });
 
 /** Nothing needs you, and the Daemon is there. */
-const CALM: Context = { everyProject: false, needsYou: false, lost: false };
-const LOST: Context = { ...CALM, lost: true };
+const CALM: BindingContext = { everyProject: false, needsYou: false, lost: false };
+const LOST: BindingContext = { ...CALM, lost: true };
 
 /** Runs a key on the fleet view and returns the actions it took, one line each. */
 const press = (
   key: KeyName | undefined,
   selected: Selected | undefined,
   view: "fleet" | "help" = "fleet",
-  context: Context = CALM,
+  context: BindingContext = CALM,
 ) => {
   const calls: Array<string> = [];
   const record =
@@ -83,7 +83,7 @@ const press = (
     toggleHelp: record("toggleHelp"),
     scrollHelp: record("scrollHelp"),
     nextNeedingYou: record("nextNeedingYou"),
-    edge: record("edge"),
+    selectEnd: record("selectEnd"),
     reconnect: record("reconnect"),
   };
   dispatch(view, key, actions, selected, context);
@@ -224,8 +224,8 @@ describe("the binding table", () => {
     for (const selected of [undefined, threadRow(), settledRow()]) {
       expect(press("n", selected)).toEqual(["nextNeedingYou 1"]);
       expect(press("N", selected)).toEqual(["nextNeedingYou -1"]);
-      expect(press("g", selected)).toEqual(["edge false"]);
-      expect(press("G", selected)).toEqual(["edge true"]);
+      expect(press("g", selected)).toEqual(["selectEnd first"]);
+      expect(press("G", selected)).toEqual(["selectEnd last"]);
     }
   });
 
@@ -234,11 +234,16 @@ describe("the binding table", () => {
     expect(press("r", threadRow(), "fleet", LOST)).toEqual(["reconnect"]);
   });
 
-  it("while the Daemon is lost, moves and quits, but waits for it to act on a Thread", () => {
+  it("while the Daemon is lost, moves, folds, switches scope, and quits, but waits for it to act on a Thread", () => {
     const row = threadRow();
-    for (const key of ["return", "v", "s", "u", "p", "a"]) {
+    for (const key of ["return", "v", "s", "u", "a"]) {
       expect(press(key, row, "fleet", LOST), key).toEqual([]);
     }
+    // Showing a fold's Threads and switching the scope need no Daemon.
+    expect(press("return", settledRow(), "fleet", LOST)).toEqual([
+      "foldSettled settled:alpha/lead false",
+    ]);
+    expect(press("p", row, "fleet", LOST)).toEqual(["toggleScope"]);
     expect(press("j", row, "fleet", LOST)).toEqual(["move 1"]);
     expect(press("left", row, "fleet", LOST)).toEqual(["foldThread worker true"]);
     expect(press("n", row, "fleet", LOST)).toEqual(["nextNeedingYou 1"]);

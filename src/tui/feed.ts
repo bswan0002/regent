@@ -33,23 +33,30 @@ export interface CurrentDaemon extends DaemonLink {
 
 /**
  * The Daemon as `first` reaches it, until `connect` opens a connection in its place. Each
- * connection it opens closes when the next one opens, or with the scope. It never starts a Daemon:
- * one stopped on purpose stays stopped until the user starts it.
+ * connection it opens closes when the next one opens, or with the scope, which owns each one, so
+ * a connect still running when the scope closes is closed too. It never starts a Daemon: one
+ * stopped on purpose stays stopped until the user starts it. Unlike t3code's connection
+ * supervisor (`connection/supervisor.ts`), which brackets each attempt and reconnects inside it,
+ * the connection outlives the attempt: the TUI's commands go on it until the next one replaces it.
  */
 export const daemonLink = Effect.fn("daemonLink")(function* (
   first: DaemonClient,
   connect: Effect.Effect<DaemonClient, { readonly message: string }, Scope.Scope>,
 ): Effect.fn.Return<CurrentDaemon, never, Scope.Scope> {
+  const outer = yield* Effect.scope;
   let current = first;
   let owned: Scope.Closeable | null = null;
-  yield* Effect.addFinalizer(() => (owned === null ? Effect.void : Scope.close(owned, Exit.void)));
   return {
     current: () => current,
     subscribe: (operation, input) => current.subscribe(operation, input),
     reconnect: Effect.gen(function* () {
-      const scope = yield* Scope.make();
+      const scope = yield* Scope.fork(outer);
       const client = yield* connect.pipe(
         Scope.provide(scope),
+        Effect.timeoutOrElse({
+          duration: CONNECT_TIMEOUT,
+          orElse: () => Effect.fail({ message: "the Daemon did not answer" }),
+        }),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
       const dropped = owned;
@@ -59,6 +66,9 @@ export const daemonLink = Effect.fn("daemonLink")(function* (
     }),
   } satisfies CurrentDaemon;
 });
+
+/** How long a try may take to connect before the feed counts down to the next. */
+const CONNECT_TIMEOUT = "10 seconds";
 
 /**
  * The seconds the feed waits before each try once the stream ends: 1, then twice as long each
@@ -70,10 +80,7 @@ const RETRY_SECONDS: ReadonlyArray<number> = [1, 2, 4, 8, 16, 30];
  * The feed over `link`, run on the services of the Effect that makes it, so a test's TestClock
  * times its retries.
  */
-export const connectionFeed = (
-  link: DaemonLink,
-  retrySeconds: ReadonlyArray<number> = RETRY_SECONDS,
-): Effect.Effect<FleetFeed> =>
+export const connectionFeed = (link: DaemonLink): Effect.Effect<FleetFeed> =>
   Effect.map(Effect.context<never>(), (context) => ({
     follow: (archived, { onEvent, onLost }) => {
       let failures = 0;
@@ -88,7 +95,7 @@ export const connectionFeed = (
 
       /** Counts the seconds down to the next try, unless `retry` cuts it short. */
       const wait = Effect.fn("connectionFeed.wait")(function* (reason: string) {
-        const seconds = retrySeconds[Math.min(failures, retrySeconds.length - 1)]!;
+        const seconds = RETRY_SECONDS[Math.min(failures, RETRY_SECONDS.length - 1)]!;
         failures++;
         const cut = yield* Deferred.make<void>();
         early = cut;

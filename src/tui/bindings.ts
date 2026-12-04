@@ -70,13 +70,13 @@ export interface FleetActions {
   /** Selects the next Thread that needs you, or with -1 the previous, unfolding what hides it. */
   readonly nextNeedingYou: (by: 1 | -1) => void;
   /** Selects the first row, or with true the last. */
-  readonly edge: (last: boolean) => void;
+  readonly selectEnd: (end: "first" | "last") => void;
   /** Tries the lost Daemon again now. */
   readonly reconnect: () => void;
 }
 
 /** What a binding may depend on beside the selected row. */
-export interface Context {
+export interface BindingContext {
   /** Every project is shown, not only the TUI's own. */
   readonly everyProject: boolean;
   /** A Thread shown has open attention items. */
@@ -86,7 +86,7 @@ export interface Context {
 }
 
 /** A label, fixed or read from the selection and the view's state. */
-type Label = string | ((selected: Selected | undefined, context: Context) => string);
+type Label = string | ((selected: Selected | undefined, context: BindingContext) => string);
 
 /** The help overlay's groups, in its order. */
 export const HELP_GROUPS = ["Move", "Act on the selected Thread", "View", "Inbox"] as const;
@@ -111,16 +111,17 @@ export interface Binding {
   /** The spec's priority: 0 is highest, and the footer drops the lowest first. None: not hinted. */
   readonly priority?: number;
   /** Whether the footer hints it for the selected row. Without it, whenever it runs. */
-  readonly shown?: (selected: Selected | undefined, context: Context) => boolean;
+  readonly shown?: (selected: Selected | undefined, context: BindingContext) => boolean;
   /** Its line in the help overlay. Without it, it shares the line of a binding on the same key. */
   readonly help?: HelpEntry;
   readonly view: View;
   /**
-   * It works without the Daemon, so it is hinted and runs while the Daemon is lost. Every other
-   * binding needs the Daemon, and waits for it.
+   * What it does while the Daemon is lost. `hint`: it runs and is hinted, as the spec's lost
+   * footer offers only `r` and `q`. `run`: it needs no Daemon, so it runs, unhinted. Without it,
+   * it needs the Daemon, and waits for it.
    */
-  readonly offline?: boolean;
-  readonly when: (selected: Selected | undefined, context: Context) => boolean;
+  readonly whileLost?: "hint" | "run";
+  readonly when: (selected: Selected | undefined, context: BindingContext) => boolean;
   readonly run: (actions: FleetActions, selected: Selected | undefined, key: KeyName) => void;
 }
 
@@ -203,6 +204,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     short: (selected) => (isSettled(selected) && !selected.collapsed ? "hide" : "show"),
     priority: 0,
     view: "fleet",
+    whileLost: "run",
     when: isSettled,
     run: (actions, selected) => {
       if (isSettled(selected)) actions.foldSettled(selected, !selected.collapsed);
@@ -247,7 +249,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "move",
     help: { group: "Move", keys: "↑↓ jk", text: "previous / next row" },
     view: "fleet",
-    offline: true,
+    whileLost: "run",
     when: always,
     run: (actions, _selected, key) => actions.move(direction(key)),
   },
@@ -256,11 +258,10 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "←→",
     label: "fold",
     priority: 4,
-    // While the Daemon is lost, the footer offers only reconnecting and quitting.
-    shown: (selected, { lost }) => !lost && hasChildren(selected),
+    shown: hasChildren,
     help: { group: "Move", keys: "←→ hl", text: "fold / unfold, or to parent" },
     view: "fleet",
-    offline: true,
+    whileLost: "run",
     when: (selected) => selected !== undefined,
     run: fold,
   },
@@ -270,10 +271,10 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "next needing you",
     short: "next !",
     priority: 1,
-    shown: (_selected, { needsYou, lost }) => needsYou && !lost,
+    shown: (_selected, { needsYou }) => needsYou,
     help: { group: "Move", keys: "n  N", text: "next / previous that needs you" },
     view: "fleet",
-    offline: true,
+    whileLost: "run",
     when: always,
     run: (actions, _selected, key) => actions.nextNeedingYou(key === "N" ? -1 : 1),
   },
@@ -283,9 +284,9 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "first row",
     help: { group: "Move", keys: "g  G", text: "first / last row" },
     view: "fleet",
-    offline: true,
+    whileLost: "run",
     when: always,
-    run: (actions, _selected, key) => actions.edge(key === "G"),
+    run: (actions, _selected, key) => actions.selectEnd(key === "G" ? "last" : "first"),
   },
   {
     keys: ["p"],
@@ -295,6 +296,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     priority: 5,
     help: { group: "View", keys: "p", text: "this project / all projects" },
     view: "fleet",
+    whileLost: "run",
     when: always,
     run: (actions) => actions.toggleScope(),
   },
@@ -315,7 +317,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     priority: 0,
     help: { group: "View", keys: "r", text: "reconnect to a lost Daemon now" },
     view: "fleet",
-    offline: true,
+    whileLost: "hint",
     when: (_selected, { lost }) => lost,
     run: (actions) => actions.reconnect(),
   },
@@ -326,7 +328,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "help",
     help: { group: "View", keys: "?", text: "this help" },
     view: "fleet",
-    offline: true,
+    whileLost: "run",
     when: always,
     run: (actions) => actions.toggleHelp(),
   },
@@ -337,7 +339,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     priority: 3,
     help: { group: "View", keys: "q Esc", text: "quit" },
     view: "fleet",
-    offline: true,
+    whileLost: "hint",
     when: always,
     run: (actions) => actions.quit(),
   },
@@ -347,7 +349,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "close help",
     priority: 0,
     view: "help",
-    offline: true,
+    whileLost: "run",
     when: always,
     run: (actions) => actions.toggleHelp(),
   },
@@ -356,7 +358,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "↑↓",
     label: "scroll",
     view: "help",
-    offline: true,
+    whileLost: "run",
     when: always,
     run: (actions, _selected, key) => actions.scrollHelp(direction(key)),
   },
@@ -365,16 +367,21 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "q",
     label: "quit",
     view: "help",
-    offline: true,
+    whileLost: "run",
     when: always,
     run: (actions) => actions.quit(),
   },
 ];
 
 /** Whether a binding applies in a view, with the selection where it is. */
-const applies = (binding: Binding, view: View, selected: Selected | undefined, context: Context) =>
+const applies = (
+  binding: Binding,
+  view: View,
+  selected: Selected | undefined,
+  context: BindingContext,
+) =>
   binding.view === view &&
-  (binding.offline === true || !context.lost) &&
+  (binding.whileLost !== undefined || !context.lost) &&
   binding.when(selected, context);
 
 /** The binding a key runs in a view, with the selection where it is. */
@@ -382,7 +389,7 @@ export const bindingFor = (
   view: View,
   key: KeyName,
   selected: Selected | undefined,
-  context: Context,
+  context: BindingContext,
 ): Binding | undefined =>
   BINDINGS.find(
     (binding) => binding.keys.includes(key) && applies(binding, view, selected, context),
@@ -394,7 +401,7 @@ export const dispatch = (
   key: KeyName | undefined,
   actions: FleetActions,
   selected: Selected | undefined,
-  context: Context,
+  context: BindingContext,
 ): void => {
   if (key === undefined) return;
   bindingFor(view, key, selected, context)?.run(actions, selected, key);
@@ -411,20 +418,21 @@ export interface Hint {
   readonly keyRole?: Role;
 }
 
-const labelOf = (label: Label, selected: Selected | undefined, context: Context) =>
+const labelOf = (label: Label, selected: Selected | undefined, context: BindingContext) =>
   typeof label === "string" ? label : label(selected, context);
 
 /** The hints a view shows for the selected row, in table order. */
 export const hintsFor = (
   view: View,
   selected: Selected | undefined,
-  context: Context,
+  context: BindingContext,
 ): ReadonlyArray<Hint> =>
   BINDINGS.filter(
     (binding) =>
       binding.priority !== undefined &&
       applies(binding, view, selected, context) &&
-      (binding.shown ?? binding.when)(selected, context),
+      (!context.lost || binding.whileLost === "hint") &&
+      (binding.shown?.(selected, context) ?? true),
   ).map((binding) => ({
     key: binding.hint,
     label: labelOf(binding.label, selected, context),

@@ -73,10 +73,10 @@ const lostLine = ({ reason, retryIn }: Lost, columns: number): Line => {
   const head: Line = [seg(" "), seg("✗", "err"), seg(" Lost the Daemon")];
   const tail = seg(retryIn > 0 ? `  · retrying in ${retryIn}s` : "  · reconnecting…", "muted");
   const room = columns - cells(head) - cells(": ") - cells([tail]);
-  // Too little of the reason would show to say anything, so none does.
-  if (room < MIN_REASON) return [...head, tail];
-  const why = clipLine([seg(reason.replace(/\s+/g, " ").trim())], room, { ellipsis: true });
-  return [...head, seg(": "), ...why, tail];
+  const why = reason.replace(/\s+/g, " ").trim();
+  // A reason that fits shows whole. One cut to too few cells would say nothing, so none shows.
+  if (cells(why) > room && room < MIN_REASON) return [...head, tail];
+  return [...head, seg(": "), ...clipLine([seg(why)], room, { ellipsis: true }), tail];
 };
 
 /** The fewest cells a cut reason is shown in. */

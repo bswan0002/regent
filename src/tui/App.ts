@@ -43,7 +43,7 @@ import {
   treeRows,
 } from "./fleetModel.ts";
 import {
-  type Context,
+  type BindingContext,
   dispatch,
   type FleetActions,
   helpEntries,
@@ -247,7 +247,7 @@ export const App = ({
     [fleet, collapsed, collapsedProjects, expandedSettled, project],
   );
   const shown = fleetIn(fleet, project);
-  const context: Context = {
+  const context: BindingContext = {
     everyProject,
     needsYou: shown.threads.some(needsYou),
     lost: lost !== null,
@@ -376,8 +376,8 @@ export const App = ({
       setExpandedSettled(next.view.expandedSettled);
       setSelected(next.key);
     },
-    edge: (last) => {
-      const row = last ? selectable.at(-1) : selectable[0];
+    selectEnd: (end) => {
+      const row = end === "last" ? selectable.at(-1) : selectable[0];
       if (row !== undefined) setSelected(rowKey(row));
     },
     reconnect: () => following.current?.retry(),

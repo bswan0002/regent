@@ -7,6 +7,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -63,6 +64,9 @@ const renderStates = (
   Effect.gen(function* () {
     /** Every fleet stream the feed subscribed to, in order: one more after each reconnect. */
     const subscriptions: Array<Subscription> = [];
+    /** Each subscription's signal, by its count: done once the feed has subscribed that often. */
+    const opened: Array<Deferred.Deferred<void>> = [];
+    const openedSignal = (count: number) => (opened[count - 1] ??= Deferred.makeUnsafe<void>());
     /** What each reconnect does next: fail with a reason, or connect. */
     const reconnects: Array<string | null> = [];
     let reconnected = 0;
@@ -71,6 +75,7 @@ const renderStates = (
         Stream.unwrap(
           Effect.map(Queue.unbounded<FleetEvent<FleetThread>, Error | Cause.Done>(), (queue) => {
             subscriptions.push(queue);
+            Deferred.doneUnsafe(openedSignal(subscriptions.length), Effect.void);
             return Stream.fromQueue(queue);
           }),
         )) as unknown as DaemonLink["subscribe"],
@@ -110,11 +115,7 @@ const renderStates = (
     yield* resize(options.columns ?? 80);
     const lines = () => plain(app.lastFrame() ?? "").split("\n");
     /** Waits for the feed's `count`th subscription. */
-    const subscribed = (count: number) =>
-      waitOutsideDaemon(
-        `the feed subscribes to the fleet ${count} times`,
-        () => subscriptions.length >= count,
-      );
+    const subscribed = (count: number) => Deferred.await(openedSignal(count));
     return {
       emit: (event: FleetEvent<FleetThread>) =>
         Effect.andThen(
@@ -283,6 +284,20 @@ describe("regent tui once the Daemon is lost", () => {
         yield* tui.renders("the wider line", () => tui.lines()[2]?.includes(":") === true);
         expect(tui.lines()[2]).toBe(" ✗ Lost the Daemon: No Regent daemon is l…  · retrying in 1s");
       }).pipe(Effect.scoped),
+  );
+});
+
+describe("regent tui's lost line", () => {
+  it.effect("shows a short reason whole in a narrow pane", () =>
+    Effect.gen(function* () {
+      const tui = yield* renderStates({ columns: 42 });
+      yield* tui.emit({ type: "snapshot", threads: FLEET, attention: [] });
+      yield* tui.renders("the tree", () => tui.lines().join("\n").includes("lead"));
+      yield* tui.end("EOF");
+      yield* tui.renders("the lost Daemon", () => tui.lines()[2]?.includes("Lost") === true);
+      // 41 of the 42 cells: the reason fits, so it shows whole.
+      expect(tui.lines()[2]).toBe(" ✗ Lost the Daemon: EOF  · retrying in 1s");
+    }).pipe(Effect.scoped),
   );
 });
 
