@@ -416,6 +416,55 @@ describe("archive-when-closed.sh, against a fake regent", () => {
   );
 });
 
+describe("settle-when-replied.sh, against a fake regent", () => {
+  const input = (state: string) =>
+    JSON.stringify({
+      event: "post-request-end",
+      thread: { id: "t-1" },
+      request: { id: "r-1", state },
+    }) + "\n";
+
+  it.effect.each([
+    { settle: 0, code: 0 },
+    { settle: 2, code: 0 },
+    { settle: 1, code: 1 },
+  ])("on a Reply, exits $code when settle --if-idle exits $settle", ({ settle, code }) =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* againstFakes(
+        example("hooks", "settle-when-replied.sh"),
+        { "settle --if-idle t-1": { code: settle } },
+        { input: input("replied") },
+      );
+      expect(run.code).toBe(code);
+      expect(regent.calls()).toEqual(["settle --if-idle t-1"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["failed", "cancelled"])("leaves the Thread live when its Request %s", (state) =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* againstFakes(
+        example("hooks", "settle-when-replied.sh"),
+        {},
+        { input: input(state) },
+      );
+      expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(regent.calls()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails on input it can't read, so regent reports the hook", () =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* againstFakes(
+        example("hooks", "settle-when-replied.sh"),
+        {},
+        { input: "not json\n" },
+      );
+      expect(run.code).not.toBe(0);
+      expect(regent.calls()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("nudge-stalled.sh, against a fake regent", () => {
   /** A post-attention input for an item `item` of `kind` on t-1, about Request r-1 if `request`. */
   const input = (
@@ -797,6 +846,63 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
   );
 });
 
+describe("the settle-when-replied recipe, end to end", () => {
+  it.effect("settles a worker when it replies, and the lead's follow-up puts it back in play", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* tempStateDir;
+      const bin = yield* regentOnPath(stateDir);
+      const fixture = yield* setupDelegate({
+        dirs: { root: yield* tempStateDir, stateDir },
+        hookRunner: processHooksWith(bin),
+        config: '[hooks.post-request-end]\nsettle = "hooks/settle-when-replied.sh"',
+      });
+      install(fixture.configDir, []);
+      const lead = (yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "lead",
+      })).thread;
+      /** The lead's adapter, on whichever pi process now runs it. */
+      const leadLink = Effect.gen(function* () {
+        return yield* fixture.linkOf(yield* fixture.processOf(fixture.pi, lead.id));
+      });
+      const settledAt = (name: string) =>
+        fixture.regent.show(name).pipe(Effect.map((thread) => thread.settledAt ?? null));
+
+      // The worker replies: its Request ends replied, and the recipe settles it.
+      const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+      yield* (yield* leadLink).delegate({ task: "Fix the login bug.", name: "worker" });
+      yield* piTurn(leadProcess, "Delegated.");
+      yield* fixture.drain();
+      const worker = yield* fixture.regent.show("worker");
+      yield* piTurn(yield* fixture.processOf(fixture.pi, worker.id), "Fixed.");
+      yield* fixture.drain();
+      expect(yield* settledAt("worker")).not.toBeNull();
+
+      // The Reply wakes the lead, whose follow-up wakes the worker and puts it back in play.
+      yield* (yield* leadLink).send({ to: "worker", body: "Add a test." });
+      yield* piTurn(yield* fixture.processOf(fixture.pi, lead.id), "Asked.");
+      yield* fixture.drain();
+      expect(yield* settledAt("worker")).toBeNull();
+
+      // A worker whose Request is cancelled stays live, for the user to see.
+      yield* (yield* leadLink).delegate({ task: "Fix the logout bug.", name: "other" });
+      yield* fixture.drain();
+      const other = yield* fixture.regent.show("other");
+      const open = (yield* fixture.regent.requests()).find(
+        (request) => request.responderId === other.id,
+      );
+      yield* (yield* leadLink).cancel({ request_id: open!.id });
+      yield* fixture.drain();
+      expect(yield* settledAt("other")).toBeNull();
+      expect(
+        (yield* fixture.query("attention.list", {})).items.filter(
+          (item) => item.kind === "hook-failed",
+        ),
+      ).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
 /** Open `hook-failed` attention items. */
 const hookFailures = (fixture: Effect.Success<ReturnType<typeof setupAttach>>) =>
   fixture.regent.attention.pipe(
@@ -834,6 +940,7 @@ describe("the example roles", () => {
         ]),
       ).toEqual([
         ["reviewer", "pre-start", "follow", [script("follow-parent.sh")]],
+        ["implementor", "post-request-end", "settle", [script("settle-when-replied.sh")]],
         ["reviewer", "post-request-end", "follow", [script("follow-parent.sh")]],
         ["advisor", "post-detach", "archive", [script("archive-when-closed.sh")]],
         ["reviewer", "post-parent-attach", "follow", [script("follow-parent.sh")]],
