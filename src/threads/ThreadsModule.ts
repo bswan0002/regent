@@ -135,7 +135,7 @@ import {
 } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
-import { closeTui } from "../attach/detach.ts";
+import { closeTui, endWaiting } from "../attach/detach.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
@@ -1697,14 +1697,34 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               }
             }
             const ids = order.map((thread) => thread.thread_id);
-            const attachments = yield* sql<{
-              readonly thread_id: string;
-              readonly closing_by: RequestedBy | null;
-            }>`
-              SELECT thread_id, closing_by FROM attachments WHERE ${sql.in("thread_id", ids)}
+            const attachments = yield* sql<
+              Decisions.AttachmentRow & { readonly workspace_state: string | null }
+            >`
+              SELECT a.*, t.workspace_state FROM attachments a
+              JOIN threads t ON t.thread_id = a.thread_id
+              WHERE ${sql.in("a.thread_id", ids)}
             `;
+            // An attach waiting for its workspace (#581) has no TUI to close: it ends now.
+            const waiting = closes
+              ? attachments.filter(
+                  (a) => a.awaiting_session === 1 && a.workspace_state === "creating",
+                )
+              : [];
+            yield* stage(
+              waiting.map((a) => ({
+                ...endWaiting(
+                  a,
+                  requestedBy,
+                  hook,
+                  "its Thread was archived before its TUI opened",
+                ),
+                threadId: a.thread_id,
+              })),
+            );
             const attached = order.flatMap((thread) => {
-              const attachment = attachments.find((a) => a.thread_id === thread.thread_id);
+              const attachment = attachments.find(
+                (a) => a.thread_id === thread.thread_id && !waiting.includes(a),
+              );
               return attachment === undefined ? [] : [{ thread, attachment }];
             });
             const [first, ...rest] = attached;
