@@ -128,9 +128,28 @@ const toggled = (set: ReadonlySet<string>, id: string, collapse: boolean) => {
 /** An attach whose layout is still running, and may yet fail. */
 interface Opening {
   readonly threadId: string;
+  readonly name: string;
+  /** What the status line said of it, which its outcome replaces unless something else has. */
+  readonly message: string;
   /** The `attach-failed` items open when it was asked, which are not its outcome. */
   readonly earlierFailures: ReadonlySet<string>;
+  /**
+   * Whether the fleet has shown its attach in progress. Until then a headless Thread is the
+   * fleet lagging the attach's reply, not its end.
+   */
+  readonly seen: boolean;
 }
+
+/**
+ * Where the fleet shows a Thread's attach: in progress, `running`, or `ended` (detached, called
+ * off, archived, or gone). An older Daemon that leaves `attach` out (#210) shows only its mode.
+ */
+const attachPhaseOf = (thread: FleetThread | undefined) => {
+  if (thread === undefined || thread.archivedAt !== null) return "ended";
+  if (thread.attach === undefined) return thread.mode === "attached" ? "in-progress" : "ended";
+  if (thread.attach === null || thread.attach.status === "closing") return "ended";
+  return thread.attach.status === "running" ? "running" : "in-progress";
+};
 
 interface Cells {
   readonly name: string;
@@ -259,9 +278,21 @@ export const App = ({
     const failed = attachFailures(fleet, opening.threadId).find(
       (id) => !opening.earlierFailures.has(id),
     );
-    if (failed === undefined) return;
+    if (failed !== undefined) {
+      setOpening(null);
+      setStatus(fleet.attention.find((item) => item.id === failed)!.summary);
+      return;
+    }
+    // Its TUI running, or the attach ending any other way, ends it too (#537).
+    const phase = attachPhaseOf(fleet.threads.find((thread) => thread.id === opening.threadId));
+    if (phase === "in-progress") {
+      if (!opening.seen) setOpening({ ...opening, seen: true });
+      return;
+    }
+    if (phase === "ended" && !opening.seen) return;
     setOpening(null);
-    setStatus(fleet.attention.find((item) => item.id === failed)!.summary);
+    const next = phase === "running" ? `Opened ${opening.name}.` : "";
+    setStatus((shown) => (shown === opening.message ? next : shown));
   }, [fleet, opening]);
 
   const rows = useMemo(
@@ -305,7 +336,15 @@ export const App = ({
     const earlierFailures = new Set(attachFailures(fleet, thread.id));
     void attach(thread).then((result) => {
       setStatus(result.message);
-      if (result.opening) setOpening({ threadId: thread.id, earlierFailures });
+      if (result.opening) {
+        setOpening({
+          threadId: thread.id,
+          name: thread.name,
+          message: result.message,
+          earlierFailures,
+          seen: false,
+        });
+      }
     });
   };
 

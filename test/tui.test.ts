@@ -783,6 +783,11 @@ describe("regent tui", () => {
         const wrapper = fixture.wrapperFor(request);
         yield* wrapper.ready("block:opened");
         yield* wrapper.started;
+        // Once the fleet shows its TUI running, the status line says it opened (#537).
+        yield* tui.renders("the opened status", () =>
+          tui.text().includes(`Opened ${thread.name}.`),
+        );
+        expect(tui.text()).not.toContain("Opening");
 
         // Enter on a Thread already open focuses its block instead of opening another.
         yield* tui.press(KEYS.enter);
@@ -794,6 +799,33 @@ describe("regent tui", () => {
         expect(layout.opens).toHaveLength(1);
         expect((yield* regent.show(thread.id)).attach).toMatchObject({ status: "running" });
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("clears the opening status when the attach is called off before its TUI starts", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread, verbs, regent, drain } = fixture;
+      const { thread } = yield* idleThread;
+      const tui = yield* renderTui(fixture);
+      yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
+
+      yield* tui.press(KEYS.enter);
+      yield* layout.opened(1);
+      yield* tui.renders("the attach's status", () =>
+        tui.text().includes(`Opening ${thread.name} in Rex session alpha-rex`),
+      );
+      yield* tui.renders(
+        "the Thread attaching",
+        () => tui.row(thread.name)?.includes("attached") === true,
+      );
+
+      // The user detaches it before its TUI starts (#537).
+      yield* verbs.human.detach({ thread: { ref: thread.id } });
+      yield* drain();
+      expect((yield* regent.show(thread.id)).attach?.status).not.toBe("running");
+      yield* tui.renders("the opening status cleared", () => !tui.text().includes("Opening"));
+      expect(tui.text()).not.toContain("Opened");
+    }).pipe(Effect.scoped),
   );
 
   it.effect("says why an attach failed: a layout's error, or the daemon's refusal", () =>
