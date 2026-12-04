@@ -111,6 +111,7 @@ import {
 } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { HookPrincipal, NewEffect, NewEvent } from "../engine/Module.ts";
+import { closeTui } from "../attach/detach.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
@@ -1045,9 +1046,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     };
   });
 
-  /** What keeps `archive --if-idle` from archiving these Threads (#174). */
+  /**
+   * What keeps `archive --if-idle` from archiving these Threads (#174). Attachment counts only
+   * when the archive may not close the TUI (#513).
+   */
   const busyWork = Effect.fn("ThreadsModule.busyWork")(function* (
     threads: ReadonlyArray<ThreadRow>,
+    attachedIsBusy: boolean,
   ) {
     const busy: Array<ArchiveBusy> = [];
     const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -1070,8 +1075,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       const outgoing = (yield* Requests.openOutgoing(sql, id)).length;
       if (outgoing > 0)
         add("outgoing-requests", `waits on ${count(outgoing, "open Request")} it sent`);
-      const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${id}`;
-      if (attached.length > 0) add("attached", "is attached");
+      if (attachedIsBusy) {
+        const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${id}`;
+        if (attached.length > 0) add("attached", "is attached");
+      }
     }
     return busy;
   });
@@ -1523,9 +1530,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ),
       // Archive cascades (#44, story 61; #50): each live child is archived, and so stopped,
       // before its parent, all in this one transaction, under every archived Thread's lock.
+      // Nothing is archived under a running TUI (#513), where t3code detaches sessions inside
+      // its archive (`Orchestrator.ts:5995-6075`, commit 73c1866): a TUI's exit is not ours.
       [THREAD_ARCHIVE]: command(
         ThreadArchive,
-        ({ commandId, threadId, payload }, { now }) =>
+        ({ commandId, threadId, payload, hook }, { now }) =>
           Effect.gen(function* () {
             const { settings } = yield* loadValidConfig;
             if (threadId === undefined) return yield* reject("Archive needs a Thread.");
@@ -1534,10 +1543,23 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             if (payload.from !== undefined) {
               yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "archive");
             }
+            const requestedBy: RequestedBy =
+              payload.from !== undefined
+                ? "agent"
+                : hook !== undefined
+                  ? hookSenderOf(hook.name)
+                  : "human";
+            // ADR-0015: a hook's or an agent's archive never closes a TUI unless it passes
+            // --force, so an attached Thread keeps the archive off it, as it keeps its detach.
+            const mayClose = requestedBy === "human" || payload.force === true;
+            // Only a caller that waits for the TUIs to close has them closed: an older client's
+            // archive is refused, or busy, as before.
+            const closes = mayClose && payload.detach === true;
             const empty = { archived: [], failedMessages: [], busy: [] };
             if (row.archived_at !== null) {
-              // A hook runs at least once, so its replay finds the work done (ADR-0015).
-              if (payload.ifIdle === true) {
+              // A hook runs at least once, so its replay finds the work done (ADR-0015), and a
+              // post-detach hook may archive a Thread whose TUI this archive closed.
+              if (payload.ifIdle === true || payload.retry === true) {
                 return {
                   result: { outcome: "already-archived", ...empty } satisfies ArchiveResult,
                 };
@@ -1554,7 +1576,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             }
             order.push(row);
             if (payload.ifIdle === true) {
-              const busy = yield* busyWork(order);
+              const busy = yield* busyWork(order, !closes);
               if (busy.length > 0) {
                 return {
                   result: { outcome: "busy", ...empty, busy } satisfies ArchiveResult,
@@ -1562,17 +1584,47 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               }
             }
             const ids = order.map((thread) => thread.thread_id);
-            const attached = yield* sql<{ readonly thread_id: string }>`
-              SELECT thread_id FROM attachments WHERE ${sql.in("thread_id", ids)}
+            const attachments = yield* sql<{
+              readonly thread_id: string;
+              readonly closing_by: RequestedBy | null;
+            }>`
+              SELECT thread_id, closing_by FROM attachments WHERE ${sql.in("thread_id", ids)}
             `;
+            const attached = order.flatMap((thread) => {
+              const attachment = attachments.find((a) => a.thread_id === thread.thread_id);
+              return attachment === undefined ? [] : [{ thread, attachment }];
+            });
+            const [first, ...rest] = attached;
+            if (first !== undefined && closes) {
+              yield* stage(
+                attached.flatMap(({ thread, attachment }) =>
+                  closeTui(attachment, requestedBy, hook).map((event) => ({
+                    ...event,
+                    threadId: thread.thread_id,
+                  })),
+                ),
+              );
+              const named = ({ thread }: (typeof attached)[number]) => ({
+                id: thread.thread_id,
+                thread: `${thread.project}/${thread.name}`,
+              });
+              return {
+                result: {
+                  outcome: "detaching",
+                  ...empty,
+                  detaching: [named(first), ...rest.map(named)],
+                } satisfies ArchiveResult,
+              };
+            }
             if (attached.length > 0) {
-              const names = order
-                .filter((thread) => attached.some((a) => a.thread_id === thread.thread_id))
-                .map((thread) => `${thread.project}/${thread.name}`);
+              const names = attached.map(({ thread }) => `${thread.project}/${thread.name}`);
+              const force = mayClose
+                ? ""
+                : ` Or archive it with --force, which closes ${names.length === 1 ? "that TUI" : "those TUIs"} first.`;
               return yield* reject(
-                attached.some((a) => a.thread_id === threadId)
-                  ? `Thread ${row.project}/${row.name} is attached. Close its TUI, then archive it.`
-                  : `Archiving ${row.project}/${row.name} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.`,
+                attached.some(({ thread }) => thread.thread_id === threadId)
+                  ? `Thread ${row.project}/${row.name} is attached. Close its TUI, then archive it.${force}`
+                  : `Archiving ${row.project}/${row.name} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.${force}`,
               );
             }
             const effects: Array<NewEffect> = [];

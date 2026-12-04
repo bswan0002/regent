@@ -38,6 +38,7 @@ import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/re
 import { isThreadId } from "../threads/vocabulary.ts";
 import { ThreadArchived } from "../threads/ThreadsModule.ts";
 import {
+  anyOnDisk,
   Checkout,
   createWorkspace,
   decodeCheckouts,
@@ -89,6 +90,8 @@ const CleanedPayload = Schema.Struct({
   threadId: Schema.String,
   outcome: Schema.Literals(["removed", "kept"]),
   reason: Schema.optionalKey(Schema.String),
+  /** The cleanup was the user's `workspace rm --force`, so the hint does not suggest it again. */
+  force: Schema.optionalKey(Schema.Boolean),
 });
 const WorkspaceBegin = commandOperation(WORKSPACE_BEGIN, {
   payload: Schema.Struct({ plan: WorkspacePlan }),
@@ -167,15 +170,15 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
    * The workspace settings to remove with, or why there are none. git-worktree needs no config,
    * so a project removed from the config still cleans up its git worktrees.
    */
+  const plainGit = {
+    provider: "git-worktree",
+    branchPrefix: DEFAULT_BRANCH_PREFIX,
+    base: undefined,
+  } as const;
   const settingsFor = (
     row: Row,
     project: Config.Project | undefined,
   ): WorkspaceSettings | { readonly problem: string } => {
-    const plainGit = {
-      provider: "git-worktree",
-      branchPrefix: DEFAULT_BRANCH_PREFIX,
-      base: undefined,
-    } as const;
     if (project === undefined) {
       return row.workspace_provider === "git-worktree"
         ? plainGit
@@ -210,13 +213,16 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     const kept = (reason: string) => ({ outcome: "kept" as const, reason });
     const branch = row.workspace_branch;
     if (branch === null) return { outcome: "removed" as const };
-    const settings = settingsFor(row, project);
-    if ("problem" in settings) return kept(settings.problem);
     const recorded =
       row.workspace_checkouts === null ? undefined : decodeCheckouts(row.workspace_checkouts);
     const repos = recorded?.map((checkout) => checkout.repo) ?? project?.repos ?? [];
     // A workspace whose creation never finished recorded no checkouts: find them by branch.
     const checkouts = recorded ?? (yield* discoverCheckouts(repos, branch, timeoutMs));
+    const onDisk = anyOnDisk(checkouts);
+    const resolved = settingsFor(row, project);
+    // With no checkout left, no provider command runs (#510), so it needs none of their config.
+    if ("problem" in resolved && onDisk) return kept(resolved.problem);
+    const settings = "problem" in resolved ? plainGit : resolved;
     const creator =
       row.creator === null || row.creator === "human" ? undefined : yield* rowOf(row.creator);
     const creatorCheckouts =
@@ -242,7 +248,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     if (input.explicit && !input.force && dirty.length > 0) {
       return kept(`Kept ${row.cwd} because ${dirty[0]}.`);
     }
-    if (!input.explicit) {
+    // With no checkout left, removing loses nothing: its branch stays unless merged.
+    if (!input.explicit && onDisk) {
       const reasons = [
         ...dirty,
         ...(inspected.branchPushed ? [] : [`its branch ${branch} is neither merged nor pushed`]),
@@ -254,7 +261,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       projectRoot: project?.root ?? row.cwd,
       path: row.cwd,
       branch,
-      checkouts: inspected.checkouts,
+      checkouts,
       force: input.force,
       deleteBranch: inspected.branchMerged || input.force,
       timeoutMs,
@@ -365,7 +372,10 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             threadId,
             causeKey: keptCause(threadId),
             summary: reason,
-            hint: `Merge or push its branch${row.workspace_branch === null ? "" : ` ${row.workspace_branch}`} and run \`regent workspace rm ${threadId}\`, or discard it with \`regent workspace rm ${threadId} --force\`.`,
+            hint:
+              payload.force === true
+                ? `Remove ${row.cwd} yourself, then run \`regent workspace rm ${threadId}\`.`
+                : `Merge or push its branch${row.workspace_branch === null ? "" : ` ${row.workspace_branch}`} and run \`regent workspace rm ${threadId}\`, or discard it with \`regent workspace rm ${threadId} --force\`.`,
           });
           yield* stage([newEvent(WorkspaceKept, { threadId, reason }), ...attention.events]);
           return {};
@@ -468,7 +478,11 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           return {
             type: WORKSPACE_CLEANED,
             threadId: payload.threadId,
-            payload: { threadId: payload.threadId, ...outcome },
+            payload: {
+              threadId: payload.threadId,
+              ...outcome,
+              ...(payload.force ? { force: true } : {}),
+            },
           };
         }),
       }),

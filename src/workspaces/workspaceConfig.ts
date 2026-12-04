@@ -21,12 +21,17 @@ const REPO_FILE = ".regent.toml";
 /** The default branch prefix: branches are `regent/<thread-name>`. */
 export const DEFAULT_BRANCH_PREFIX = "regent";
 
-/** The commands the `wt` preset runs (#44): wt chooses the path from the user's own template. */
+/**
+ * The commands the `wt` preset runs (#44): wt chooses the path from the user's own template.
+ * Remove names the worktree by path, so a checkout whose branch was deleted is still removed
+ * (#510). Forced, it leaves out `--force-delete`, which would delete whatever branch is checked
+ * out there: Regent deletes the workspace's own branch itself.
+ */
 const WT_PRESET = {
   create:
     'wt switch --create "$REGENT_WORKSPACE_BRANCH" --base "$REGENT_WORKSPACE_BASE" --no-cd --yes --format json',
-  remove: 'wt remove "$REGENT_WORKSPACE_BRANCH" --foreground --yes',
-  forceRemove: 'wt remove "$REGENT_WORKSPACE_BRANCH" --foreground --yes --force --force-delete',
+  remove: 'wt remove "$REGENT_WORKSPACE_PATH" --foreground --yes',
+  forceRemove: 'wt remove "$REGENT_WORKSPACE_PATH" --foreground --yes --force',
 } as const;
 
 export type WorkspaceSettings =

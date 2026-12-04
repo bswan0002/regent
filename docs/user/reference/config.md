@@ -152,7 +152,7 @@ Setting `preset`, or `create` and `remove`, selects the `command` provider unles
 | `REGENT_WORKSPACE_THREAD`         | The new Thread's name                                         |
 | `REGENT_WORKSPACE_SUGGESTED_PATH` | Where `git-worktree` would put it. Your command can ignore it |
 
-`remove` gets `REGENT_PROJECT_ROOT`, `REGENT_WORKSPACE_BRANCH`, `REGENT_WORKSPACE_REPOS`, and `REGENT_WORKSPACE_PATH`. `REGENT_WORKSPACE_FORCE` is `1` when you run `regent workspace rm --force`.
+`remove` gets `REGENT_PROJECT_ROOT`, `REGENT_WORKSPACE_BRANCH`, `REGENT_WORKSPACE_REPOS`, and `REGENT_WORKSPACE_PATH`. `REGENT_WORKSPACE_FORCE` is `1` when you run `regent workspace rm --force`. Regent skips `remove` when none of the workspace's checkouts exist.
 
 A `[hooks]` table adds [hooks](#hooks) for this project's Threads.
 

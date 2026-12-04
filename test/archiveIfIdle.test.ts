@@ -122,6 +122,7 @@ describe("archive --if-idle", () => {
     }).pipe(Effect.scoped),
   );
 
+  // An older client, which does not wait for a TUI to close (#513), as a hook without --force.
   it.effect("leaves an attached Thread alone rather than refusing", () =>
     Effect.gen(function* () {
       const { regent, idleThread, attachRunning } = yield* setupAttach();
@@ -158,6 +159,7 @@ describe("archive --if-idle", () => {
     }).pipe(Effect.scoped),
   );
 
+  // An older client, as above.
   it.effect("leaves an idle parent alone while a child below it is attached", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, idleThread, attachRunning } = yield* setupAttach();
