@@ -4,7 +4,11 @@
  * 2.1.333 writes them (live probe on Haiku, recorded in the ticket's PR).
  */
 import { describe, expect, it } from "@effect/vitest";
-import { promptOrigins, endsWithUserInterrupt } from "../src/claude/transcript.ts";
+import {
+  absorbedDeliveries,
+  endsWithUserInterrupt,
+  promptOrigins,
+} from "../src/claude/transcript.ts";
 
 const meta = (type: string) => JSON.stringify({ type, sessionId: "s" });
 const user = (content: unknown, extra: Record<string, unknown> = {}) =>
@@ -86,5 +90,33 @@ describe("promptOrigins", () => {
       pushed: "peer",
       scheduled: "scheduled",
     });
+  });
+});
+
+describe("absorbedDeliveries", () => {
+  // As Claude Code 2.1.335 wrote it when a channel push arrived mid-turn (#553): queued, then
+  // taken in at the next tool result, with no user row and no UserPromptSubmit.
+  const queued = (prompt: string) =>
+    JSON.stringify({
+      type: "attachment",
+      attachment: { type: "queued_command", prompt },
+      timestamp: "2026-12-04T20:32:36.312Z",
+    });
+  const pushed = (id: string) =>
+    `<channel source="plugin:regent:regent" delivery_id="${id}">\nkid replied: Done.\n</channel>`;
+
+  it("lists the delivery of each channel push a turn took in, and nothing else", () => {
+    const lines = [
+      user("Refactor the parser.", { turnOrigin: "human" }),
+      JSON.stringify({ type: "queue-operation", operation: "enqueue", content: pushed("d0") }),
+      assistant([{ type: "tool_use", name: "Bash" }]),
+      user([{ type: "tool_result", content: "ok" }]),
+      queued(pushed("d1")),
+      queued("Also fix the tests."),
+      JSON.stringify({ type: "attachment", attachment: { type: "hook_success" } }),
+      queued(pushed("d2")),
+      "{broken",
+    ];
+    expect(absorbedDeliveries(lines)).toEqual(["d1", "d2"]);
   });
 });

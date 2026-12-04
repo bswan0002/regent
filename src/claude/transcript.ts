@@ -9,6 +9,7 @@
  *   it, `peer` for a channel push). A scheduled wakeup or Monitor prompt reads like a typed one
  *   by its text, so only `human` counts as the user speaking (amendment 7 of #1). The row is written
  *   after `UserPromptSubmit` fires, so it is read when the turn ends.
+ * - Which deliveries a turn took in mid-turn (`absorbedDeliveries`), which no hook reports.
  *
  * The hook path reads the transcript before it dispatches, so deciders stay pure and the facts
  * are recorded in the command (`hooks.ts`). t3code reads origins from the SDK stream
@@ -18,6 +19,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { channelDeliveryId } from "./channelWrapper.ts";
 
 /** How much of the transcript's end is read. A turn's own rows are near the end. */
 const TAIL_BYTES = 2 * 1024 * 1024;
@@ -77,6 +79,22 @@ export const promptOrigins = (lines: ReadonlyArray<string>): Record<string, stri
   return origins;
 };
 
+/**
+ * The deliveries Claude Code took into a running turn: the channel `delivery_id` of each
+ * `queued_command` attachment. A channel push that arrives mid-turn is shown at the turn's next
+ * tool boundary as such a row, and fires no `UserPromptSubmit`, so only the row records that the
+ * turn read it (#553; seen on Claude Code 2.1.335).
+ */
+export const absorbedDeliveries = (lines: ReadonlyArray<string>): ReadonlyArray<string> =>
+  lines.flatMap((line) => {
+    const attachment = parse(line)?.["attachment"];
+    if (typeof attachment !== "object" || attachment === null) return [];
+    const { type, prompt } = attachment as Record<string, unknown>;
+    if (type !== "queued_command" || typeof prompt !== "string") return [];
+    const deliveryId = channelDeliveryId(prompt);
+    return deliveryId === undefined ? [] : [deliveryId];
+  });
+
 /** The transcript's last lines, or none when it cannot be read. */
 const readTail = (path: string): ReadonlyArray<string> => {
   if (!path.startsWith("/") || !path.endsWith(".jsonl")) return [];
@@ -103,11 +121,17 @@ export interface TranscriptFacts {
   readonly origins: Record<string, string>;
   /** The last conversation row is the user's stop. */
   readonly userInterrupted: boolean;
+  /** The deliveries a turn took in mid-turn, near the end (`absorbedDeliveries`). */
+  readonly absorbed: ReadonlyArray<string>;
 }
 
 export const transcriptFacts = (path: string): TranscriptFacts => {
   const lines = readTail(path);
-  return { origins: promptOrigins(lines), userInterrupted: endsWithUserInterrupt(lines) };
+  return {
+    origins: promptOrigins(lines),
+    userInterrupted: endsWithUserInterrupt(lines),
+    absorbed: absorbedDeliveries(lines),
+  };
 };
 
 /**
