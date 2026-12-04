@@ -2015,7 +2015,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // still waiting for the headless start never began (#363): the Thread recovers as
           // headless.
           const attachRow = yield* decisions.anyAttachment(threadId);
-          if (attachRow?.shared === 1) {
+          // An attach waiting for its workspace (#581) waits on: the create runs again.
+          const waitsForWorkspace =
+            attachRow?.awaiting_session === 1 &&
+            (yield* sql<{ readonly workspace_state: string | null }>`
+              SELECT workspace_state FROM threads WHERE thread_id = ${threadId}
+            `)[0]?.workspace_state === "creating";
+          if (waitsForWorkspace) {
+            // Nothing ended.
+          } else if (attachRow?.shared === 1) {
             events.push(
               attachEnded(attachRow, "the daemon ended, and the headless process the TUI shared"),
             );

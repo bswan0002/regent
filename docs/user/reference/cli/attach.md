@@ -2,7 +2,7 @@
 
 # regent attach
 
-Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, which for a Thread whose isolated workspace is still being made waits until it is made, and exits non-zero with why when the layout fails; from a hook, it returns at once, and a failure raises an attention item. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only that agent's own descendants, only while the agent is attached itself, with the agent's own block as the origin.
+Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails; from a hook, it returns at once, and a failure raises an attention item. A Thread whose isolated workspace is still being made opens once its workspace is made, and its attach ends if the workspace cannot be made. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only that agent's own descendants, only while the agent is attached itself, with the agent's own block as the origin.
 
 ```sh
 regent attach [flags] <thread>
