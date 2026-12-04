@@ -406,13 +406,14 @@ export const isCheckoutOf = (repo: string, path: string): boolean => {
  * Makes a removed workspace again for `regent unarchive` (#566): each missing checkout becomes a
  * git worktree on the workspace's branch at its recorded path, whatever the provider, so the
  * Thread's harness session, which Claude keys by directory, resumes there. A branch deleted since
- * is made again from the repo's HEAD.
+ * is made again from the repo's HEAD. Then the `command` provider's `restore` runs in it (#584),
+ * the wt preset's runs wt's creation hooks; if it fails, the checkouts it made go again.
  *
  * t3code's `recreateMissingWorktree` (`workspace/restoreMissingWorktree.ts:157-194`, commit
  * 73c1866) prunes, then adds a worktree for the branch at the thread's path. Deviations:
  * - It restores on the thread's next turn; regent on unarchive, so the unarchive reports a failure.
  * - The `command` provider's `create` does not run again: it may choose another path, where the
- *   session would not resume, and the branch exists. So its setup (wt's hooks) does not run.
+ *   session would not resume, and the branch exists. Its `restore` does the setup instead.
  * - Only this workspace's stale registrations go, not every missing one `git worktree prune`
  *   drops (Worktrunk warns of the same, `src/git/repository/worktrees.rs:289-303`), as
  *   `removeWorkspace` does.
@@ -423,7 +424,12 @@ export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function
   readonly path: string;
   readonly branch: string;
   readonly checkouts: ReadonlyArray<Checkout>;
+  /** The provider's settings now; only the `command` provider's `restore` runs. */
+  readonly settings?: WorkspaceSettings;
+  readonly projectRoot: string;
+  readonly thread: string;
   readonly timeoutMs?: number;
+  readonly env?: Readonly<Record<string, string>>;
 }) {
   const timeoutMs = input.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
   const repos = input.checkouts.map((checkout) => checkout.repo);
@@ -440,6 +446,7 @@ export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function
         new WorkspaceCommandFailed({ detail: `Could not make ${input.path}: ${String(error)}` }),
     });
   }
+  const added: Array<Checkout> = [];
   for (const [index, { repo, path }] of input.checkouts.entries()) {
     const entry = existing[index];
     if (entry !== undefined && NodeFS.existsSync(entry.path)) {
@@ -458,6 +465,31 @@ export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function
         ? ["worktree", "add", path, input.branch]
         : ["worktree", "add", "-b", input.branch, path, "HEAD"],
       timeoutMs,
+    );
+    added.push({ repo, path });
+  }
+  const { settings } = input;
+  if (added.length > 0 && settings?.provider === "command" && settings.restore !== undefined) {
+    yield* run(["sh", "-c", settings.restore], {
+      cwd: input.path,
+      env: {
+        ...input.env,
+        REGENT_PROJECT_ROOT: input.projectRoot,
+        REGENT_WORKSPACE_PATH: input.path,
+        REGENT_WORKSPACE_BRANCH: input.branch,
+        REGENT_WORKSPACE_REPOS: repos.join("\n"),
+        REGENT_WORKSPACE_THREAD: input.thread,
+      },
+      timeoutMs,
+      label:
+        settings.preset === undefined
+          ? "The workspace restore command"
+          : `The ${settings.preset} preset's restore command`,
+    }).pipe(
+      // A retry finds no checkout to make and would skip the setup: take back what this made.
+      Effect.tapError(() =>
+        Effect.forEach(added, (checkout) => unregister(checkout.repo, checkout.path)),
+      ),
     );
   }
   return { path: input.path, checkouts: input.checkouts } satisfies Created;

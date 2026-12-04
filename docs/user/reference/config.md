@@ -140,10 +140,11 @@ The `[workspace]` table sets how isolated workspaces are made:
 | `preset`        | none                                                  | `"wt"` makes workspaces with Worktrunk. Single-repo projects only                     |
 | `create`        | none                                                  | A shell command that makes a workspace and prints its path as its last line of output |
 | `remove`        | none                                                  | A shell command that removes a workspace                                              |
+| `restore`       | none                                                  | A shell command that sets up a workspace `regent unarchive` made again                |
 | `branch_prefix` | `regent`                                              | The start of each branch name. A Thread's branch is `<prefix>/<thread name>`          |
 | `base`          | the current commit in the creating Thread's workspace | The git ref a new workspace's branch starts from                                      |
 
-Setting `preset`, or `create` and `remove`, selects the `command` provider unless `workspace_provider` names another. Set either `preset` or both commands, not both. `create` runs with these variables:
+Setting `preset`, or `create` and `remove`, selects the `command` provider unless `workspace_provider` names another. Set either `preset` or the commands, not both. `create` runs with these variables:
 
 | Variable                          | Value                                                         |
 | --------------------------------- | ------------------------------------------------------------- |
@@ -155,6 +156,8 @@ Setting `preset`, or `create` and `remove`, selects the `command` provider unles
 | `REGENT_WORKSPACE_SUGGESTED_PATH` | Where `git-worktree` would put it. Your command can ignore it |
 
 `remove` gets `REGENT_PROJECT_ROOT`, `REGENT_WORKSPACE_BRANCH`, `REGENT_WORKSPACE_REPOS`, and `REGENT_WORKSPACE_PATH`. `REGENT_WORKSPACE_FORCE` is `1` when you run `regent workspace rm --force`. Regent skips `remove` when none of the workspace's checkouts exist.
+
+`regent unarchive` makes a removed workspace again with git, on its branch at its old path, so the Thread's harness session resumes there. `create` doesn't run again. `restore` runs instead, in the workspace, with the variables `remove` gets and `REGENT_WORKSPACE_THREAD`. If it fails, Regent removes the workspace again and the Thread stays archived. The `wt` preset's `restore` runs Worktrunk's `pre-start` and `post-start` hooks.
 
 A `[hooks]` table adds [hooks](#hooks) for this project's Threads.
 
@@ -221,7 +224,7 @@ To place peek yourself, set `peek_layout` in `config.toml`, written as a `layout
 
 ## `.regent.toml`
 
-A repository can carry its own workspace defaults in a `.regent.toml` at the project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a project file. It can't set `create`, `remove`, or `[hooks]`, so a repository can't make Regent run its code.
+A repository can carry its own workspace defaults in a `.regent.toml` at the project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a project file. It can't set `create`, `remove`, `restore`, or `[hooks]`, so a repository can't make Regent run its code.
 
 ## Which value wins
 

@@ -110,7 +110,7 @@ const fakeGit = (bin: string, version: string) =>
 /**
  * A fake wt on `bin`: logs its argv, and makes or removes the worktree at its own path template. As
  * wt does, it removes a worktree named by path, refuses a branch with no local worktree, and
- * deletes an unmerged branch only with `--force-delete`.
+ * deletes an unmerged branch only with `--force-delete`. `wt hook` logs the directory it ran in.
  */
 const fakeWt = (bin: string) =>
   script(
@@ -118,6 +118,7 @@ const fakeWt = (bin: string) =>
     "wt",
     [
       'echo "$@" >> "$(dirname "$0")/wt.log"',
+      'if [ "$1" = hook ]; then pwd -P >> "$(dirname "$0")/wt.log"; exit 0; fi',
       "root=$(git rev-parse --show-toplevel)",
       'if [ "$1" = switch ]; then',
       '  branch="$3"; base="$5"',
@@ -723,6 +724,65 @@ describe("cleanup races and checks", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "regent unarchive runs restore in the workspace it made again; if restore fails, it takes the workspace back and stays archived (#584)",
+    () =>
+      Effect.gen(function* () {
+        const bin = yield* tempStateDir;
+        const create = script(
+          bin,
+          "create.sh",
+          'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH" "$REGENT_WORKSPACE_BASE" >&2 && echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
+        );
+        const remove = script(bin, "remove.sh", 'git worktree remove "$REGENT_WORKSPACE_PATH"');
+        const failFlag = NodePath.join(bin, "fail");
+        const restore = script(
+          bin,
+          "restore.sh",
+          [
+            `if [ -e ${failFlag} ]; then echo "no network" >&2; exit 3; fi`,
+            "touch installed.txt",
+            `env | grep -E '^REGENT_(PROJECT|WORKSPACE)_' | sort > ${NodePath.join(bin, "env.txt")}`,
+          ].join("\n"),
+        );
+        const fixture = yield* setupDelegate({
+          git: true,
+          project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "sh ${remove}"\nrestore = "sh ${restore}"\n`,
+        });
+        const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+        const path = settled.path;
+        yield* fixture.regent.archive(settled.threadId);
+        expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
+
+        NodeFS.writeFileSync(failFlag, "");
+        const failed = yield* Effect.flip(
+          fixture.verbs.human.unarchive({ thread: { ref: settled.threadId } }),
+        );
+        expect(failed.message).toContain(
+          "The workspace restore command exited with code 3: no network",
+        );
+        expect(NodeFS.existsSync(path)).toBe(false);
+        expect((yield* fixture.regent.show(settled.threadId)).archivedAt).not.toBeNull();
+
+        NodeFS.rmSync(failFlag);
+        const { workspaceRestored } = yield* fixture.verbs.human.unarchive({
+          thread: { ref: settled.threadId },
+        });
+        expect(workspaceRestored).toBe(true);
+        expect(NodeFS.existsSync(NodePath.join(path, "installed.txt"))).toBe(true);
+        expect(NodeFS.readFileSync(NodePath.join(bin, "env.txt"), "utf8")).toBe(
+          [
+            `REGENT_PROJECT_ROOT=${real(fixture.alpha)}`,
+            "REGENT_WORKSPACE_BRANCH=regent/impl",
+            `REGENT_WORKSPACE_PATH=${path}`,
+            `REGENT_WORKSPACE_REPOS=${real(fixture.alpha)}`,
+            "REGENT_WORKSPACE_THREAD=impl",
+            "",
+          ].join("\n"),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("project rm waits while a kept workspace needs the project's remove command", () =>
     Effect.gen(function* () {
       const bin = yield* tempStateDir;
@@ -865,6 +925,37 @@ describe("the wt preset", () => {
         expect(NodeFS.existsSync(path)).toBe(false);
         expect(branches(fixture.alpha)).toEqual(["main"]);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs wt's creation hooks in a workspace regent unarchive made again (#584)", () =>
+    Effect.gen(function* () {
+      const bin = yield* tempStateDir;
+      fakeWt(bin);
+      fakeGit(bin, "2.47.1");
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: '[workspace]\npreset = "wt"\n',
+        workspaces: { commandEnv: { PATH: `${bin}:${TEST_PATH}` } },
+      });
+      const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+      // Clean and merged: the archive removes it.
+      yield* fixture.regent.archive(settled.threadId);
+      expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
+
+      const { workspaceRestored } = yield* fixture.verbs.human.unarchive({
+        thread: { ref: settled.threadId },
+      });
+      expect(workspaceRestored).toBe(true);
+      expect(gitIn(settled.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("regent/impl");
+      const log = NodeFS.readFileSync(NodePath.join(bin, "wt.log"), "utf8").split("\n");
+      expect(log.slice(2)).toEqual([
+        "hook pre-start --yes",
+        real(settled.path),
+        "hook post-start --yes",
+        real(settled.path),
+        "",
+      ]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("fails a create with a git older than 2.43 first on PATH, naming its version", () =>
