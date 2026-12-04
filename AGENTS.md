@@ -25,6 +25,8 @@ The full suite is about seven minutes of CPU, which CI splits across runners, an
 
 ## Agent skills
 
+The skills in `.agents/skills/` are regent's own, forked from mattpocock/skills: edit them directly. See `.agents/skills/README.md`.
+
 ### Issue tracker
 
 Issues live in GitHub Issues for `bswan0002/regent`, managed with the `gh` CLI. See `docs/agents/issue-tracker.md`.
