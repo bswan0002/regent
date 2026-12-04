@@ -10,6 +10,9 @@ import { createElement as h, type ReactElement } from "react";
 import type { Hint } from "./bindings.ts";
 import { cells, clipLine, type Line, seg, TextLine } from "./line.ts";
 
+/** The footer's rule, then its line of hints. */
+export const FOOTER_LINES = 2;
+
 /** Hints are this far apart, and keys alone one space apart. */
 const GAP = "  ";
 
@@ -54,17 +57,6 @@ export const fitHints = (hints: ReadonlyArray<Hint>, width: number): Line => {
   // Past the spec's ladder: drop keys too rather than cut one, lowest priority first.
   while (kept.length > 0 && cells(hintSegs(kept, "keys")) > room) kept = withoutLowest(kept);
   return justify(hintSegs(kept, "keys"), width);
-};
-
-/**
- * The open attention items, a hint with no key of its own until the Inbox view (#547) gives it
- * `i inbox N`, in the place that hint will take: after `⏎`, with its priority.
- */
-export const withAttention = (hints: ReadonlyArray<Hint>, count: number): ReadonlyArray<Hint> => {
-  if (count === 0) return hints;
-  const attention: Hint = { key: `!${count}`, label: "open", priority: 0, keyRole: "warn" };
-  const at = hints[0]?.key === "⏎" ? 1 : 0;
-  return [...hints.slice(0, at), attention, ...hints.slice(at)];
 };
 
 /** The footer line: `hints` fitted to `columns`. */

@@ -3,9 +3,9 @@
  * the spec's frames (`docs/research/tui-redesign.md`, Fitting the footer and Help).
  */
 import { describe, expect, it } from "@effect/vitest";
-import { type HelpEntry, type Hint, helpEntries, hintsFor } from "../src/tui/bindings.ts";
+import { type Hint, helpEntries, hintsFor } from "../src/tui/bindings.ts";
 import type { FleetThread, ThreadRow } from "../src/tui/fleetModel.ts";
-import { fitHints, withAttention } from "../src/tui/footer.ts";
+import { fitHints } from "../src/tui/footer.ts";
 import { helpLines } from "../src/tui/help.ts";
 import { cells, type Line } from "../src/tui/line.ts";
 
@@ -60,8 +60,10 @@ const selected: ThreadRow = {
   collapsed: false,
 };
 
+const CONTEXT = { everyProject: false, needsYou: false, lost: false, inbox: 3, showRead: false };
+
 /** The footer's hints from the binding table, with three attention items open. */
-const tableHints = withAttention(hintsFor("fleet", selected, { everyProject: false }), 3);
+const tableHints = hintsFor("fleet", selected, CONTEXT);
 
 describe("the footer", () => {
   it.each(LADDER)("matches the spec's ladder at $width columns", ({ width, footer }) => {
@@ -69,11 +71,7 @@ describe("the footer", () => {
   });
 
   it("fits every width from 30 to 140 whole, with ? help at the right edge", () => {
-    for (const hints of [
-      SPEC_HINTS,
-      tableHints,
-      hintsFor("help", selected, { everyProject: false }),
-    ]) {
+    for (const hints of [SPEC_HINTS, tableHints, hintsFor("help", selected, CONTEXT)]) {
       for (let width = 30; width <= 140; width++) {
         const line = fitHints(hints, width);
         expect(cells(line), `${width}`).toBe(width);
@@ -84,13 +82,13 @@ describe("the footer", () => {
   });
 
   it.each([
-    [140, " ⏎ open  !3 open  v peek  s settle  ←→ fold  p all projects  a archived  q quit"],
-    [100, " ⏎ open  !3 open  v peek  s settle  ←→ fold  p all projects  a archived  q quit"],
-    [80, " ⏎ open  !3 open  v peek  s settle  ←→ fold  p scope  q quit"],
-    [64, " ⏎ open  !3 open  v peek  s settle  ←→ fold  q quit"],
-    [52, " ⏎ open  !3 open  v peek  s settle  q quit"],
-    [40, " ⏎ open  !3 open  v peek"],
-    [30, " ⏎ !3 v"],
+    [140, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p all projects  a archived  q quit"],
+    [100, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p all projects  a archived  q quit"],
+    [80, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p scope  q quit"],
+    [64, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  q quit"],
+    [52, " ⏎ open  i inbox 3  v peek  s settle"],
+    [40, " ⏎ open  i inbox 3  v peek"],
+    [30, " ⏎ i v"],
   ])("keeps the spec's ladder for the table's own hints at %i columns", (width, kept) => {
     const footer = text(fitHints(tableHints, width));
     expect(footer.slice(0, kept.length)).toBe(kept);
@@ -125,28 +123,27 @@ describe("the footer", () => {
     expect(line).toBe(" k0 k2 k4 k6 k8 k10    ? help ");
   });
 
-  it("counts the open attention items where i inbox will go, until the Inbox view", () => {
+  it("hints i inbox N second, while any item is open", () => {
     expect(text(fitHints(tableHints, 100)).trimEnd()).toBe(
-      " ⏎ open  !3 open  v peek  s settle  ←→ fold  p all projects  a archived  q quit              ? help",
+      " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p all projects  a archived  q quit            ? help",
     );
-    expect(text(fitHints(tableHints, 30)).trimEnd()).toBe(" ⏎ !3 v                ? help");
-    expect(withAttention(tableHints, 0)).toBe(tableHints);
+    expect(text(fitHints(tableHints, 30)).trimEnd()).toBe(" ⏎ i v                 ? help");
+    expect(hintsFor("fleet", selected, { ...CONTEXT, inbox: 0 }).map((hint) => hint.key)).toEqual([
+      "⏎",
+      "v",
+      "s",
+      "←→",
+      "p",
+      "a",
+      "q",
+    ]);
   });
 });
 
-/** The keys the spec's help lists that later tickets bind (#547, #549). */
-const LATER: ReadonlyArray<HelpEntry> = [
-  { group: "Move", keys: "n  N", text: "next / previous that needs you" },
-  { group: "Move", keys: "g  G", text: "first / last row" },
-  { group: "Inbox", keys: "i Tab", text: "fleet ⇄ inbox" },
-  { group: "Inbox", keys: "y  Y", text: "allow / for the session" },
-  { group: "Inbox", keys: "d", text: "deny, with a reason" },
-  { group: "Inbox", keys: "r", text: "reply, or answer" },
-  { group: "Inbox", keys: "x", text: "mark a Message read" },
-  { group: "Inbox", keys: "b", text: "reset the Wake budget" },
-  { group: "Inbox", keys: "o", text: "open its Thread" },
-];
-
+/**
+ * The spec's frames, with `r` (#549), which reconnects only while the Daemon is lost, and the
+ * Inbox's `a` (#547), which shows the Messages you have read.
+ */
 const HELP_80 = `
    ╭─ Keys ─────────────────────────────────────────────────────────────────╮
    │ Move                                    Inbox                          │
@@ -157,13 +154,14 @@ const HELP_80 = `
    │                                         x      mark a Message read     │
    │ Act on the selected Thread              b      reset the Wake budget   │
    │ ⏎      open its TUI (focus if open)     o      open its Thread         │
-   │ v      peek at its live turns                                          │
-   │ s      settle; select the next in play  Legend                         │
-   │ u      unsettle                         ●  working                     │
-   │                                         ◐  waiting on a Reply          │
-   │ View                                    ○  idle                        │
-   │ p      this project / all projects      ◌  cut off                     │
-   │ a      show archived Threads            ■  needs approval              │
+   │ v      peek at its live turns           a      show read Messages      │
+   │ s      settle; select the next in play                                 │
+   │ u      unsettle                         Legend                         │
+   │                                         ●  working                     │
+   │ View                                    ◐  waiting on a Reply          │
+   │ p      this project / all projects      ○  idle                        │
+   │ a      show archived Threads            ◌  cut off                     │
+   │ r      reconnect to a lost Daemon now   ■  needs approval              │
    │ ?      this help                        ✓  settled                     │
    │ q Esc  quit                             ◆  attached in Rex             │
    │                                         !2 items in your inbox         │
@@ -189,6 +187,7 @@ const HELP_48 = `
  │ View                                       │
  │ p      this project / all projects         │
  │ a      show archived Threads               │
+ │ r      reconnect to a lost Daemon now      │
  │ ?      this help                           │
  │ q Esc  quit                                │
  │                                            │
@@ -200,6 +199,7 @@ const HELP_48 = `
  │ x      mark a Message read                 │
  │ b      reset the Wake budget               │
  │ o      open its Thread                     │
+ │ a      show read Messages                  │
  │                                            │
  │ Legend                                     │
  │ ●  working                                 │
@@ -215,21 +215,18 @@ const HELP_48 = `
  ╰────────────────────────────────────────────╯
    ? or Esc closes`;
 
-/** The table's entries with the later tickets' keys, as the spec's frames show them all. */
-const SPEC_ENTRIES = [...helpEntries("fleet"), ...LATER];
-
 describe("the help overlay", () => {
   it("matches the spec's frame at 80 columns, in two columns", () => {
-    expect(frame(helpLines(SPEC_ENTRIES, 80))).toEqual(HELP_80.split("\n").slice(1));
+    expect(frame(helpLines(helpEntries(), 80))).toEqual(HELP_80.split("\n").slice(1));
   });
 
   it("matches the spec's frame at 48 columns, in one column", () => {
-    expect(frame(helpLines(SPEC_ENTRIES, 48))).toEqual(HELP_48.split("\n").slice(1));
+    expect(frame(helpLines(helpEntries(), 48))).toEqual(HELP_48.split("\n").slice(1));
   });
 
   it("lists every binding in the table", () => {
-    const shown = frame(helpLines(helpEntries("fleet"), 80)).join("\n");
-    for (const entry of helpEntries("fleet")) {
+    const shown = frame(helpLines(helpEntries(), 80)).join("\n");
+    for (const entry of helpEntries()) {
       expect(shown).toContain(`${entry.keys}`);
       expect(shown).toContain(entry.text);
     }
@@ -237,7 +234,8 @@ describe("the help overlay", () => {
 
   it("uses two columns from 64 columns and one below, and fits every width from 30 to 140", () => {
     for (let width = 30; width <= 140; width++) {
-      for (const entries of [SPEC_ENTRIES, helpEntries("fleet")]) {
+      {
+        const entries = helpEntries();
         const lines = helpLines(entries, width);
         for (const line of lines)
           expect(cells(line), `${width}: ${text(line)}`).toBeLessThanOrEqual(width);

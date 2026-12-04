@@ -4,7 +4,7 @@ import { commandOperation, queryOperation } from "../engine/Operation.ts";
 import { ApprovalView } from "./approvals.ts";
 
 /**
- * The user answers an approval: `regent approve` or `regent deny`. Only the CLI may send it. It is
+ * The user answers an approval: `regent approve`, `regent deny`, or `regent tui`'s Inbox. Only the CLI may send it. It is
  * addressed to the approval's Thread, so it is decided under that Thread's lock, in order with
  * the turn end or exit that would expire it.
  */

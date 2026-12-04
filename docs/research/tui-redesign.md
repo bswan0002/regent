@@ -430,6 +430,7 @@ One table drives key handling, the footer, and the help overlay. Each binding ha
 | `n`  | `next needing you` (short `next !`)                     | any Thread needs you         | 1        |
 | `p`  | `all projects` / `this project` (short `scope`)         | always                       | 5        |
 | `a`  | archived                                                | always                       | 6        |
+| `r`  | reconnect now                                           | the Daemon is lost           | 0        |
 | `q`  | quit                                                    | always                       | 3        |
 | `?`  | help                                                    | always, reserved             | —        |
 
@@ -511,9 +512,9 @@ Today:
    │ View                                    ○  idle                        │
    │ p      this project / all projects      ◌  cut off                     │
    │ a      show archived Threads            ■  needs approval              │
-   │ ?      this help                        ✓  settled                     │
-   │ q Esc  quit                             ◆  attached in Rex             │
-   │                                         !2 items in your inbox         │
+   │ r      reconnect to a lost Daemon now   ✓  settled                     │
+   │ ?      this help                        ◆  attached in Rex             │
+   │ q Esc  quit                             !2 items in your inbox         │
    │                                         »  a Message to you            │
    │                                         ?  a question for you          │
    ╰────────────────────────────────────────────────────────────────────────╯
@@ -543,6 +544,7 @@ Today:
  │ View                                       │
  │ p      this project / all projects         │
  │ a      show archived Threads               │
+ │ r      reconnect to a lost Daemon now      │
  │ ?      this help                           │
  │ q Esc  quit                                │
  │                                            │
@@ -587,7 +589,7 @@ The status line shows the last action's outcome on one line above the footer's r
 
 - **Connecting**: the body says `◌ Connecting to the Daemon…`. The header shows no tallies, and the footer offers `p` and `q`.
 - **No Threads**: the body says `No Threads in <project> yet.`, then `Start one with regent new <name> "<task>"`, then `or press p to see every project.`
-- **Daemon lost**: a line under the header says `✗ Lost the Daemon: <reason>  · retrying in 4s`. The last tree stays, dimmed. The feed retries with backoff, and `r` retries at once. Today the TUI shows `Disconnected: …` once and stops.
+- **Daemon lost**: a line under the header says `✗ Lost the Daemon: <reason>  · retrying in 4s`. The last tree stays, dimmed. The feed retries with backoff, and `r` retries at once. Today the TUI shows `Disconnected: …` once and stops. Unlike t3code's connection supervisor (`connection/supervisor.ts`), which brackets each attempt and reconnects inside it, a connection outlives the attempt that opened it: the TUI's commands go on it until the next connection replaces it and closes it. A reconnect never starts a Daemon, so one stopped on purpose stays stopped.
 
 **Connecting, 80 columns**
 

@@ -1,0 +1,334 @@
+/**
+ * The detail area (spec `docs/research/tui-redesign.md`, Layout and Detail): the selected row, as
+ * a pane beside the list or a strip under it. The list wins on a short screen, as lazygit's
+ * portrait rule weighs height as well as width.
+ */
+import type { AttentionItemView } from "../attention/attention.ts";
+import { ageOf } from "../fleet/age.ts";
+import type { TurnState } from "../headless/readModel.ts";
+import { projectHeading } from "../threads/vocabulary.ts";
+import type { FleetSelected } from "./bindings.ts";
+import { attachStatusOf, type FleetThread, type SettledRow } from "./fleetModel.ts";
+import { clipLine, flat, type Line, seg, wrapLine } from "./line.ts";
+import { SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
+
+const PANE_FROM = 120;
+const STRIP_FROM = 72;
+/** The rows the list keeps before any detail shows. */
+const LIST_MIN_ROWS = 8;
+/** The pane's share of the width, and its bounds in cells, the `│` before it not counted. */
+const PANE_SHARE = 0.34;
+const PANE_MIN = 40;
+const PANE_MAX = 52;
+
+export type DetailLayout =
+  | { readonly kind: "pane"; readonly listWidth: number; readonly paneWidth: number }
+  | { readonly kind: "strip" }
+  | { readonly kind: "none" };
+
+export interface LayoutModel {
+  readonly columns: number;
+  /** The rows the list would have with no detail, at a list width: a wrapped status takes more. */
+  readonly rowsAt: (listWidth: number) => number;
+  /** The rows the strip would take, its rule included. */
+  readonly stripLines: number;
+  /**
+   * The narrowest width the strip shows at: 72 for a Thread, whose row shows its Request from
+   * there; the Inbox's rows cut an item's text at every width, so its strip shows at any.
+   */
+  readonly stripFrom?: number;
+}
+
+/** Where the detail goes at this size: a pane, a strip, or nowhere. */
+export const detailLayout = ({
+  columns,
+  rowsAt,
+  stripLines,
+  stripFrom = STRIP_FROM,
+}: LayoutModel): DetailLayout => {
+  if (columns >= PANE_FROM) {
+    const paneWidth = Math.min(PANE_MAX, Math.max(PANE_MIN, Math.round(columns * PANE_SHARE)));
+    const listWidth = columns - paneWidth - 1;
+    return rowsAt(listWidth) >= LIST_MIN_ROWS
+      ? { kind: "pane", listWidth, paneWidth }
+      : { kind: "none" };
+  }
+  if (columns >= stripFrom && rowsAt(columns) - stripLines >= LIST_MIN_ROWS) {
+    return { kind: "strip" };
+  }
+  return { kind: "none" };
+};
+
+/** What the detail reads beside the selected row. */
+export interface DetailContext {
+  /** Epoch milliseconds, for the Request's age. */
+  readonly now: number;
+  /** Every open attention item; a Thread's are those with its id. */
+  readonly attention: ReadonlyArray<AttentionItemView>;
+  /** The fleet's Threads, for a fold's parent's name. */
+  readonly threads: ReadonlyArray<FleetThread>;
+}
+
+const STATE_WORDS: Readonly<Record<TurnState, string>> = {
+  working: "working",
+  waiting: "waiting",
+  idle: "idle",
+  "cut-off": "cut off",
+  "blocked-on-approval": "needs approval",
+};
+
+/** The Thread's name in bold, then its state's glyph and word in the state's colour. */
+const nameLine = (thread: FleetThread): Line => {
+  const state: Line =
+    thread.settledAt != null
+      ? [seg(`${SETTLED_GLYPH} settled`, "faint")]
+      : thread.archivedAt !== null
+        ? [seg(`${STATE_GLYPHS[thread.turnState]} archived`, "faint")]
+        : [
+            seg(
+              `${STATE_GLYPHS[thread.turnState]} ${STATE_WORDS[thread.turnState]}`,
+              STATE_ROLES[thread.turnState],
+            ),
+          ];
+  return [seg(thread.name, undefined, true), seg("  "), ...state];
+};
+
+/** An isolated workspace's branch; a shared one has none of its own. */
+const branchOf = (thread: FleetThread): string | null =>
+  thread.workspace.provider === "shared" ? null : thread.workspace.branch;
+
+const joined = (parts: ReadonlyArray<string | null>) =>
+  parts.filter((part): part is string => part !== null && part !== "").join(" · ");
+
+const attachOf = (thread: FleetThread): Line => {
+  switch (attachStatusOf(thread)) {
+    case null:
+      return [seg("headless", "muted")];
+    case "running":
+      return [seg("◆ attached in Rex", "accent")];
+    case "closing":
+      return [seg("◇ closing in Rex", "muted")];
+    default:
+      return [seg("◇ opening in Rex", "muted")];
+  }
+};
+
+/** The requester as the user reads it: `you` for the human. */
+const requesterOf = (requester: string) => (requester === "human" ? "you" : requester);
+
+/** The spec's `Idle until a Message wakes it.` would be false of a Thread mid-turn. */
+const noRequest = (thread: FleetThread): Line => [
+  seg(
+    thread.turnState === "idle" ? "No Request. Idle until a Message wakes it." : "No Request.",
+    "muted",
+  ),
+];
+
+const itemsOf = (thread: FleetThread, context: DetailContext) =>
+  context.attention.filter((each) => each.threadId === thread.id);
+
+const bang = (each: AttentionItemView): Line => [
+  seg("!", each.kind === "approval-pending" ? "err" : "warn", true),
+  seg(" "),
+];
+
+const heading = (text: string): Line => [seg(text, "muted", true)];
+
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** Each line after a one-space margin; a blank line stays empty. */
+const inPane = (lines: ReadonlyArray<Line>): ReadonlyArray<Line> =>
+  lines.map((line) => (line.length === 0 ? [] : [seg(" "), ...line]));
+
+/** A fold line's parent, by name, or its project for the project's settled roots. */
+const foldPlace = (row: SettledRow, context: DetailContext) => {
+  if (row.parent === null) return `in ${projectHeading(row.project)}`;
+  const parent = context.threads.find((each) => each.id === row.parent);
+  return `under ${parent?.name ?? row.parent}`;
+};
+
+const foldTitle = (row: SettledRow, context: DetailContext): Line => [
+  seg(`${row.collapsed ? "▸" : "▾"} ${row.count} settled`, undefined, true),
+  seg(` ${foldPlace(row, context)}`, "muted"),
+];
+
+const foldHint = (row: SettledRow): Line => [
+  seg(
+    row.collapsed
+      ? "Settled Threads are done for now. ⏎ shows them; u on one puts it back in play."
+      : "⏎ hides them; u on one puts it back in play.",
+    "muted",
+  ),
+];
+
+/**
+ * How far the pane wraps: the spec's line counts, or one line each when that is too tall, then
+ * without the items' hints, then with fewer items and a line that says how many more the Inbox has.
+ */
+interface PaneForm {
+  readonly request: number;
+  readonly item: number;
+  /** Blank lines between the sections. */
+  readonly gaps: boolean;
+  readonly hints: boolean;
+  /** The most items shown. */
+  readonly items: number;
+}
+
+const FULL: PaneForm = {
+  request: 3,
+  item: 2,
+  gaps: true,
+  hints: true,
+  items: Number.POSITIVE_INFINITY,
+};
+const COMPACT: PaneForm = { ...FULL, request: 1, item: 1, gaps: false };
+
+const threadPane = (
+  thread: FleetThread,
+  context: DetailContext,
+  room: number,
+  form: PaneForm,
+): ReadonlyArray<Line> => {
+  const wrap = (line: Line, maxLines: number, indent: Line = []) =>
+    wrapLine(line, room, { maxLines, indent });
+  const gap: ReadonlyArray<Line> = form.gaps ? [[]] : [];
+  const branch = branchOf(thread);
+  const served = thread.servedRequest;
+  const request: ReadonlyArray<Line> =
+    served === null
+      ? wrap(noRequest(thread), form.request)
+      : [
+          ...wrap(
+            [
+              ...heading("REQUEST"),
+              seg(
+                `  from ${requesterOf(served.requester)} · ${ageOf(served.openedAt, context.now)}`,
+                "muted",
+              ),
+            ],
+            1,
+          ),
+          ...wrap([seg(served.firstLine)], form.request),
+        ];
+  const items = itemsOf(thread, context);
+  const needs: ReadonlyArray<Line> =
+    items.length === 0
+      ? []
+      : [
+          ...gap,
+          [
+            seg("NEEDS YOU", "warn", true),
+            seg("  "),
+            seg("i", "accent", true),
+            seg(" to act", "muted"),
+          ],
+          ...items
+            .slice(0, form.items)
+            .flatMap((each) => [
+              ...wrap([...bang(each), seg(flat(each.summary))], form.item, [seg("  ")]),
+              ...(form.hints
+                ? wrap([seg("  "), seg(flat(each.hint), "muted")], form.item, [seg("  ")])
+                : []),
+            ]),
+          ...(items.length > form.items
+            ? wrap([seg(`+${items.length - form.items} more`, "muted")], 1)
+            : []),
+        ];
+  return [
+    ...wrap(nameLine(thread), 1),
+    ...wrap([seg(joined([thread.role, thread.harness, thread.model]), "muted")], 1),
+    ...wrap([...attachOf(thread), ...(branch === null ? [] : [seg(`  ⎇ ${branch}`, "muted")])], 1),
+    ...gap,
+    ...request,
+    ...needs,
+    ...gap,
+    ...wrap(
+      [
+        ...heading("UNDELIVERED"),
+        seg(
+          `  ${plural(thread.inboxCount, "Message")} to it · wake ${thread.wakeBudgetLeft}/${thread.wakeBudget}`,
+          "muted",
+        ),
+      ],
+      2,
+    ),
+  ];
+};
+
+/**
+ * The pane's lines for the selected row, at most `width - 1` cells each and `height` lines. Too
+ * tall as the spec wraps them, they give way as `PaneForm` says, so the count still shows.
+ */
+export const paneLines = (
+  selected: FleetSelected,
+  context: DetailContext,
+  width: number,
+  height = Number.POSITIVE_INFINITY,
+): ReadonlyArray<Line> => {
+  // A cell of margin each side.
+  const room = Math.max(1, width - 2);
+  if (selected.kind === "settled") {
+    const title = wrapLine(foldTitle(selected, context), room, { maxLines: 2 });
+    return inPane([...title, [], ...wrapLine(foldHint(selected), room, { maxLines: 3 })]).slice(
+      0,
+      height,
+    );
+  }
+  const count = itemsOf(selected.thread, context).length;
+  const forms = [
+    FULL,
+    COMPACT,
+    ...Array.from({ length: count + 1 }, (_, dropped) => ({
+      ...COMPACT,
+      hints: false,
+      items: count - dropped,
+    })),
+  ];
+  const fitting = forms
+    .map((form) => threadPane(selected.thread, context, room, form))
+    .find((lines) => lines.length <= height);
+  const lines = fitting ?? threadPane(selected.thread, context, room, forms.at(-1)!);
+  return inPane(lines).slice(0, height);
+};
+
+/**
+ * The strip's lines for the selected row, at most `width - 1` cells each: the name, state, and
+ * `role · harness · branch`, then the first item that needs you, or the Request, or why there is
+ * none.
+ */
+export const stripLines = (
+  selected: FleetSelected,
+  context: DetailContext,
+  width: number,
+): ReadonlyArray<Line> => {
+  const room = Math.max(0, width - 1);
+  const fit = (line: Line): Line => clipLine([seg(" "), ...line], room, { ellipsis: true });
+  if (selected.kind === "settled") {
+    return [fit(foldTitle(selected, context)), fit(foldHint(selected))];
+  }
+  const { thread } = selected;
+  const facts = joined([thread.role, thread.harness, branchOf(thread)]);
+  const first = fit([
+    ...nameLine(thread),
+    ...(facts === "" ? [] : [seg("  "), seg(facts, "muted")]),
+  ]);
+  const [item] = itemsOf(thread, context);
+  if (item !== undefined) {
+    return [
+      first,
+      fit([...bang(item), seg(flat(item.summary))]),
+      fit([seg("  "), seg(flat(item.hint), "muted")]),
+    ];
+  }
+  const served = thread.servedRequest;
+  if (served === null) return [first, fit(noRequest(thread))];
+  return [
+    first,
+    fit([
+      seg(`${requesterOf(served.requester)} · ${ageOf(served.openedAt, context.now)}`, "muted"),
+      seg("  "),
+      seg(flat(served.firstLine)),
+    ]),
+  ];
+};

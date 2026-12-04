@@ -1,29 +1,28 @@
 /**
- * `regent tui` (#54, #161): a live tree of the fleet, scoped to its own project or every one. One
- * tree per project, children under their parent. Each Thread gets a glyph-first row that reads at
- * any width: its state glyph, name, and badges, then its Request, role, harness, and age as width
- * allows (`rows.ts`). The footer fits the selected row's key hints and the open attention count
- * to the width, and `?` opens help in place of the body (`help.ts`). While attention items are
- * open the TUI reports Rex Program Status `blocked` (`programStatus.ts`).
+ * `regent tui` (#54, #161; spec `docs/research/tui-redesign.md`): the live fleet tree and the
+ * user's Inbox. It is a pure client of the daemon socket: everything it shows comes from the
+ * `fleet` stream (`feed.ts`) and the Inbox's queries (`inboxSource.ts`). Besides attaching,
+ * settling, and unsettling, it changes only what the user answers in the Inbox, each on a key
+ * pressed on a selected item; it never stops or archives a Thread, or sends a Message by itself
+ * (spec #156, reversing #44; decision 6). The frame fills the screen (`screen.ts`), so a click's
+ * screen row is a frame line.
  *
- * It is a pure client of the daemon socket: everything it shows comes from the `fleet` stream
- * (`feed`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
- * `v` opens peek through the Rex executor port (`peek`). Settled Threads fold away (#514): `s`
- * settles the selected Thread and moves on to the next one in play, and `u` unsettles it
- * (`settle`). Attaching, settling, and unsettling are the only changes it makes (spec #156,
- * reversing #44). The frame fills the screen (`screen.ts`), so a click's screen row is a frame
- * line.
- *
- * The app holds the state and lays out the sections, each in its own module: the header
- * (`header.ts`), the body (`body.ts`), the strip (`strip.ts`), the status line (`statusLine.ts`),
- * and the footer (`footer.ts`). Keys dispatch through the one binding table (`bindings.ts`), which
- * the footer and help read too; lines are measured in cells (`line.ts`), and colours come from
- * theme roles (`theme.ts`).
+ * The app holds the state and lays out the sections, each in its own module (header, body, strip,
+ * detail, status line, composer, footer). Keys dispatch through the one binding table
+ * (`bindings.ts`), which the footer and help read too.
  *
  * Written with `createElement`, not JSX, because Node runs regent's `.ts` files by stripping
  * types (ADR-0009), and type stripping does not transform JSX.
  */
-import { Box, type DOMElement, measureElement, useApp, useInput, useWindowSize } from "ink";
+import {
+  Box,
+  type DOMElement,
+  measureElement,
+  useApp,
+  useInput,
+  usePaste,
+  useWindowSize,
+} from "ink";
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
 import {
@@ -33,42 +32,73 @@ import {
   fleetIn,
   type FleetState,
   type FleetThread,
+  needsYou,
+  nextNeedingYou,
   nextUnsettled,
   rowKey,
   type SettledRow,
   treeRows,
 } from "./fleetModel.ts";
 import {
+  type BindingContext,
+  bindingFor,
   dispatch,
   type FleetActions,
   helpEntries,
   hintsFor,
   keyOf,
-  type Selected,
+  type FleetSelected,
 } from "./bindings.ts";
-import { Body } from "./body.ts";
-import { Footer, withAttention } from "./footer.ts";
+import { Body, ListBody, Pane } from "./body.ts";
+import { Composer, type Composing, composerRows, edited, sendable, withTyped } from "./composer.ts";
+import { detailLayout, paneLines, stripLines } from "./detail.ts";
+import { FOOTER_LINES, Footer } from "./footer.ts";
 import { HEADER_LINES, Header, talliesOf } from "./header.ts";
 import { Help, helpScrollMax } from "./help.ts";
-import { Rule } from "./line.ts";
+import {
+  emptyInboxLines,
+  type InboxDetails,
+  inboxLines,
+  type InboxRow,
+  inboxRows,
+  itemPaneLines,
+  itemStripLines,
+  noDetails,
+  oldestFor,
+  summaryLine,
+  summaryOf,
+} from "./inbox.ts";
+import type { InboxSource } from "./inboxSource.ts";
+import { type Line, Rule, seg } from "./line.ts";
 import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
-import { DaemonLost, lostLines, noticeLines } from "./states.ts";
-import { afterKey, busy, err, ok, type Status, StatusLine } from "./statusLine.ts";
+import { DaemonLost, type Lost, lostLines, noticeLines } from "./states.ts";
+import { afterKey, busy, err, ok, type Status, StatusLine, statusLines } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
+
+/** What the app hears from the `fleet` stream. */
+export interface FeedListener {
+  readonly onEvent: (event: FleetEvent<FleetThread>) => void;
+  /**
+   * The stream ended, unless it was stopped, and the feed is trying the Daemon again: called
+   * again as it counts down, and once more as it tries. The next event says it is back.
+   */
+  readonly onLost: (lost: Lost) => void;
+}
+
+/** A fleet followed. */
+export interface Following {
+  /** Stops following it. */
+  readonly stop: () => void;
+  /** Tries the Daemon again now, while the feed waits to. */
+  readonly retry: () => void;
+}
 
 /** The `fleet` stream, as the app follows it. */
 export interface FleetFeed {
-  /**
-   * Follows the fleet, archived Threads included or not, until the returned function is called.
-   * `onEnd` gets why the stream ended, unless it was stopped.
-   */
-  readonly follow: (
-    archived: boolean,
-    onEvent: (event: FleetEvent<FleetThread>) => void,
-    onEnd: (reason: string) => void,
-  ) => () => void;
+  /** Follows the fleet, archived Threads included or not, until `stop`. */
+  readonly follow: (archived: boolean, listener: FeedListener) => Following;
 }
 
 export interface AppProps {
@@ -81,6 +111,10 @@ export interface AppProps {
   readonly settle: (thread: FleetThread) => Promise<SettleStatus>;
   /** Unsettles the Thread, resolving with what the status line says (`u`). */
   readonly unsettle: (thread: FleetThread) => Promise<SettleStatus>;
+  /** The user's inbox, and what its items are about, over the Daemon socket. */
+  readonly inbox: InboxSource;
+  /** The user's home directory, under which the Inbox shows a path as `~`. */
+  readonly homeDir?: string;
   /** The TUI's own project: `--project`, or the one whose directory holds its cwd. */
   readonly home: string | null;
   /** Start with every project shown (`--all`); outside any project, every one is. */
@@ -141,6 +175,8 @@ export const App = ({
   peek,
   settle,
   unsettle,
+  inbox,
+  homeDir,
   home,
   all,
   now,
@@ -160,21 +196,45 @@ export const App = ({
   const selectedNow = useRef(selected);
   selectedNow.current = selected;
   const [status, setStatus] = useState<Status | null>(null);
-  const [ended, setEnded] = useState<string | null>(null);
+  const [lost, setLost] = useState<Lost | null>(null);
+  const following = useRef<Following | null>(null);
   const [clock, setClock] = useState(now);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [help, setHelp] = useState(false);
   const [helpOffset, setHelpOffset] = useState(0);
+  const [mode, setMode] = useState<"fleet" | "inbox">("fleet");
+  const [showRead, setShowRead] = useState(false);
+  const [details, setDetails] = useState<InboxDetails>(noDetails);
+  const detailsNow = useRef(details);
+  detailsNow.current = details;
+  const [inboxSelected, setInboxSelected] = useState<string | null>(null);
+  const [composing, setComposingState] = useState<Composing | null>(null);
+  // The composer as the latest key left it: keys typed faster than a render each see the last.
+  const composingNow = useRef(composing);
+  const setComposing = (next: Composing | null) => {
+    composingNow.current = next;
+    setComposingState(next);
+  };
+  // Where the selected item was, for the one after it once it leaves the Inbox.
+  const inboxAt = useRef(0);
   const project = everyProject ? null : home;
 
   useEffect(() => {
     setFleet(emptyFleet);
-    setEnded(null);
-    return feed.follow(
-      archived,
-      (event) => setFleet((state) => applyFleetEvent(state, event)),
-      (reason) => setEnded(reason),
-    );
+    setLost(null);
+    // Until the stream is back, the last tree stays, dimmed.
+    const followed = feed.follow(archived, {
+      onEvent: (event) => {
+        setLost(null);
+        setFleet((state) => applyFleetEvent(state, event));
+      },
+      onLost: setLost,
+    });
+    following.current = followed;
+    return () => {
+      following.current = null;
+      followed.stop();
+    };
   }, [feed, archived]);
 
   useEffect(() => {
@@ -221,15 +281,85 @@ export const App = ({
     () => treeRows(fleet, { collapsed, collapsedProjects, expandedSettled, project }),
     [fleet, collapsed, collapsedProjects, expandedSettled, project],
   );
+  const shown = useMemo(() => fleetIn(fleet, project), [fleet, project]);
+  const items = useMemo(
+    () =>
+      inboxRows({
+        attention: shown.attention,
+        threads: fleet.threads,
+        details,
+        showRead,
+        project,
+      }),
+    [shown.attention, fleet.threads, details, showRead, project],
+  );
+  const context: BindingContext = {
+    everyProject,
+    needsYou: shown.threads.some(needsYou),
+    lost: lost !== null,
+    inbox: shown.attention.length,
+    showRead,
+  };
+
+  // What the items are about, queried when the Inbox opens, when its items change, and when the
+  // Daemon is back. A query that fails leaves the item's summary in its place.
+  const itemIds = shown.attention.map((each) => each.id).join("\n");
+  const connected = lost === null;
+  useEffect(() => {
+    if (mode !== "inbox" || !connected) return;
+    let live = true;
+    inbox.messages(showRead).then(
+      (messages) => {
+        if (live) setDetails((known) => ({ ...known, messages }));
+      },
+      () => {},
+    );
+    for (const row of items) {
+      const { approvalId, questionId } = row;
+      if (approvalId !== null && !detailsNow.current.approvals.has(approvalId)) {
+        inbox.approval(approvalId).then(
+          (approval) => {
+            if (!live) return;
+            setDetails((known) => ({
+              ...known,
+              approvals: new Map(known.approvals).set(approvalId, approval),
+            }));
+          },
+          () => {},
+        );
+      }
+      if (questionId !== null && !detailsNow.current.questions.has(questionId)) {
+        inbox.question(questionId).then(
+          (question) => {
+            if (!live || question === null) return;
+            setDetails((known) => ({
+              ...known,
+              questions: new Map(known.questions).set(questionId, question),
+            }));
+          },
+          () => {},
+        );
+      }
+    }
+    return () => {
+      live = false;
+    };
+    // The items' ids say when the list changed; `items` itself changes with every query's answer.
+  }, [mode, itemIds, showRead, inbox, connected]);
   // The rows the selection moves over: Threads and settled lines.
   const selectable = rows.filter(
-    (row): row is Selected => row.kind === "thread" || row.kind === "settled",
+    (row): row is FleetSelected => row.kind === "thread" || row.kind === "settled",
   );
   const index = Math.max(
     0,
     selectable.findIndex((row) => rowKey(row) === selected),
   );
   const current = selectable[index];
+
+  const found = items.findIndex((row) => row.key === inboxSelected);
+  const itemIndex = found === -1 ? Math.min(inboxAt.current, items.length - 1) : found;
+  inboxAt.current = Math.max(0, itemIndex);
+  const currentItem: InboxRow | undefined = items[itemIndex];
 
   // Measured once laid out: the rows the header and footer leave the list.
   const list = useRef<DOMElement>(null);
@@ -244,7 +374,7 @@ export const App = ({
   const firstShown = firstShownFor(lastFirstShown, selectedRow, listHeight, rows.length);
   if (firstShown !== lastFirstShown) setFirstShown(firstShown);
   // The screen rows above the list.
-  const listStart = HEADER_LINES + lostLines(ended);
+  const listStart = HEADER_LINES + lostLines(lost);
 
   /**
    * Puts an action's outcome up in place of `asked`, its busy status, or of nothing once a key
@@ -252,6 +382,12 @@ export const App = ({
    */
   const follow = (asked: Status, next: Status) =>
     setStatus((shown) => (next.kind === "err" || shown === asked || shown === null ? next : shown));
+  /** Runs an Inbox write, saying `doing` on the status line until it says how it went. */
+  const writing = (doing: string, write: () => Promise<Status>) => {
+    const asked = busy(doing);
+    setStatus(asked);
+    void write().then((result) => follow(asked, result));
+  };
   const settled = (result: SettleStatus) =>
     result.done ? ok(result.message) : err(result.message);
 
@@ -277,9 +413,16 @@ export const App = ({
     });
   };
 
+  const treeView = { collapsed, collapsedProjects, expandedSettled, project };
+
   const actions: FleetActions = {
     quit: () => exit(),
     move: (by) => {
+      if (mode === "inbox") {
+        const next = items[Math.min(items.length - 1, Math.max(0, itemIndex + by))];
+        if (next !== undefined) setInboxSelected(next.key);
+        return;
+      }
       const next = selectable[Math.min(selectable.length - 1, Math.max(0, index + by))];
       if (next !== undefined) setSelected(rowKey(next));
     },
@@ -325,11 +468,71 @@ export const App = ({
     },
     scrollHelp: (by) =>
       setHelpOffset((offset) =>
-        Math.min(
-          helpScrollMax(helpEntries("fleet"), columns, listHeight),
-          Math.max(0, offset + by),
-        ),
+        Math.min(helpScrollMax(helpEntries(), columns, listHeight), Math.max(0, offset + by)),
       ),
+    nextNeedingYou: (by) => {
+      const next = nextNeedingYou(
+        fleet,
+        treeView,
+        current === undefined ? null : rowKey(current),
+        by,
+      );
+      if (next === null) return;
+      setCollapsed(next.view.collapsed);
+      setCollapsedProjects(next.view.collapsedProjects);
+      setExpandedSettled(next.view.expandedSettled);
+      setSelected(next.key);
+    },
+    selectEnd: (end) => {
+      if (mode === "inbox") {
+        const item = end === "last" ? items.at(-1) : items[0];
+        if (item !== undefined) setInboxSelected(item.key);
+        return;
+      }
+      const row = end === "last" ? selectable.at(-1) : selectable[0];
+      if (row !== undefined) setSelected(rowKey(row));
+    },
+    reconnect: () => following.current?.retry(),
+    showInbox: (thread) => {
+      setMode("inbox");
+      const oldest = thread === null ? null : oldestFor(items, thread.id);
+      if (oldest !== null) setInboxSelected(oldest.key);
+    },
+    showFleet: () => setMode("fleet"),
+    markRead: (row) =>
+      writing(`Marking the Message from ${row.name} read…`, () => inbox.markRead(row)),
+    toggleRead: () => setShowRead((shown) => !shown),
+    answerApproval: (row, choice) =>
+      writing(`Allowing ${row.name}'s call…`, () => inbox.answerApproval(row, choice)),
+    compose: (row, purpose) => setComposing({ row, purpose, text: "" }),
+    resetBudget: (row) =>
+      writing(`Resetting ${row.name}'s Wake budget…`, () => inbox.resetBudget(row)),
+    send: () => {
+      const composing = composingNow.current;
+      if (composing === null || !sendable(composing)) return;
+      setComposing(null);
+      const { row, purpose } = composing;
+      const text = composing.text.trim();
+      /** What the status line says while it goes, and the write. */
+      const [doing, write]: [string, () => Promise<Status>] =
+        purpose === "deny"
+          ? [
+              `Denying ${row.name}'s call…`,
+              () =>
+                inbox.answerApproval(row, {
+                  decision: "deny",
+                  ...(text === "" ? {} : { reason: text }),
+                }),
+            ]
+          : purpose === "answer"
+            ? [`Answering ${row.name}…`, () => inbox.answerQuestion(row, text)]
+            : [
+                `Sending your ${purpose === "reply" ? "reply" : "Message"} to ${row.name}…`,
+                () => inbox.send(row, text),
+              ];
+      writing(doing, write);
+    },
+    cancelCompose: () => setComposing(null),
     peek: (thread) => {
       const asked = busy(`Opening peek on ${thread.name}…`);
       setStatus(asked);
@@ -344,17 +547,87 @@ export const App = ({
     },
   };
 
-  const view = help ? "help" : "fleet";
+  const inInbox = mode === "inbox";
+  // The composer takes every key its bindings don't as text, so it comes before help.
+  const view = composing !== null ? "compose" : help ? "help" : mode;
+  const chosen = inInbox ? currentItem : current;
   useInput((input, key) => {
     setStatus(afterKey);
-    dispatch(view, keyOf(input, key), actions, current);
+    const open = composingNow.current;
+    if (open !== null) {
+      const name = keyOf(input, key);
+      const binding =
+        name === undefined ? undefined : bindingFor("compose", name, open.row, context);
+      if (binding !== undefined) return binding.run(actions, open.row, name!);
+      return setComposing({ ...open, text: edited(open.text, input, key) });
+    }
+    dispatch(view, keyOf(input, key), actions, chosen, context);
+  });
+  // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
+  usePaste((pasted) => {
+    const open = composingNow.current;
+    if (open !== null) setComposing({ ...open, text: withTyped(open.text, pasted) });
   });
 
+  // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
+  const detailContext = { now: clock, attention: fleet.attention, threads: fleet.threads };
+  const itemContext = { now: clock, details, homeDir };
+  const strip = inInbox
+    ? currentItem === undefined
+      ? []
+      : itemStripLines(currentItem, itemContext, columns)
+    : current === undefined
+      ? []
+      : stripLines(current, detailContext, columns);
+  // The composer's rows come out of the list and the pane, above the footer's rule.
+  // A long draft shows its end, and takes at most half the rows between header and footer.
+  const composerMax = Math.max(1, Math.floor((screenRows - HEADER_LINES - FOOTER_LINES) / 2) - 1);
+  const middleRows =
+    screenRows - HEADER_LINES - FOOTER_LINES - composerRows(composing, columns, composerMax);
+  const layout =
+    help || chosen === undefined
+      ? ({ kind: "none" } as const)
+      : detailLayout({
+          columns,
+          rowsAt: (width) => middleRows - lostLines(lost) - statusLines(status, width).length,
+          stripLines: strip.length + 1,
+          ...(inInbox ? { stripFrom: 0 } : {}),
+        });
+  const pane = layout.kind === "pane" ? layout : null;
+  const listWidth = pane?.listWidth ?? columns;
+
+  const listed = inInbox
+    ? inboxLines(items, {
+        width: listWidth,
+        now: clock,
+        selected: currentItem?.key ?? null,
+        details,
+        height: listHeight,
+      })
+    : [];
+  const [lastItemShown, setItemShown] = useState(0);
+  const itemLine = Math.max(
+    0,
+    listed.findIndex((line) => line.key !== null && line.key === currentItem?.key),
+  );
+  let itemFirstShown = firstShownFor(lastItemShown, itemLine, listHeight, listed.length);
+  // A group's heading comes into sight with its first item.
+  if (itemLine > 0 && itemFirstShown === itemLine && listHeight > 1) {
+    if (listed[itemLine - 1]!.key === null) itemFirstShown = itemLine - 1;
+  }
+  if (itemFirstShown !== lastItemShown) setItemShown(itemFirstShown);
+
   // After `useInput`, so Ink's stdin listener is in place before this one.
-  useClicks(({ row: screenRow }) => {
-    if (help) return;
+  useClicks(({ row: screenRow, column }) => {
+    // While the composer is open, the selection stays on the item it answers.
+    if (help || composingNow.current !== null || column > listWidth) return;
     const line = screenRow - 1 - listStart;
     if (line < 0 || line >= listHeight) return;
+    if (inInbox) {
+      const key = listed[itemFirstShown + line]?.key;
+      if (key !== null && key !== undefined) setInboxSelected(key);
+      return;
+    }
     const row = rows[firstShown + line];
     if (row === undefined) return;
     if (row.kind === "project") {
@@ -362,13 +635,58 @@ export const App = ({
     }
     setSelected(rowKey(row));
     if (row.kind === "settled") return foldSettled(row, !row.collapsed);
-    open(row.thread);
+    // Opening needs the Daemon, as Enter does.
+    if (lost === null) open(row.thread);
   });
 
-  const shown = fleetIn(fleet, project);
   const attentionCount = shown.attention.length;
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
-  const hints = hintsFor(view, current, { everyProject });
+  const hints = hintsFor(view, chosen, context);
+  // The selected item's own keys, which its pane lists after it, the composer open or not.
+  const itemKeys: Line = (inInbox ? hintsFor("inbox", chosen, context) : [])
+    .filter((hint) => hint.forItem === true)
+    .flatMap((hint, at) => [
+      ...(at === 0 ? [] : [seg("  ")]),
+      seg(hint.key, "accent", true),
+      seg(` ${hint.itemLabel ?? hint.label}`, "muted"),
+    ]);
+  const paneSplit = pane === null ? null : { at: listWidth, junction: "┴" as const };
+
+  const body = help
+    ? h(Help, {
+        entries: helpEntries(),
+        columns,
+        offset: helpOffset,
+        height: listHeight,
+        boxRef: list,
+      })
+    : inInbox
+      ? h(ListBody, {
+          lines: listed,
+          firstShown: itemFirstShown,
+          listHeight,
+          selected: currentItem?.key ?? null,
+          columns: listWidth,
+          notice: !fleet.loaded
+            ? noticeLines({ loaded: false, lost, rows: 0, project })
+            : items.length === 0
+              ? emptyInboxLines(showRead)
+              : [],
+          dimmed: lost !== null,
+          listRef: list,
+        })
+      : h(Body, {
+          rows,
+          threads: fleet.threads,
+          firstShown,
+          listHeight,
+          selected: current === undefined ? null : rowKey(current),
+          columns: listWidth,
+          now: clock,
+          notice: noticeLines({ loaded: fleet.loaded, lost, rows: rows.length, project }),
+          dimmed: lost !== null,
+          listRef: list,
+        });
 
   return h(
     Box,
@@ -379,40 +697,45 @@ export const App = ({
       h(Header, {
         project,
         archived,
-        view: "fleet",
+        view: mode,
         inbox: attentionCount,
         tallies: talliesOf(shown.threads),
+        summary: summaryLine(summaryOf(items)),
         columns,
+        split: pane === null ? null : { at: listWidth, junction: "┬" },
       }),
-      h(DaemonLost, { reason: ended, columns }),
+      pane === null ? h(DaemonLost, { lost, columns }) : null,
     ),
-    help
-      ? h(Help, {
-          entries: helpEntries("fleet"),
-          columns,
-          offset: helpOffset,
-          height: listHeight,
-          boxRef: list,
-        })
-      : h(Body, {
-          rows,
-          threads: fleet.threads,
-          firstShown,
-          listHeight,
-          selected: current === undefined ? null : rowKey(current),
-          columns,
-          now: clock,
-          notice: noticeLines({ loaded: fleet.loaded, lost: ended, rows: rows.length, project }),
-          dimmed: ended !== null,
-          listRef: list,
-        }),
-    h(Strip),
+    pane === null || chosen === undefined
+      ? body
+      : h(
+          Box,
+          { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, overflow: "hidden" },
+          h(
+            Box,
+            { flexDirection: "column", width: listWidth, flexShrink: 0 },
+            h(DaemonLost, { lost, columns: listWidth }),
+            body,
+            h(StatusLine, { status, columns: listWidth }),
+          ),
+          h(Pane, {
+            lines:
+              chosen.kind === "item"
+                ? itemPaneLines(chosen, itemContext, itemKeys, pane.paneWidth, middleRows)
+                : paneLines(chosen, detailContext, pane.paneWidth, middleRows),
+            width: pane.paneWidth,
+          }),
+        ),
+    layout.kind === "strip" ? h(Strip, { lines: strip, columns }) : null,
     h(
       Box,
       { flexDirection: "column", flexShrink: 0 },
-      h(StatusLine, { status, columns }),
-      h(Rule, { width: columns }),
-      h(Footer, { hints: help ? hints : withAttention(hints, attentionCount), columns }),
+      pane === null ? h(StatusLine, { status, columns }) : null,
+      composing === null
+        ? null
+        : h(Composer, { composing, columns, maxLines: composerMax, split: paneSplit }),
+      h(Rule, { width: columns, split: composing === null ? paneSplit : null }),
+      h(Footer, { hints, columns }),
     ),
   );
 };

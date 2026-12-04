@@ -13,6 +13,7 @@ import type { TurnState } from "../headless/readModel.ts";
 import { hiddenAsSettled } from "../threads/operations.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import {
+  attachStatusOf,
   type FleetThread,
   type ProjectRow,
   type Row,
@@ -153,9 +154,9 @@ const guidesOf = (rows: ReadonlyArray<Row>): ReadonlyArray<string> => {
 };
 
 const attachBadge = (thread: FleetThread): Seg | null => {
-  if (thread.attach === undefined) return thread.mode === "attached" ? seg("◆", "accent") : null;
-  if (thread.attach === null) return null;
-  return thread.attach.status === "running" ? seg("◆", "accent") : seg("◇", "muted");
+  const status = attachStatusOf(thread);
+  if (status === null) return null;
+  return status === "running" ? seg("◆", "accent") : seg("◇", "muted");
 };
 
 const attentionBadge = ({ count, approval }: Attention): Seg | null =>

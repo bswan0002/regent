@@ -10,13 +10,24 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
+import { ApprovalAnswer, ApprovalGet } from "../src/approvals/operations.ts";
 import { ThreadAttach } from "../src/attach/operations.ts";
+import { HumanInbox, HumanInboxRead } from "../src/attention/operations.ts";
 import type { CallError } from "../src/client/DaemonClient.ts";
-import type { CommandOperation, PayloadOf, ResultOf } from "../src/engine/Operation.ts";
+import type {
+  CommandOperation,
+  InputOf,
+  PayloadOf,
+  QueryOperation,
+  ResultOf,
+} from "../src/engine/Operation.ts";
+import { MessageSend, WakeBudgetReset } from "../src/headless/operations.ts";
+import { QuestionAnswer, RequestGet } from "../src/requests/operations.ts";
 import { ThreadSettle, ThreadUnsettle } from "../src/threads/operations.ts";
 import { App } from "../src/tui/App.ts";
 import { attachFromTui } from "../src/tui/attach.ts";
-import { connectionFeed } from "../src/tui/feed.ts";
+import { connectionFeed, type DaemonLink } from "../src/tui/feed.ts";
+import { inboxFromTui } from "../src/tui/inboxSource.ts";
 import { cells } from "../src/tui/line.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
@@ -53,11 +64,15 @@ const readProgramStatus = (written: string) => {
 
 /** What the TUI needs of a test world: its socket, and the fake Rex executor. */
 interface TuiWorld {
-  readonly subscribe: Parameters<typeof connectionFeed>[0];
+  readonly subscribe: DaemonLink["subscribe"];
   readonly dispatch: <Op extends CommandOperation>(
     operation: Op,
     payload: PayloadOf<Op>,
-    threadId: string,
+    threadId?: string,
+  ) => Effect.Effect<ResultOf<Op>, CallError>;
+  readonly query: <Op extends QueryOperation>(
+    operation: Op,
+    input: InputOf<Op>,
   ) => Effect.Effect<ResultOf<Op>, CallError>;
   readonly layout: FakeLayout;
   /** Where `config.toml`, and so `peek_layout`, is read from. */
@@ -94,11 +109,13 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
      * that sends nothing shows here at once, while a drain cannot see a call still on its way.
      */
     const attaches: Array<string> = [];
+    // The world's Daemon stays up, so the feed never reconnects.
+    const feed = yield* connectionFeed({ subscribe: world.subscribe, reconnect: Effect.void });
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
           createElement(App, {
-            feed: connectionFeed(world.subscribe),
+            feed,
             attach: attachFromTui({
               dispatch: (threadId, payload) => {
                 attaches.push(threadId);
@@ -122,6 +139,18 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
             ...settleFromTui({
               settle: (threadId, payload) => world.dispatch(ThreadSettle, payload, threadId),
               unsettle: (threadId) => world.dispatch(ThreadUnsettle, {}, threadId),
+            }),
+            inbox: inboxFromTui({
+              messages: (all) => world.query(HumanInbox, { all }),
+              approval: (approvalId) => world.query(ApprovalGet, { approvalId }),
+              request: (requestId) => world.query(RequestGet, { requestId }),
+              markRead: (messageIds) => world.dispatch(HumanInboxRead, { messageIds }),
+              answerApproval: (threadId, payload) =>
+                world.dispatch(ApprovalAnswer, payload, threadId),
+              answerQuestion: (threadId, payload) =>
+                world.dispatch(QuestionAnswer, payload, threadId),
+              send: (threadId, body) => world.dispatch(MessageSend, { body }, threadId),
+              resetBudget: (threadId) => world.dispatch(WakeBudgetReset, {}, threadId),
             }),
             home: options.home === undefined ? "alpha" : options.home,
             all: options.all ?? false,
@@ -179,7 +208,10 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
      * and Ink renders on its own schedule, so no daemon signal marks it.
      */
     const renders = (what: string, check: () => boolean) =>
-      waitOutsideDaemon(`the TUI renders ${what}`, check);
+      waitOutsideDaemon(`the TUI renders ${what}`, check).pipe(
+        // The frame it timed out on, to see what rendered instead.
+        Effect.tapDefect(() => Effect.logError(frame())),
+      );
     const reported = (count: number) =>
       waitOutsideDaemon(
         `the TUI has written ${count} Program Status reports`,
@@ -226,7 +258,7 @@ describe("regent tui", () => {
       yield* tui.renders("lead's row", () => tui.row("lead") !== undefined);
       expect(tui.lines()[0]).toMatch(/^ regent · all projects {3}Fleet {2}Inbox\b/);
       expect(tui.frame()).toContain(" ▾ alpha  1");
-      expect(tui.footer()).not.toMatch(/!\d+ open/);
+      expect(tui.footer()).not.toMatch(/i inbox \d+/);
 
       yield* link.delegate({ task: "Count the files.\nThen report." });
       yield* piTurn(leadProcess, "Delegated.");
@@ -465,7 +497,7 @@ describe("regent tui", () => {
         // Archived Threads are hidden, but this one waits on the user, so its row stays.
         // Two items: the kept workspace, and the user's failed Request (archiving fails it).
         yield* tui.renders("impl's two items", () => / impl !2\b/.test(tui.row("impl") ?? ""));
-        expect(tui.footer()).toContain("!2 open");
+        expect(tui.footer()).toContain("i inbox 2");
         expect(tui.frame()).not.toContain("+archived");
 
         // The workspace goes, and the failed Request still waits on the user.
@@ -529,7 +561,7 @@ describe("regent tui", () => {
       yield* tui.renders(
         "the open item in the footer and on the Thread",
         () =>
-          tui.footer().includes("!1 open") && / general-1 !1\b/.test(tui.row("general-1") ?? ""),
+          tui.footer().includes("i inbox 1") && / general-1 !1\b/.test(tui.row("general-1") ?? ""),
       );
     }).pipe(Effect.scoped),
   );
@@ -559,7 +591,7 @@ describe("regent tui", () => {
         const tui = yield* renderTui(world, { home: "alpha" });
         yield* tui.renders(
           "no open items in scope",
-          () => tui.footer() !== "" && !/!\d+ open/.test(tui.footer()),
+          () => tui.footer() !== "" && !/i inbox \d+/.test(tui.footer()),
         );
         expect(tui.statuses()).toEqual([]);
 
@@ -589,7 +621,7 @@ describe("regent tui", () => {
             .slice(beforeReload)
             .some((write) => plain(write).includes("Connecting to the Daemon…")),
         );
-        yield* tui.renders("the reloaded fleet's items", () => tui.footer().includes("!2 open"));
+        yield* tui.renders("the reloaded fleet's items", () => tui.footer().includes("i inbox 2"));
         expect(tui.statuses().slice(2)).toEqual([
           "blocked question regent: 3 need you",
           "blocked question regent: 2 need you",
@@ -613,6 +645,262 @@ describe("regent tui", () => {
         other.app.unmount();
         expect(other.statuses()).toEqual(["blocked question regent: 1 needs you", "clear"]);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows a Message a Thread sent you in the Inbox, and x marks it read", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+      const ours = yield* world.dispatch("thread.create", { project: "alpha", name: "ours" });
+      const link = yield* world.linkOf(yield* world.wake(world.pi, ours.id));
+      yield* link.send({ to: "human", body: "The build is green.\nMerge when ready." });
+      yield* world.drain();
+      const tui = yield* renderTui(world, { home: "alpha" });
+      yield* tui.renders("the open item's hint", () => tui.footer().includes("i inbox 1"));
+
+      yield* tui.press("i");
+      yield* tui.renders("the Message's body", () =>
+        tui.text().includes("The build is green. Merge when ready."),
+      );
+      // The Inbox counts the one open item, the Message's, once.
+      expect(yield* world.regent.attention()).toHaveLength(1);
+      expect(tui.lines()[0]).toMatch(/^ regent · alpha {3}Fleet {2}Inbox 1 {3,}1 Message$/);
+      expect(tui.lines().filter((line) => / » {2}ours /.test(line))).toHaveLength(1);
+
+      yield* tui.press("x");
+      yield* tui.renders("the outcome", () =>
+        tui.text().includes("Marked the Message from ours read."),
+      );
+      yield* world.drain();
+      const { messages } = yield* world.query("human.inbox", { all: true });
+      expect(messages.map((message) => [message.body, message.readAt !== null])).toEqual([
+        ["The build is green.\nMerge when ready.", true],
+      ]);
+      expect(yield* world.regent.attention()).toEqual([]);
+      yield* tui.renders("the empty Inbox", () => tui.text().includes("Nothing needs you."));
+      expect(tui.lines()[0]).toBe(" regent · alpha   Fleet  Inbox");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("allows an approval on y, for the session on Y, and denies it with a reason on d", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        projects: { alpha: `[defaults]\nharness = "claude"\nmodel = "model-a"\n` },
+      });
+      const ours = yield* world.dispatch("thread.create", { project: "alpha", name: "ours" });
+      const process = yield* world.wake(world.claude, ours.id, "Write the files.");
+      /** The Thread asks to write `file`; resolves once its approval is open. */
+      const ask = (requestId: string, file: string) =>
+        Effect.gen(function* () {
+          yield* process.requestApproval({
+            requestId,
+            tool: "Write",
+            input: { file_path: file, content: "hi" },
+            title: `Claude wants to write ${file}`,
+          });
+          yield* process.handled;
+          yield* world.drain();
+        });
+      yield* ask("toolu_1", "/tmp/one.txt");
+      const tui = yield* renderTui(world, { home: "alpha", columns: 80 });
+      yield* tui.renders("the open item's hint", () => tui.footer().includes("i inbox 1"));
+      yield* tui.press("i");
+      yield* tui.renders("the approval's keys", () =>
+        /^ y allow {2}Y session {2}d deny {2}o open {2}i fleet/.test(tui.footer()),
+      );
+      yield* tui.renders("its call", () => tui.text().includes("Write: /tmp/one.txt"));
+
+      yield* tui.press("Y");
+      yield* tui.renders("the outcome", () =>
+        tui.text().includes("Allowed ours to run Write: /tmp/one.txt, and again this session."),
+      );
+      yield* world.drain();
+      yield* tui.renders("the empty Inbox", () => tui.text().includes("Nothing needs you."));
+
+      yield* ask("toolu_2", "/tmp/two.txt");
+      yield* tui.renders("the second approval", () => tui.text().includes("Write: /tmp/two.txt"));
+      // Esc in the composer denies nothing.
+      yield* tui.press("d");
+      yield* tui.renders("the composer", () => tui.text().includes("deny ours because ›"));
+      expect(tui.footer()).toMatch(/^ ⏎ send {2}Esc cancel +\? help$/);
+      yield* tui.press("Not yet.");
+      yield* tui.renders("the reason typed", () => tui.text().includes("› Not yet."));
+      yield* tui.press("\u001B");
+      yield* tui.renders("the composer closed", () => !tui.text().includes("deny ours because"));
+      expect(yield* world.drain()).toBe(0);
+      expect(process.answers).toHaveLength(1);
+
+      yield* tui.press("d");
+      yield* tui.renders("the composer", () => tui.text().includes("deny ours because ›"));
+      yield* tui.press("Not that file.");
+      yield* tui.renders("the reason typed", () => tui.text().includes("› Not that file."));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the outcome", () =>
+        tui.text().includes("Denied ours's call: Write: /tmp/two.txt."),
+      );
+      yield* world.drain();
+
+      yield* ask("toolu_3", "/tmp/three.txt");
+      yield* tui.renders("the third approval", () => tui.text().includes("Write: /tmp/three.txt"));
+      yield* tui.press("y");
+      yield* tui.renders("the outcome", () =>
+        tui.text().includes("Allowed ours to run Write: /tmp/three.txt."),
+      );
+      yield* world.drain();
+      expect(process.answers).toEqual([
+        { requestId: "toolu_1", answer: { decision: "allow", scope: "session" } },
+        { requestId: "toolu_2", answer: { decision: "deny", reason: "Not that file." } },
+        { requestId: "toolu_3", answer: { decision: "allow", scope: "once" } },
+      ]);
+      expect(yield* world.regent.attention()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("answers a question on r, from the composer", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+      const ours = yield* world.dispatch("thread.create", { project: "alpha", name: "ours" });
+      const process = yield* world.wake(world.pi, ours.id);
+      const link = yield* world.linkOf(process);
+      yield* process.startTurn;
+      yield* link.ask({ question: "Ship it?" });
+      yield* process.endTurn("completed", "I asked.");
+      yield* process.handled;
+      yield* world.drain();
+      const [question] = yield* world.regent.attention();
+      expect(question).toMatchObject({ kind: "question-unanswered", resolvedAt: null });
+      const tui = yield* renderTui(world, { home: "alpha", columns: 80 });
+      yield* tui.renders("the open item's hint", () => tui.footer().includes("i inbox 1"));
+      yield* tui.press("i");
+      yield* tui.renders("the question's keys", () =>
+        /^ r answer {2}o open Thread/.test(tui.footer()),
+      );
+      expect(tui.text()).toContain("Ship it?");
+      const prompts = process.prompts.length;
+
+      yield* tui.press("r");
+      yield* tui.renders("the composer", () => tui.text().includes("answer ours ›"));
+      yield* tui.press("Yes, ship it.");
+      yield* tui.renders("the answer typed", () => tui.text().includes("› Yes, ship it."));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the outcome", () => tui.text().includes("Answered ours's question."));
+      yield* world.drain();
+      expect(process.prompts).toHaveLength(prompts + 1);
+      expect(process.prompts.at(-1)).toMatch(/The answer follows\.\]\n\nYes, ship it\.$/);
+      const [answered] = yield* world.regent.attention(true);
+      expect(answered).toMatchObject({ resolution: "The question was answered." });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("replies to a Message on r and marks it read; Esc in the composer sends nothing", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+      const ours = yield* world.dispatch("thread.create", { project: "alpha", name: "ours" });
+      const process = yield* world.wake(world.pi, ours.id);
+      const link = yield* world.linkOf(process);
+      yield* process.startTurn;
+      yield* link.send({ to: "human", body: "The build is green." });
+      yield* process.endTurn("completed");
+      yield* process.handled;
+      yield* world.drain();
+      const tui = yield* renderTui(world, { home: "alpha", columns: 80 });
+      yield* tui.renders("the open item's hint", () => tui.footer().includes("i inbox 1"));
+      yield* tui.press("i");
+      yield* tui.renders("the Message's keys", () =>
+        /^ r reply {2}x mark read {2}o open Thread/.test(tui.footer()),
+      );
+      expect(tui.text()).toContain("The build is green.");
+      const prompts = process.prompts.length;
+
+      yield* tui.press("r");
+      yield* tui.renders("the composer", () => tui.text().includes("reply to ours ›"));
+      yield* tui.press("Never mind.");
+      yield* tui.renders("the reply typed", () => tui.text().includes("› Never mind."));
+      yield* tui.press("\u001B");
+      yield* tui.renders("the composer closed", () => !tui.text().includes("reply to ours"));
+      expect(yield* world.drain()).toBe(0);
+      expect(process.prompts).toHaveLength(prompts);
+      const unread = yield* world.query("human.inbox", {});
+      expect(unread.messages.map((message) => message.body)).toEqual(["The build is green."]);
+
+      yield* tui.press("r");
+      yield* tui.renders("the composer", () => tui.text().includes("reply to ours ›"));
+      yield* tui.press("Merged.");
+      yield* tui.renders("the reply typed", () => tui.text().includes("› Merged."));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the outcome", () => tui.text().includes("Sent your reply to ours"));
+      yield* world.drain();
+      expect(process.prompts).toHaveLength(prompts + 1);
+      expect(process.prompts.at(-1)).toMatch(/Merged\.$/);
+      const { messages } = yield* world.query("human.inbox", { all: true });
+      expect(messages.map((message) => [message.body, message.readAt !== null])).toEqual([
+        ["The build is green.", true],
+      ]);
+      expect(yield* world.regent.attention()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("resets a spent Wake budget on b, and messages the Thread on r", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        projects: { alpha: PI_PROJECT },
+        config: "wake_budget = 1\n",
+      });
+      const a = yield* world.dispatch("thread.create", { project: "alpha", name: "a" });
+      const b = yield* world.dispatch("thread.create", { project: "alpha", name: "b" });
+      const processA = yield* world.wake(world.pi, a.id);
+      const processB = yield* world.wake(world.pi, b.id);
+      const finishTurn = Effect.gen(function* () {
+        yield* processB.startTurn;
+        yield* processB.endTurn("completed");
+        yield* processB.handled;
+        yield* world.drain();
+      });
+      yield* finishTurn;
+      const linkA = yield* world.linkOf(processA);
+      /** a's Messages to b until b's budget is spent and one is held: the first wakes b. */
+      const spend = (first: string, second: string) =>
+        Effect.gen(function* () {
+          yield* linkA.send({ to: "b", body: first });
+          yield* world.drain();
+          yield* finishTurn;
+          yield* linkA.send({ to: "b", body: second });
+          yield* world.drain();
+          expect(yield* world.regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 0, heldCount: 1 });
+        });
+      yield* spend("one", "two");
+      const tui = yield* renderTui(world, { home: "alpha", columns: 80 });
+      yield* tui.renders("the open item's hint", () => tui.footer().includes("i inbox 1"));
+      yield* tui.press("i");
+      yield* tui.renders("the spent budget's keys", () =>
+        /^ r message {2}b reset {2}v peek {2}o open/.test(tui.footer()),
+      );
+
+      yield* tui.press("b");
+      yield* tui.renders("the outcome", () =>
+        tui.text().includes("Reset b's Wake budget to 1; 1 held Message released."),
+      );
+      yield* world.drain();
+      expect(yield* world.regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 1, heldCount: 0 });
+      expect(processB.prompts.at(-1)).toMatch(/two$/);
+      expect(yield* world.regent.attention()).toEqual([]);
+      yield* tui.renders("the empty Inbox", () => tui.text().includes("Nothing needs you."));
+      yield* finishTurn;
+
+      // r messages the Thread instead, which a Message from you wakes, resetting its budget too.
+      yield* spend("three", "four");
+      yield* tui.renders("the spent budget's keys", () =>
+        /^ r message {2}b reset {2}v peek {2}o open/.test(tui.footer()),
+      );
+      yield* tui.press("r");
+      yield* tui.renders("the composer", () => tui.text().includes("message b ›"));
+      yield* tui.press("Stop looping.");
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the outcome", () => tui.text().includes("Sent your Message to b"));
+      yield* world.drain();
+      expect(processB.prompts.at(-1)).toMatch(/Stop looping\.$/);
+      expect(yield* world.regent.show(b.id)).toMatchObject({ wakeBudgetLeft: 1 });
+      expect(yield* world.regent.attention()).toEqual([]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("shows its own project, and p switches between it and every project", () =>
@@ -730,7 +1018,7 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture, { columns: 40 });
       yield* tui.renders(
         "greeter's open item",
-        () => tui.row("greeter")?.endsWith(" !1") === true && tui.footer().includes("!1"),
+        () => tui.row("greeter")?.endsWith(" !1") === true && / i v n /.test(tui.footer()),
       );
       // A header with no room for the tallies, a row per Thread with its glyph and its Request's
       // age, and a footer fitted to 40. The project's heading is left out, as the header names it.
@@ -746,7 +1034,8 @@ describe("regent tui", () => {
           .lines()
           .filter((line) => line.trim() !== "")
           .at(-1),
-      ).toBe(` ⏎ open  !1 open  v peek${" ".repeat(9)}? help`);
+        // greeter needs you, so `n` joins the hints, and at 40 only keys fit, as the spec's 40 does.
+      ).toBe(` ⏎ i v n${" ".repeat(25)}? help`);
       expect(Math.max(...tui.lines().map((line) => line.length))).toBeLessThanOrEqual(40);
 
       // Widening the pane adds the Request and the harness; narrowing it again drops them.
@@ -966,7 +1255,7 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("offers no key that stops, archives, sends, approves, or answers", () =>
+  it.effect("offers no key in the Fleet that stops, archives, sends, approves, or answers", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { layout, idleThread, regent, drain } = fixture;

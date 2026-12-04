@@ -417,6 +417,7 @@ export const setupAttach = ({
       socketPath: world.socketPath,
       hooks: world.hooks,
       dispatch: world.dispatch,
+      query: world.query,
       subscribe: world.subscribe,
       drain: world.drain,
       configDir: world.configDir,

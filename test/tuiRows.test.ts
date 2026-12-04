@@ -4,11 +4,8 @@
  * glyph, name, and badges at every width from 30 to 140.
  */
 import { describe, expect, it } from "@effect/vitest";
-import * as DateTime from "effect/DateTime";
-import type { TurnState } from "../src/headless/readModel.ts";
 import {
   type FleetState,
-  type FleetThread,
   type Row,
   settledKeyOf,
   type TreeView,
@@ -16,125 +13,7 @@ import {
 } from "../src/tui/fleetModel.ts";
 import { cells, type Line } from "../src/tui/line.ts";
 import { rowLines, SETTLED_GLYPH, STATE_GLYPHS } from "../src/tui/rows.ts";
-
-const NOW = Date.parse("2026-12-04T12:00:00Z");
-const ago = (minutes: number) => DateTime.formatIso(DateTime.makeUnsafe(NOW - minutes * 60_000));
-
-let created = 0;
-
-interface Fields {
-  readonly project?: string;
-  readonly parent?: string;
-  readonly role?: string;
-  readonly harness?: string;
-  readonly state?: TurnState;
-  readonly attach?: "running" | "opening";
-  readonly attention?: number;
-  readonly approval?: boolean;
-  readonly held?: number;
-  readonly request?: { readonly text: string; readonly minutes: number };
-  readonly settled?: boolean;
-}
-
-const thread = (name: string, fields: Fields = {}): FleetThread =>
-  ({
-    id: name,
-    name,
-    project: fields.project ?? "regent",
-    parent: fields.parent ?? null,
-    role: fields.role ?? "worker",
-    harness: fields.harness ?? "claude",
-    mode: fields.attach === undefined ? "headless" : "attached",
-    attach: fields.attach === undefined ? null : { status: fields.attach, block: null },
-    turnState: fields.state ?? "idle",
-    blockedOnApproval: fields.approval === true,
-    heldCount: fields.held ?? 0,
-    inboxCount: fields.held ?? 0,
-    attentionCount: fields.attention ?? 0,
-    attentionKinds: fields.approval === true ? ["approval-pending"] : [],
-    servedRequest:
-      fields.request === undefined
-        ? null
-        : {
-            id: `request-${name}`,
-            requester: "lead",
-            firstLine: fields.request.text,
-            openedAt: ago(fields.request.minutes),
-          },
-    createdAt: `2026-12-04T10:00:${String(created++).padStart(2, "0")}Z`,
-    archivedAt: null,
-    settledAt: fields.settled === true ? ago(1) : null,
-  }) as unknown as FleetThread;
-
-/** The spec's sample fleet: 13 Threads in 2 projects. */
-const SAMPLE: FleetState = {
-  loaded: true,
-  attention: [],
-  threads: [
-    thread("lead", { role: "lead", state: "working", attach: "running", attention: 1 }),
-    thread("tui-design", {
-      parent: "lead",
-      state: "working",
-      request: {
-        text: "Design task, not a ticket: Ben finds regent tui hideous and wants it redesigned.",
-        minutes: 12,
-      },
-    }),
-    thread("tui-research-agents", {
-      parent: "tui-design",
-      role: "explorer",
-      harness: "pi",
-      state: "working",
-      request: {
-        text: "Research for a redesign of a terminal UI (TUI) called regent tui.",
-        minutes: 9,
-      },
-    }),
-    thread("tui-research-narrow", {
-      parent: "tui-design",
-      role: "explorer",
-      harness: "pi",
-      state: "waiting",
-      request: { text: "Research how good TUIs handle narrow terminals", minutes: 9 },
-    }),
-    thread("fix-peek-scroll", {
-      parent: "lead",
-      state: "blocked-on-approval",
-      attention: 1,
-      approval: true,
-      request: { text: "Fix #540: peek loses its scroll position on resize", minutes: 31 },
-    }),
-    thread("reviewer-1", { parent: "fix-peek-scroll", role: "reviewer", harness: "pi" }),
-    thread("band-dots", {
-      parent: "lead",
-      state: "cut-off",
-      attention: 1,
-      request: { text: "Show attach state in the Claude band", minutes: 60 },
-    }),
-    thread("settle-key", { parent: "lead", settled: true }),
-    thread("project-count", { parent: "lead", settled: true }),
-    thread("old-1", { settled: true }),
-    thread("old-2", { settled: true }),
-    thread("style-pass", {
-      project: "pi-package",
-      role: "general",
-      harness: "pi",
-      state: "waiting",
-      attention: 2,
-      held: 1,
-    }),
-    thread("footer-fit", {
-      project: "pi-package",
-      parent: "style-pass",
-      role: "general",
-      harness: "pi",
-      state: "working",
-      attach: "opening",
-      attention: 1,
-      request: { text: "Make the footer fit at 50 columns", minutes: 3 },
-    }),
-  ],
-};
+import { NOW, SAMPLE, thread } from "./tuiSample.ts";
 
 const view = (fields: Partial<TreeView> = {}): TreeView => ({
   collapsed: new Set(),

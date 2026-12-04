@@ -259,6 +259,22 @@ export const threadLabel = (sql: SqlClient.SqlClient, threadId: string | null) =
         Effect.map((rows) => (rows[0] === undefined ? null : `${rows[0].project}/${rows[0].name}`)),
       );
 
+/** An item's id: deterministic in its command, and ending in its cause key. */
+const itemIdOf = (commandId: string, causeKey: string) => `attention:${commandId}:${causeKey}`;
+
+/**
+ * The id after `kind` in the cause key that ends an item's id, such as the approval's id in
+ * `approval:<id>`, or null when the item has another cause. A client finds what an item is about
+ * from its id alone.
+ */
+export const causeIdOf = (
+  itemId: string,
+  kind: "approval" | "question-unanswered" | "message-to-human",
+): string | null => {
+  const at = itemId.lastIndexOf(`:${kind}:`);
+  return at === -1 ? null : itemId.slice(at + kind.length + 2);
+};
+
 /**
  * Opens an item unless one with the same cause key is already open. `commandId` makes the item id
  * deterministic.
@@ -273,7 +289,7 @@ export const openAttention = Effect.fn("attention.openAttention")(function* (
     SELECT 1 FROM attention_items WHERE cause_key = ${spec.causeKey} AND resolved_at IS NULL
   `;
   if (open.length > 0) return NONE;
-  const itemId = `attention:${commandId}:${spec.causeKey}`;
+  const itemId = itemIdOf(commandId, spec.causeKey);
   return {
     events: [
       newEvent(AttentionOpened, {
