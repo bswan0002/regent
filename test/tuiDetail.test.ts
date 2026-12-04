@@ -5,123 +5,11 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { render } from "ink-testing-library";
-import { createElement } from "react";
-import type { FleetEvent } from "../src/fleet/fleetStream.ts";
-import { App, type FleetFeed } from "../src/tui/App.ts";
 import { detailLayout, paneLines, stripLines } from "../src/tui/detail.ts";
 import type { FleetState, FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
 import { cells, type Line } from "../src/tui/line.ts";
-import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
-import { err } from "../src/tui/statusLine.ts";
-import { waitOutsideDaemon } from "./realWait.ts";
+import { KEYS, renderTui, specFrame } from "./tuiRender.ts";
 import { item, NOW, SAMPLE, thread } from "./tuiSample.ts";
-
-/** The selected row's Thread name, after its bar, guides, and glyph. */
-const SELECTED_NAME = /^▌ (?:[├└│] | {2})*[●◐○◌■✓] (\S+)/;
-
-const KEYS = { down: "\u001B[B", up: "\u001B[A", enter: "\r" };
-
-/** The frame without the ANSI styling Ink adds, each line's trailing spaces trimmed. */
-const plain = (frame: string) =>
-  frame
-    .replace(/\u001B\[[0-9;]*m/g, "")
-    .split("\n")
-    .map((line) => line.trimEnd());
-
-/** `regent tui` over a feed the test drives, at `columns` by `rows`. */
-const renderTui = (
-  columns: number,
-  rows: number,
-  options: { readonly all?: boolean; readonly failure?: string } = {},
-) =>
-  Effect.gen(function* () {
-    let emit: (event: FleetEvent<FleetThread>) => void = () => {};
-    const feed: FleetFeed = {
-      follow: (_archived, listener) => {
-        emit = listener.onEvent;
-        return { stop: () => {}, retry: () => {} };
-      },
-    };
-    const attached: Array<string> = [];
-    const app = yield* Effect.acquireRelease(
-      Effect.sync(() =>
-        render(
-          createElement(App, {
-            feed,
-            attach: (thread) => {
-              attached.push(thread.name);
-              return Promise.resolve(err(options.failure ?? "unused"));
-            },
-            peek: () => Promise.resolve("Opened peek."),
-            settle: () => Promise.resolve({ message: "", done: true }),
-            unsettle: () => Promise.resolve({ message: "", done: true }),
-            home: "regent",
-            all: options.all ?? false,
-            now: () => NOW,
-            refreshMs: 0,
-          }),
-        ),
-      ),
-      (app) => Effect.sync(() => app.unmount()),
-    );
-    const resize = (columns: number, rows: number) =>
-      Effect.sync(() => {
-        Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
-        Object.defineProperty(app.stdout, "rows", { value: rows, configurable: true });
-        app.stdout.emit("resize");
-      });
-    yield* resize(columns, rows);
-    /** The last frame Ink wrote, not the mouse mode written beside it. */
-    const lines = () =>
-      plain(
-        (app.stdout.frames as ReadonlyArray<string>).findLast(
-          (write) => write !== MOUSE_ON && write !== MOUSE_OFF,
-        ) ?? "",
-      );
-    const renders = (what: string, check: () => boolean) =>
-      waitOutsideDaemon(`the TUI renders ${what}`, check).pipe(
-        // The frame it timed out on, to see what rendered instead.
-        Effect.tapDefect(() => Effect.logError(lines().join("\n"))),
-      );
-    /** The selected row's line, with its accent bar. */
-    const selectedLine = () => lines().find((line) => line.startsWith("▌"));
-    // The feed is followed once the app has mounted.
-    yield* renders("connecting", () => lines().join("\n").includes("Connecting"));
-    return {
-      attached,
-      lines,
-      resize,
-      renders,
-      emit: (state: FleetState) =>
-        Effect.gen(function* () {
-          yield* Effect.sync(() =>
-            emit({ type: "snapshot", threads: state.threads, attention: state.attention }),
-          );
-          yield* renders("the tree", () => selectedLine() !== undefined);
-        }),
-      press: (key: string) => Effect.sync(() => app.stdin.write(key)),
-      /** Moves the selection with ↓ or ↑ to the Thread, a row a frame. */
-      select: (name: string, key: string = KEYS.down) =>
-        Effect.gen(function* () {
-          for (let step = 0; step < 20; step++) {
-            const shown = selectedLine();
-            if (shown !== undefined && SELECTED_NAME.exec(shown)?.[1] === name) return;
-            app.stdin.write(key);
-            yield* renders("the selection moving", () => selectedLine() !== shown);
-          }
-          throw new Error(`No row ${name} in:\n${lines().join("\n")}`);
-        }),
-    };
-  });
-
-/** A spec frame's lines, from its code block in the spec. */
-const specFrame = (text: string) =>
-  text
-    .replace(/^\n/, "")
-    .replace(/\n$/, "")
-    .split("\n")
-    .map((line) => line.trimEnd());
 
 const SPEC_80 = specFrame(`
  regent · regent   Fleet  Inbox 3                                   ●3 ◐1 ◌1 ■1
@@ -188,19 +76,11 @@ const SPEC_140 = specFrame(`
 `);
 
 /**
- * The spec's frame as this build draws it. Its footer is the Inbox's and #549's: `i inbox N` and
- * `n next !` come with #547 and #549, so the footer is checked by its own tests (`tuiFooter`), and
- * the pane's `i to act` comes with `i` (#547). The header keeps one cell after the long tallies
- * where the spec's 100- and 140-column frames keep two (`tuiHeader`).
+ * The spec's frame as this build draws it: the header keeps one cell after the long tallies where
+ * the spec's 100- and 140-column frames keep two (`tuiHeader`).
  */
 const asBuilt = (frame: ReadonlyArray<string>) =>
-  frame
-    .slice(0, -1)
-    .map((line, at) =>
-      at === 0
-        ? line.replace(/ ● (\d) working/, "  ● $1 working")
-        : line.replace("NEEDS YOU  i to act", "NEEDS YOU"),
-    );
+  frame.map((line, at) => (at === 0 ? line.replace(/ ● (\d) working/, "  ● $1 working") : line));
 
 describe("regent tui's detail", () => {
   it.effect("draws the spec's 80-column frame, with the strip under the list", () =>
@@ -211,7 +91,7 @@ describe("regent tui's detail", () => {
       yield* tui.renders("tui-design in the strip", () =>
         tui.lines().some((line) => line.startsWith(" tui-design  ● working")),
       );
-      expect(tui.lines().slice(0, -1)).toEqual(asBuilt(SPEC_80));
+      expect(tui.lines()).toEqual(asBuilt(SPEC_80));
     }).pipe(Effect.scoped),
   );
 
@@ -223,7 +103,7 @@ describe("regent tui's detail", () => {
       yield* tui.renders("fix-peek-scroll in the strip", () =>
         tui.lines().some((line) => line.startsWith(" fix-peek-scroll  ■")),
       );
-      expect(tui.lines().slice(0, -1)).toEqual(asBuilt(SPEC_100));
+      expect(tui.lines()).toEqual(asBuilt(SPEC_100));
     }).pipe(Effect.scoped),
   );
 
@@ -236,7 +116,7 @@ describe("regent tui's detail", () => {
         "fix-peek-scroll in the pane",
         () => tui.lines()[2]?.endsWith("│ fix-peek-scroll  ■ needs approval") === true,
       );
-      expect(tui.lines().slice(0, -1)).toEqual(asBuilt(SPEC_140));
+      expect(tui.lines()).toEqual(asBuilt(SPEC_140));
     }).pipe(Effect.scoped),
   );
 
@@ -416,7 +296,7 @@ describe("the detail's lines", () => {
       " word word word word word",
       " word word word word word…",
       "",
-      " NEEDS YOU",
+      " NEEDS YOU  i to act",
       " ! summary summary summary",
       "   summary summary summary…",
       "   hint hint hint hint hint",
@@ -452,7 +332,7 @@ describe("the detail's lines", () => {
       " headless  ⎇ regent/fix-peek-scroll",
       " REQUEST  from lead · 31m",
       " Fix #540: peek loses its scroll position on…",
-      " NEEDS YOU",
+      " NEEDS YOU  i to act",
       " ! Bash wants approval: vp test run…",
       "   Approve with regent approve, or deny with…",
     ]);

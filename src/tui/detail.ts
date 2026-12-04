@@ -7,9 +7,9 @@ import type { AttentionItemView } from "../attention/attention.ts";
 import { ageOf } from "../fleet/age.ts";
 import type { TurnState } from "../headless/readModel.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
-import type { Selected } from "./bindings.ts";
+import type { FleetSelected } from "./bindings.ts";
 import { attachStatusOf, type FleetThread, type SettledRow } from "./fleetModel.ts";
-import { clipLine, type Line, seg, wrapLine } from "./line.ts";
+import { clipLine, flat, type Line, seg, wrapLine } from "./line.ts";
 import { SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 
 const PANE_FROM = 120;
@@ -32,10 +32,20 @@ export interface LayoutModel {
   readonly rowsAt: (listWidth: number) => number;
   /** The rows the strip would take, its rule included. */
   readonly stripLines: number;
+  /**
+   * The narrowest width the strip shows at: 72 for a Thread, whose row shows its Request from
+   * there; the Inbox's rows cut an item's text at every width, so its strip shows at any.
+   */
+  readonly stripFrom?: number;
 }
 
 /** Where the detail goes at this size: a pane, a strip, or nowhere. */
-export const detailLayout = ({ columns, rowsAt, stripLines }: LayoutModel): DetailLayout => {
+export const detailLayout = ({
+  columns,
+  rowsAt,
+  stripLines,
+  stripFrom = STRIP_FROM,
+}: LayoutModel): DetailLayout => {
   if (columns >= PANE_FROM) {
     const paneWidth = Math.min(PANE_MAX, Math.max(PANE_MIN, Math.round(columns * PANE_SHARE)));
     const listWidth = columns - paneWidth - 1;
@@ -43,7 +53,7 @@ export const detailLayout = ({ columns, rowsAt, stripLines }: LayoutModel): Deta
       ? { kind: "pane", listWidth, paneWidth }
       : { kind: "none" };
   }
-  if (columns >= STRIP_FROM && rowsAt(columns) - stripLines >= LIST_MIN_ROWS) {
+  if (columns >= stripFrom && rowsAt(columns) - stripLines >= LIST_MIN_ROWS) {
     return { kind: "strip" };
   }
   return { kind: "none" };
@@ -116,9 +126,6 @@ const noRequest = (thread: FleetThread): Line => [
 
 const itemsOf = (thread: FleetThread, context: DetailContext) =>
   context.attention.filter((each) => each.threadId === thread.id);
-
-/** Daemon text on one line: a summary or hint may hold newlines. */
-const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
 const bang = (each: AttentionItemView): Line => [
   seg("!", each.kind === "approval-pending" ? "err" : "warn", true),
@@ -198,7 +205,12 @@ const threadPane = (
       ? []
       : [
           ...gap,
-          [seg("NEEDS YOU", "warn", true)],
+          [
+            seg("NEEDS YOU", "warn", true),
+            seg("  "),
+            seg("i", "accent", true),
+            seg(" to act", "muted"),
+          ],
           ...items.flatMap((each) => [
             ...wrap([...bang(each), seg(flat(each.summary))], form.item, [seg("  ")]),
             ...wrap([seg("  "), seg(flat(each.hint), "muted")], form.item, [seg("  ")]),
@@ -230,7 +242,7 @@ const threadPane = (
  * tall as the spec wraps them, they take one line each, so what needs you still shows.
  */
 export const paneLines = (
-  selected: Selected,
+  selected: FleetSelected,
   context: DetailContext,
   width: number,
   height = Number.POSITIVE_INFINITY,
@@ -255,7 +267,7 @@ export const paneLines = (
  * none.
  */
 export const stripLines = (
-  selected: Selected,
+  selected: FleetSelected,
   context: DetailContext,
   width: number,
 ): ReadonlyArray<Line> => {

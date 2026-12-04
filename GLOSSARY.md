@@ -158,8 +158,12 @@ How many times unsolicited **Messages** (anything but **Replies**) may **wake** 
 _Avoid_: Hop limit, rate limit
 
 **inbox**:
-The **Messages** addressed to a **Thread** that it has not yet received.
+The **Messages** addressed to a **Thread** that it has not yet received. Beside the **user's inbox**, as in the TUI, they are the Thread's _undelivered_ Messages.
 _Avoid_: Queue, mailbox
+
+**user's inbox**:
+The **Messages** **Threads** sent the user. Each is an **attention item** until the user reads it or messages its sender.
+_Avoid_: Human inbox, Ben's inbox
 
 **delivery**:
 One attempt to give a **Thread** **Messages** from its **inbox**, as a prompt or a steer. It is _sent_ from the moment Regent starts writing it to the **harness**. Past that point Regent treats it as possibly read, and puts its Messages back in the inbox only with evidence that the harness never read them. Once the process it was sent to is gone, Regent _resolves_ it on the harness's own record: read, unread, or unknown. An unknown one's Messages go again, marked as a _possible repeat_.

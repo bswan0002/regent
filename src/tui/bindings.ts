@@ -5,6 +5,7 @@
 import type { Key } from "ink";
 import { hiddenAsSettled } from "../threads/operations.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "./fleetModel.ts";
+import { type InboxRow, unreadMessage } from "./inbox.ts";
 import type { Role } from "./theme.ts";
 
 /**
@@ -19,6 +20,7 @@ export type KeyName =
   | "left"
   | "right"
   | "space"
+  | "tab"
   | "ctrl+c"
   | (string & {});
 
@@ -30,6 +32,7 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
   if (key.ctrl && input === "c") return "ctrl+c";
   if (key.return) return "return";
   if (key.escape) return "escape";
+  if (key.tab && !key.shift) return "tab";
   if (key.upArrow) return "up";
   if (key.downArrow) return "down";
   if (key.leftArrow) return "left";
@@ -38,14 +41,14 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
   return [...input].length === 1 ? input : undefined;
 };
 
-/**
- * The view a binding belongs to: the fleet, or the help overlay over it. The Inbox view (#547) adds
- * its own.
- */
-export type View = "fleet" | "help";
+/** The view a binding belongs to: the fleet, the Inbox (#547), or the help overlay over either. */
+export type View = "fleet" | "inbox" | "help";
 
-/** The row the selection is on: a Thread, or a settled fold line. */
-export type Selected = ThreadRow | SettledRow;
+/** The row the selection is on in the Fleet view: a Thread, or a settled fold line. */
+export type FleetSelected = ThreadRow | SettledRow;
+
+/** The row the selection is on: the Fleet view's, or in the Inbox an item. */
+export type Selected = FleetSelected | InboxRow;
 
 /** What a binding can do to the app. */
 export interface FleetActions {
@@ -73,6 +76,13 @@ export interface FleetActions {
   readonly selectEnd: (end: "first" | "last") => void;
   /** Tries the lost Daemon again now. */
   readonly reconnect: () => void;
+  /** Shows the Inbox, at the Thread's oldest item when it has one. */
+  readonly showInbox: (thread: FleetThread | null) => void;
+  readonly showFleet: () => void;
+  /** Marks the Message read (`x`). */
+  readonly markRead: (row: InboxRow) => void;
+  /** Shows the Messages you have read in the Inbox, or hides them (`a`). */
+  readonly toggleRead: () => void;
 }
 
 /** What a binding may depend on beside the selected row. */
@@ -83,6 +93,10 @@ export interface BindingContext {
   readonly needsYou: boolean;
   /** The fleet stream ended, and the feed is trying the Daemon again. */
   readonly lost: boolean;
+  /** The open attention items in scope: the Inbox's count. */
+  readonly inbox: number;
+  /** The Inbox shows the Messages you have read. */
+  readonly showRead: boolean;
 }
 
 /** A label, fixed or read from the selection and the view's state. */
@@ -114,7 +128,10 @@ export interface Binding {
   readonly shown?: (selected: Selected | undefined, context: BindingContext) => boolean;
   /** Its line in the help overlay. Without it, it shares the line of a binding on the same key. */
   readonly help?: HelpEntry;
-  readonly view: View;
+  /** The view it belongs to, or the views. */
+  readonly view: View | ReadonlyArray<View>;
+  /** It acts on the selected item's kind, so the Inbox's pane lists it with the item. */
+  readonly forItem?: boolean;
   /**
    * What it does while the Daemon is lost. `hint`: it runs and is hinted, as the spec's lost
    * footer offers only `r` and `q`. `run`: it needs no Daemon, so it runs, unhinted. Without it,
@@ -137,13 +154,22 @@ const isThread = (selected: Selected | undefined): selected is ThreadRow =>
 const isSettled = (selected: Selected | undefined): selected is SettledRow =>
   selected?.kind === "settled";
 
+const isItem = (selected: Selected | undefined): selected is InboxRow => selected?.kind === "item";
+
+/** An Inbox item about a Thread the fleet shows, so `o` and `v` can reach it. */
+const onItsThread = (
+  selected: Selected | undefined,
+): selected is InboxRow & { readonly thread: FleetThread } =>
+  isItem(selected) && selected.thread !== null;
+
 /** A Thread that is neither settled nor archived. */
 const inPlay = (selected: Selected | undefined) =>
   isThread(selected) && selected.thread.archivedAt === null && !hiddenAsSettled(selected.thread);
 
 /** A row with something under it to fold: a Thread's subtree, or a fold line's settled Threads. */
 const hasChildren = (selected: Selected | undefined) =>
-  selected !== undefined && (selected.kind === "settled" || selected.children > 0);
+  selected !== undefined &&
+  (selected.kind === "settled" || (selected.kind === "thread" && selected.children > 0));
 
 /** A binding for the selected Thread. */
 const onThread = (
@@ -160,7 +186,7 @@ const onThread = (
 
 /** ← and h fold, or go to the parent; → and l unfold; space toggles. */
 const fold = (actions: FleetActions, selected: Selected | undefined, key: KeyName) => {
-  if (selected === undefined) return;
+  if (selected === undefined || selected.kind === "item") return;
   const left = key === "left" || key === "h";
   const right = key === "right" || key === "l";
   if (selected.kind === "settled") {
@@ -210,6 +236,18 @@ export const BINDINGS: ReadonlyArray<Binding> = [
       if (isSettled(selected)) actions.foldSettled(selected, !selected.collapsed);
     },
   },
+  {
+    keys: ["i", "tab"],
+    hint: "i",
+    label: (_selected, { inbox }) => `inbox ${inbox}`,
+    priority: 0,
+    shown: (_selected, { inbox }) => inbox > 0,
+    help: { group: "Inbox", keys: "i Tab", text: "fleet ⇄ inbox" },
+    view: "fleet",
+    whileLost: "run",
+    when: always,
+    run: (actions, selected) => actions.showInbox(isThread(selected) ? selected.thread : null),
+  },
   onThread({
     keys: ["v"],
     hint: "v",
@@ -248,7 +286,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "↑↓",
     label: "move",
     help: { group: "Move", keys: "↑↓ jk", text: "previous / next row" },
-    view: "fleet",
+    view: ["fleet", "inbox"],
     whileLost: "run",
     when: always,
     run: (actions, _selected, key) => actions.move(direction(key)),
@@ -283,7 +321,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "g",
     label: "first row",
     help: { group: "Move", keys: "g  G", text: "first / last row" },
-    view: "fleet",
+    view: ["fleet", "inbox"],
     whileLost: "run",
     when: always,
     run: (actions, _selected, key) => actions.selectEnd(key === "G" ? "last" : "first"),
@@ -311,12 +349,73 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     run: (actions) => actions.toggleArchived(),
   },
   {
+    keys: ["x"],
+    hint: "x",
+    label: "mark read",
+    short: "read",
+    priority: 1,
+    help: { group: "Inbox", keys: "x", text: "mark a Message read" },
+    view: "inbox",
+    forItem: true,
+    when: (selected) => isItem(selected) && unreadMessage(selected),
+    run: (actions, selected) => {
+      if (isItem(selected)) actions.markRead(selected);
+    },
+  },
+  {
+    keys: ["v"],
+    hint: "v",
+    label: "peek",
+    priority: 1,
+    // On a problem, where the Thread's turns say what went wrong.
+    view: "inbox",
+    forItem: true,
+    when: (selected) => onItsThread(selected) && selected.group === "problems",
+    run: (actions, selected) => {
+      if (onItsThread(selected)) actions.peek(selected.thread);
+    },
+  },
+  {
+    keys: ["o"],
+    hint: "o",
+    label: "open Thread",
+    short: "open",
+    priority: 2,
+    help: { group: "Inbox", keys: "o", text: "open its Thread" },
+    view: "inbox",
+    when: onItsThread,
+    run: (actions, selected) => {
+      if (onItsThread(selected)) actions.open(selected.thread);
+    },
+  },
+  {
+    keys: ["i", "tab"],
+    hint: "i",
+    label: "fleet",
+    priority: 0,
+    view: "inbox",
+    whileLost: "run",
+    when: always,
+    run: (actions) => actions.showFleet(),
+  },
+  {
+    keys: ["a"],
+    hint: "a",
+    label: (_selected, { showRead }) => (showRead ? "hide read" : "read Messages"),
+    short: (_selected, { showRead }) => (showRead ? "hide read" : "read"),
+    priority: 6,
+    help: { group: "Inbox", keys: "a", text: "show read Messages" },
+    view: "inbox",
+    when: always,
+    run: (actions) => actions.toggleRead(),
+  },
+  {
     keys: ["r"],
     hint: "r",
     label: "reconnect now",
     priority: 0,
     help: { group: "View", keys: "r", text: "reconnect to a lost Daemon now" },
-    view: "fleet",
+    view: ["fleet", "inbox"],
     whileLost: "hint",
     when: (_selected, { lost }) => lost,
     run: (actions) => actions.reconnect(),
@@ -327,7 +426,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "?",
     label: "help",
     help: { group: "View", keys: "?", text: "this help" },
-    view: "fleet",
+    view: ["fleet", "inbox"],
     whileLost: "run",
     when: always,
     run: (actions) => actions.toggleHelp(),
@@ -338,7 +437,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "quit",
     priority: 3,
     help: { group: "View", keys: "q Esc", text: "quit" },
-    view: "fleet",
+    view: ["fleet", "inbox"],
     whileLost: "hint",
     when: always,
     run: (actions) => actions.quit(),
@@ -373,6 +472,9 @@ export const BINDINGS: ReadonlyArray<Binding> = [
   },
 ];
 
+const inView = (binding: Binding, view: View) =>
+  typeof binding.view === "string" ? binding.view === view : binding.view.includes(view);
+
 /** Whether a binding applies in a view, with the selection where it is. */
 const applies = (
   binding: Binding,
@@ -380,7 +482,7 @@ const applies = (
   selected: Selected | undefined,
   context: BindingContext,
 ) =>
-  binding.view === view &&
+  inView(binding, view) &&
   (binding.whileLost !== undefined || !context.lost) &&
   binding.when(selected, context);
 
@@ -416,6 +518,8 @@ export interface Hint {
   readonly priority: number;
   /** The key's role, accent unless it says otherwise. */
   readonly keyRole?: Role;
+  /** It acts on the selected Inbox item's kind, so the pane lists it with the item. */
+  readonly forItem?: boolean;
 }
 
 const labelOf = (label: Label, selected: Selected | undefined, context: BindingContext) =>
@@ -438,10 +542,9 @@ export const hintsFor = (
     label: labelOf(binding.label, selected, context),
     ...(binding.short === undefined ? {} : { short: labelOf(binding.short, selected, context) }),
     priority: binding.priority!,
+    ...(binding.forItem === true ? { forItem: true } : {}),
   }));
 
-/** The help overlay's lines for a view's bindings, in table order. */
-export const helpEntries = (view: View): ReadonlyArray<HelpEntry> =>
-  BINDINGS.flatMap((binding) =>
-    binding.view === view && binding.help !== undefined ? [binding.help] : [],
-  );
+/** The help overlay's lines: every binding's, the Fleet's and the Inbox's, in table order. */
+export const helpEntries = (): ReadonlyArray<HelpEntry> =>
+  BINDINGS.flatMap((binding) => (binding.help === undefined ? [] : [binding.help]));

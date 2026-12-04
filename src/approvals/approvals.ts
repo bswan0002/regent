@@ -130,21 +130,25 @@ export const answerOf = (row: ApprovalRow): ApprovalAnswer | undefined =>
 
 const SUMMARY_MAX_CHARS = 200;
 
-/** What a tool call does, in one line: a Bash command, a file path, or the input as JSON. */
-export const describeCall = (tool: string, input: unknown, title: string | null): string => {
+/** What a tool call acts on, whole: a Bash command, a file path, or the input as JSON. */
+export const callDetail = (input: unknown, title: string | null): string => {
   const record =
     typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {};
   const pick = (key: string) => (typeof record[key] === "string" ? record[key] : undefined);
-  const detail =
+  return (
     pick("command") ??
     pick("file_path") ??
     pick("notebook_path") ??
     pick("url") ??
     title ??
     JSON.stringify(input) ??
-    "";
-  return `${tool}: ${detail}`.replaceAll("\n", " ").slice(0, SUMMARY_MAX_CHARS);
+    ""
+  );
 };
+
+/** What a tool call does, in one line: a Bash command, a file path, or the input as JSON. */
+export const describeCall = (tool: string, input: unknown, title: string | null): string =>
+  `${tool}: ${callDetail(input, title)}`.replaceAll("\n", " ").slice(0, SUMMARY_MAX_CHARS);
 
 /** What an approval's call does, in one line. */
 export const describeRow = (row: ApprovalRow): string =>

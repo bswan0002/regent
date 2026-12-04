@@ -10,10 +10,13 @@
  * (`feed`). When the stream ends, the last tree stays, dimmed, under a line that says why, while the
  * feed tries the Daemon again with backoff; `r` tries at once (#549). `n` and `N` select the next
  * and previous Thread that needs you, opening the folds it is behind (`nextNeedingYou`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
- * `v` opens peek through the Rex executor port (`peek`). Settled Threads fold away (#514): `s`
+ * `v` opens peek through the Rex executor port (`peek`). `i` or Tab switches to the Inbox view (#547), which lists every open attention item in
+ * scope with its Message, question, or call (`inbox.ts`), read through the Daemon's own queries
+ * (`inboxSource.ts`); there `x` marks a Message read, `o` opens the item's Thread, `v` peeks at it,
+ * and `a` shows the Messages already read. Settled Threads fold away (#514): `s`
  * settles the selected Thread and moves on to the next one in play, and `u` unsettles it
- * (`settle`). Attaching, settling, and unsettling are the only changes it makes (spec #156,
- * reversing #44). The frame fills the screen (`screen.ts`), so a click's screen row is a frame
+ * (`settle`). Attaching, settling, unsettling, and marking a Message read are the only changes it
+ * makes (spec #156, reversing #44; spec #541's decision 6). The frame fills the screen (`screen.ts`), so a click's screen row is a frame
  * line.
  *
  * The app holds the state and lays out the sections, each in its own module: the header
@@ -51,14 +54,28 @@ import {
   helpEntries,
   hintsFor,
   keyOf,
-  type Selected,
+  type FleetSelected,
 } from "./bindings.ts";
-import { Body, Pane } from "./body.ts";
+import { Body, InboxBody, Pane } from "./body.ts";
 import { detailLayout, paneLines, stripLines } from "./detail.ts";
-import { FOOTER_LINES, Footer, withAttention } from "./footer.ts";
+import { FOOTER_LINES, Footer } from "./footer.ts";
 import { HEADER_LINES, Header, talliesOf } from "./header.ts";
 import { Help, helpScrollMax } from "./help.ts";
-import { Rule } from "./line.ts";
+import {
+  emptyInboxLines,
+  type InboxDetails,
+  inboxLines,
+  type InboxRow,
+  inboxRows,
+  itemPaneLines,
+  itemStripLines,
+  noDetails,
+  oldestFor,
+  summaryLine,
+  summaryOf,
+} from "./inbox.ts";
+import type { InboxSource } from "./inboxSource.ts";
+import { type Line, Rule, seg } from "./line.ts";
 import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
@@ -100,6 +117,10 @@ export interface AppProps {
   readonly settle: (thread: FleetThread) => Promise<SettleStatus>;
   /** Unsettles the Thread, resolving with what the status line says (`u`). */
   readonly unsettle: (thread: FleetThread) => Promise<SettleStatus>;
+  /** The user's inbox, and what its items are about, over the Daemon socket. */
+  readonly inbox: InboxSource;
+  /** The user's home directory, under which the Inbox shows a path as `~`. */
+  readonly homeDir?: string;
   /** The TUI's own project: `--project`, or the one whose directory holds its cwd. */
   readonly home: string | null;
   /** Start with every project shown (`--all`); outside any project, every one is. */
@@ -160,6 +181,8 @@ export const App = ({
   peek,
   settle,
   unsettle,
+  inbox,
+  homeDir,
   home,
   all,
   now,
@@ -185,6 +208,14 @@ export const App = ({
   const [opening, setOpening] = useState<Opening | null>(null);
   const [help, setHelp] = useState(false);
   const [helpOffset, setHelpOffset] = useState(0);
+  const [mode, setMode] = useState<"fleet" | "inbox">("fleet");
+  const [showRead, setShowRead] = useState(false);
+  const [details, setDetails] = useState<InboxDetails>(noDetails);
+  const detailsNow = useRef(details);
+  detailsNow.current = details;
+  const [inboxSelected, setInboxSelected] = useState<string | null>(null);
+  // Where the selected item was, for the one after it once it leaves the Inbox.
+  const inboxAt = useRef(0);
   const project = everyProject ? null : home;
 
   useEffect(() => {
@@ -249,21 +280,84 @@ export const App = ({
     () => treeRows(fleet, { collapsed, collapsedProjects, expandedSettled, project }),
     [fleet, collapsed, collapsedProjects, expandedSettled, project],
   );
-  const shown = fleetIn(fleet, project);
+  const shown = useMemo(() => fleetIn(fleet, project), [fleet, project]);
+  const items = useMemo(
+    () =>
+      inboxRows({
+        attention: shown.attention,
+        threads: fleet.threads,
+        details,
+        showRead,
+        project,
+      }),
+    [shown.attention, fleet.threads, details, showRead, project],
+  );
   const context: BindingContext = {
     everyProject,
     needsYou: shown.threads.some(needsYou),
     lost: lost !== null,
+    inbox: shown.attention.length,
+    showRead,
   };
+
+  // What the items are about, queried when the Inbox opens and when its items change. A query
+  // that fails leaves the item's summary in its place.
+  const itemIds = shown.attention.map((each) => each.id).join("\n");
+  useEffect(() => {
+    if (mode !== "inbox") return;
+    let live = true;
+    inbox.messages(showRead).then(
+      (messages) => {
+        if (live) setDetails((known) => ({ ...known, messages }));
+      },
+      () => {},
+    );
+    for (const row of items) {
+      const { approvalId, questionId } = row;
+      if (approvalId !== null && !detailsNow.current.approvals.has(approvalId)) {
+        inbox.approval(approvalId).then(
+          (approval) => {
+            if (!live) return;
+            setDetails((known) => ({
+              ...known,
+              approvals: new Map(known.approvals).set(approvalId, approval),
+            }));
+          },
+          () => {},
+        );
+      }
+      if (questionId !== null && !detailsNow.current.questions.has(questionId)) {
+        inbox.question(questionId).then(
+          (question) => {
+            if (!live || question === null) return;
+            setDetails((known) => ({
+              ...known,
+              questions: new Map(known.questions).set(questionId, question),
+            }));
+          },
+          () => {},
+        );
+      }
+    }
+    return () => {
+      live = false;
+    };
+    // The items' ids say when the list changed; `items` itself changes with every query's answer.
+  }, [mode, itemIds, showRead, inbox]);
   // The rows the selection moves over: Threads and settled lines.
   const selectable = rows.filter(
-    (row): row is Selected => row.kind === "thread" || row.kind === "settled",
+    (row): row is FleetSelected => row.kind === "thread" || row.kind === "settled",
   );
   const index = Math.max(
     0,
     selectable.findIndex((row) => rowKey(row) === selected),
   );
   const current = selectable[index];
+
+  const found = items.findIndex((row) => row.key === inboxSelected);
+  const itemIndex = found === -1 ? Math.min(inboxAt.current, items.length - 1) : found;
+  inboxAt.current = Math.max(0, itemIndex);
+  const currentItem: InboxRow | undefined = items[itemIndex];
 
   // Measured once laid out: the rows the header and footer leave the list.
   const list = useRef<DOMElement>(null);
@@ -316,6 +410,11 @@ export const App = ({
   const actions: FleetActions = {
     quit: () => exit(),
     move: (by) => {
+      if (mode === "inbox") {
+        const next = items[Math.min(items.length - 1, Math.max(0, itemIndex + by))];
+        if (next !== undefined) setInboxSelected(next.key);
+        return;
+      }
       const next = selectable[Math.min(selectable.length - 1, Math.max(0, index + by))];
       if (next !== undefined) setSelected(rowKey(next));
     },
@@ -361,10 +460,7 @@ export const App = ({
     },
     scrollHelp: (by) =>
       setHelpOffset((offset) =>
-        Math.min(
-          helpScrollMax(helpEntries("fleet"), columns, listHeight),
-          Math.max(0, offset + by),
-        ),
+        Math.min(helpScrollMax(helpEntries(), columns, listHeight), Math.max(0, offset + by)),
       ),
     nextNeedingYou: (by) => {
       const next = nextNeedingYou(
@@ -380,10 +476,27 @@ export const App = ({
       setSelected(next.key);
     },
     selectEnd: (end) => {
+      if (mode === "inbox") {
+        const item = end === "last" ? items.at(-1) : items[0];
+        if (item !== undefined) setInboxSelected(item.key);
+        return;
+      }
       const row = end === "last" ? selectable.at(-1) : selectable[0];
       if (row !== undefined) setSelected(rowKey(row));
     },
     reconnect: () => following.current?.retry(),
+    showInbox: (thread) => {
+      setMode("inbox");
+      const oldest = thread === null ? null : oldestFor(items, thread.id);
+      if (oldest !== null) setInboxSelected(oldest.key);
+    },
+    showFleet: () => setMode("fleet"),
+    markRead: (row) => {
+      const asked = busy(`Marking the Message from ${row.name} read…`);
+      setStatus(asked);
+      void inbox.markRead(row).then((result) => follow(asked, result));
+    },
+    toggleRead: () => setShowRead((shown) => !shown),
     peek: (thread) => {
       const asked = busy(`Opening peek on ${thread.name}…`);
       setStatus(asked);
@@ -398,32 +511,68 @@ export const App = ({
     },
   };
 
-  const view = help ? "help" : "fleet";
+  const inInbox = mode === "inbox";
+  const view = help ? "help" : mode;
+  const chosen = inInbox ? currentItem : current;
   useInput((input, key) => {
     setStatus(afterKey);
-    dispatch(view, keyOf(input, key), actions, current, context);
+    dispatch(view, keyOf(input, key), actions, chosen, context);
   });
 
   // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
   const detailContext = { now: clock, attention: fleet.attention, threads: fleet.threads };
-  const strip = current === undefined ? [] : stripLines(current, detailContext, columns);
+  const itemContext = { now: clock, details, homeDir };
+  const strip = inInbox
+    ? currentItem === undefined
+      ? []
+      : itemStripLines(currentItem, itemContext, columns)
+    : current === undefined
+      ? []
+      : stripLines(current, detailContext, columns);
   const middleRows = screenRows - HEADER_LINES - FOOTER_LINES;
   const layout =
-    help || current === undefined
+    help || chosen === undefined
       ? ({ kind: "none" } as const)
       : detailLayout({
           columns,
           rowsAt: (width) => middleRows - lostLines(lost) - statusLines(status, width).length,
           stripLines: strip.length + 1,
+          ...(inInbox ? { stripFrom: 0 } : {}),
         });
   const pane = layout.kind === "pane" ? layout : null;
   const listWidth = pane?.listWidth ?? columns;
+
+  const listed = inInbox
+    ? inboxLines(items, {
+        width: listWidth,
+        now: clock,
+        selected: currentItem?.key ?? null,
+        details,
+        height: listHeight,
+      })
+    : [];
+  const [lastItemShown, setItemShown] = useState(0);
+  const itemLine = Math.max(
+    0,
+    listed.findIndex((line) => line.key !== null && line.key === currentItem?.key),
+  );
+  let itemFirstShown = firstShownFor(lastItemShown, itemLine, listHeight, listed.length);
+  // A group's heading comes into sight with its first item.
+  if (itemLine > 0 && itemFirstShown === itemLine && listHeight > 1) {
+    if (listed[itemLine - 1]!.key === null) itemFirstShown = itemLine - 1;
+  }
+  if (itemFirstShown !== lastItemShown) setItemShown(itemFirstShown);
 
   // After `useInput`, so Ink's stdin listener is in place before this one.
   useClicks(({ row: screenRow, column }) => {
     if (help || column > listWidth) return;
     const line = screenRow - 1 - listStart;
     if (line < 0 || line >= listHeight) return;
+    if (inInbox) {
+      const key = listed[itemFirstShown + line]?.key;
+      if (key !== null && key !== undefined) setInboxSelected(key);
+      return;
+    }
     const row = rows[firstShown + line];
     if (row === undefined) return;
     if (row.kind === "project") {
@@ -437,28 +586,51 @@ export const App = ({
 
   const attentionCount = shown.attention.length;
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
-  const hints = hintsFor(view, current, context);
+  const hints = hintsFor(view, chosen, context);
+  // The selected item's own keys, which its pane lists after it.
+  const itemKeys: Line = hints
+    .filter((hint) => hint.forItem === true)
+    .flatMap((hint, at) => [
+      ...(at === 0 ? [] : [seg("  ")]),
+      seg(hint.key, "accent", true),
+      seg(` ${hint.label}`, "muted"),
+    ]);
 
   const body = help
     ? h(Help, {
-        entries: helpEntries("fleet"),
+        entries: helpEntries(),
         columns,
         offset: helpOffset,
         height: listHeight,
         boxRef: list,
       })
-    : h(Body, {
-        rows,
-        threads: fleet.threads,
-        firstShown,
-        listHeight,
-        selected: current === undefined ? null : rowKey(current),
-        columns: listWidth,
-        now: clock,
-        notice: noticeLines({ loaded: fleet.loaded, lost, rows: rows.length, project }),
-        dimmed: lost !== null,
-        listRef: list,
-      });
+    : inInbox
+      ? h(InboxBody, {
+          lines: listed,
+          firstShown: itemFirstShown,
+          listHeight,
+          selected: currentItem?.key ?? null,
+          columns: listWidth,
+          notice: !fleet.loaded
+            ? noticeLines({ loaded: false, lost, rows: 0, project })
+            : items.length === 0
+              ? emptyInboxLines(showRead)
+              : [],
+          dimmed: lost !== null,
+          listRef: list,
+        })
+      : h(Body, {
+          rows,
+          threads: fleet.threads,
+          firstShown,
+          listHeight,
+          selected: current === undefined ? null : rowKey(current),
+          columns: listWidth,
+          now: clock,
+          notice: noticeLines({ loaded: fleet.loaded, lost, rows: rows.length, project }),
+          dimmed: lost !== null,
+          listRef: list,
+        });
 
   return h(
     Box,
@@ -469,15 +641,16 @@ export const App = ({
       h(Header, {
         project,
         archived,
-        view: "fleet",
+        view: mode,
         inbox: attentionCount,
         tallies: talliesOf(shown.threads),
+        summary: summaryLine(summaryOf(items)),
         columns,
         split: pane === null ? null : { at: listWidth, junction: "┬" },
       }),
       pane === null ? h(DaemonLost, { lost, columns }) : null,
     ),
-    pane === null || current === undefined
+    pane === null || chosen === undefined
       ? body
       : h(
           Box,
@@ -490,7 +663,10 @@ export const App = ({
             h(StatusLine, { status, columns: listWidth }),
           ),
           h(Pane, {
-            lines: paneLines(current, detailContext, pane.paneWidth, middleRows),
+            lines:
+              chosen.kind === "item"
+                ? itemPaneLines(chosen, itemContext, itemKeys, pane.paneWidth, middleRows)
+                : paneLines(chosen, detailContext, pane.paneWidth, middleRows),
             width: pane.paneWidth,
           }),
         ),
@@ -500,11 +676,7 @@ export const App = ({
       { flexDirection: "column", flexShrink: 0 },
       pane === null ? h(StatusLine, { status, columns }) : null,
       h(Rule, { width: columns, split: pane === null ? null : { at: listWidth, junction: "┴" } }),
-      h(Footer, {
-        // While the Daemon is lost, its attention count is as stale as the tree.
-        hints: help || lost !== null ? hints : withAttention(hints, attentionCount),
-        columns,
-      }),
+      h(Footer, { hints, columns }),
     ),
   );
 };

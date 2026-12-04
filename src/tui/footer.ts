@@ -59,17 +59,6 @@ export const fitHints = (hints: ReadonlyArray<Hint>, width: number): Line => {
   return justify(hintSegs(kept, "keys"), width);
 };
 
-/**
- * The open attention items, a hint with no key of its own until the Inbox view (#547) gives it
- * `i inbox N`, in the place that hint will take: after `⏎`, with its priority.
- */
-export const withAttention = (hints: ReadonlyArray<Hint>, count: number): ReadonlyArray<Hint> => {
-  if (count === 0) return hints;
-  const attention: Hint = { key: `!${count}`, label: "open", priority: 0, keyRole: "warn" };
-  const at = hints[0]?.key === "⏎" ? 1 : 0;
-  return [...hints.slice(0, at), attention, ...hints.slice(at)];
-};
-
 /** The footer line: `hints` fitted to `columns`. */
 export const Footer = ({
   hints,
