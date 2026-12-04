@@ -468,41 +468,49 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
                   })),
                 ),
       }),
-      [WORKSPACE_RESTORE_EFFECT]: effect(Schema.Struct({ threadId: Schema.String }), {
-        processBound: false,
-        execute: Effect.fn("WorkspacesModule.restoreEffect")(function* ({ payload }) {
-          const row = yield* rowOf(payload.threadId).pipe(Effect.orDie);
-          if (row === undefined || row.workspace_state !== "creating") return;
-          const project = projectOf(row);
-          // The provider that made it sets it up again. With its config gone, git alone makes it.
-          const settings = settingsFor(row, project);
-          const restore =
-            row.workspace_branch === null || row.workspace_checkouts === null
-              ? Effect.fail({ detail: "it has no recorded branch and checkouts to make again." })
-              : restoreWorkspace({
-                  path: row.cwd,
-                  branch: row.workspace_branch,
-                  checkouts: decodeCheckouts(row.workspace_checkouts),
-                  ...("problem" in settings ? {} : { settings }),
-                  projectRoot: project?.root ?? row.cwd,
-                  thread: row.name,
-                  timeoutMs,
-                  ...commandEnv,
-                });
-          // The create effect's lock key.
-          const reported = yield* locks.withLock(project?.root ?? row.cwd, restore).pipe(
-            Effect.map((made) => ({
-              outcome: "ready" as const,
-              path: made.path,
-              checkouts: made.checkouts,
-            })),
-            Effect.catch((error) =>
-              Effect.succeed({ outcome: "failed" as const, reason: error.detail }),
-            ),
-          );
-          return { type: WORKSPACE_CREATED, threadId: payload.threadId, payload: reported };
+      [WORKSPACE_RESTORE_EFFECT]: effect(
+        Schema.Struct({
+          threadId: Schema.String,
+          /** Absent from a restore queued before #584. */
+          missing: Schema.optionalKey(Schema.Array(Schema.String)),
         }),
-      }),
+        {
+          processBound: false,
+          execute: Effect.fn("WorkspacesModule.restoreEffect")(function* ({ payload }) {
+            const row = yield* rowOf(payload.threadId).pipe(Effect.orDie);
+            if (row === undefined || row.workspace_state !== "creating") return;
+            const project = projectOf(row);
+            // The provider that made it sets it up again. With its config gone, git alone makes it.
+            const settings = settingsFor(row, project);
+            const restore =
+              row.workspace_branch === null || row.workspace_checkouts === null
+                ? Effect.fail({ detail: "it has no recorded branch and checkouts to make again." })
+                : restoreWorkspace({
+                    path: row.cwd,
+                    branch: row.workspace_branch,
+                    checkouts: decodeCheckouts(row.workspace_checkouts),
+                    missing: payload.missing ?? [],
+                    ...("problem" in settings ? {} : { settings }),
+                    projectRoot: project?.root ?? row.cwd,
+                    thread: row.name,
+                    timeoutMs,
+                    ...commandEnv,
+                  });
+            // The create effect's lock key.
+            const reported = yield* locks.withLock(project?.root ?? row.cwd, restore).pipe(
+              Effect.map((made) => ({
+                outcome: "ready" as const,
+                path: made.path,
+                checkouts: made.checkouts,
+              })),
+              Effect.catch((error) =>
+                Effect.succeed({ outcome: "failed" as const, reason: error.detail }),
+              ),
+            );
+            return { type: WORKSPACE_CREATED, threadId: payload.threadId, payload: reported };
+          }),
+        },
+      ),
       [WORKSPACE_CLEANUP_EFFECT]: effect(CleanupEffectPayload, {
         processBound: false,
         execute: Effect.fn("WorkspacesModule.cleanupEffect")(function* ({ payload }) {

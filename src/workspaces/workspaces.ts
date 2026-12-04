@@ -212,7 +212,10 @@ export const unarchiveWorkspace = (
       {
         id: `effect:workspace:restore:${commandId}`,
         type: WORKSPACE_RESTORE_EFFECT,
-        payload: { threadId },
+        payload: {
+          threadId,
+          missing: checkouts.flatMap((checkout) => (onDisk(checkout.path) ? [] : [checkout.path])),
+        },
       },
     ],
   };

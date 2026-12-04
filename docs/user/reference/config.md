@@ -157,7 +157,7 @@ Setting `preset`, or `create` and `remove`, selects the `command` provider unles
 
 `remove` gets `REGENT_PROJECT_ROOT`, `REGENT_WORKSPACE_BRANCH`, `REGENT_WORKSPACE_REPOS`, and `REGENT_WORKSPACE_PATH`. `REGENT_WORKSPACE_FORCE` is `1` when you run `regent workspace rm --force`. Regent skips `remove` when none of the workspace's checkouts exist.
 
-`regent unarchive` makes a removed workspace again with git, on its branch at its old path, so the Thread's harness session resumes there. `create` doesn't run again. `restore` runs instead, in the workspace, with the variables `remove` gets and `REGENT_WORKSPACE_THREAD`. If it fails, Regent removes the workspace again and the Thread stays archived. The `wt` preset's `restore` runs Worktrunk's `pre-start` and `post-start` hooks.
+`regent unarchive` makes a removed workspace again on its branch at its old path, so the Thread's harness session resumes there. `create` doesn't run again. When you set `restore`, it runs instead, in the workspace, with `REGENT_PROJECT_ROOT`, `REGENT_WORKSPACE_BRANCH`, `REGENT_WORKSPACE_REPOS`, `REGENT_WORKSPACE_PATH`, and `REGENT_WORKSPACE_THREAD`. If it fails, Regent removes the checkouts it made again and the Thread stays archived. The `wt` preset's `restore` runs Worktrunk's `pre-start` and `post-start` hooks.
 
 A `[hooks]` table adds [hooks](#hooks) for this project's Threads.
 

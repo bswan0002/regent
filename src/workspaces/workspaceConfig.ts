@@ -28,7 +28,10 @@ export const DEFAULT_BRANCH_PREFIX = "regent";
  * out there: Regent deletes the workspace's own branch itself. Restore runs, in the workspace
  * `regent unarchive` made again with git (#584), the hooks `wt switch --create` runs for a new
  * worktree: pre-start, which blocks, then post-start, which wt runs in the background. The switch
- * hooks do not run: nothing switches.
+ * hooks do not run: nothing switches. Worktrunk suggests the same `wt hook pre-start`, in the
+ * worktree, to finish a failed `wt switch --create` (`switch.rs`, `pre_start_retry_command`).
+ * Deviation: it passes the switch's `base` and `base_worktree_path`; regent no longer knows them,
+ * so a hook sees the restored worktree as both, as a manual `wt hook` does.
  */
 const WT_PRESET = {
   create:
@@ -129,13 +132,11 @@ export const resolveWorkspaceSettings = (
   const repo = readRepoFile(project.root);
   if ("problem" in repo) return { problem: Config.formatProblem(repo.problem) };
   const human = project.workspace;
+  const humanCommands =
+    human.create !== undefined || human.remove !== undefined || human.restore !== undefined;
   // The user's commands or preset choose `command` unless they name another provider.
   const humanImpliesCommand =
-    human.provider === undefined &&
-    (human.preset !== undefined ||
-      human.create !== undefined ||
-      human.remove !== undefined ||
-      human.restore !== undefined);
+    human.provider === undefined && (human.preset !== undefined || humanCommands);
   const provider =
     human.provider ??
     (humanImpliesCommand ? "command" : undefined) ??
@@ -151,7 +152,7 @@ export const resolveWorkspaceSettings = (
     case "shared":
       return { settings: { provider } };
     case "git-worktree":
-      if (human.create !== undefined || human.remove !== undefined || human.restore !== undefined) {
+      if (humanCommands) {
         return fileProblem(
           "workspace",
           'create, remove, and restore are for workspace_provider = "command"; git-worktree runs git itself',
@@ -160,14 +161,10 @@ export const resolveWorkspaceSettings = (
       return { settings: { provider, branchPrefix, base } };
     case "command": {
       if (preset !== undefined) {
-        if (
-          human.create !== undefined ||
-          human.remove !== undefined ||
-          human.restore !== undefined
-        ) {
+        if (humanCommands) {
           return fileProblem(
             "workspace",
-            `set preset or create and remove, not both: the ${preset} preset defines its own commands`,
+            `set preset or your own commands, not both: the ${preset} preset defines create, remove, and restore`,
           );
         }
         if (project.repos.length !== 1) {

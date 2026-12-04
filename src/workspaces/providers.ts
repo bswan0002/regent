@@ -222,6 +222,19 @@ const createEnv = (plan: WorkspacePlan): Record<string, string> => ({
   REGENT_WORKSPACE_SUGGESTED_PATH: plan.suggestedPath,
 });
 
+/** The environment every command on a made workspace gets: `remove`, and `restore`. */
+const workspaceEnv = (workspace: {
+  readonly projectRoot: string;
+  readonly path: string;
+  readonly branch: string;
+  readonly repos: ReadonlyArray<string>;
+}): Record<string, string> => ({
+  REGENT_PROJECT_ROOT: workspace.projectRoot,
+  REGENT_WORKSPACE_PATH: workspace.path,
+  REGENT_WORKSPACE_BRANCH: workspace.branch,
+  REGENT_WORKSPACE_REPOS: workspace.repos.join("\n"),
+});
+
 /** The path a create command printed: its last non-empty stdout line, or wt's JSON `path`. */
 const printedPath = (stdout: string, plan: WorkspacePlan): string | undefined => {
   const last = stdout
@@ -407,7 +420,7 @@ export const isCheckoutOf = (repo: string, path: string): boolean => {
  * git worktree on the workspace's branch at its recorded path, whatever the provider, so the
  * Thread's harness session, which Claude keys by directory, resumes there. A branch deleted since
  * is made again from the repo's HEAD. Then the `command` provider's `restore` runs in it (#584),
- * the wt preset's runs wt's creation hooks; if it fails, the checkouts it made go again.
+ * the wt preset's runs wt's creation hooks; if it fails, the checkouts that were missing go again.
  *
  * t3code's `recreateMissingWorktree` (`workspace/restoreMissingWorktree.ts:157-194`, commit
  * 73c1866) prunes, then adds a worktree for the branch at the thread's path. Deviations:
@@ -424,6 +437,11 @@ export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function
   readonly path: string;
   readonly branch: string;
   readonly checkouts: ReadonlyArray<Checkout>;
+  /**
+   * The checkout paths the unarchive found missing: what a failed `restore` takes back. A restore
+   * the daemon replays after a restart finds them made, so it cannot tell from disk.
+   */
+  readonly missing: ReadonlyArray<string>;
   /** The provider's settings now; only the `command` provider's `restore` runs. */
   readonly settings?: WorkspaceSettings;
   readonly projectRoot: string;
@@ -446,7 +464,6 @@ export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function
         new WorkspaceCommandFailed({ detail: `Could not make ${input.path}: ${String(error)}` }),
     });
   }
-  const added: Array<Checkout> = [];
   for (const [index, { repo, path }] of input.checkouts.entries()) {
     const entry = existing[index];
     if (entry !== undefined && NodeFS.existsSync(entry.path)) {
@@ -466,18 +483,16 @@ export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function
         : ["worktree", "add", "-b", input.branch, path, "HEAD"],
       timeoutMs,
     );
-    added.push({ repo, path });
   }
   const { settings } = input;
-  if (added.length > 0 && settings?.provider === "command" && settings.restore !== undefined) {
+  // Runs even when every checkout was already there: a replayed restore may have made them.
+  if (settings?.provider === "command" && settings.restore !== undefined) {
+    const made = input.checkouts.filter((checkout) => input.missing.includes(checkout.path));
     yield* run(["sh", "-c", settings.restore], {
       cwd: input.path,
       env: {
         ...input.env,
-        REGENT_PROJECT_ROOT: input.projectRoot,
-        REGENT_WORKSPACE_PATH: input.path,
-        REGENT_WORKSPACE_BRANCH: input.branch,
-        REGENT_WORKSPACE_REPOS: repos.join("\n"),
+        ...workspaceEnv({ ...input, repos }),
         REGENT_WORKSPACE_THREAD: input.thread,
       },
       timeoutMs,
@@ -486,9 +501,9 @@ export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function
           ? "The workspace restore command"
           : `The ${settings.preset} preset's restore command`,
     }).pipe(
-      // A retry finds no checkout to make and would skip the setup: take back what this made.
+      // A retry finds every checkout on disk and would not restore: take back what this made.
       Effect.tapError(() =>
-        Effect.forEach(added, (checkout) => unregister(checkout.repo, checkout.path)),
+        Effect.forEach(made, (checkout) => unregister(checkout.repo, checkout.path)),
       ),
     );
   }
@@ -620,10 +635,10 @@ const removeWithCommand = Effect.fn("providers.removeWithCommand")(function* (
     cwd: input.projectRoot,
     env: {
       ...input.env,
-      REGENT_PROJECT_ROOT: input.projectRoot,
-      REGENT_WORKSPACE_PATH: input.path,
-      REGENT_WORKSPACE_BRANCH: input.branch,
-      REGENT_WORKSPACE_REPOS: input.checkouts.map((checkout) => checkout.repo).join("\n"),
+      ...workspaceEnv({
+        ...input,
+        repos: input.checkouts.map((checkout) => checkout.repo),
+      }),
       REGENT_WORKSPACE_FORCE: input.force ? "1" : "",
     },
     timeoutMs,
