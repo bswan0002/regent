@@ -79,7 +79,7 @@ export const refuseUnlessDescendant = Effect.fn("tree.refuseUnlessDescendant")(f
   sql: SqlClient.SqlClient,
   agent: Named,
   target: Named,
-  verb: "attach" | "detach" | "rename" | "archive",
+  verb: "attach" | "detach" | "rename" | "archive" | "settle" | "unsettle",
 ) {
   if ((yield* ancestorsOf(sql, target.thread_id)).includes(agent.thread_id)) return;
   const asker = `${agent.project}/${agent.name}`;

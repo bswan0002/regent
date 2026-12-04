@@ -51,6 +51,8 @@ import {
   type ArchiveDone,
   type CreateResult,
   Fleet,
+  type SettleResult,
+  type UnsettleResult,
   type DelegateResult,
   type DelegateTargetInput,
   delegatePayload,
@@ -60,6 +62,8 @@ import {
   ThreadDelegate,
   ThreadRename,
   ThreadResolve,
+  ThreadSettle,
+  ThreadUnsettle,
   type ThreadView,
 } from "../threads/operations.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
@@ -253,6 +257,16 @@ class StillAttached extends Schema.TaggedError<StillAttached>()("StillAttached",
   }
 }
 
+export interface SettleInput {
+  readonly thread: ThreadReference;
+  /** Settle only when the Thread has nothing outstanding; otherwise change nothing. */
+  readonly ifIdle?: boolean | undefined;
+}
+
+export interface UnsettleInput {
+  readonly thread: ThreadReference;
+}
+
 /** How an attach is asked for. */
 export interface AttachAsk {
   /** The Rex block the attach is asked from (GLOSSARY: Origin), which the layout may use. */
@@ -317,6 +331,7 @@ export type DelegateError =
 export type StopError = SessionUnknown | ResolveError | CallError;
 export type RenameError = SessionUnknown | ResolveError | CallError;
 export type ArchiveError = SessionUnknown | ResolveError | StillAttached | CallError;
+export type SettleError = SessionUnknown | ResolveError | CallError;
 /** An attach that fails is the daemon's rejection, even after the Thread is created. */
 export type CreateError = SessionUnknown | CallError;
 export type AttachError = SessionUnknown | ResolveError | CallError;
@@ -371,6 +386,22 @@ export interface Verbs<E, R> {
       readonly detached: ReadonlyArray<ArchiveDetaching>;
     },
     ArchiveError | E,
+    R
+  >;
+  /** Settles a Thread: done for now (#511). An agent may settle only its descendants. */
+  readonly settle: (
+    input: SettleInput,
+  ) => Effect.Effect<
+    { readonly thread: ThreadView; readonly settled: SettleResult },
+    SettleError | E,
+    R
+  >;
+  /** Puts a settled Thread back in play (#511). An agent may unsettle only its descendants. */
+  readonly unsettle: (
+    input: UnsettleInput,
+  ) => Effect.Effect<
+    { readonly thread: ThreadView; readonly unsettled: UnsettleResult },
+    SettleError | E,
     R
   >;
   /**
@@ -662,6 +693,22 @@ export const make = <E = never, R = never>(
     }
   });
 
+  const settle = Effect.fn("Verbs.settle")(function* (input: SettleInput) {
+    const { from, client, thread } = yield* addressed(input.thread);
+    const settled = yield* client.dispatch(
+      ThreadSettle,
+      { ...(input.ifIdle === true ? { ifIdle: true } : {}), ...from },
+      { threadId: thread.id },
+    );
+    return { thread, settled };
+  });
+
+  const unsettle = Effect.fn("Verbs.unsettle")(function* (input: UnsettleInput) {
+    const { from, client, thread } = yield* addressed(input.thread);
+    const unsettled = yield* client.dispatch(ThreadUnsettle, { ...from }, { threadId: thread.id });
+    return { thread, unsettled };
+  });
+
   /** An attach's payload: only what was asked, so the daemon applies its own defaults. */
   const attachAsk = (ask: AttachAsk) =>
     defined({ origin: ask.origin, focus: ask.focus, here: ask.here });
@@ -759,6 +806,8 @@ export const make = <E = never, R = never>(
     stop,
     rename,
     archive,
+    settle,
+    unsettle,
     create,
     attach,
     attachDryRun,

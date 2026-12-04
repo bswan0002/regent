@@ -130,6 +130,7 @@ import { threadLaunchSettings } from "../roles/Roles.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
+import { ThreadUnsettled } from "../threads/ThreadsModule.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import {
@@ -764,6 +765,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           }
           const thread = yield* attachTarget(threadId);
           const asked = yield* askFor(asker, payload, thread);
+          // The user's own attach puts a settled Thread back in play (#511); an agent's or a
+          // hook's does not, as only the user's makes the TUI theirs. A refusal below undoes it.
+          if (asked.requestedBy === "human" && thread.settled_at !== null) {
+            yield* stage([newEvent(ThreadUnsettled, { cause: "attach" })]);
+          }
           const focus = asked.focus;
           const project = projectOf(thread);
           // Outside any project, the default layout opens beside the origin, in its session.

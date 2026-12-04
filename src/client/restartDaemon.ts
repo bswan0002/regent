@@ -94,7 +94,8 @@ const refuseNewer = (daemon: Versions, client: Versions) =>
 
 /** The plan for a daemon this CLI can talk to, or a refusal naming the attaches it would end. */
 const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClient.DaemonClient) {
-  const list = yield* daemon.query(ThreadList, { all: true });
+  // A settled Thread may be attached too (#511).
+  const list = yield* daemon.query(ThreadList, { all: true, settled: true });
   const ending: Array<string> = [];
   const attached: Array<string> = [];
   for (const thread of list.threads) {

@@ -14,6 +14,16 @@ describe("modeLabel", () => {
     ).toBe("attached");
   });
 
+  it("shows a settled Thread as settled, and an archived one as archived (#511)", () => {
+    const settledAt = "2026-12-04T11:00:00Z";
+    expect(modeLabel({ mode: "attached", archivedAt: null, settledAt, attentionCount: 0 })).toBe(
+      "settled",
+    );
+    expect(
+      modeLabel({ mode: "headless", archivedAt, settledAt, attentionCount: 0, attentionKinds: [] }),
+    ).toBe("archived");
+  });
+
   it("names a kept workspace while its item is open, whatever else is open", () => {
     expect(
       modeLabel({
