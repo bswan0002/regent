@@ -1063,6 +1063,24 @@ describe("Detach for Claude", () => {
       }).pipe(Effect.scoped),
   );
 
+  // #494: the Interrupt hook already ended the turn, so the close finds none open and holds nothing.
+  it.effect("leaves the Thread idle, holding nothing, when an interrupt ended the turn", () =>
+    Effect.gen(function* () {
+      const { fake, regent, verbs, drain, thread, session, wrapper } = yield* attachedMidTurn;
+      yield* session.interrupt("p2");
+      yield* session.end("other", "p2");
+      expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "idle" } });
+      const detail = yield* regent.show(thread.id);
+      expect(detail).toMatchObject({ mode: "headless", turnState: "cut-off", heldCount: 0 });
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "human", status: "interrupted" });
+
+      // A Message wakes the Thread headless at once.
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Next." });
+      yield* drain();
+      expect(fake.processes).toHaveLength(2);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves the Thread idle when the TUI closed between turns", () =>
     Effect.gen(function* () {
       const { fake, regent, drain, thread, session, wrapper } = yield* attachedMidTurn;
