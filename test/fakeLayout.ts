@@ -21,6 +21,8 @@ export interface FakeLayout {
    */
   readonly opened: (count: number) => Effect.Effect<void>;
   readonly focuses: Array<string>;
+  /** Each focus's origin, the block it was asked from, in the order of `focuses`. */
+  readonly focusOrigins: Array<string | undefined>;
   /**
    * The blocks Rex no longer has open, as after a close in the Rex app (#493). A focus of one
    * fails as `rex focus` does.
@@ -38,6 +40,8 @@ export interface FakeLayout {
   failWith: string | undefined;
   /** Runs inside each open, before it fails or returns: a layout starting its `command`. */
   whileOpen: ((request: LayoutRequest) => Effect.Effect<void>) | undefined;
+  /** Set to run each open on a real executor, such as the Rex layout, after recording it. */
+  realOpen: LayoutExecutor["open"] | undefined;
 }
 
 export const makeFakeLayout = (): FakeLayout => {
@@ -57,18 +61,21 @@ export const makeFakeLayout = (): FakeLayout => {
         fake.opens.length >= count ? Effect.void : Deferred.await(waiterFor(count)),
       ),
     focuses: [],
+    focusOrigins: [],
     closedBlocks: new Set(),
     blockOpenFails: false,
     peeks: [],
     onOpen: undefined,
     failWith: undefined,
     whileOpen: undefined,
+    realOpen: undefined,
     layout: {
       open: (request, layout) =>
         Effect.suspend(() => {
           fake.onOpen?.();
           fake.opens.push({ request, layout });
           Deferred.doneUnsafe(waiterFor(fake.opens.length), Effect.void);
+          if (fake.realOpen !== undefined) return fake.realOpen(request, layout);
           const failWith = fake.failWith;
           return (fake.whileOpen?.(request) ?? Effect.void).pipe(
             Effect.andThen(
@@ -78,9 +85,10 @@ export const makeFakeLayout = (): FakeLayout => {
             ),
           );
         }),
-      focus: (block) =>
+      focus: (block, origin) =>
         Effect.suspend(() => {
           fake.focuses.push(block);
+          fake.focusOrigins.push(origin);
           return fake.closedBlocks.has(block)
             ? Effect.fail(new LayoutFailed({ detail: `block ${block} not found`, code: 3 }))
             : Effect.void;

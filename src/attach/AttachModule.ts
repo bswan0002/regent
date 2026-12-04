@@ -102,6 +102,8 @@ import {
   AttachCancel,
   ATTACH_CLAIMABLE,
   AttachClaimable,
+  ATTACH_OPENED,
+  AttachOpened,
   ATTACH_DRY_RUN,
   ATTACH_LAUNCH_ENV,
   AttachLaunchEnv,
@@ -179,6 +181,8 @@ const ATTACH_WATCH_EFFECT = "attach.watch";
 const ATTACH_WATCH_ALL = "attach.watch-all";
 /** The watch found a running attach's Rex block closed while its TUI runs on (#493). */
 const ATTACH_BLOCK_CLOSED = "attach.block-closed";
+/** The open effect's report that the layout succeeded, which records `AttachLayoutOpened`. */
+const ATTACH_LAYOUT_RAN = "attach.layout-ran";
 
 const AttachRequested = eventDefinition("attach.requested", {
   payload: Schema.Struct({
@@ -224,6 +228,8 @@ const AttachServing = eventDefinition("attach.serving", {
 const AttachLayoutFailed = eventDefinition("attach.layout-failed", {
   payload: Schema.Struct({ reason: Schema.String }),
 });
+/** The layout ran to its end: its pane is open, for `attach.opened` (#534). */
+const AttachLayoutOpened = eventDefinition("attach.layout-opened", { payload: Schema.Struct({}) });
 /** How often the daemon checks that each running attach's TUI is still alive. */
 const PID_WATCH_INTERVAL = Duration.seconds(2);
 
@@ -241,6 +247,10 @@ const AttachWatchAll = commandOperation(ATTACH_WATCH_ALL, {
   result: NoResult,
 });
 const AttachBlockClosed = commandOperation(ATTACH_BLOCK_CLOSED, {
+  payload: AttachIdPayload,
+  result: NoResult,
+});
+const AttachLayoutRan = commandOperation(ATTACH_LAYOUT_RAN, {
   payload: AttachIdPayload,
   result: NoResult,
 });
@@ -664,6 +674,20 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     return [...replaced, ...raised.events];
   });
 
+  /**
+   * What the `attach-failed` item for a layout that failed or never started the TUI says. The
+   * default layout's failure is Rex's, which `regent doctor` checks (#534).
+   */
+  const layoutFailedItem = (thread: Decisions.ThreadRow, reason: string) => {
+    const project = projectOf(thread);
+    const own = project !== undefined && chosenLayout(thread, project).kind !== "default";
+    const name = describe(thread);
+    return {
+      summary: `${name}'s TUI did not open: ${reason}.`,
+      hint: `${own ? "Fix the Thread's layout (its role's or project's `layout`)" : "Run `regent doctor` to check Rex"}, then run \`regent attach ${name}\` again. \`regent attach ${name} --here\` opens it in your terminal meanwhile.`,
+    };
+  };
+
   /** The `attach-failed` item for a layout that failed or never started the TUI. */
   const layoutFailure = (
     commandId: string,
@@ -673,8 +697,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     reason: string,
   ) =>
     attachFailed(commandId, now, row, {
-      summary: `${describe(thread)}'s TUI did not open: ${reason}.`,
-      hint: `Fix the Thread's layout (its role's or project's \`layout\`), then run \`regent attach ${describe(thread)}\` again. \`regent attach ${describe(thread)} --here\` opens it in your terminal meanwhile.`,
+      ...layoutFailedItem(thread, reason),
       replacedBecause: "The layout failed again.",
     });
 
@@ -792,6 +815,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return { effects: watchable.map((row) => watchEffect(row.attach_id, row.thread_id)) };
         }),
       ),
+      [ATTACH_LAYOUT_RAN]: command(AttachLayoutRan, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const row = yield* attachmentById(threadId, payload.attachId);
+          if (row === undefined || row.layout_opened === 1) return {};
+          yield* stage([newEvent(AttachLayoutOpened, {})]);
+          return {};
+        }),
+      ),
       // The human closed the TUI's tab, and Rex holds it so they can undo the close: its TUI runs
       // on, unseen, until Rex frees it about a minute later. Closed is closed, so the TUI is closed
       // as `regent detach` closes it, and its exit detaches the Thread at once. The watch goes on
@@ -846,7 +878,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                       {
                         id: `effect:focus:${commandId}`,
                         type: ATTACH_FOCUS_EFFECT,
-                        payload: { block },
+                        payload: {
+                          block,
+                          ...(asked.origin === null ? {} : { origin: asked.origin }),
+                        },
                       },
                     ]
                   : [],
@@ -863,8 +898,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             here: payload.here === true,
             ...(hook === undefined ? {} : { hook }),
           };
-          // `--here` waits on this attach (`attach.claimable`), so it needs its id.
-          const forHere = (attachId: string) => (payload.here === true ? { attachId } : {});
           // The layout opens its pane at once, while the handoff waits (#501). `--here` opens none.
           const layoutNow = (attachId: string) =>
             payload.here === true ? [] : [openEffect(attachId)];
@@ -894,7 +927,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 thread: describe(thread),
                 midTurn: false,
                 rexSession,
-                ...forHere(attachId),
+                attachId,
               },
             } satisfies Decision<AttachResult>;
           }
@@ -926,7 +959,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 thread: describe(thread),
                 midTurn: false,
                 rexSession,
-                ...forHere(attachId),
+                attachId,
               },
             } satisfies Decision<AttachResult>;
           }
@@ -950,7 +983,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               thread: describe(thread),
               midTurn,
               rexSession,
-              ...forHere(attachId),
+              attachId,
             },
           } satisfies Decision<AttachResult>;
         }),
@@ -1332,6 +1365,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid),
       ),
+      projector(AttachLayoutOpened, (event) =>
+        sql`UPDATE attachments SET layout_opened = 1 WHERE thread_id = ${event.threadId!}`.pipe(
+          Effect.asVoid,
+        ),
+      ),
       projector(AttachHere, (event) =>
         sql`UPDATE attachments SET here = 1 WHERE thread_id = ${event.threadId!}`.pipe(
           Effect.asVoid,
@@ -1434,9 +1472,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 layout.kind === "default" ? undefined : layout.argv,
               ),
             );
-            if (opened._tag === "Failure" && !(yield* isTaken(row))) {
-              return abort(opened.failure.message, true);
+            if (opened._tag === "Success") {
+              return { type: ATTACH_LAYOUT_RAN, threadId, payload: { attachId: payload.attachId } };
             }
+            if (!(yield* isTaken(row))) return abort(opened.failure.message, true);
           }
         }),
       }),
@@ -1526,18 +1565,21 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       }),
       // A block the human closed cannot be focused, and needs no attention item: the attach's
       // watch closes its TUI, and the CLI told whoever asked (#493).
-      [ATTACH_FOCUS_EFFECT]: effect(Schema.Struct({ block: Schema.String }), {
-        processBound: false,
-        execute: ({ payload }): Effect.Effect<void, LayoutFailed> =>
-          options.layout.focus(payload.block).pipe(
-            Effect.catch((error) =>
-              options.layout.blockOpen(payload.block).pipe(
-                Effect.orElseSucceed(() => true),
-                Effect.flatMap((open) => (open ? Effect.fail(error) : Effect.void)),
+      [ATTACH_FOCUS_EFFECT]: effect(
+        Schema.Struct({ block: Schema.String, origin: Schema.optionalKey(Schema.String) }),
+        {
+          processBound: false,
+          execute: ({ payload }): Effect.Effect<void, LayoutFailed> =>
+            options.layout.focus(payload.block, payload.origin).pipe(
+              Effect.catch((error) =>
+                options.layout.blockOpen(payload.block).pipe(
+                  Effect.orElseSucceed(() => true),
+                  Effect.flatMap((open) => (open ? Effect.fail(error) : Effect.void)),
+                ),
               ),
             ),
-          ),
-      }),
+        },
+      ),
     },
     queries: {
       // Refuses what `thread.attach` refuses, and an attached Thread whose project is gone, for
@@ -1606,6 +1648,58 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                     Effect.orDie,
                     Effect.map((row) => (claimable(row) ? ready : undefined)),
                   ),
+            ),
+            Stream.filter((state) => state !== undefined),
+            Stream.take(1),
+          );
+        }),
+      ),
+      // `regent attach` waits here for its layout (#534). A failure's attach-failed item is raised
+      // with the attach's end, or, during a handoff, after the layout failure the row records.
+      [ATTACH_OPENED]: stream(AttachOpened, ({ threadId, attachId }) =>
+        Effect.gen(function* () {
+          type Outcome = typeof AttachOpened.event.Type;
+          // Subscribe before reading, so a change between the two is not missed.
+          const committed = yield* engine.subscribe;
+          const over = Effect.fn("AttachModule.openedOver")(function* (detail: string | undefined) {
+            const failed = (yield* sql<{ readonly summary: string; readonly hint: string }>`
+              SELECT summary, hint FROM attention_items
+              WHERE cause_key = ${`attach-failed:${threadId}:${attachId}`}
+            `)[0];
+            return failed !== undefined
+              ? ({ state: "failed", summary: failed.summary, hint: failed.hint } satisfies Outcome)
+              : ({
+                  state: "ended",
+                  detail: detail ?? "it is over: the Thread was detached or attached again",
+                } satisfies Outcome);
+          });
+          const outcome = Effect.fn("AttachModule.openedOutcome")(function* (
+            row: Decisions.AttachmentRow | undefined,
+          ) {
+            if (row?.attach_id !== attachId) return yield* over(undefined);
+            if (row.layout_failed !== null) {
+              const thread = (yield* threadById(threadId))!;
+              return {
+                state: "failed",
+                ...layoutFailedItem(thread, row.layout_failed),
+              } satisfies Outcome;
+            }
+            const opened =
+              row.layout_opened === 1 ||
+              row.here === 1 ||
+              row.status === "running" ||
+              (yield* isTaken(row));
+            return opened ? ({ state: "opened" } satisfies Outcome) : undefined;
+          });
+          const now = yield* outcome(yield* attachmentById(threadId, attachId));
+          if (now !== undefined) return Stream.make(now);
+          return committed.pipe(
+            Stream.filter((event) => event.threadId === threadId),
+            Stream.mapEffect((event): Effect.Effect<Outcome | undefined> =>
+              (isEvent(AttachEnded, event) && event.payload.attach.id === attachId
+                ? over(event.payload.detail)
+                : attachmentById(threadId, attachId).pipe(Effect.flatMap(outcome))
+              ).pipe(Effect.orDie),
             ),
             Stream.filter((state) => state !== undefined),
             Stream.take(1),

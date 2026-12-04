@@ -8,7 +8,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
-import { DEFAULT_LAYOUT_CASES } from "./defaultLayoutCases.ts";
+import { DEFAULT_LAYOUT_CASES, FAKE_CLIENTS } from "./defaultLayoutCases.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
 
@@ -72,15 +72,16 @@ describe("the Rex layout", () => {
                   ? { session: "alpha-rex", window: firstTab }
                   : { session: "other", window: "window:elsewhere" },
             },
+        { clients: FAKE_CLIENTS },
       );
-      yield* makeRexLayout({ rex: rex.path }).open(
+      yield* makeRexLayout({ rex: rex.path, apps: true }).open(
         { ...request, focus: row.focus, origin: row.origin === null ? null : request.origin },
         undefined,
       );
       expect(rex.calls()).toEqual(
         row.calls({
           windowNew: windowNew(row.focus),
-          sessionNew: `new alpha-rex --window worker -c /tmp/alpha -- ${request.command.join(" ")}`,
+          sessionNew: `new alpha-rex --window worker -c /tmp/alpha --json -- ${request.command.join(" ")}`,
           firstTab,
         }),
       );
@@ -91,8 +92,11 @@ describe("the Rex layout", () => {
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"]);
-      yield* makeRexLayout({ rex: rex.path }).open({ ...request, origin: null }, undefined);
-      expect(rex.calls()).toEqual(["ls --json", windowNew(true)]);
+      yield* makeRexLayout({ rex: rex.path, apps: true }).open(
+        { ...request, origin: null },
+        undefined,
+      );
+      expect(rex.calls()).toEqual(["ls --json", windowNew(true), "client ls --json"]);
     }).pipe(Effect.scoped),
   );
 
@@ -100,11 +104,12 @@ describe("the Rex layout", () => {
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"]);
-      yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
+      yield* makeRexLayout({ rex: rex.path, apps: true }).open(request, undefined);
       expect(rex.calls()).toEqual([
         "block inspect -s block:origin block:origin --json",
         "ls --json",
         windowNew(true),
+        "client ls --json",
       ]);
     }).pipe(Effect.scoped),
   );
@@ -115,10 +120,11 @@ describe("the Rex layout", () => {
       const rex = fakeRex(dir, ["alpha-rex"], {
         "block:origin": { session: "alpha-rex", window: "window:closed" },
       });
-      yield* makeRexLayout({ rex: rex.path }).open(request, undefined);
-      expect(rex.calls().at(-1)).toBe(
+      yield* makeRexLayout({ rex: rex.path, apps: true }).open(request, undefined);
+      expect(rex.calls().slice(-2)).toEqual([
         "window move -s session:alpha-rex window:new --after window:closed",
-      );
+        "client ls --json",
+      ]);
     }).pipe(Effect.scoped),
   );
 
@@ -128,7 +134,7 @@ describe("the Rex layout", () => {
       const rex = fakeRex(dir, ["alpha-rex"], {
         "block:tui": { session: "alpha-rex", window: "window:tui" },
       });
-      yield* makeRexLayout({ rex: rex.path }).peek(peekRequest, undefined);
+      yield* makeRexLayout({ rex: rex.path, apps: true }).peek(peekRequest, undefined);
       expect(rex.calls()).toEqual([
         "block inspect -s block:tui block:tui --json",
         "api call -s block:tui session.new_layer -",
@@ -154,7 +160,7 @@ describe("the Rex layout", () => {
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const rex = fakeRex(dir, ["alpha-rex"]);
-      const failed = yield* makeRexLayout({ rex: rex.path })
+      const failed = yield* makeRexLayout({ rex: rex.path, apps: true })
         .peek({ ...peekRequest, origin: { block: "block:gone" } }, undefined)
         .pipe(Effect.flip);
       expect(failed.message).toMatch(/exited with code 3: block target "block:gone" not found/);
@@ -217,6 +223,26 @@ describe("the Rex layout", () => {
     }).pipe(Effect.scoped),
   );
 
+  // Before #534, a missing rex only logged a warning at the origin, and failed as `spawn ENOENT`.
+  it.effect("fails at once, naming rex, when rex is not on PATH", () =>
+    Effect.gen(function* () {
+      const failed = yield* makeRexLayout({ rex: "regent-test-no-such-rex" })
+        .open(request, undefined)
+        .pipe(Effect.flip);
+      expect(failed).toMatchObject({
+        detail: "regent-test-no-such-rex is not on PATH. Run `regent doctor`",
+        notRun: true,
+      });
+    }),
+  );
+
+  it.effect("fails naming a layout script that does not exist", () =>
+    Effect.gen(function* () {
+      const failed = yield* makeRexLayout().open(request, ["/no/such/layout.sh"]).pipe(Effect.flip);
+      expect(failed.message).toBe("The layout failed: /no/such/layout.sh does not exist");
+    }),
+  );
+
   describe("for a Thread outside any project", () => {
     const loose: LayoutRequest = { ...request, project: null, cwd: "/tmp/scratch" };
     const looseNew = (session: string) =>
@@ -228,11 +254,12 @@ describe("the Rex layout", () => {
         const rex = fakeRex(dir, ["other", "regent"], {
           "block:origin": { session: "other", window: "window:origin" },
         });
-        yield* makeRexLayout({ rex: rex.path }).open(loose, undefined);
+        yield* makeRexLayout({ rex: rex.path, apps: true }).open(loose, undefined);
         expect(rex.calls()).toEqual([
           "block inspect -s block:origin block:origin --json",
           looseNew("session:other"),
           "window move -s session:other window:new --after window:origin",
+          "client ls --json",
         ]);
       }).pipe(Effect.scoped),
     );
@@ -241,8 +268,11 @@ describe("the Rex layout", () => {
       Effect.gen(function* () {
         const dir = yield* tempStateDir;
         const rex = fakeRex(dir, ["other", "regent"]);
-        yield* makeRexLayout({ rex: rex.path }).open({ ...loose, origin: null }, undefined);
-        expect(rex.calls()).toEqual(["ls --json", looseNew("session:regent")]);
+        yield* makeRexLayout({ rex: rex.path, apps: true }).open(
+          { ...loose, origin: null },
+          undefined,
+        );
+        expect(rex.calls()).toEqual(["ls --json", looseNew("session:regent"), "client ls --json"]);
       }).pipe(Effect.scoped),
     );
 
@@ -252,22 +282,76 @@ describe("the Rex layout", () => {
         Effect.gen(function* () {
           const dir = yield* tempStateDir;
           const rex = fakeRex(dir, ["other"]);
-          yield* makeRexLayout({ rex: rex.path }).open(loose, undefined);
+          yield* makeRexLayout({ rex: rex.path, apps: true }).open(loose, undefined);
           expect(rex.calls()).toEqual([
             "block inspect -s block:origin block:origin --json",
             "ls --json",
-            `new regent --window worker -c /tmp/scratch -- ${request.command.join(" ")}`,
+            `new regent --window worker -c /tmp/scratch --json -- ${request.command.join(" ")}`,
+            "client ls --json",
           ]);
         }).pipe(Effect.scoped),
     );
   });
 
-  it.effect("focuses a block by id", () =>
+  it.effect("focuses a block by id, and has the app showing the origin's session show it", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
-      const rex = fakeRex(dir, []);
-      yield* makeRexLayout({ rex: rex.path }).focus("block:abc");
-      expect(rex.calls()).toEqual(["focus -s block:abc block:abc"]);
+      const rex = fakeRex(
+        dir,
+        ["alpha-rex", "other"],
+        {
+          "block:tui": { session: "alpha-rex", window: "window:tui" },
+          "block:origin": { session: "other", window: "window:elsewhere" },
+        },
+        { clients: FAKE_CLIENTS },
+      );
+      yield* makeRexLayout({ rex: rex.path, apps: true }).focus("block:tui", "block:origin");
+      expect(rex.calls()).toEqual([
+        "focus -s block:tui block:tui",
+        "block inspect -s block:tui block:tui --json",
+        "block inspect -s block:origin block:origin --json",
+        "client ls --json",
+        "-C client:ipad do session.select session_id=session:alpha-rex window_id=window:tui",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("has every app show a focused block when it has no origin", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(
+        dir,
+        ["alpha-rex"],
+        { "block:tui": { session: "alpha-rex", window: "window:tui" } },
+        { clients: FAKE_CLIENTS },
+      );
+      yield* makeRexLayout({ rex: rex.path, apps: true }).focus("block:tui");
+      expect(rex.calls().slice(2)).toEqual([
+        "client ls --json",
+        "-C client:mac do session.select session_id=session:alpha-rex window_id=window:tui",
+        "-C client:ipad do session.select session_id=session:alpha-rex window_id=window:tui",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves the Rex apps alone unless made to show in them, as a test Daemon's does", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(
+        dir,
+        ["alpha-rex"],
+        {
+          "block:origin": { session: "alpha-rex", window: "window:orchestrator" },
+          "block:tui": { session: "alpha-rex", window: "window:tui" },
+        },
+        { clients: FAKE_CLIENTS },
+      );
+      const layout = makeRexLayout({ rex: rex.path });
+      yield* layout.open(request, undefined);
+      yield* layout.focus("block:tui", "block:origin");
+      expect(
+        rex.calls().filter((call) => call.startsWith("client") || call.startsWith("-C")),
+      ).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

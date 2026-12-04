@@ -15,6 +15,7 @@ export const ATTACH_WRAPPER_READY = "attach.wrapper-ready";
 export const ATTACH_STARTED = "attach.started";
 export const ATTACH_EXITED = "attach.exited";
 export const ATTACH_CLAIMABLE = "attach.claimable";
+export const ATTACH_OPENED = "attach.opened";
 export const THREAD_DETACH = "thread.detach";
 export const ATTACH_INSTRUCTIONS = "attach.instructions";
 export const ATTACH_DRY_RUN = "attach.dry-run";
@@ -100,7 +101,10 @@ export const AttachResult = Schema.Struct({
    * project's own layout places it as it likes, and an origin Rex can't find sends it to `regent`.
    */
   rexSession: Schema.NullOr(Schema.String),
-  /** With `here`, while `attaching`: the attach that `attach.claimable` waits on. */
+  /**
+   * While `attaching`: the attach, which `attach.opened` (#534) and, with `here`,
+   * `attach.claimable` wait on.
+   */
   attachId: Schema.optionalKey(Schema.String),
   /** The Rex block the Thread's TUI already runs in, when it is attached and regent knows it. */
   block: Schema.optionalKey(Schema.String),
@@ -206,6 +210,20 @@ export const AttachClaimable = streamOperation(ATTACH_CLAIMABLE, {
   input: Schema.Struct({ threadId: Schema.String, attachId: Schema.String }),
   event: Schema.Union([
     Schema.Struct({ state: Schema.Literal("claimable") }),
+    Schema.Struct({ state: Schema.Literal("ended"), detail: Schema.String }),
+  ]),
+});
+
+/**
+ * What `regent attach` waits for (#534): the attach's layout opened its pane, or the attach failed,
+ * with the `attach-failed` item's summary and hint, or it ended otherwise first, and why. An attach
+ * `--here` claimed opens no layout, which counts as opened.
+ */
+export const AttachOpened = streamOperation(ATTACH_OPENED, {
+  input: Schema.Struct({ threadId: Schema.String, attachId: Schema.String }),
+  event: Schema.Union([
+    Schema.Struct({ state: Schema.Literal("opened") }),
+    Schema.Struct({ state: Schema.Literal("failed"), summary: Schema.String, hint: Schema.String }),
     Schema.Struct({ state: Schema.Literal("ended"), detail: Schema.String }),
   ]),
 });

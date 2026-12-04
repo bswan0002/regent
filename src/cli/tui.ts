@@ -9,9 +9,11 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { makeRexLayout } from "../attach/Layout.ts";
+import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import { ThreadAttach } from "../attach/operations.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
+import * as HostProcess from "../HostProcess.ts";
 import { entryFile } from "../regentFiles.ts";
 import { Fleet, ThreadList, ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
 import { attachFromTui } from "../tui/attach.ts";
@@ -100,7 +102,8 @@ export const tuiCommand = Command.make("tui", {
       }
       const block = rexBlock(env);
       const peek = peekFromTui({
-        rex: makeRexLayout(),
+        // Rex's own, when this pane's PATH lacks it, as the daemon's layouts find it (#534).
+        rex: makeRexLayout({ rex: rexCommand(hostRexSearch(env, yield* HostProcess.Platform)) }),
         origin: block,
         regent: regentCommand(env, paths.stateDir),
         configDir: defaultConfigDir(env),

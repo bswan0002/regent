@@ -441,6 +441,8 @@ export interface AttachmentRow {
    * handoff's end fails the attach with it.
    */
   readonly layout_failed: string | null;
+  /** 1: the layout ran to its end, so its pane is open (#534). */
+  readonly layout_opened: number;
 }
 
 export const make = (sql: SqlClient.SqlClient) => {

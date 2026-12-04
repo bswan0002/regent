@@ -25,7 +25,10 @@ const write = (path: string, content: string, mode?: number) => {
   NodeFS.writeFileSync(path, content, mode === undefined ? undefined : { mode });
 };
 
-/** A temporary machine: a home, a config directory, a PATH with a fake `claude`, and the CLI. */
+/**
+ * A temporary machine: a home, a config directory, a PATH with a fake `claude` and a broken `rex`,
+ * and the CLI.
+ */
 const machine = Effect.gen(function* () {
   const root = NodeFS.realpathSync(yield* tempStateDir);
   const stateDir = yield* tempStateDir;
@@ -40,6 +43,8 @@ const machine = Effect.gen(function* () {
     `#!/bin/sh\nprintf '%s\\n' "$*" >> '${claudeLog}'\n[ "$1" = "--version" ] && echo "2.1.336 (Claude Code)"\nexit 0\n`,
     0o755,
   );
+  // A Rex that cannot run, so doctor fails it whether or not this host has the Rex app (#534).
+  write(NodePath.join(bin, "rex"), "#!/bin/sh\necho 'rex: broken' >&2\nexit 1\n", 0o755);
   const cli = makeCli({ root, stateDir });
   const env = { HOME: home, PATH: bin, REGENT_CONFIG_DIR: configDir };
   /** A directory outside the home, made now. */
@@ -304,7 +309,7 @@ describe("regent init", () => {
       expect(run.stdout).toMatch(
         /^Installing Regent's Claude plugin: claude plugin marketplace add/m,
       );
-      // The rest of this machine fails doctor (no Rex), and init exits as doctor does.
+      // The rest of this machine fails doctor (its Rex is broken), and init exits as doctor does.
       expect(run.stdout).toMatch(/^FAIL {2}rex: /m);
       expect(run.stdout).toMatch(/\n\d+ failed, .*\.\n$/);
       expect(run.code).toBe(1);

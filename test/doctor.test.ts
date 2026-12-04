@@ -470,7 +470,59 @@ describe("regent doctor", () => {
       expect(down.summary).toContain("server is not reachable");
 
       NodeFS.rmSync(NodePath.join(machine.bin, "rex"));
-      expect(check(yield* runDoctor(machine.host), "rex")).toMatchObject({ status: "fail" });
+      const missing = check(yield* runDoctor(machine.host), "rex");
+      expect(missing).toMatchObject({ status: "fail" });
+      expect(missing.summary).toMatch(/^rex is not on this shell's PATH .*, nor in .*Rex\.app/);
+    }),
+  );
+
+  it.live("finds rex in the Rex app, as a daemon started now would (#534)", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      const rex = NodePath.join(machine.bin, "rex");
+      const bundled = NodePath.join(
+        machine.root,
+        "Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex",
+      );
+      write(bundled, NodeFS.readFileSync(rex, "utf8"), 0o755);
+      NodeFS.rmSync(rex);
+      expect(check(yield* runDoctor(machine.host), "rex")).toEqual({
+        id: "rex",
+        status: "ok",
+        summary: `Rex 0.1.0-preview.25 (${bundled}), on ${SHELL_PATH}, server reachable.`,
+      });
+    }),
+  );
+
+  it.live("checks rex on the running daemon's PATH, not this shell's (#534)", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      // This shell is a Rex pane's, with rex on its PATH; the daemon's PATH has none.
+      const daemonBin = NodePath.join(machine.root, "daemon-bin");
+      NodeFS.mkdirSync(daemonBin);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => setProcessPath(daemonBin)),
+        (before) => Effect.sync(() => setProcessPath(before)),
+      );
+      yield* bootDaemon({ stateDir: machine.host.stateDir });
+      const daemon = check(yield* runDoctor(machine.host), "rex");
+      expect(daemon).toMatchObject({ status: "fail" });
+      expect(daemon.summary).toMatch(/^rex is not on the daemon's PATH, nor in /);
+
+      // Rex is installed, so a daemon started now would find it.
+      write(
+        NodePath.join(
+          machine.root,
+          "Applications/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex",
+        ),
+        "#!/bin/sh\n",
+        0o755,
+      );
+      expect(check(yield* runDoctor(machine.host), "rex")).toMatchObject({
+        status: "fail",
+        summary: expect.stringMatching(/^rex is not on the daemon's PATH, so .* It is in .*MacOS/),
+        fix: "regent daemon restart",
+      });
     }),
   );
 
