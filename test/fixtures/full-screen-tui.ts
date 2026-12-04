@@ -66,6 +66,8 @@ NodeRuntime.runMain(
       feed: { follow: () => () => {} },
       attach: () => new Promise<never>(() => {}),
       peek: () => new Promise<never>(() => {}),
+      settle: () => new Promise<never>(() => {}),
+      unsettle: () => new Promise<never>(() => {}),
       home: "alpha",
       all: false,
       now: () => 0,

@@ -13,11 +13,12 @@ import { ThreadAttach } from "../attach/operations.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import { entryFile } from "../regentFiles.ts";
-import { Fleet, ThreadList } from "../threads/operations.ts";
+import { Fleet, ThreadList, ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
 import { attachFromTui } from "../tui/attach.ts";
 import { connectionFeed } from "../tui/feed.ts";
 import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
+import { settleFromTui } from "../tui/settle.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
 import { AgentShellRefused, humanOnly, type ShellEnv } from "./shellIdentity.ts";
@@ -80,11 +81,11 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. It changes nothing else.",
+    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. Opening, settling, and unsettling are the only changes it makes.",
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
-      // Enter attaches as the user, so only the user's shell may run it.
+      // Enter attaches, and s settles, as the user, so only the user's shell may run it.
       const { env, cwd, paths } = yield* CliHost;
       const refused = json ? undefined : humanOnly(env, "open Threads from regent tui");
       if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
@@ -108,12 +109,18 @@ export const tuiCommand = Command.make("tui", {
         dispatch: (threadId, payload) => daemon.dispatch(ThreadAttach, payload, { threadId }),
         origin: block,
       });
+      const { settle, unsettle } = settleFromTui({
+        settle: (threadId, payload) => daemon.dispatch(ThreadSettle, payload, { threadId }),
+        unsettle: (threadId) => daemon.dispatch(ThreadUnsettle, {}, { threadId }),
+      });
       const { createElement, App, runFullScreen } = yield* Effect.promise(loadApp);
       yield* runFullScreen(
         createElement(App, {
           feed: connectionFeed(daemon.subscribe),
           attach,
           peek,
+          settle,
+          unsettle,
           home,
           all,
           now: wallClock,

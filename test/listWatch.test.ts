@@ -8,7 +8,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import type { PrintedLine } from "./cliInProcess.ts";
 import { makeCli } from "./cliInProcess.ts";
-import { type DelegateFixture, setupDelegate, single } from "./delegateFixture.ts";
+import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 
 /** The user delegates a task to a new Thread `name`, under `parent` when given. */
 const delegate = (fixture: DelegateFixture, name: string, parent?: string) =>
@@ -129,6 +129,38 @@ describe("regent list --watch", () => {
         text: "1 settled Thread hidden; --settled lists it.",
       });
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "with --descendants-of, as the Claude band runs it, drops a settled child and shows it again when a Message wakes it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const lead = yield* delegate(fixture, "lead");
+        const child = yield* delegate(fixture, "child", lead);
+        yield* piTurn(yield* fixture.processOf(fixture.pi, child), "Done.");
+        yield* fixture.drain();
+        const watch = yield* makeCli(fixture).start([
+          "list",
+          "--watch",
+          "--json",
+          "--descendants-of",
+          lead,
+        ]);
+        const until = (expected: ReadonlyArray<string>) =>
+          Effect.gen(function* () {
+            for (;;) {
+              if (JSON.stringify(names(yield* watch.next)) === JSON.stringify(expected)) return;
+            }
+          });
+        yield* until(["child"]);
+
+        yield* fixture.verbs.human.settle({ thread: { ref: child } });
+        yield* until([]);
+        yield* fixture.verbs.human.send({ to: { ref: child }, body: "One more thing." });
+        yield* fixture.drain();
+        yield* until(["child"]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("exits 0 when stdout closes", () =>
