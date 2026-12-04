@@ -56,7 +56,16 @@ export interface DoctorHost {
   readonly layout: Layout;
   /** The build regent runs (`BUILD_VERSION`), which others are compared with. */
   readonly build: string;
+  /**
+   * Where the adapters each Thread loads live (#555): the running daemon's root, or the managed
+   * install's `current` link when that is where the daemon runs. `runDoctor` sets it; `repoRoot`
+   * when unset or when no daemon reports its root.
+   */
+  readonly adapterRoot?: string;
 }
+
+/** Where each Thread's launches load the adapters from. See `DoctorHost.adapterRoot`. */
+export const adapterRoot = (host: DoctorHost): string => host.adapterRoot ?? host.repoRoot;
 
 /** The release tarball's fixed name (#400): installing it again installs the newest release. */
 const RELEASE_TARBALL = "https://github.com/bswan0002/regent/releases/latest/download/regent.tgz";

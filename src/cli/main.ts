@@ -2,13 +2,18 @@
  * The `regent` CLI. Built on `effect/cli`, as t3code's `apps/server/src/binCli.ts` is.
  * Every command supports `--json`.
  */
-import { CliOutput, Command } from "effect/cli";
+import { CliOutput, Command, Flag } from "effect/cli";
 import * as CliError from "effect/cli/CliError";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { describeBuild } from "../buildIdentity.ts";
-import { restartDaemon, type RestartOutcome, type RestartPlan } from "../client/restartDaemon.ts";
+import {
+  restartDaemon,
+  type RestartOutcome,
+  type RestartPlan,
+  describeStuck,
+} from "../client/restartDaemon.ts";
 import { stopDaemon, type StopOutcome } from "../client/stopDaemon.ts";
 import { BUILD_VERSION } from "../protocol.ts";
 import { CliHost, daemonClient, requireHuman } from "./CliHost.ts";
@@ -20,6 +25,7 @@ import { hooksCommand } from "./hooks.ts";
 import { initCommand, projectCommand } from "./project.ts";
 import { threadCommands } from "./threads.ts";
 import { tuiCommand } from "./tui.ts";
+import { upgradeCommand } from "./upgrade.ts";
 import { waitCommands } from "./wait.ts";
 
 const statusCommand = Command.make("status", { json: jsonFlag }).pipe(
@@ -138,6 +144,10 @@ export const reportRestart = Effect.fn("cli/main.reportRestart")(function* (
       to,
       ...threads,
       unsettled: outcome.unsettled,
+      stuck: outcome.stuck,
+      ...(outcome.stuckCheckFailed === undefined
+        ? {}
+        : { stuckCheckFailed: outcome.stuckCheckFailed }),
     });
   }
   if (outcome._tag === "Started") {
@@ -149,15 +159,27 @@ export const reportRestart = Effect.fn("cli/main.reportRestart")(function* (
     [
       ...unsettledLines(outcome.unsettled),
       `Regent daemon restarted: pid ${to.pid}, version ${describeBuild(to.build)}.`,
+      ...describeStuck(outcome.stuck),
+      ...(outcome.stuckCheckFailed === undefined
+        ? []
+        : [`Could not check the attached TUIs' deliveries: ${outcome.stuckCheckFailed}`]),
     ].join("\n"),
   );
 });
 
-const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
-  Command.withDescription(
-    "Stop the daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: headless turns it cuts are continued for free, and Claude and pi TUIs stay attached. It refuses while a Codex TUI is attached or an attach is starting, since the restart would end it. Only you can run it, not an agent or a hook.",
+const restartCommand = Command.make("restart", {
+  downgrade: Flag.Boolean("downgrade").pipe(
+    Flag.withDescription(
+      "Move a daemon that runs a newer version to this CLI's, as to roll back an upgrade. It still refuses a state database this version cannot run on. Off by default.",
+    ),
+    Flag.withDefault(false),
   ),
-  Command.withHandler(({ json }) =>
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Stop the daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: headless turns it cuts are continued for free, and Claude and pi TUIs stay attached. It refuses while a Codex TUI is attached or an attach is starting, since the restart would end it. Afterwards it gives each attached TUI's deliveries time to settle, lists as `stuck` each Message still delivering to a Thread whose adapter is gone or whose turn is not running, and exits nonzero if there is one or it cannot check. Only you can run it, not an agent or a hook.",
+  ),
+  Command.withHandler(({ downgrade, json }) =>
     Effect.gen(function* () {
       yield* requireHuman("restart the daemon");
       const { paths, launcher } = yield* CliHost;
@@ -165,9 +187,16 @@ const restartCommand = Command.make("restart", { json: jsonFlag }).pipe(
         paths,
         { client: "cli" },
         json ? () => Effect.void : announceRestart,
-        launcher,
+        { launcher, downgrade },
       );
       yield* reportRestart(outcome, json);
+      // A stuck delivery holds every later Message to its Thread, so the restart did not end well.
+      if (
+        outcome._tag === "Restarted" &&
+        (outcome.stuck.length > 0 || outcome.stuckCheckFailed !== undefined)
+      ) {
+        return yield* new ExitCode({ code: 1 });
+      }
     }).pipe(Effect.scoped),
   ),
 );
@@ -192,6 +221,7 @@ const cli = Command.make("regent").pipe(
     tuiCommand,
     doctorCommand,
     daemonCommand,
+    upgradeCommand,
   ]),
 );
 

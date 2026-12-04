@@ -69,6 +69,8 @@ export interface BootOptions {
   readonly modules?: ReadonlyArray<ModuleFactory>;
   /** Plays an older or newer daemon. */
   readonly versions?: Versions;
+  /** Plays a daemon run from this root (#555). */
+  readonly root?: string;
   /** A smaller engine stream buffer, for a reader that falls behind. */
   readonly streamBuffer?: number;
 }
@@ -85,6 +87,7 @@ export const bootDaemon = (
     stateDir: options.stateDir,
     durability: "crash",
     ...(options.versions === undefined ? {} : { versions: options.versions }),
+    ...(options.root === undefined ? {} : { root: options.root }),
     ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
   }).pipe(
     Effect.provideService(DaemonModules, options.modules ?? []),

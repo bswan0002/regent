@@ -8,11 +8,17 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
 import type { DaemonLauncher } from "../src/client/ensureDaemon.ts";
-import { restartDaemon, type RestartPlan } from "../src/client/restartDaemon.ts";
+import {
+  restartDaemon,
+  type RestartPlan,
+  STUCK_GRACE,
+  stuckDeliveries,
+} from "../src/client/restartDaemon.ts";
 import * as Database from "../src/daemon/Database.ts";
 import { statePaths } from "../src/paths.ts";
 import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
@@ -25,7 +31,10 @@ type Running = Effect.Success<ReturnType<typeof setupAttach>>;
  * A first daemon, and a launcher whose stop closes it and whose start boots the next one, which
  * `next()` returns once it runs.
  */
-const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
+const restartable = (
+  options: Omit<AttachSetupOptions, "dirs"> = {},
+  grace: Duration.Duration = STUCK_GRACE,
+) =>
   Effect.gen(function* () {
     const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
     const testScope = yield* Effect.scope;
@@ -52,7 +61,7 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
       statePaths(dirs.stateDir),
       { client: "cli" },
       (plan) => Effect.sync(() => plans.push(plan)),
-      launcher,
+      { launcher, grace },
     );
     return { first, dirs, log, plans, restart, next: () => next! };
   });
@@ -114,6 +123,50 @@ describe("regent daemon restart", () => {
     }).pipe(Effect.scoped),
   );
 
+  // Live: the grace is real time, in which the TUI's adapter reconnects and is pushed the Message
+  // again. This fake pi never reads it and never starts a turn, which a real one would.
+  it.live(
+    "reports a delivery the reconnected TUI never reads as stuck, though the Thread shows working",
+    () =>
+      Effect.gen(function* () {
+        const { first, restart, next } = yield* restartable({}, Duration.seconds(3));
+        const { thread } = yield* first.idleThread;
+        const { pi } = yield* first.attachRunning(thread.id);
+        yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Read me." });
+        yield* first.drain();
+        yield* pi.received(1);
+        const pushed = (yield* first.regent.show(thread.id)).recentMessages[0]!;
+        expect(pushed.status).toBe("delivering");
+
+        const outcome = yield* restart;
+
+        expect(outcome).toMatchObject({
+          _tag: "Restarted",
+          stuck: [{ thread: label(thread), message: pushed.id, reason: "no-turn" }],
+        });
+        expect(yield* next().regent.show(thread.id)).toMatchObject({
+          turnState: "working",
+          attach: { adapter: true },
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports no stuck delivery once the TUI reads what it was pushed", () =>
+    Effect.gen(function* () {
+      const { first, restart } = yield* restartable({}, Duration.zero);
+      const { thread } = yield* first.idleThread;
+      const { pi } = yield* first.attachRunning(thread.id);
+      yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Read me." });
+      yield* first.drain();
+      yield* pi.received(1);
+      yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
+      yield* pi.settles();
+      yield* first.drain();
+
+      expect(yield* restart).toMatchObject({ _tag: "Restarted", stuck: [] });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses while a Codex TUI shares a headless process, and names its Thread", () =>
     Effect.gen(function* () {
       const { first, log, plans, restart } = yield* restartable({ harness: "codex" });
@@ -161,6 +214,17 @@ describe("regent daemon restart", () => {
 });
 
 describe("Database.preflight", () => {
+  it.effect("passes a state directory that has no database yet, and creates none", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      yield* Database.preflight(
+        NodePath.join(dir, "regent.sqlite"),
+        NodePath.join(dir, "scratch.sqlite"),
+      );
+      expect(NodeFS.readdirSync(dir)).toEqual([]);
+    }),
+  );
+
   it.effect("migrates a copy of an older database and leaves the database as it was", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
@@ -214,4 +278,43 @@ describe("Database.preflight", () => {
       expect(NodeFS.readdirSync(dir)).toEqual(["regent.sqlite"]);
     }),
   );
+});
+
+describe("stuckDeliveries", () => {
+  type State = Parameters<typeof stuckDeliveries>[0][number];
+  const stuck = (overrides: Partial<State>) =>
+    stuckDeliveries([
+      {
+        project: "regent",
+        name: "lead",
+        mode: "attached",
+        recentTurns: [{ status: "open" }],
+        attach: { adapter: true },
+        recentMessages: [
+          { id: "m1", status: "delivering" },
+          { id: "m0", status: "delivered" },
+        ],
+        ...overrides,
+      },
+    ]);
+
+  it("counts a delivery taken into a running turn with its adapter connected as in flight", () => {
+    expect(stuck({})).toEqual([]);
+  });
+
+  it("reports a delivery with no turn running to read it, which an unread delivery alone does not open", () => {
+    expect(stuck({ recentTurns: [{ status: "completed" }] })).toEqual([
+      { thread: "regent/lead", message: "m1", reason: "no-turn" },
+    ]);
+  });
+
+  it("reports a delivery whose TUI's adapter has not reconnected", () => {
+    expect(stuck({ attach: { adapter: false } })).toEqual([
+      { thread: "regent/lead", message: "m1", reason: "no-adapter" },
+    ]);
+  });
+
+  it("leaves headless Threads to the daemon's own recovery", () => {
+    expect(stuck({ mode: "headless", recentTurns: [], attach: null })).toEqual([]);
+  });
 });

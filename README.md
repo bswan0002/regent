@@ -33,6 +33,10 @@ The toolchain is configured in `vite.config.ts`. The pre-commit hook (`.vite-hoo
 
 Before you change code, read [`AGENTS.md`](AGENTS.md) and [`CODING_STANDARDS.md`](CODING_STANDARDS.md). Before you change a page in `docs/user/`, read [`docs/user/CONTRIBUTING.md`](docs/user/CONTRIBUTING.md). Issues are in [GitHub Issues](https://github.com/bswan0002/regent/issues).
 
+### Run your own Regent from an install
+
+A `git pull` in this checkout should not change the Regent you work with. Run that one from the managed install, which `regent upgrade` builds from a commit: follow [Run a commit of main](docs/user/get-started/install.md#run-a-commit-of-main). From a checkout with no install yet, its first run is `./bin/regent.ts upgrade`. `regent doctor`'s `install` check names the live build and warns when the daemon runs from elsewhere.
+
 ### Run the live tests
 
 `vp run test:live` sets `REGENT_LIVE=1` and runs every `*.live.test.ts` file. `vp run test` skips these files. They drive the real CLI, daemon, Rex, and harnesses: Claude Code on Haiku, pi on your default pi model, and Codex on `gpt-6-luna@low`. They take several minutes and spend real tokens.

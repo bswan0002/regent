@@ -226,6 +226,12 @@ export const StatusResult = Schema.Struct({
    * report it.
    */
   path: Schema.optionalKey(Schema.String),
+  /**
+   * The root the daemon runs from, its checkout or install (#555): each Thread's launches load the
+   * pi extension, the Codex adapter, and the Claude channel server from it. `regent doctor` checks
+   * the adapters there. An older daemon does not report it.
+   */
+  root: Schema.optionalKey(Schema.String),
 });
 export type StatusResult = typeof StatusResult.Type;
 

@@ -30,6 +30,13 @@ import * as Connection from "../client/Connection.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import * as Config from "../config/Config.ts";
 import { BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
+import {
+  cliEntry,
+  defaultInstallDir,
+  installPaths,
+  type LiveInstall,
+  readLiveInstall,
+} from "../install/installHome.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { statePaths } from "../paths.ts";
@@ -42,6 +49,7 @@ import {
   describeRunFailure,
   type DoctorHost,
   findOnPath,
+  realPath,
   REINSTALL_FIX,
   runCommand,
 } from "./probe.ts";
@@ -232,10 +240,11 @@ const readDaemon = (socket: string) =>
   Connection.connect(socket, { client: "cli" }).pipe(
     Effect.flatMap((connection) =>
       DaemonClient.make(connection).status.pipe(
-        // The PATH is for the tool checks; a daemon that cannot say keeps its own check.
-        Effect.map((status) => status.path),
-        Effect.orElseSucceed(() => undefined),
-        Effect.map((path) => ({ welcome: connection.welcome, path })),
+        // The PATH is for the tool checks, and the root for the adapters' (#555); a daemon that
+        // cannot say keeps its own check.
+        Effect.map((status) => ({ path: status.path, root: status.root })),
+        Effect.orElseSucceed(() => ({ path: undefined, root: undefined })),
+        Effect.map((reported) => ({ welcome: connection.welcome, ...reported })),
       ),
     ),
     Effect.scoped,
@@ -244,16 +253,67 @@ const readDaemon = (socket: string) =>
   );
 
 /**
- * The daemon's check, and the PATH it reports, which git and wt are checked on. Doctor diagnoses:
- * it never starts a daemon.
+ * The daemon's check, and the PATH and root it reports: git and wt are checked on that PATH, and
+ * the adapters in that root. Doctor diagnoses: it never starts a daemon.
  */
 const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost) {
   const socket = statePaths(host.stateDir).socket;
   const read = yield* readDaemon(socket);
-  const path =
-    read._tag === "Success" && Option.isSome(read.success) ? read.success.value.path : undefined;
-  return { check: describeDaemon(host, socket, read), path };
+  const reported =
+    read._tag === "Success" && Option.isSome(read.success) ? read.success.value : undefined;
+  return {
+    check: describeDaemon(host, socket, read),
+    path: reported?.path,
+    root: reported?.root,
+  };
 });
+
+/**
+ * Where the adapters each Thread loads live: the daemon's root, named through the live install's
+ * `current` link when that is where it runs, so a fix that points Claude there follows upgrades.
+ */
+const adaptersAt = (
+  host: DoctorHost,
+  daemonRoot: string | undefined,
+  live: LiveInstall | undefined,
+) => {
+  const root = daemonRoot ?? host.repoRoot;
+  return live !== undefined && realPath(root) === live.root ? live.link : root;
+};
+
+/**
+ * Which build of Regent is live (#555): the managed install's `current` build, and whether the
+ * daemon runs it. A daemon that runs from elsewhere warns: every Thread loads its adapters from
+ * the daemon's root, not the install's.
+ */
+const installCheck = (
+  host: DoctorHost,
+  live: LiveInstall | undefined,
+  daemonRoot: string | undefined,
+  installDir: string,
+): Check => {
+  const here = `the ${host.layout} at ${host.repoRoot}, build ${describeBuild(host.build)}`;
+  if (live === undefined) {
+    return {
+      id: "install",
+      status: "ok",
+      summary: `No managed install at ${installDir}. Regent runs from ${here}.`,
+    };
+  }
+  const cli =
+    realPath(host.repoRoot) === live.root ? "This CLI runs it." : `This CLI runs from ${here}.`;
+  const summary = `Live install ${live.link}: ${live.root}, build ${describeBuild(live.build)}.`;
+  if (daemonRoot !== undefined && realPath(daemonRoot) !== live.root) {
+    return {
+      id: "install",
+      status: "warn",
+      summary: `${summary} ${cli} The daemon runs from ${daemonRoot}, so every Thread loads its adapters from there.`,
+      fix: `${JSON.stringify(cliEntry(live.link))} daemon restart`,
+    };
+  }
+  const daemon = daemonRoot === undefined ? "" : " The daemon runs it.";
+  return { id: "install", status: "ok", summary: `${summary}${daemon} ${cli}` };
+};
 
 const describeDaemon = (
   host: DoctorHost,
@@ -375,34 +435,33 @@ export const runDoctor = Effect.fn("doctor.runDoctor")(function* (
   const defaults = new Set(
     projects.map((project) => project.defaults.harness ?? harnesses[0]?.name),
   );
-  const [perHarness, [rex, daemon, tools]] = yield* Effect.all(
+  // The daemon first: its root is where the harness checks look for the adapters.
+  const daemon = yield* daemonCheck(host);
+  const installDir = defaultInstallDir(host.env, host.home);
+  const live = readLiveInstall(installPaths(installDir));
+  const checked: DoctorHost = { ...host, adapterRoot: adaptersAt(host, daemon.root, live) };
+  const where = toolPath(host, daemon.path);
+  const [perHarness, [rex, git]] = yield* Effect.all(
     [
       Effect.forEach(
         harnesses,
-        (harness) => harnessChecks(host, harness, projects, defaults.has(harness.name)),
+        (harness) => harnessChecks(checked, harness, projects, defaults.has(harness.name)),
         { concurrency: "unbounded" },
       ),
-      daemonCheck(host).pipe(
-        Effect.flatMap((daemon) => {
-          const where = toolPath(host, daemon.path);
-          return Effect.all([rexCheck(host, where), gitCheck(host, wtProjects, where)], {
-            concurrency: "unbounded",
-          }).pipe(
-            Effect.map(
-              ([rex, git]) => [rex, daemon.check, [git, ...wtCheck(wtProjects, where)]] as const,
-            ),
-          );
-        }),
-      ),
+      Effect.all([rexCheck(host, where), gitCheck(host, wtProjects, where)], {
+        concurrency: "unbounded",
+      }),
     ],
     { concurrency: "unbounded" },
   );
   const checks: ReadonlyArray<Check> = [
     nodeCheck(host),
+    installCheck(host, live, daemon.root, installDir),
     ...perHarness.flatMap((result) => result.machine),
     rex,
-    ...tools,
-    daemon,
+    git,
+    ...wtCheck(wtProjects, where),
+    daemon.check,
     ...perHarness.flatMap((result) => result.perProject),
   ];
   return { ok: checks.every((check) => check.status !== "fail"), checks } satisfies Report;

@@ -27,6 +27,7 @@ import {
   type Versions,
 } from "../protocol.ts";
 import * as Database from "./Database.ts";
+import { REGENT_ROOT } from "../regentFiles.ts";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import * as OwnershipLock from "./OwnershipLock.ts";
 import * as RuntimeRecord from "./RuntimeRecord.ts";
@@ -37,6 +38,8 @@ export interface DaemonConfig {
   readonly stateDir: string;
   /** Overrides for tests that play an older or newer daemon. */
   readonly versions?: Versions;
+  /** The root its status reports (#555), for tests that play a daemon run from elsewhere. */
+  readonly root?: string;
   /** Overrides the engine's stream buffer, for tests whose reader falls behind. */
   readonly streamBuffer?: number;
   /** `crash` for tests, whose temporary databases need no power-cut durability. */
@@ -146,6 +149,7 @@ export const start: (
       build: versions.build,
       threads: Number(rows[0]?.count ?? 0),
       ...(process.env["PATH"] === undefined ? {} : { path: process.env["PATH"] }),
+      root: config.root ?? REGENT_ROOT,
     })),
   );
   // Attached as `regent list` counts it: an attach recorded, since a shared one holds no lease.
