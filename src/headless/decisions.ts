@@ -443,7 +443,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   const threadById = (threadId: string) =>
     sql<ThreadRow>`
-        SELECT thread_id, project, name, harness, model, cwd, session_ref, archived_at,
+        SELECT thread_id, project, name, harness, model, cwd, session_ref, archived_at, settled_at,
           session_ending, session_ending_generation, session_held, session_released, session_seed,
           session_left_at, role, role_instructions, layout, pending_note
         FROM threads WHERE thread_id = ${threadId}

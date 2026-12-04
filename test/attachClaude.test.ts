@@ -583,6 +583,52 @@ describe("turns in an attached Claude TUI", () => {
       }).pipe(Effect.scoped),
   );
 
+  // #526: a typed prompt puts a settled Thread back in play when its turn starts, so it shows
+  // while it works; a delivered one leaves that to its delivery.
+  it.effect(
+    "a prompt the user types unsettles a settled Thread once, and a delivered one not",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupClaude({ config: '[hooks]\npost-unsettle = ["unsettled"]' });
+        const { regent, verbs, drain, pushed } = fixture;
+        const { thread } = yield* fixture.idleThread;
+        const { session, channel } = yield* fixture.attachRunning(thread.id);
+        const unsettles = () =>
+          fixture.hooks.runs.filter((run) => run.payload.event === "post-unsettle");
+        const settle = verbs.human.settle({ thread: { ref: thread.id }, ifIdle: false });
+        yield* settle;
+
+        yield* session.prompt("p2", "Now add tests.", "human");
+        yield* drain();
+        expect(yield* regent.show(thread.id)).toMatchObject({
+          settledAt: null,
+          turnState: "working",
+        });
+        expect(unsettles()).toHaveLength(1);
+        yield* session.stop("p2", "Added.");
+        yield* drain();
+
+        // Typed while the last turn's Stop hooks ran: no UserPromptSubmit, and the row says human.
+        yield* settle;
+        yield* session.queued("p3", "And docs.");
+        yield* session.stop("p3", "Documented.");
+        yield* drain();
+        expect((yield* regent.show(thread.id)).settledAt).toBeNull();
+        expect(unsettles()).toHaveLength(2);
+
+        yield* settle;
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Later." });
+        yield* pushed(channel);
+        yield* session.prompt("p4", channelPrompt(channel.pushes[0]!), "peer");
+        yield* drain();
+        expect(yield* regent.show(thread.id)).toMatchObject({
+          settledAt: null,
+          turnState: "working",
+        });
+        expect(unsettles()).toHaveLength(3);
+      }).pipe(Effect.scoped),
+  );
+
   // #114: a typed turn counts as the user's only once its transcript row confirms it, at its end
   // (`confirmHuman`), so that is where what a child held goes free.
   it.effect("a turn the user types releases what the Thread's child held, and delivers it", () =>
