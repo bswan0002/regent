@@ -245,7 +245,7 @@ describe("the headline of a delivery (#504)", () => {
     ["t-far", { project: "beta", name: "far" }],
     ["t-me", { project: "alpha", name: "me", self: true }],
   ]);
-  const task: string = "Four small follow-ups from #499.\nThe details.";
+  const task = "Four small follow-ups from #499.\nThe details.";
   const delegate = (
     id: string,
     state: "open" | "replied" | "failed" | "cancelled",
@@ -380,9 +380,29 @@ describe("the headline of a delivery (#504)", () => {
       headline: undefined,
     },
     {
-      name: "no headline for regent's own continuation",
-      messages: [{ sender: "regent", body: "[regent: Continue.]" }],
-      headline: undefined,
+      name: "regent's continuation, without its note's brackets",
+      messages: [
+        {
+          sender: "regent",
+          body: "[regent: The human attached to this session.]\n\nContinue where you left off.",
+        },
+      ],
+      headline: "The human attached to this session.",
+    },
+    {
+      name: "a lone ending of a complete batch, the rest cancelled by the recipient",
+      messages: [ending("t-std", "r-std", "Fine.")],
+      headline: "batch complete: review-standards replied",
+    },
+    {
+      name: "several, naming a Request someone else ended by the Request, not its responder",
+      messages: [
+        ending("t-touch", "r-cancelled", ""),
+        ending("t-touch", "r-lost", "Archived."),
+        ending("human", "q-cancelled", ""),
+      ],
+      headline:
+        "3 messages: request to touchups cancelled, request to touchups failed, question cancelled",
     },
   ])("gives $name", ({ messages, headline: expected }) => {
     expect(headline(messages)).toBe(expected);

@@ -656,6 +656,13 @@ describe("an interrupted turn in an attached Claude TUI", () => {
       const { regent, drain, pushed, thread, session, channel } = yield* replyWaiting;
       yield* session.interrupt("p2");
       yield* pushed(channel);
+      // Under a headline, since Claude Code shows it as `← regent: <its first line>` (#504).
+      const [headline, blank, note] = channel.pushes[0]!.content.split("\n");
+      expect(headline).toBe("kid replied: Found it.");
+      expect(blank).toBe("");
+      expect(note).toMatch(
+        /^\[regent: Thread "kid" replied to your Request \S+ \("Look it up\."\)/,
+      );
       expect(channel.pushes[0]!.content).toContain("Found it.");
       const stopped = yield* regent.show(thread.id);
       expect(stopped.recentTurns[0]).toMatchObject({ origin: "human", status: "interrupted" });
@@ -676,21 +683,6 @@ describe("an interrupted turn in an attached Claude TUI", () => {
       yield* session.interrupt("p2");
       yield* drain();
       expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({ status: "open" });
-    }).pipe(Effect.scoped),
-  );
-
-  // #504: Claude Code shows a channel Message as `← regent: <its first line>`.
-  it.effect("pushes the Reply under a headline, with its note after it", () =>
-    Effect.gen(function* () {
-      const { pushed, session, channel } = yield* replyWaiting;
-      yield* session.interrupt("p2");
-      yield* pushed(channel);
-      const [headline, blank, note] = channel.pushes[0]!.content.split("\n");
-      expect(headline).toBe("kid replied: Found it.");
-      expect(blank).toBe("");
-      expect(note).toMatch(
-        /^\[regent: Thread "kid" replied to your Request \S+ \("Look it up\."\)/,
-      );
     }).pipe(Effect.scoped),
   );
 
