@@ -21,9 +21,9 @@ export interface CommandOperation<
   readonly result: Wire<Result>;
   /**
    * Only the user may send it, so the daemon takes it only from a `cli` connection: an agent's adapter
-   * or hook can never answer an approval (#1, story 90) or change a permission mode. Not
-   * authentication: the socket is the user's, and the CLI refuses these in an agent's shell too
-   * (`cli/shellIdentity.ts`).
+   * or hook can never answer an approval (#1, story 90) or change a permission mode. The CLI
+   * refuses these in an agent's shell too (`cli/shellIdentity.ts`). Not authentication: the
+   * harness's permission mode contains an agent that tries (ADR-0018).
    */
   readonly humanOnly: boolean;
   /**
