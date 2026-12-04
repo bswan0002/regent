@@ -46,8 +46,11 @@ if (attach?.status === "running" && attach.block) {
 
 describe.skipIf(!LIVE)("pre-start, live", () => {
   let live: LiveFixture;
-  beforeAll(() => {
+  beforeAll(async () => {
     live = makeLiveFixture("prestart");
+    // The Daemon runs in a zone no runner is in, and the TUIs in the runner's own: an attached
+    // TUI's start, read in one and checked in the other, must still match (#485).
+    await live.restartDaemonWith({ TZ: "Pacific/Kiritimati" });
   });
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
