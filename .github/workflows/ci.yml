@@ -1,9 +1,11 @@
 # Based on t3code's .github/workflows/ci.yml and .github/actions/setup-ci-deps
 # (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md.
 # Deviations from t3code, each with its reason:
-# - Three jobs and t3code's required aggregate `Check`, without its change detection
-#   or per-platform jobs: regent is one package, so every change runs everything.
+# - t3code's required aggregate `Check`, without its change detection or
+#   per-platform jobs: regent is one package, so every change runs everything.
 #   Branch protection requires `Check`, which passes only when every job passed.
+# - A Plugin job, which t3code has no counterpart for: the Claude Code plugin's
+#   tests run only under Claude Code's own test runner.
 # - The tests split into shards by vitest's default `--shard`, which places files
 #   by path hash, not by t3code's duration-weighted sequencer. That stays close
 #   enough while no file is much longer than the rest: test/cliDaemon.test.ts and
@@ -145,10 +147,29 @@ jobs:
       - name: Install, run, and upgrade it
         run: vp run smoke:package "$RUNNER_TEMP"/regent-0.0.0-local*.tgz dist/regent-0.0.1.tgz
 
+  # The plugin's tests import `claude-code/testing`, which only Claude Code provides, so vitest
+  # cannot run them (#520). `claude plugin test` needs no login or secret. The npm package pulls
+  # a ~190 MB binary. Raise the pin when the band uses a mod API an older Claude Code lacks.
+  plugin:
+    name: Plugin
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - name: Install Claude Code
+        run: npm install --global --no-fund --no-audit @anthropic-ai/claude-code@2.1.336
+
+      - name: Test the plugin
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+        run: claude plugin test plugins/regent
+
   check:
     name: Check
     if: ${{ always() }}
-    needs: [lint, test, package]
+    needs: [lint, test, package, plugin]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
