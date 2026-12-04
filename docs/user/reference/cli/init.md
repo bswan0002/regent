@@ -24,6 +24,6 @@ regent init [flags] [<dir>]
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | The permission mode new Threads use, as `defaults.permission_mode`. Not set by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 | `--yes, -y` |  | Take every default without asking, as init does when stdin or stdout is not a terminal. Off by default. |
-| `--no-plugin` |  | Skip installing Regent's Claude plugin, which init otherwise does when Claude Code is on PATH and the plugin is missing. |
+| `--no-plugin` |  | Skip installing Regent's Claude plugin. Off by default: init installs it when Claude Code is on PATH and the plugin is missing. |
 
 Every command also takes the [global flags](./#global-flags).

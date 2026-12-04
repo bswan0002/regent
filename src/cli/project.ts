@@ -310,7 +310,7 @@ export const initCommand = Command.make("init", {
   ),
   noPlugin: Flag.Boolean("no-plugin").pipe(
     Flag.withDescription(
-      "Skip installing Regent's Claude plugin, which init otherwise does when Claude Code is on PATH and the plugin is missing.",
+      "Skip installing Regent's Claude plugin. Off by default: init installs it when Claude Code is on PATH and the plugin is missing.",
     ),
     Flag.withDefault(false),
     Flag.withoutNegation,
