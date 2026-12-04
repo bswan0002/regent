@@ -8,6 +8,8 @@ Each project is one file, `projects/<name>.toml`, in Regent's config directory (
 
 `regent project list` shows every project. A project whose file has a mistake is disabled, and the list and any command run against it name the file, key, and problem.
 
+Rename a project with `regent project rename`, which moves its Threads too: they record it by name, so a file renamed by hand leaves them behind. `regent project rm` removes one once its Threads are archived.
+
 ## Regent finds the project from where you are
 
 Commands that act on a Thread take `--project`. Without it, Regent uses the project whose root or repo holds your current directory. A git worktree of a repo, such as an isolated workspace, counts as that repo's. When projects nest, the deepest one wins. Agents never need it.
@@ -50,6 +52,8 @@ Archiving a Thread removes its isolated workspace only if nothing would be lost:
 | To                                     | Run                                           |
 | -------------------------------------- | --------------------------------------------- |
 | Act on a project from anywhere         | `regent <command> --project <name>`           |
+| Rename a project and move its Threads  | `regent project rename <name> <new-name>`     |
+| Remove a project once it's archived    | `regent project rm <name>`                    |
 | Give a child its own workspace         | `regent delegate --isolation isolated <task>` |
 | Remove a workspace that archiving kept | `regent workspace rm <thread>`                |
 | Remove it even with unsaved work       | `regent workspace rm <thread> --force`        |

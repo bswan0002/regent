@@ -3,12 +3,17 @@
  * writing its file by hand, see every project and whether it loads, and set up a first run in one
  * command. See `../config/projectFile.ts` for the prior art.
  *
+ * `regent project rm` and `regent project rename` (#487): the daemon decides and moves the
+ * Threads; this process moves the project's file, at the path the daemon names, so both work in
+ * the daemon's config directory.
+ *
  * `init` asks its questions with `effect/cli`'s `Prompt`, as t3code's `uninstall` and `up` do
  * (`apps/server/src/cli/uninstall.ts`), and only when stdin and stdout are both a terminal
  * (`binCli.ts`'s `interactive`). Without one, it takes every default, so an agent's shell, CI, or
  * piped stdin never waits on a question.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Names paths for projectFile.ts, whose config reads are synchronous.
+// @effect-diagnostics nodeBuiltinImport:off -- Names paths for projectFile.ts, whose config reads are synchronous, and moves a project's file, as a user would by hand.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { Argument, Command, Flag, Prompt } from "effect/cli";
@@ -33,11 +38,12 @@ import { runDoctor } from "../doctor/doctor.ts";
 import { type DoctorHost, findOnPath, runCommand } from "../doctor/probe.ts";
 import { BUILT_IN_HARNESS_NAMES, BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
-import { PermissionMode } from "../threads/vocabulary.ts";
+import { ProjectRemove, ProjectRename } from "../projects/operations.ts";
+import { counted, PermissionMode } from "../threads/vocabulary.ts";
 import { CliHost, requireHuman } from "./CliHost.ts";
 import { cliDoctorHost, printReport } from "./doctor.ts";
 import { ExitCode, jsonFlag, printJson } from "./output.ts";
-import { table } from "./threads.ts";
+import { table, withDaemon } from "./threads.ts";
 
 const CONFIG_FILES_PAGE = "https://regent.benswanson.dev/reference/config";
 
@@ -230,9 +236,115 @@ const listCommand = Command.make("list", { json: jsonFlag }).pipe(
   ),
 );
 
+/** A project file the CLI could not move. */
+class ProjectFileNotMoved extends Schema.TaggedError<ProjectFileNotMoved>()("ProjectFileNotMoved", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+const projectName = Argument.String("project").pipe(
+  Argument.withDescription("The project's name, as its file under projects/ has it."),
+);
+
+/** Moves a file without replacing one already at `to`, and leaves `from` as it was on failure. */
+const moveFile = (from: string, to: string) =>
+  Effect.try({
+    try: () => {
+      NodeFS.linkSync(from, to);
+      try {
+        NodeFS.unlinkSync(from);
+      } catch (error) {
+        NodeFS.unlinkSync(to);
+        throw error;
+      }
+    },
+    catch: (error) => String(error),
+  });
+
+const renameCommand = Command.make("rename", {
+  project: projectName,
+  name: Argument.String("new-name").pipe(Argument.withDescription("The project's new name.")),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Rename a project: move its file under projects/, and every Thread that records it, archived ones included. Its directory, workspaces, and branches stay. If you renamed the file by hand, this moves the Threads that stayed under the old name.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.andThen(
+      requireHuman("rename a project"),
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const renamed = yield* daemon.dispatch(ProjectRename, {
+            from: flags.project,
+            to: flags.name,
+          });
+          const threads = counted(renamed.movedThreads, "Thread");
+          if (renamed.file !== null) {
+            const { from, to } = renamed.file;
+            // If the file stays, move the Threads back, so it still names them.
+            yield* moveFile(from, to).pipe(
+              Effect.catch((failure) =>
+                daemon.dispatch(ProjectRename, { from: renamed.to, to: renamed.from }).pipe(
+                  Effect.andThen(
+                    new ProjectFileNotMoved({
+                      reason: `Could not move ${from} to ${to}: ${failure}. Project ${renamed.from} and its Threads are unchanged.`,
+                    }),
+                  ),
+                ),
+              ),
+            );
+          }
+          if (flags.json) return yield* printJson(renamed);
+          yield* Console.log(
+            renamed.file === null
+              ? `Moved ${threads} from project ${renamed.from} to ${renamed.to}, whose file already declares it.`
+              : `Renamed project ${renamed.from} to ${renamed.to}: moved ${renamed.file.from} to ${renamed.file.to}, and ${threads}.`,
+          );
+        }),
+      ),
+    ),
+  ),
+);
+
+const rmCommand = Command.make("rm", { project: projectName, json: jsonFlag }).pipe(
+  Command.withDescription(
+    "Remove a project once its Threads are archived: move its file to <name>.toml.removed, which Regent does not read. Archived Threads keep its name, and come back if you declare it again.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.andThen(
+      requireHuman("remove a project"),
+      withDaemon((daemon) =>
+        Effect.gen(function* () {
+          const removed = yield* daemon.dispatch(ProjectRemove, { project: flags.project });
+          const { from, to } = removed.file;
+          yield* Effect.try({
+            try: () => NodeFS.renameSync(from, to),
+            catch: (error) =>
+              new ProjectFileNotMoved({ reason: `Could not move ${from}: ${String(error)}` }),
+          });
+          if (flags.json) return yield* printJson(removed);
+          yield* Console.log(
+            [
+              `Removed project ${removed.project}: moved ${from} to ${to}.`,
+              ...(removed.archivedThreads === 0
+                ? []
+                : [
+                    `Its ${counted(removed.archivedThreads, "archived Thread")} still ${removed.archivedThreads === 1 ? "records" : "record"} ${removed.project}, and ${removed.archivedThreads === 1 ? "comes" : "come"} back if you declare it again.`,
+                  ]),
+            ].join(" "),
+          );
+        }),
+      ),
+    ),
+  ),
+);
+
 export const projectCommand = Command.make("project").pipe(
-  Command.withDescription("Declare projects and list them."),
-  Command.withSubcommands([addCommand, listCommand]),
+  Command.withDescription("Declare, list, remove, and rename projects."),
+  Command.withSubcommands([addCommand, listCommand, rmCommand, renameCommand]),
 );
 
 // ---------------------------------------------------------------------------------------------

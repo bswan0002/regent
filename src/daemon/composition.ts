@@ -14,6 +14,7 @@ import { type HarnessRegistry, loadHarnessRegistry } from "../harness/HarnessReg
 import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
 import { type HookRunner, processHookRunner } from "../hooks/HookRunner.ts";
 import { makeHooksModule } from "../hooks/HooksModule.ts";
+import { makeProjectsModule } from "../projects/ProjectsModule.ts";
 import { makeRequestsModule } from "../requests/RequestsModule.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
 import {
@@ -42,6 +43,7 @@ export interface DaemonModuleSet {
   readonly requests: ModuleFactory;
   readonly workspaces: ModuleFactory;
   readonly hooks: ModuleFactory;
+  readonly projects: ModuleFactory;
 }
 
 /**
@@ -67,6 +69,7 @@ export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
     requests: makeRequestsModule({ configDir, harnesses }),
     workspaces: makeWorkspacesModule({ configDir, ...ports.workspaces }),
     hooks: makeHooksModule({ configDir, runner: ports.hooks }),
+    projects: makeProjectsModule({ configDir }),
   };
 };
 
@@ -80,6 +83,7 @@ export const moduleList = (set: DaemonModuleSet): ReadonlyArray<ModuleFactory> =
   set.requests,
   set.workspaces,
   set.hooks,
+  set.projects,
 ];
 
 /** The production ports: Rex, real hook processes, and every built-in driver. */

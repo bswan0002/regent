@@ -10,6 +10,7 @@ import * as Attention from "../src/attention/operations.ts";
 import type { CommandOperation, QueryOperation, StreamOperation } from "../src/engine/Operation.ts";
 import * as Headless from "../src/headless/operations.ts";
 import * as Hooks from "../src/hooks/operations.ts";
+import * as Projects from "../src/projects/operations.ts";
 import * as Requests from "../src/requests/operations.ts";
 import * as Threads from "../src/threads/operations.ts";
 import * as Workspaces from "../src/workspaces/operations.ts";
@@ -35,6 +36,8 @@ const operations = [
   Headless.ThreadPeek,
   Hooks.HookList,
   Hooks.HookTest,
+  Projects.ProjectRename,
+  Projects.ProjectRemove,
   Requests.ThreadStop,
   Requests.RequestCancel,
   Requests.RequestFail,
