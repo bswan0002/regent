@@ -2,14 +2,14 @@
 layout: home
 pageClass: rg-home
 charter:
-  title: Coding agents that run headless or in their native harness, and switch in one step
-  lede: Each agent is a Thread. It runs Headless until you want it, then opens in Claude Code, pi, or Codex with the whole conversation. Close the TUI, and it carries on Headless.
+  title: Coding agents that outlive the terminal.
+  lede: Regent runs Claude Code, pi, and Codex as durable Threads. They delegate to each other, work headless, and open in their native TUI in Rex when you step in.
   actions:
     - theme: brand
       text: Get started
       link: /get-started/install
     - theme: alt
-      text: Concepts
+      text: Docs
       link: /concepts/threads-and-modes
 articles:
   - title: Walk away mid-task
