@@ -2,7 +2,8 @@
  * Attached Claude's evidence for settling what its TUI was handed (#414, ADR-0017). Claude Code
  * writes a channel Message as a `user` row, or, absorbed mid-turn, a `queued_command` attachment;
  * one still queued at exit leaves only a `queue-operation` row. Read: such a row after the send
- * holds the stored text, or its channel wrapper names the delivery. Unread: none does.
+ * holds the stored text, or its channel wrapper names the delivery. Unread: none does. A TUI still
+ * running (`live`, #560) has a queued one in hand, so its `queue-operation` enqueue row counts.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A synchronous read of a transcript, once per settle.
 import * as NodeFS from "node:fs";
@@ -31,14 +32,21 @@ const contentText = (content: unknown): string | undefined => {
     .join("\n");
 };
 
-/** The text of a row that put a prompt in front of the model, if `row` is one. */
-const promptText = (row: Record<string, unknown>): string | undefined => {
+/**
+ * The text of a row that put a prompt in front of the model, if `row` is one, or with `live`, of
+ * one that queued a prompt for it.
+ */
+const promptText = (row: Record<string, unknown>, live: boolean): string | undefined => {
   if (row["type"] === "user") return contentText(record(row["message"])?.["content"]);
+  if (live && row["type"] === "queue-operation" && row["operation"] === "enqueue") {
+    const content = row["content"];
+    return typeof content === "string" ? content : undefined;
+  }
   return queuedCommandPrompt(row);
 };
 
 /** The transcript's prompts, or why it has none to read. */
-const promptsOf = (path: string): ReadonlyArray<Prompt> | "lost" | "unreadable" => {
+const promptsOf = (path: string, live: boolean): ReadonlyArray<Prompt> | "lost" | "unreadable" => {
   let contents: string;
   try {
     contents = NodeFS.readFileSync(path, "utf8");
@@ -55,7 +63,7 @@ const promptsOf = (path: string): ReadonlyArray<Prompt> | "lost" | "unreadable" 
       // A line still being written when the TUI exited.
       continue;
     }
-    const text = row === undefined ? undefined : promptText(row);
+    const text = row === undefined ? undefined : promptText(row, live);
     if (row === undefined || text === undefined) continue;
     const at = typeof row["timestamp"] === "string" ? Date.parse(row["timestamp"]) : NaN;
     prompts.push({ at: Number.isNaN(at) ? Infinity : at, text });
@@ -67,8 +75,9 @@ const promptsOf = (path: string): ReadonlyArray<Prompt> | "lost" | "unreadable" 
 export const claudeAttachedEvidence = (
   transcript: string,
   deliveries: ReadonlyArray<SentDelivery>,
+  options: { readonly live?: boolean } = {},
 ): Readonly<Record<string, DeliveryVerdict>> | undefined => {
-  const prompts = promptsOf(transcript);
+  const prompts = promptsOf(transcript, options.live === true);
   if (prompts === "unreadable") return undefined;
   const verdictOf = (delivery: SentDelivery): DeliveryVerdict => {
     if (prompts === "lost") return "lost";

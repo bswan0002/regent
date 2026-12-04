@@ -53,10 +53,24 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
           yield* image.restore;
           return yield* boot(next);
         }),
-      /** `regent daemon stop`, then a start. */
-      stop: (next: Omit<AttachSetupOptions, "dirs"> = {}) =>
+      /** The first daemon crashed when it took `image` (`crashImage`): nothing after counts. */
+      crashedAt: (
+        image: Effect.Success<ReturnType<typeof crashImage>>,
+        next: Omit<AttachSetupOptions, "dirs"> = {},
+      ) =>
         Effect.gen(function* () {
           yield* Scope.close(scope, Exit.void);
+          yield* image.restore;
+          return yield* boot(next);
+        }),
+      /** `regent daemon stop`, then `whileDown`, then a start. */
+      stop: (
+        next: Omit<AttachSetupOptions, "dirs"> = {},
+        whileDown: Effect.Effect<void> = Effect.void,
+      ) =>
+        Effect.gen(function* () {
+          yield* Scope.close(scope, Exit.void);
+          yield* whileDown;
           return yield* boot(next);
         }),
     };
@@ -731,7 +745,7 @@ describe("an attached Claude TUI across a daemon crash", () => {
   // #560: the hook script gives up when the socket is gone, so the turn stayed open, and every
   // Message waited for the user's next prompt to cut it.
   it.effect(
-    "ends a turn whose Stop no daemon heard, as its transcript shows, and sends what waited",
+    "ends a turn whose Stop fired while the daemon was down, as its transcript shows, and sends what waited",
     () =>
       Effect.gen(function* () {
         const { daemons, thread, tui, env } = yield* attachedClaude(true);
@@ -746,16 +760,23 @@ describe("an attached Claude TUI across a daemon crash", () => {
           body: "Then the docs.",
         });
         expect(queued.sent).toMatchObject({ outcome: "queued" });
-        // The turn ends, and its Stop hook reaches no daemon, as while one restarts.
-        yield* tui.stopUnheard("Refactored.");
 
-        const next = yield* daemons.stop();
+        // The turn ends while the daemon is down: its Stop hook finds no socket.
+        const next = yield* daemons.stop({}, tui.stopHook("p2", "Refactored."));
         yield* readOutsideDaemon(
           "the channel server reconnects, after its real-time backoff",
           next.regent.show(thread.id),
           (detail) => detail.attach?.adapter === true,
         );
         yield* next.drain();
+        // Claude Code writes the turn-end rows once its Stop hooks have run, after the restart's
+        // first read of the transcript.
+        expect((yield* next.regent.show(thread.id)).recentTurns[0]).toMatchObject({
+          status: "open",
+        });
+        expect(channel.pushes).toEqual([]);
+        yield* tui.turnEndRows;
+        yield* next.drain({ advance: true });
 
         yield* waitOutsideDaemon(
           "the channel server pushes the waiting Message to Claude Code",
@@ -788,21 +809,28 @@ describe("an attached Claude TUI across a daemon crash", () => {
       );
       yield* tui.stop("p2", "Refactored.");
       yield* daemons.first.drain();
-      sends.failNext();
+      // The daemon dies as the send commits, before the push.
+      let image: Effect.Success<ReturnType<typeof crashImage>> | undefined;
+      sends.failNext(
+        crashImage(daemons.first.dirs.stateDir).pipe(
+          Effect.map((taken) => {
+            image = taken;
+          }),
+        ),
+      );
       yield* daemons.first.verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
       yield* daemons.first.drain();
-      const message = (daemon: Running) =>
-        daemon.regent
+      expect(channel.pushes).toEqual([]);
+
+      const next = yield* daemons.crashedAt(image!);
+      const message = () =>
+        next.regent
           .show(thread.id)
           .pipe(
             Effect.map((detail) =>
               detail.recentMessages.find((candidate) => candidate.body === "Check the build."),
             ),
           );
-      expect(yield* message(daemons.first)).toMatchObject({ status: "delivering" });
-      expect(channel.pushes).toEqual([]);
-
-      const next = yield* daemons.crash();
       yield* readOutsideDaemon(
         "the channel server reconnects, after its real-time backoff",
         next.regent.show(thread.id),
@@ -817,7 +845,7 @@ describe("an attached Claude TUI across a daemon crash", () => {
       expect(channel.pushes[0]!.content).toContain("Check the build.");
       yield* tui.prompt("p3", channelPrompt(channel.pushes[0]!), "peer");
       yield* next.drain();
-      expect(yield* message(next)).toMatchObject({ status: "delivered" });
+      expect(yield* message()).toMatchObject({ status: "delivered" });
     }).pipe(Effect.scoped),
   );
 

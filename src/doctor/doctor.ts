@@ -275,10 +275,45 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
   };
 });
 
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const describeStuck = (thread: StuckThread) => {
+  const deliveries = thread.deliveryIds.length;
+  const messages = thread.messages;
+  return `${thread.thread} (${deliveries} ${deliveries === 1 ? "delivery" : "deliveries"}, ${messages} Message${messages === 1 ? "" : "s"}, sent ${thread.sentAt})`;
+};
 
-const describeStuck = (thread: StuckThread) =>
-  `${thread.thread} (${thread.deliveryIds.length === 1 ? "1 delivery" : `${thread.deliveryIds.length} deliveries`}, ${plural(thread.messages, "Message")}, sent ${thread.sentAt})`;
+const STUCK_FIX =
+  "regent doctor --fix, which settles each from its TUI's transcript, as a detach would, and leaves the TUI open.";
+
+type Settle = "settling" | "settled" | "failed";
+
+/** Each stuck Thread, and with `fix`, how its settle went: settling, nothing left, or failed. */
+const readStuck = (socket: string, fix: boolean) =>
+  Connection.connect(socket, { client: "cli" }).pipe(
+    Effect.flatMap((connection) =>
+      Effect.gen(function* () {
+        const client = DaemonClient.make(connection);
+        const stuck = yield* client.query(DeliveriesStuck, {});
+        const settled: Array<{ readonly thread: StuckThread; readonly settle?: Settle }> = [];
+        for (const thread of stuck) {
+          if (!fix) {
+            settled.push({ thread });
+            continue;
+          }
+          const settle: Settle = yield* client
+            .dispatch(DeliveriesSettleStuck, {}, { threadId: thread.threadId })
+            .pipe(
+              Effect.map((result): Settle => (result.settling.length > 0 ? "settling" : "settled")),
+              Effect.orElseSucceed((): Settle => "failed"),
+            );
+          settled.push({ thread, settle });
+        }
+        return settled;
+      }),
+    ),
+    Effect.scoped,
+    Effect.timeoutOption(DAEMON_TIMEOUT),
+    Effect.option,
+  );
 
 /**
  * Attached Threads whose queue a stuck delivery holds (#560): their TUI was handed it, and no
@@ -289,28 +324,10 @@ export const deliveriesCheck = Effect.fn("doctor.deliveriesCheck")(function* (
   socket: string,
   fix: boolean,
 ) {
-  const read = yield* Connection.connect(socket, { client: "cli" }).pipe(
-    Effect.flatMap((connection) => {
-      const client = DaemonClient.make(connection);
-      return client
-        .query(DeliveriesStuck, {})
-        .pipe(
-          Effect.tap((stuck) =>
-            fix
-              ? Effect.forEach(stuck, (thread) =>
-                  client.dispatch(DeliveriesSettleStuck, {}, { threadId: thread.threadId }),
-                )
-              : Effect.void,
-          ),
-        );
-    }),
-    Effect.scoped,
-    Effect.timeoutOption(DAEMON_TIMEOUT),
-    Effect.option,
-  );
+  const read = yield* readStuck(socket, fix);
   if (Option.isNone(read) || Option.isNone(read.value)) return [];
-  const stuck = read.value.value;
-  if (stuck.length === 0) {
+  const threads = read.value.value;
+  if (threads.length === 0) {
     return [
       {
         id: "deliveries",
@@ -319,22 +336,42 @@ export const deliveriesCheck = Effect.fn("doctor.deliveriesCheck")(function* (
       } satisfies Check,
     ];
   }
-  const threads = stuck.map(describeStuck).join(", ");
-  if (fix) {
+  const named = (settle: Settle | undefined) =>
+    threads
+      .filter((entry) => entry.settle === settle)
+      .map((entry) => describeStuck(entry.thread))
+      .join(", ");
+  if (!fix) {
     return [
       {
         id: "deliveries",
-        status: "ok",
-        summary: `Settling the stuck deliveries of ${threads} from their TUIs' transcripts. What waits behind them goes out next. Run \`regent doctor\` again to confirm.`,
+        status: "fail",
+        summary: `Each of ${named(undefined)} holds a delivery its TUI was handed and no turn took, so every later Message to it waits.`,
+        fix: STUCK_FIX,
       } satisfies Check,
     ];
   }
+  const failed = named("failed");
+  if (failed !== "") {
+    return [
+      {
+        id: "deliveries",
+        status: "fail",
+        summary: `The daemon could not settle the stuck deliveries of ${failed}, so every later Message to each waits.`,
+        fix: "Check `regent show <thread>` and the daemon log, then run `regent doctor --fix` again.",
+      } satisfies Check,
+    ];
+  }
+  // A Thread that came unstuck between the query and the fix needs nothing.
+  const settling = named("settling");
   return [
     {
       id: "deliveries",
-      status: "fail",
-      summary: `Each of ${threads} holds a delivery its TUI was handed and no turn took, so every later Message to it waits.`,
-      fix: "regent doctor --fix, which settles each from its TUI's transcript, as a detach would, and leaves the TUI open.",
+      status: "ok",
+      summary:
+        settling === ""
+          ? "No attached Thread has a delivery stuck."
+          : `Settling the stuck deliveries of ${settling} from their TUIs' transcripts. What waits behind them goes out next. Run \`regent doctor\` again to confirm.`,
     } satisfies Check,
   ];
 });

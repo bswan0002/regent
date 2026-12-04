@@ -56,10 +56,10 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
     evidence: (spec) =>
       Effect.suspend(() => {
         const path = transcriptPath(spec.env, spec.cwd, spec.sessionRef);
-        const verdicts = (spec.mode === "headless" ? claudeEvidence : claudeAttachedEvidence)(
-          path,
-          spec.deliveries,
-        );
+        const verdicts =
+          spec.mode === "headless"
+            ? claudeEvidence(path, spec.deliveries)
+            : claudeAttachedEvidence(path, spec.deliveries, { live: spec.live === true });
         return verdicts === undefined
           ? Effect.fail(new DriverError({ operation: "read the transcript", detail: path }))
           : Effect.succeed(verdicts);

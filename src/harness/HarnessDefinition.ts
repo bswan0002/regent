@@ -191,6 +191,11 @@ export interface SentDelivery {
 export interface EvidenceSpec extends TranscriptSpec {
   /** How the Thread ran when the deliveries were sent. */
   readonly mode: "headless" | "attached";
+  /**
+   * The attached TUI still runs (#560): a delivery it holds queued, not yet shown, is in hand and
+   * runs next, so it reads as `read`. Once a TUI has exited, its queue is gone with it.
+   */
+  readonly live?: boolean;
   /** The role's `[launch] args`, for a reader that starts the harness as its driver does. */
   readonly launchArgs: ReadonlyArray<string>;
   readonly deliveries: ReadonlyArray<SentDelivery>;

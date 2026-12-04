@@ -193,6 +193,22 @@ describe("Attached Claude's settle evidence", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("is read from a queue entry while the TUI still runs, which holds it (#560)", () =>
+    Effect.gen(function* () {
+      const path = write(yield* tempStateDir, [
+        typedRow(2, "Something of my own."),
+        enqueued(3, "Reply with just: pong"),
+      ]);
+      expect(
+        claudeAttachedEvidence(
+          path,
+          [delivery("delivery:a", "Reply with just: pong"), delivery("delivery:b", "ping")],
+          { live: true },
+        ),
+      ).toEqual({ "delivery:a": "read", "delivery:b": "unread" });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("is lost when the transcript is gone, and can't tell when it can't be read", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;

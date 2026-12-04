@@ -9,15 +9,22 @@ import { CommandRejected, DaemonEngine, type EngineHandle } from "../src/engine/
 import { DELIVERY_SEND } from "../src/headless/reports.ts";
 
 export const failingSends = () => {
-  let armed = false;
+  let armed: Effect.Effect<void> | undefined;
   const failAfterSend = (engine: EngineHandle): EngineHandle => ({
     ...engine,
     dispatch: (command, options) =>
       engine.dispatch(command, options).pipe(
         Effect.flatMap((result) => {
-          if (command.type !== DELIVERY_SEND || !armed) return Effect.succeed(result);
-          armed = false;
-          return Effect.fail(new CommandRejected({ reason: "the daemon died after the send" }));
+          const atSend = armed;
+          if (command.type !== DELIVERY_SEND || atSend === undefined) {
+            return Effect.succeed(result);
+          }
+          armed = undefined;
+          return atSend.pipe(
+            Effect.andThen(
+              Effect.fail(new CommandRejected({ reason: "the daemon died after the send" })),
+            ),
+          );
         }),
       ),
   });
@@ -27,8 +34,9 @@ export const failingSends = () => {
       ...modules,
       headless: modules.headless.pipe(Effect.updateService(DaemonEngine, failAfterSend)),
     }),
-    failNext: () => {
-      armed = true;
+    /** Fails the next send once it commits, after running `atSend`, such as a crash image. */
+    failNext: (atSend: Effect.Effect<void> = Effect.void) => {
+      armed = atSend;
     },
   };
 };

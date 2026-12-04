@@ -1250,6 +1250,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     deliveries: ReadonlyArray<ReadModel.DeliveryRow>,
     mode: EvidenceSpec["mode"],
     lastAttempt: boolean,
+    live = false,
   ) {
     const asked = deliveries.flatMap((delivery) =>
       delivery.sent_text === null || delivery.sent_at === null
@@ -1273,6 +1274,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             env: threadEnv(settings.env),
             launchArgs: settings.args,
             mode,
+            ...(live ? { live } : {}),
             deliveries: asked,
           }).pipe(Effect.catch((error) => (lastAttempt ? Effect.succeed({}) : Effect.fail(error))));
     return deliveries.map((delivery) => ({
@@ -2539,17 +2541,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             unsettled,
             plan.after === "detach" || plan.after === "attached" ? "attached" : "headless",
             attempt >= MAX_EFFECT_ATTEMPTS,
+            plan.after === "attached",
           );
           return {
             type: DELIVERY_SETTLE,
             threadId,
             payload: {
-              // A running TUI has its session: no transcript yet means it read nothing.
+              // A running TUI has its session, so a transcript not found proves no loss, and
+              // proves no read either: the delivery goes again, marked a possible repeat.
               verdicts:
                 plan.after === "attached"
                   ? verdicts.map((settled) =>
                       settled.verdict === "lost"
-                        ? { ...settled, verdict: "unread" as const }
+                        ? { ...settled, verdict: "unknown" as const }
                         : settled,
                     )
                   : verdicts,

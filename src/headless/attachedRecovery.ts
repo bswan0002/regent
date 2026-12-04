@@ -18,10 +18,12 @@
  */
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import {
+  again,
   command,
   CommandRejected,
   type CommandHandler,
@@ -56,7 +58,17 @@ const CheckPayload = Schema.Struct({
   generation: Schema.String,
   /** Only deliveries sent at or before this, in epoch milliseconds, are settled. */
   sentBefore: Schema.Number,
+  /**
+   * How many more times to read an open turn's end the transcript does not show yet. Claude Code
+   * writes the turn-end rows once its Stop hooks have run, up to seconds after a Stop that found
+   * no daemon, so a check soon after a restart can read too early.
+   */
+  rechecks: Schema.optionalKey(Schema.Number),
 });
+
+/** How often a restart's check reads again, and how many times (`rechecks`). */
+const RECHECK_AFTER = Duration.seconds(5);
+const RESTART_RECHECKS = 6;
 
 const AttachedChecked = commandOperation(ATTACHED_CHECKED, {
   payload: Schema.Struct({
@@ -103,14 +115,21 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
   const checkEffect = (
     commandId: string,
     threadId: string,
-    generation: string,
-    sentBefore: number,
+    payload: typeof CheckPayload.Type,
   ): NewEffect => ({
     id: `effect:attached-check:${commandId}`,
     type: ATTACHED_CHECK_EFFECT,
     threadId,
-    payload: { generation, sentBefore } satisfies typeof CheckPayload.Type,
+    payload,
   });
+
+  /**
+   * Whether the Thread's TUI holds at most one delivery, and only while idle, so a delivery still
+   * sent with no turn open is one no turn took: a TUI regent can't steer, which waits for each
+   * turn's end (#553). One regent steers (pi) may hold a steer for the running turn.
+   */
+  const holdsOneWhileIdle = (harness: string) =>
+    harnesses.get(harness)?.steersWhileAttached !== true;
 
   /**
    * Deliveries the TUI of lease `generation` was handed by `sentBefore` that are still sent. One
@@ -139,12 +158,21 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
     row: Decisions.AttachmentRow,
     now: number,
   ) {
-    if (row.status !== "running") return [];
+    const thread = yield* threadById(row.thread_id);
+    if (row.status !== "running" || thread === undefined || !holdsOneWhileIdle(thread.harness)) {
+      return [];
+    }
     const open = yield* readModel.openTurn(row.thread_id);
     const sent = yield* handedSent(row.thread_id, row.attach_id, now);
     return open === undefined && sent.length === 0
       ? []
-      : [checkEffect(commandId, row.thread_id, row.attach_id, now)];
+      : [
+          checkEffect(commandId, row.thread_id, {
+            generation: row.attach_id,
+            sentBefore: now,
+            rechecks: RESTART_RECHECKS,
+          }),
+        ];
   });
 
   /** Attached Threads whose deliveries are stuck now (`DeliveriesStuck`). */
@@ -154,11 +182,12 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
       readonly thread_id: string;
       readonly project: string;
       readonly name: string;
+      readonly harness: string;
       readonly delivery_id: string;
       readonly sent_at: number;
       readonly messages: number;
     }>`
-      SELECT d.thread_id, t.project, t.name, d.delivery_id, d.sent_at,
+      SELECT d.thread_id, t.project, t.name, t.harness, d.delivery_id, d.sent_at,
         (SELECT COUNT(*) FROM messages m WHERE m.delivery_id = d.delivery_id) AS messages
       FROM deliveries d
       JOIN threads t ON t.thread_id = d.thread_id AND t.archived_at IS NULL
@@ -174,6 +203,7 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
     `;
     const byThread = new Map<string, StuckThread>();
     for (const row of rows) {
+      if (!holdsOneWhileIdle(row.harness)) continue;
       const found = byThread.get(row.thread_id);
       byThread.set(
         row.thread_id,
@@ -206,7 +236,12 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
         const row = yield* decisions.attachment(threadId);
         if (found === undefined || row === undefined) return { result: { settling: [] } };
         return {
-          effects: [checkEffect(commandId, threadId, row.attach_id, now - STUCK_AFTER_MS)],
+          effects: [
+            checkEffect(commandId, threadId, {
+              generation: row.attach_id,
+              sentBefore: now - STUCK_AFTER_MS,
+            }),
+          ],
           result: { settling: found.deliveryIds },
         };
       }),
@@ -230,6 +265,8 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
             humanStopped: false,
             dropped: [],
             read: ended.read,
+            // The transcript does not list the background work a Stop hook reports, so a turn
+            // that left some replies as if it had none.
             ...(ended.typedByHuman === undefined
               ? {}
               : { typedBy: { [ended.promptId]: ended.typedByHuman ? "human" : "other" } }),
@@ -269,7 +306,12 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
         if (open === undefined || promptId === undefined || reader === undefined) return checked;
         const spec = yield* options.transcriptSpec(thread);
         const ended = spec === undefined ? undefined : yield* reader(spec, promptId);
-        if (ended === undefined) return checked;
+        if (ended === undefined) {
+          const rechecks = payload.rechecks ?? 0;
+          return rechecks > 0
+            ? again(RECHECK_AFTER, { ...payload, rechecks: rechecks - 1 })
+            : checked;
+        }
         return {
           ...checked,
           payload: { ...payload, ended: { ...ended, turnId: open.turn_id, promptId } },
