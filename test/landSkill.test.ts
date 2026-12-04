@@ -60,8 +60,9 @@ const ciDone: ReadonlyArray<Run> = [{ workflowName: "CI", status: "completed" }]
 
 /** A `gh pr view` that fails, as gh does when GitHub is unreachable. */
 const unreachable = "unreachable";
-/** A `gh` call that does not answer for 60s, as gh does when GitHub hangs. */
+/** A `gh` call that does not answer for 60s, as gh does when GitHub hangs, and ignores TERM. */
 const hang = "hang";
+const hangs = "trap '' TERM; exec sleep 60";
 
 /**
  * Run land.sh on PR 42 against a fake gh. Each `gh pr view` answers with the next of `views`,
@@ -74,6 +75,7 @@ const land = (
     readonly runs?: ReadonlyArray<ReadonlyArray<Run>>;
     readonly merge?: { readonly code: number; readonly stderr: string } | typeof hang;
     readonly wait?: number;
+    readonly ghTimeout?: number;
   } = {},
 ) => {
   const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-land-"));
@@ -103,7 +105,7 @@ const land = (
       '  [ "$n" -le "$count" ] || n=$count',
       '  file="$dir/$name.$n.json"',
       '  [ -s "$file" ] || { echo "HTTP 502: Bad Gateway" >&2; exit 1; }',
-      '  [ "$(cat "$file")" = hang ] && exec sleep 60',
+      `  [ "$(cat "$file")" = hang ] && { ${hangs}; }`,
       '  while [ $# -gt 0 ]; do [ "$1" = --jq ] && exec jq -r "$2" "$file"; shift; done',
       '  cat "$file"',
       "}",
@@ -111,7 +113,7 @@ const land = (
       `"pr view") answer view ${views.length} "$@" ;;`,
       `"run list") answer runs ${runs.length} "$@" ;;`,
       merge === hang
-        ? '"pr merge") exec sleep 60 ;;'
+        ? `"pr merge") ${hangs} ;;`
         : `"pr merge") cat "$dir/merge.err" >&2; exit ${merge.code} ;;`,
       '*) echo "fake gh: unexpected $*" >&2; exit 99 ;;',
       "esac",
@@ -120,15 +122,15 @@ const land = (
   );
   const run = NodeChildProcess.spawnSync("sh", [LAND, "42"], {
     encoding: "utf8",
-    // A hung gh sleeps 60s; land.sh must end on its own (LAND_GH_TIMEOUT is 1s) before this
-    // kills it, which reads as a null exit code.
-    timeout: 20_000,
+    // A hung gh sleeps 60s; land.sh must end on its own (a hang test's LAND_GH_TIMEOUT is 1s, then
+    // 2s to KILL) before this kills it, which reads as a null exit code.
+    timeout: 8_000,
     env: {
       ...process.env,
       PATH: `${bin}:${process.env["PATH"] ?? ""}`,
       LAND_WAIT: String(options.wait ?? 0),
       LAND_POLL: "0",
-      LAND_GH_TIMEOUT: "1",
+      LAND_GH_TIMEOUT: String(options.ghTimeout ?? 5),
     },
   });
   const calls = NodeFS.existsSync(NodePath.join(bin, "calls"))
@@ -215,15 +217,17 @@ describe("land.sh", () => {
   });
 
   it("exits 75 within its budget when a gh read hangs", () => {
-    const result = land([hang]);
+    const result = land([hang], { ghTimeout: 1 });
     expect(result.code).toBe(75);
     expect(result.out).toContain("gh did not answer");
   });
 
   it("exits 75 within its budget when the merge hangs", () => {
-    const result = land([green], { merge: hang });
+    // A wait leaves the merge its full LAND_GH_TIMEOUT, so the hung merge is called, not skipped.
+    const result = land([green], { merge: hang, wait: 60, ghTimeout: 1 });
     expect(result.code).toBe(75);
-    expect(result.out).toContain("gh did not answer");
+    expect(result.out).toContain("gh did not answer in time merging");
+    expect(result.merges).toHaveLength(1);
   });
 
   it("keeps both reasons when gh refuses the merge and the read-back fails", () => {

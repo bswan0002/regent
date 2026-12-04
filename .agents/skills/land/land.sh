@@ -9,7 +9,7 @@
 #   64 usage     no PR number given
 #   75 pending   checks still running when the wait ran out, or a gh call did not answer in time
 # LAND_WAIT (seconds, default 540) bounds the wait and LAND_GH_TIMEOUT (seconds, default 45) each
-# gh call, so the script ends within LAND_WAIT + LAND_GH_TIMEOUT and a foreground call fits a
+# gh call, so the script ends within LAND_WAIT + LAND_GH_TIMEOUT + 2s and a foreground call fits a
 # 10-minute Bash timeout. LAND_POLL (seconds, default 30) is the time between reads.
 set -u
 
@@ -35,30 +35,39 @@ fields='"state \(.state)", "mergeable \(.mergeable)", "head \(.headRefOid)", "co
     "check \(if .status != "COMPLETED" then "pending" elif .conclusion == "SUCCESS" or .conclusion == "SKIPPED" or .conclusion == "NEUTRAL" then "pass" else "fail" end) \(.detailsUrl // "-" | if . == "" then "-" else . end) \(.name)"
   end)'
 
-# bounded <args>: run gh with <args>, killed once it outlives LAND_GH_TIMEOUT or the script's end,
-# whichever comes first; returns gh's status, or 124 when it was killed. A watchdog sleeps out the
-# limit, then kills gh by the pid captured here; when gh answers first, the watchdog is killed and
-# kills its own sleep. The watchdog's output goes nowhere so the caller's $(...) need not wait on it.
+# bounded <args>: run gh <args>, its output (stdout and stderr) in $answer; returns gh's status, or
+# 124 when gh ran out of time: LAND_GH_TIMEOUT, or the script's end if that comes first. gh writes
+# to a file, not a pipe, so nothing it leaves running can hold this script open. The watchdog marks
+# the timeout in a file because its own exit status races the kill below; a gh that ignores TERM
+# gets KILL 2s later. Every kill names a pid captured when it was spawned.
 bounded() {
+  answer=
   limit=$((stop - $(date +%s)))
   [ "$limit" -gt "$gh_limit" ] && limit=$gh_limit
-  [ "$limit" -lt 1 ] && limit=1
-  gh "$@" &
+  [ "$limit" -lt 1 ] && return 124
+  rm -f "$work/fired"
+  gh "$@" >"$work/out" 2>&1 &
   gh_pid=$!
   (
-    trap 'kill "${nap:-}" 2>/dev/null; exit 0' TERM
+    nap=
+    trap 'kill "$nap" 2>/dev/null; exit 0' TERM
     sleep "$limit" &
     nap=$!
     wait "$nap"
+    : >"$work/fired"
     kill "$gh_pid" 2>/dev/null
-    exit 124
+    sleep 2 &
+    nap=$!
+    wait "$nap"
+    kill -KILL "$gh_pid" 2>/dev/null
   ) >/dev/null 2>&1 &
   watchdog=$!
   wait "$gh_pid"
   status=$?
   kill "$watchdog" 2>/dev/null
-  wait "$watchdog" && return "$status"
-  [ $? -eq 124 ] && return 124
+  wait "$watchdog"
+  answer=$(cat "$work/out")
+  [ -e "$work/fired" ] && return 124
   return "$status"
 }
 # hung <what>: the end for a gh call that did not answer; running land again is safe.
@@ -70,8 +79,10 @@ hung() {
 # read_pr: sets $view to the PR's facts, or to gh's reason and returns non-zero; ends the script
 # with 75 when gh does not answer.
 read_pr() {
-  view=$(bounded pr view "$pr" --json state,mergeable,headRefOid,mergeCommit,statusCheckRollup --jq "$fields" 2>&1)
-  case $? in
+  bounded pr view "$pr" --json state,mergeable,headRefOid,mergeCommit,statusCheckRollup --jq "$fields"
+  status=$?
+  view=$answer
+  case $status in
     0) return 0 ;;
     124) hung reading ;;
   esac
@@ -84,6 +95,8 @@ merged() {
   exit 0
 }
 
+work=$(mktemp -d "${TMPDIR:-/tmp}/land.XXXXXX") || exit 2
+trap 'rm -rf "$work"' EXIT
 deadline=$(($(date +%s) + wait))
 stop=$((deadline + gh_limit))
 while :; do
@@ -114,16 +127,21 @@ while :; do
   # workflow run on the head commit has completed: a job that waits on others (CI's aggregate
   # `Check`) has no check until they finish, so a rollup can read all green without it.
   if [ -n "$(checks pass)" ] && [ -z "$(checks pending)" ] && [ "$(field mergeable)" = MERGEABLE ]; then
-    running=$(bounded run list --commit "$head" --json status,workflowName --jq '.[] | select(.status != "completed") | .workflowName' 2>&1) || {
-      [ $? -eq 124 ] && hung 'listing the runs of'
-      printf 'gh error listing the runs of #%s: %s\n' "$pr" "$running" >&2
-      exit 2
-    }
+    bounded run list --commit "$head" --json status,workflowName --jq '.[] | select(.status != "completed") | .workflowName'
+    case $? in
+      0) running=$answer ;;
+      124) hung 'listing the runs of' ;;
+      *)
+        printf 'gh error listing the runs of #%s: %s\n' "$pr" "$answer" >&2
+        exit 2
+        ;;
+    esac
     if [ -z "$running" ]; then
       # --match-head-commit: merge exactly the commit whose checks passed. Never --delete-branch:
       # wt removes the branch with the worktree when the worker is archived.
-      out=$(bounded pr merge "$pr" --squash --match-head-commit "$head" 2>&1)
+      bounded pr merge "$pr" --squash --match-head-commit "$head"
       merge_status=$?
+      out=$answer
       # Whether a merge that did not answer went through, the next run reads back.
       [ "$merge_status" -eq 124 ] && hung merging
       if [ "$merge_status" -ne 0 ]; then
