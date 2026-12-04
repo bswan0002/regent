@@ -12,6 +12,11 @@ import { answerRefusal, formatDelegate, formatPeek, formatTurn } from "../src/cl
 import { NoSuchQuestion } from "../src/client/Verbs.ts";
 import type { DelegatedChild } from "../src/threads/operations.ts";
 
+// The CLI prints local times. This file pins this worker's zone, so its expected text reads the
+// same anywhere. Only this file: a zone set for the whole run reaches the live tests' Daemons and
+// TUIs, and then their attached turns fail (#485).
+process.env["TZ"] = "UTC";
+
 const REFERENCE = NodePath.resolve(import.meta.dirname, "../docs/user/reference/cli");
 const pages = NodeFS.readdirSync(REFERENCE)
   .filter((file) => file.endsWith(".md"))

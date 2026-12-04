@@ -67,8 +67,7 @@ export default defineConfig({
     include: ["test/**/*.test.ts", "oxlint-plugin-regent/**/*.test.ts"],
     testTimeout: 30_000,
     // This config loads in the runner's main process, which outlives every test worker.
-    // TZ pins the local times the CLI prints, so a test reads the same in any timezone.
-    env: { REGENT_TEST_RUNNER_PID: String(process.pid), TZ: "UTC" },
+    env: { REGENT_TEST_RUNNER_PID: String(process.pid) },
     allowOnly: !process.env.CI,
     // Flaky tests are fixed, not retried.
     retry: 0,
