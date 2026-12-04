@@ -21,6 +21,13 @@ export interface FakeLayout {
    */
   readonly opened: (count: number) => Effect.Effect<void>;
   readonly focuses: Array<string>;
+  /**
+   * The blocks Rex no longer has open, as after a close in the Rex app (#493). A focus of one
+   * fails as `rex focus` does.
+   */
+  readonly closedBlocks: Set<string>;
+  /** Set to make `blockOpen` fail, as when Rex cannot say. */
+  blockOpenFails: boolean;
   readonly peeks: Array<{
     readonly request: PeekRequest;
     readonly layout: LayoutCommand | undefined;
@@ -50,6 +57,8 @@ export const makeFakeLayout = (): FakeLayout => {
         fake.opens.length >= count ? Effect.void : Deferred.await(waiterFor(count)),
       ),
     focuses: [],
+    closedBlocks: new Set(),
+    blockOpenFails: false,
     peeks: [],
     onOpen: undefined,
     failWith: undefined,
@@ -70,9 +79,18 @@ export const makeFakeLayout = (): FakeLayout => {
           );
         }),
       focus: (block) =>
-        Effect.sync(() => {
+        Effect.suspend(() => {
           fake.focuses.push(block);
+          return fake.closedBlocks.has(block)
+            ? Effect.fail(new LayoutFailed({ detail: `block ${block} not found`, code: 3 }))
+            : Effect.void;
         }),
+      blockOpen: (block) =>
+        Effect.suspend(() =>
+          fake.blockOpenFails
+            ? Effect.fail(new LayoutFailed({ detail: "no Rex server is running" }))
+            : Effect.succeed(!fake.closedBlocks.has(block)),
+        ),
       peek: (request, layout) =>
         Effect.suspend(() => {
           fake.peeks.push({ request, layout });

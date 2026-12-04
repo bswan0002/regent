@@ -46,6 +46,8 @@ export interface CliOptions {
    * stdout are not a terminal, and a command that asks anything dies.
    */
   readonly terminal?: Terminal.Terminal;
+  /** Rex as the CLI asks it. Defaults to one that has every block open. */
+  readonly rex?: CliHost.CliHostShape["rex"];
 }
 
 const noTerminal = (what: string) =>
@@ -60,6 +62,9 @@ const NO_TERMINAL = Terminal.make({
   readLine: noTerminal("readLine"),
   display: () => noTerminal("display"),
 });
+
+/** Never the real Rex, which knows none of a test's blocks. */
+const EVERY_BLOCK_OPEN: CliHost.CliHostShape["rex"] = { blockOpen: () => Effect.succeed(true) };
 
 /** One line a command printed, and where. */
 export interface PrintedLine {
@@ -123,6 +128,7 @@ export const makeCli = (world: { readonly root: string; readonly stateDir: strin
             launcher,
             interactive: options.terminal !== undefined,
             ...(options.stdoutClosed === undefined ? {} : { stdoutClosed: options.stdoutClosed }),
+            rex: options.rex ?? EVERY_BLOCK_OPEN,
           }),
         ),
         Effect.provideService(Terminal.Terminal, options.terminal ?? NO_TERMINAL),

@@ -135,6 +135,7 @@ import { AttachAdapter, AttachEnded, attachEnded, detach } from "./detach.ts";
 import {
   decodeLayout,
   type LayoutExecutor,
+  type LayoutFailed,
   type LayoutRequest,
   NO_PROJECT_REX_SESSION,
   projectFor,
@@ -158,6 +159,8 @@ const ATTACH_OPEN_TIMEOUT_EFFECT = "attach.open-timeout";
 const ATTACH_WATCH_EFFECT = "attach.watch";
 /** At daemon start, watches every running attach, including one an older build left unwatched. */
 const ATTACH_WATCH_ALL = "attach.watch-all";
+/** The watch found a running attach's Rex block closed while its TUI runs on (#493). */
+const ATTACH_BLOCK_CLOSED = "attach.block-closed";
 
 const AttachRequested = eventDefinition("attach.requested", {
   payload: Schema.Struct({
@@ -220,6 +223,10 @@ const AttachWatchAll = commandOperation(ATTACH_WATCH_ALL, {
   payload: Schema.Struct({}),
   result: NoResult,
 });
+const AttachBlockClosed = commandOperation(ATTACH_BLOCK_CLOSED, {
+  payload: AttachIdPayload,
+  result: NoResult,
+});
 
 /** The open effect, and the timer that gives the attach up if its TUI is not running in time. */
 const openEffects = (attachId: string): ReadonlyArray<NewEffect> => [
@@ -232,8 +239,9 @@ const openEffects = (attachId: string): ReadonlyArray<NewEffect> => [
   },
 ];
 
-const watchEffect = (attachId: string, threadId?: string): NewEffect => ({
-  id: `effect:watch:${attachId}`,
+/** `again`: the watch after the first ended, which needs an id of its own. */
+const watchEffect = (attachId: string, threadId?: string, again?: "closing"): NewEffect => ({
+  id: `effect:watch:${attachId}${again === undefined ? "" : `:${again}`}`,
   type: ATTACH_WATCH_EFFECT,
   payload: { attachId, missed: false },
   delayMs: Duration.toMillis(PID_WATCH_INTERVAL),
@@ -389,6 +397,19 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     anyAttachment(threadId).pipe(
       Effect.map((row) => (row?.attach_id === attachId ? row : undefined)),
     );
+
+  /**
+   * Whether Rex has closed the block a running attach's TUI runs in, which only Rex knows: a
+   * close in the Rex app hangs up nothing for about a minute (#493). False while it is already
+   * closing, for a block regent does not know, and when Rex cannot say.
+   */
+  const blockClosed = (row: Decisions.AttachmentRow) =>
+    row.block === null || row.closing_by !== null
+      ? Effect.succeed(false)
+      : options.layout.blockOpen(row.block).pipe(
+          Effect.map((open) => !open),
+          Effect.orElseSucceed(() => false),
+        );
 
   /**
    * A wrapper report's attach. Once a wrapper has taken the attach (`attach.wrapper-ready`),
@@ -704,6 +725,19 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             SELECT thread_id, attach_id FROM attachments WHERE status = 'running'
           `;
           return { effects: running.map((row) => watchEffect(row.attach_id, row.thread_id)) };
+        }),
+      ),
+      // The human closed the TUI's tab, and Rex holds it so they can undo the close: its TUI runs
+      // on, unseen, until Rex frees it about a minute later. Closed is closed, so the TUI is closed
+      // as `regent detach` closes it, and its exit detaches the Thread at once. The watch goes on
+      // for a wrapper that never reports.
+      [ATTACH_BLOCK_CLOSED]: command(AttachBlockClosed, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const row = yield* attachmentById(threadId, payload.attachId);
+          if (row?.status !== "running" || row.closing_by !== null) return {};
+          yield* stage([newEvent(AttachClosing, { requestedBy: "human" })]);
+          return { effects: [watchEffect(row.attach_id, threadId, "closing")] };
         }),
       ),
       [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload, hook }, { now }) =>
@@ -1299,6 +1333,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 AND pid IS NOT NULL AND process_start IS NOT NULL
             `)[0];
             if (watched === undefined || isSameProcess(watched.pid, watched.process_start)) {
+              if (yield* blockClosed(row)) {
+                return {
+                  type: ATTACH_BLOCK_CLOSED,
+                  threadId,
+                  payload: { attachId: row.attach_id },
+                };
+              }
               return payload.missed
                 ? again(PID_WATCH_INTERVAL, { ...payload, missed: false })
                 : again(PID_WATCH_INTERVAL);
@@ -1321,9 +1362,19 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           ),
         ),
       }),
+      // A block the human closed cannot be focused, and needs no attention item: the attach's
+      // watch closes its TUI, and the CLI told whoever asked (#493).
       [ATTACH_FOCUS_EFFECT]: effect(Schema.Struct({ block: Schema.String }), {
         processBound: false,
-        execute: ({ payload }) => options.layout.focus(payload.block),
+        execute: ({ payload }): Effect.Effect<void, LayoutFailed> =>
+          options.layout.focus(payload.block).pipe(
+            Effect.catch((error) =>
+              options.layout.blockOpen(payload.block).pipe(
+                Effect.orElseSucceed(() => true),
+                Effect.flatMap((open) => (open ? Effect.fail(error) : Effect.void)),
+              ),
+            ),
+          ),
       }),
     },
     queries: {

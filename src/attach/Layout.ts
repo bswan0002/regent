@@ -59,6 +59,8 @@ export const decodeLayout = (stored: string | null): LayoutCommand | undefined =
 /** @public Part of the `LayoutExecutor` port, so fakes can name it. */
 export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFailed", {
   detail: Schema.String,
+  /** The command's exit code, when it exited with one. */
+  code: Schema.optionalKey(Schema.Number),
 }) {
   override get message(): string {
     return `The layout failed: ${this.detail}`;
@@ -89,6 +91,13 @@ export interface LayoutExecutor {
   /** Focuses the Rex block an attached Thread's TUI runs in. */
   readonly focus: (block: string) => Effect.Effect<void, LayoutFailed>;
   /**
+   * Whether Rex has the block open: false once Rex finds no open block with its id. A person who
+   * closes a tab in the Rex app can undo it for about a minute, and Rex keeps the tab's programs
+   * running, out of every window, until then (`client.undo_close`); the block is not open from
+   * the close on (#493). Fails when Rex cannot say, such as when no Rex server runs.
+   */
+  readonly blockOpen: (block: string) => Effect.Effect<boolean, LayoutFailed>;
+  /**
    * Opens peek: runs `peekLayout` to its exit, or, without one, starts `command` in a large
    * floating layer over the origin's window, which Rex closes when peek exits.
    */
@@ -102,6 +111,8 @@ export interface LayoutExecutor {
 export const NO_PROJECT_REX_SESSION = "regent";
 
 const COMMAND_TIMEOUT_MS = 30_000;
+/** `rex` exits with this code, and says "not found", when no open block or session has a target. */
+const REX_NOT_FOUND = 3;
 /** Peek's floating layer, as `[x, y, w, h]` fractions of its window. */
 const PEEK_BOUNDS = [0.05, 0.05, 0.9, 0.9];
 const OUTPUT_TAIL_CHARS = 2_000;
@@ -158,6 +169,7 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
         Effect.fail(
           new LayoutFailed({
             detail: `${[command, ...args.slice(0, 3)].join(" ")} ${how}${tail === "" ? "" : `: ${tail}`}`,
+            ...(code === null ? {} : { code }),
           }),
         ),
       );
@@ -262,6 +274,15 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     }),
     // Scoped by the block itself: rex otherwise looks in the caller's own session.
     focus: (block) => run(rex, ["focus", "-s", block, block]).pipe(Effect.asVoid),
+    // `block ls`, not `block inspect`: it is small, and scoping by the block finds it or fails.
+    blockOpen: (block) =>
+      run(rex, ["block", "ls", "-s", block, "--json"]).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => error.code === REX_NOT_FOUND && /not found/.test(error.detail),
+          () => Effect.succeed(false),
+        ),
+      ),
     peek: Effect.fn("RexLayout.peek")(function* (request, peekLayout) {
       if (peekLayout !== undefined) return yield* runCommand(peekLayout, request);
       if (request.origin === null) {
