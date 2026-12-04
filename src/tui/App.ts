@@ -25,7 +25,6 @@ import type { FleetEvent } from "../fleet/fleetStream.ts";
 import type { AttachStatus } from "./attach.ts";
 import {
   applyFleetEvent,
-  attachFailures,
   emptyFleet,
   fleetIn,
   type FleetState,
@@ -73,8 +72,6 @@ export interface AppProps {
   readonly now: () => number;
   /** How often the ages refresh, in milliseconds; 0 never. */
   readonly refreshMs?: number;
-  /** How long the fleet may lag an attach's reply, in milliseconds. */
-  readonly openingGraceMs?: number;
 }
 
 const STATE_COLORS: Readonly<Record<TurnState, string>> = {
@@ -125,30 +122,6 @@ const toggled = (set: ReadonlySet<string>, id: string, collapse: boolean) => {
   if (collapse) next.add(id);
   else next.delete(id);
   return next;
-};
-
-/** An attach whose layout is still running, and may yet fail. */
-interface Opening {
-  readonly threadId: string;
-  readonly name: string;
-  /** The status line's message, which its end replaces unless another message has. */
-  readonly message: string;
-  /** The `attach-failed` items open when it was asked, which are not its outcome. */
-  readonly earlierFailures: ReadonlySet<string>;
-  /**
-   * The fleet has caught up with the attach's reply: it showed the attach in progress, or
-   * `openingGraceMs` passed. Until then a headless Thread may be the fleet lagging the reply.
-   */
-  readonly caughtUp: boolean;
-}
-
-/** An older Daemon that leaves `attach` out (#210) shows only the Thread's mode. */
-const attachPhaseOf = (thread: FleetThread | undefined) => {
-  if (thread === undefined || thread.archivedAt !== null) return "gone";
-  if (thread.attach === undefined) return thread.mode === "attached" ? "in-progress" : "headless";
-  if (thread.attach === null) return "headless";
-  // `closing` is not the end: a layout's failure may yet follow it.
-  return thread.attach.status === "running" ? "running" : "in-progress";
 };
 
 interface Cells {
@@ -235,7 +208,6 @@ export const App = ({
   all,
   now,
   refreshMs = 5_000,
-  openingGraceMs = 2_000,
 }: AppProps) => {
   const { exit } = useApp();
   const { columns, rows: screenRows } = useWindowSize();
@@ -252,7 +224,8 @@ export const App = ({
   const [status, setStatus] = useState<string>("");
   const [ended, setEnded] = useState<string | null>(null);
   const [clock, setClock] = useState(now);
-  const [opening, setOpening] = useState<Opening | null>(null);
+  // What the latest attach put on the status line, which only its Thread's attach replaces.
+  const attachLine = useRef<{ readonly threadId: string; readonly message: string } | null>(null);
   const project = everyProject ? null : home;
   const narrow = columns < NARROW_BELOW;
 
@@ -272,38 +245,6 @@ export const App = ({
     const timer = setInterval(() => setClock(now()), refreshMs);
     return () => clearInterval(timer);
   }, [now, refreshMs]);
-
-  // A layout fails after the daemon's reply, so its failure arrives as an attention item.
-  useEffect(() => {
-    if (opening === null) return;
-    const failed = attachFailures(fleet, opening.threadId).find(
-      (id) => !opening.earlierFailures.has(id),
-    );
-    if (failed !== undefined) {
-      setOpening(null);
-      setStatus(fleet.attention.find((item) => item.id === failed)!.summary);
-      return;
-    }
-    const phase = attachPhaseOf(fleet.threads.find((thread) => thread.id === opening.threadId));
-    if (phase === "in-progress") {
-      if (!opening.caughtUp) setOpening({ ...opening, caughtUp: true });
-      return;
-    }
-    if (phase === "headless" && !opening.caughtUp) return;
-    setOpening(null);
-    const next = phase === "running" ? `Opened ${opening.name}.` : "";
-    setStatus((shown) => (shown === opening.message ? next : shown));
-  }, [fleet, opening]);
-
-  useEffect(() => {
-    if (opening === null || opening.caughtUp) return;
-    // @effect-diagnostics-next-line globalTimers:off -- A React effect's timer, cleared on unmount; no Effect runtime runs here.
-    const timer = setTimeout(
-      () => setOpening((shown) => (shown === opening ? { ...opening, caughtUp: true } : shown)),
-      openingGraceMs,
-    );
-    return () => clearTimeout(timer);
-  }, [opening, openingGraceMs]);
 
   const rows = useMemo(
     () => treeRows(fleet, { collapsed, collapsedProjects, expandedSettled, project }),
@@ -341,20 +282,18 @@ export const App = ({
   let listStart = 0;
 
   const open = (thread: FleetThread) => {
-    setOpening(null);
     setStatus(`Opening ${thread.name}…`);
-    const earlierFailures = new Set(attachFailures(fleet, thread.id));
-    void attach(thread).then((result) => {
-      setStatus(result.message);
-      if (result.opening) {
-        setOpening({
-          threadId: thread.id,
-          name: thread.name,
-          message: result.message,
-          earlierFailures,
-          caughtUp: false,
-        });
-      }
+    void attach(thread).then(({ message, opened }) => {
+      attachLine.current = { threadId: thread.id, message };
+      setStatus(message);
+      // A second Enter while it opens says `pending`, and this attach's end replaces that too.
+      void opened?.then((next) =>
+        setStatus((shown) =>
+          attachLine.current?.threadId === thread.id && shown === attachLine.current.message
+            ? next
+            : shown,
+        ),
+      );
     });
   };
 

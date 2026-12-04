@@ -10,7 +10,7 @@ import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
-import { ThreadAttach } from "../attach/operations.ts";
+import { AttachOpened, ThreadAttach } from "../attach/operations.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import * as HostProcess from "../HostProcess.ts";
@@ -110,6 +110,8 @@ export const tuiCommand = Command.make("tui", {
       });
       const attach = attachFromTui({
         dispatch: (threadId, payload) => daemon.dispatch(ThreadAttach, payload, { threadId }),
+        opened: (threadId, attachId) =>
+          daemon.subscribe(AttachOpened, { threadId, attachId }).pipe(Stream.runHead),
         origin: block,
       });
       const { settle, unsettle } = settleFromTui({

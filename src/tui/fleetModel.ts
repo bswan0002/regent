@@ -141,12 +141,6 @@ export const fleetIn = (state: FleetState, project: string | null): FleetState =
         ),
       };
 
-/** The ids of a Thread's open `attach-failed` items: its layout's failures. */
-export const attachFailures = (state: FleetState, threadId: string): ReadonlyArray<string> =>
-  state.attention
-    .filter((item) => item.kind === "attach-failed" && item.threadId === threadId)
-    .map((item) => item.id);
-
 /**
  * The rows shown: a heading per project, then its Threads depth first. Settled Threads fold
  * (#514): a parent's settled children into one line after the rest, and the project's settled
