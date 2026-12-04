@@ -4,12 +4,17 @@
  * rules that keep a hook's or an agent's detach off a TUI that is the user's. The fake layout records
  * each open, and `here` plays the wrapper's close and exit.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Spawns a TUI of the test's own.
+import * as NodeChildProcess from "node:child_process";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { processStart } from "../src/headless/processIdentity.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { type AttachSetupOptions, setupAttach, setupFamily } from "./attachFixture.ts";
+import { makeCli } from "./cliInProcess.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { rejected } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
@@ -271,6 +276,119 @@ describe("attach --no-focus", () => {
       yield* drain({ held: 1 });
       expect(layout.focuses).toEqual([]);
       expect(layout.opens).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+});
+
+/**
+ * A tab closed in the Rex app (#493): Rex holds its blocks, programs running, out of every window
+ * for about a minute so the close can be undone, and hangs up nothing until it frees them. Only
+ * Rex knows the block is closed, so the attach's watch asks it.
+ */
+describe("a TUI whose Rex block was closed", () => {
+  it.effect("is closed within the watch's interval, and its exit detaches the Thread", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread, attachRunning, drain } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const { wrapper } = yield* attachRunning(thread.id);
+      yield* drain();
+      layout.closedBlocks.add("block:test");
+      yield* TestClock.adjust("2 seconds");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("human");
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+
+      // The wrapper hung up the TUI, as Rex would have a minute later.
+      yield* wrapper.exited(129);
+      yield* drain();
+      expect(yield* regent.show(thread.id)).toMatchObject({ mode: "headless", attach: null });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is watched on after the close, so a TUI that dies unreported still detaches", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread, here, drain } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const wrapper = here(thread.id);
+      yield* wrapper.ready();
+      // A TUI of the test's own, which it ends without a report, as a wrapper killed with it.
+      const tui = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeChildProcess.spawn("sleep", ["60"], { stdio: "ignore" })),
+        (child) => Effect.sync(() => child.kill()),
+      );
+      yield* wrapper.startedAs(tui.pid!, processStart(tui.pid!)!);
+      yield* drain();
+      layout.closedBlocks.add("block:test");
+      yield* TestClock.adjust("2 seconds");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("human");
+
+      yield* Effect.callback<void>((resume) => {
+        tui.once("exit", () => resume(Effect.void));
+        tui.kill();
+      });
+      yield* drain({ advance: true });
+      expect(yield* regent.show(thread.id)).toMatchObject({ mode: "headless", attach: null });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stays attached while its block is open, or while Rex cannot say", () =>
+    Effect.gen(function* () {
+      const { layout, regent, idleThread, attachRunning, drain } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* attachRunning(thread.id);
+      yield* TestClock.adjust("10 seconds");
+      yield* drain();
+      layout.blockOpenFails = true;
+      yield* TestClock.adjust("10 seconds");
+      yield* drain();
+      const detail = yield* regent.show(thread.id);
+      expect(detail.mode).toBe("attached");
+      expect(detail.attach?.closingBy).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("makes `regent attach` say why it cannot focus it, and exit non-zero", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { layout, idleThread, attachRunning } = fixture;
+      const { thread } = yield* idleThread;
+      yield* attachRunning(thread.id);
+      const { run } = makeCli(fixture.dirs);
+      const asRex = { rex: layout.layout };
+      const open = yield* run(["attach", thread.id], asRex);
+      expect(open).toMatchObject({ code: 0, stderr: "" });
+      expect(open.stdout).toMatch(/already attached, in Rex block:test; focused its TUI/);
+
+      layout.closedBlocks.add("block:test");
+      for (const args of [
+        ["attach", thread.id],
+        ["attach", thread.id, "--here"],
+      ]) {
+        const closed = yield* run(args, asRex);
+        expect(closed.code).toBe(1);
+        expect(closed.stdout).toBe("");
+        expect(closed.stderr).toMatch(
+          /still attached to a TUI in Rex block:test, which was closed.*run regent attach again then/,
+        );
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gets no attention item when an attach tries to focus it", () =>
+    Effect.gen(function* () {
+      const { layout, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* attachRunning(thread.id);
+      layout.closedBlocks.add("block:test");
+      expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+        outcome: "focused",
+        block: "block:test",
+      });
+      // Past the focus's retries, which a failed focus runs before it raises an attention item.
+      yield* drain({ advance: true });
+      expect(layout.focuses).toEqual(["block:test"]);
+      expect(yield* regent.attention).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

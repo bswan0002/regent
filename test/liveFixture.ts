@@ -222,6 +222,8 @@ export interface LiveFixture {
   readonly appendProject: (name: string, toml: string) => void;
   /** The config directory, for files `config.toml` names. */
   readonly configDir: string;
+  /** The daemon's state directory. */
+  readonly stateDir: string;
   /** Runs `regent ... --json` and parses its output. */
   readonly regent: (...args: Array<string>) => Promise<any>;
   /** A temp folder outside every project, in the system's temp folder unless `parent` says. */
@@ -391,6 +393,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     appendProject: (name, toml) =>
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
     configDir,
+    stateDir,
     regent,
     scratch: (parent = NodeOS.tmpdir()) => mkdir(parent, "rgls-"),
     origin: () => startRex(NodeOS.homedir()),

@@ -5,6 +5,7 @@
  */
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import { type LayoutExecutor, makeRexLayout } from "../attach/Layout.ts";
 import { connectOrStart, type DaemonLauncher } from "../client/ensureDaemon.ts";
 import { defaultStateDir, type StatePaths, statePaths } from "../paths.ts";
 import { humanOnly, cliConnectOptions, refuseUnless, type ShellEnv } from "./shellIdentity.ts";
@@ -23,20 +24,24 @@ export interface CliHostShape {
    * says so only when written to. A command that runs until stopped, `list --watch`, ends here.
    */
   readonly stdoutClosed: Effect.Effect<void>;
+  /** Rex, for what only it knows: whether a block an attached Thread's TUI runs in is open. */
+  readonly rex: Pick<LayoutExecutor, "blockOpen">;
 }
 
 export class CliHost extends Context.Service<CliHost, CliHostShape>()("regent/cli/CliHost") {}
 
-/** `stdoutClosed` defaults to never: a test's console never closes. */
+/** `stdoutClosed` defaults to never: a test's console never closes. `rex` defaults to `rex` on PATH. */
 export const make = (
-  host: Omit<CliHostShape, "paths" | "interactive" | "stdoutClosed"> & {
+  host: Omit<CliHostShape, "paths" | "interactive" | "stdoutClosed" | "rex"> & {
     readonly interactive?: boolean;
     readonly stdoutClosed?: Effect.Effect<void>;
+    readonly rex?: CliHostShape["rex"];
   },
 ): CliHostShape => ({
   ...host,
   interactive: host.interactive ?? false,
   stdoutClosed: host.stdoutClosed ?? Effect.never,
+  rex: host.rex ?? makeRexLayout(),
   paths: statePaths(defaultStateDir(host.env)),
 });
 

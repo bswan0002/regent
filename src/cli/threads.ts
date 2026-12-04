@@ -151,6 +151,34 @@ class DryRunWithHere extends Schema.TaggedError<DryRunWithHere>()("DryRunWithHer
   }
 }
 
+/**
+ * The Thread is attached in a Rex block that Rex has closed (#493). A tab closed in the Rex app
+ * keeps its TUI running, unseen, so the close can be undone; the daemon's watch closes that TUI
+ * within seconds, and the Thread is headless once it exits.
+ */
+class AttachedInClosedBlock extends Schema.TaggedError<AttachedInClosedBlock>()(
+  "AttachedInClosedBlock",
+  { thread: Schema.String, block: Schema.String },
+) {
+  override get message(): string {
+    return `${this.thread} is still attached to a TUI in Rex ${this.block}, which was closed, so there is nothing to focus. Regent is closing that TUI, which detaches the Thread within a few seconds; run regent attach again then.`;
+  }
+}
+
+/** Fails when an attach found the Thread attached in a block that Rex no longer has open. */
+const refuseClosedBlock = Effect.fn("cli/threads.refuseClosedBlock")(function* (
+  attach: AttachResult,
+) {
+  if (attach.block === undefined) return;
+  if (attach.outcome !== "focused" && attach.outcome !== "attached") return;
+  const { rex } = yield* CliHost;
+  // When Rex cannot say, the daemon's answer stands.
+  const open = yield* rex.blockOpen(attach.block).pipe(Effect.orElseSucceed(() => true));
+  if (!open) {
+    return yield* new AttachedInClosedBlock({ thread: attach.thread, block: attach.block });
+  }
+});
+
 /** A text given as `-` found stdin empty or unreadable, or `-` came with other text. */
 class InvalidStdinText extends Schema.TaggedError<InvalidStdinText>()("InvalidStdinText", {
   reason: Schema.String,
@@ -221,6 +249,7 @@ const runHere = Effect.fn("cli/threads.runHere")(function* (
   const { env, paths } = yield* CliHost;
   const claimed = yield* claimAsked(daemon, threadId, attach, ownBlock(env));
   if (claimed._tag === "Elsewhere") {
+    yield* refuseClosedBlock(claimed.attach);
     return yield* json ? printJson(claimed.attach) : Console.log(describeAttach(claimed.attach));
   }
   const exit = yield* runTui(paths, claimed);
@@ -950,6 +979,7 @@ const attachCommand = Command.make("attach", {
             return yield* withDaemon((daemon) => runHere(daemon, target.id, attached, flags.json));
           }
           const { attached } = yield* asCommand(verbs.attach({ thread, origin, focus }));
+          yield* refuseClosedBlock(attached);
           if (flags.json) return yield* printJson(attached);
           yield* Console.log(describeAttach(attached));
         }),
