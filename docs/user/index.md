@@ -2,8 +2,8 @@
 layout: home
 pageClass: rg-home
 charter:
-  title: Rex is king. Regent rules while you're away.
-  lede: Your coding agents live in Rex. When you step away, Regent keeps them working, and when you come back, it hands each one back to you in its own TUI.
+  title: Run coding agents in the background. Take over in their own TUI.
+  lede: Regent runs Claude Code, pi, and Codex agents with no window open. Attach to one, and its own TUI opens in Rex with the whole conversation. Close it, and the agent keeps working.
   actions:
     - theme: brand
       text: Get started
@@ -24,9 +24,7 @@ articles:
 
 ## One Thread, two Modes
 
-Regent is for developers who run several coding agents at once, with Claude Code, pi, or Codex, in [Rex](https://superlogical.com/rex), the terminal multiplexer. Rex is where you work. Regent is what works while you don't.
-
-You start a Thread with a task, and Regent runs it Headless, with no TUI. When you want to take over, you Attach, and the Harness's TUI opens in a Rex tab with the conversation so far. When you close the TUI, the Thread Detaches and goes back to Headless. Peek shows you what a Thread is doing without changing it, usually while it runs Headless.
+Regent is for developers who run several coding agents at once, with Claude Code, pi, or Codex, in [Rex](https://superlogical.com/rex), the terminal multiplexer. You start a Thread with a task, and Regent runs it Headless, with no TUI. When you want to take over, you Attach, and the Harness's TUI opens in a Rex tab with the conversation so far. When you close the TUI, the Thread Detaches and goes back to Headless. Peek shows you what a Thread is doing without changing it, usually while it runs Headless.
 
 <figure class="mode-diagram">
 <svg viewBox="0 0 640 300" role="img" aria-labelledby="mode-diagram-title mode-diagram-desc" xmlns="http://www.w3.org/2000/svg">
