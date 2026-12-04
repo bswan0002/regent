@@ -6,6 +6,8 @@
  * After t3code's "Update everything" and `servicePreflight.ts`, at main fc5ddf3d: the `.repos`
  * pin, 73c1866, predates both. t3code has no attached TUI.
  */
+import * as Clock from "effect/Clock";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
@@ -28,6 +30,16 @@ export class DaemonRestartRefused extends Schema.TaggedError<DaemonRestartRefuse
 ) {
   override get message(): string {
     return `Regent did not restart the daemon, which keeps running: ${this.reason}.`;
+  }
+}
+
+/** The new daemon does not list every delivering Message, so a stuck one could go unseen. */
+class StuckCheckUnsupported extends Schema.TaggedError<StuckCheckUnsupported>()(
+  "StuckCheckUnsupported",
+  {},
+) {
+  override get message(): string {
+    return "the daemon runs a build older than this CLI, which does not list every Message still delivering";
   }
 }
 
@@ -58,7 +70,73 @@ export type RestartOutcome =
       readonly to: DaemonIdentity;
       /** Threads whose sent deliveries did not settle before the old daemon stopped (#384). */
       readonly unsettled: ReadonlyArray<string>;
+      /** Attached Threads the new daemon left a delivery stuck on (#553, #555). */
+      readonly stuck: ReadonlyArray<StuckDelivery>;
+      /** Why the new daemon's attached deliveries could not be checked, when they could not. */
+      readonly stuckCheckFailed?: string;
     };
+
+/**
+ * A Message still `delivering` to an attached Thread that nothing can settle (#553): its TUI's
+ * adapter is not connected, or no turn runs to read it. It holds every Message behind it.
+ */
+export interface StuckDelivery {
+  /** The Thread, as `project/name`. */
+  readonly thread: string;
+  readonly message: string;
+  /** Why nothing settles it. */
+  readonly reason: "no-adapter" | "no-turn";
+}
+
+/** What `stuckDeliveries` reads of a Thread. */
+interface AttachedState {
+  readonly project: string;
+  readonly name: string;
+  readonly mode: ThreadDetail["mode"];
+  /** Newest first: an open turn is the newest. Not `turnState`, which an unread delivery alone makes `working`. */
+  readonly recentTurns: ReadonlyArray<Pick<ThreadDetail["recentTurns"][number], "status">>;
+  readonly attach: { readonly adapter: boolean } | null;
+  /** Every Message still delivering (#586), which `recentMessages` can leave out. */
+  readonly deliveringIds: ReadonlyArray<string>;
+}
+
+/**
+ * The deliveries nothing can settle, as `StuckDelivery` describes. One taken into a running turn
+ * with the adapter connected is in flight: it settles when the turn ends.
+ */
+export const stuckDeliveries = (
+  threads: ReadonlyArray<AttachedState>,
+): ReadonlyArray<StuckDelivery> =>
+  threads.flatMap((thread) => {
+    if (thread.mode !== "attached") return [];
+    const reason =
+      thread.attach?.adapter !== true
+        ? ("no-adapter" as const)
+        : thread.recentTurns[0]?.status === "open"
+          ? undefined
+          : ("no-turn" as const);
+    if (reason === undefined) return [];
+    return thread.deliveringIds.map((message) => ({ thread: label(thread), message, reason }));
+  });
+
+/** One line per stuck delivery, and what frees it, for a person. */
+export const describeStuck = (stuck: ReadonlyArray<StuckDelivery>): ReadonlyArray<string> =>
+  stuck.length === 0
+    ? []
+    : [
+        ...stuck.map(
+          ({ thread, message, reason }) =>
+            `stuck: ${thread}: Message ${message} is still delivering, ${reason === "no-adapter" ? "but the TUI's adapter has not reconnected" : "with no turn running to read it"}, and holds the Messages behind it.`,
+        ),
+        "Run `regent daemon restart` again, which frees a stuck delivery (#553).",
+      ];
+
+/**
+ * How long the new daemon has to settle the deliveries its adapters reconnect to, before a
+ * restart reports one stuck: a reconnecting TUI reads a pushed Message within seconds.
+ */
+export const STUCK_GRACE = Duration.seconds(30);
+const STUCK_POLL = Duration.seconds(1);
 
 const identity = ({ pid, protocol, build }: DaemonIdentity): DaemonIdentity => ({
   pid,
@@ -87,7 +165,7 @@ const refuseNewer = (daemon: Versions, client: Versions) =>
   daemon.protocol > client.protocol || orderBuilds(daemon.build, client.build) === "newer"
     ? Effect.fail(
         new DaemonRestartRefused({
-          reason: `it runs a newer version (protocol ${daemon.protocol}, build ${describeBuild(daemon.build)}) than this CLI (protocol ${client.protocol}, build ${describeBuild(client.build)}). Run \`regent daemon restart\` from the checkout or install that runs it`,
+          reason: `it runs a newer version (protocol ${daemon.protocol}, build ${describeBuild(daemon.build)}) than this CLI (protocol ${client.protocol}, build ${describeBuild(client.build)}). Run \`regent daemon restart\` from the checkout or install that runs it, or add --downgrade to move it to this CLI's version`,
         }),
       )
     : Effect.void;
@@ -166,6 +244,54 @@ const preflight = (paths: StatePaths) =>
     ),
   );
 
+/** The attached Threads' deliveries that nothing can settle now. */
+const stuckNow = Effect.fn("restartDaemon.stuckNow")(function* (daemon: DaemonClient.DaemonClient) {
+  const list = yield* daemon.query(ThreadList, { all: true, settled: true });
+  const attached = yield* Effect.forEach(
+    list.threads.filter((thread) => thread.mode === "attached"),
+    (thread) => daemon.query(ThreadShow, { ref: thread.id }),
+  );
+  const read: Array<AttachedState> = [];
+  for (const detail of attached) {
+    // A daemon older than #586, as one that won the start may be, shows only recent Messages.
+    if (detail.deliveringIds === undefined) return yield* new StuckCheckUnsupported();
+    read.push({ ...detail, deliveringIds: detail.deliveringIds });
+  }
+  return stuckDeliveries(read);
+});
+
+/**
+ * Waits up to `grace` for the new daemon's attached deliveries to settle, and returns those that
+ * did not, or why it could not read them.
+ */
+const awaitAttachedDeliveries = Effect.fn("restartDaemon.awaitAttachedDeliveries")(function* (
+  daemon: DaemonClient.DaemonClient,
+  grace: Duration.Duration,
+) {
+  const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(grace);
+  for (;;) {
+    const read = yield* Effect.result(stuckNow(daemon));
+    const settled = read._tag === "Success" && read.success.length === 0;
+    if (settled || (yield* Clock.currentTimeMillis) >= deadline) {
+      return read._tag === "Success"
+        ? { stuck: read.success }
+        : { stuck: [], stuckCheckFailed: read.failure.message };
+    }
+    yield* Effect.sleep(STUCK_POLL);
+  }
+});
+
+export interface RestartSettings {
+  readonly launcher?: DaemonLauncher;
+  /** How long attached deliveries get to settle on the new daemon (`STUCK_GRACE`). */
+  readonly grace?: Duration.Duration;
+  /**
+   * Move a daemon that runs a newer build or protocol to this CLI's, as to roll back an upgrade
+   * (#555). The database check still refuses a database this build cannot run on.
+   */
+  readonly downgrade?: boolean;
+}
+
 /**
  * Restarts the daemon onto this CLI's build. `announce` hears the plan once the checks pass,
  * before the stop.
@@ -174,8 +300,9 @@ export const restartDaemon = Effect.fn("restartDaemon")(function* (
   paths: StatePaths,
   options: Connection.ConnectOptions,
   announce: (plan: RestartPlan) => Effect.Effect<void>,
-  launcher: DaemonLauncher = processLauncher,
+  settings: RestartSettings = {},
 ) {
+  const { launcher = processLauncher, grace = STUCK_GRACE, downgrade = false } = settings;
   const client: Versions = {
     protocol: options.protocol ?? currentVersions.protocol,
     build: options.build ?? currentVersions.build,
@@ -187,7 +314,7 @@ export const restartDaemon = Effect.fn("restartDaemon")(function* (
   let plan: RestartPlan | undefined;
   let unsettled: ReadonlyArray<string> = [];
   if (running._tag === "Success") {
-    yield* refuseNewer(running.success.welcome, client);
+    if (!downgrade) yield* refuseNewer(running.success.welcome, client);
     plan = yield* planFor(DaemonClient.make(running.success));
   } else {
     const failure = running.failure;
@@ -196,7 +323,7 @@ export const restartDaemon = Effect.fn("restartDaemon")(function* (
       failure.error.code === "protocol_mismatch" &&
       failure.daemon !== undefined
     ) {
-      yield* refuseNewer(failure.daemon, client);
+      if (!downgrade) yield* refuseNewer(failure.daemon, client);
       plan = yield* planAcrossProtocols(paths, failure.daemon);
     } else if (failure._tag !== "DaemonUnreachable") {
       return yield* failure;
@@ -215,8 +342,10 @@ export const restartDaemon = Effect.fn("restartDaemon")(function* (
       );
     if (stopped._tag === "Stopped") unsettled = stopped.unsettled;
   }
-  const to = identity((yield* connectOrStart(paths, { ...options, ...client }, launcher)).welcome);
-  return plan === undefined
-    ? ({ _tag: "Started", to } satisfies RestartOutcome)
-    : ({ _tag: "Restarted", plan, to, unsettled } satisfies RestartOutcome);
+  const daemon = yield* connectOrStart(paths, { ...options, ...client }, launcher);
+  const to = identity(daemon.welcome);
+  if (plan === undefined) return { _tag: "Started", to } satisfies RestartOutcome;
+  const deliveries =
+    plan.attached.length === 0 ? { stuck: [] } : yield* awaitAttachedDeliveries(daemon, grace);
+  return { _tag: "Restarted", plan, to, unsettled, ...deliveries } satisfies RestartOutcome;
 });

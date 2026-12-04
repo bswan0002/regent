@@ -338,6 +338,18 @@ export const SettlePlan = Schema.Union([
     putBack: Schema.Array(Schema.String),
     detail: Schema.String,
   }),
+  Schema.Struct({
+    /**
+     * The TUI still runs, and was handed these deliveries, which no turn of its took (#560): a
+     * crash cut their push, or no report of the turn that read them reached regent. The Thread
+     * stays attached, and its verdict sends what waits through the TUI's adapter.
+     */
+    after: Schema.Literal("attached"),
+    /** The TUI's lease generation. */
+    generation: Schema.String,
+    deliveryIds: Schema.Array(Schema.String),
+    detail: Schema.String,
+  }),
 ]);
 export type SettlePlan = typeof SettlePlan.Type;
 /**

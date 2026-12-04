@@ -12,7 +12,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodePerfHooks from "node:perf_hooks";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { BUILD_VERSION } from "../src/protocol.ts";
 import { BIN } from "./cliProcess.ts";
 import {
   CLAUDE_MODEL,
@@ -49,14 +48,7 @@ describe.skipIf(!LIVE)("attaching a Thread mid tool call, live", () => {
   const runningTool = (ref: string) =>
     new Promise<string | undefined>((resolve, reject) => {
       const peek = NodeChildProcess.spawn(process.execPath, [BIN, "peek", ref, "--json"], {
-        env: {
-          ...process.env,
-          REGENT_THREAD: "",
-          REGENT_TOKEN: "",
-          REGENT_STATE_DIR: live.stateDir,
-          REGENT_CONFIG_DIR: live.configDir,
-          REGENT_BUILD: BUILD_VERSION,
-        },
+        env: live.env,
         stdio: ["ignore", "pipe", "ignore"],
       });
       let buffer = "";

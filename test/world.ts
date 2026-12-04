@@ -120,6 +120,8 @@ export interface WorldOptions {
   readonly versions?: Versions;
   /** A smaller engine stream buffer, for a reader that falls behind. */
   readonly streamBuffer?: number;
+  /** Plays a daemon run from this root, such as an installed build (#555, #590). */
+  readonly daemonRoot?: string;
 }
 
 /**
@@ -273,6 +275,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       modules: [...modules, notifier.module],
       ...versions,
       ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
+      ...(options.daemonRoot === undefined ? {} : { root: options.daemonRoot }),
     });
     const client = yield* connect(daemon.socketPath, options.versions);
 

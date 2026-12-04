@@ -13,6 +13,9 @@
  * `wt` reads a scratch Worktrunk config whose worktrees land in a temp folder, never the user's
  * own config and `~/wt` (#498).
  *
+ * Its daemon starts as one a Rex action starts (#556): the CLIs the fixture runs get
+ * `outsideTerminalEnv`, not the environment of the pane or shell that runs the suite.
+ *
  * Prior art: t3code has no live suite. It tests its provider adapters by replaying recorded
  * provider transcripts (`packages/provider-testing/src/replayTranscript.ts`, commit 73c1866).
  * regent's handoffs depend on the real TUIs and on Rex, which a recording cannot stand in for,
@@ -26,12 +29,29 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import { expect } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
-import { resolveLaunchCommand } from "../src/harness/executable.ts";
+import {
+  buildEnvironmentCaptureCommand,
+  extractEnvironmentValues,
+  loginShell,
+} from "../src/daemon/loginShellPath.ts";
+import { findOnPath } from "../src/doctor/probe.ts";
+import { mergePathEntries } from "../src/env.ts";
+import * as HostProcess from "../src/HostProcess.ts";
+import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
-import { BIN, runCli } from "./cliProcess.ts";
+import type { MessageView, TurnView } from "../src/threads/operations.ts";
+import { BIN, type CliRun, runCli } from "./cliProcess.ts";
+import { turnAfter } from "./liveTurns.ts";
 import { removeOnExit } from "./onExit.ts";
-import { newScratchRexSession, rex, rexSessionIds, type ScratchRexSession } from "./rexScratch.ts";
+import {
+  newScratchRexSession,
+  REX,
+  rex,
+  rexSessionIds,
+  type ScratchRexSession,
+} from "./rexScratch.ts";
 
 export const LIVE = process.env["REGENT_LIVE"] === "1";
 
@@ -51,7 +71,42 @@ export const piDefaultModel = (): string => {
   return `${settings.defaultProvider}/${settings.defaultModel}`;
 };
 
-export { rex };
+export { REX, rex };
+
+/** The PATH launchd gives an app it starts, such as Rex: no login shell has run. */
+const LAUNCHD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/**
+ * What launchd sets for an app, which a process the app starts inherits. `REX_SERVER` is not
+ * launchd's, but names the Rex server the suite's scratch sessions are on, which the daemon's
+ * layouts must reach.
+ */
+const SESSION_VARIABLES = [
+  "REX_SERVER",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "LANG",
+  "SSH_AUTH_SOCK",
+  "__CF_USER_TEXT_ENCODING",
+];
+
+/**
+ * The environment of a CLI a Rex action starts (#556), and so of the daemon it starts: launchd's
+ * PATH and session variables, and nothing a terminal or Rex pane added, such as `REX_BIN_DIR`'s
+ * `rex` (#534). The daemon then puts its login shell's PATH first (#480). `REGENT_TEST_RUNNER_PID`
+ * (`vite.config.ts`) goes too, so the daemon stops when the run does (#371).
+ */
+export const outsideTerminalEnv = (): Record<string, string> => {
+  const env: Record<string, string> = { PATH: LAUNCHD_PATH };
+  for (const name of [...SESSION_VARIABLES, "REGENT_TEST_RUNNER_PID"]) {
+    const value = process.env[name];
+    if (value !== undefined && value !== "") env[name] = value;
+  }
+  return env;
+};
 
 const rexLabels = () =>
   rex("ls")
@@ -218,11 +273,32 @@ export interface LiveFixture {
     parent?: string,
   ) => string;
   /**
+   * Every variable of each process the fixture runs, and of the daemon they start:
+   * `outsideTerminalEnv`, then the fixture's own.
+   */
+  readonly env: Readonly<Record<string, string>>;
+  /** Runs `regent` with `args`, in `env` alone, and returns how it ended. */
+  readonly cli: (args: ReadonlyArray<string>, cwd?: string) => Promise<CliRun>;
+  /**
    * Stops the daemon, so the next command starts one with `env` added to its own, which every
    * headless process it launches inherits.
    */
   readonly restartDaemonWith: (env: Readonly<Record<string, string>>) => Promise<void>;
-  /** Adds TOML to a project's file. */
+  /**
+   * A role's `[launch.env]` table, as TOML, whose PATH finds the `pi` that loads only regent's
+   * extension (`piWithRegentOnly`). `project` writes it for `general`; a test that adds a pi role
+   * adds it too.
+   */
+  readonly piShimLaunchEnv: (role: string) => string;
+  /** The pid of each pi the shim started. */
+  readonly piShimPids: () => ReadonlyArray<number>;
+  readonly daemonLog: () => string;
+  /**
+   * Stops the daemon, so the next one reads its PATH from a scripted login shell that prints
+   * `path`, then Node's and launchd's, instead of the user's (`../src/daemon/loginShellPath.ts`).
+   */
+  readonly restartDaemonWithLoginPath: (path: ReadonlyArray<string>) => Promise<void>;
+  /** Adds TOML to a project's file, after its `[defaults]` table. */
   readonly appendProject: (name: string, toml: string) => void;
   /** The config directory, for files `config.toml` names. */
   readonly configDir: string;
@@ -264,24 +340,60 @@ export interface LiveFixture {
   readonly cleanup: () => Promise<void>;
 }
 
+/** The shim's log: the pid of each run, which `exec` keeps as pi's. pi sets its process title, so its argv is no evidence. */
+const shimRuns = (dir: string) => NodePath.join(dir, "runs");
+
 /**
- * A PATH whose `pi` loads regent's adapter and none of the user's pi extensions (#396). pi awaits each
- * extension's `agent_end` handler before it reports `agent_end` (`AgentSession._handleAgentEvent`,
- * pi 1.8.0), so an extension's slow handler holds every turn open: the user's `sounds` extension runs
- * `afplay` with no timeout, in RPC mode too. It put a 2 s gap between `turn_end` and `agent_end`
- * in every turn, the window where #396 saw gaps of 6 s to 175 s.
+ * Writes into `dir` a `pi` that loads regent's adapter and none of the user's pi extensions, and
+ * returns `dir`. pi awaits each extension's `agent_end` handler before it reports `agent_end`
+ * (pi 1.8.0), so the user's `sounds` extension held every turn open on `afplay` (#396). Their
+ * codex-conversion extension also starts turns no delivery started (`origin: harness`): when an
+ * interrupted `sleep` ends with pi idle, it sends the result with `triggerTurn` (#565).
  *
- * The shim is first on the daemon's PATH, where both a headless launch and attach find `pi`
- * (`resolveLaunchCommand`). `--no-extensions` stops discovery only, so the `-e` regent adds still
- * loads. A role cannot pass it: `PI_ROLE_LAUNCH` reserves it.
+ * `dir` goes first on the daemon's PATH and on each fixture project's `general` role's
+ * `[launch.env]` PATH (`piShimLaunchEnv`). The role's goes before the daemon's login-shell PATH
+ * (#480, `threadEnv`), so a `pi` there cannot win. `--no-extensions` stops discovery only, so the
+ * `-e` regent adds still loads; a role cannot pass it, as `PI_ROLE_LAUNCH` reserves it.
+ *
+ * The shim wraps the `pi` the daemon would run: the first on the login shell's PATH, else on this
+ * process's, which a shell outside Rex may lack (#556).
  */
 const piWithRegentOnly = (dir: string): string => {
-  const pi = resolveLaunchCommand("pi", {});
-  if (NodePath.isAbsolute(pi)) {
+  const pi = findOnPath("pi", { PATH: mergePathEntries(loginShellPath(), process.env["PATH"]) });
+  if (pi !== undefined) {
     const shim = NodePath.join(dir, "pi");
-    NodeFS.writeFileSync(shim, `#!/bin/sh\nexec '${pi}' --no-extensions "$@"\n`, { mode: 0o755 });
+    NodeFS.writeFileSync(
+      shim,
+      `#!/bin/sh\necho $$ >> '${shimRuns(dir)}'\nexec '${pi}' --no-extensions "$@"\n`,
+      { mode: 0o755 },
+    );
   }
-  return [dir, process.env["PATH"] ?? ""].join(NodePath.delimiter);
+  return dir;
+};
+
+/**
+ * The user's login shell's PATH, read as the daemon reads it at its start
+ * (`../src/daemon/loginShellPath.ts`), or undefined when the shell fails or prints none.
+ */
+const loginShellPath = (): string | undefined => {
+  const platform = Effect.runSync(Effect.service(HostProcess.Platform));
+  const shell = loginShell(platform, process.env, NodeOS.userInfo().shell ?? undefined);
+  if (shell === undefined) return undefined;
+  try {
+    const output = NodeChildProcess.execFileSync(
+      shell,
+      ["-ilc", buildEnvironmentCaptureCommand(shell, ["PATH"], LAUNCHD_PATH)],
+      {
+        encoding: "utf8",
+        env: outsideTerminalEnv(),
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5_000,
+      },
+    );
+    return extractEnvironmentValues(output, ["PATH"]).PATH;
+  } catch {
+    return undefined;
+  }
 };
 
 /** What a temp folder leaves behind: itself and the harnesses' transcripts of it. */
@@ -332,13 +444,17 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   const configDir = mkdir(NodeOS.tmpdir(), "rglc-");
   NodeFS.mkdirSync(NodePath.join(configDir, "projects"));
   const worktrunk = scratchWorktrunk(mkdir(NodeOS.tmpdir(), "rglw-"));
+  const piShim = piWithRegentOnly(mkdir(NodeOS.tmpdir(), "rglb-"));
+  const piShimLaunchEnv = (role: string) =>
+    `[roles.${role}.launch.env]\nPATH = ${JSON.stringify(piShim)}\n`;
   // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
   // the daemon, which refuses them while it is busy (#193).
   const env: Record<string, string> = {
+    ...outsideTerminalEnv(),
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
     REGENT_BUILD: BUILD_VERSION,
-    PATH: piWithRegentOnly(mkdir(NodeOS.tmpdir(), "rglb-")),
+    PATH: [piShim, LAUNCHD_PATH].join(NodePath.delimiter),
     ...worktrunk.env,
   };
   const rexSession = `regent-live-${label}-${process.pid}`;
@@ -349,8 +465,10 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     return started.firstBlock;
   };
 
+  const cli = (args: ReadonlyArray<string>, cwd?: string) =>
+    runCli(args, env, cwd, { inherit: false });
   const regentIn = async (cwd: string | undefined, ...args: Array<string>) => {
-    const run = await runCli([...args, "--json"], env, cwd);
+    const run = await cli([...args, "--json"], cwd);
     expect(run.stderr).toBe("");
     return JSON.parse(run.stdout);
   };
@@ -372,7 +490,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
    */
   const peekTool = (ref: string) => {
     const peek = NodeChildProcess.spawn(process.execPath, [BIN, "peek", ref, "--json"], {
-      env: { ...process.env, REGENT_THREAD: "", REGENT_TOKEN: "", ...env },
+      env,
       stdio: ["ignore", "pipe", "ignore"],
     });
     let onReady = () => {};
@@ -419,21 +537,67 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     return thread.recentTurns[0];
   };
 
+  /**
+   * Waits until the first turn after `after` that the harness did not start by itself
+   * (`turnAfter`) is open, or has ended; returns it.
+   */
+  const nonHarnessTurn = async (
+    ref: string,
+    after: string | undefined,
+    until: "open" | "ended",
+  ) => {
+    let found: TurnView | undefined;
+    const reached = async () => {
+      found = turnAfter<TurnView>((await show(ref)).recentTurns, after);
+      return found !== undefined && (until === "open") === (found.status === "open");
+    };
+    await expect.poll(reached, POLL).toBe(true);
+    return found!;
+  };
+  const messageById = async (ref: string, id: string): Promise<MessageView | undefined> =>
+    (await show(ref)).recentMessages.find((candidate: MessageView) => candidate.id === id);
+
   return {
     rexSession,
     project: (name, defaults, parent = NodePath.join(NodeOS.homedir(), "Dev")) => {
       const root = mkdir(parent, `regent-live-${label}-`);
       NodeFS.writeFileSync(
         NodePath.join(configDir, "projects", `${name}.toml`),
-        `root = "${root}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "${defaults.harness}"\n${defaults.model === undefined ? "" : `model = "${defaults.model}"\n`}`,
+        `root = "${root}"\nrex_session = "${rexSession}"\n${piShimLaunchEnv("general")}[defaults]\nharness = "${defaults.harness}"\n${defaults.model === undefined ? "" : `model = "${defaults.model}"\n`}`,
       );
       startRex(root);
       return root;
     },
+    env,
+    cli,
     restartDaemonWith: async (added) => {
       // None may run yet.
-      await runCli(["daemon", "stop"], env);
+      await cli(["daemon", "stop"]);
       Object.assign(env, added);
+    },
+    piShimLaunchEnv,
+    piShimPids: () =>
+      NodeFS.existsSync(shimRuns(piShim))
+        ? NodeFS.readFileSync(shimRuns(piShim), "utf8").split("\n").filter(Boolean).map(Number)
+        : [],
+    daemonLog: () => {
+      const log = statePaths(stateDir).log;
+      return NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8") : "";
+    },
+    restartDaemonWithLoginPath: async (path) => {
+      // Node by itself, for pi's launcher: its folder may hold other tools.
+      const node = mkdir(NodeOS.tmpdir(), "rgln-");
+      NodeFS.symlinkSync(process.execPath, NodePath.join(node, "node"));
+      const loginPath = [...path, node, LAUNCHD_PATH].join(NodePath.delimiter);
+      // Named `sh`, so the daemon captures its PATH the POSIX way.
+      const shell = NodePath.join(mkdir(NodeOS.tmpdir(), "rgls-"), "sh");
+      NodeFS.writeFileSync(
+        shell,
+        `#!/bin/sh\nPATH='${loginPath}'\nexport PATH\nexec /bin/sh -c "$2"\n`,
+        { mode: 0o755 },
+      );
+      await cli(["daemon", "stop"]);
+      env["SHELL"] = shell;
     },
     appendProject: (name, toml) =>
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
@@ -460,10 +624,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       await expect.poll(opened, { ...POLL, interval: 20 }).toBe(true);
       const steer = await regent("send", ref, "--mode", "steer", "Say OK, then go on.");
       expect(steer).toMatchObject({ outcome: "steer-requested" });
-      const message = async () =>
-        (await show(ref)).recentMessages.find(
-          (candidate: { id: string }) => candidate.id === steer.messageId,
-        );
+      const message = () => messageById(ref, steer.messageId);
       const ended = await turnEnded(ref, before);
       expect(ended, JSON.stringify(await show(ref))).toMatchObject({ status: "completed" });
       await expect.poll(message, POLL).toMatchObject({ outcome: "steered", status: "delivered" });
@@ -478,39 +639,41 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     steerAndInterrupt: async (ref, longTurn) => {
       // Headless, the steer waits for the turn's tool to start, so it lands mid-tool (`steerEarly`
       // covers one sent as the turn opens). Attached, peek has no tool activity to wait for.
+      // Turns are found by id and origin, not by place: the harness may start its own (#585).
       const headless = (await show(ref)).mode === "headless";
       const steered = await mark(ref);
       const tool1 = headless ? peekTool(ref) : undefined;
       await tool1?.ready;
       await regent("send", ref, longTurn(15));
-      await (tool1?.started ?? turnOpened(ref, steered));
+      await (tool1?.started ?? nonHarnessTurn(ref, steered, "open"));
       // A steer counts once the harness echoes it (amendment 3 of #1), which may land just
       // after its turn ends.
       const steer = await regent("send", ref, "--mode", "steer", "Say OK, then go on.");
       expect(steer).toMatchObject({ outcome: "steer-requested" });
-      const message = async () =>
-        (await show(ref)).recentMessages.find(
-          (candidate: { id: string }) => candidate.id === steer.messageId,
-        );
-      await expect.poll(message, POLL).toMatchObject({ outcome: "steered", status: "delivered" });
-      const steeredTurn = await turnEnded(ref, steered);
+      await expect
+        .poll(() => messageById(ref, steer.messageId), POLL)
+        .toMatchObject({ outcome: "steered", status: "delivered" });
+      const steeredTurn = await nonHarnessTurn(ref, steered, "ended");
       expect(steeredTurn, JSON.stringify(await show(ref))).toMatchObject({ status: "completed" });
 
       // Claude Code refuses a standalone `sleep` much past 20 s.
-      const interrupted = await mark(ref);
       const tool2 = headless ? peekTool(ref) : undefined;
       await tool2?.ready;
       await regent("send", ref, longTurn(20));
-      await (tool2?.started ?? turnOpened(ref, interrupted));
-      expect(
-        await regent("send", ref, "--mode", "interrupt", "Reply with just: after"),
-      ).toMatchObject({ outcome: "interrupt-requested" });
-      const next = await turnEnded(ref, interrupted, 2);
+      // A harness turn's tool may end peek's wait too, so the interrupt also waits for this turn.
+      await tool2?.started;
+      const interrupted = (await nonHarnessTurn(ref, steeredTurn.id, "open")).id;
+      const interrupt = await regent("send", ref, "--mode", "interrupt", "Reply with just: after");
+      expect(interrupt).toMatchObject({ outcome: "interrupt-requested" });
+      const next = await nonHarnessTurn(ref, interrupted, "ended");
       const thread = await show(ref);
       const why = JSON.stringify(thread);
       expect(next, why).toMatchObject({ status: "completed" });
-      expect(thread.recentTurns[1], why).toMatchObject({ status: "interrupted" });
-      expect(thread.recentMessages[0], why).toMatchObject({
+      expect(
+        thread.recentTurns.find((turn: TurnView) => turn.id === interrupted),
+        why,
+      ).toMatchObject({ status: "interrupted" });
+      expect(await messageById(ref, interrupt.messageId), why).toMatchObject({
         outcome: "interrupted",
         status: "delivered",
       });
@@ -531,7 +694,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
           failures.push(`${step}: ${String(error)}`);
         }
       };
-      await attempt("daemon stop", () => runCli(["daemon", "stop"], env));
+      await attempt("daemon stop", () => cli(["daemon", "stop"]));
       // By the id it recorded, never by label or pattern (#358).
       const session = started;
       await attempt("rex ls", async () => {

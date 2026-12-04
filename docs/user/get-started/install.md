@@ -24,12 +24,31 @@ To install a specific version, put it in the URL twice. For version 0.1.0:
 npm i -g https://github.com/bswan0002/regent/releases/download/v0.1.0/regent-0.1.0.tgz
 ```
 
+## Run a commit of main
+
+To run Regent ahead of its releases, build a commit of its repository into a managed install. The build needs git and [Vite+](https://viteplus.dev/guide/) (`vp`).
+
+```sh
+regent upgrade          # the latest main; or name a branch, tag, or commit
+```
+
+It builds into `~/.local/share/regent`, makes that build live, and restarts the daemon onto it. Point your PATH and Claude Code at the install's `current` link, so each later `regent upgrade` moves them too:
+
+```sh
+ln -sfn ~/.local/share/regent/current/bin/regent.js ~/.local/bin/regent
+claude plugin marketplace add ~/.local/share/regent/current
+```
+
+Earlier builds stay installed. `regent upgrade <commit>` switches back to one without building it again.
+
 ## Uninstall
 
 ```sh
 regent daemon stop
 npm uninstall -g regent
 ```
+
+If you ran `regent upgrade`, also delete `~/.local/share/regent` and the `regent` link you made to it.
 
 If you use Claude Code, also remove Regent's plugin:
 

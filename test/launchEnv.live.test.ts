@@ -5,14 +5,15 @@
  * holds them to a real Rex pane. Opt-in: `REGENT_LIVE=1 vp test run test/launchEnv.live.test.ts`.
  *
  * The daemon's PATH comes from its login shell (#480). The test gives the daemon a scripted login
- * shell (`SHELL`) whose PATH has a stand-in `git` first, which records each run and whether a
- * headless process or a TUI ran it. The role's layout opens the TUI's tab with PATH set to
+ * shell (`restartDaemonWithLoginPath`) whose PATH has a stand-in `git` first, which records each
+ * run and whether a headless process or a TUI ran it. The role's layout opens the TUI's tab with PATH set to
  * `/usr/bin:/bin:...`, as Rex's own PATH puts `/usr/bin` first.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes the scripted login shell, the stand-in git, and the layout.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
+import { resolveLaunchCommand } from "../src/harness/executable.ts";
 import {
   CLEANUP_TIMEOUT,
   LIVE,
@@ -61,19 +62,14 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
         `#!/bin/sh\nprintf '%s %s\\n' "$0" "\${REGENT_HEADLESS:-attached}" >> '${runs}'\necho 'git version 2.99.0'\n`,
         { mode: 0o755 },
       );
-      // A login shell named `sh`, so the daemon captures its PATH the POSIX way, with the stand-in
-      // first, then the PATH the daemon started with.
-      const shell = NodePath.join(live.scratch(), "sh");
-      NodeFS.writeFileSync(
-        shell,
-        `#!/bin/sh\nPATH='${bin}':"$PATH"\nexport PATH\nexec /bin/sh -c "$2"\n`,
-        { mode: 0o755 },
-      );
-      await live.restartDaemonWith({ SHELL: shell });
+      await live.restartDaemonWithLoginPath([bin]);
 
       const layout = NodePath.join(live.configDir, "pane-path-layout.sh");
       NodeFS.writeFileSync(layout, LAYOUT, { mode: 0o755 });
-      live.appendProject("env", `[roles.pane]\nlayout = ${JSON.stringify(layout)}\n`);
+      live.appendProject(
+        "env",
+        `[roles.pane]\nlayout = ${JSON.stringify(layout)}\n${live.piShimLaunchEnv("pane")}`,
+      );
 
       await live.regent("new", "--project", "env", "--role", "pane", "--name", "pane", "--attach");
       const ref = "env/pane";
@@ -94,6 +90,31 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
       await expect
         .poll(() => (NodeFS.existsSync(runs) ? NodeFS.readFileSync(runs, "utf8") : ""), POLL)
         .toContain(`${git} attached\n`);
+    },
+    SCENARIO_TIMEOUT,
+  );
+
+  it(
+    "a pi Thread runs the fixture's --no-extensions pi though the login shell's PATH finds pi first (#565)",
+    async () => {
+      live.project("shim", { harness: "pi", model: piDefaultModel() });
+      // The real pi's folder first, as a user's profile puts it.
+      await live.restartDaemonWithLoginPath([NodePath.dirname(resolveLaunchCommand("pi", {}))]);
+
+      const created = await live.regent(
+        "new",
+        "--project",
+        "shim",
+        "--name",
+        "shim",
+        "Reply with just: ok",
+      );
+      const ref = `shim/${created.name}`;
+      expect(await live.turnEnded(ref, undefined)).toMatchObject({ status: "completed" });
+      // The lease's pid is pi's own: the launch's shell exec'd it (`PiDriver`), as the shim does.
+      const thread = await live.show(ref);
+      expect(thread.lease, JSON.stringify(thread)).toMatchObject({ holder: "headless" });
+      expect(live.piShimPids()).toContain(thread.lease.pid);
     },
     SCENARIO_TIMEOUT,
   );

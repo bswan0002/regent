@@ -11,6 +11,7 @@ import { describeBuild, orderBuilds, readBuild } from "../buildIdentity.ts";
 import {
   type Check,
   type DoctorHost,
+  adapterRoot,
   findOnPath,
   isRecord,
   listFiles,
@@ -55,11 +56,11 @@ interface Marketplace {
   readonly pluginSource: string | undefined;
 }
 
-/** The regent marketplace Claude knows, preferring one added from this regent's root. */
+/** The regent marketplace Claude knows, preferring one added from the adapters' root. */
 const findMarketplace = (host: DoctorHost, claude: ClaudeFiles): Marketplace | undefined => {
   const known = readJson(NodePath.join(claude.configDir, "plugins", "known_marketplaces.json"));
   if (known._tag !== "Read" || !isRecord(known.value)) return undefined;
-  const repo = realPath(host.repoRoot);
+  const repo = realPath(adapterRoot(host));
   const candidates: Array<Marketplace> = [];
   for (const [name, entry] of Object.entries(known.value)) {
     if (!isRecord(entry) || typeof entry.installLocation !== "string") continue;
@@ -130,9 +131,12 @@ const claudeCheck = Effect.fn("doctor.claudeCheck")(function* (host: DoctorHost)
 const updateFix = (marketplace: string) =>
   `claude plugin marketplace update ${marketplace} && claude plugin update ${PLUGIN}@${marketplace}`;
 
-/** Points Claude's regent marketplace at this regent's root: its checkout or its install. */
+/**
+ * Points Claude's regent marketplace at the adapters' root: the daemon's checkout or install, or
+ * the managed install's `current` link, which follows each upgrade.
+ */
 const addThisRegentFix = (host: DoctorHost, marketplace: string) =>
-  `claude plugin marketplace remove ${marketplace} && claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`;
+  `claude plugin marketplace remove ${marketplace} && claude plugin marketplace add ${JSON.stringify(adapterRoot(host))} && claude plugin install ${PLUGIN}@${PLUGIN}`;
 
 /**
  * From a checkout, a local marketplace's lagging plugin is another checkout's, so updating it is
@@ -163,7 +167,7 @@ const claudePluginChecks = (
   const claude = claudeFiles(host);
   const marketplace = findMarketplace(host, claude);
   if (marketplace === undefined) {
-    const command = `claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`;
+    const command = `claude plugin marketplace add ${JSON.stringify(adapterRoot(host))} && claude plugin install ${PLUGIN}@${PLUGIN}`;
     return {
       marketplace: PLUGIN,
       checks: [
@@ -256,17 +260,24 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
     };
   }
   if (readsOwn) {
-    const here = host.layout === "checkout" ? "this checkout" : "this install";
-    const own = NodePath.join(host.repoRoot, "plugins", PLUGIN);
+    const here =
+      realPath(adapterRoot(host)) !== realPath(host.repoRoot)
+        ? "the daemon's Regent"
+        : host.layout === "checkout"
+          ? "this checkout"
+          : "this install";
+    const own = NodePath.join(adapterRoot(host), "plugins", PLUGIN);
+    const ownBuild =
+      adapterRoot(host) === host.repoRoot ? host.build : readBuild(adapterRoot(host));
     if (realPath(dir) !== realPath(own)) {
       const differing = differingFiles(own, dir);
       const files = differing.length > 0 ? `, whose ${differing.join(", ")} differ` : "";
       const theirs = marketplace.local ? readBuild(marketplace.path) : undefined;
-      if (theirs !== undefined && orderBuilds(theirs, host.build) === "older") {
+      if (theirs !== undefined && orderBuilds(theirs, ownBuild) === "older") {
         return {
           id: "adapter",
           status: "warn",
-          summary: `Claude reads Regent's plugin from ${dir}, at build ${describeBuild(theirs)}, older than ${here}'s ${describeBuild(host.build)}, so attached sessions run its older hooks and channel launcher${files}.`,
+          summary: `Claude reads Regent's plugin from ${dir}, at build ${describeBuild(theirs)}, older than ${here}'s ${describeBuild(ownBuild)}, so attached sessions run its older hooks and channel launcher${files}.`,
           fix: updateCheckoutFix(host, marketplace, fix),
         };
       }
@@ -280,7 +291,7 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
     return {
       id: "adapter",
       status: "ok",
-      summary: `Plugin protocol ${protocol}, from ${here} (build ${describeBuild(host.build)}).`,
+      summary: `Plugin protocol ${protocol}, from ${here} (build ${describeBuild(ownBuild)}).`,
     };
   }
   const source = marketplace.pluginSource ?? NodePath.join(marketplace.path, "plugins", PLUGIN);
@@ -324,7 +335,7 @@ const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
       fix,
     };
   }
-  const channelServer = entryFile("claudeChannel", host.repoRoot);
+  const channelServer = entryFile("claudeChannel", adapterRoot(host));
   const variables: Record<string, string | undefined> = {
     ...host.env,
     CLAUDE_PLUGIN_ROOT: folder.dir,

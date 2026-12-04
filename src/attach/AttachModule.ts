@@ -10,7 +10,8 @@
  *    asks the headless module to yield: interrupt a running turn at its next tool boundary, then
  *    stop the process and wait for its exit. A Thread whose TUI cannot make its session, and
  *    whose headless start is pending, is attached once that start has made one
- *    (`attach.start-settled`, #363).
+ *    (`attach.start-settled`, #363). An attach of a Thread whose workspace is still being made
+ *    waits, with no pane, until the workspace is made, and ends if it cannot be (#581).
  * 2. The layout runs at once, beside the yield (#501), and starts `regent attach --here` in a Rex
  *    block (ADR-0013). The wrapper there claims the attach and shows what the handoff waits for:
  *    Ctrl-C hurries the yield (`attach.hurry`), and closing the pane calls the attach off
@@ -73,6 +74,7 @@ import {
   command,
   CommandRejected,
   DaemonEngine,
+  DaemonRoot,
   DaemonSocketPath,
   type Decision,
   effect,
@@ -84,6 +86,7 @@ import {
   type NewEvent,
   projector,
   query,
+  reaction,
   stream,
   stage,
 } from "../engine/Module.ts";
@@ -134,6 +137,12 @@ import { HEADLESS_YIELD_EFFECT, HEADLESS_YIELD_SIGNAL_EFFECT } from "../headless
 import type { AttachSignal } from "../headless/Interrupter.ts";
 import { hashToken } from "../headless/launchToken.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
+import {
+  WORKSPACE_CREATE_EFFECT,
+  WORKSPACE_RESTORE_EFFECT,
+  WorkspaceFailed,
+  WorkspaceReady,
+} from "../workspaces/workspaces.ts";
 import { REQUEST_STALL_WATCH_EFFECT } from "../requests/requests.ts";
 import { resolveLaunchCommand } from "../harness/executable.ts";
 import { threadEnv } from "../headless/launchEnv.ts";
@@ -143,6 +152,7 @@ import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { unsettle } from "../threads/unsettled.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
+import { attachedAgentBlock } from "./agentAttach.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import {
   AttachAdapter,
@@ -150,6 +160,7 @@ import {
   AttachEnded,
   attachEnded,
   closeTui,
+  endWaiting,
   detach,
 } from "./detach.ts";
 import {
@@ -169,7 +180,10 @@ const ADAPTER_LIVE = "adapter.live";
 const ADAPTER_GONE = "adapter.gone";
 
 const ATTACH_OPEN_EFFECT = "attach.open";
-/** Queued behind the pending headless start's delivery: the Outbox runs a Thread's in order. */
+/**
+ * Queued behind the pending headless start's delivery: the Outbox runs a Thread's in order. Also
+ * queued once a workspace an attach waits for settles (#581).
+ */
 const ATTACH_AFTER_START_EFFECT = "attach.after-start";
 const ATTACH_START_SETTLED = "attach.start-settled";
 const ATTACH_FOCUS_EFFECT = "attach.focus";
@@ -208,6 +222,8 @@ const AttachOpening = eventDefinition("attach.opening", {
 const AttachReady = eventDefinition("attach.ready", {
   payload: Schema.Struct({
     block: Schema.NullOr(Schema.String),
+    /** The root the daemon launches the TUI from (#590). Events from before it lack one. */
+    root: Schema.optionalKey(Schema.String),
     pid: Schema.optionalKey(Schema.Number),
     processStart: Schema.optionalKey(Schema.String),
     tokenHash: Schema.optionalKey(Schema.String),
@@ -259,6 +275,13 @@ const AttachLayoutRan = commandOperation(ATTACH_LAYOUT_RAN, {
  * The layout's open. Enqueued before the yield, which holds the Thread's queue while it waits for
  * a tool boundary, so the pane opens first (#501).
  */
+/** Starts or joins the headless process a shared (Codex) TUI attaches to. */
+const serveEffect = (attachId: string): NewEffect => ({
+  id: `effect:serve:${attachId}`,
+  type: Decisions.HEADLESS_SERVE_EFFECT,
+  payload: { attachId },
+});
+
 const openEffect = (attachId: string): NewEffect => ({
   id: `effect:open:${attachId}`,
   type: ATTACH_OPEN_EFFECT,
@@ -386,6 +409,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
   const socketPath = yield* DaemonSocketPath;
+  const root = yield* DaemonRoot;
   const decisions = Decisions.make(sql);
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   const continuations = Continuations.make(sql, inbox);
@@ -523,8 +547,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     // A TUI regent can't steer gets nothing while its turn runs, as a send to it waits: Claude
     // Code would take a push into that turn, not run it as the next (#553). The turn's end
     // delivers what waits. An adapter reconnecting after a daemon restart lands here mid-turn.
-    // A Stop lost while the daemon was down leaves the turn open until the user's next prompt
-    // cuts it; that turn's end delivers.
+    // A Stop lost while the daemon was down leaves the turn open: recovery reads its end from the
+    // transcript, and that end delivers (`../headless/attachedRecovery.ts`, #560).
     const thread = yield* threadById(row.thread_id);
     const steers = options.harnesses.get(thread?.harness ?? "")?.steersWhileAttached === true;
     const waitsForTurnEnd = !steers && (yield* readModel.openTurn(row.thread_id)) !== undefined;
@@ -550,21 +574,16 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     return { agent, requestedBy, focus: payload.focus ?? requestedBy === "human" };
   });
 
-  /** The agent attach rule (#160). The agent's own block is the origin, whatever its shell named. */
+  /**
+   * The agent attach rule (#160): its descendants, and the Threads it created (#593), while it is
+   * attached itself. The agent's own block is the origin, whatever its shell named.
+   */
   const authorizeAgentAttach = Effect.fn("AttachModule.authorizeAgentAttach")(function* (
     agent: AgentThread,
     target: Decisions.ThreadRow,
   ) {
     yield* refuseUnlessDescendant(sql, agent, target, "attach");
-    const asker = `${agent.project}/${agent.name}`;
-    const own = yield* anyAttachment(agent.thread_id);
-    if (own?.status !== "running") {
-      const state = own === undefined ? "is headless" : "is not attached yet";
-      return yield* reject(
-        `${asker} ${state}, so it cannot attach ${describe(target)}: an agent may attach its descendants only while it is attached itself, so a pane opens only where the human is already looking.`,
-      );
-    }
-    return own.block;
+    return yield* attachedAgentBlock(sql, agent, describe(target));
   });
 
   /** Who asks for an attach of `target`, from which origin, and whether it takes focus. */
@@ -591,6 +610,16 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   const undeclared = (thread: Decisions.ThreadRow) =>
     `Project "${thread.project}" is not declared, or its file is invalid, so Regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`;
+
+  /** Whether the Thread's isolated workspace is still being made, or made again (#581, #566). */
+  const workspaceCreating = Effect.fn("AttachModule.workspaceCreating")(function* (
+    threadId: string,
+  ) {
+    const rows = yield* sql<{ readonly workspace_state: string | null }>`
+      SELECT workspace_state FROM threads WHERE thread_id = ${threadId}
+    `;
+    return rows[0]?.workspace_state === "creating";
+  });
 
   /**
    * Whether a Thread not yet attached can be. A Thread with no session can when its TUI creates
@@ -656,6 +685,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           ATTACH_AFTER_START_EFFECT,
           REQUEST_STALL_WATCH_EFFECT,
           Decisions.HEADLESS_RELEASE_EFFECT,
+          // A first create (#581) or an unarchive's restore (#566) makes the directory the TUI
+          // runs in. An attach waits for either; these spare one an attach did not see begin.
+          WORKSPACE_CREATE_EFFECT,
+          WORKSPACE_RESTORE_EFFECT,
         ],
       },
     } satisfies Decision;
@@ -911,50 +944,53 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // The layout opens its pane at once, while the handoff waits (#501). `--here` opens none.
           const layoutNow = (attachId: string) =>
             payload.here === true ? [] : [openEffect(attachId)];
-          // Codex (ADR-0012): the TUI joins the headless process, which keeps the lease and its
-          // turn. The process starts if none runs, and makes the session if there is none yet.
-          if (attach.style === "shared") {
-            const attachId = SecureRandom.uuidV4Unsafe();
-            yield* stage([
+          const attachId = SecureRandom.uuidV4Unsafe();
+          const attaching = {
+            outcome: "attaching",
+            thread: describe(thread),
+            midTurn: false,
+            rexSession,
+            attachId,
+          } satisfies AttachResult;
+          /** Records an attach that leaves the Thread headless for now: `how` says why. */
+          const requestAttach = (how: {
+            readonly shared?: true;
+            readonly awaitingSession?: true;
+          }) =>
+            stage([
               newEvent(AttachRequested, {
                 attachId,
                 cutTurnId: null,
                 at: now,
-                shared: true,
+                ...how,
                 ...requested,
               }),
             ]);
+          // Its workspace is still being made (#581), on the Thread's own effect queue, which a
+          // handoff would cancel, and its first create may not be queued yet. The attach waits with
+          // no pane, so the TUI starts in the directory the workspace ends up at. The reaction to
+          // `workspace.ready` or `workspace.failed` below resumes it.
+          if (yield* workspaceCreating(threadId)) {
+            yield* requestAttach({
+              awaitingSession: true,
+              ...(attach.style === "shared" ? { shared: true } : {}),
+            });
+            return { result: attaching } satisfies Decision<AttachResult>;
+          }
+          // Codex (ADR-0012): the TUI joins the headless process, which keeps the lease and its
+          // turn. The process starts if none runs, and makes the session if there is none yet.
+          if (attach.style === "shared") {
+            yield* requestAttach({ shared: true });
             return {
-              effects: [
-                {
-                  id: `effect:serve:${commandId}`,
-                  type: Decisions.HEADLESS_SERVE_EFFECT,
-                  payload: { attachId },
-                },
-              ],
-              result: {
-                outcome: "attaching",
-                thread: describe(thread),
-                midTurn: false,
-                rexSession,
-                attachId,
-              },
+              effects: [serveEffect(attachId)],
+              result: attaching,
             } satisfies Decision<AttachResult>;
           }
-          const attachId = SecureRandom.uuidV4Unsafe();
           // The Thread's pending headless start makes its session (#363). The Outbox runs a
           // Thread's effects in order, so this one runs once that start's delivery has settled,
           // and the Thread stays headless until then.
           if (awaitingSession) {
-            yield* stage([
-              newEvent(AttachRequested, {
-                attachId,
-                cutTurnId: null,
-                at: now,
-                awaitingSession: true,
-                ...requested,
-              }),
-            ]);
+            yield* requestAttach({ awaitingSession: true });
             return {
               effects: [
                 ...layoutNow(attachId),
@@ -964,13 +1000,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                   payload: { attachId },
                 },
               ],
-              result: {
-                outcome: "attaching",
-                thread: describe(thread),
-                midTurn: false,
-                rexSession,
-                attachId,
-              },
+              result: attaching,
             } satisfies Decision<AttachResult>;
           }
           // A Thread with no session yet is born in the TUI, under a ref regent picks, when the
@@ -1004,7 +1034,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const { requestedBy, agent } = yield* askedBy(payload, hook);
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          // Only the parent chain may act on a Thread, as for attach (#160) and stop.
+          // Only the parent chain may act on a Thread, as for stop; attach (#160) also admits the creator.
           if (agent !== undefined) yield* refuseUnlessDescendant(sql, agent, thread, "detach");
           const result = (outcome: DetachRequestResult["outcome"], reason?: string) =>
             ({
@@ -1034,6 +1064,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // A running wrapper hears it on `attach.instructions`, one still opening once its TUI
           // starts, and a handoff at its end, so the layout's late `--here` starts no attach of its
           // own. A yield whose wrapper waits stands down if it has not stopped the turn yet (#501).
+          // An attach waiting for its workspace (#581) has no pane yet: it ends now.
+          if (row.awaiting_session === 1 && (yield* workspaceCreating(threadId))) {
+            yield* stage([
+              endWaiting(row, requestedBy, hook, "regent detach closed it before its TUI opened"),
+            ]);
+            return { result: result("closing") } satisfies Decision<DetachRequestResult>;
+          }
           yield* stage(closeTui(row, requestedBy, hook));
           return {
             effects: standDown(commandId, row),
@@ -1112,13 +1149,40 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             if (threadId === undefined) return {};
             const row = yield* attachmentById(threadId, payload.attachId);
             if (row?.awaiting_session !== 1) return {};
+            if (yield* workspaceCreating(threadId)) return {};
             if (row.closing_by !== null) {
               yield* stage([attachEnded(row, "regent detach closed it before its TUI opened")]);
               return {};
             }
             const thread = (yield* threadById(threadId))!;
+            // A workspace that could not be made archived the Thread (#581). An archive by hand
+            // ends a waiting attach itself.
+            if (thread.archived_at !== null) {
+              const reason = "its workspace could not be made";
+              const failed = yield* attachFailed(commandId, now, row, {
+                summary: `${describe(thread)}'s TUI did not open: ${reason}.`,
+                hint: `\`regent show ${thread.thread_id}\` says why. The Thread is archived.`,
+                replacedBecause: "Another attach failed.",
+              });
+              yield* stage([attachEnded(row, reason), ...failed]);
+              return {};
+            }
+            // A shared (Codex) attach that waited for its workspace starts its process there now.
+            if (row.shared === 1) {
+              yield* stage([newEvent(AttachHandingOff, {})]);
+              return { effects: [serveEffect(row.attach_id)] } satisfies Decision;
+            }
             if (thread.session_ref !== null) {
               return yield* handOff(commandId, threadId, row.attach_id, [
+                newEvent(AttachHandingOff, {}),
+              ]);
+            }
+            // It waited for its workspace (#581): it is born in its TUI now, in the workspace's
+            // own directory, as an attach that did not wait would have been.
+            const newSessionRef = attachOf(thread.harness)?.newSessionRef;
+            if (newSessionRef !== undefined) {
+              return yield* handOff(commandId, threadId, row.attach_id, [
+                yield* bornSession(threadId, newSessionRef, now),
                 newEvent(AttachHandingOff, {}),
               ]);
             }
@@ -1221,6 +1285,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             ...(row.shared === 1 ? [] : [attachedLease(row.attach_id, holder)]),
             newEvent(AttachReady, {
               block: payload.block ?? null,
+              root,
               ...(row.shared === 1 ? holder : {}),
             }),
           ]);
@@ -1339,6 +1404,40 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         }),
       ),
     },
+    // An attach waiting for its workspace (#581) goes on once the workspace settles. Only such an
+    // attach waits when a workspace settles: a Thread is attached only while live, and its
+    // workspace is made only at its birth or its unarchive.
+    reactions: [WorkspaceReady, WorkspaceFailed].map((definition) =>
+      reaction(definition, (event) =>
+        Effect.gen(function* () {
+          const threadId = event.payload.threadId;
+          const rows = yield* sql<{
+            readonly attach_id: string;
+            readonly here: number;
+            readonly shared: number;
+          }>`
+            SELECT attach_id, here, shared FROM attachments
+            WHERE thread_id = ${threadId} AND awaiting_session = 1 AND closing_by IS NULL
+          `;
+          const row = rows[0];
+          if (row === undefined) return [];
+          // A shared attach's layout opens once its process serves (`attach.served`).
+          const open =
+            definition === WorkspaceReady && row.here === 0 && row.shared === 0
+              ? [{ ...openEffect(row.attach_id), threadId }]
+              : [];
+          return [
+            ...open,
+            {
+              id: `effect:after-workspace:${row.attach_id}`,
+              type: ATTACH_AFTER_START_EFFECT,
+              payload: { attachId: row.attach_id },
+              threadId,
+            },
+          ] satisfies ReadonlyArray<NewEffect>;
+        }),
+      ),
+    ),
     projectors: [
       projector(AttachRequested, (event) => {
         const p = event.payload;
@@ -1402,7 +1501,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         const p = event.payload;
         return sql`
           UPDATE attachments SET block = ${p.block}, token_hash = ${p.tokenHash ?? null},
-            pid = ${p.pid ?? null}, process_start = ${p.processStart ?? null}
+            pid = ${p.pid ?? null}, process_start = ${p.processStart ?? null},
+            root = ${p.root ?? null}
           WHERE thread_id = ${event.threadId!}
         `.pipe(Effect.asVoid);
       }),

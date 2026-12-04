@@ -150,6 +150,25 @@ export interface TranscriptReaders {
    * while the daemon was down, whose own report was lost (#13). False when it cannot tell.
    */
   readonly endedByHuman: (spec: TranscriptSpec) => Effect.Effect<boolean>;
+  /**
+   * How the turn `promptId` ended, if the transcript shows it did, for an attached TUI whose own
+   * report of the end found no daemon (#560). Undefined while it runs, or when it can't tell.
+   * Absent: the harness's TUI reports every turn's end to regent itself.
+   */
+  readonly endedTurn?: (
+    spec: TranscriptSpec,
+    promptId: string,
+  ) => Effect.Effect<TranscriptTurnEnd | undefined>;
+}
+
+/** A turn's end read from its transcript (`TranscriptReaders.endedTurn`). */
+export interface TranscriptTurnEnd {
+  /** The turn's last text, its Reply. */
+  readonly finalText?: string;
+  /** The deliveries the turn took in while it ran. */
+  readonly read: ReadonlyArray<string>;
+  /** Whether the user typed the turn's prompt, if the transcript says. */
+  readonly typedByHuman?: boolean;
 }
 
 /**
@@ -172,6 +191,11 @@ export interface SentDelivery {
 export interface EvidenceSpec extends TranscriptSpec {
   /** How the Thread ran when the deliveries were sent. */
   readonly mode: "headless" | "attached";
+  /**
+   * The attached TUI still runs (#560): a delivery it holds queued, not yet shown, is in hand and
+   * runs next, so it reads as `read`. Once a TUI has exited, its queue is gone with it.
+   */
+  readonly live?: boolean;
   /** The role's `[launch] args`, for a reader that starts the harness as its driver does. */
   readonly launchArgs: ReadonlyArray<string>;
   readonly deliveries: ReadonlyArray<SentDelivery>;

@@ -52,6 +52,7 @@ import {
   type CreateResult,
   Fleet,
   type SettleResult,
+  type UnarchiveResult,
   type UnsettleResult,
   type DelegateResult,
   type DelegateTargetInput,
@@ -63,6 +64,7 @@ import {
   ThreadRename,
   ThreadResolve,
   ThreadSettle,
+  ThreadUnarchive,
   ThreadUnsettle,
   type ThreadView,
 } from "../threads/operations.ts";
@@ -70,7 +72,8 @@ import type { PermissionMode } from "../threads/vocabulary.ts";
 import {
   finishDelegate,
   type FinishedDelegate,
-  type WorkspaceFailed,
+  settledWorkspace,
+  WorkspaceFailed,
 } from "../workspaces/awaitWorkspace.ts";
 import { CallFailed, ConnectionLost } from "./Connection.ts";
 import { type CallError, type DaemonClient, UnreadableResult } from "./DaemonClient.ts";
@@ -267,6 +270,11 @@ export interface UnsettleInput {
   readonly thread: ThreadReference;
 }
 
+export interface UnarchiveInput {
+  /** An archived Thread's name no longer resolves: name it by id. */
+  readonly thread: ThreadReference;
+}
+
 /** How an attach is asked for. */
 export interface AttachAsk {
   /** The Rex block the attach is asked from (GLOSSARY: Origin), which the layout may use. */
@@ -332,6 +340,7 @@ export type StopError = SessionUnknown | ResolveError | CallError;
 export type RenameError = SessionUnknown | ResolveError | CallError;
 export type ArchiveError = SessionUnknown | ResolveError | StillAttached | CallError;
 export type SettleError = SessionUnknown | ResolveError | CallError;
+export type UnarchiveError = SessionUnknown | ResolveError | WorkspaceFailed | CallError;
 /** An attach that fails is the daemon's rejection, even after the Thread is created. */
 export type CreateError = SessionUnknown | CallError;
 export type AttachError = SessionUnknown | ResolveError | CallError;
@@ -394,6 +403,21 @@ export interface Verbs<E, R> {
   ) => Effect.Effect<
     { readonly thread: ThreadView; readonly settled: SettleResult },
     SettleError | E,
+    R
+  >;
+  /**
+   * Brings an archived Thread back (#566), and waits while its workspace is made again: a
+   * workspace that could not be made is `WorkspaceFailed`, and the Thread is archived again. An
+   * agent may unarchive only its descendants.
+   */
+  readonly unarchive: (input: UnarchiveInput) => Effect.Effect<
+    {
+      readonly thread: ThreadView;
+      readonly unarchived: UnarchiveResult;
+      /** Its workspace was gone and is made again. */
+      readonly workspaceRestored: boolean;
+    },
+    UnarchiveError | E,
     R
   >;
   /** Puts a settled Thread back in play (#511). An agent may unsettle only its descendants. */
@@ -703,6 +727,38 @@ export const make = <E = never, R = never>(
     return { thread, settled };
   });
 
+  const unarchive = Effect.fn("Verbs.unarchive")(function* (input: UnarchiveInput) {
+    const { from, client, thread } = yield* addressed(input.thread);
+    const unarchived = yield* client.dispatch(
+      ThreadUnarchive,
+      { ...from },
+      { threadId: thread.id },
+    );
+    const view = unarchived.thread;
+    if (view.workspace.state !== "creating")
+      return { thread, unarchived, workspaceRestored: false };
+    const status = yield* settledWorkspace(client.subscribe, thread.id);
+    if (status.state !== "ready") {
+      return yield* new WorkspaceFailed({
+        reason:
+          status.reason ??
+          `${view.project}/${view.name} was archived again before its workspace was ready.`,
+      });
+    }
+    return {
+      thread,
+      workspaceRestored: true,
+      unarchived: {
+        ...unarchived,
+        thread: {
+          ...view,
+          cwd: status.path,
+          workspace: { ...view.workspace, path: status.path, state: status.state },
+        },
+      },
+    };
+  });
+
   const unsettle = Effect.fn("Verbs.unsettle")(function* (input: UnsettleInput) {
     const { from, client, thread } = yield* addressed(input.thread);
     const unsettled = yield* client.dispatch(ThreadUnsettle, { ...from }, { threadId: thread.id });
@@ -720,6 +776,7 @@ export const make = <E = never, R = never>(
     const thread = yield* client.dispatch(ThreadCreate, {
       ...where,
       ...defined(settings),
+      ...(attach === undefined ? {} : { attach: true }),
       ...from,
     });
     const send =
@@ -807,6 +864,7 @@ export const make = <E = never, R = never>(
     rename,
     archive,
     settle,
+    unarchive,
     unsettle,
     create,
     attach,

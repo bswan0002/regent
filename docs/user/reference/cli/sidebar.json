@@ -24,6 +24,10 @@
     "link": "/reference/cli/archive"
   },
   {
+    "text": "unarchive",
+    "link": "/reference/cli/unarchive"
+  },
+  {
     "text": "settle",
     "link": "/reference/cli/settle"
   },
@@ -118,5 +122,9 @@
   {
     "text": "daemon",
     "link": "/reference/cli/daemon"
+  },
+  {
+    "text": "upgrade",
+    "link": "/reference/cli/upgrade"
   }
 ]

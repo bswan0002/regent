@@ -33,6 +33,10 @@ The toolchain is configured in `vite.config.ts`. The pre-commit hook (`.vite-hoo
 
 Before you change code, read [`AGENTS.md`](AGENTS.md) and [`CODING_STANDARDS.md`](CODING_STANDARDS.md). Before you change a page in `docs/user/`, read [`docs/user/CONTRIBUTING.md`](docs/user/CONTRIBUTING.md). Issues are in [GitHub Issues](https://github.com/bswan0002/regent/issues).
 
+### Run your own Regent from an install
+
+A `git pull` in this checkout should not change the Regent you work with. Run that one from the managed install, which `regent upgrade` builds from a commit: follow [Run a commit of main](docs/user/get-started/install.md#run-a-commit-of-main). From a checkout with no install yet, its first run is `./bin/regent.ts upgrade`. `regent doctor`'s `install` check names the live build and warns when the daemon runs from elsewhere.
+
 ### Run the live tests
 
 `vp run test:live` sets `REGENT_LIVE=1` and runs every `*.live.test.ts` file. `vp run test` skips these files. They drive the real CLI, daemon, Rex, and harnesses: Claude Code on Haiku, pi on your default pi model, and Codex on `gpt-6-luna@low`. They take several minutes and spend real tokens.
@@ -42,10 +46,10 @@ Before you run them, set up your machine:
 - Make sure that `./bin/regent.ts doctor` passes.
 - Trust `~/Dev` in Claude Code. The tests make most of their projects in temp folders under it.
 - Set `defaultProvider` and `defaultModel` in `~/.pi/agent/settings.json`.
-- Put `wt` on your PATH, with git 2.43 or later as the first `git` on your PATH. With an older git, the `wt` test skips and says why.
+- Put `wt` on your login shell's PATH, with git 2.43 or later as the first `git` there. With an older git, the `wt` test skips and says why.
 - For the Codex attach test, create `~/Dev/.regent-live-codex` and trust it in Codex once. The test skips while that folder doesn't exist. Its header in `test/attachCodex.live.test.ts` says how to trust the folder.
 
-Each live test file uses its own temp state and config directories, so it doesn't touch your daemon. Each file also opens its own scratch Rex sessions and kills them at the end. To run one file, run `REGENT_LIVE=1 vp test run test/pi.live.test.ts`.
+Each live test file uses its own temp state and config directories, so it doesn't touch your daemon. Its daemon starts as one started from a Rex action does: with your login shell's PATH, not the PATH of the shell you run the tests from, and with none of that shell's Rex or Regent variables. Each file also opens its own scratch Rex sessions and kills them at the end. To run one file, run `REGENT_LIVE=1 vp test run test/pi.live.test.ts`.
 
 To run the live tests against the package instead of the checkout, run `vp run build:package`, then `vp run test:live:package`. The script installs the tarball into a temp npm prefix, and the tests run that install's CLI, daemon, and adapters. To run one file, run `scripts/live-package.sh test/pi.live.test.ts`. Claude Code still runs the Regent plugin from the marketplace you added, which may be your checkout.
 

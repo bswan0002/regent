@@ -21,6 +21,7 @@ import type { FakeProcess } from "./fakeDriver.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { crashImage, rejected, tempStateDir } from "./harness.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
+import { claimHere } from "../src/attach/wrapper.ts";
 
 const real = (path: string) => NodeFS.realpathSync(path);
 
@@ -110,7 +111,7 @@ const fakeGit = (bin: string, version: string) =>
 /**
  * A fake wt on `bin`: logs its argv, and makes or removes the worktree at its own path template. As
  * wt does, it removes a worktree named by path, refuses a branch with no local worktree, and
- * deletes an unmerged branch only with `--force-delete`.
+ * deletes an unmerged branch only with `--force-delete`. `wt hook` logs the directory it ran in.
  */
 const fakeWt = (bin: string) =>
   script(
@@ -118,6 +119,7 @@ const fakeWt = (bin: string) =>
     "wt",
     [
       'echo "$@" >> "$(dirname "$0")/wt.log"',
+      'if [ "$1" = hook ]; then pwd -P >> "$(dirname "$0")/wt.log"; exit 0; fi',
       "root=$(git rev-parse --show-toplevel)",
       'if [ "$1" = switch ]; then',
       '  branch="$3"; base="$5"',
@@ -723,6 +725,65 @@ describe("cleanup races and checks", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "regent unarchive runs restore in the workspace it made again; if restore fails, it takes the workspace back and stays archived (#584)",
+    () =>
+      Effect.gen(function* () {
+        const bin = yield* tempStateDir;
+        const create = script(
+          bin,
+          "create.sh",
+          'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH" "$REGENT_WORKSPACE_BASE" >&2 && echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
+        );
+        const remove = script(bin, "remove.sh", 'git worktree remove "$REGENT_WORKSPACE_PATH"');
+        const failFlag = NodePath.join(bin, "fail");
+        const restore = script(
+          bin,
+          "restore.sh",
+          [
+            `if [ -e ${failFlag} ]; then echo "no network" >&2; exit 3; fi`,
+            "touch installed.txt",
+            `env | grep -E '^REGENT_(PROJECT|WORKSPACE)_' | sort > ${NodePath.join(bin, "env.txt")}`,
+          ].join("\n"),
+        );
+        const fixture = yield* setupDelegate({
+          git: true,
+          project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "sh ${remove}"\nrestore = "sh ${restore}"\n`,
+        });
+        const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+        const path = settled.path;
+        yield* fixture.regent.archive(settled.threadId);
+        expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
+
+        NodeFS.writeFileSync(failFlag, "");
+        const failed = yield* Effect.flip(
+          fixture.verbs.human.unarchive({ thread: { ref: settled.threadId } }),
+        );
+        expect(failed.message).toContain(
+          "The workspace restore command exited with code 3: no network",
+        );
+        expect(NodeFS.existsSync(path)).toBe(false);
+        expect((yield* fixture.regent.show(settled.threadId)).archivedAt).not.toBeNull();
+
+        NodeFS.rmSync(failFlag);
+        const { workspaceRestored } = yield* fixture.verbs.human.unarchive({
+          thread: { ref: settled.threadId },
+        });
+        expect(workspaceRestored).toBe(true);
+        expect(NodeFS.existsSync(NodePath.join(path, "installed.txt"))).toBe(true);
+        expect(NodeFS.readFileSync(NodePath.join(bin, "env.txt"), "utf8")).toBe(
+          [
+            `REGENT_PROJECT_ROOT=${real(fixture.alpha)}`,
+            "REGENT_WORKSPACE_BRANCH=regent/impl",
+            `REGENT_WORKSPACE_PATH=${path}`,
+            `REGENT_WORKSPACE_REPOS=${real(fixture.alpha)}`,
+            "REGENT_WORKSPACE_THREAD=impl",
+            "",
+          ].join("\n"),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("project rm waits while a kept workspace needs the project's remove command", () =>
     Effect.gen(function* () {
       const bin = yield* tempStateDir;
@@ -747,6 +808,149 @@ describe("cleanup races and checks", () => {
         `regent: Archived impl of project alpha kept an isolated workspace that only ${file}'s remove command can remove. Remove it first, with \`regent workspace rm <thread> --project alpha\`.\n`,
       );
       expect(NodeFS.existsSync(file)).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("an attach while the workspace is being made (#581)", () => {
+  /**
+   * An isolated child of the user's delegate whose create script holds its workspace until the
+   * test releases it, then makes it at a path other than the suggested one, or fails.
+   */
+  const heldChild = (options: { readonly fails?: boolean; readonly harness?: "codex" } = {}) =>
+    Effect.gen(function* () {
+      const bin = yield* tempStateDir;
+      const made = NodePath.join(bin, "made");
+      const release = NodePath.join(bin, "release");
+      const create = script(
+        bin,
+        "create.sh",
+        [
+          `touch ${made}`,
+          `while [ ! -e ${release} ]; do sleep 0.05; done`,
+          ...(options.fails === true
+            ? ["echo 'disk quota exceeded' >&2", "exit 3"]
+            : [
+                'target="$REGENT_WORKSPACE_SUGGESTED_PATH-custom"',
+                'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$target" "$REGENT_WORKSPACE_BASE" >&2',
+                'echo "$target"',
+              ]),
+        ].join("\n"),
+      );
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "git -C \\"$REGENT_PROJECT_ROOT\\" worktree remove \\"$REGENT_WORKSPACE_PATH\\""\n`,
+      });
+      const started = yield* startDelegate(fixture, {
+        task: "Fix the parser.",
+        name: "impl",
+        isolation: "isolated",
+        ...(options.harness === "codex"
+          ? { overrides: { harness: "codex", model: "gpt-6-luna@low" } }
+          : {}),
+      });
+      // The create script holds the workspace's effect until `release`, so a drain would hang.
+      yield* waitOutsideDaemon("the create script has started", () => NodeFS.existsSync(made));
+      return {
+        fixture,
+        childId: started.thread.id,
+        path: `${started.workspace.path}-custom`,
+        release: () => NodeFS.writeFileSync(release, ""),
+      };
+    });
+
+  it.effect("waits for the workspace, then opens the TUI in it and births the Thread there", () =>
+    Effect.gen(function* () {
+      const { fixture, childId, path, release } = yield* heldChild();
+      const { attached } = yield* fixture.verbs.human.attach({ thread: { ref: childId } });
+      expect(attached.outcome).toBe("attaching");
+      // No pane opens on a directory not yet made.
+      yield* fixture.drain({ held: 1 });
+      expect(fixture.layout.opens).toEqual([]);
+
+      release();
+      expect(yield* fixture.regent.settled(childId)).toMatchObject({ state: "ready", path });
+      yield* fixture.layout.opened(1);
+      expect(fixture.layout.opens[0]!.request).toMatchObject({
+        thread: { id: childId },
+        cwd: path,
+      });
+      const claimed = yield* claimHere(fixture.client, childId, { block: "block:test" });
+      expect(claimed._tag).toBe("Claimed");
+      if (claimed._tag !== "Claimed") return;
+      expect(claimed.launch.cwd).toBe(path);
+      // Born in its TUI, in the workspace: no headless process ran its Request.
+      const shown = yield* fixture.regent.show(childId);
+      expect(shown.workspace).toMatchObject({ state: "ready", path });
+      expect(shown.session.current).not.toBeNull();
+      expect(fixture.pi.processes.filter((p) => p.spec.threadId === childId)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("starts a Codex Thread's shared process in the workspace once it is made", () =>
+    Effect.gen(function* () {
+      const { fixture, childId, path, release } = yield* heldChild({ harness: "codex" });
+      yield* fixture.verbs.human.attach({ thread: { ref: childId } });
+      yield* fixture.drain({ held: 1 });
+      expect(fixture.codex.processes).toEqual([]);
+      expect(fixture.layout.opens).toEqual([]);
+
+      release();
+      expect(yield* fixture.regent.settled(childId)).toMatchObject({ state: "ready", path });
+      yield* fixture.layout.opened(1);
+      expect(fixture.layout.opens[0]!.request.cwd).toBe(path);
+      expect(fixture.codex.processes.map((p) => p.spec.cwd)).toEqual([path]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends the attach at a detach, and the workspace is still made", () =>
+    Effect.gen(function* () {
+      const { fixture, childId, path, release } = yield* heldChild();
+      yield* fixture.verbs.human.attach({ thread: { ref: childId } });
+      const { detached } = yield* fixture.verbs.human.detach({ thread: { ref: childId } });
+      expect(detached.outcome).toBe("closing");
+      expect((yield* fixture.regent.show(childId)).attach).toBeNull();
+
+      release();
+      expect(yield* fixture.regent.settled(childId)).toMatchObject({ state: "ready", path });
+      yield* fixture.drain();
+      expect(fixture.layout.opens).toEqual([]);
+      // Headless again: the Request runs in the workspace.
+      const process = yield* fixture.processOf(fixture.pi, childId);
+      expect(process.spec.cwd).toBe(path);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends the attach at an archive, which removes the workspace once made", () =>
+    Effect.gen(function* () {
+      const { fixture, childId, path, release } = yield* heldChild();
+      yield* fixture.verbs.human.attach({ thread: { ref: childId } });
+      yield* fixture.verbs.human.archive({ thread: { ref: childId } });
+      expect((yield* fixture.regent.show(childId)).archivedAt).not.toBeNull();
+
+      release();
+      expect((yield* fixture.regent.settled(childId)).state).toBe("removed");
+      yield* fixture.drain();
+      expect(fixture.layout.opens).toEqual([]);
+      expect(NodeFS.existsSync(path)).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends the attach, with no pane opened, when the workspace cannot be made", () =>
+    Effect.gen(function* () {
+      const { fixture, childId, release } = yield* heldChild({ fails: true });
+      yield* fixture.verbs.human.attach({ thread: { ref: childId } });
+      release();
+      expect((yield* fixture.regent.settled(childId)).state).toBe("failed");
+      yield* fixture.drain();
+      const shown = yield* fixture.regent.show(childId);
+      expect(shown.archivedAt).not.toBeNull();
+      expect(shown.attach).toBeNull();
+      expect(fixture.layout.opens).toEqual([]);
+      const items = yield* fixture.regent.attention();
+      expect(items.find((item) => item.kind === "attach-failed")).toMatchObject({
+        summary: expect.stringContaining("its workspace could not be made"),
+      });
     }).pipe(Effect.scoped),
   );
 });
@@ -865,6 +1069,37 @@ describe("the wt preset", () => {
         expect(NodeFS.existsSync(path)).toBe(false);
         expect(branches(fixture.alpha)).toEqual(["main"]);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs wt's creation hooks in a workspace regent unarchive made again (#584)", () =>
+    Effect.gen(function* () {
+      const bin = yield* tempStateDir;
+      fakeWt(bin);
+      fakeGit(bin, "2.47.1");
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: '[workspace]\npreset = "wt"\n',
+        workspaces: { commandEnv: { PATH: `${bin}:${TEST_PATH}` } },
+      });
+      const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+      // Clean and merged: the archive removes it.
+      yield* fixture.regent.archive(settled.threadId);
+      expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
+
+      const { workspaceRestored } = yield* fixture.verbs.human.unarchive({
+        thread: { ref: settled.threadId },
+      });
+      expect(workspaceRestored).toBe(true);
+      expect(gitIn(settled.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("regent/impl");
+      const log = NodeFS.readFileSync(NodePath.join(bin, "wt.log"), "utf8").split("\n");
+      expect(log.slice(2)).toEqual([
+        "hook pre-start --yes",
+        real(settled.path),
+        "hook post-start --yes",
+        real(settled.path),
+        "",
+      ]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("fails a create with a git older than 2.43 first on PATH, naming its version", () =>

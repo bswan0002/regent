@@ -17,17 +17,17 @@ Each ticket goes to a **worker** Thread, which implements it in its own worktree
 
 2. (optional) If the tickets need exploration (codebase files, external documentation), delegate it first to an `explorer` Thread that saves its notes outside the repo, where every worker can read them. Workers then spend their context on implementation.
 
-3. Create the integration branch from `main` and push it, without checking it out: `git push origin origin/main:refs/heads/<spec-slug>`. Workers build on it, and you merge into it through `gh`.
+3. Create the integration branch from `main` and push it, without checking it out: `git push origin origin/main:refs/heads/<spec-slug>`. Workers build on it and land their PRs into it.
 
 4. Delegate the frontier in one `regent_delegate` call: `role: "worker"`, one target per ticket, `wake: "each"`. Each target's task names its ticket, the spec, and the integration branch, and tells the worker to:
    - reset its worktree onto `origin/<spec-slug>` before starting;
    - implement the ticket with the `implement` skill;
    - open its PR against the integration branch (`gh pr create --base <spec-slug>`) with `Part of #<ticket>` rather than `Closes`, since only the final PR to `main` closes issues;
-   - merge `origin/<spec-slug>` into its branch, and get CI green, before it replies.
+   - land the PR into the integration branch with the `land` skill, and Reply `merged <sha>` or `stuck: <why>`.
 
    Mark those tickets delegated, then end your turn: each worker's Reply wakes you.
 
-5. When a worker replies, merge its PR into the integration branch (`gh pr merge <n> --squash`), mark its ticket merged, and archive the worker (`regent archive <name>`). If the merge conflicts or its CI is red, delegate the PR to a fresh worker (rebase onto `origin/<spec-slug>`, get CI green, reply), so its Reply wakes you; the ticket stays delegated until that PR merges.
+5. When a worker Replies `merged`, mark its ticket merged and archive the worker with `regent archive --if-idle <name>`; if that exits 2 because the worker is busy, archive it when its next Reply arrives, and if because the human typed in its TUI lately, leave it to them. When a worker Replies `stuck`, delegate its PR to a fresh worker (merge in `origin/<spec-slug>`, land it with the `land` skill, Reply), so its Reply wakes you; the ticket stays delegated until that PR merges.
 
 6. If the merge moved the frontier, delegate it as in step 4. End your turn until every ticket is merged.
 
@@ -35,4 +35,4 @@ Each ticket goes to a **worker** Thread, which implements it in its own worktree
 
 8. Reply with that PR's URL, what each ticket delivered, and what the review fixed. Merging it is your requester's call.
 
-Without Regent (no `regent_delegate`), run the same tasks as implementer subagents, each with a fresh context in its own worktree, and merge into the integration branch yourself.
+Without Regent (no `regent_delegate`), run the same tasks as implementer subagents, each with a fresh context in its own worktree, landing its own PR.

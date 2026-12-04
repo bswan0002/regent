@@ -6,7 +6,13 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Checks that one file exists.
 import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
-import { type Check, type DoctorHost, probeVersion, restoreFix } from "../doctor/probe.ts";
+import {
+  adapterRoot,
+  type Check,
+  type DoctorHost,
+  probeVersion,
+  restoreFix,
+} from "../doctor/probe.ts";
 import { entryFile } from "../regentFiles.ts";
 import { compareVersions } from "../version.ts";
 
@@ -33,9 +39,9 @@ const codexCheck = Effect.fn("doctor.codexCheck")(function* (host: DoctorHost) {
   return { id: "codex", status: "ok", summary: `Codex ${version}.` } satisfies Check;
 });
 
-/** The driver runs the adapter from this regent, so existence is the whole check. */
+/** The driver runs the adapter from the daemon's regent (#555), so existence there is the whole check. */
 const codexAdapterCheck = (host: DoctorHost): Check => {
-  const adapter = entryFile("codexAdapter", host.repoRoot);
+  const adapter = entryFile("codexAdapter", adapterRoot(host));
   return NodeFS.existsSync(adapter)
     ? { id: "codex-adapter", status: "ok", summary: `Codex adapter at ${adapter}.` }
     : {

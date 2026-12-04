@@ -274,6 +274,8 @@ export const preflight: (
   void,
   DatabaseTooNew | DatabaseSkipsMigrations | DatabaseDamaged | DatabaseOpenError
 > = Effect.fn("Database.preflight")(function* (databasePath, scratchPath) {
+  // A state directory no daemon has used yet: the next daemon creates the database (#555).
+  if (!NodeFS.existsSync(databasePath)) return;
   const databaseHead = yield* checkHistory(databasePath);
   if (databaseHead === BUILD_MIGRATION_HEAD) return;
   const removeScratch = Effect.sync(() => {

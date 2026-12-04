@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Database from "../src/daemon/Database.ts";
 import { migrations } from "../src/daemon/migrations.ts";
 import { statePaths } from "../src/paths.ts";
+import { REGENT_ROOT } from "../src/regentFiles.ts";
 import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 
@@ -27,6 +28,10 @@ describe("Daemon", () => {
         threads: 0,
         // Its own PATH, which doctor checks git and wt on (#497).
         path: daemonPath(),
+        // Where its Threads load the adapters from, which doctor checks (#555).
+        root: REGENT_ROOT,
+        // Which upgrade keeps (#590).
+        attachRoots: [],
       });
     }).pipe(Effect.scoped),
   );

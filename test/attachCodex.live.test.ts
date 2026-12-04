@@ -29,7 +29,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { BUILD_VERSION } from "../src/protocol.ts";
 import { runCli } from "./cliProcess.ts";
-import { CLEANUP_TIMEOUT } from "./liveFixture.ts";
+import { CLEANUP_TIMEOUT, outsideTerminalEnv } from "./liveFixture.ts";
 import { newScratchRexSession, rex, rexSessionIds, type ScratchRexSession } from "./rexScratch.ts";
 
 const WORKSPACE =
@@ -70,14 +70,16 @@ describe.skipIf(!LIVE)("Codex attach and detach, live", () => {
   const stateDir = mkdir(NodeOS.tmpdir(), "rgx-");
   const configDir = mkdir(NodeOS.tmpdir(), "rgxc-");
   const rexSession = `regent-codex-live-${process.pid}`;
-  // Pinned to this run's build, as `liveFixture.ts` does (#193).
+  // Started as from outside a terminal, and pinned to this run's build, as `liveFixture.ts` does
+  // (#556, #193).
   const env = {
+    ...outsideTerminalEnv(),
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
     REGENT_BUILD: BUILD_VERSION,
   };
   const regent = async (...args: Array<string>) => {
-    const run = await runCli([...args, "--json"], env);
+    const run = await runCli([...args, "--json"], env, undefined, { inherit: false });
     expect(run.stderr).toBe("");
     return JSON.parse(run.stdout);
   };
@@ -87,7 +89,7 @@ describe.skipIf(!LIVE)("Codex attach and detach, live", () => {
   let session: ScratchRexSession | undefined;
 
   afterAll(async () => {
-    await runCli(["daemon", "stop"], env);
+    await runCli(["daemon", "stop"], env, undefined, { inherit: false });
     try {
       if (appServer !== undefined && alive(appServer)) process.kill(-appServer, "SIGKILL");
     } catch {

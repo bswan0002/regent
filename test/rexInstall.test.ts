@@ -5,6 +5,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { findRex, rexCommand } from "../src/attach/rexInstall.ts";
+import * as CliHost from "../src/cli/CliHost.ts";
 import { tempStateDir } from "./harness.ts";
 
 const fakeRexIn = (directory: string) => {
@@ -105,6 +106,25 @@ describe("findRex", () => {
         _tag: "Missing",
         searched: [],
       });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the CLI's rex", () => {
+  // A Rex action's `regent attach` has launchd's PATH (#556): with no `rex` there, a closed
+  // block read as open, and the attach said it focused a TUI that was gone.
+  it.effect("asks the rex Rex installed when PATH has none", () =>
+    Effect.gen(function* () {
+      const { root } = yield* machine;
+      const named = fakeRexIn(NodePath.join(root, "named"));
+      // Only this rex has the block: a real one has no `block:fake`.
+      NodeFS.writeFileSync(NodePath.join(named, "rex"), "#!/bin/sh\necho '[]'\n");
+      const host = CliHost.make({
+        env: { PATH: "/usr/bin:/bin", HOME: root, REX_BIN_DIR: named },
+        cwd: root,
+        launcher: { spawn: () => Effect.die("no daemon"), stop: () => Effect.die("no daemon") },
+      });
+      expect(yield* host.rex.blockOpen("block:fake")).toBe(true);
     }).pipe(Effect.scoped),
   );
 });

@@ -10,6 +10,7 @@
  *   by its text, so only `human` counts as the user speaking (amendment 7 of #1). The row is written
  *   after `UserPromptSubmit` fires, so it is read when the turn ends.
  * - Which deliveries a turn took in mid-turn (`absorbedDeliveries`), which no hook reports.
+ * - Whether a turn ended while no daemon heard its Stop hook (`endedTurn`, #560).
  *
  * The hook path reads the transcript before it dispatches, so deciders stay pure and the facts
  * are recorded in the command (`hooks.ts`). t3code reads origins from the SDK stream
@@ -155,6 +156,67 @@ export const absorbedDeliveries = (path: string, promptId: string): ReadonlyArra
     if (reachedStart || whole) break;
   }
   return found;
+};
+
+/** The `system` rows Claude Code writes once a turn has ended and its Stop hooks ran. */
+const TURN_END_ROWS: ReadonlySet<unknown> = new Set(["stop_hook_summary", "turn_duration"]);
+
+/** A turn the transcript shows ended (`endedTurn`). */
+export interface EndedTurn {
+  /** The turn's last text, as Stop's `last_assistant_message` would have carried it. */
+  readonly finalText?: string;
+  /** The deliveries it took in while it ran (`absorbedDeliveries`). */
+  readonly read: ReadonlyArray<string>;
+  /** Its prompt row's `turnOrigin`, if the row has one. */
+  readonly origin?: string;
+}
+
+/** How `lines` show the turn `promptId` ended, or `reachedStart: false` if they don't reach it. */
+const endedSince = (lines: ReadonlyArray<string>, promptId: string) => {
+  let ended = false;
+  let finalText: string | undefined;
+  const read: Array<string> = [];
+  for (let index = lines.length - 1; index >= 0; index--) {
+    const row = parse(lines[index]!);
+    if (row === undefined) continue;
+    if (row["type"] === "system" && TURN_END_ROWS.has(row["subtype"])) ended = true;
+    if (row["type"] === "assistant" && ended && finalText === undefined) {
+      const texts = textsOf(row);
+      if (texts.length > 0) finalText = texts.join("\n");
+    }
+    const prompt = queuedCommandPrompt(row);
+    const deliveryId = prompt === undefined ? undefined : channelDeliveryId(prompt);
+    if (deliveryId !== undefined) read.push(deliveryId);
+    if (row["type"] !== "user" || !isClaudePrompt(row)) continue;
+    // A later prompt began: its own report, or the next, ends this turn.
+    if (row["promptId"] !== promptId) return { reachedStart: true, turn: undefined };
+    const origin = row["turnOrigin"];
+    const turn: EndedTurn | undefined = !ended
+      ? undefined
+      : {
+          ...(finalText === undefined ? {} : { finalText }),
+          read,
+          ...(typeof origin === "string" ? { origin } : {}),
+        };
+    return { reachedStart: true, turn };
+  }
+  return { reachedStart: false, turn: undefined };
+};
+
+/**
+ * The turn `promptId`, if the transcript shows it ended and no later prompt began: an attached
+ * TUI's turn whose Stop hook found no daemon to report to (#560). Claude Code writes `system`
+ * rows `stop_hook_summary` and `turn_duration` once a turn ends and its Stop hooks have run (seen
+ * on Claude Code 2.1.337); these rows carry no prompt id, so the turn is read back to its prompt
+ * row, as `absorbedDeliveries` reads it. Undefined while the turn runs, or when it can't tell.
+ */
+export const endedTurn = (path: string, promptId: string): EndedTurn | undefined => {
+  for (const bytes of TURN_TAIL_BYTES) {
+    const { lines, whole } = readTail(path, bytes);
+    const { reachedStart, turn } = endedSince(lines, promptId);
+    if (reachedStart || whole) return turn;
+  }
+  return undefined;
 };
 
 /** What a hook's command carries from the transcript. */

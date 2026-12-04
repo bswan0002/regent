@@ -2,7 +2,7 @@
  * The parent tree (#44, "Thread record and parents"): a Thread's live descendants, for the stop
  * and archive cascades (#50), and its ancestors, for who may stop, attach, detach, rename, or
  * archive it. Parents are fixed at
- * creation in step 4, so the tree has no cycles.
+ * creation in step 4, so the tree has no cycles. An agent may also attach a Thread it created.
  *
  * Prior art, t3code at commit 73c1866: `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`)
  * walks a thread's app-owned subagents recursively, one read per thread. Deviation: regent reads
@@ -72,18 +72,31 @@ export const ancestorsOf = Effect.fn("tree.ancestorsOf")(function* (
   return rows.map((row) => row.thread_id);
 });
 
-type Named = Pick<TreeThread, "thread_id" | "project" | "name">;
+/** A Thread as a refusal names it. */
+export type Named = Pick<TreeThread, "thread_id" | "project" | "name">;
 
-/** Refuses an agent's `verb` of `target` unless `target` is one of the agent's descendants. */
+/**
+ * Refuses an agent's `verb` of `target` unless `target` is one of the agent's descendants. An agent
+ * may also attach a Thread it created (#593), such as with `regent new --attach` from its shell.
+ */
 export const refuseUnlessDescendant = Effect.fn("tree.refuseUnlessDescendant")(function* (
   sql: SqlClient.SqlClient,
   agent: Named,
   target: Named,
-  verb: "attach" | "detach" | "rename" | "archive" | "settle" | "unsettle",
+  verb: "attach" | "detach" | "rename" | "archive" | "unarchive" | "settle" | "unsettle",
 ) {
   if ((yield* ancestorsOf(sql, target.thread_id)).includes(agent.thread_id)) return;
+  const orCreated = verb === "attach";
+  if (orCreated) {
+    const created = yield* sql`
+      SELECT 1 FROM threads WHERE thread_id = ${target.thread_id} AND creator = ${agent.thread_id}
+    `;
+    if (created.length > 0) return;
+  }
   const asker = `${agent.project}/${agent.name}`;
   return yield* new CommandRejected({
-    reason: `Thread ${target.project}/${target.name} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own children and their descendants.`,
+    reason: orCreated
+      ? `Thread ${target.project}/${target.name} is not a descendant of ${asker}, nor did ${asker} create it, so ${asker} cannot ${verb} it: an agent may ${verb} only the Threads it created, its own children, and their descendants.`
+      : `Thread ${target.project}/${target.name} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own children and their descendants.`,
   });
 });

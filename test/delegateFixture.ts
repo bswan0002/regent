@@ -182,6 +182,8 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       verbs: world.verbs,
       dispatch,
       query,
+      /** The test's own daemon connection, as `regent attach --here` holds one. */
+      client: world.client,
       subscribe: world.subscribe,
       drain: world.drain,
       socketPath: world.socketPath,
