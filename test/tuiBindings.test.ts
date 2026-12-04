@@ -3,24 +3,22 @@
  * by the selected row, and the footer's hints are read from it.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { render } from "ink-testing-library";
-import { createElement } from "react";
 import {
   BINDINGS,
   bindingFor,
   dispatch,
   type FleetActions,
-  footerBindings,
-  hintText,
+  HELP_GROUPS,
+  helpEntries,
+  hintsFor,
   keyOf,
   type KeyName,
   type Selected,
 } from "../src/tui/bindings.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
-import { Footer } from "../src/tui/footer.ts";
 
 const thread = (name: string, parent: string | null = null) =>
-  ({ id: name, name, parent }) as unknown as FleetThread;
+  ({ id: name, name, parent, archivedAt: null, settledAt: null }) as unknown as FleetThread;
 
 const threadRow = (fields: Partial<ThreadRow> = {}): ThreadRow => ({
   kind: "thread",
@@ -43,7 +41,11 @@ const settledRow = (fields: Partial<SettledRow> = {}): SettledRow => ({
 });
 
 /** Runs a key on the fleet view and returns the actions it took, one line each. */
-const press = (key: KeyName | undefined, selected: Selected | undefined) => {
+const press = (
+  key: KeyName | undefined,
+  selected: Selected | undefined,
+  view: "fleet" | "help" = "fleet",
+) => {
   const calls: Array<string> = [];
   const record =
     (name: string) =>
@@ -72,8 +74,10 @@ const press = (key: KeyName | undefined, selected: Selected | undefined) => {
     peek: record("peek"),
     settle: record("settle"),
     unsettle: record("unsettle"),
+    toggleHelp: record("toggleHelp"),
+    scrollHelp: record("scrollHelp"),
   };
-  dispatch("fleet", key, actions, selected);
+  dispatch(view, key, actions, selected);
   return calls;
 };
 
@@ -189,36 +193,123 @@ describe("the binding table", () => {
     expect(press("return", settledRow({ collapsed: false }))).toEqual([`foldSettled ${key} true`]);
   });
 
-  it("hints today's footer bindings, in table order, as the footer read before", () => {
-    expect(hintText(footerBindings("fleet"))).toBe(
-      "⏎ open  v peek  s settle  u unsettle  ↑↓ move  ←→ space fold  a archived  p scope  q quit",
-    );
+  it("opens help on ?, and in help closes it on ? or Esc, scrolls, and quits on q", () => {
+    expect(press("?", threadRow())).toEqual(["toggleHelp"]);
+    expect(press("?", undefined, "help")).toEqual(["toggleHelp"]);
+    expect(press("escape", threadRow(), "help")).toEqual(["toggleHelp"]);
+    expect(press("j", threadRow(), "help")).toEqual(["scrollHelp 1"]);
+    expect(press("up", threadRow(), "help")).toEqual(["scrollHelp -1"]);
+    expect(press("q", threadRow(), "help")).toEqual(["quit"]);
+    expect(press("ctrl+c", threadRow(), "help")).toEqual(["quit"]);
+    // Nothing else acts behind the overlay.
+    for (const key of ["return", "s", "u", "v", "a", "p", "left", "space"]) {
+      expect(press(key, threadRow(), "help"), key).toEqual([]);
+    }
   });
 
   it("gives each binding the spec's priority", () => {
     const priorities = BINDINGS.map(
-      (binding) => `${binding.hint} ${binding.label}: ${binding.priority}`,
+      (binding) => `${binding.view} ${binding.hint}: ${binding.priority}`,
     );
     expect(priorities).toEqual([
-      "⏎ open: 0",
-      "⏎ show settled: 0",
-      "v peek: 1",
-      "s settle: 2",
-      "u unsettle: 1",
-      "↑↓ move: undefined",
-      "←→ space fold: 4",
-      "a archived: 6",
-      "p scope: 5",
-      "q quit: 3",
+      "fleet ⏎: 0",
+      "fleet ⏎: 0",
+      "fleet v: 1",
+      "fleet s: 2",
+      "fleet u: 1",
+      "fleet ↑↓: undefined",
+      "fleet ←→: 4",
+      "fleet p: 5",
+      "fleet a: 6",
+      "fleet ?: undefined",
+      "fleet q: 3",
+      "help Esc: 0",
+      "help ↑↓: undefined",
+      "help q: undefined",
     ]);
   });
+});
 
-  it("builds the footer's hints from the table", () => {
-    const element = createElement(Footer, { attention: 2, narrow: false, columns: 200 });
-    const footer = render(element);
-    Object.defineProperty(footer.stdout, "columns", { value: 200, configurable: true });
-    footer.rerender(element);
-    expect(footer.lastFrame()).toBe(`Attention: 2 open  ·  ${hintText(footerBindings("fleet"))}`);
-    footer.unmount();
+const hints = (selected: Selected | undefined, everyProject = false) =>
+  hintsFor("fleet", selected, { everyProject })
+    .map((hint) => `${hint.key} ${hint.label}${hint.short === undefined ? "" : ` (${hint.short})`}`)
+    .join("  ");
+
+describe("the footer's hints", () => {
+  it("are those for the selected Thread, in table order", () => {
+    expect(hints(threadRow())).toBe(
+      "⏎ open  v peek  s settle  ←→ fold  p all projects (scope)  a archived  q quit",
+    );
+  });
+
+  it("say focus for an attached Thread, and this project when every project is shown", () => {
+    const attached = threadRow({
+      thread: { ...thread("worker", "lead"), mode: "attached" } as FleetThread,
+    });
+    expect(hints(attached, true)).toContain("⏎ focus");
+    expect(hints(attached, true)).toContain("p this project (scope)");
+  });
+
+  it("offer unsettle, not settle, on a settled Thread, and fold only on a row with children", () => {
+    const settled = threadRow({
+      children: 0,
+      thread: { ...thread("worker", "lead"), settledAt: "2026-01-01T00:00:00Z" } as FleetThread,
+    });
+    expect(hints(settled)).toBe(
+      "⏎ open  v peek  u unsettle  p all projects (scope)  a archived  q quit",
+    );
+  });
+
+  it("offer show or hide on a fold line", () => {
+    expect(hints(settledRow())).toBe(
+      "⏎ show settled (show)  ←→ fold  p all projects (scope)  a archived  q quit",
+    );
+    expect(hints(settledRow({ collapsed: false }))).toContain("⏎ hide settled (hide)");
+  });
+
+  it("with nothing selected, offer what needs no row", () => {
+    expect(hints(undefined)).toBe("p all projects (scope)  a archived  q quit");
+  });
+
+  it("in help, offer closing it", () => {
+    expect(hintsFor("help", threadRow(), { everyProject: false })).toEqual([
+      { key: "Esc", label: "close help", priority: 0 },
+    ]);
+  });
+});
+
+describe("the help's entries", () => {
+  it("list every Fleet binding, or one on the same key", () => {
+    const entries = helpEntries("fleet");
+    for (const binding of BINDINGS.filter((each) => each.view === "fleet")) {
+      const listed =
+        binding.help ??
+        BINDINGS.find(
+          (other) =>
+            other.view === "fleet" &&
+            other.help !== undefined &&
+            other.keys.some((key) => binding.keys.includes(key)),
+        )?.help;
+      expect(listed, binding.hint).toBeDefined();
+      expect(entries).toContain(listed);
+    }
+  });
+
+  it("fall in the spec's groups, in its order", () => {
+    expect(
+      HELP_GROUPS.map((group) =>
+        [
+          group,
+          ...helpEntries("fleet")
+            .filter((each) => each.group === group)
+            .map((each) => each.keys),
+        ].join(": "),
+      ),
+    ).toEqual([
+      "Move: ↑↓ jk: ←→ hl",
+      "Act on the selected Thread: ⏎: v: s: u",
+      "View: p: a: ?: q Esc",
+      "Inbox",
+    ]);
   });
 });

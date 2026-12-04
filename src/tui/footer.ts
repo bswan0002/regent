@@ -1,22 +1,78 @@
-/** The TUI's footer section: open attention items, then the binding table's hints when wide. */
+/**
+ * The TUI's footer section: one line of key hints for the selected row, fitted to the width by the
+ * spec's ladder (`docs/research/tui-redesign.md`, Fitting the footer), as Zellij's status bar
+ * tries whole strips before dropping any (`first_line.rs`). `? help` is pinned at the right edge
+ * first; then the hints try full labels, short labels, short labels with the lowest priorities
+ * dropped while above 1, and keys alone. A hint is placed or dropped whole: the footer never
+ * prints `…`.
+ */
 import { createElement as h, type ReactElement } from "react";
-import { footerBindings, hintText } from "./bindings.ts";
-import { seg, TextLine } from "./line.ts";
+import type { Hint } from "./bindings.ts";
+import { cells, clipLine, type Line, seg, TextLine } from "./line.ts";
 
-export interface FooterProps {
-  readonly attention: number;
-  readonly narrow: boolean;
+/** Hints are this far apart, and keys alone one space apart. */
+const GAP = "  ";
+
+const HELP: Line = [seg("?", "accent", true), seg(" help", "muted"), seg(" ")];
+
+type Form = "full" | "short" | "keys";
+
+const hintSegs = (hints: ReadonlyArray<Hint>, form: Form): Line =>
+  hints.flatMap((hint, at) => [
+    ...(at === 0 ? [] : [seg(form === "keys" ? " " : GAP)]),
+    seg(hint.key, hint.keyRole ?? "accent", true),
+    ...(form === "keys"
+      ? []
+      : [seg(` ${form === "short" ? (hint.short ?? hint.label) : hint.label}`, "muted")]),
+  ]);
+
+/** The hint dropped next: the lowest priority, the rightmost of equals. */
+const lowest = (hints: ReadonlyArray<Hint>) =>
+  hints.reduce((low, hint) => (hint.priority >= low.priority ? hint : low));
+
+/** One space, the hints, then `? help` and one space flush right: exactly `width` cells. */
+const justify = (hints: Line, width: number): Line => {
+  const room = width - 1 - cells(hints) - cells(HELP);
+  return clipLine([seg(" "), ...hints, seg(" ".repeat(Math.max(0, room))), ...HELP], width);
+};
+
+/** The footer line for `hints` at `width` cells. */
+export const fitHints = (hints: ReadonlyArray<Hint>, width: number): Line => {
+  // One space at the left edge, and at least a gap before `? help`.
+  const room = width - 1 - cells(HELP) - GAP.length;
+  const full = hintSegs(hints, "full");
+  if (cells(full) <= room) return justify(full, width);
+  let kept = [...hints];
+  for (;;) {
+    const short = hintSegs(kept, "short");
+    if (cells(short) <= room) return justify(short, width);
+    const drop = lowest(kept);
+    if (drop.priority <= 1) break;
+    kept = kept.filter((hint) => hint !== drop);
+  }
+  // Past the spec's ladder: drop keys too rather than cut one, lowest priority first.
+  while (kept.length > 0 && cells(hintSegs(kept, "keys")) > room) {
+    const drop = lowest(kept);
+    kept = kept.filter((hint) => hint !== drop);
+  }
+  return justify(hintSegs(kept, "keys"), width);
+};
+
+/**
+ * The open attention items, a hint with no key of its own until the Inbox view (#547) gives it
+ * `i inbox N`, in the place that hint will take: after `⏎`, with its priority.
+ */
+export const withAttention = (hints: ReadonlyArray<Hint>, count: number): ReadonlyArray<Hint> => {
+  if (count === 0) return hints;
+  const attention: Hint = { key: `!${count}`, label: "open", priority: 0, keyRole: "warn" };
+  const at = hints[0]?.key === "⏎" ? 1 : 0;
+  return [...hints.slice(0, at), attention, ...hints.slice(at)];
+};
+
+export const Footer = ({
+  hints,
+  columns,
+}: {
+  readonly hints: ReadonlyArray<Hint>;
   readonly columns: number;
-}
-
-export const Footer = ({ attention, narrow, columns }: FooterProps): ReactElement =>
-  h(TextLine, {
-    line: [
-      attention > 0
-        ? seg(`Attention: ${attention} open`, "warn", true)
-        : seg(`Attention: ${attention} open`),
-      ...(narrow ? [] : [seg(`  ·  ${hintText(footerBindings("fleet"))}`, "faint")]),
-    ],
-    width: columns,
-    ellipsis: true,
-  });
+}): ReactElement => h(TextLine, { line: fitHints(hints, columns), width: columns });

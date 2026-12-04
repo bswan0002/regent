@@ -17,6 +17,7 @@ import { ThreadSettle, ThreadUnsettle } from "../src/threads/operations.ts";
 import { App } from "../src/tui/App.ts";
 import { attachFromTui } from "../src/tui/attach.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
+import { cells } from "../src/tui/line.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
 import { settleFromTui } from "../src/tui/settle.ts";
@@ -149,6 +150,8 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
         .filter((write) => PROGRAM_STATUS.test(write))
         .map(readProgramStatus);
     const lines = () => frame().split("\n");
+    /** The footer: the frame's line with `? help` at its right edge. */
+    const footer = () => lines().findLast((line) => line.endsWith("? help")) ?? "";
     /** The frame's words, as wrapped lines read on. */
     const text = () => lines().join(" ");
     /** The frame's line for a Thread, by name. */
@@ -199,6 +202,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       written,
       frame,
       lines,
+      footer,
       text,
       row,
       press,
@@ -226,7 +230,7 @@ describe("regent tui", () => {
       yield* tui.renders("lead's row", () => tui.row("lead") !== undefined);
       expect(tui.frame()).toContain("Regent fleet · all projects");
       expect(tui.frame()).toContain("alpha (1)");
-      expect(tui.frame()).toContain("Attention: 0 open");
+      expect(tui.footer()).not.toMatch(/!\d+ open/);
 
       yield* link.delegate({ task: "Count the files.\nThen report." });
       yield* piTurn(leadProcess, "Delegated.");
@@ -354,7 +358,9 @@ describe("regent tui", () => {
         yield* tui.renders("the folded line", () => foldLine()?.includes("3 settled") === true);
         expect(tui.row("busy")).toBeDefined();
         for (const name of ["kid-1", "kid-2", "kid-3"]) expect(tui.row(name)).toBeUndefined();
-        expect(tui.frame()).toContain("s settle  u unsettle");
+        // The footer offers settle on a Thread in play.
+        expect(tui.footer()).toContain("s settle");
+        expect(tui.footer()).not.toContain("u unsettle");
         // The live child, then the fold, both under lead.
         const lines = tui.lines();
         const leadLine = lines.findIndex((line) => line.includes("lead "));
@@ -366,6 +372,7 @@ describe("regent tui", () => {
         yield* tui.renders("busy selected", () => tui.row("busy")?.startsWith("›") === true);
         yield* tui.press(KEYS.down);
         yield* tui.renders("the fold selected", () => foldLine()?.startsWith("›") === true);
+        expect(tui.footer()).toMatch(/^ ⏎ show settled {2}←→ fold /);
         yield* tui.press(" ");
         yield* tui.renders("the settled children", () => tui.row("kid-1") !== undefined);
         expect(foldLine()).toMatch(/^› {3}▾ 3 settled$/);
@@ -374,6 +381,9 @@ describe("regent tui", () => {
         // u on a settled child puts it back in the tree.
         yield* tui.press(KEYS.down);
         yield* tui.renders("kid-1 selected", () => tui.row("kid-1")?.startsWith("›") === true);
+        // And unsettle, not settle, on a settled one.
+        expect(tui.footer()).toContain("u unsettle");
+        expect(tui.footer()).not.toContain("s settle");
         yield* tui.press("u");
         yield* tui.renders("kid-1 back in play", () => foldLine()?.includes("2 settled") === true);
         expect(tui.row("kid-1")).toMatch(/^› {5}kid-1\s+general\s+pi\s+headless\s/);
@@ -469,7 +479,7 @@ describe("regent tui", () => {
           () => tui.row("impl")?.includes("(kept)") === true,
         );
         // Two items: the kept workspace, and the user's failed Request (archiving fails it).
-        expect(tui.frame()).toContain("Attention: 2 open");
+        expect(tui.footer()).toContain("!2 open");
         expect(tui.row("impl")).toMatch(
           /\sarchived · workspace kept\s.*regent\/impl \(kept\)\s+!2$/,
         );
@@ -541,7 +551,7 @@ describe("regent tui", () => {
       // The footer and the Thread's mark can land in separate frames, so wait for both.
       yield* tui.renders(
         "the open item in the footer and on the Thread",
-        () => tui.frame().includes("Attention: 1 open") && /\s!1$/.test(tui.row("general-1") ?? ""),
+        () => tui.footer().includes("!1 open") && /\s!1$/.test(tui.row("general-1") ?? ""),
       );
     }).pipe(Effect.scoped),
   );
@@ -569,8 +579,9 @@ describe("regent tui", () => {
         yield* world.drain();
         expect(yield* world.regent.attention()).toHaveLength(1);
         const tui = yield* renderTui(world, { home: "alpha" });
-        yield* tui.renders("no open items in scope", () =>
-          tui.frame().includes("Attention: 0 open"),
+        yield* tui.renders(
+          "no open items in scope",
+          () => tui.footer() !== "" && !/!\d+ open/.test(tui.footer()),
         );
         expect(tui.statuses()).toEqual([]);
 
@@ -600,9 +611,7 @@ describe("regent tui", () => {
             .slice(beforeReload)
             .some((write) => plain(write).includes("Connecting…")),
         );
-        yield* tui.renders("the reloaded fleet's items", () =>
-          tui.frame().includes("Attention: 2 open"),
-        );
+        yield* tui.renders("the reloaded fleet's items", () => tui.footer().includes("!2 open"));
         expect(tui.statuses().slice(2)).toEqual([
           "blocked question regent: 3 need you",
           "blocked question regent: 2 need you",
@@ -743,9 +752,9 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture, { columns: 40 });
       yield* tui.renders(
         "greeter's open item",
-        () => tui.row("greeter")?.endsWith("!1") === true && tui.frame().includes("Attention: 1"),
+        () => tui.row("greeter")?.endsWith("!1") === true && tui.footer().includes("!1"),
       );
-      // A one-line header, the tree with a state glyph per Thread, and an attention footer.
+      // A one-line header, the tree with a state glyph per Thread, and a footer fitted to 40.
       expect(tui.lines()[0]).toBe("Regent · alpha");
       expect(tui.row("lead")).toMatch(/^› ▾ lead [●◐◌■○]$/);
       expect(tui.row("scout")).toMatch(/^ {4}  scout [●◐◌■○]$/);
@@ -757,7 +766,7 @@ describe("regent tui", () => {
           .lines()
           .filter((line) => line.trim() !== "")
           .at(-1),
-      ).toBe("Attention: 1 open");
+      ).toBe(` ⏎ open  !1 open  v peek${" ".repeat(9)}? help`);
       expect(Math.max(...tui.lines().map((line) => line.length))).toBeLessThanOrEqual(40);
 
       // Widening the pane brings the full table back; narrowing it again goes back.
@@ -1046,7 +1055,7 @@ describe("regent tui", () => {
 
       // Clicks off the list (the header, the footer, past the last row) do nothing.
       yield* tui.click(1);
-      yield* tui.click(tui.screenRow((line) => line.startsWith("Attention:")));
+      yield* tui.click(tui.screenRow((line) => line.endsWith("? help")));
       yield* tui.click(tui.rowOf(thread.name) + 1);
       // Input is read in order, so once `a` hides archived Threads again, the clicks were read.
       expect(tui.frame()).toContain("archived shown");
@@ -1118,7 +1127,7 @@ describe("regent tui", () => {
       yield* tui.renders("t0's row", () => tui.row("t0") !== undefined);
       expect(tui.lines()).toHaveLength(8);
       expect(tui.row("t5")).toBeUndefined();
-      expect(tui.lines().at(-1)).toBe("Attention: 0 open");
+      expect(tui.lines().at(-1)).toMatch(/^ ⏎ open {2}v peek {2}s settle +\? help$/);
 
       for (const name of names.slice(1)) {
         yield* tui.press(KEYS.down);
@@ -1138,6 +1147,77 @@ describe("regent tui", () => {
       yield* layout.opened(1);
       expect(layout.opens[0]!.request.thread.name).toBe("t5");
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("fits the footer whole to every width from 30 to 140, with ? help on it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread } = yield* fixture.idleThread;
+      const tui = yield* renderTui(fixture);
+      yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
+      for (let width = 30; width <= 140; width++) {
+        yield* tui.resize(width);
+        // `? help` ends the footer one cell from the right edge.
+        yield* tui.renders(
+          `the footer at ${width} columns`,
+          () => cells(tui.footer()) === width - 1,
+        );
+        for (const line of tui.lines()) {
+          expect(cells(line), `${width}: ${line}`).toBeLessThanOrEqual(width);
+        }
+        expect(tui.footer(), `${width}`).not.toContain("…");
+        expect(tui.footer(), `${width}`).toMatch(/^ ⏎ /);
+      }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "opens help on ?, scrolls it, closes it on ? or Esc, and acts on nothing behind it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupAttach();
+        const { thread } = yield* fixture.idleThread;
+        const tui = yield* renderTui(fixture, { columns: 48, rows: 12 });
+        yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
+        const shown = () => tui.frame().includes("╭─ Keys");
+
+        yield* tui.press("?");
+        yield* tui.renders("the help overlay", shown);
+        expect(tui.row(thread.name)).toBeUndefined();
+        expect(tui.footer()).toMatch(/^ Esc close help +\? help$/);
+        // Taller than the pane, it scrolls a line at a time, and no further than its end.
+        expect(tui.lines()[1]).toMatch(/^ ╭─ Keys ─+╮$/);
+        yield* tui.press("j");
+        yield* tui.renders("help scrolled a line", () => /^ │ Move /.test(tui.lines()[1] ?? ""));
+        for (let line = 0; line < 60; line++) yield* tui.press("j");
+        yield* tui.renders("help's last line", () => tui.frame().includes("? or Esc closes"));
+        yield* tui.press("k");
+        yield* tui.renders(
+          "help scrolled back a line",
+          () => !tui.frame().includes("? or Esc closes"),
+        );
+
+        // Enter, v, and s act on nothing while help is open.
+        for (const key of [KEYS.enter, "v", "s"]) yield* tui.press(key);
+        yield* tui.press("?");
+        yield* tui.renders(
+          "help closed on ?",
+          () => !shown() && tui.row(thread.name) !== undefined,
+        );
+        expect(tui.attaches).toEqual([]);
+        expect(fixture.layout.peeks).toEqual([]);
+        expect(tui.text()).not.toContain("Settling");
+
+        // Esc closes help rather than quit; with nothing open, it quits.
+        yield* tui.press("?");
+        yield* tui.renders("the help overlay again", shown);
+        yield* tui.press("\u001B");
+        yield* tui.renders(
+          "help closed on Esc",
+          () => !shown() && tui.row(thread.name) !== undefined,
+        );
+        expect(tui.written()).not.toContain(MOUSE_OFF);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("turns mouse reporting off when it quits on q, Esc, or Ctrl-C", () =>
