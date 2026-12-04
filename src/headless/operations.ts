@@ -153,6 +153,13 @@ export const PeekEvent = Schema.Union([
     ),
     /** The inbox waits for the Thread's paused account (#421). Absent otherwise. */
     paused: Schema.optionalKey(AccountPause),
+    /**
+     * The tool call under way in the headless turn, the latest started, with when it started
+     * (epoch ms), as an attach's waiting pane shows it (#501). Absent when none is.
+     */
+    tool: Schema.optionalKey(
+      Schema.Struct({ tool: Schema.String, summary: Schema.String, startedAt: Schema.Number }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("message"),

@@ -357,7 +357,7 @@ describe("An attach that waits for the headless start", () => {
       const detail = yield* world.regent.show(thread.id);
       expect(detail.mode).toBe("headless");
       expect(detail.attach).toBeNull();
-      expect(world.layout.opens).toHaveLength(0);
+      // The layout's pane may have opened at once (#501): its wrapper finds the attach over.
       // The process the Message started still runs its turn: nothing stopped or continued it.
       expect(world.pi.processes).toHaveLength(1);
       expect(world.pi.latest.prompts).toEqual(["First task."]);
@@ -379,7 +379,8 @@ describe("An attach that waits for the headless start", () => {
       const detail = yield* world.regent.show(thread.id);
       expect(detail.mode).toBe("headless");
       expect(detail.attach).toBeNull();
-      expect(world.layout.opens).toHaveLength(0);
+      // The layout's pane opened at once (#501): its wrapper finds the attach over.
+      expect(world.layout.opens).toHaveLength(1);
       expect(yield* world.regent.attention()).toContainEqual(
         expect.objectContaining({
           kind: "attach-failed",

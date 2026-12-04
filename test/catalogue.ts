@@ -22,6 +22,8 @@ const operations = [
   Attach.AttachWrapperReady,
   Attach.AttachStarted,
   Attach.AttachExited,
+  Attach.AttachHurry,
+  Attach.AttachCancel,
   Attach.ThreadDetach,
   Attach.AttachInstructions,
   Attach.AdapterDeliveries,

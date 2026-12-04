@@ -6,7 +6,6 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Stream from "effect/Stream";
@@ -23,15 +22,11 @@ const claimedNotStarted = Effect.gen(function* () {
   const fixture = yield* setupAttach();
   const { layout, verbs, idleThread, wrapperFor, drain } = fixture;
   const { thread } = yield* idleThread;
-  const claimed = yield* Deferred.make<ReturnType<typeof wrapperFor>>();
-  layout.whileOpen = (request) => {
-    const wrapper = wrapperFor(request);
-    return wrapper
-      .ready()
-      .pipe(Effect.andThen(Deferred.succeed(claimed, wrapper)), Effect.asVoid, Effect.orDie);
-  };
   yield* verbs.human.attach({ thread: { ref: thread.id } });
-  const wrapper = yield* Deferred.await(claimed);
+  // The layout runs before the handoff (#501); its wrapper claims the attach once that ends.
+  yield* layout.opened(1);
+  const wrapper = wrapperFor(layout.opens[0]!.request);
+  yield* wrapper.ready();
   yield* drain();
   return { ...fixture, thread, wrapper };
 });

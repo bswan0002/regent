@@ -991,6 +991,15 @@ const settled = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads ADD COLUMN settled_at INTEGER`;
 });
 
+/**
+ * An attach's layout runs while the headless process is still being stopped (#501): a layout that
+ * fails then is kept, for the handoff's end to fail the attach with it.
+ */
+const attachmentsLayoutFailed = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attachments ADD COLUMN layout_failed TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1023,4 +1032,5 @@ export const migrations = {
   "29_possible_repeat": possibleRepeat,
   "30_human_identity": humanIdentity,
   "31_settled": settled,
+  "32_attachments_layout_failed": attachmentsLayoutFailed,
 };

@@ -110,6 +110,7 @@
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -163,6 +164,7 @@ import { AttachAdapter, attachEnded, detach, resumeDetached } from "../attach/de
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import { threadEnv } from "./launchEnv.ts";
 import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
+import { AttachSignal } from "./Interrupter.ts";
 import { isSameProcess } from "./processIdentity.ts";
 import * as Accounts from "./accounts.ts";
 import * as Continuations from "./continuations.ts";
@@ -297,6 +299,11 @@ const DIRECTORY_MISSING = "directory.missing";
  * then stops the process and waits for its exit, and reports `attach.handed-off` (#9).
  */
 export const HEADLESS_YIELD_EFFECT = "headless.yield";
+/**
+ * The user's word to a yield waiting for a tool boundary (#501): interrupt `now`, or `stand-down`
+ * because the attach was called off. Outside the Thread's effect queue, which the yield holds.
+ */
+export const HEADLESS_YIELD_SIGNAL_EFFECT = "headless.yield-signal";
 /** The Thread's session is lost but may be live, so the Thread waits for the user. */
 const SessionHeld = eventDefinition("session.held", {
   payload: Schema.Struct({ sessionRef: Schema.String, detail: Schema.String }),
@@ -358,6 +365,10 @@ const InterruptSettledPayload = Schema.Struct({
   result: Schema.Literals(["interrupted", "killed", "idle"]),
 });
 const YieldPayload = Schema.Struct({ attachId: Schema.String, atToolBoundary: Schema.Boolean });
+const YieldSignalPayload = Schema.Struct({
+  attachId: Schema.String,
+  signal: AttachSignal,
+});
 const ServePayload = Schema.Struct({ attachId: Schema.String });
 const DeliveryFailedPayload = Schema.Struct({
   deliveryId: Schema.String,
@@ -744,6 +755,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     configDir: options.configDir,
     socketPath: yield* DaemonSocketPath,
   });
+
+  /**
+   * Each attach's word to its yield (#501), by attach id. A word sent before the yield runs waits
+   * here for it; the yield removes its entry when it ends.
+   */
+  const yieldSignals = new Map<string, Deferred.Deferred<AttachSignal>>();
+  const yieldSignal = (attachId: string) => {
+    let signal = yieldSignals.get(attachId);
+    if (signal === undefined) {
+      signal = Deferred.makeUnsafe<AttachSignal>();
+      yieldSignals.set(attachId, signal);
+    }
+    return signal;
+  };
 
   /** A stop request has begun (#384): no delivery is started from now on. */
   let quiescing = false;
@@ -2519,22 +2544,48 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         execute: ({ threadId, payload }) =>
           threadId === undefined ? Effect.void : supervisor.applySettings(threadId, payload),
       }),
+      // Interrupts a running turn at its next tool boundary, unless the user hurries it (`now`)
+      // or calls the attach off first (`stand-down`, #501): then nothing is stopped, and the
+      // Thread stays headless.
       [HEADLESS_YIELD_EFFECT]: effect(YieldPayload, {
         processBound: true,
         execute: Effect.fn("HeadlessModule.executeYield")(function* ({ threadId, payload }) {
           if (threadId === undefined) return;
-          // Without a running turn this returns `idle` at once.
-          const interrupted = yield* supervisor.interrupt(
-            threadId,
-            payload.atToolBoundary ? { atToolBoundary: true } : {},
-          );
-          yield* supervisor.stop(threadId);
-          return {
+          const signal = yieldSignal(payload.attachId);
+          const handedOff = (interrupted: string) => ({
             type: Decisions.ATTACH_HANDED_OFF,
             threadId,
             payload: { attachId: payload.attachId, interrupted },
-          };
+          });
+          return yield* Effect.gen(function* () {
+            const early = yield* Deferred.poll(signal);
+            // Called off before it began: there is nothing to wait for. A turn whose approvals the
+            // handoff superseded can't run on, so it stops anyway, and the detach resumes it.
+            const calledOff =
+              payload.atToolBoundary &&
+              early._tag === "Some" &&
+              (yield* early.value) === "stand-down";
+            // Without a running turn this returns `idle` at once.
+            const interrupted = calledOff
+              ? "stood-down"
+              : payload.atToolBoundary
+                ? yield* supervisor.interruptForAttach(threadId, Deferred.await(signal))
+                : yield* supervisor.interrupt(threadId);
+            if (interrupted === "stood-down") {
+              // The handoff cancelled the turn's silence watch, and the turn runs on.
+              yield* supervisor.rearmSilence(threadId);
+              return handedOff(interrupted);
+            }
+            yield* supervisor.stop(threadId);
+            return handedOff(interrupted);
+          }).pipe(Effect.ensuring(Effect.sync(() => yieldSignals.delete(payload.attachId))));
         }),
+      }),
+      // Outside the Thread's queue, which the yield holds while it waits for a boundary.
+      [HEADLESS_YIELD_SIGNAL_EFFECT]: effect(YieldSignalPayload, {
+        processBound: true,
+        execute: ({ payload }) =>
+          Deferred.succeed(yieldSignal(payload.attachId), payload.signal).pipe(Effect.asVoid),
       }),
       // A shared attach (Codex, #60): the TUI joins the running process, started if need be.
       [Decisions.HEADLESS_SERVE_EFFECT]: effect(ServePayload, {
@@ -2597,6 +2648,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const committed = yield* engine.subscribe;
           const activity = yield* supervisor.activity(threadId);
           const paused = yield* accounts.pauseView(threadId);
+          const tool = supervisor.runningTools(threadId).at(-1);
           const snapshot: PeekEvent = {
             type: "snapshot",
             thread: describe(thread),
@@ -2611,6 +2663,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                 : { dueAt: DateTime.formatIso(DateTime.makeUnsafe(message.not_before)) }),
             })),
             ...(paused === undefined ? {} : { paused }),
+            ...(tool === undefined ? {} : { tool }),
           };
           const recorded = committed.pipe(
             Stream.filter((event) => event.threadId === threadId),

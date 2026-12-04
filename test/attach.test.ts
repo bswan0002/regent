@@ -30,16 +30,12 @@ import { BUILD_VERSION, makeLineSplitter, PROTOCOL_VERSION } from "../src/protoc
 const daemonPath = process.env["PATH"];
 
 describe("Attach", () => {
-  it.effect("stops an idle Thread's process, waits for its exit, then opens the TUI", () =>
+  it.effect("opens the layout at once, and the TUI once the idle process has exited", () =>
     Effect.gen(function* () {
       const { fake, layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach({
         holdStops: true,
       });
       const { thread, process } = yield* idleThread;
-      let exitedAtOpen: boolean | undefined;
-      layout.onOpen = () => {
-        exitedAtOpen = process.exited;
-      };
 
       expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attaching",
@@ -47,14 +43,10 @@ describe("Attach", () => {
         rexSession: "alpha-rex",
       });
       yield* process.stopRequest;
-      // The process has not exited yet, so the layout must not open. The yield effect waits
-      // for the exit, so nothing marks this moment: `exitedAtOpen` below is what proves it.
-      expect(layout.opens).toHaveLength(0);
-      expect((yield* regent.show(thread.id)).mode).toBe("attached");
-
-      yield* process.exit(0);
+      // The layout runs while the process is still stopping (#501): its wrapper waits.
       yield* layout.opened(1);
-      expect(exitedAtOpen).toBe(true);
+      expect(process.exited).toBe(false);
+      expect((yield* regent.show(thread.id)).mode).toBe("attached");
       const { request, layout: command } = layout.opens[0]!;
       expect(command).toBeUndefined();
       expect(request).toMatchObject({
@@ -62,9 +54,13 @@ describe("Attach", () => {
         project: { name: "alpha", rexSession: "alpha-rex" },
         harness: "pi",
       });
-
       const wrapper = wrapperFor(request);
-      expect(yield* wrapper.ready()).toMatchObject({
+      // The wrapper waits for the exit: the yield holds it, so the attach is still handing off.
+      const claiming = yield* wrapper.ready().pipe(Effect.forkScoped);
+      expect((yield* regent.show(thread.id)).attach?.status).toBe("handoff");
+
+      yield* process.exit(0);
+      expect(yield* Fiber.join(claiming)).toMatchObject({
         command: tuiCommand("pi"),
         args: ["--session", process.sessionRef, "--model", process.spec.model],
       });
@@ -179,10 +175,10 @@ describe("Attach", () => {
 
       const boundary = yield* awaitingToolBoundary(regent.peek(thread.id));
       const fiber = yield* attachRunning(thread.id).pipe(Effect.forkScoped);
-      // The attach waits for the turn's next tool boundary.
+      // The attach waits for the turn's next tool boundary, and its layout opens meanwhile (#501).
       yield* boundary;
+      yield* layout.opened(1);
       expect(process.interrupts).toBe(0);
-      expect(layout.opens).toHaveLength(0);
 
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.interrupted(1);
