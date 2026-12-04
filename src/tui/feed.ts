@@ -13,7 +13,7 @@ import type { FleetFeed } from "./App.ts";
 export const connectionFeed = (subscribe: DaemonClient["subscribe"]): FleetFeed => ({
   follow: (archived, onEvent, onEnd) => {
     const fiber = Effect.runFork(
-      // Settled Threads too, marked as settled, until the tree folds them (#514).
+      // Settled Threads too, which the tree folds (#514).
       subscribe(Fleet, { archived, settled: true }).pipe(
         Stream.runForEach((event) => Effect.sync(() => onEvent(event))),
         Effect.matchCause({

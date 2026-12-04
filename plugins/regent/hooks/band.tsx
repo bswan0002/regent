@@ -12,9 +12,11 @@
  *   which prints the list when it starts and again each time it changes. It runs this Regent's
  *   CLI (`REGENT_CLI`) on the Daemon's Node (`REGENT_NODE`), as the channel launcher runs the
  *   channel server, since a `regent` on PATH may be another or none.
- * - Live descendants only (#512): the list keeps an archived Thread that holds an attention item,
- *   such as a kept workspace, and the band drops it, as Claude Code's own list drops a finished
- *   subagent. `regent tui` is where such a Thread waits on the user.
+ * - Live descendants only (#512, #514): the list keeps an archived Thread that holds an attention
+ *   item, such as a kept workspace, and the band drops it, as Claude Code's own list drops a
+ *   finished subagent. `regent tui` is where such a Thread waits on the user. The list already
+ *   leaves settled Threads out, and the band drops any that reach it too; a Message that wakes one
+ *   unsettles it, and the next list shows it again.
  * - A click runs `regent attach <child> --focus` as the agent: the session's Claude variables
  *   (`$.process.hookEnv`) prove which Thread it is, as in the agent's own shell. Agent attach
  *   reaches only the agent's descendants, while it is attached, from its own block.
@@ -38,6 +40,8 @@ interface Listed {
   /** Absent from a Daemon from before #500, which the band reads as headless. */
   readonly attach?: { readonly status: AttachStatus; readonly block: string | null } | null;
   readonly archivedAt: string | null;
+  /** Absent from a Daemon from before #511, which the band reads as not settled. */
+  readonly settledAt?: string | null;
 }
 
 type AttachStatus = "handoff" | "opening" | "running" | "closing";
@@ -181,7 +185,9 @@ export const register: Register = (on) => {
               const threads = parseLine(line);
               if (threads === undefined) continue;
               printed = true;
-              show(threads.filter((thread) => thread.archivedAt === null));
+              show(
+                threads.filter((thread) => thread.archivedAt === null && thread.settledAt == null),
+              );
             }
           }
         } catch (error) {

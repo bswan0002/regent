@@ -7,9 +7,11 @@
  *
  * It is a pure client of the daemon socket: everything it shows comes from the `fleet` stream
  * (`feed`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
- * `v` opens peek through the Rex executor port (`peek`). Attaching is the only change it makes
- * (spec #156, reversing #44). The frame fills the screen (`screen.ts`), so a click's screen row
- * is a frame line.
+ * `v` opens peek through the Rex executor port (`peek`). Settled Threads fold away (#514): `s`
+ * settles the selected Thread and moves on to the next live one, and `u` unsettles it
+ * (`settle`). Attaching, settling, and unsettling are the only changes it makes (spec #156,
+ * reversing #44). The frame fills the screen (`screen.ts`), so a click's screen row is a frame
+ * line.
  *
  * Written with `createElement`, not JSX, because Node runs regent's `.ts` files by stripping
  * types (ADR-0009), and type stripping does not transform JSX.
@@ -28,12 +30,17 @@ import {
   fleetIn,
   type FleetState,
   type FleetThread,
+  nextUnsettled,
   type ProjectRow,
+  rowKey,
+  type SettledRow,
   type ThreadRow,
   treeRows,
 } from "./fleetModel.ts";
 import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
+import type { SettleStatus } from "./settle.ts";
+import { hiddenAsSettled } from "../threads/operations.ts";
 
 /** The `fleet` stream, as the app follows it. */
 export interface FleetFeed {
@@ -54,6 +61,10 @@ export interface AppProps {
   readonly attach: (thread: FleetThread) => Promise<AttachStatus>;
   /** Opens peek on the Thread. Resolves with a status line, or rejects with why it did not. */
   readonly peek: (thread: FleetThread) => Promise<string>;
+  /** Settles the Thread unless it is busy, resolving with what the status line says (`s`). */
+  readonly settle: (thread: FleetThread) => Promise<SettleStatus>;
+  /** Unsettles the Thread, resolving with what the status line says (`u`). */
+  readonly unsettle: (thread: FleetThread) => Promise<SettleStatus>;
   /** The TUI's own project: `--project`, or the one whose directory holds its cwd. */
   readonly home: string | null;
   /** Start with every project shown (`--all`); outside any project, every one is. */
@@ -82,7 +93,8 @@ const STATE_GLYPHS: Readonly<Record<TurnState, string>> = {
 
 const colorOf = (state: TurnState) => ({ color: STATE_COLORS[state] });
 
-const HINTS = "↑↓ move  ←→ collapse  space toggle  p scope  a archived  ⏎ open  v peek  q quit";
+const HINTS =
+  "⏎ open  v peek  s settle  u unsettle  ↑↓ move  ←→ space fold  a archived  p scope  q quit";
 
 /** Below about this many columns, each Thread gets one compact line instead of a table row. */
 const NARROW_BELOW = 60;
@@ -90,6 +102,10 @@ const NARROW_BELOW = 60;
 /** A Thread's tree prefix: its depth, and whether it has a subtree, open or collapsed. */
 const branchOf = (row: ThreadRow) =>
   `${"  ".repeat(row.depth)}${row.children === 0 ? "  " : row.collapsed ? "▸ " : "▾ "}`;
+
+/** A settled line (#514): `▸ 3 settled` under a parent, `▸ settled (2)` for a project's roots. */
+const settledLineOf = (row: SettledRow) =>
+  `${"  ".repeat(row.depth)}${row.collapsed ? "▸ " : "▾ "}${row.parent === null ? `settled (${row.count})` : `${row.count} settled`}`;
 
 /**
  * The first list row shown: the last one unless the selection has left the `height` rows shown
@@ -176,7 +192,11 @@ const COLUMNS = [
 
 /** An archived Thread the fleet keeps because it waits on the user stands out; the rest are history. */
 const modeStyle = (mode: string) =>
-  mode === "archived" ? { dimColor: true } : mode.startsWith("archived") ? { color: "yellow" } : {};
+  mode === "archived" || mode === "settled"
+    ? { dimColor: true }
+    : mode.startsWith("archived")
+      ? { color: "yellow" }
+      : {};
 
 /** An isolated workspace's branch, and its state unless it is ready; blank for a shared one. */
 const workspaceOf = (thread: FleetThread) => {
@@ -186,13 +206,24 @@ const workspaceOf = (thread: FleetThread) => {
   return workspace.state === "ready" ? name : `${name} (${workspace.state})`;
 };
 
-export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: AppProps) => {
+export const App = ({
+  feed,
+  attach,
+  peek,
+  settle,
+  unsettle,
+  home,
+  all,
+  now,
+  refreshMs = 5_000,
+}: AppProps) => {
   const { exit } = useApp();
   const { columns, rows: screenRows } = useWindowSize();
   const [fleet, setFleet] = useState<FleetState>(emptyFleet);
   const [archived, setArchived] = useState(false);
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(new Set());
   const [collapsedProjects, setCollapsedProjects] = useState<ReadonlySet<string>>(new Set());
+  const [expandedSettled, setExpandedSettled] = useState<ReadonlySet<string>>(new Set());
   const [everyProject, setEveryProject] = useState(all || home === null);
   const [selected, setSelected] = useState<string | null>(null);
   const [status, setStatus] = useState<string>("");
@@ -231,18 +262,24 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   }, [fleet, opening]);
 
   const rows = useMemo(
-    () => treeRows(fleet, { collapsed, collapsedProjects, project }),
-    [fleet, collapsed, collapsedProjects, project],
+    () => treeRows(fleet, { collapsed, collapsedProjects, expandedSettled, project }),
+    [fleet, collapsed, collapsedProjects, expandedSettled, project],
+  );
+  // The rows the selection moves over: Threads and settled lines.
+  const selectable = rows.filter(
+    (row): row is ThreadRow | SettledRow => row.kind === "thread" || row.kind === "settled",
   );
   const threadRows = rows.filter((row): row is ThreadRow => row.kind === "thread");
   const index = Math.max(
     0,
-    threadRows.findIndex((row) => row.thread.id === selected),
+    selectable.findIndex((row) => rowKey(row) === selected),
   );
-  const current = threadRows[index];
+  const current = selectable[index];
 
   const toggle = (id: string, collapse: boolean) =>
     setCollapsed((set) => toggled(set, id, collapse));
+  const toggleSettled = (row: SettledRow, collapse: boolean) =>
+    setExpandedSettled((set) => toggled(set, row.key, !collapse));
 
   // Measured once laid out: the rows the header and footer leave the list.
   const list = useRef<DOMElement>(null);
@@ -272,8 +309,8 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
   useInput((input, key) => {
     if (input === "q" || key.escape || (key.ctrl && input === "c")) return exit();
     const move = (by: number) => {
-      const next = threadRows[Math.min(threadRows.length - 1, Math.max(0, index + by))];
-      if (next !== undefined) setSelected(next.thread.id);
+      const next = selectable[Math.min(selectable.length - 1, Math.max(0, index + by))];
+      if (next !== undefined) setSelected(rowKey(next));
     };
     if (key.upArrow || input === "k") return move(-1);
     if (key.downArrow || input === "j") return move(1);
@@ -291,6 +328,16 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
       return setStatus("");
     }
     if (current === undefined) return;
+    if (current.kind === "settled") {
+      if (key.leftArrow || input === "h") {
+        if (!current.collapsed) return toggleSettled(current, true);
+        if (current.parent !== null) return setSelected(current.parent);
+        return;
+      }
+      if (key.rightArrow || input === "l") return toggleSettled(current, false);
+      if (input === " " || key.return) return toggleSettled(current, !current.collapsed);
+      return;
+    }
     if (key.leftArrow || input === "h") {
       if (current.children > 0 && !current.collapsed) return toggle(current.thread.id, true);
       if (current.thread.parent !== null) return setSelected(current.thread.parent);
@@ -305,6 +352,23 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
       return;
     }
     if (key.return) return open(current.thread);
+    if (input === "s") {
+      const thread = current.thread;
+      // Planned before the settle, and followed only once it succeeds (#514).
+      const next = nextUnsettled(rows, thread.id);
+      setStatus(`Settling ${thread.name}…`);
+      void settle(thread).then((result) => {
+        setStatus(result.message);
+        if (result.done && next !== null) setSelected(next);
+      });
+      return;
+    }
+    if (input === "u") {
+      const thread = current.thread;
+      setStatus(`Unsettling ${thread.name}…`);
+      void unsettle(thread).then((result) => setStatus(result.message));
+      return;
+    }
     if (input === "v") {
       const thread = current.thread;
       setStatus(`Opening peek on ${thread.name}…`);
@@ -325,7 +389,8 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     if (row.kind === "project") {
       return setCollapsedProjects((set) => toggled(set, row.project, !row.collapsed));
     }
-    setSelected(row.thread.id);
+    setSelected(rowKey(row));
+    if (row.kind === "settled") return toggleSettled(row, !row.collapsed);
     open(row.thread);
   });
 
@@ -348,6 +413,13 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
       Text,
       { key: `project:${row.project}`, bold: true, color: "blue", wrap: "truncate-end" },
       `${row.collapsed ? "▸" : "▾"} ${projectHeading(row.project)} (${row.threads})`,
+    );
+  const isCurrent = (key: string) => current !== undefined && rowKey(current) === key;
+  const settledRow = (row: SettledRow) =>
+    h(
+      Text,
+      { key: row.key, inverse: isCurrent(row.key), dimColor: true, wrap: "truncate-end" },
+      `${isCurrent(row.key) ? "› " : "  "}${settledLineOf(row)}`,
     );
   const shownRows = rows.slice(firstShown, firstShown + listHeight);
 
@@ -389,8 +461,9 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
       ],
       shownRows.map((row) => {
         if (row.kind === "project") return projectRow(row);
+        if (row.kind === "settled") return settledRow(row);
         const { thread } = row;
-        const isSelected = thread.id === current?.thread.id;
+        const isSelected = isCurrent(thread.id);
         const attention = thread.attentionCount === 0 ? "" : ` !${thread.attentionCount}`;
         const glyph = STATE_GLYPHS[thread.turnState];
         const prefix = `${isSelected ? "› " : "  "}${branchOf(row)}`;
@@ -400,11 +473,11 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
           Text,
           { key: thread.id, inverse: isSelected, wrap: "truncate-end" },
           prefix,
-          h(Text, { dimColor: thread.archivedAt !== null }, name),
+          h(Text, { dimColor: thread.archivedAt !== null || hiddenAsSettled(thread) }, name),
           " ",
           h(Text, colorOf(thread.turnState), glyph),
           h(Text, { color: "yellow", bold: true }, attention),
-          ...(thread.archivedAt === null
+          ...(thread.archivedAt === null && !hiddenAsSettled(thread)
             ? []
             : [" ", h(Text, modeStyle(modeLabel(thread)), modeLabel(thread))]),
         );
@@ -448,13 +521,14 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     ],
     shownRows.map((row) => {
       if (row.kind === "project") return projectRow(row);
+      if (row.kind === "settled") return settledRow(row);
       const cell = cells.get(row.thread.id)!;
-      const isSelected = row.thread.id === current?.thread.id;
+      const isSelected = isCurrent(row.thread.id);
       return h(
         Text,
         { key: row.thread.id, inverse: isSelected, wrap: "truncate-end" },
         isSelected ? "› " : "  ",
-        h(Text, {}, cell.name.padEnd(widths.name)),
+        h(Text, { dimColor: hiddenAsSettled(row.thread) }, cell.name.padEnd(widths.name)),
         "  ",
         h(Text, { dimColor: true }, cell.role.padEnd(widths.role)),
         "  ",

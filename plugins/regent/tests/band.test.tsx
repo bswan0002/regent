@@ -137,6 +137,25 @@ test("never draws an archived descendant, even one that holds an attention item"
   await ui.unmount();
 });
 
+test("never draws a settled descendant, should a list with one reach it", async ($, on) => {
+  const threads = [
+    thread("c1", "reviewer"),
+    // `regent list --settled` would keep it, with `settledAt` set.
+    thread("c2", "worker", { settledAt: "2026-12-03T11:00:00Z" }),
+    thread("c3", "fixer", { settledAt: null }),
+  ];
+  const { clock } = regentSession(on, [[threads]]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ui = await $.ui.mount(BAND);
+  expect((await ui.findAll({ type: "Button" })).map((row) => row.text)).toEqual([
+    "reviewer claude idle",
+    "fixer claude idle",
+  ]);
+  await ui.unmount();
+});
+
 test("draws nothing when every descendant is archived", async ($, on) => {
   const { clock } = regentSession(on, [
     [[thread("c1", "kept-worker", { archivedAt: "2026-12-03T11:00:00Z", attentionCount: 1 })]],

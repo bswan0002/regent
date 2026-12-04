@@ -10,14 +10,16 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
-import { type AttachResult, ThreadAttach } from "../src/attach/operations.ts";
+import { ThreadAttach } from "../src/attach/operations.ts";
 import type { CallError } from "../src/client/DaemonClient.ts";
-import type { PayloadOf } from "../src/engine/Operation.ts";
+import type { CommandOperation, PayloadOf, ResultOf } from "../src/engine/Operation.ts";
+import { ThreadSettle, ThreadUnsettle } from "../src/threads/operations.ts";
 import { App } from "../src/tui/App.ts";
 import { attachFromTui } from "../src/tui/attach.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
+import { settleFromTui } from "../src/tui/settle.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
 import { piTurn, setupDelegate, single } from "./delegateFixture.ts";
@@ -48,11 +50,11 @@ const readProgramStatus = (written: string) => {
 /** What the TUI needs of a test world: its socket, and the fake Rex executor. */
 interface TuiWorld {
   readonly subscribe: Parameters<typeof connectionFeed>[0];
-  readonly dispatch: (
-    operation: typeof ThreadAttach,
-    payload: PayloadOf<typeof ThreadAttach>,
+  readonly dispatch: <Op extends CommandOperation>(
+    operation: Op,
+    payload: PayloadOf<Op>,
     threadId: string,
-  ) => Effect.Effect<AttachResult, CallError>;
+  ) => Effect.Effect<ResultOf<Op>, CallError>;
   readonly layout: FakeLayout;
   /** Where `config.toml`, and so `peek_layout`, is read from. */
   readonly configDir: string;
@@ -101,6 +103,10 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
               origin: block,
               regent: ["node", "regent.ts"],
               configDir: world.configDir,
+            }),
+            ...settleFromTui({
+              settle: (threadId, payload) => world.dispatch(ThreadSettle, payload, threadId),
+              unsettle: (threadId) => world.dispatch(ThreadUnsettle, {}, threadId),
             }),
             home: options.home === undefined ? "alpha" : options.home,
             all: options.all ?? false,
@@ -300,6 +306,124 @@ describe("regent tui", () => {
       );
       expect(tui.frame()).toContain("archived shown");
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "folds settled children into a line that expands, and u or a Message brings one back",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const { verbs, pi, drain } = fixture;
+        const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
+          .thread;
+        const ids = new Map<string, string>();
+        for (const name of ["kid-1", "busy", "kid-2", "kid-3"]) {
+          const started = single(
+            (yield* verbs.human.delegate({
+              where: { project: "alpha" },
+              task: `Task ${name}.`,
+              name,
+              parent: { ref: lead.id },
+            })).delegated,
+          );
+          ids.set(name, started.thread.id);
+        }
+        yield* drain();
+        for (const name of ["kid-1", "kid-2", "kid-3"]) {
+          yield* piTurn(yield* fixture.processOf(pi, ids.get(name)!), "Done.");
+          yield* drain();
+          yield* verbs.human.settle({ thread: { ref: ids.get(name)! } });
+        }
+        const tui = yield* renderTui(fixture);
+        const foldLine = () =>
+          tui.lines().find((line) => line.includes(" settled") && !line.includes("THREAD"));
+        yield* tui.renders("the folded line", () => foldLine()?.includes("3 settled") === true);
+        expect(tui.row("busy")).toBeDefined();
+        for (const name of ["kid-1", "kid-2", "kid-3"]) expect(tui.row(name)).toBeUndefined();
+        expect(tui.frame()).toContain("s settle  u unsettle");
+        // The live child, then the fold, both under lead.
+        const lines = tui.lines();
+        const leadLine = lines.findIndex((line) => line.includes("lead "));
+        expect(lines[leadLine + 1]).toMatch(/^ {4} {2}busy\s/);
+        expect(lines[leadLine + 2]).toMatch(/^ {4}▸ 3 settled$/);
+
+        // The line is selectable, and space expands it.
+        yield* tui.press(KEYS.down);
+        yield* tui.renders("busy selected", () => tui.row("busy")?.startsWith("›") === true);
+        yield* tui.press(KEYS.down);
+        yield* tui.renders("the fold selected", () => foldLine()?.startsWith("›") === true);
+        yield* tui.press(" ");
+        yield* tui.renders("the settled children", () => tui.row("kid-1") !== undefined);
+        expect(foldLine()).toMatch(/^› {3}▾ 3 settled$/);
+        expect(tui.row("kid-2")).toMatch(/^ {6} {2}kid-2\s+general\s+pi\s+settled\s/);
+
+        // u on a settled child puts it back in the tree.
+        yield* tui.press(KEYS.down);
+        yield* tui.renders("kid-1 selected", () => tui.row("kid-1")?.startsWith("›") === true);
+        yield* tui.press("u");
+        yield* tui.renders("kid-1 back in play", () => foldLine()?.includes("2 settled") === true);
+        expect(tui.row("kid-1")).toMatch(/^› {5}kid-1\s+general\s+pi\s+headless\s/);
+        expect(tui.frame()).toContain("Unsettled kid-1.");
+        expect((yield* fixture.regent.show("kid-1")).settledAt).toBeNull();
+
+        // A Message that wakes a settled child unsettles it too.
+        yield* verbs.human.send({ to: { ref: ids.get("kid-2")! }, body: "One more thing." });
+        yield* drain();
+        yield* tui.renders("kid-2 back in play", () => foldLine()?.includes("1 settled") === true);
+        expect(tui.row("kid-2")).not.toMatch(/\ssettled\s/);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "s settles the selected Thread and moves on to the next live one, wrapping, unless it is busy",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const { verbs, drain } = fixture;
+        single(
+          (yield* verbs.human.delegate({
+            where: { project: "alpha" },
+            task: "Look.",
+            name: "scout",
+          })).delegated,
+        );
+        for (const name of ["a", "b", "c"]) {
+          yield* verbs.human.create({ where: { project: "alpha" }, name });
+        }
+        yield* drain();
+        const tui = yield* renderTui(fixture);
+        yield* tui.renders("c's row", () => tui.row("c") !== undefined);
+        const selected = (name: string) => tui.row(name)?.startsWith("›") === true;
+
+        yield* tui.press(KEYS.down);
+        yield* tui.renders("a selected", () => selected("a"));
+        yield* tui.press("s");
+        yield* tui.renders(
+          "b selected and a folded away",
+          () => selected("b") && tui.row("a") === undefined,
+        );
+        expect(tui.frame()).toContain("Settled a.");
+        expect(tui.frame()).toContain("▸ settled (1)");
+        expect((yield* fixture.regent.show("a")).settledAt).not.toBeNull();
+
+        // From the last live row, the selection wraps to the first.
+        yield* tui.press(KEYS.down);
+        yield* tui.renders("c selected", () => selected("c"));
+        yield* tui.press("s");
+        yield* tui.renders(
+          "scout selected and c folded away",
+          () => selected("scout") && tui.row("c") === undefined,
+        );
+        expect(tui.frame()).toContain("▸ settled (2)");
+
+        // scout serves an open Request, so it stays, and so does the selection.
+        yield* tui.press("s");
+        yield* tui.renders("why scout was left in play", () =>
+          /Left scout in play: .*alpha\/scout has 1 open Request to answer\./.test(tui.text()),
+        );
+        expect(selected("scout")).toBe(true);
+        expect((yield* fixture.regent.show("scout")).settledAt).toBeNull();
+      }).pipe(Effect.scoped),
   );
 
   it.effect(
@@ -783,14 +907,14 @@ describe("regent tui", () => {
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
       expect(tui.frame()).toContain("⏎ open  v peek");
       yield* drain();
-      for (const key of ["s", "x", "d", "y", "n", "m", "r", "\u007F", "\t"]) yield* tui.press(key);
+      for (const key of ["x", "d", "y", "n", "m", "r", "\u007F", "\t"]) yield* tui.press(key);
       // Input is read in order, so once `a` shows, the keys before it were read too.
       yield* tui.press("a");
       yield* tui.renders("archived Threads shown", () => tui.frame().includes("archived shown"));
       expect(tui.attaches).toEqual([]);
       expect(yield* drain()).toBe(0);
       const after = yield* regent.show(thread.id);
-      expect(after).toMatchObject({ archivedAt: null, mode: "headless" });
+      expect(after).toMatchObject({ archivedAt: null, settledAt: null, mode: "headless" });
       expect(layout.opens).toHaveLength(0);
       expect(layout.peeks).toHaveLength(0);
     }).pipe(Effect.scoped),
