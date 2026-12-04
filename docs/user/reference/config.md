@@ -63,7 +63,28 @@ notify = ["terminal-notifier", "-title", "regent", "-message", "A Thread needs y
 log = "hooks/log-attention.sh"
 ```
 
-A Hook reads one line of JSON on stdin: `version`, `event`, `hook` (its name), `thread` and `parent` as `regent show --json` gives them (or `null`), the event's extra field, and `depth`. `request` is the Request as `regent requests <id> --json` gives it. `attention` is the item as `regent attention --json` lists it. When the item is about a Request, such as a stalled Request, an unanswered Question, or a silent turn serving one, `post-attention` also gives that Request as `request`; for any other item it leaves `request` out. `attach` names who asked for the Attach (`requestedBy`), the block it was asked from (`origin`), and the block the TUI runs in (`block`); after a Detach, `detachedBy` says who ran `regent detach`, or is `null` when the TUI closed by itself. A Hook runs in the Thread's Workspace, or its Project's root once the Workspace is gone.
+A Hook reads one line of JSON on stdin, and runs in the Thread's Workspace, or its Project's root once the Workspace is gone. `regent hooks test <event> <thread>` prints the exact input. A `post-detach` Hook, abridged:
+
+```json
+{
+  "version": 1,
+  "event": "post-detach",
+  "hook": "archive",
+  "thread": { "id": "019…", "name": "advisor-1" },
+  "parent": null,
+  "attach": { "requestedBy": "human", "origin": "block:…", "block": "block:…", "detachedBy": null },
+  "depth": 0
+}
+```
+
+| Field              | What it holds                                                                                                                                                                                      |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `event`, `hook`    | The event, and this Hook's name                                                                                                                                                                    |
+| `thread`, `parent` | The Thread and its Parent, as `regent show --json` gives them, or `null`                                                                                                                           |
+| `request`          | The Request, as `regent requests <id> --json` gives it. For `post-request-end`, and for `post-attention` when the item is about a Request                                                          |
+| `attention`        | The item, as `regent attention --json` lists it                                                                                                                                                    |
+| `attach`           | Who asked (`requestedBy`), the block it was asked from (`origin`), and the TUI's block (`block`). After a Detach, `detachedBy` is who ran `regent detach`, or `null` when the TUI closed by itself |
+| `depth`            | How many Hooks led to this event                                                                                                                                                                   |
 
 What to expect, beyond what [Hooks](../concepts/hooks.md) explains:
 
