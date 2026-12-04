@@ -1,0 +1,108 @@
+#!/bin/sh
+# land.sh <pr>: wait for the PR's checks to pass, squash-merge it, and read back that it MERGED.
+# Safe to run again at any point. Exit codes (the land skill's SKILL.md says what each asks of you):
+#   0 merged     gh reports the PR MERGED; prints the merge commit
+#   1 red        a check failed; prints each failed check and its log URL
+#   2 gh error   a gh read failed, or gh refused the merge, or the merge did not read back MERGED
+#   3 conflict   the PR conflicts with its base
+#   4 closed     the PR was closed without merging
+#   64 usage     no PR number given
+#   75 pending   checks still running when the wait ran out
+# LAND_WAIT (seconds, default 540) bounds the wait so a foreground call fits a 10-minute Bash
+# timeout; LAND_POLL (seconds, default 30) is the time between reads.
+set -u
+
+pr=${1:-}
+case "$pr" in
+  '' | *[!0-9]*)
+    echo "usage: land.sh <pr-number>" >&2
+    exit 64
+    ;;
+esac
+wait=${LAND_WAIT:-540}
+poll=${LAND_POLL:-30}
+
+# One line per fact: "state S", "mergeable M", "head SHA", "commit SHA", and per check
+# "check <pass|fail|pending> <url or -> <name>". A check counts as passed only when it completed
+# SUCCESS, SKIPPED, or NEUTRAL (or a status is SUCCESS); anything still running is pending.
+fields='"state \(.state)", "mergeable \(.mergeable)", "head \(.headRefOid)", "commit \(.mergeCommit.oid // "-")",
+(.statusCheckRollup[]? |
+  if .__typename == "StatusContext" then
+    "check \(if .state == "SUCCESS" then "pass" elif .state == "PENDING" or .state == "EXPECTED" then "pending" else "fail" end) \(.targetUrl // "-" | if . == "" then "-" else . end) \(.context)"
+  else
+    "check \(if .status != "COMPLETED" then "pending" elif .conclusion == "SUCCESS" or .conclusion == "SKIPPED" or .conclusion == "NEUTRAL" then "pass" else "fail" end) \(.detailsUrl // "-" | if . == "" then "-" else . end) \(.name)"
+  end)'
+
+# read_pr: sets $view to the PR's facts, or to gh's reason and returns non-zero.
+read_pr() {
+  view=$(gh pr view "$pr" --json state,mergeable,headRefOid,mergeCommit,statusCheckRollup --jq "$fields" 2>&1)
+}
+field() { printf '%s\n' "$view" | sed -n "s/^$1 //p" | head -n 1; }
+checks() { printf '%s\n' "$view" | sed -n "s/^check $1 //p"; }
+merged() {
+  printf 'merged #%s %s\n' "$pr" "$(field commit)"
+  exit 0
+}
+
+deadline=$(($(date +%s) + wait))
+while :; do
+  read_pr || {
+    printf 'gh error reading #%s: %s\n' "$pr" "$view" >&2
+    exit 2
+  }
+  case "$(field state)" in
+    MERGED) merged ;;
+    CLOSED)
+      printf 'closed: #%s was closed without merging\n' "$pr"
+      exit 4
+      ;;
+  esac
+  if [ "$(field mergeable)" = CONFLICTING ]; then
+    printf 'conflict: #%s conflicts with its base; merge the base in, resolve, push, and run land again\n' "$pr"
+    exit 3
+  fi
+  failed=$(checks fail)
+  if [ -n "$failed" ]; then
+    printf 'red: #%s has failed checks (name, then log URL):\n' "$pr"
+    printf '%s\n' "$failed" | while read -r url name; do printf '  %s  %s\n' "$name" "$url"; done
+    exit 1
+  fi
+  head=$(field head)
+  running=
+  # Merge only once checks exist, none is pending, GitHub has worked out mergeability, and every
+  # workflow run on the head commit has completed: a job that waits on others (CI's aggregate
+  # `Check`) has no check until they finish, so a rollup can read all green without it.
+  if [ -n "$(checks pass)" ] && [ -z "$(checks pending)" ] && [ "$(field mergeable)" = MERGEABLE ]; then
+    running=$(gh run list --commit "$head" --json status,workflowName --jq '.[] | select(.status != "completed") | .workflowName' 2>&1) || {
+      printf 'gh error listing the runs of #%s: %s\n' "$pr" "$running" >&2
+      exit 2
+    }
+    if [ -z "$running" ]; then
+      # --match-head-commit: merge exactly the commit whose checks passed. Never --delete-branch:
+      # wt removes the branch with the worktree when the worker is archived.
+      if ! out=$(gh pr merge "$pr" --squash --match-head-commit "$head" 2>&1); then
+        read_pr || {
+          printf 'gh refused the merge of #%s: %s\nand reading it back failed: %s\n' "$pr" "$out" "$view" >&2
+          exit 2
+        }
+        # Merged by someone else meanwhile (auto-merge, say): still merged.
+        [ "$(field state)" = MERGED ] && merged
+        printf 'gh refused the merge of #%s: %s\n' "$pr" "$out" >&2
+        exit 2
+      fi
+      read_pr || {
+        printf 'gh merged #%s, but reading it back failed: %s\n' "$pr" "$view" >&2
+        exit 2
+      }
+      [ "$(field state)" = MERGED ] && merged
+      printf 'gh accepted the merge of #%s, but it reads %s, not MERGED: %s\n' "$pr" "$(field state)" "$out" >&2
+      exit 2
+    fi
+  fi
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    pending=$(checks pending | sed 's/^[^ ]* //' | paste -sd, -)
+    printf 'pending: #%s checks still running after %ss (%s); run land again\n' "$pr" "$wait" "${pending:-${running:-no checks reported yet}}"
+    exit 75
+  fi
+  sleep "$poll"
+done
