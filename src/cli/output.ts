@@ -1,6 +1,8 @@
 /** Output helpers every CLI command shares. */
 import { Flag } from "effect/cli";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
 export const jsonFlag = Flag.Boolean("json").pipe(
@@ -18,23 +20,28 @@ export const printJson = (value: unknown) => Console.log(JSON.stringify(value));
 
 const pad = (n: number) => String(n).padStart(2, "0");
 
+/** The local date and time parts of a stored time (ISO 8601, UTC), if it is one. */
+const localParts = (iso: string) =>
+  DateTime.makeZoned(iso, { timeZone: DateTime.zoneMakeLocal() }).pipe(
+    Option.map(DateTime.toParts),
+  );
+
 /**
  * A stored time (ISO 8601, UTC) as a person reads it: the local date and time to the second,
  * `2026-12-01 14:32:10`. `--json` keeps the ISO string. Text that isn't a time comes back as is.
  */
-export const localTime = (iso: string): string => {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return `${localDate(date)} ${localClock(date)}`;
-};
+export const localTime = (iso: string): string =>
+  Option.match(localParts(iso), {
+    onNone: () => iso,
+    onSome: (p) =>
+      `${p.year}-${pad(p.month)}-${pad(p.day)} ${pad(p.hour)}:${pad(p.minute)}:${pad(p.second)}`,
+  });
 
-/** The local date of `date`, `2026-12-01`. */
-export const localDate = (date: Date): string =>
-  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+/** The local date of a stored time, `2026-12-01`. */
+export const localDate = (iso: string): string => localTime(iso).slice(0, 10);
 
-/** The local time of day of `date`, `14:32:10`. */
-export const localClock = (date: Date): string =>
-  `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+/** The local time of day of a stored time, `14:32:10`. */
+export const localClock = (iso: string): string => localTime(iso).slice(11, 19);
 
 /**
  * Whether the command line asks for `--json`. Read from argv, because a failure can come before

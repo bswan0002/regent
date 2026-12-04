@@ -1017,13 +1017,12 @@ const accountWait = (paused: AccountPause) =>
         : `until ${paused.until}`
   }`;
 
-const clock = (at: string) => localClock(new Date(at));
+const clock = (at: string) => localClock(at);
 
 /** A reset time to the minute, with its date only when it isn't `at`'s day. */
 const resetText = (resetsAt: string, at: string): string => {
-  const reset = new Date(resetsAt);
-  const day = localDate(reset);
-  return `${day === localDate(new Date(at)) ? "" : `${day} `}${localClock(reset).slice(0, 5)}`;
+  const day = localDate(resetsAt);
+  return `${day === localDate(at) ? "" : `${day} `}${localClock(resetsAt).slice(0, 5)}`;
 };
 const count = (ids: ReadonlyArray<string> | undefined) => ids?.length ?? 0;
 
