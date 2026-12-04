@@ -45,6 +45,16 @@ import {
 
 const CLAUDE = { harness: "claude", model: CLAUDE_MODEL } as const;
 
+/**
+ * The tools that publish an artifact: the built-in one, and the `claude-artifacts` MCP server's,
+ * which Claude Code 2.1.337 lists instead for a login it has moved to the server. The server's
+ * tool is a leading one, so it is listed even while the server is still connecting.
+ */
+const ARTIFACT_PUBLISHERS: ReadonlyArray<string> = [
+  "Artifact",
+  "mcp__claude-artifacts__publish_version",
+];
+
 const sleepTurn = (seconds: number) =>
   `Run the shell command \`sleep ${seconds}\` with your Bash tool, in the foreground (not in the background), then reply with just: slept`;
 
@@ -224,6 +234,8 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     SCENARIO_TIMEOUT,
   );
 
+  // Claude Code serves artifacts as the built-in `Artifact` tool or, from 2.1.337 for a login it
+  // moves, as the `claude-artifacts` MCP server; either one publishes (#207, #573).
   it(
     "lists an artifact tool in a headless turn",
     async () => {
@@ -236,7 +248,9 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       expect(
         new Set(rows.filter((row) => row.type === "api-request").map((row) => row.querySource)),
       ).toEqual(new Set(["sdk"]));
-      expect(claudeListedTools(rows)).toContain("Artifact");
+      expect(
+        claudeListedTools(rows).filter((tool) => ARTIFACT_PUBLISHERS.includes(tool)),
+      ).not.toEqual([]);
     },
     SCENARIO_TIMEOUT,
   );

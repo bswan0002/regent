@@ -46,9 +46,12 @@
  * - Artifacts (#207): t3code sets `CLAUDE_CODE_ENTRYPOINT=t3-code` (`ClaudeHome.ts:75-90`), which
  *   gives its headless turns the built-in `Artifact` tool. regent keeps the SDK's `sdk-ts` and
  *   sets `CLAUDE_CODE_ARTIFACT=1`: Claude Code 2.1.334 turns `Artifact` off for `sdk-*` unless it
- *   is truthy ("not `claude -p` or the SDK, unless CLAUDE_CODE_ARTIFACT=1 is set"). A non-SDK
- *   entrypoint would change the `cc_entrypoint` billing attribution and leave Claude Code's
- *   known-entrypoint lists (the 400k auto-compact default among them). A role's env wins.
+ *   is truthy ("not `claude -p` or the SDK, unless CLAUDE_CODE_ARTIFACT=1 is set"). On 2.1.337
+ *   the same check (`sdk_default_off`) gates the `claude-artifacts` MCP server that replaces
+ *   `Artifact` for a login Claude Code has moved to it (#573): without the switch, a headless
+ *   turn gets neither. A non-SDK entrypoint would change the `cc_entrypoint` billing attribution
+ *   and leave Claude Code's known-entrypoint lists (the 400k auto-compact default among them). A
+ *   role's env wins.
  * - `CLAUDE_CODE_RESUME_INTERRUPTED_TURN` is not set (t3code sets it, `:1786-1800`): regent
  *   picks up a cut-off turn with its own continuation (#13), and two "continue" signals would
  *   make the agent repeat work.
