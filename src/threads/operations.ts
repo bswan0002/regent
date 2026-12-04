@@ -52,6 +52,18 @@ export const ServedRequest = Schema.Struct({
 });
 export type ServedRequest = typeof ServedRequest.Type;
 
+/** Where an attach is, as `list` shows it. */
+const AttachSummary = Schema.Struct({
+  /**
+   * `handoff`: stopping the headless process. `opening`: the layout is opening the TUI.
+   * `running`: the TUI runs. `closing`: `regent detach` is closing the TUI, as `show`'s
+   * `closingBy` says.
+   */
+  status: Schema.Literals(["handoff", "opening", "running", "closing"]),
+  /** The Rex block the TUI runs in, once known. */
+  block: Schema.NullOr(Schema.String),
+});
+
 const threadViewFields = {
   id: Schema.String,
   name: Schema.String,
@@ -81,6 +93,11 @@ const threadViewFields = {
   }),
   /** Attached from the moment an attach starts handing it over until it detaches (#9). */
   mode: Schema.Literals(["headless", "attached"]),
+  /**
+   * The attach in progress or in place, or null while headless (#500): what the Claude band marks
+   * a row by. `show`'s `attach` says more.
+   */
+  attach: Schema.NullOr(AttachSummary),
   turnState: TurnState,
   /**
    * A tool call waits for the user's approval (#12). A parent sees its child as blocked on it in

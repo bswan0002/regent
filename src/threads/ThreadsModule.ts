@@ -362,6 +362,7 @@ const iso = (millis: number | null) =>
 
 interface Runtime {
   readonly mode: "headless" | "attached";
+  readonly attach: ThreadView["attach"];
   readonly turnState: ReadModel.TurnState;
   readonly blockedOnApproval: boolean;
   readonly inboxCount: number;
@@ -374,6 +375,7 @@ interface Runtime {
 /** A Thread with nothing recorded yet. */
 const fresh = (settings: Config.DaemonSettings): Runtime => ({
   mode: "headless",
+  attach: null,
   turnState: "idle",
   blockedOnApproval: false,
   inboxCount: 0,
@@ -407,6 +409,7 @@ const toView = (
     reason: row.workspace_reason,
   },
   mode: runtime.mode,
+  attach: runtime.attach,
   turnState: runtime.turnState,
   blockedOnApproval: runtime.blockedOnApproval,
   inboxCount: runtime.inboxCount,
@@ -492,13 +495,24 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     settings: Config.DaemonSettings,
   ) {
     const inbox = yield* readModel.inbox(threadId);
-    const attached = yield* sql`SELECT 1 FROM attachments WHERE thread_id = ${threadId}`;
+    const attached = (yield* sql<{
+      readonly status: "handoff" | "opening" | "running";
+      readonly block: string | null;
+      readonly closing_by: string | null;
+    }>`SELECT status, block, closing_by FROM attachments WHERE thread_id = ${threadId}`)[0];
     const attention = yield* sql<{ readonly count: number }>`
       SELECT count(*) AS count FROM attention_items
       WHERE thread_id = ${threadId} AND resolved_at IS NULL
     `;
     return {
-      mode: attached.length > 0 ? ("attached" as const) : ("headless" as const),
+      mode: attached === undefined ? ("headless" as const) : ("attached" as const),
+      attach:
+        attached === undefined
+          ? null
+          : {
+              status: attached.closing_by === null ? attached.status : ("closing" as const),
+              block: attached.block,
+            },
       turnState: yield* readModel.turnState(threadId),
       blockedOnApproval: (yield* pendingApprovals(sql, threadId)).length > 0,
       inboxCount: inbox.length,

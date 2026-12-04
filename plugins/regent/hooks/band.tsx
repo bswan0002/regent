@@ -15,6 +15,8 @@
  * - A click runs `regent attach <child> --focus` as the agent: the session's Claude variables
  *   (`$.process.hookEnv`) prove which Thread it is, as in the agent's own shell. Agent attach
  *   reaches only the agent's descendants, while it is attached, from its own block.
+ * - Each row shows the child's attach (#500): a dot before an attached child's name, and the
+ *   attach's word after its turn state. A click on a child whose attach is under way only says so.
  *
  * Prior art: `regent tui` draws the same rows (`src/tui/App.ts`); t3code has no counterpart in a
  * harness's own TUI.
@@ -30,7 +32,11 @@ interface Listed {
   readonly turnState: string;
   readonly attentionCount: number;
   readonly servedRequest: { readonly firstLine: string; readonly openedAt: string } | null;
+  /** Absent from a Daemon from before #500, which the band reads as headless. */
+  readonly attach?: { readonly status: AttachStatus; readonly block: string | null } | null;
 }
+
+type AttachStatus = "handoff" | "opening" | "running" | "closing";
 
 interface Row {
   readonly thread: Listed;
@@ -85,17 +91,48 @@ const ageOf = (iso: string, nowMs: number): string => {
 const cut = (text: string, room: number) =>
   text.length <= room ? text : room <= 1 ? "" : `${text.slice(0, room - 1).trimEnd()}…`;
 
-/** One row's parts, the Request cut so the line fits in `columns`. */
+/** Marks an attached child whose TUI runs. */
+const ATTACHED_DOT = "● ";
+
+/** What a row says of its attach, after the turn state: nothing while headless. */
+const ATTACH_WORDS: Readonly<Record<AttachStatus, string>> = {
+  handoff: "opening…",
+  opening: "opening…",
+  running: "attached",
+  closing: "closing…",
+};
+
+/**
+ * One row's parts, so the line fits in `columns`: the Request is cut first, then an attached
+ * child's word, which its dot already says.
+ */
 const rowParts = (row: Row, nowMs: number, columns: number) => {
   const { thread } = row;
-  const head = `${"  ".repeat(row.depth)}${thread.name}`;
+  const status = thread.attach?.status;
+  const indent = "  ".repeat(row.depth);
+  const dot = status === "running" ? ATTACHED_DOT : "";
+  const head = `${indent}${dot}${thread.name}`;
   const attention = thread.attentionCount === 0 ? "" : ` !${thread.attentionCount}`;
   const served = thread.servedRequest;
   const age = served === null ? "" : ` ${ageOf(served.openedAt, nowMs)}`;
-  const fixed = `${head} ${thread.harness} ${thread.turnState}${age}${attention}`.length;
+  const word = status === undefined ? "" : ` ${ATTACH_WORDS[status]}`;
+  const bare = `${head} ${thread.harness} ${thread.turnState}${age}${attention}`.length;
+  const attach = status === "running" && bare + word.length > columns ? "" : word;
   // The Request takes the room left, after the space before it.
-  const request = served === null ? "" : cut(served.firstLine, columns - fixed - 1);
-  return { head, harness: thread.harness, state: thread.turnState, request, age, attention };
+  const room = columns - bare - attach.length - 1;
+  const request = served === null ? "" : cut(served.firstLine, room);
+  return {
+    indent,
+    dot,
+    name: thread.name,
+    harness: thread.harness,
+    state: thread.turnState,
+    attach,
+    running: status === "running",
+    request,
+    age,
+    attention,
+  };
 };
 
 /** One line of `regent list --watch --json`: its Threads, or undefined for any other line. */
@@ -173,6 +210,12 @@ export const register: Register = (on) => {
     const rows = treeRows(listed);
     const shown = rows.length > MAX_ROWS ? rows.slice(0, MAX_ROWS - 1) : rows;
     const attach = async (thread: Listed) => {
+      const status = thread.attach?.status;
+      // The attach under way opens the TUI; another would only wait for the same one.
+      if (status === "handoff" || status === "opening") {
+        $.ui.toast(`${thread.name} is opening; its TUI appears when it is ready.`);
+        return;
+      }
       const env = await $.process.hookEnv();
       const { exitCode, stderr } = await $.process.run([...cli, "attach", thread.id, "--focus"], {
         env,
@@ -185,8 +228,11 @@ export const register: Register = (on) => {
           const parts = rowParts(row, nowMs, e.props.bodyColumns);
           return (
             <Button key={row.thread.id} plain onPress={() => attach(row.thread)}>
-              {parts.head} <Text dimColor>{parts.harness}</Text>{" "}
+              {parts.indent}
+              <Text color="green">{parts.dot}</Text>
+              {parts.name} <Text dimColor>{parts.harness}</Text>{" "}
               <Text color={STATE_COLORS[parts.state] ?? "gray"}>{parts.state}</Text>
+              <Text dimColor={!parts.running}>{parts.attach}</Text>
               {parts.request === "" ? "" : " "}
               <Text dimColor>
                 {parts.request}
