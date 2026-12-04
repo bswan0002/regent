@@ -5,8 +5,8 @@
  * holds them to a real Rex pane. Opt-in: `REGENT_LIVE=1 vp test run test/launchEnv.live.test.ts`.
  *
  * The daemon's PATH comes from its login shell (#480). The test gives the daemon a scripted login
- * shell (`SHELL`) whose PATH has a stand-in `git` first, which records each run and whether a
- * headless process or a TUI ran it. The role's layout opens the TUI's tab with PATH set to
+ * shell (`restartDaemonWithLoginPath`) whose PATH has a stand-in `git` first, which records each
+ * run and whether a headless process or a TUI ran it. The role's layout opens the TUI's tab with PATH set to
  * `/usr/bin:/bin:...`, as Rex's own PATH puts `/usr/bin` first.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes the scripted login shell, the stand-in git, and the layout.
@@ -48,20 +48,6 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
   });
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
-  /**
-   * Restarts the daemon with a scripted login shell named `sh`, so it captures PATH the POSIX way:
-   * `dir`, then the PATH the daemon started with.
-   */
-  const loginShellPathFirst = async (dir: string) => {
-    const shell = NodePath.join(live.scratch(), "sh");
-    NodeFS.writeFileSync(
-      shell,
-      `#!/bin/sh\nPATH='${dir}':"$PATH"\nexport PATH\nexec /bin/sh -c "$2"\n`,
-      { mode: 0o755 },
-    );
-    await live.restartDaemonWith({ SHELL: shell });
-  };
-
   it(
     "an attached TUI in a pane with /usr/bin first runs the git first on the daemon's PATH",
     async () => {
@@ -76,7 +62,7 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
         `#!/bin/sh\nprintf '%s %s\\n' "$0" "\${REGENT_HEADLESS:-attached}" >> '${runs}'\necho 'git version 2.99.0'\n`,
         { mode: 0o755 },
       );
-      await loginShellPathFirst(bin);
+      await live.restartDaemonWithLoginPath([bin]);
 
       const layout = NodePath.join(live.configDir, "pane-path-layout.sh");
       NodeFS.writeFileSync(layout, LAYOUT, { mode: 0o755 });
@@ -113,7 +99,7 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
     async () => {
       live.project("shim", { harness: "pi", model: piDefaultModel() });
       // The real pi's folder first, as a user's profile puts it.
-      await loginShellPathFirst(NodePath.dirname(resolveLaunchCommand("pi", {})));
+      await live.restartDaemonWithLoginPath([NodePath.dirname(resolveLaunchCommand("pi", {}))]);
 
       const created = await live.regent(
         "new",
