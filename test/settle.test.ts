@@ -1,6 +1,6 @@
 /**
- * Settling what a gone process was sent (#413, ADR-0017), over the socket with the fake Driver.
- * The test plays the Harness's record: the world's settle script gives the verdict the registry
+ * Settling what a gone process was sent (#413, ADR-0017), over the socket with the fake driver.
+ * The test plays the harness's record: the world's settle script gives the verdict the registry
  * entry's evidence reader would. A crash is a database image (`crashImage`), as in
  * `recovery.test.ts`.
  */
@@ -31,7 +31,7 @@ type Running = Effect.Success<ReturnType<typeof setupAttach>>;
 
 const REPEAT = "This Message may be a repeat.";
 
-/** A first Daemon that can crash or stop, then hand over to the next on the same directories. */
+/** A first daemon that can crash or stop, then hand over to the next on the same directories. */
 const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
   Effect.gen(function* () {
     const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
@@ -41,7 +41,7 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
       setupAttach({ ...options, ...next, dirs });
     return {
       first,
-      /** The first Daemon crashes here. `edit` changes the database the crash left. */
+      /** The first daemon crashes here. `edit` changes the database the crash left. */
       crash: (
         next: Omit<AttachSetupOptions, "dirs"> = {},
         edit: (database: NodeSqlite.DatabaseSync) => void = () => {},
@@ -77,7 +77,7 @@ const sentTo = (daemon: Running, body = "Open a PR.") =>
     return { thread, process };
   });
 
-/** The process dies by itself, and the Daemon settles what it was sent. */
+/** The process dies by itself, and the daemon settles what it was sent. */
 const dies = (daemon: Running) =>
   Effect.gen(function* () {
     const dying = daemon.fake.latest;
@@ -103,7 +103,7 @@ const heldScript = (verdict: "read" | "unread") =>
     };
   });
 
-/** Records the Thread's Peek events from now on, once the subscription is live. */
+/** Records the Thread's peek events from now on, once the subscription is live. */
 const peekQueue = (daemon: Running, threadId: string) =>
   Effect.gen(function* () {
     const events = yield* Queue.unbounded<PeekEvent>();
@@ -115,7 +115,7 @@ const peekQueue = (daemon: Running, threadId: string) =>
     return events;
   });
 
-/** Takes Peek events until one `matches`, and returns it. */
+/** Takes peek events until one `matches`, and returns it. */
 const peekUntil = (events: Queue.Queue<PeekEvent>, matches: (event: PeekEvent) => boolean) =>
   Effect.gen(function* () {
     while (true) {
@@ -145,12 +145,12 @@ describe("settling after a process exit", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("counts each read-and-cut turn's Continuation against the crash-loop cap", () =>
+  it.effect("counts each read-and-cut turn's continuation against the crash-loop cap", () =>
     Effect.gen(function* () {
       const daemon = yield* setupAttach({ settle: () => "read" });
       const { thread } = yield* sentTo(daemon);
 
-      // Each process dies holding the Continuation it was sent, which it read.
+      // Each process dies holding the continuation it was sent, which it read.
       for (let i = 0; i < 3; i++) yield* dies(daemon);
       expect(daemon.fake.processes).toHaveLength(4);
       expect(yield* daemon.regent.attention).toEqual([]);
@@ -284,7 +284,7 @@ describe("settling after a process exit", () => {
   );
 });
 
-describe("settling after a Daemon restart", () => {
+describe("settling after a daemon restart", () => {
   it.effect("continues a read delivery's cut turn for free after a planned stop", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
@@ -295,7 +295,7 @@ describe("settling after a Daemon restart", () => {
 
       yield* next.drain();
       expect(next.fake.prompts).toHaveLength(1);
-      expect(next.fake.prompts[0]).toContain("regent was restarted");
+      expect(next.fake.prompts[0]).toContain("Regent was restarted");
       expect(next.fake.prompts[0]).not.toContain("Open a PR.");
       yield* next.fake.latest.startTurn;
       yield* next.fake.latest.handled;
@@ -366,7 +366,7 @@ describe("settling after a Daemon restart", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("settles as unknown for a Harness with no evidence reader", () =>
+  it.effect("settles as unknown for a harness with no evidence reader", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable({
         definitions: (builtIn) =>
@@ -490,10 +490,10 @@ describe("settling a Codex Thread through its app-server (#416)", () => {
   );
 });
 
-describe("settling a Headless Claude Thread on its transcript (#415)", () => {
+describe("settling a headless Claude Thread on its transcript (#415)", () => {
   /**
-   * A Claude Thread on the fake Driver, whose transcripts the test writes as Claude Code does,
-   * with the uuid the real Driver derives from each delivery id.
+   * A Claude Thread on the fake driver, whose transcripts the test writes as Claude Code does,
+   * with the uuid the real driver derives from each delivery id.
    */
   const claudeThread = Effect.gen(function* () {
     const transcripts = yield* tempStateDir;
@@ -566,7 +566,7 @@ describe("settling a Headless Claude Thread on its transcript (#415)", () => {
   );
 });
 
-describe("settling what an Attached TUI was handed, at a Detach after a crash (#414)", () => {
+describe("settling what an attached TUI was handed, at a detach after a crash (#414)", () => {
   it.effect("settles a sent delivery, and puts back one still scheduled for the TUI", () =>
     Effect.gen(function* () {
       const asked: Array<string> = [];
@@ -582,12 +582,12 @@ describe("settling what an Attached TUI was handed, at a Detach after a crash (#
       yield* first.layout.opened(1);
       const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
       const tui = yield* wrapper.ready();
-      // A pid with another start time: to the next Daemon, the TUI is gone.
+      // A pid with another start time: to the next daemon, the TUI is gone.
       yield* wrapper.startedAs(process.pid, "Thu Jan  1 00:00:00 1970");
       const pi = first.loadExtension(wrapper.env, tui.args[1]!);
       yield* pi.emit("session_start", { reason: "startup" });
       yield* readOutsideDaemon(
-        "the pi extension's Adapter registers with the Daemon over its own socket",
+        "the pi extension's adapter registers with the daemon over its own socket",
         first.regent.show(thread.id),
         (detail) => detail.attach?.adapter === true,
       );

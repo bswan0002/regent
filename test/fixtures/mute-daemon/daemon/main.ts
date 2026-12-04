@@ -1,13 +1,13 @@
 /**
- * Plays a regent Daemon the CLI cannot talk to. Its path ends in `daemon/main.ts`, so the CLI
- * takes it for a Daemon when it reads its pid from `daemon.json`. It prints `ready` once set up.
+ * Plays a regent daemon the CLI cannot talk to. Its path ends in `daemon/main.ts`, so the CLI
+ * takes it for a daemon when it reads its pid from `daemon.json`. It prints `ready` once set up.
  *
  * Modes, from argv:
  * - `silent`: accepts connections on the socket and never writes a byte.
  * - `deaf`: welcomes the client, then never answers its calls, `stop` included.
- * - `mismatch`: refuses every handshake as a Daemon on another protocol version would.
+ * - `mismatch`: refuses every handshake as a daemon on another protocol version would.
  * - `stubborn`: as `silent`, and ignores SIGTERM, so only SIGKILL stops it.
- * - `no-socket`: records its pid but does not listen, as a Daemon whose socket file was removed.
+ * - `no-socket`: records its pid but does not listen, as a daemon whose socket file was removed.
  * - `unrecorded`: as `silent`, with no `daemon.json`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A bare stand-in process, with no Effect runtime to stop.
@@ -43,7 +43,7 @@ const answerHello = (socket: NodeNet.Socket) => {
     socket.end(
       `${JSON.stringify({
         type: "error",
-        error: { code: "protocol_mismatch", message: "The Daemon speaks protocol 0." },
+        error: { code: "protocol_mismatch", message: "The daemon speaks protocol 0." },
         protocol: 0,
         build: "mute@0",
       })}\n`,

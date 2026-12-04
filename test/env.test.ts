@@ -35,7 +35,7 @@ describe("scrubbedEnv", () => {
     expect(env).toEqual({ PATH: "/usr/bin" });
   });
 
-  it("removes the artifact switches, which only the Claude Driver sets", () => {
+  it("removes the artifact switches, which only the Claude driver sets", () => {
     const env = scrubbedEnv({
       CLAUDE_CODE_ARTIFACT: "1",
       CLAUDE_CODE_BRIDGE_CHILD_ARTIFACT: "1",
@@ -133,14 +133,14 @@ describe("ownPaneEnv", () => {
   });
 });
 
-describe("a Hook's credential", () => {
-  it("never reaches the Daemon's env or a launch's", () => {
+describe("a hook's credential", () => {
+  it("never reaches the daemon's env or a launch's", () => {
     const base = { PATH: "/usr/bin", [HOOK_CREDENTIAL_VARIABLE]: "c" };
     expect(daemonEnv(base)).toEqual({ PATH: "/usr/bin" });
     expect(scrubbedEnv(base)).toEqual({ PATH: "/usr/bin" });
   });
 
-  it("is never an agent's, even from a Daemon an agent's shell started", () => {
+  it("is never an agent's, even from a daemon an agent's shell started", () => {
     const daemon = { PATH: "/usr/bin", REGENT_THREAD: "t", REGENT_TOKEN: "k", TMUX_PANE: "%1" };
     expect(hookEnv(daemon, { [HOOK_CREDENTIAL_VARIABLE]: "c" })).toEqual({
       PATH: "/usr/bin",

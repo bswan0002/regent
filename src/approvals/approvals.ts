@@ -1,26 +1,26 @@
 /**
- * Approvals (ticket #12): a Headless Claude tool call outside the Thread's Permission mode waits
+ * Approvals (ticket #12): a headless Claude tool call outside the Thread's permission mode waits
  * for the user. `regent approve` and `regent deny` answer it; agents never can (`SocketServer.ts`
  * refuses the answer from any client but the CLI, and the CLI refuses it in an agent's shell).
  *
  * The flow, from t3code (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:13541-13808`
  * and `O2/RuntimeRequestService.ts:66-142`, commit 73c1866):
- * 1. The Claude Driver's `canUseTool` holds the call and reports it; the Supervisor records it
- *    with `approval.request`, which opens the Approval and an Attention item (the notify).
+ * 1. The Claude driver's `canUseTool` holds the call and reports it; the Supervisor records it
+ *    with `approval.request`, which opens the approval and an attention item (the notify).
  * 2. `approval.answer` persists the user's answer first, then enqueues the process-bound
  *    `approval.deliver` effect, which hands it to the process that asked. An answer that finds
- *    that process gone expires the Approval.
- * 3. An Approval still pending when its turn ends, its process exits, the Harness withdraws it,
- *    or the Daemon restarts, expires: the tool call did not run. It raises an Attention item and
- *    blocks automatic Continuation until the user speaks to the Thread (amendment 9 of #1; t3code
+ *    that process gone expires the approval.
+ * 3. An approval still pending when its turn ends, its process exits, the harness withdraws it,
+ *    or the daemon restarts, expires: the tool call did not run. It raises an attention item and
+ *    blocks automatic continuation until the user speaks to the Thread (amendment 9 of #1; t3code
  *    `O2/ProviderRuntimeRecoveryService.ts:678-689`, `O2/RestartContinuation.ts:69-80`).
- * 4. Attach supersedes a pending Approval (`supersedeApprovals`): the TUI asks the user natively.
+ * 4. Attach supersedes a pending approval (`supersedeApprovals`): the TUI asks the user natively.
  *
  * As `attention.ts`, this is a set of helpers the owning deciders call, so each cause commits in
- * its own command's transaction: the Headless deciders expire Approvals at a turn's end and a
+ * its own command's transaction: the headless deciders expire approvals at a turn's end and a
  * process's exit, archive cancels them, and the user's Message acknowledges expired ones. Counts are
  * derived from the rows, never stored (the lesson of t3code's migration 025). Deviation: t3code
- * has no Attention model; regent raises one item per pending Approval and one per Thread for
+ * has no attention model; regent raises one item per pending approval and one per Thread for
  * expired ones.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -34,7 +34,7 @@ import type { ApprovalAnswer } from "../headless/Driver.ts";
 import { ApprovalRequest } from "../headless/reports.ts";
 import { combine, openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
 
-/** A tool call waits for the user: the request its process reported, as the Approval `approvalId`. */
+/** A tool call waits for the user: the request its process reported, as the approval `approvalId`. */
 export const ApprovalOpened = eventDefinition("approval.opened", {
   payload: Schema.Struct({
     approvalId: Schema.String,
@@ -58,7 +58,7 @@ const Settled = Schema.Struct({ approvalId: Schema.String, reason: Schema.String
 export const ApprovalExpired = eventDefinition("approval.expired", { payload: Settled });
 export const ApprovalSuperseded = eventDefinition("approval.superseded", { payload: Settled });
 export const ApprovalCancelled = eventDefinition("approval.cancelled", { payload: Settled });
-/** The user spoke to the Thread: these expired Approvals no longer block Continuation. */
+/** The user spoke to the Thread: these expired approvals no longer block continuation. */
 const ApprovalAcknowledged = eventDefinition("approval.acknowledged", {
   payload: Schema.Struct({ approvalIds: Schema.Array(Schema.String) }),
 });
@@ -67,7 +67,7 @@ const ApprovalStatus = Schema.Literals([
   "pending",
   "approved",
   "denied",
-  /** The call did not run: its turn ended, its process exited, or the Daemon restarted. */
+  /** The call did not run: its turn ended, its process exited, or the daemon restarted. */
   "expired",
   /** The user attached, so the TUI asks them instead. */
   "superseded",
@@ -120,7 +120,7 @@ export const toApprovalView = (row: ApprovalRow): ApprovalView => ({
   requestedAt: DateTime.formatIso(DateTime.makeUnsafe(row.requested_at)),
 });
 
-/** The answer the user recorded, as the Driver takes it. */
+/** The answer the user recorded, as the driver takes it. */
 export const answerOf = (row: ApprovalRow): ApprovalAnswer | undefined =>
   row.status === "approved"
     ? { decision: "allow", scope: row.scope ?? "once" }
@@ -146,13 +146,13 @@ export const describeCall = (tool: string, input: unknown, title: string | null)
   return `${tool}: ${detail}`.replaceAll("\n", " ").slice(0, SUMMARY_MAX_CHARS);
 };
 
-/** What an Approval's call does, in one line. */
+/** What an approval's call does, in one line. */
 export const describeRow = (row: ApprovalRow): string =>
   describeCall(row.tool, JSON.parse(row.input_json), row.title);
 
-/** The cause key of a pending Approval's Attention item. */
+/** The cause key of a pending approval's attention item. */
 export const pendingCause = (approvalId: string) => `approval:${approvalId}`;
-/** The cause key of a Thread's expired Approvals' Attention item: one per Thread. */
+/** The cause key of a Thread's expired approvals' attention item: one per Thread. */
 const expiredCause = (threadId: string) => `approval-expired:${threadId}`;
 
 /** A short id the user can type. */
@@ -182,14 +182,14 @@ export const approvalByRequest = (
     WHERE thread_id = ${threadId} AND generation = ${generation} AND request_id = ${requestId}
   `.pipe(Effect.map((rows) => rows[0]));
 
-/** The Thread's Approvals that wait for the user. */
+/** The Thread's approvals that wait for the user. */
 export const pendingApprovals = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<ApprovalRow>`
     SELECT * FROM approvals WHERE thread_id = ${threadId} AND status = 'pending' ORDER BY rowid
   `;
 
 /**
- * A Thread's Approvals still waiting for the user. With `answered`, also those whose answer is
+ * A Thread's approvals still waiting for the user. With `answered`, also those whose answer is
  * recorded but not yet confirmed delivered. Only recovery after a crash takes those: anywhere
  * else the deliver effect is still on its way, and its result settles them, so an answer that
  * reached Claude just before the turn ended is never mistaken for a call that never ran.
@@ -212,9 +212,9 @@ const unsettled = (
   `;
 
 /**
- * Whether automatic Continuation must wait for the user (amendment 9 of #1): an Approval expired, so
+ * Whether automatic continuation must wait for the user (amendment 9 of #1): an approval expired, so
  * a cut turn's tool call never ran, and the user has not spoken to the Thread since. Crash recovery's
- * Continuation (#13) checks this.
+ * continuation (#13) checks this.
  */
 export const continuationBlocked = (sql: SqlClient.SqlClient, threadId: string) =>
   sql`
@@ -228,7 +228,7 @@ export interface ApprovalContribution {
   readonly effects: Array<NewEffect>;
 }
 
-/** Expires the given Approvals and raises the Thread's expired-Approval item. */
+/** Expires the given approvals and raises the Thread's expired-approval item. */
 export const expireRows = Effect.fn("approvals.expireRows")(function* (
   sql: SqlClient.SqlClient,
   commandId: string,
@@ -243,13 +243,13 @@ export const expireRows = Effect.fn("approvals.expireRows")(function* (
   const resolved = yield* resolveAttention(
     sql,
     { causeKeys: rows.map((row) => pendingCause(row.approval_id)) },
-    `The Approval expired: ${reason}.`,
+    `The approval expired: ${reason}.`,
   );
   const raised = yield* openAttention(sql, commandId, now, {
     kind: "approval-expired",
     threadId,
     causeKey: expiredCause(threadId),
-    summary: `${label}'s Approval expired before its tool call could run (${reason}): ${calls.join("; ")}. regent will not continue the Thread on its own until you speak to it.`,
+    summary: `${label}'s approval expired before its tool call could run (${reason}): ${calls.join("; ")}. Regent will not continue the Thread on its own until you speak to it.`,
     hint: `Tell the Thread what to do next with \`regent send ${label} "..."\`, which clears this. If it tries the call again, it asks again.`,
   });
   return combine(
@@ -262,7 +262,7 @@ export const expireRows = Effect.fn("approvals.expireRows")(function* (
 });
 
 /**
- * At a turn's end or a process's exit: the Thread's pending Approvals expire. `generation` limits
+ * At a turn's end or a process's exit: the Thread's pending approvals expire. `generation` limits
  * it to one process's. After a crash (`afterCrash`), answered ones whose delivery was never
  * confirmed expire too: their deliver effect was cancelled, so nothing else will settle them.
  */
@@ -290,7 +290,7 @@ export const expireApprovals = Effect.fn("approvals.expireApprovals")(function* 
 });
 
 /**
- * Settles the Thread's pending Approvals with no item of their own, for Attach, archive, and the user's
+ * Settles the Thread's pending approvals with no item of their own, for attach, archive, and the user's
  * interrupt. An answered one is left to its deliver effect.
  */
 const settleQuietly = Effect.fn("approvals.settleQuietly")(function* (
@@ -312,8 +312,8 @@ const settleQuietly = Effect.fn("approvals.settleQuietly")(function* (
 });
 
 /**
- * Attach's part (#10): the user attached to a Thread with a pending Approval, so the TUI asks them
- * natively. The Attach decider calls this in its own transaction, then stops the Headless
+ * Attach's part (#10): the user attached to a Thread with a pending approval, so the TUI asks them
+ * natively. The attach decider calls this in its own transaction, then stops the headless
  * process, which withdraws the call; the withdrawal then finds nothing to expire.
  */
 export const supersedeApprovals = (sql: SqlClient.SqlClient, threadId: string) =>
@@ -321,17 +321,17 @@ export const supersedeApprovals = (sql: SqlClient.SqlClient, threadId: string) =
     sql,
     threadId,
     ApprovalSuperseded,
-    "The Thread was Attached, so its TUI asks instead.",
+    "The Thread was attached, so its TUI asks instead.",
   );
 
 /**
- * The user acted on the Thread in a way that drops its pending Approvals (archive, or an interrupt):
- * they are cancelled, raise nothing, and never block Continuation.
+ * The user acted on the Thread in a way that drops its pending approvals (archive, or an interrupt):
+ * they are cancelled, raise nothing, and never block continuation.
  */
 export const cancelApprovals = (sql: SqlClient.SqlClient, threadId: string, reason: string) =>
   settleQuietly(sql, threadId, ApprovalCancelled, reason);
 
-/** The user spoke to the Thread: its expired Approvals no longer block Continuation. */
+/** The user spoke to the Thread: its expired approvals no longer block continuation. */
 export const acknowledgeExpired = Effect.fn("approvals.acknowledgeExpired")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,

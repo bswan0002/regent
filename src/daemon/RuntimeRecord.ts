@@ -1,9 +1,9 @@
 /**
- * `daemon.json`: who the running Daemon is. Published once it is ready and removed on exit,
+ * `daemon.json`: who the running daemon is. Published once it is ready and removed on exit,
  * as t3code's `server-runtime.json` (`apps/server/src/serverRuntimeState.ts`). The CLI reads
- * it to stop a Daemon it cannot handshake with, such as one on another protocol version.
+ * it to stop a daemon it cannot handshake with, such as one on another protocol version.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- The runtime record is written and read synchronously, by the Daemon and by a CLI that may not reach it.
+// @effect-diagnostics nodeBuiltinImport:off -- The runtime record is written and read synchronously, by the daemon and by a CLI that may not reach it.
 import * as NodeFS from "node:fs";
 import * as Schema from "effect/Schema";
 

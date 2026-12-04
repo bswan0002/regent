@@ -1,9 +1,9 @@
 /**
- * A paused Account whose reset time is unknown or far away, and the ways a pause ends early
- * (#425). A limit with no reset time pauses the Account for a fallback period that doubles on
+ * A paused account whose reset time is unknown or far away, and the ways a pause ends early
+ * (#425). A limit with no reset time pauses the account for a fallback period that doubles on
  * each fallback in a row; one past 8 days pauses it with no automatic resume. The user's Message gets
- * through, and any turn that completes on the Account lifts the pause. pi Threads on the fake
- * Driver play the Harness, as in `accountPause.test.ts`.
+ * through, and any turn that completes on the account lifts the pause. pi Threads on the fake
+ * driver play the harness, as in `accountPause.test.ts`.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -56,7 +56,7 @@ const hitsLimit = (daemon: Running, threadId: string, process: FakeProcess, rese
     yield* failsAtLimit(daemon, process, resetsAt);
   });
 
-/** How long, from now, the Thread's Account stays paused. */
+/** How long, from now, the Thread's account stays paused. */
 const pausedFor = (daemon: Running, threadId: string) =>
   Effect.gen(function* () {
     const paused = (yield* daemon.regent.show(threadId)).paused;
@@ -65,7 +65,7 @@ const pausedFor = (daemon: Running, threadId: string) =>
     return until - (yield* Clock.currentTimeMillis);
   });
 
-/** The pause lifts at its timer, and the Thread's Continuation starts a turn that fails again. */
+/** The pause lifts at its timer, and the Thread's continuation starts a turn that fails again. */
 const resumesIntoLimit = (daemon: Running, threadId: string) =>
   Effect.gen(function* () {
     yield* daemon.drain({ advance: true });
@@ -145,7 +145,7 @@ describe("a usage limit with no reset time", () => {
 });
 
 describe("a usage limit that resets more than 8 days away", () => {
-  it.effect("pauses the Account with no automatic resume, and says so", () =>
+  it.effect("pauses the account with no automatic resume, and says so", () =>
     Effect.gen(function* () {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
@@ -174,7 +174,7 @@ describe("a usage limit that resets more than 8 days away", () => {
 
 describe("during a pause", () => {
   it.effect(
-    "delivers the user's Message alone, and its completed turn lifts the pause for the whole Account",
+    "delivers the user's Message alone, and its completed turn lifts the pause for the whole account",
     () =>
       Effect.gen(function* () {
         const daemon = yield* setup();
@@ -210,7 +210,7 @@ describe("during a pause", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("raises no request-stalled for a responder whose Account is paused", () =>
+  it.effect("raises no request-stalled for a responder whose account is paused", () =>
     Effect.gen(function* () {
       const daemon = yield* setup({ config: "request_attention_after_seconds = 600\n" });
       const delegated = single(

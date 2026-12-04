@@ -1,6 +1,6 @@
 /**
  * Hook history reads `hook.finished` events through their definition, and skips a stored row it
- * cannot decode, so a Daemon upgraded from an older build still lists Hook runs (#253).
+ * cannot decode, so a daemon upgraded from an older build still lists hook runs (#253).
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";

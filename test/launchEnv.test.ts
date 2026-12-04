@@ -24,7 +24,7 @@ describe("launchEnv", () => {
     }
   });
 
-  it("gives a Headless process none of the starting pane's REX_*", () => {
+  it("gives a headless process none of the starting pane's REX_*", () => {
     const env = launchEnv({ ...base, headless: true, roleEnv: {} });
     expect(env["REX_BLOCK"]).toBeUndefined();
     expect(env["REX_SESSION"]).toBeUndefined();
@@ -32,7 +32,7 @@ describe("launchEnv", () => {
     expect(env["REGENT_HEADLESS"]).toBe("1");
   });
 
-  it("gives an attached TUI its own block's REX_*, which a Role's env may still override", () => {
+  it("gives an attached TUI its own block's REX_*, which a role's env may still override", () => {
     const env = launchEnv({
       ...base,
       headless: false,
@@ -44,18 +44,18 @@ describe("launchEnv", () => {
     expect(env["REX_SERVER"]).toBe("unix:///role");
   });
 
-  it("gives an attached TUI the pane's PATH, then the Headless PATH's entries the pane lacks", () => {
+  it("gives an attached TUI the pane's PATH, then the headless PATH's entries the pane lacks", () => {
     const env = launchEnv({
       ...base,
       headless: false,
       roleEnv: {},
       headlessPath: "/daemon/bin:/shared/bin:/usr/bin:/bin",
     });
-    // `/shared/bin` keeps the pane's place, after `/bin`, not the Daemon's, before `/usr/bin`.
+    // `/shared/bin` keeps the pane's place, after `/bin`, not the daemon's, before `/usr/bin`.
     expect(env["PATH"]).toBe("/pane/bin:/usr/bin:/bin:/shared/bin:/daemon/bin");
   });
 
-  it("puts a Role's PATH first, then the pane's, then the Headless PATH's entries still missing", () => {
+  it("puts a role's PATH first, then the pane's, then the headless PATH's entries still missing", () => {
     const env = launchEnv({
       ...base,
       headless: false,
@@ -75,14 +75,14 @@ describe("launchEnv", () => {
     expect(env["PATH"]).toBe("/pane/bin:/usr/bin:/bin:/shared/bin:/daemon/bin");
   });
 
-  it("leaves PATH alone without a Headless PATH, as from an older Daemon", () => {
+  it("leaves PATH alone without a headless PATH, as from an older daemon", () => {
     expect(launchEnv({ ...base, headless: false, roleEnv: {} })["PATH"]).toBe(PANE.PATH);
     expect(launchEnv({ ...base, headless: false, roleEnv: { PATH: "/role/bin" } })["PATH"]).toBe(
       "/role/bin",
     );
   });
 
-  it("gives a Headless launch the Daemon's PATH, or the Role's own (#220)", () => {
+  it("gives a headless launch the daemon's PATH, or the role's own (#220)", () => {
     expect(launchPath({})).toBe(PANE.PATH);
     expect(launchPath({ PATH: "/role/bin:/bin" })).toBe("/role/bin:/bin");
   });

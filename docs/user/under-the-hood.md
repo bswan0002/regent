@@ -4,11 +4,11 @@ The rest of this site covers what you see and decide. This page is for when you 
 
 ## The architecture in a paragraph
 
-One long-lived process, the Daemon, owns every Thread. The first `regent` command you run starts it, and every later command talks to it over a local socket. It records everything a Thread does in a local database, so a Thread outlives any terminal, TUI, or Daemon restart. A Thread runs on a Harness: Claude Code, pi, or Codex. Headless, the Daemon drives the Harness's own programmatic interface (the Claude Agent SDK, pi's RPC mode, or Codex's app-server). Attached, the Harness's native TUI runs in a Rex tab, and a small Regent Adapter inside it (a Claude Code plugin, a pi extension, or an MCP server for Codex) reports back to the Daemon and delivers Messages. A Thread is only ever in one place at a time, so a handoff between Modes never runs two copies of the same agent.
+One long-lived process, the [daemon](reference/glossary.md#daemon), owns every Thread. The first `regent` command you run starts it, and every later command talks to it over a local socket. It records everything a Thread does in a local database, so a Thread outlives any terminal, TUI, or daemon restart. A Thread runs on a [harness](reference/glossary.md#harness): Claude Code, pi, or Codex. [Headless](reference/glossary.md#headless), the daemon drives the harness's own programmatic interface (the Claude Agent SDK, pi's RPC mode, or Codex's app-server). [Attached](reference/glossary.md#attached), the harness's native TUI runs in a Rex tab, and a small Regent adapter inside it (a Claude Code plugin, a pi extension, or an MCP server for Codex) reports back to the daemon and delivers Messages. A Thread is only ever in one place at a time, so a handoff between modes never runs two copies of the same agent.
 
 ## The debt to t3code
 
-Regent owes a large debt to [t3code](https://github.com/pingdotgg/t3code) by T3 Tools. Its orchestration engine is the main inspiration for Regent's Daemon, and its harness drivers are the main reference for Regent's. Regent studies t3code for nearly every component and copies its patterns, and sometimes its code, under t3code's MIT license. Regent is an independent project, not affiliated with or endorsed by T3 Tools, Inc.
+Regent owes a large debt to [t3code](https://github.com/pingdotgg/t3code) by T3 Tools. Its orchestration engine is the main inspiration for Regent's daemon, and its harness drivers are the main reference for Regent's. Regent studies t3code for nearly every component and copies its patterns, and sometimes its code, under t3code's MIT license. Regent is an independent project, not affiliated with or endorsed by T3 Tools, Inc.
 
 ## Ask your own agent
 
@@ -16,10 +16,10 @@ For anything deeper, let your coding agent read the source. Clone the repository
 
 ```text
 You're in a clone of regent, an orchestrator that runs coding agents
-(Claude Code, pi, Codex) as durable Threads, Headless or Attached in Rex.
+(Claude Code, pi, Codex) as durable Threads, headless or attached in Rex.
 Help me understand how it works. Start with README.md, GLOSSARY.md for
 the vocabulary, and docs/adr/ for the design decisions. The code is in
-src/: the CLI in src/cli, the Daemon in src/daemon, and one directory
+src/: the CLI in src/cli, the daemon in src/daemon, and one directory
 per concern. Answer my questions from the code, cite file paths and line
 numbers, and say when something is designed but not built yet.
 

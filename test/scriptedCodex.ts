@@ -1,7 +1,7 @@
 /**
- * The Codex Driver with its app-server played in-process: the real JSON-RPC protocol
+ * The Codex driver with its app-server played in-process: the real JSON-RPC protocol
  * (`../src/codex/appServer/protocol.ts`) over an in-memory `Stdio`, so a test speaks Codex's wire
- * records and reads every message the Driver sent. Its pid is the test runner's own, which only
+ * records and reads every message the driver sent. Its pid is the test runner's own, which only
  * `ps` reads (`processStart`) and nothing signals.
  */
 import type * as Cause from "effect/Cause";
@@ -90,15 +90,15 @@ export const makeCodexHome = (): CodexHome => ({
 
 export interface ScriptedAppServer {
   readonly options: AppServerOptions;
-  /** Every message the Driver sent, in order. */
+  /** Every message the driver sent, in order. */
   readonly sent: ReadonlyArray<WireMessage>;
-  /** The params of each request or notification the Driver sent with this method. */
+  /** The params of each request or notification the driver sent with this method. */
   readonly requests: (method: string) => ReadonlyArray<WireParams>;
-  /** Waits until the Driver has sent this many messages with this method, and returns them. */
+  /** Waits until the driver has sent this many messages with this method, and returns them. */
   readonly untilSent: (method: string, count?: number) => Effect.Effect<ReadonlyArray<WireParams>>;
-  /** regent's inputs, in the order the Driver sent them. */
+  /** regent's inputs, in the order the driver sent them. */
   readonly inputs: () => ReadonlyArray<Input>;
-  /** Waits until what the Driver sent passes this check. */
+  /** Waits until what the driver sent passes this check. */
   readonly until: (ready: () => boolean) => Effect.Effect<void>;
   /** Changes how the app-server answers a request. */
   readonly answer: (method: string, reply: Answer) => void;
@@ -127,9 +127,9 @@ export interface ScriptedAppServer {
       readonly error?: string | { readonly message: string; readonly codexErrorInfo: unknown };
     },
   ) => Effect.Effect<void>;
-  /** Sends a server request and returns its id. The Driver's answer comes from `answerOf`. */
+  /** Sends a server request and returns its id. The driver's answer comes from `answerOf`. */
   readonly ask: (method: string, params: Record<string, unknown>) => Effect.Effect<number>;
-  /** Waits for the Driver's answer to a server request. */
+  /** Waits for the driver's answer to a server request. */
   readonly answerOf: (id: number) => Effect.Effect<WireMessage>;
   /** Codex settles a server request itself (`serverRequest/resolved`). */
   readonly settle: (id: number) => Effect.Effect<void>;
@@ -272,7 +272,7 @@ export const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       }
     };
 
-    /** One message the Driver wrote: recorded, then answered if it was a request. */
+    /** One message the driver wrote: recorded, then answered if it was a request. */
     const receive = Effect.fnUntraced(function* (message: WireMessage) {
       sent.push(message);
       for (const waiter of waiters) {
@@ -303,7 +303,7 @@ export const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
 
     const stdio = Stdio.make({
       args: Effect.succeed([]),
-      // Ends once the Driver has read everything Codex wrote before it exited.
+      // Ends once the driver has read everything Codex wrote before it exited.
       stdin: Stream.fromQueue(inbound).pipe(Stream.ensuring(Deferred.succeed(drained, undefined))),
       stdout: () =>
         Sink.forEach((chunk: string | Uint8Array) =>
@@ -332,7 +332,7 @@ export const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
       onNotification: options.onNotification,
     });
 
-    /** As a process that exits: what it wrote reaches the Driver, then its socket closes. */
+    /** As a process that exits: what it wrote reaches the driver, then its socket closes. */
     const exit = (code: number | undefined) =>
       Queue.end(inbound).pipe(
         Effect.andThen(Deferred.await(drained)),
@@ -351,7 +351,7 @@ export const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
         return notify("item/started", { turnId: activeTurn, item });
       });
 
-    /** Checked each time the Driver sends a message. */
+    /** Checked each time the driver sends a message. */
     const until = (ready: () => boolean) =>
       Effect.suspend(() =>
         ready()
@@ -478,20 +478,20 @@ export const makeScriptedAppServers = (home: CodexHome = makeCodexHome()) => {
     /** The newest app-server. */
     get latest(): ScriptedAppServer {
       const server = started.at(-1);
-      if (server === undefined) throw new Error("The Codex Driver has not started");
+      if (server === undefined) throw new Error("The Codex driver has not started");
       return server;
     },
   };
 };
 
-/** The env the Driver passes on to its Adapter and the agent's shells. */
+/** The env the driver passes on to its adapter and the agent's shells. */
 export const CODEX_ENV = {
   REGENT_THREAD: "thread-1",
   REGENT_TOKEN: "token-1",
   REGENT_SOCKET: "/regent/daemon.sock",
 };
 
-/** regent's own arguments after a Role's. */
+/** regent's own arguments after a role's. */
 const REGENT_ARGS = buildAppServerArgs([]);
 
 export const scriptCodex = Effect.sync(() => {
@@ -589,7 +589,7 @@ export const scriptCodex = Effect.sync(() => {
           Effect.tap(() => Effect.sync(() => read.add(ref))),
           Effect.flatMap((input) => latest().readInput(input.text, ref)),
         ),
-      // `request_user_input`: a Child's is answered at once; anyone else's is cancelled.
+      // `request_user_input`: a child's is answered at once; anyone else's is cancelled.
       ask: (question: string) =>
         Effect.gen(function* () {
           const server = latest();

@@ -1,33 +1,33 @@
 /**
- * A Role's `[launch]` table (#44, "Roles"; #64): extra command-line arguments and environment
- * for the Harness processes a Thread runs. Each Harness's registry entry builds its Schema from
- * `makeRoleLaunch`, naming the flags regent owns on its launches, and its Driver maps the args
+ * A role's `[launch]` table (#44, "roles"; #64): extra command-line arguments and environment
+ * for the harness processes a Thread runs. Each harness's registry entry builds its Schema from
+ * `makeRoleLaunch`, naming the flags regent owns on its launches, and its driver maps the args
  * onto each launch.
  *
  * The reserved-flag check follows t3code's `resolvePiLaunchArgs`
  * (`packages/provider-pi/src/server/mcpInjection.ts:85-160`, commit 73c1866): a reserved flag
  * is refused in its bare and `--flag=value` forms, and so is a positional argument, which would
  * read as a prompt. Deviations:
- * - The check runs when the Role is validated, so a bad Role is disabled with its file and key,
+ * - The check runs when the role is validated, so a bad role is disabled with its file and key,
  *   instead of failing a launch.
  * - Args are a TOML array, so there is no tokenizer.
  * - A flag's value is the next token that does not start with `-`, without t3code's list of pi
  *   flags that take values: a flag regent does not know may take one. The cost: a positional
  *   after a flag that takes no value (`--offline "do X"`) passes as its value, and a value that
  *   starts with `-` must be written `--flag=value`.
- * - Environment variables named `REGENT_*` are refused: the Adapter reads regent's own.
+ * - Environment variables named `REGENT_*` are refused: the adapter reads regent's own.
  */
 import * as Schema from "effect/Schema";
 import type { HarnessName } from "./HarnessDefinition.ts";
 
 export interface RoleLaunchRules {
-  /** The Harness, for messages. */
+  /** The harness, for messages. */
   readonly harness: HarnessName;
   /** Flags regent sets itself, or that would take the process out of regent's hands. */
   readonly reserved: ReadonlyArray<string>;
   /**
    * Why a flag cannot be used, for flags that collide with nothing but that one of the
-   * Harness's launches cannot carry (the Agent SDK).
+   * harness's launches cannot carry (the Agent SDK).
    */
   readonly unsupported?: (flag: string) => string | undefined;
   /**
@@ -37,7 +37,7 @@ export interface RoleLaunchRules {
   readonly repeatable?: ReadonlyArray<string>;
 }
 
-/** A Role's `[launch]` table as a launch reads it. */
+/** A role's `[launch]` table as a launch reads it. */
 export interface RoleLaunchSettings {
   readonly args: ReadonlyArray<string>;
   readonly env: Readonly<Record<string, string>>;
@@ -67,12 +67,12 @@ export const parseLaunchArgs = (
   for (let index = 0; index < args.length; index++) {
     const token = args[index]!;
     if (token === "--") {
-      return { problem: `"--" ends the flags; regent passes no positional arguments.` };
+      return { problem: `"--" ends the flags; Regent passes no positional arguments.` };
     }
     const flag = flagOf(token);
     if (flag === undefined) {
       return {
-        problem: `"${token}" is not a flag or a flag's value. regent passes no positional arguments; give each value its own flag.`,
+        problem: `"${token}" is not a flag or a flag's value. Regent passes no positional arguments; give each value its own flag.`,
       };
     }
     if (flag !== token) {
@@ -100,7 +100,7 @@ const launchArgsProblem = (
   const seen = new Set<string>();
   for (const { flag } of parsed.flags) {
     if (rules.reserved.includes(flag)) {
-      return `"${flag}" is set by regent on ${rules.harness} launches, so a Role cannot set it.`;
+      return `"${flag}" is set by Regent on ${rules.harness} launches, so a role cannot set it.`;
     }
     const unsupported = rules.unsupported?.(flag);
     if (unsupported !== undefined) return unsupported;
@@ -114,7 +114,7 @@ const launchArgsProblem = (
 
 const REGENT_VARIABLE = /^REGENT_/;
 
-/** The Schema of a Role's `[launch]` table for one Harness (`HarnessDefinition.roleLaunch`). */
+/** The Schema of a role's `[launch]` table for one harness (`HarnessDefinition.roleLaunch`). */
 export const makeRoleLaunch = (rules: RoleLaunchRules) =>
   Schema.Struct({
     args: Schema.optionalKey(
@@ -128,7 +128,7 @@ export const makeRoleLaunch = (rules: RoleLaunchRules) =>
           const name = Object.keys(env).find((key) => REGENT_VARIABLE.test(key));
           return name === undefined
             ? true
-            : `"${name}" is one of regent's own variables, which it sets on every launch.`;
+            : `"${name}" is one of Regent's own variables, which it sets on every launch.`;
         }),
       ),
     ),
@@ -142,7 +142,7 @@ const decodeStoredLaunch = Schema.decodeUnknownOption(Schema.fromJsonString(Stor
 
 /**
  * A Thread's stored `[launch]` table (the `threads.launch` JSON) as its launches apply it. It
- * was checked against the Harness when the Thread was created, so only its shape is decoded
+ * was checked against the harness when the Thread was created, so only its shape is decoded
  * here; one that no longer decodes applies nothing.
  */
 export const roleLaunchSettings = (stored: string | null): RoleLaunchSettings => {

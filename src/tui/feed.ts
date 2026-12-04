@@ -1,5 +1,5 @@
 /**
- * The app's `FleetFeed` over the typed Daemon client: `subscribe` is the client's, so the TUI
+ * The app's `FleetFeed` over the typed daemon client: `subscribe` is the client's, so the TUI
  * reads the fleet exactly as any other socket client would.
  */
 import * as Cause from "effect/Cause";
@@ -16,7 +16,7 @@ export const connectionFeed = (subscribe: DaemonClient["subscribe"]): FleetFeed 
       subscribe(Fleet, { archived }).pipe(
         Stream.runForEach((event) => Effect.sync(() => onEvent(event))),
         Effect.matchCause({
-          onSuccess: () => onEnd("The Daemon ended the fleet stream."),
+          onSuccess: () => onEnd("The daemon ended the fleet stream."),
           onFailure: (cause) => {
             if (Cause.hasInterruptsOnly(cause)) return;
             const failure = Cause.findErrorOption(cause);

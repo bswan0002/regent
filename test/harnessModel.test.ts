@@ -1,7 +1,7 @@
 /**
  * A Thread that nothing names a model for (#245): its first launch omits the model, so the
- * Harness runs its own default; regent records the model the Harness reports, and every later
- * launch, Child, and Attach uses it. Driven over the Daemon socket with fake Drivers.
+ * harness runs its own default; regent records the model the harness reports, and every later
+ * launch, child, and attach uses it. Driven over the daemon socket with fake drivers.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -25,7 +25,7 @@ const setup = Effect.gen(function* () {
 });
 
 describe("a Thread with no model named", () => {
-  it.effect("is created, runs on the Harness default, and records the model it ran", () =>
+  it.effect("is created, runs on the harness default, and records the model it ran", () =>
     Effect.gen(function* () {
       const { create, wake, show } = yield* setup;
       const thread = yield* create();
@@ -53,7 +53,7 @@ describe("a Thread with no model named", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps a named model over the one the Harness reports", () =>
+  it.effect("keeps a named model over the one the harness reports", () =>
     Effect.gen(function* () {
       const { create, wake, show } = yield* setup;
       const thread = yield* create({ model: "named-model" });
@@ -65,7 +65,7 @@ describe("a Thread with no model named", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("gives a same-Harness Child its Creator's recorded model, else none", () =>
+  it.effect("gives a same-harness child its creator's recorded model, else none", () =>
     Effect.gen(function* () {
       const { create, wake } = yield* setup;
       const parent = yield* create({ name: "parent" });
@@ -98,7 +98,7 @@ describe("Attach of a Thread with no model named", () => {
         .thread;
       const { tui } = yield* attachRunning(born.id);
       expect(tui.args).not.toContain("--model");
-      // Born in the TUI, it records the model pi's Adapter names at its handshake.
+      // Born in the TUI, it records the model pi's adapter names at its handshake.
       yield* drain();
       expect((yield* regent.show(born.id)).model).toBe("fake/tui-default");
 
@@ -113,7 +113,7 @@ describe("Attach of a Thread with no model named", () => {
       expect(layout.opens).toHaveLength(2);
       const ready = yield* wrapperFor(layout.opens[1]!.request).ready();
       expect(ready.args).toEqual(expect.arrayContaining(["--model", "anthropic/default-model"]));
-      // The wrapper's ready commits the Attach; its open effect runs until the TUI starts.
+      // The wrapper's ready commits the attach; its open effect runs until the TUI starts.
       expect((yield* regent.show(thread.id)).mode).toBe("attached");
       expect(fake.processes.filter((p) => p.spec.threadId === thread.id)).toHaveLength(1);
     }).pipe(Effect.scoped),

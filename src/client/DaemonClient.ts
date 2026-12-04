@@ -1,6 +1,6 @@
 /**
- * The one typed Daemon client, and the only writer of command envelopes apart from the Claude
- * hook script (ADR-0008, #99 amendment). Payloads go as given, so the Daemon still reports a bad
+ * The one typed daemon client, and the only writer of command envelopes apart from the Claude
+ * hook script (ADR-0008, #99 amendment). Payloads go as given, so the daemon still reports a bad
  * one; a fresh result is checked against its Schema but handed on as sent, so no field is dropped,
  * and a replayed one comes back as stored.
  */
@@ -23,19 +23,19 @@ import type { SocketPathTooLong } from "../paths.ts";
 import { StatusResult, StopResult, type Welcome } from "../protocol.ts";
 import * as Connection from "./Connection.ts";
 
-/** The Daemon sent a result or event its operation's Schema does not describe. */
+/** The daemon sent a result or event its operation's Schema does not describe. */
 export class UnreadableResult extends Schema.TaggedError<UnreadableResult>()("UnreadableResult", {
   operation: Schema.String,
   issue: Schema.String,
 }) {
   override get message(): string {
-    return `The Daemon's answer to ${this.operation} is not one this client can read: ${this.issue}`;
+    return `The daemon's answer to ${this.operation} is not one this client can read: ${this.issue}`;
   }
 }
 
 export type CallError = Connection.CallFailed | Connection.ConnectionLost | UnreadableResult;
 
-/** A command's result, and whether the Daemon had already committed its id. */
+/** A command's result, and whether the daemon had already committed its id. */
 export interface Reply<R> {
   readonly result: R;
   readonly replayed: boolean;
@@ -51,7 +51,7 @@ export interface DispatchOptions {
 export interface DaemonClient {
   readonly welcome: Welcome;
   readonly status: Effect.Effect<StatusResult, CallError>;
-  /** Asks the Daemon to stop; it answers with its pid, then stops. */
+  /** Asks the daemon to stop; it answers with its pid, then stops. */
   readonly stop: Effect.Effect<StopResult, CallError>;
   readonly dispatch: <Op extends CommandOperation>(
     operation: Op,
@@ -68,7 +68,7 @@ export interface DaemonClient {
     operation: Op,
     input: InputOf<Op>,
   ) => Effect.Effect<ResultOf<Op>, CallError>;
-  /** A stream's events. Ends if the Daemon ends the stream. */
+  /** A stream's events. Ends if the daemon ends the stream. */
   readonly subscribe: <Op extends StreamOperation>(
     operation: Op,
     input: InputOf<Op>,

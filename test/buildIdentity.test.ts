@@ -1,5 +1,5 @@
 /**
- * The build identity a CLI compares with the Daemon's (#25): the checkout's HEAD commit time, so
+ * The build identity a CLI compares with the daemon's (#25): the checkout's HEAD commit time, so
  * every merge makes a newer build and an older worktree never counts as newer; and outside a
  * checkout the version stamped into the package (#399).
  */

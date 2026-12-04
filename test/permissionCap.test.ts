@@ -1,5 +1,5 @@
 /**
- * The Permission mode partial order and cap resolution (#44, "Permission modes").
+ * The permission mode partial order and cap resolution (#44, "permission modes").
  */
 import { describe, expect, it } from "@effect/vitest";
 import { capPermissionMode, isNoBroaderThan } from "../src/threads/vocabulary.ts";
@@ -45,7 +45,7 @@ describe("capPermissionMode", () => {
     });
   });
 
-  it("refuses an explicit mode broader than the Creator's", () => {
+  it("refuses an explicit mode broader than the creator's", () => {
     const capped = capPermissionMode({
       creator: "acceptEdits",
       inherited: "manual",
@@ -55,19 +55,19 @@ describe("capPermissionMode", () => {
     expect((capped as { refused: string }).refused).toContain("acceptEdits");
   });
 
-  it("refuses an explicit mode incomparable with the Creator's", () => {
+  it("refuses an explicit mode incomparable with the creator's", () => {
     expect(
       capPermissionMode({ creator: "dontAsk", inherited: "dontAsk", explicit: "plan" }),
     ).toHaveProperty("refused");
   });
 
-  it("takes an explicit mode no broader than the Creator's", () => {
+  it("takes an explicit mode no broader than the creator's", () => {
     expect(
       capPermissionMode({ creator: "auto", inherited: "bypassPermissions", explicit: "plan" }),
     ).toEqual({ mode: "plan" });
   });
 
-  it("steps an inherited broader mode down to the Creator's", () => {
+  it("steps an inherited broader mode down to the creator's", () => {
     expect(capPermissionMode({ creator: "acceptEdits", inherited: "auto" })).toEqual({
       mode: "acceptEdits",
       steppedDownFrom: "auto",
@@ -78,7 +78,7 @@ describe("capPermissionMode", () => {
     });
   });
 
-  it("keeps an inherited mode no broader than the Creator's", () => {
+  it("keeps an inherited mode no broader than the creator's", () => {
     expect(capPermissionMode({ creator: "auto", inherited: "manual" })).toEqual({
       mode: "manual",
     });

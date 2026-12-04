@@ -1,10 +1,10 @@
 /**
- * Hook credentials (ADR-0015, "A Hook is its own principal"). Each Hook run gets a random token in
- * {@link HOOK_CREDENTIAL_VARIABLE}, valid only while the run lasts. A `regent` the Hook runs sends
- * it in its `hello`, and the Daemon then takes that connection's commands as `hook:<name>`, at
+ * Hook credentials (ADR-0015, "A hook is its own principal"). Each hook run gets a random token in
+ * {@link HOOK_CREDENTIAL_VARIABLE}, valid only while the run lasts. A `regent` the hook runs sends
+ * it in its `hello`, and the daemon then takes that connection's commands as `hook:<name>`, at
  * the run's causation depth.
  *
- * Kept in memory: a run outlives no Daemon, since a Daemon that restarts replays the Hook with a
+ * Kept in memory: a run outlives no daemon, since a daemon that restarts replays the hook with a
  * new token.
  *
  * Prior art: t3code binds each MCP session to a hashed per-session bearer token
@@ -19,12 +19,12 @@ import type { HookPrincipal } from "../engine/Module.ts";
 
 /**
  * Neither `REGENT_THREAD` nor `REGENT_TOKEN`, so an agent's shell, which has those, never reads as
- * a Hook's, and the Daemon drops it from its own env (`../env.ts`), so no launch inherits it.
+ * a hook's, and the daemon drops it from its own env (`../env.ts`), so no launch inherits it.
  */
 export const HOOK_CREDENTIAL_VARIABLE = "REGENT_HOOK_CREDENTIAL";
 
 /**
- * The effect that runs one Hook. An Attach or archive of its Thread spares it, so a `pre-start`,
+ * The effect that runs one hook. An attach or archive of its Thread spares it, so a `pre-start`,
  * which runs on the Thread's own queue, finishes.
  */
 export const HOOK_RUN_EFFECT = "hook.run";

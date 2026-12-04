@@ -1,11 +1,11 @@
 /**
- * Reads of the Headless read models (Inbox, deliveries, Lease, Turn ledger) that the Headless
- * module decides with and that `list`, `show`, and Peek display.
+ * Reads of the headless read models (inbox, deliveries, lease, Turn ledger) that the headless
+ * module decides with and that `list`, `show`, and peek display.
  *
  * t3code's counterpart is its `ProjectionStore` (`apps/server/src/orchestration-v2/ProjectionStore.ts`,
  * commit 73c1866), whose projector upserts the rows these read. Deviation: t3code reads
  * projections through one store service; regent's modules read their tables with plain SQL, as
- * `ThreadsModule` does, so this is a set of queries rather than a service. Turn state and Inbox
+ * `ThreadsModule` does, so this is a set of queries rather than a service. Turn state and inbox
  * counts are derived from source rows, never stored (prior-art comment on #1, section 4).
  */
 import * as Effect from "effect/Effect";
@@ -14,7 +14,7 @@ import { batchAwaits } from "../requests/requests.ts";
 import type { DeliveryKind, TurnOrigin } from "./decisions.ts";
 import type { FailureClass } from "./turnFailure.ts";
 
-/** `waiting`: idle with open outgoing Requests (Delegates or Questions), whose Replies Wake it. */
+/** `waiting`: idle with open outgoing Requests (delegates or questions), whose Replies wake it. */
 export type TurnState = "idle" | "waiting" | "working" | "cut-off" | "blocked-on-approval";
 
 export interface MessageRow {
@@ -24,7 +24,7 @@ export interface MessageRow {
   readonly body: string;
   readonly requested_mode: string;
   readonly outcome: string;
-  /** `held`: the spent Wake budget keeps it in the Inbox until the user speaks (ticket #7). */
+  /** `held`: the spent Wake budget keeps it in the inbox until the user speaks (ticket #7). */
   readonly status: "pending" | "held" | "delivering" | "delivered" | "failed";
   readonly delivery_id: string | null;
   readonly created_at: number;
@@ -38,7 +38,7 @@ export interface MessageRow {
   readonly request_part: "request" | "ending" | null;
   /** A delayed Message's time, until its release (#388); null for any other. */
   readonly not_before: number | null;
-  /** 1 once settling could not tell whether the Harness read it (#413): it may be a repeat. */
+  /** 1 once settling could not tell whether the harness read it (#413): it may be a repeat. */
   readonly possible_repeat: number;
 }
 
@@ -58,9 +58,9 @@ export interface TurnRow {
   readonly background_pending: number;
   /** Why the turn failed; null unless it did. */
   readonly failure_class: FailureClass | null;
-  /** When the limit that failed it resets, in epoch milliseconds, if the Harness said. */
+  /** When the limit that failed it resets, in epoch milliseconds, if the harness said. */
   readonly failure_resets_at: number | null;
-  /** The Harness's own name for the error. */
+  /** The harness's own name for the error. */
   readonly failure_label: string | null;
 }
 
@@ -85,22 +85,22 @@ export interface DeliveryRow {
   readonly kind: DeliveryKind;
   /** The exact prompt text the send stored (#412). Null before the send. */
   readonly sent_text: string | null;
-  /** The Lease generation of the process the delivery was sent to. */
+  /** The lease generation of the process the delivery was sent to. */
   readonly sent_generation: string | null;
   readonly sent_at: number | null;
-  /** When the Harness answered that it accepted the prompt, if it did. */
+  /** When the harness answered that it accepted the prompt, if it did. */
   readonly accepted_at: number | null;
 }
 
-/** Sent, and the Harness said it took it: a delivery a turn may have read without naming it. */
+/** Sent, and the harness said it took it: a delivery a turn may have read without naming it. */
 export const isAccepted = (delivery: DeliveryRow) =>
   delivery.status === "sent" && delivery.accepted_at !== null;
 
-/** A Message in the Inbox, and the `all` Batch it ends a Request of, if any (#147). */
+/** A Message in the inbox, and the `all` batch it ends a Request of, if any (#147). */
 export interface InboxRow extends MessageRow {
-  /** The `all` Batch, when it is an ending of one of its Requests. */
+  /** The `all` batch, when it is an ending of one of its Requests. */
   readonly all_batch_id: string | null;
-  /** 1 while that Batch is not complete yet (`batchAwaits`). */
+  /** 1 while that batch is not complete yet (`batchAwaits`). */
   readonly awaits_batch: number;
 }
 
@@ -139,7 +139,7 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   /**
    * Sent deliveries whose process is gone, which no settle has decided yet (#413): sent to a
-   * Lease generation that no longer holds the Lease, or before regent recorded which.
+   * lease generation that no longer holds the lease, or before regent recorded which.
    */
   const unsettledDeliveries = (threadId: string) =>
     sql<DeliveryRow>`
@@ -166,8 +166,8 @@ export const make = (sql: SqlClient.SqlClient) => {
     `;
 
   /**
-   * Blocked on an Approval while one waits for the user (#12); working while a turn is open or a
-   * delivery has not reached the Harness yet; cut off when the last turn was interrupted;
+   * Blocked on an approval while one waits for the user (#12); working while a turn is open or a
+   * delivery has not reached the harness yet; cut off when the last turn was interrupted;
    * waiting when otherwise idle with open outgoing Requests (#44, "Fleet stream").
    */
   const turnState = Effect.fn("readModel.turnState")(function* (threadId: string) {

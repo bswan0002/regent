@@ -1,9 +1,9 @@
 /**
- * Isolated Workspaces (#53), driven over the Daemon socket as the CLI and the Adapters drive them,
+ * Isolated workspaces (#53), driven over the daemon socket as the CLI and the adapters drive them,
  * with real git in temp repos: the git-worktree provider (single and multi-repo, branch
  * collisions), the command provider (the stdout path contract, verification, failure, timeout,
  * and rollback), the wt preset against a fake `wt`, per-repo `.regent.toml`, archive cleanup
- * verdicts, `regent workspace rm`, and a Daemon restart mid-creation.
+ * verdicts, `regent workspace rm`, and a daemon restart mid-creation.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Tests write scripts and inspect real git checkouts.
 import * as NodeChildProcess from "node:child_process";
@@ -24,8 +24,8 @@ import { waitOutsideDaemon } from "./realWait.ts";
 const real = (path: string) => NodeFS.realpathSync(path);
 
 /**
- * The user's Delegate of one target in alpha, as the Daemon's command answers it: these tests watch an
- * isolated Workspace while it is still `creating`, which the Delegate verb waits past.
+ * The user's delegate of one target in alpha, as the daemon's command answers it: these tests watch an
+ * isolated workspace while it is still `creating`, which the delegate verb waits past.
  */
 const startDelegate = (
   fixture: Pick<DelegateFixture, "dispatch">,
@@ -60,7 +60,7 @@ const piTurn = (process: FakeProcess, text: string) =>
     yield* process.handled;
   });
 
-/** The user's isolated Delegate, once its Workspace has settled. */
+/** The user's isolated delegate, once its workspace has settled. */
 const delegateIsolated = (fixture: DelegateFixture, payload: Record<string, unknown> = {}) =>
   Effect.gen(function* () {
     const started = yield* startDelegate(fixture, {
@@ -97,20 +97,20 @@ const fakeGit = (bin: string, version: string) =>
 
 describe("git-worktree", () => {
   it.effect(
-    "an isolated Delegate creates a sibling worktree on a new branch from the Parent's HEAD, and the Child runs there",
+    "an isolated delegate creates a sibling worktree on a new branch from the parent's HEAD, and the child runs there",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
         const parent = yield* piParent(fixture);
         const head = gitIn(fixture.alpha, "rev-parse", "HEAD");
-        // Uncommitted edits in the Parent's Workspace stay out of the Child's.
+        // Uncommitted edits in the parent's workspace stay out of the child's.
         NodeFS.writeFileSync(NodePath.join(fixture.alpha, "draft.txt"), "not committed\n");
         const reply = yield* parent.link.delegate({ task: "Fix it.", isolation: "isolated" });
         expect(reply.isError).toBe(false);
         const path = NodePath.join(real(NodePath.dirname(fixture.alpha)), "alpha.regent-general-1");
         expect(field(reply.text, "workspace")).toBe(`${path} (isolated, branch regent/general-1)`);
         expect(field(reply.text, "workspace_note")).toBe(
-          `Its branch regent/general-1 starts from your Workspace's HEAD commit (${head.slice(0, 12)}). Uncommitted edits stay out of it.`,
+          `Its branch regent/general-1 starts from your workspace's HEAD commit (${head.slice(0, 12)}). Uncommitted edits stay out of it.`,
         );
         expect(gitIn(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("regent/general-1");
         expect(gitIn(path, "rev-parse", "HEAD")).toBe(head);
@@ -128,7 +128,7 @@ describe("git-worktree", () => {
         expect(childProcess.spec.cwd).toBe(path);
         expect(childProcess.prompts[0]).toContain("Fix it.");
 
-        // A Child of the isolated Child starts from its Workspace's HEAD, not the Project's.
+        // A child of the isolated child starts from its workspace's HEAD, not the project's.
         const childLink = yield* fixture.linkOf(childProcess);
         NodeFS.writeFileSync(NodePath.join(path, "work.txt"), "done\n");
         gitIn(path, "add", ".");
@@ -144,7 +144,7 @@ describe("git-worktree", () => {
   );
 
   it.effect(
-    "a taken branch name gets a numeric suffix, and the user's Delegate starts from the Project's HEAD",
+    "a taken branch name gets a numeric suffix, and the user's delegate starts from the project's HEAD",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
@@ -156,7 +156,7 @@ describe("git-worktree", () => {
           branch: "regent/impl-2",
           state: "creating",
         });
-        expect(started.workspace.note).toContain("the Project's HEAD commit");
+        expect(started.workspace.note).toContain("the project's HEAD commit");
         expect(settled).toMatchObject({ state: "ready", branch: "regent/impl-2" });
         expect(settled.path).toBe(
           NodePath.join(real(NodePath.dirname(fixture.alpha)), "alpha.regent-impl-2"),
@@ -167,7 +167,7 @@ describe("git-worktree", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a multi-repo Project's Workspace is one directory with a worktree of each Repo", () =>
+  it.effect("a multi-repo project's workspace is one directory with a worktree of each repo", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: { repos: ["api", "web"] } });
       const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
@@ -192,7 +192,7 @@ describe("git-worktree", () => {
 });
 
 describe("cleanup on archive", () => {
-  it.effect("removes a clean, merged Workspace and deletes its branch", () =>
+  it.effect("removes a clean, merged workspace and deletes its branch", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
       const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
@@ -213,7 +213,7 @@ describe("cleanup on archive", () => {
   );
 
   it.effect(
-    "keeps a dirty Workspace with an Attention item, and workspace rm --force removes it",
+    "keeps a dirty workspace with an attention item, and workspace rm --force removes it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
@@ -261,7 +261,7 @@ describe("cleanup on archive", () => {
   );
 
   it.effect(
-    "keeps a clean Workspace whose branch is neither merged nor pushed; workspace rm removes it and keeps the branch",
+    "keeps a clean workspace whose branch is neither merged nor pushed; workspace rm removes it and keeps the branch",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
@@ -284,7 +284,7 @@ describe("cleanup on archive", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("removes a clean Workspace whose branch is pushed, and keeps the branch", () =>
+  it.effect("removes a clean workspace whose branch is pushed, and keeps the branch", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
       const remote = NodePath.join(yield* tempStateDir, "remote.git");
@@ -303,7 +303,7 @@ describe("cleanup on archive", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("archiving a Parent cleans up its isolated Child's Workspace in the cascade", () =>
+  it.effect("archiving a parent cleans up its isolated child's workspace in the cascade", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
       const lead = (yield* fixture.verbs.human.create({
@@ -326,7 +326,7 @@ describe("cleanup on archive", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("never removes a shared Workspace, and workspace rm refuses one", () =>
+  it.effect("never removes a shared workspace, and workspace rm refuses one", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
       const result = yield* startDelegate(fixture, { task: "Share." });
@@ -334,11 +334,11 @@ describe("cleanup on archive", () => {
       yield* fixture.regent.archive(result.thread.id);
       expect(NodeFS.existsSync(fixture.alpha)).toBe(true);
       const refused = yield* rejected(fixture.regent.removeWorkspace(result.thread.id));
-      expect(refused.error.message).toContain("shared Workspace");
+      expect(refused.error.message).toContain("shared workspace");
     }).pipe(Effect.scoped),
   );
 
-  it.effect("workspace rm refuses a live Thread's Workspace", () =>
+  it.effect("workspace rm refuses a live Thread's workspace", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
       const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
@@ -406,7 +406,7 @@ describe("the command provider", () => {
   );
 
   it.effect(
-    "a failing create fails the Delegate with its stderr tail, rolls back, and leaves no Thread",
+    "a failing create fails the delegate with its stderr tail, rolls back, and leaves no Thread",
     () =>
       Effect.gen(function* () {
         const bin = yield* tempStateDir;
@@ -430,13 +430,13 @@ describe("the command provider", () => {
           isolation: "isolated",
         });
         expect(reply.isError).toBe(true);
-        expect(reply.text).toContain("regent_delegate failed, and no Child was created");
+        expect(reply.text).toContain("regent_delegate failed, and no child was created");
         expect(reply.text).toContain("exited with code 3: disk quota exceeded");
         expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual(["lead"]);
         // Rolled back: no worktree, no branch.
         expect(gitIn(fixture.alpha, "worktree", "list").split("\n")).toHaveLength(1);
         expect(branches(fixture.alpha)).toEqual(["main"]);
-        // The Request ended without waking the Parent.
+        // The Request ended without waking the parent.
         const [request] = yield* fixture.regent.requests(true);
         expect(request).toMatchObject({ state: "failed" });
         expect(parent.process.prompts).toHaveLength(1);
@@ -469,7 +469,7 @@ describe("the command provider", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a create command past its timeout is killed and fails the Delegate", () =>
+  it.effect("a create command past its timeout is killed and fails the delegate", () =>
     Effect.gen(function* () {
       const bin = yield* tempStateDir;
       const create = script(bin, "create.sh", "sleep 30");
@@ -486,7 +486,7 @@ describe("the command provider", () => {
 });
 
 describe("cleanup races and checks", () => {
-  it.effect("a Child archived while its Workspace is being made has it removed once made", () =>
+  it.effect("a child archived while its workspace is being made has it removed once made", () =>
     Effect.gen(function* () {
       const bin = yield* tempStateDir;
       const made = NodePath.join(bin, "made");
@@ -510,7 +510,7 @@ describe("cleanup races and checks", () => {
         name: "impl",
         isolation: "isolated",
       });
-      // The create script holds the Workspace's effect until `release`, so a drain would hang.
+      // The create script holds the workspace's effect until `release`, so a drain would hang.
       yield* waitOutsideDaemon("the create script has made the worktree", () =>
         NodeFS.existsSync(made),
       );
@@ -524,7 +524,7 @@ describe("cleanup races and checks", () => {
   );
 
   it.effect(
-    "workspace rm without --force keeps a dirty Workspace even when the remove command would not refuse",
+    "workspace rm without --force keeps a dirty workspace even when the remove command would not refuse",
     () =>
       Effect.gen(function* () {
         const bin = yield* tempStateDir;
@@ -556,10 +556,10 @@ describe("cleanup races and checks", () => {
 });
 
 describe("a session lost while it may be live (#326)", () => {
-  // A Delegate's Request Message is read by its Child's first turn, and only a session with turns
-  // can be lost, so the Message is in a lost delivery only when the Child ran a turn first. Here
-  // the user messages an isolated Child while its Workspace is being made: their Message is queued
-  // before the Request is sent, so it reaches the Child first.
+  // A delegate's Request Message is read by its child's first turn, and only a session with turns
+  // can be lost, so the Message is in a lost delivery only when the child ran a turn first. Here
+  // the user messages an isolated child while its workspace is being made: their Message is queued
+  // before the Request is sent, so it reaches the child first.
   it.effect(
     "fails the Request, and its Message with it, when the Message was being delivered",
     () =>
@@ -587,7 +587,7 @@ describe("a session lost while it may be live (#326)", () => {
           isolation: "isolated",
         });
         const childId = started.thread.id;
-        // The create script holds the Workspace's effect until `release`, so a drain would hang.
+        // The create script holds the workspace's effect until `release`, so a drain would hang.
         yield* waitOutsideDaemon("the create script has made the worktree", () =>
           NodeFS.existsSync(made),
         );
@@ -601,7 +601,7 @@ describe("a session lost while it may be live (#326)", () => {
         yield* piTurn(first, "Looked around.");
         yield* fixture.drain();
         // The Request went to pi after that turn, and pi died before it started a turn on it: its
-        // Message goes back to the Inbox, behind a session that has a turn.
+        // Message goes back to the inbox, behind a session that has a turn.
         expect(first.prompts).toHaveLength(2);
         expect(first.prompts[1]).toContain("Fix the parser.");
         yield* first.exit(0);
@@ -711,7 +711,7 @@ describe("the wt preset", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses an isolated Delegate in a multi-repo Project", () =>
+  it.effect("refuses an isolated delegate in a multi-repo project", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         git: { repos: ["api", "web"] },
@@ -720,7 +720,7 @@ describe("the wt preset", () => {
       const refused = yield* rejected(
         startDelegate(fixture, { task: "Go.", isolation: "isolated" }),
       );
-      expect(refused.error.message).toContain("supports single-repo Projects only");
+      expect(refused.error.message).toContain("supports single-repo projects only");
     }).pipe(Effect.scoped),
   );
 });
@@ -755,7 +755,7 @@ describe("a repo's .regent.toml", () => {
         startDelegate(fixture, { task: "Go.", isolation: "isolated" }),
       );
       expect(refused.error.message).toContain(
-        `${real(file)}: workspace.create: a repo's .regent.toml cannot define Workspace commands`,
+        `${real(file)}: workspace.create: a repo's .regent.toml cannot define workspace commands`,
       );
       expect(yield* fixture.regent.list()).toEqual([]);
       NodeFS.writeFileSync(file, 'remove = "rm -rf ~"\n');
@@ -765,15 +765,15 @@ describe("a repo's .regent.toml", () => {
   );
 });
 
-describe("Workspaces across a Daemon crash", () => {
+describe("Workspaces across a daemon crash", () => {
   it.effect(
-    "a creation cut off by a crash is adopted on restart, and the Child gets its Request once",
+    "a creation cut off by a crash is adopted on restart, and the child gets its Request once",
     () =>
       Effect.gen(function* () {
         const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
         const bin = yield* tempStateDir;
         const marker = NodePath.join(bin, "made");
-        // Makes the worktree, then hangs until the Daemon dies.
+        // Makes the worktree, then hangs until the daemon dies.
         const create = script(
           bin,
           "create.sh",

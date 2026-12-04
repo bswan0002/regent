@@ -15,7 +15,7 @@
  *   meaning then depends on whether it comes before or after a stage.
  * - t3code plans a command before its transaction and rechecks inside it the few facts a plan
  *   can lose meanwhile (a fork's source Thread). regent decides inside the write transaction,
- *   so a decision that reads other Threads (a Parent chain, a live-children count, a Batch's
+ *   so a decision that reads other Threads (a parent chain, a live-children count, a batch's
  *   endings) sees one snapshot that no other Thread's command can change before it commits
  *   (#199). Every other command waits for a decider, so it awaits nothing but SQL.
  * - t3code rebuilds a replay's answer from the command's stored events. regent stores the
@@ -35,11 +35,11 @@
  *   threads' locks and dispatches one command per thread; regent commits a cascade in one
  *   transaction.
  * - A module may react to any module's events (`reactions`): effects it enqueues in the same
- *   transaction, after the projectors, so its work survives a crash (the Hooks of ADR-0015).
+ *   transaction, after the projectors, so its work survives a crash (the hooks of ADR-0015).
  *   t3code's reactors (`PullRequestSyncReactor.ts`) subscribe to `streamDomainEvents` after
  *   commit, so an event a reactor had not reached when the server died is never acted on.
- * - A command may carry the Hook that sent it (ADR-0015), so deciders know their principal and
- *   causation depth; an operation can forbid Hooks (`hookForbidden`).
+ * - A command may carry the hook that sent it (ADR-0015), so deciders know their principal and
+ *   causation depth; an operation can forbid hooks (`hookForbidden`).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- payloadHash is a synchronous SHA-256; Effect's Digest is an async service.
 import * as NodeCrypto from "node:crypto";
@@ -83,7 +83,7 @@ export class UnknownCommand extends Schema.TaggedError<UnknownCommand>()("Unknow
   commandType: Schema.String,
 }) {
   override get message(): string {
-    return `This Daemon has no command named ${this.commandType}.`;
+    return `This daemon has no command named ${this.commandType}.`;
   }
 }
 
@@ -92,7 +92,7 @@ export class UnknownQuery extends Schema.TaggedError<UnknownQuery>()("UnknownQue
   queryName: Schema.String,
 }) {
   override get message(): string {
-    return `This Daemon has no query named ${this.queryName}.`;
+    return `This daemon has no query named ${this.queryName}.`;
   }
 }
 
@@ -191,7 +191,7 @@ const canonicalJson = (value: unknown): string =>
       : inner,
   );
 
-/** A Hook's command hashes with its name, so a Hook never replays the user's command as its own. */
+/** A hook's command hashes with its name, so a hook never replays the user's command as its own. */
 const payloadHash = (command: CommandEnvelope, hook: HookPrincipal | undefined) =>
   NodeCrypto.createHash("sha256")
     .update(
@@ -440,7 +440,7 @@ export const make: (
 
   /**
    * A command that decides for other Threads too (#50): lock them all, then check the set did not
-   * grow while waiting (a Delegate under a Child's lock adds a grandchild). If it did, let go and
+   * grow while waiting (a delegate under a child's lock adds a grandchild). If it did, let go and
    * lock the larger set. A command already committed replays without asking.
    */
   const dispatchCascade = Effect.fn("Engine.dispatchCascade")(function* (

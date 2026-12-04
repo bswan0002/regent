@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
- * A stand-in for `pi --mode rpc` as a real process, for the pi transport tests and the Daemon's
+ * A stand-in for `pi --mode rpc` as a real process, for the pi transport tests and the daemon's
  * process tests. It speaks pi's JSONL protocol (docs/rpc.md in pi's install) and plays one run
- * per prompt, shaped by the prompt text. The pi Driver's own tests script pi in-process
+ * per prompt, shaped by the prompt text. The pi driver's own tests script pi in-process
  * (`scriptedPi.ts`).
  * - `hang`, or a prompt whose last line is `hang` (a Message in regent's envelope): a bash tool
  *   call that ends only when aborted. The abort ends it with its own

@@ -1,5 +1,5 @@
 /**
- * Plays a Claude Code session against a test Daemon: the Adapter plugin's real hook script, run
+ * Plays a Claude Code session against a test daemon: the adapter plugin's real hook script, run
  * as Claude Code runs it, and its real channel server, spoken to by a real MCP client that
  * records the channel notifications Claude Code would read.
  */

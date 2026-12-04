@@ -1,12 +1,12 @@
 /**
- * The Attached pi Adapter's reports, translated for the Turn ledger (#95). The extension
+ * The attached pi adapter's reports, translated for the Turn ledger (#95). The extension
  * (`extension.ts`) knows what started each turn (a delivery it was pushed, or input with its
  * source, where `interactive` is the user typing), who stopped one, and which pushed deliveries pi
  * dropped unread, since pi folds prompts it holds into the running turn. This file states only
  * that translation; the rules are `../../headless/TurnLedger.ts`'s. A turn about to start also
  * takes the quiet Messages waiting (`Inbox.joinPrompt`, #231), which the extension adds to it.
  *
- * A Headless process's Adapter only exposes tools: its Driver keeps the ledger.
+ * A headless process's adapter only exposes tools: its driver keeps the ledger.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -52,7 +52,7 @@ const decideAdapterEvent: (
   const thread = yield* authenticateAgent(sql, payload.from);
   if (thread.thread_id !== threadId) {
     return yield* new CommandRejected({
-      reason: "The Adapter's credentials are for another Thread.",
+      reason: "The adapter's credentials are for another Thread.",
     });
   }
   if ((yield* decisions.attachment(threadId)) === undefined) return {};
@@ -94,7 +94,7 @@ const decideAdapterEvent: (
 export const attachedPiTurns: TurnTranslator = (context) => ({
   [ADAPTER_EVENT]: command(AdapterEventReport, ({ commandId, threadId, payload }, { now }) =>
     threadId === undefined
-      ? Effect.fail(new CommandRejected({ reason: "An Adapter event needs a Thread." }))
+      ? Effect.fail(new CommandRejected({ reason: "An adapter event needs a Thread." }))
       : decideAdapterEvent(context, commandId, threadId, payload, now),
   ),
 });

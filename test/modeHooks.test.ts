@@ -1,8 +1,8 @@
 /**
- * The Mode Hooks (#177, ADR-0015) at the Daemon socket: `post-attach` and `post-detach` for the
+ * The mode hooks (#177, ADR-0015) at the daemon socket: `post-attach` and `post-detach` for the
  * Thread whose TUI opened or closed, `post-parent-attach` and `post-parent-detach` for each of its
- * Children, and the follow-the-Parent recipe built from them. The fake Hook runner records each
- * payload and plays a Hook's `regent` calls with its credential; `here` plays the wrapper.
+ * children, and the follow-the-parent recipe built from them. The fake hook runner records each
+ * payload and plays a hook's `regent` calls with its credential; `here` plays the wrapper.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -30,8 +30,8 @@ const MODE_HOOKS = [
   'post-parent-detach = ["parent-detached"]',
 ].join("\n");
 
-describe("the Mode Hooks", () => {
-  it.effect("post-attach and post-detach run with the Attach's requestedBy and Origin", () =>
+describe("the mode hooks", () => {
+  it.effect("post-attach and post-detach run with the attach's requestedBy and origin", () =>
     Effect.gen(function* () {
       const { verbs, idleThread, here, hooks, drain } = yield* setupAttach({ config: MODE_HOOKS });
       const { thread } = yield* idleThread;
@@ -69,13 +69,13 @@ describe("the Mode Hooks", () => {
         },
         depth: 0,
       });
-      // A Thread with no Children runs no parent Hooks.
+      // A Thread with no children runs no parent hooks.
       yield* drain();
       expect(hooks.runs.map((run) => run.payload.event)).toEqual(["post-attach", "post-detach"]);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Parent's Attach and Detach run the parent Hooks for each Child", () =>
+  it.effect("a parent's attach and detach run the parent hooks for each child", () =>
     Effect.gen(function* () {
       const { fake, verbs, idleThread, attachRunning, hooks, drain } = yield* setupAttach({
         config: MODE_HOOKS,
@@ -124,7 +124,7 @@ describe("the Mode Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Hook's Attach and Detach run their Hooks one causation step deeper", () =>
+  it.effect("a hook's attach and detach run their hooks one causation step deeper", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({
         config: [
@@ -133,7 +133,7 @@ describe("the Mode Hooks", () => {
           '[hooks]\npost-detach = ["detached"]',
         ].join("\n"),
       });
-      // The Thread has a session to Attach only after its first turn.
+      // The Thread has a session to attach only after its first turn.
       const gate = yield* Deferred.make<void>();
       fixture.hooks.play((run) =>
         run.payload.event === "post-detach"
@@ -160,7 +160,7 @@ describe("the Mode Hooks", () => {
       const wrapper = fixture.wrapperFor(fixture.layout.opens[0]!.request);
       yield* wrapper.ready();
       yield* wrapper.started;
-      // post-create's Hook Attached it (depth 1); post-attach's Hook closes it (depth 2).
+      // post-create's hook attached it (depth 1); post-attach's hook closes it (depth 2).
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
       yield* wrapper.exited(129);
       yield* fixture.drain();
@@ -180,8 +180,8 @@ describe("the Mode Hooks", () => {
   );
 });
 
-describe("the Mode Hooks' Permission cap (#187)", () => {
-  it.effect("a parent Hook is capped at the Parent's mode, whose TUI closed, not the Child's", () =>
+describe("the mode hooks' permission cap (#187)", () => {
+  it.effect("a parent hook is capped at the parent's mode, whose TUI closed, not the child's", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({
         config: '[hooks]\npost-parent-detach = ["parent-detached"]',
@@ -206,7 +206,7 @@ describe("the Mode Hooks' Permission cap (#187)", () => {
       );
       const { thread: parent } = yield* fixture.idleThread;
       yield* fixture.dispatch("thread.set", { permissionMode: "manual" }, parent.id);
-      // The user's own Delegate under the Parent may be broader than it.
+      // The user's own delegate under the parent may be broader than it.
       single(
         (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
@@ -216,7 +216,7 @@ describe("the Mode Hooks' Permission cap (#187)", () => {
         })).delegated,
       );
       const { wrapper } = yield* fixture.attachRunning(parent.id);
-      // The TUI closes by itself, which is not counted as the user's Detach.
+      // The TUI closes by itself, which is not counted as the user's detach.
       yield* wrapper.exited(0);
       yield* fixture.drain();
       expect(replies).toHaveLength(1);
@@ -228,8 +228,8 @@ describe("the Mode Hooks' Permission cap (#187)", () => {
   );
 });
 
-describe("regent hooks test for the Mode Hooks", () => {
-  it.effect("shows the Attach as post-attach gave it, and the Parent's for a Child", () =>
+describe("regent hooks test for the mode hooks", () => {
+  it.effect("shows the attach as post-attach gave it, and the parent's for a child", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, idleThread, here, hooks, drain } = yield* setupAttach({
         config: MODE_HOOKS,
@@ -248,9 +248,9 @@ describe("regent hooks test for the Mode Hooks", () => {
       const test = (event: Config.HookEvent, ref: string) =>
         regent.query("hook.test", { project: "alpha", event, ref });
 
-      // Nothing is Attached yet, so there is no Attach to show.
+      // Nothing is attached yet, so there is no attach to show.
       const none = yield* rejected(test("post-attach", parent.id));
-      expect(none.error.message).toMatch(/is not Attached, so post-attach has no Attach to show/);
+      expect(none.error.message).toMatch(/is not attached, so post-attach has no attach to show/);
 
       const terminal = here(parent.id, { origin: "block:origin" });
       yield* terminal.ready("block:tui");
@@ -266,15 +266,15 @@ describe("regent hooks test for the Mode Hooks", () => {
         attach: { ...(real!.payload["attach"] as object), detachedBy: null },
       });
       const orphan = yield* rejected(test("post-parent-attach", parent.id));
-      expect(orphan.error.message).toMatch(/has no Parent, so post-parent-attach never runs/);
+      expect(orphan.error.message).toMatch(/has no parent, so post-parent-attach never runs/);
     }).pipe(Effect.scoped),
   );
 });
 
-describe("the follow-the-Parent recipe", () => {
+describe("the follow-the-parent recipe", () => {
   /**
-   * The recipe as the guide gives it: open the Child beside its Parent when the Parent Attaches,
-   * if the Child serves a Request; close it when the Parent Detaches, or its Request ends.
+   * The recipe as the guide gives it: open the child beside its parent when the parent attaches,
+   * if the child serves a Request; close it when the parent detaches, or its Request ends.
    */
   const follow = (socketPath: string) => (run: FakeHookRun) =>
     Effect.scoped(
@@ -305,7 +305,7 @@ describe("the follow-the-Parent recipe", () => {
       }),
     ).pipe(Effect.orDie);
 
-  /** The user opens a Parent whose Child is mid-turn on its Request: the recipe opens the Child too. */
+  /** The user opens a parent whose child is mid-turn on its Request: the recipe opens the child too. */
   const childFollows = Effect.gen(function* () {
     const fixture = yield* setupAttach({
       holdInterrupts: true,
@@ -334,14 +334,14 @@ describe("the follow-the-Parent recipe", () => {
     yield* drain();
     expect((yield* regent.show(child.thread.id)).servedRequest).not.toBeNull();
 
-    // The Child opens beside the Parent, without taking focus, once its Headless turn reaches
+    // The child opens beside the parent, without taking focus, once its headless turn reaches
     // a tool boundary.
     const seen = yield* Queue.unbounded<PeekEvent>();
     yield* regent.peek(child.thread.id).pipe(
       Stream.runForEach((event) => Queue.offer(seen, event)),
       Effect.forkScoped,
     );
-    // The Peek's first event shows it is subscribed.
+    // The peek's first event shows it is subscribed.
     yield* Queue.take(seen);
     const parentTui = yield* attachRunning(parent.id);
     yield* Stream.fromQueue(seen).pipe(
@@ -366,7 +366,7 @@ describe("the follow-the-Parent recipe", () => {
     return { fixture, parent, child: child.thread, childProcess, parentTui, childTui, tui };
   });
 
-  /** Nothing focused, and no Hook of the recipe failed. */
+  /** Nothing focused, and no hook of the recipe failed. */
   const quietly = (fixture: Effect.Success<typeof childFollows>["fixture"]) =>
     Effect.gen(function* () {
       expect(fixture.layout.focuses).toEqual([]);
@@ -376,12 +376,12 @@ describe("the follow-the-Parent recipe", () => {
       expect(failed).toEqual([]);
     });
 
-  it.effect("opens a working Child beside its Parent, and closes it with the Parent", () =>
+  it.effect("opens a working child beside its parent, and closes it with the parent", () =>
     Effect.gen(function* () {
       const { fixture, parent, child, childProcess, parentTui, childTui } = yield* childFollows;
       const { fake, regent, drain } = fixture;
 
-      // The user closes the Parent: the Child closes too, and its turn continues Headless.
+      // The user closes the parent: the child closes too, and its turn continues headless.
       yield* parentTui.wrapper.exited(0);
       expect(yield* childTui.instruction).toEqual({ instruction: "close" });
       yield* childTui.exited(129);
@@ -397,12 +397,12 @@ describe("the follow-the-Parent recipe", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("closes the Child when its Request ends, and leaves the Parent open", () =>
+  it.effect("closes the child when its Request ends, and leaves the parent open", () =>
     Effect.gen(function* () {
       const { fixture, parent, child, childTui, tui } = yield* childFollows;
       const { regent, loadExtension, drain } = fixture;
 
-      // The Child finishes its turn in the TUI, which Replies and ends the Request.
+      // The child finishes its turn in the TUI, which Replies and ends the Request.
       const pi = loadExtension(childTui.env, tui.args[1]!);
       yield* pi.emit("session_start", { reason: "startup" });
       yield* drain();

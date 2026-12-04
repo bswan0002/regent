@@ -8,7 +8,7 @@ ruleTester.run("no-ben-in-copy", rule, {
     {
       name: "allows the old id, ids built from it, comments, and SQL",
       code: `
-      // Ben reads this in his Inbox.
+      // Ben reads this in his inbox.
       const sender = "ben";
       const kind = "message-to-ben";
       const cause = \`message-to-ben:\${id}\`;

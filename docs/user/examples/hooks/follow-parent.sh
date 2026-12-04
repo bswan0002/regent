@@ -1,6 +1,6 @@
 #!/bin/sh
-# Role Hooks: a Child follows its Parent. It opens beside the Parent while the
-# Parent is Attached, and closes when the Parent closes or its Request ends.
+# Role hooks: a child follows its parent. It opens beside the parent while the
+# parent is attached, and closes when the parent closes or its Request ends.
 set -eu
 input=$(cat)
 get() { printf '%s' "$input" | jq -r "$1"; }

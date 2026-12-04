@@ -1,7 +1,7 @@
 /**
- * `regent detach` and `attach --no-focus` (#177, ADR-0015), at the Daemon socket: the close
- * instruction a running `regent attach --here` gets, the Detach its exit report runs, and the
- * rules that keep a Hook's or an agent's Detach off a TUI that is the user's. The fake Layout records
+ * `regent detach` and `attach --no-focus` (#177, ADR-0015), at the daemon socket: the close
+ * instruction a running `regent attach --here` gets, the detach its exit report runs, and the
+ * rules that keep a hook's or an agent's detach off a TUI that is the user's. The fake layout records
  * each open, and `here` plays the wrapper's close and exit.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -15,9 +15,9 @@ import { rejected } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
 
 /**
- * An Attach fixture with one Thread whose `post-create` Hook ("hand") stays running for the
- * test, which calls the Daemon with that run's credential, as the Hook's own `regent` would.
- * The Hook's run is an effect that stays in flight, so the tests drain with `held: 1`.
+ * An attach fixture with one Thread whose `post-create` hook ("hand") stays running for the
+ * test, which calls the daemon with that run's credential, as the hook's own `regent` would.
+ * The hook's run is an effect that stays in flight, so the tests drain with `held: 1`.
  */
 const withHook = (options: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
@@ -25,7 +25,7 @@ const withHook = (options: AttachSetupOptions = {}) =>
       config: '[hooks.post-create]\nhand = ["hand"]',
       ...options,
     });
-    // A Hook's credential lasts only while it runs.
+    // A hook's credential lasts only while it runs.
     const done = yield* Deferred.make<HookOutcome>();
     fixture.hooks.play(() => Deferred.await(done));
     const run = yield* fixture.hooks.next.pipe(Effect.forkScoped);
@@ -36,7 +36,7 @@ const withHook = (options: AttachSetupOptions = {}) =>
   });
 
 describe("regent detach", () => {
-  it.effect("of a Headless Thread succeeds and changes nothing", () =>
+  it.effect("of a headless Thread succeeds and changes nothing", () =>
     Effect.gen(function* () {
       const { regent, verbs, idleThread, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -53,7 +53,7 @@ describe("regent detach", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("closes an Attached Thread's TUI, and its exit Detaches the Thread", () =>
+  it.effect("closes an attached Thread's TUI, and its exit detaches the Thread", () =>
     Effect.gen(function* () {
       const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -63,7 +63,7 @@ describe("regent detach", () => {
       });
       expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("human");
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
-      // Asked again, as a replayed Hook would: still closing, and still told to close.
+      // Asked again, as a replayed hook would: still closing, and still told to close.
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "closing",
       });
@@ -80,7 +80,7 @@ describe("regent detach", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("of a Thread mid-turn closes its TUI, and the turn continues Headless", () =>
+  it.effect("of a Thread mid-turn closes its TUI, and the turn continues headless", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -103,7 +103,7 @@ describe("regent detach", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("of an Attach still opening closes its TUI as soon as it starts", () =>
+  it.effect("of an attach still opening closes its TUI as soon as it starts", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -112,7 +112,7 @@ describe("regent detach", () => {
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "closing",
       });
-      // The Layout runs its command late: the TUI starts and is told to close at once.
+      // The layout runs its command late: the TUI starts and is told to close at once.
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
       yield* wrapper.started;
@@ -124,7 +124,7 @@ describe("regent detach", () => {
   );
 
   it.effect(
-    "of an Attach still stopping a turn opens no TUI, and continues the turn Headless",
+    "of an attach still stopping a turn opens no TUI, and continues the turn headless",
     () =>
       Effect.gen(function* () {
         const { fake, layout, regent, verbs, drain } = yield* setupAttach({
@@ -160,8 +160,8 @@ describe("regent detach", () => {
   );
 });
 
-describe("a Hook's or an agent's regent detach", () => {
-  it.effect("keeps a TUI the user opened, and a Hook's --force closes it", () =>
+describe("a hook's or an agent's regent detach", () => {
+  it.effect("keeps a TUI the user opened, and a hook's --force closes it", () =>
     Effect.gen(function* () {
       const { regent, thread, attachRunning, asHook } = yield* withHook();
       const { wrapper } = yield* attachRunning(thread.id);
@@ -169,7 +169,7 @@ describe("a Hook's or an agent's regent detach", () => {
       expect((yield* asHook.detach({ thread: { ref: thread.id } })).detached).toEqual({
         outcome: "kept",
         thread: `alpha/${thread.name}`,
-        reason: `you opened alpha/${thread.name}'s TUI, so a Hook cannot close it without --force.`,
+        reason: `you opened alpha/${thread.name}'s TUI, so a hook cannot close it without --force.`,
       });
       expect((yield* regent.show(thread.id)).attach?.status).toBe("running");
 
@@ -180,7 +180,7 @@ describe("a Hook's or an agent's regent detach", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("closes a TUI a Hook opened, until the user types in it", () =>
+  it.effect("closes a TUI a hook opened, until the user types in it", () =>
     Effect.gen(function* () {
       const { regent, thread, layout, wrapperFor, loadExtension, asHook, drain } =
         yield* withHook();
@@ -192,7 +192,7 @@ describe("a Hook's or an agent's regent detach", () => {
       const pi = loadExtension(wrapper.env, tui.args[1]!);
       yield* pi.emit("session_start", { reason: "startup" });
       yield* readOutsideDaemon(
-        "the pi extension's Adapter registers with the Daemon over its own socket",
+        "the pi extension's adapter registers with the daemon over its own socket",
         regent.show(thread.id),
         (detail) => detail.attach?.adapter === true,
       );
@@ -202,14 +202,14 @@ describe("a Hook's or an agent's regent detach", () => {
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
       expect((yield* asHook.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "kept",
-        reason: `you have typed in alpha/${thread.name}'s TUI, so a Hook cannot close it without --force.`,
+        reason: `you have typed in alpha/${thread.name}'s TUI, so a hook cannot close it without --force.`,
       });
     }).pipe(Effect.scoped),
   );
 });
 
 describe("an agent's regent detach", () => {
-  it.effect("reaches its descendants, and is refused for its Parent, a stranger, and itself", () =>
+  it.effect("reaches its descendants, and is refused for its parent, a stranger, and itself", () =>
     Effect.gen(function* () {
       const { fake, verbs, processOf, idleThread, parent, child } = yield* setupFamily();
       const asParent = verbs.of(yield* processOf(fake, parent.id));
@@ -217,7 +217,7 @@ describe("an agent's regent detach", () => {
       expect((yield* asParent.detach({ thread: { ref: child.id } })).detached).toMatchObject({
         outcome: "headless",
       });
-      // Even --force, which is refused on a TUI, is a no-op on its Headless descendant.
+      // Even --force, which is refused on a TUI, is a no-op on its headless descendant.
       expect(
         (yield* asParent.detach({ thread: { ref: child.id }, force: true })).detached,
       ).toMatchObject({ outcome: "headless" });
@@ -230,7 +230,7 @@ describe("an agent's regent detach", () => {
       ] as const) {
         const refusal = yield* rejected(from.detach({ thread: { ref: target.id } }));
         expect(refusal.error.message).toMatch(
-          /is not a descendant of .*, so .* cannot Detach it: an agent may Detach only its own Children/,
+          /is not a descendant of .*, so .* cannot detach it: an agent may detach only its own children/,
         );
       }
     }).pipe(Effect.scoped),
@@ -246,14 +246,14 @@ describe("an agent's regent detach", () => {
         reason: `you opened alpha/${child.name}'s TUI, so an agent cannot close it.`,
       });
       const forced = yield* rejected(asParent.detach({ thread: { ref: child.id }, force: true }));
-      expect(forced.error.message).toMatch(/An agent cannot force a Detach/);
+      expect(forced.error.message).toMatch(/An agent cannot force a detach/);
       expect((yield* regent.show(child.id)).attach?.status).toBe("running");
     }).pipe(Effect.scoped),
   );
 });
 
 describe("attach --no-focus", () => {
-  it.effect("of an Attached Thread neither focuses it nor opens it again", () =>
+  it.effect("of an attached Thread neither focuses it nor opens it again", () =>
     Effect.gen(function* () {
       const { thread, layout, verbs, attachRunning, asHook, drain } = yield* withHook();
       yield* attachRunning(thread.id);
@@ -267,7 +267,7 @@ describe("attach --no-focus", () => {
       ).toMatchObject({
         outcome: "attached",
       });
-      // Only the Hook's run is still in flight: no focus or open effect ran.
+      // Only the hook's run is still in flight: no focus or open effect ran.
       yield* drain({ held: 1 });
       expect(layout.focuses).toEqual([]);
       expect(layout.opens).toHaveLength(1);

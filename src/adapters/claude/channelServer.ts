@@ -1,18 +1,18 @@
 /**
- * The Claude Adapter's channel server: the stdio MCP server in regent's Claude plugin. The
+ * The Claude adapter's channel server: the stdio MCP server in regent's Claude plugin. The
  * plugin's launcher (`plugins/regent/channel/regent-channel.pl`) runs the file regent names in
  * `REGENT_CHANNEL_SERVER`, because the plugin Claude Code reads may hold none of regent's files.
- * In a session regent launched (`REGENT_THREAD` set) it handshakes with the Daemon and serves
+ * In a session regent launched (`REGENT_THREAD` set) it handshakes with the daemon and serves
  * `regent_send` and `regent_threads`. In any other session it serves no tools, so the user's own
  * Claude sessions are unaffected (#1, story 56).
  *
- * It declares the `claude/channel` capability so that an Attached session receives Messages as
- * channel notifications (#10). In an Attached TUI (no `REGENT_HEADLESS`) it registers as the
- * Thread's live Adapter once Claude Code has initialized it, and pushes each delivery the Daemon
+ * It declares the `claude/channel` capability so that an attached session receives Messages as
+ * channel notifications (#10). In an attached TUI (no `REGENT_HEADLESS`) it registers as the
+ * Thread's live adapter once Claude Code has initialized it, and pushes each delivery the daemon
  * sends it; a push wakes an idle TUI, or waits for the running turn to end (channels cannot
- * steer, so the Daemon never asks it to). The hooks, not the channel, report the turn the push
- * starts. Headless sessions get their Messages from the Driver, and their Adapter only serves
- * tools (#1, "Adapters").
+ * steer, so the daemon never asks it to). The hooks, not the channel, report the turn the push
+ * starts. Headless sessions get their Messages from the driver, and their adapter only serves
+ * tools (#1, "adapters").
  *
  * Ported from the relay spike's channel server (`~/Dev/relay/spike/claude-marketplace/plugins/relay/server.ts`),
  * with its defects fixed (`docs/research/harness-integration-notes.md`):
@@ -49,7 +49,7 @@ export interface ChannelEnv {
   readonly REGENT_THREAD?: string | undefined;
   readonly REGENT_TOKEN?: string | undefined;
   readonly REGENT_SOCKET?: string | undefined;
-  /** Set for a Headless launch, whose Messages come from the Driver. */
+  /** Set for a headless launch, whose Messages come from the driver. */
   readonly REGENT_HEADLESS?: string | undefined;
   /** Claude Code gives every MCP server its session id. */
   readonly CLAUDE_CODE_SESSION_ID?: string | undefined;
@@ -59,7 +59,7 @@ export interface ChannelServer {
   readonly server: Server;
   /** Whether regent launched this session, so the tools are served. */
   readonly enabled: boolean;
-  /** Connects the server and handshakes with the Daemon. */
+  /** Connects the server and handshakes with the daemon. */
   readonly start: (transport: Transport) => Promise<void>;
   readonly close: () => Promise<void>;
 }
@@ -119,11 +119,11 @@ export const makeChannelServer = (
     let reply: AgentLink.ToolReply;
     if (link === undefined) {
       reply = {
-        text: "regent tools work only in sessions regent launched.",
+        text: "Regent tools work only in sessions Regent launched.",
         isError: true,
       };
     } else if (tool === undefined) {
-      reply = { text: `No regent tool named ${request.params.name}.`, isError: true };
+      reply = { text: `No Regent tool named ${request.params.name}.`, isError: true };
     } else {
       reply = await Effect.runPromise(tool.run(link, args));
     }
@@ -133,7 +133,7 @@ export const makeChannelServer = (
     };
   });
 
-  /** Pushes a delivery to Claude Code. Interrupts never come: an Attached TUI cannot be stopped. */
+  /** Pushes a delivery to Claude Code. Interrupts never come: an attached TUI cannot be stopped. */
   const onFrame = (frame: AdapterFrame) => {
     if (frame.type !== "deliver") return;
     server
@@ -154,7 +154,7 @@ export const makeChannelServer = (
         link.listen(onFrame).pipe(
           Effect.andThen(
             Effect.sync(() => {
-              log("a newer Adapter for the Thread took over");
+              log("a newer adapter for the Thread took over");
             }),
           ),
         ),
@@ -169,7 +169,7 @@ export const makeChannelServer = (
       await server.connect(transport);
       if (link === undefined) return;
       const state = await Effect.runPromise(link.handshake);
-      if (state.state === "connected") log(`connected to the Daemon for Thread ${threadId}`);
+      if (state.state === "connected") log(`connected to the daemon for Thread ${threadId}`);
       else log(`${state.state}: ${state.reason}`);
     },
     close: async () => {

@@ -1,5 +1,5 @@
 /**
- * One Headless process's turn, delivery, and steer bookkeeping, as a pure step (#250). Each
+ * One headless process's turn, delivery, and steer bookkeeping, as a pure step (#250). Each
  * difference between the two turn sources is a fact on `Source`, as in `TurnLedger.ts`.
  *
  * Deviation from t3code at commit 73c1866: its `ProviderSessionManager` keeps handles and
@@ -28,7 +28,7 @@ export interface Source {
    */
   readonly ledgerFromHooks: boolean;
   /**
-   * A turn's end clears a pending delivery the Harness already accepted, as read in that turn
+   * A turn's end clears a pending delivery the harness already accepted, as read in that turn
    * (#268). pi works through its queued follow-ups before it goes idle, so its turn end has read
    * the prompt. Claude's SDK starts a separate turn for each queued message, so the prompt is
    * still unread when the current turn ends, and the next turn's start clears it.
@@ -36,13 +36,13 @@ export interface Source {
   readonly clearsAcceptedPendingAtTurnEnd: boolean;
 }
 
-/** A Driver whose turn events are the Turn ledger's: pi and Codex. */
+/** A driver whose turn events are the Turn ledger's: pi and Codex. */
 export const DRIVER_TURNS: Source = {
   ledgerFromHooks: false,
   clearsAcceptedPendingAtTurnEnd: true,
 };
 
-/** A Driver whose Turn ledger comes from hooks: Claude. */
+/** A driver whose Turn ledger comes from hooks: Claude. */
 export const HOOK_TURNS: Source = {
   ledgerFromHooks: true,
   clearsAcceptedPendingAtTurnEnd: false,
@@ -61,11 +61,11 @@ export interface State {
   readonly openTurnId: string | undefined;
   /** The delivery whose prompt started the open turn. */
   readonly turnDeliveryId: string | undefined;
-  /** Prompt refs the Harness echoes, to the delivery each prompt carried. */
+  /** Prompt refs the harness echoes, to the delivery each prompt carried. */
   readonly promptDeliveries: ReadonlyMap<string, string>;
-  /** Steers the Harness holds for the running turn and has not read, to their delivery. */
+  /** Steers the harness holds for the running turn and has not read, to their delivery. */
   readonly pendingSteers: ReadonlyMap<string, string>;
-  /** Steer refs the Harness read or dropped before the steer call returned with them. */
+  /** Steer refs the harness read or dropped before the steer call returned with them. */
   readonly earlyReads: ReadonlySet<string>;
   readonly earlyDrops: ReadonlySet<string>;
   /** How the last turn ended, so an interrupt can tell it stopped the turn from it ending. */
@@ -77,7 +77,7 @@ export interface State {
    * that no report has told the ledger of, so only the process knows it is on its way.
    */
   readonly pendingDeliveryId: string | undefined;
-  /** Whether the Harness has accepted the pending delivery's prompt. */
+  /** Whether the harness has accepted the pending delivery's prompt. */
   readonly pendingAccepted: boolean;
 }
 
@@ -139,7 +139,7 @@ export const isQuiet = (state: State) =>
   state.openTurnId === undefined && state.pendingDeliveryId === undefined;
 
 /**
- * An interrupt the Harness acknowledged found the turn it aimed at already ended by itself: the
+ * An interrupt the harness acknowledged found the turn it aimed at already ended by itself: the
  * turn ended, and not as interrupted.
  */
 export const endedBeforeInterrupt = (state: State, turnId: string) =>
@@ -295,7 +295,7 @@ const apply = (s: Draft, input: Input, out: Array<Output>): void => {
           }
           return;
         case "started":
-          // The turn ended in the Harness before the steer arrived: it started its own.
+          // The turn ended in the harness before the steer arrived: it started its own.
           out.push({ type: "cancel-idle" });
           s.pendingDeliveryId = deliveryId;
           s.pendingAccepted = true;
@@ -309,8 +309,8 @@ const apply = (s: Draft, input: Input, out: Array<Output>): void => {
 };
 
 /**
- * At a turn's end, settles the steers the Harness still held for it. One the turn consumed
- * (Claude lists it in the result) was read. Any other is late: the Harness runs it as its next
+ * At a turn's end, settles the steers the harness still held for it. One the turn consumed
+ * (Claude lists it in the result) was read. Any other is late: the harness runs it as its next
  * prompt, so it becomes a queued delivery (amendment 3 of #1; t3code `ClaudeAdapterV2.ts:10360-10375`).
  */
 const settleSteersAtTurnEnd = (

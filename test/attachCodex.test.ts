@@ -1,8 +1,8 @@
 /**
- * Attach and Detach for Codex (#60, ADR-0012), driven over the Daemon socket as the CLI and the
- * attached-run wrapper drive it, with a fake Driver playing Codex's app-server and a fake
- * Layout. The TUI is a second client of the running Headless process: Attach never stops it,
- * and Detach leaves it running.
+ * Attach and detach for Codex (#60, ADR-0012), driven over the daemon socket as the CLI and the
+ * attached-run wrapper drive it, with a fake driver playing Codex's app-server and a fake
+ * layout. The TUI is a second client of the running headless process: Attach never stops it,
+ * and detach leaves it running.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -11,7 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
 
 /**
- * A Codex Thread whose TUI runs on its idle Headless process. A shared Attach's open effect does
+ * A Codex Thread whose TUI runs on its idle headless process. A shared attach's open effect does
  * not wait for the TUI, so a drain covers the open.
  */
 const attachedThread = Effect.gen(function* () {
@@ -30,7 +30,7 @@ const attachedThread = Effect.gen(function* () {
 });
 
 describe("Attach for Codex", () => {
-  it.effect("opens the TUI on the running app-server, which keeps the Lease", () =>
+  it.effect("opens the TUI on the running app-server, which keeps the lease", () =>
     Effect.gen(function* () {
       const { fake, regent, thread, process, tui } = yield* attachedThread;
       expect(tui).toMatchObject({
@@ -112,7 +112,7 @@ describe("Attach for Codex", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records the user's Esc as an interrupted turn that holds the Inbox", () =>
+  it.effect("records the user's Esc as an interrupted turn that holds the inbox", () =>
     Effect.gen(function* () {
       const { regent, verbs, thread, process, drain } = yield* attachedThread;
       yield* process.startTurnByHuman;
@@ -123,7 +123,7 @@ describe("Attach for Codex", () => {
       yield* drain();
       const detail = yield* regent.show(thread.id);
       expect(detail.recentTurns[0]).toMatchObject({ origin: "human", status: "interrupted" });
-      // The Daemon is idle and the Message is still pending: nothing delivered it.
+      // The daemon is idle and the Message is still pending: nothing delivered it.
       expect(yield* regent.messages(thread.id)).toContainEqual([
         "Wait for the user.",
         "queued",
@@ -146,7 +146,7 @@ describe("Attach for Codex", () => {
       expect(yield* Clock.currentTimeMillis).toBeGreaterThanOrEqual(ended + 120_000);
       expect(process.stopRequested).toBe(false);
 
-      // Detached, it times out as any idle Headless process, counted from the Detach.
+      // Detached, it times out as any idle headless process, counted from the detach.
       yield* wrapper.exited(0);
       yield* drain();
       expect(process.tui).toEqual([true, false]);
@@ -158,7 +158,7 @@ describe("Attach for Codex", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("focuses the TUI of an already Attached Thread", () =>
+  it.effect("focuses the TUI of an already attached Thread", () =>
     Effect.gen(function* () {
       const { layout, verbs, thread, drain } = yield* attachedThread;
       expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
@@ -170,7 +170,7 @@ describe("Attach for Codex", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("gives up an Attach whose TUI never starts, and leaves the process running", () =>
+  it.effect("gives up an attach whose TUI never starts, and leaves the process running", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread, drain } = yield* setupAttach({
         harness: "codex",
@@ -179,7 +179,7 @@ describe("Attach for Codex", () => {
       yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* drain();
       expect(layout.opens).toHaveLength(1);
-      // Not with advance: the Detach arms the idle timer, which would then stop the process.
+      // Not with advance: the detach arms the idle timer, which would then stop the process.
       yield* TestClock.adjust("60 seconds");
       yield* drain();
       expect((yield* regent.show(thread.id)).attach).toBeNull();
@@ -190,7 +190,7 @@ describe("Attach for Codex", () => {
 });
 
 describe("Detach for Codex", () => {
-  it.effect("ends the Attach when the app-server the TUI shared exits", () =>
+  it.effect("ends the attach when the app-server the TUI shared exits", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, thread, process, drain } = yield* attachedThread;
       yield* process.exit(1);
@@ -207,7 +207,7 @@ describe("Detach for Codex", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves the app-server running, and the next Message runs Headless on it", () =>
+  it.effect("leaves the app-server running, and the next Message runs headless on it", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, thread, process, wrapper, drain } = yield* attachedThread;
       expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "shared" } });

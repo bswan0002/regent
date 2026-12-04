@@ -1,11 +1,11 @@
 /**
- * Layouts as commands and `regent attach --here` (#157, ADR-0013), at the Daemon socket: the
- * Layout request a Layout command gets, `--here` claiming the Attach a Layout started or
- * starting its own, and how a Layout's failure ends the Attach. The fake Layout records each
+ * Layouts as commands and `regent attach --here` (#157, ADR-0013), at the daemon socket: the
+ * layout request a layout command gets, `--here` claiming the attach a layout started or
+ * starting its own, and how a layout's failure ends the attach. The fake layout records each
  * request, and `here` plays `regent attach --here` through its real client half. The default
- * Layout (#159) runs inside it against a fake `rex`.
+ * layout (#159) runs inside it against a fake `rex`.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script, which the Layout request's command runs.
+// @effect-diagnostics nodeBuiltinImport:off -- Names this checkout's CLI script, which the layout request's command runs.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -28,17 +28,17 @@ import { single } from "./delegateFixture.ts";
 const REGENT_BIN = NodePath.resolve(import.meta.dirname, "..", "bin", "regent.ts");
 
 /**
- * The verbs as an Attached agent, with the credentials its TUI's Adapter presents: the Attach's
- * launch has its own token, so `verbs.of` the Thread's old Headless process would not do.
+ * The verbs as an attached agent, with the credentials its TUI's adapter presents: the attach's
+ * launch has its own token, so `verbs.of` the Thread's old headless process would not do.
  */
 const asAttached = (client: DaemonClient, from: AgentCredentials) =>
   Verbs.make({ kind: "agent", threadId: from.threadId, credentials: () => from }, () =>
     Effect.succeed(client),
   );
 
-describe("the Layout request", () => {
+describe("the layout request", () => {
   it.effect(
-    "tells the Layout the Thread, its Project, the Origin, the Parent's block, who asked, focus, and the command",
+    "tells the layout the Thread, its project, the origin, the parent's block, who asked, focus, and the command",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
@@ -59,8 +59,8 @@ describe("the Layout request", () => {
         yield* process.endTurn("completed", "Reviewed.");
         yield* process.handled;
 
-        // The Attached Parent's agent opens its Child beside itself: its own block is the
-        // Origin, whatever block its shell names.
+        // The attached parent's agent opens its child beside itself: its own block is the
+        // origin, whatever block its shell names.
         const asAgent = asAttached(client, {
           threadId: parent.id,
           token: wrapper.env.REGENT_TOKEN,
@@ -92,7 +92,7 @@ describe("the Layout request", () => {
           ],
         });
 
-        // Running the command claims the Attach; its token never reached the Layout.
+        // Running the command claims the attach; its token never reached the layout.
         const childWrapper = fixture.wrapperFor(request);
         yield* childWrapper.ready("block:child");
         yield* childWrapper.started;
@@ -106,7 +106,7 @@ describe("the Layout request", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("tells a the user's Attach to take focus, and names no Parent or Origin it lacks", () =>
+  it.effect("tells a the user's attach to take focus, and names no parent or origin it lacks", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -122,7 +122,7 @@ describe("the Layout request", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("runs a Role's Layout command, an argv", () =>
+  it.effect("runs a role's layout command, an argv", () =>
     Effect.gen(function* () {
       const { fake, layout, regent, verbs, drain } = yield* setupAttach({
         projectToml: `[roles.floater]\nlayout = ["rex-float", "--minimized"]\n`,
@@ -143,9 +143,9 @@ describe("the Layout request", () => {
   );
 });
 
-describe("the default Layout", () => {
+describe("the default layout", () => {
   /**
-   * An Attach fixture whose fake Layout runs the real default Layout against a fake `rex`.
+   * An attach fixture whose fake layout runs the real default layout against a fake `rex`.
    * `laidOut` resolves once the first open has run its `rex` calls.
    */
   const setupDefault = (blocks: Parameters<typeof fakeRex>[2]) =>
@@ -160,7 +160,7 @@ describe("the default Layout", () => {
       return { ...fixture, rex, laidOut: Deferred.await(laidOut) };
     });
 
-  it.effect("opens the user's Attach in a focused tab right after the Origin's tab", () =>
+  it.effect("opens the user's attach in a focused tab right after the origin's tab", () =>
     Effect.gen(function* () {
       const { rex, layout, verbs, idleThread, laidOut } = yield* setupDefault({
         "block:orchestrator": { session: "alpha-rex", window: "window:orchestrator" },
@@ -181,7 +181,7 @@ describe("the default Layout", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("appends an unfocused tab when the Origin is in another session", () =>
+  it.effect("appends an unfocused tab when the origin is in another session", () =>
     Effect.gen(function* () {
       const { rex, verbs, idleThread, laidOut } = yield* setupDefault({
         "block:elsewhere": { session: "other", window: "window:elsewhere" },
@@ -199,8 +199,8 @@ describe("the default Layout", () => {
   );
 });
 
-describe("the Attach of a Thread outside any Project (#241)", () => {
-  /** An idle pi Thread made outside every Project's directories, and that directory. */
+describe("the attach of a Thread outside any project (#241)", () => {
+  /** An idle pi Thread made outside every project's directories, and that directory. */
   const looseThread = (fixture: Effect.Success<ReturnType<typeof setupAttach>>) =>
     Effect.gen(function* () {
       const scratch = NodePath.join(fixture.dirs.root, "scratch");
@@ -221,7 +221,7 @@ describe("the Attach of a Thread outside any Project (#241)", () => {
       return { thread, cwd };
     });
 
-  it.effect("tells the Layout no Project, and the Thread's directory as cwd", () =>
+  it.effect("tells the layout no project, and the Thread's directory as cwd", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread, cwd } = yield* looseThread(fixture);
@@ -250,7 +250,7 @@ describe("the Attach of a Thread outside any Project (#241)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("names the Rex session regent when there is no Origin", () =>
+  it.effect("names the Rex session regent when there is no origin", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread } = yield* looseThread(fixture);
@@ -273,8 +273,8 @@ describe("the Attach of a Thread outside any Project (#241)", () => {
   );
 });
 
-describe("an agent's Attach (#160)", () => {
-  /** A Fixture whose `lead` Thread has a Child, `kid`, and a grandchild, `grandkid`, all idle. */
+describe("an agent's attach (#160)", () => {
+  /** A Fixture whose `lead` Thread has a child, `kid`, and a grandchild, `grandkid`, all idle. */
   const family = Effect.gen(function* () {
     const fixture = yield* setupAttach();
     const { fake, verbs, idleThread, drain } = fixture;
@@ -301,7 +301,7 @@ describe("an agent's Attach (#160)", () => {
     return { ...fixture, lead, leadProcess, kid, grandkid };
   });
 
-  it.effect("opens an Attached agent's deeper descendant, with the agent's block as Origin", () =>
+  it.effect("opens an attached agent's deeper descendant, with the agent's block as origin", () =>
     Effect.gen(function* () {
       const { layout, lead, grandkid, attachRunning, client } = yield* family;
       const { wrapper, tui } = yield* attachRunning(lead.id);
@@ -343,19 +343,19 @@ describe("an agent's Attach (#160)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a Headless agent, saying why", () =>
+  it.effect("refuses a headless agent, saying why", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, leadProcess, kid } = yield* family;
       const refusal = yield* rejected(
         verbs.of(leadProcess).attach({ thread: { ref: kid.thread.id } }),
       );
-      expect(refusal.error.message).toMatch(/is Headless/);
+      expect(refusal.error.message).toMatch(/is headless/);
       expect((yield* regent.show(kid.thread.id)).mode).toBe("headless");
       expect(layout.opens).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves the user's Attach of any Thread unrestricted", () =>
+  it.effect("leaves the user's attach of any Thread unrestricted", () =>
     Effect.gen(function* () {
       const { layout, kid, verbs } = yield* family;
       yield* verbs.human.attach({ thread: { ref: kid.thread.id } });
@@ -365,8 +365,8 @@ describe("an agent's Attach (#160)", () => {
   );
 });
 
-describe("a Layout that fails", () => {
-  it.effect("fails the Attach with its error and raises an Attention item", () =>
+describe("a layout that fails", () => {
+  it.effect("fails the attach with its error and raises an attention item", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -382,7 +382,7 @@ describe("a Layout that fails", () => {
       expect(detail.mode).toBe("headless");
       expect(detail.lease).toBeNull();
 
-      // Once the Layout is fixed, the next Attach opens, which resolves the item.
+      // Once the layout is fixed, the next attach opens, which resolves the item.
       layout.failWith = undefined;
       yield* attachRunning(thread.id);
       yield* drain();
@@ -390,7 +390,7 @@ describe("a Layout that fails", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("replaces its Attention item when it fails again, with the new error", () =>
+  it.effect("replaces its attention item when it fails again, with the new error", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -437,11 +437,11 @@ describe("a Layout that fails", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("fails the Attach after the open timeout when it never starts the command", () =>
+  it.effect("fails the attach after the open timeout when it never starts the command", () =>
     Effect.gen(function* () {
       const { layout, regent, verbs, idleThread, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
-      // The Layout returns at once and starts no command.
+      // The layout returns at once and starts no command.
       yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       yield* drain();
@@ -450,14 +450,14 @@ describe("a Layout that fails", () => {
       const items = yield* regent.attention;
       expect(items).toHaveLength(1);
       const [item] = items;
-      expect(item!.summary).toMatch(/the Layout did not start the TUI within 1m/);
+      expect(item!.summary).toMatch(/the layout did not start the TUI within 1m/);
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
     }).pipe(Effect.scoped),
   );
 });
 
 describe("regent attach --here", () => {
-  it.effect("starts its own Attach when no Layout started one, and opens no Layout", () =>
+  it.effect("starts its own attach when no layout started one, and opens no layout", () =>
     Effect.gen(function* () {
       const { layout, regent, idleThread, here, drain } = yield* setupAttach();
       const { thread, process } = yield* idleThread;
@@ -504,7 +504,7 @@ describe("regent attach --here", () => {
         Stream.runForEach((event) => Queue.offer(seen, event)),
         Effect.forkScoped,
       );
-      // The Peek's first event shows it is subscribed.
+      // The peek's first event shows it is subscribed.
       yield* Queue.take(seen);
       const terminal = here(thread.id);
       const claiming = yield* terminal.ready().pipe(Effect.forkScoped);
@@ -532,7 +532,7 @@ describe("regent attach --here", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("focuses the block of a Thread already Attached elsewhere, and claims nothing", () =>
+  it.effect("focuses the block of a Thread already attached elsewhere, and claims nothing", () =>
     Effect.gen(function* () {
       const { layout, regent, idleThread, attachRunning, here, drain } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -547,7 +547,7 @@ describe("regent attach --here", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("records a Hook's Attach as hook:<name>, and does not take focus", () =>
+  it.effect("records a hook's attach as hook:<name>, and does not take focus", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({ config: '[hooks.post-create]\nopen = ["open"]' });
       const gate = yield* Deferred.make<void>();

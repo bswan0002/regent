@@ -1,12 +1,12 @@
 /**
- * What only the Codex Driver does, against a scripted app-server (`scriptedCodex.ts`) that speaks
- * Codex's JSON-RPC records in-process. The lifecycle every Driver shares is in the Driver
+ * What only the Codex driver does, against a scripted app-server (`scriptedCodex.ts`) that speaks
+ * Codex's JSON-RPC records in-process. The lifecycle every driver shares is in the driver
  * contract table (`driverContract.test.ts`); the socket, the process and its stop are in
  * `codexTransport.test.ts`.
  *
- * This file owns Approval expiry for Codex: Codex settles a pending request itself at its
- * turn's end, and the Driver reports it withdrawn. The Daemon's side of a withdrawal is driven
- * through the fake Driver in `approvals.test.ts`.
+ * This file owns approval expiry for Codex: Codex settles a pending request itself at its
+ * turn's end, and the driver reports it withdrawn. The daemon's side of a withdrawal is driven
+ * through the fake driver in `approvals.test.ts`.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -32,11 +32,11 @@ const start = (spec: Partial<StartSpec> = {}) =>
     return { codex, server: codex.server, process, events };
   });
 
-/** A prompt's or steer's result: the Codex Driver names every input it sends. */
+/** A prompt's or steer's result: the Codex driver names every input it sends. */
 const withRef = <A extends { readonly ref?: string }, E>(sent: Effect.Effect<A, E>) =>
   sent.pipe(
     Effect.map((result) => {
-      if (result.ref === undefined) throw new Error("The Codex Driver sent an input with no ref");
+      if (result.ref === undefined) throw new Error("The Codex driver sent an input with no ref");
       return { ...result, ref: result.ref };
     }),
   );
@@ -61,8 +61,8 @@ const COMMAND_APPROVAL = {
   reason: "it deletes files",
 };
 
-describe("the Codex Driver", () => {
-  it.effect("starts a thread with regent's model, policy, instructions and Adapter", () =>
+describe("the Codex driver", () => {
+  it.effect("starts a thread with regent's model, policy, instructions and adapter", () =>
     Effect.gen(function* () {
       const { server, process } = yield* start();
       expect(server.options.cwd).toBe("/scripted/cwd");
@@ -71,7 +71,7 @@ describe("the Codex Driver", () => {
         capabilities: { experimentalApi: true },
       });
       expect(server.requests("initialized")).toHaveLength(1);
-      // The model and effort, the policy for `auto`, regent's instructions, its Adapter with
+      // The model and effort, the policy for `auto`, regent's instructions, its adapter with
       // the launch's credentials, and the token for the agent's shells, which Codex's default
       // shell policy drops (#234).
       expect(server.requests("thread/start")[0]).toMatchObject({
@@ -473,7 +473,7 @@ describe("the Codex Driver", () => {
           secondary: { usedPercent: 40, windowDurationMins: 10080, resetsAt: LATER },
         },
       });
-      // Sparse: the primary window stays as it was. A model's own limit is not the Account's.
+      // Sparse: the primary window stays as it was. A model's own limit is not the account's.
       yield* server.notify("account/rateLimits/updated", {
         rateLimits: { secondary: { usedPercent: 100, resetsAt: LATER } },
       });
@@ -651,7 +651,7 @@ describe("the Codex Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("holds a command Approval until the user answers it", () =>
+  it.effect("holds a command approval until the user answers it", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start({ permissionMode: "manual" });
       const first = yield* withRef(process.prompt(delivering("approve")));
@@ -739,7 +739,7 @@ describe("the Codex Driver", () => {
   );
 
   it.effect(
-    "reports an Approval withdrawn when Codex settles it, as it does when a turn ends",
+    "reports an approval withdrawn when Codex settles it, as it does when a turn ends",
     () =>
       Effect.gen(function* () {
         const { server, process, events } = yield* start({ permissionMode: "manual" });
@@ -761,7 +761,7 @@ describe("the Codex Driver", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("cancels an MCP elicitation so Headless Codex never hangs, and reports it", () =>
+  it.effect("cancels an MCP elicitation so headless Codex never hangs, and reports it", () =>
     Effect.gen(function* () {
       const { server, events } = yield* start();
       const id = yield* server.ask("mcpServer/elicitation/request", {
@@ -783,7 +783,7 @@ describe("the Codex Driver", () => {
   );
 
   it.effect(
-    "answers request_user_input empty and reports it titled by its first question, for a Thread with no Parent",
+    "answers request_user_input empty and reports it titled by its first question, for a Thread with no parent",
     () =>
       Effect.gen(function* () {
         const { server, events } = yield* start();
@@ -813,7 +813,7 @@ describe("the Codex Driver", () => {
   );
 });
 
-describe("the Codex Driver with a TUI attached (#60)", () => {
+describe("the Codex driver with a TUI attached (#60)", () => {
   it("opens the TUI as a second client of the app-server, with the Thread's model", () => {
     const harness = makeCodexHarness({ command: "/bin/codex" });
     expect(harness.attach!.style).toBe("shared");
@@ -884,7 +884,7 @@ describe("the Codex Driver with a TUI attached (#60)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves an Approval to the TUI, which answers it, and reports nothing", () =>
+  it.effect("leaves an approval to the TUI, which answers it, and reports nothing", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start({ permissionMode: "manual" });
       yield* process.setTuiAttached!(true);
@@ -902,12 +902,12 @@ describe("the Codex Driver with a TUI attached (#60)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reports an Approval the TUI left unanswered once the TUI leaves", () =>
+  it.effect("reports an approval the TUI left unanswered once the TUI leaves", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start({ permissionMode: "manual" });
       yield* process.setTuiAttached!(true);
       const id = yield* server.ask("item/commandExecution/requestApproval", COMMAND_APPROVAL);
-      // A round trip after the request: it reached the Driver before this reply.
+      // A round trip after the request: it reached the driver before this reply.
       yield* process.pendingWork!;
       yield* process.setTuiAttached!(false);
       const { request } = yield* events.next("approval-requested");
@@ -957,8 +957,8 @@ describe("the Codex Driver with a TUI attached (#60)", () => {
   );
 });
 
-describe("Codex Permission modes and models", () => {
-  it("maps every Permission mode to an approval policy, sandbox, and reviewer", () => {
+describe("Codex permission modes and models", () => {
+  it("maps every permission mode to an approval policy, sandbox, and reviewer", () => {
     expect(codexPolicy("auto")).toEqual({
       approvalPolicy: "on-request",
       sandbox: "workspace-write",

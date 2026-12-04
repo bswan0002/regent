@@ -1,7 +1,7 @@
 /**
- * Agent-to-agent messaging and Attention items (ticket #6), driven over the Daemon socket as
- * the CLI and the Adapters drive it. The Adapters' shared `AgentLink` plays each agent's tool
- * calls; fake Drivers stand in for the Harnesses, and a fake notifier records new Attention items.
+ * Agent-to-agent messaging and attention items (ticket #6), driven over the daemon socket as
+ * the CLI and the adapters drive it. The adapters' shared `AgentLink` plays each agent's tool
+ * calls; fake drivers stand in for the harnesses, and a fake notifier records new attention items.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -16,7 +16,7 @@ import { BUILD_VERSION, PROTOCOL_VERSION } from "../src/protocol.ts";
 import { setupMessaging } from "./messagingFixture.ts";
 
 describe("agent-to-agent messaging", () => {
-  it.effect("two Headless Threads exchange Messages by name, and each Wakes the other", () =>
+  it.effect("two headless Threads exchange Messages by name, and each wakes the other", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -30,15 +30,15 @@ describe("agent-to-agent messaging", () => {
         text: expect.stringMatching(/^Delivered: b was idle and woke to read your Message/),
       });
 
-      // b had no process: the Message Woke it, with a sender envelope.
+      // b had no process: the Message woke it, with a sender envelope.
       yield* drain();
       const processB = fake.processes.find((p) => p.spec.threadId === b.id)!;
       expect(processB.prompts).toHaveLength(1);
       expect(processB.prompts[0]).toBe(
-        '[regent: Thread "a" in Project "alpha" sent this Message, not the human. Answer it with regent_send to "a".]\n\nCan you review my diff?',
+        '[regent: Thread "a" in project "alpha" sent this Message, not the human. Answer it with regent_send to "a".]\n\nCan you review my diff?',
       );
 
-      // a finishes its turn and goes idle; b's answer Wakes it.
+      // a finishes its turn and goes idle; b's answer wakes it.
       yield* processA.startTurn;
       yield* processA.endTurn("completed", "Asked b.");
       yield* processA.handled;
@@ -48,7 +48,7 @@ describe("agent-to-agent messaging", () => {
       expect(answered.text).toMatch(/^Delivered: a was idle and woke/);
       yield* drain();
       expect(processA.prompts).toHaveLength(2);
-      expect(processA.prompts[1]).toContain('Thread "b" in Project "alpha"');
+      expect(processA.prompts[1]).toContain('Thread "b" in project "alpha"');
       expect(processA.prompts[1]).toContain("Looks good.");
 
       // Stored by id, shown by name.
@@ -100,7 +100,7 @@ describe("agent-to-agent messaging", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("addresses another Project's Thread as project/name, and fails an unknown name", () =>
+  it.effect("addresses another project's Thread as project/name, and fails an unknown name", () =>
     Effect.gen(function* () {
       const { fake, verbs, drain, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -110,7 +110,7 @@ describe("agent-to-agent messaging", () => {
       const unknown = yield* link.send({ to: "fra", body: "hi" });
       expect(unknown).toEqual({
         isError: true,
-        text: expect.stringContaining('No live Thread named "fra" in Project "alpha"'),
+        text: expect.stringContaining('No live Thread named "fra" in project "alpha"'),
       });
       const sent = yield* link.send({ to: "beta/far", body: "hi" });
       expect(sent.text).toMatch(/^Delivered: beta\/far was idle/);
@@ -130,7 +130,7 @@ describe("agent-to-agent messaging", () => {
 
       const forged = yield* linkOf(processA, { token: "0".repeat(64) });
       expect((yield* forged.send({ to: "b", body: "hi" })).text).toContain(
-        "regent token does not belong to the process that holds the Thread's Lease",
+        "Regent token does not belong to the process that holds the Thread's lease",
       );
       // A harness started from the agent's shell inherits the token but runs its own session.
       const nested = yield* linkOf(processA, { session: () => "/fake/sessions/nested.jsonl" });
@@ -144,7 +144,7 @@ describe("agent-to-agent messaging", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("regent_threads lists the Project's Threads with Mode and turn state, and human", () =>
+  it.effect("regent_threads lists the project's Threads with mode and turn state, and human", () =>
     Effect.gen(function* () {
       const { verbs, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -153,17 +153,17 @@ describe("agent-to-agent messaging", () => {
       const listed = yield* (yield* linkOf(yield* wake(a.id))).threads;
       expect(listed.isError).toBe(false);
       expect(listed.text.split("\n")).toEqual([
-        "Threads in Project alpha:",
-        "- human: the human. Always reachable: a Message to human goes to the human's Inbox and notifies them.",
+        "Threads in project alpha:",
+        "- human: the human. Always reachable: a Message to human goes to the human's inbox and notifies them.",
         expect.stringMatching(/^- a \(you\): pi, headless, working, \d+ waiting/),
-        "- b: pi, headless, idle, 0 waiting in its Inbox; role general",
+        "- b: pi, headless, idle, 0 waiting in its inbox; role general",
       ]);
     }).pipe(Effect.scoped),
   );
 });
 
-describe("regent_send before the Adapter knows its session", () => {
-  it.effect("says so before it checks the Message, without reaching the Daemon", () =>
+describe("regent_send before the adapter knows its session", () => {
+  it.effect("says so before it checks the Message, without reaching the daemon", () =>
     Effect.gen(function* () {
       const link = AgentLink.make({
         socketPath: "/nonexistent/regent.sock",
@@ -179,7 +179,7 @@ describe("regent_send before the Adapter knows its session", () => {
       ]) {
         expect(yield* link.send(args)).toEqual({
           isError: true,
-          text: "The Adapter does not know its Harness session yet.",
+          text: "The adapter does not know its harness session yet.",
         });
       }
     }),
@@ -188,7 +188,7 @@ describe("regent_send before the Adapter knows its session", () => {
 
 describe("Messages to human", () => {
   it.effect(
-    "are delivered to the user's Inbox, never offline, and raise one Attention item each",
+    "are delivered to the user's inbox, never offline, and raise one attention item each",
     () =>
       Effect.gen(function* () {
         const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
@@ -198,7 +198,7 @@ describe("Messages to human", () => {
         const sent = yield* link.send({ to: "human", body: "I need a decision on the schema." });
         expect(sent).toEqual({
           isError: false,
-          text: expect.stringMatching(/^Delivered to the human's Inbox/),
+          text: expect.stringMatching(/^Delivered to the human's inbox/),
         });
         const notified = yield* notifier.next;
         expect(notified).toMatchObject({
@@ -237,7 +237,7 @@ describe("Messages to human", () => {
       for (const sent of [toHuman, toOldAddress]) {
         expect(sent).toEqual({
           isError: false,
-          text: expect.stringMatching(/^Delivered to the human's Inbox \(human:/),
+          text: expect.stringMatching(/^Delivered to the human's inbox \(human:/),
         });
       }
       const notified = [yield* notifier.next, yield* notifier.next];
@@ -260,12 +260,12 @@ describe("Messages to human", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reach the human from an older Adapter, and an older CLI reads them (#477)", () =>
+  it.effect("reach the human from an older adapter, and an older CLI reads them (#477)", () =>
     Effect.gen(function* () {
       const { dispatch, notifier, query, regent, verbs, wake } = yield* setupMessaging;
       const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
       const process = yield* wake(a.id);
-      // An Adapter from before #477 sends the command under its old name.
+      // An adapter from before #477 sends the command under its old name.
       const sent = yield* dispatch(
         LegacyHumanReceive,
         {
@@ -274,17 +274,17 @@ describe("Messages to human", () => {
             token: process.spec.env["REGENT_TOKEN"]!,
             session: process.sessionRef,
           },
-          body: "From an older Adapter.",
+          body: "From an older adapter.",
         },
         a.id,
       );
       expect(sent).toEqual({ messageId: expect.stringMatching(/^human:/), outcome: "delivered" });
       expect(yield* notifier.next).toMatchObject({ kind: "message-to-human", thread: "alpha/a" });
 
-      // A CLI from before #477 reads the Inbox and marks it read under the old names.
+      // A CLI from before #477 reads the inbox and marks it read under the old names.
       const { messages } = yield* query(LegacyHumanInbox, {});
       expect(messages).toEqual([
-        expect.objectContaining({ id: sent.messageId, body: "From an older Adapter." }),
+        expect.objectContaining({ id: sent.messageId, body: "From an older adapter." }),
       ]);
       expect(yield* dispatch(LegacyHumanInboxRead, { messageIds: [sent.messageId] })).toEqual({
         read: [sent.messageId],
@@ -305,7 +305,7 @@ describe("Messages to human", () => {
       yield* notifier.next;
       expect(yield* regent.attention()).toHaveLength(2);
 
-      // Attention and the Inbox agree: both clear only when the user reads the Messages.
+      // Attention and the inbox agree: both clear only when the user reads the Messages.
       yield* verbs.human.send({ to: { ref: a.id }, body: "Answers: yes and no." });
       expect(yield* regent.attention()).toHaveLength(2);
       const inbox = yield* regent.inbox();
@@ -318,7 +318,7 @@ describe("Messages to human", () => {
 
 describe("Adapter handshakes", () => {
   it.effect(
-    "an Adapter on another protocol goes inert and raises one Attention item, which a matching Adapter resolves",
+    "an adapter on another protocol goes inert and raises one attention item, which a matching adapter resolves",
     () =>
       Effect.gen(function* () {
         const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
@@ -332,10 +332,10 @@ describe("Adapter handshakes", () => {
         expect(item).toMatchObject({ kind: "adapter-mismatch", thread: "alpha/a" });
         expect(item.summary).toContain(`protocol ${PROTOCOL_VERSION - 1}`);
         expect((yield* stale.send({ to: "human", body: "hi" })).text).toMatch(
-          /^regent's Adapter is inert in this session/,
+          /^Regent's adapter is inert in this session/,
         );
 
-        // Another stale Adapter does not stack a second item.
+        // Another stale adapter does not stack a second item.
         const newer = yield* linkOf(processA, { protocol: PROTOCOL_VERSION + 1 });
         expect(yield* newer.handshake).toMatchObject({ state: "inert" });
         expect(yield* regent.attention()).toEqual([expect.objectContaining({ id: item.id })]);
@@ -348,7 +348,7 @@ describe("Adapter handshakes", () => {
   );
 
   it.effect(
-    "an Adapter on another build but the same protocol works normally, and the Daemon logs it once",
+    "an adapter on another build but the same protocol works normally, and the daemon logs it once",
     () =>
       Effect.gen(function* () {
         const lines: Array<string> = [];
@@ -361,7 +361,7 @@ describe("Adapter handshakes", () => {
           yield* verbs.human.create({ where: { project: "alpha" }, name: "b" });
           const processA = yield* wake(a.id);
 
-          // As after a `git pull` with the Daemon still running.
+          // As after a `git pull` with the daemon still running.
           const pulled = yield* linkOf(processA, { build: "newer-build" });
           expect(yield* pulled.handshake).toEqual({ state: "connected" });
           expect((yield* pulled.send({ to: "b", body: "hi" })).text).toMatch(/^Delivered: b/);
@@ -373,12 +373,12 @@ describe("Adapter handshakes", () => {
           expect(BUILD_VERSION).not.toBe("newer-build");
         }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
         expect(
-          lines.filter((line) => line.includes("a different regent build than the Daemon")),
+          lines.filter((line) => line.includes("a different Regent build than the daemon")),
         ).toHaveLength(1);
       }).pipe(Effect.scoped),
   );
 
-  it.effect("archiving the Thread resolves its Adapter's item", () =>
+  it.effect("archiving the Thread resolves its adapter's item", () =>
     Effect.gen(function* () {
       const { notifier, regent, verbs, wake, linkOf } = yield* setupMessaging;
       const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
@@ -424,7 +424,7 @@ describe("Attention items for failures", () => {
 
 describe("Headless dialogs", () => {
   it.effect(
-    "a dialog the Driver cancelled raises an item, which the user's next Message clears",
+    "a dialog the driver cancelled raises an item, which the user's next Message clears",
     () =>
       Effect.gen(function* () {
         const { notifier, regent, verbs, wake } = yield* setupMessaging;

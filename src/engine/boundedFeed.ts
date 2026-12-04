@@ -4,7 +4,7 @@
  * (amendment 14 of #1: "Peek streams have bounded buffers and drop with a marker").
  *
  * t3code drops undeliverable SSE frames and logs them (`apps/server/src/eventStreamResponse.ts:1-36`,
- * commit 73c1866); regent tells the reader instead, so Peek never silently skips activity.
+ * commit 73c1866); regent tells the reader instead, so peek never silently skips activity.
  */
 import type * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";

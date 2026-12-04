@@ -1,6 +1,6 @@
 /**
- * The polling waits on real time, for work that no Daemon signal marks: an Ink frame rendering, or
- * another process writing, registering, or exiting. Await the Daemon's own work with `drain`
+ * The polling waits on real time, for work that no daemon signal marks: an Ink frame rendering, or
+ * another process writing, registering, or exiting. Await the daemon's own work with `drain`
  * (harness.ts), never with these. Lint bars polling loops in tests and test/ helpers; only this
  * file suppresses that rule. Each call's `reason` names the outside work it waits for.
  */
@@ -15,9 +15,9 @@ const testClock = Effect.withFiber((fiber) => {
 });
 
 const realPause = Effect.flatMap(testClock, (test) => {
-  // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- under it.live, the clock is real: the poll interval for work outside the Daemon (see the header).
+  // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- under it.live, the clock is real: the poll interval for work outside the daemon (see the header).
   if (test === undefined) return Effect.sleep("5 millis");
-  // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for work outside the Daemon (see the header).
+  // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for work outside the daemon (see the header).
   return test.withLive(Effect.sleep("5 millis"));
 });
 const realNow = Effect.flatMap(testClock, (test) =>
@@ -26,7 +26,7 @@ const realNow = Effect.flatMap(testClock, (test) =>
 
 /**
  * Polls `check` on real time until it holds, and dies naming `reason` after `timeoutMs`.
- * `reason` says what outside the Daemon is being waited for, such as "the TUI renders the row".
+ * `reason` says what outside the daemon is being waited for, such as "the TUI renders the row".
  */
 export const waitOutsideDaemon = (
   reason: string,
@@ -45,8 +45,8 @@ export const waitOutsideDaemon = (
 
 /**
  * Reads until the value passes `check`, as `waitOutsideDaemon` does for a plain condition, and
- * returns it. For Daemon state that another process's work sets, such as a channel server
- * registering as the Thread's Adapter: the drain does not see work in another process.
+ * returns it. For daemon state that another process's work sets, such as a channel server
+ * registering as the Thread's adapter: the drain does not see work in another process.
  */
 export const readOutsideDaemon = <A, E, R>(
   reason: string,

@@ -2,7 +2,7 @@
 
 # regent delegate
 
-Delegate a task: create a Child Thread from a Role and send it a Request. The Child's final message, once it has nothing outstanding, is its Reply: to the Parent with --parent, else to your Inbox. Several tasks, or --targets, delegate several at once as one Batch. Your own Delegates may set any Role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself: capped by its mode and limited as its Parent's own Delegate.
+Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply: to the parent with --parent, else to your inbox. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself: capped by its mode and limited as its parent's own delegate.
 
 ```sh
 regent delegate [flags] [<task...>]
@@ -12,22 +12,22 @@ regent delegate [flags] [<task...>]
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `task...` | `string, optional` | The task. The Child starts with only this, as a Request. Several tasks make several Children, one per task, sharing the flags, as one Batch. A single task of - is read from stdin. |
+| `task...` | `string, optional` | The task. The child starts with only this, as a Request. Several tasks make several children, one per task, sharing the flags, as one batch. A single task of - is read from stdin. |
 
 ## Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "isolation", "overrides"}]. The flags and a single task are every target's defaults. |
-| `--wake` | `each \| all` | How a Batch's Replies reach you or the Parent: all, together once every Child has ended, or each, one at a time as they come. Defaults to all. |
-| `--role` | `string` | The Role to start the Child from (`regent roles` lists them). Defaults to the Project's default_role, else general. |
-| `--parent` | `string` | A Thread to be the Child's Parent, in any Project or none (name, project/name, ~/name, or id): the Child is created in its Project, or outside any Project in its directory, and the Parent gets the Reply. Without it, the Child has no Parent and its Reply comes to your Inbox; from an agent's shell, the agent is the Parent. |
-| `--name` | `string` | The Child's name, with one target only. Defaults to the Role name plus a counter. |
-| `--isolation` | `shared \| isolated` | shared: the Parent's Workspace (the Project's directory without --parent). isolated: its own, from the Project's Workspace provider (git-worktree unless configured); outside any Project, refused. Defaults to the Role's. |
-| `--harness` | `claude \| pi \| codex` | Harness. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's. |
-| `--model` | `string` | Model. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's, else the Harness's own. |
-| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the Role's, else the Creator's when it is the Parent, else the Project's. |
+| `--wake` | `each \| all` | How a batch's Replies reach you or the parent: all, together once every child has ended, or each, one at a time as they come. Defaults to all. |
+| `--role` | `string` | The role to start the child from (`regent roles` lists them). Defaults to the project's default_role, else general. |
+| `--parent` | `string` | A Thread to be the child's parent, in any project or none (name, project/name, ~/name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent. |
+| `--name` | `string` | The child's name, with one target only. Defaults to the role name plus a counter. |
+| `--isolation` | `shared \| isolated` | shared: the parent's workspace (the project's directory without --parent). isolated: its own, from the project's workspace provider (git-worktree unless configured); outside any project, refused. Defaults to the role's. |
+| `--harness` | `claude \| pi \| codex` | Harness. Defaults to the role's, else the creator's when it is the parent, else the project's. |
+| `--model` | `string` | Model. Defaults to the role's, else the creator's when it is the parent, else the project's, else the harness's own. |
+| `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the role's, else the creator's when it is the parent, else the project's. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

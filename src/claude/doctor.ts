@@ -1,7 +1,7 @@
 /**
- * Claude Code's doctor checks (#15): the CLI, regent's plugin and the Adapter it carries, the
- * channel allowlist, and each Project's folder trust. Moved out of `src/doctor/doctor.ts` so the
- * Harness registry can carry them (ADR-0010); see that file for the prior art.
+ * Claude Code's doctor checks (#15): the CLI, regent's plugin and the adapter it carries, the
+ * channel allowlist, and each project's folder trust. Moved out of `src/doctor/doctor.ts` so the
+ * harness registry can carry them (ADR-0010); see that file for the prior art.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Reads Claude's files synchronously; none of them is large.
 import * as NodeFS from "node:fs";
@@ -156,7 +156,7 @@ interface PluginFolder {
   readonly fix: string;
 }
 
-/** The install of the plugin that carries the Adapter, its protocol, and the channel entry it runs. */
+/** The install of the plugin that carries the adapter, its protocol, and the channel entry it runs. */
 const claudePluginChecks = (
   host: DoctorHost,
 ): { readonly checks: ReadonlyArray<Check>; readonly marketplace: string } => {
@@ -170,7 +170,7 @@ const claudePluginChecks = (
           id: "claude-plugin",
           status: "fail",
           summary:
-            "regent's Claude plugin, which carries the Adapter, is not installed: Claude knows no marketplace that lists it. Attached Claude sessions get no channel or hooks.",
+            "Regent's Claude plugin, which carries the adapter, is not installed: Claude knows no marketplace that lists it. Attached Claude sessions get no channel or hooks.",
           fix: `claude plugin marketplace add ${JSON.stringify(host.repoRoot)} && claude plugin install ${PLUGIN}@${PLUGIN}`,
         },
       ],
@@ -227,7 +227,7 @@ const differingFiles = (one: string, other: string): ReadonlyArray<string> =>
   );
 
 /**
- * The plugin Claude runs must speak the Daemon's protocol, or the Daemon refuses its hooks, and
+ * The plugin Claude runs must speak the daemon's protocol, or the daemon refuses its hooks, and
  * should be the one `PluginFolder.readsOwn` names.
  */
 const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
@@ -246,7 +246,7 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
     return {
       id: "adapter",
       status: "fail",
-      summary: `The plugin at ${dir} speaks protocol ${protocol}, but this regent speaks ${PROTOCOL_VERSION}: the Daemon refuses its hooks.`,
+      summary: `The plugin at ${dir} speaks protocol ${protocol}, but this Regent speaks ${PROTOCOL_VERSION}: the daemon refuses its hooks.`,
       fix: updateCheckoutFix(host, marketplace, fix),
     };
   }
@@ -261,14 +261,14 @@ const adapterCheck = (host: DoctorHost, folder: PluginFolder): Check => {
         return {
           id: "adapter",
           status: "warn",
-          summary: `Claude reads regent's plugin from ${dir}, at build ${describeBuild(theirs)}, older than ${here}'s ${describeBuild(host.build)}, so attached sessions run its older hooks and channel launcher${files}.`,
+          summary: `Claude reads Regent's plugin from ${dir}, at build ${describeBuild(theirs)}, older than ${here}'s ${describeBuild(host.build)}, so attached sessions run its older hooks and channel launcher${files}.`,
           fix: updateCheckoutFix(host, marketplace, fix),
         };
       }
       return {
         id: "adapter",
         status: "warn",
-        summary: `Claude reads regent's plugin from ${dir}, not from ${here}'s ${own}, so attached sessions run the hooks and channel launcher there${files}.`,
+        summary: `Claude reads Regent's plugin from ${dir}, not from ${here}'s ${own}, so attached sessions run the hooks and channel launcher there${files}.`,
         fix,
       };
     }
@@ -315,7 +315,7 @@ const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
     return {
       id: "channel",
       status: "fail",
-      summary: `The plugin has no \`${PLUGIN}\` channel server in ${mcpPath}, so Attached Claude Threads get no Messages.`,
+      summary: `The plugin has no \`${PLUGIN}\` channel server in ${mcpPath}, so attached Claude Threads get no Messages.`,
       fix,
     };
   }
@@ -342,7 +342,7 @@ const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
     return {
       id: "channel",
       status: "fail",
-      summary: `The channel server runs \`${command}\`, which is not on PATH, so Attached Claude Threads get no Messages.`,
+      summary: `The channel server runs \`${command}\`, which is not on PATH, so attached Claude Threads get no Messages.`,
       fix: `Install ${command} and put it on PATH.`,
     };
   }
@@ -357,7 +357,7 @@ const channelEntryCheck = (host: DoctorHost, folder: PluginFolder): Check => {
     return {
       id: "channel",
       status: "fail",
-      summary: `The channel server needs ${missing.join(", ")}, which does not exist, so Attached Claude Threads get no Messages.`,
+      summary: `The channel server needs ${missing.join(", ")}, which does not exist, so attached Claude Threads get no Messages.`,
       fix,
     };
   }
@@ -413,7 +413,7 @@ const allowlistCheck = (host: DoctorHost, marketplace: string): Check => {
   return {
     id: "channel-allowlist",
     status: "fail",
-    summary: `${file._tag === "Absent" ? `${path} does not exist` : `${path} lacks ${missing}`}, so Claude Code refuses regent's channel and Attached Claude Threads get no Messages.`,
+    summary: `${file._tag === "Absent" ? `${path} does not exist` : `${path} lacks ${missing}`}, so Claude Code refuses Regent's channel and attached Claude Threads get no Messages.`,
     fix: [
       `sudo mkdir -p ${JSON.stringify(NodePath.dirname(path))}`,
       `sudo tee ${JSON.stringify(path)} >/dev/null <<'EOF'`,
@@ -447,7 +447,7 @@ const isWithin = (folder: string, path: string) => {
   );
 };
 
-/** Whether Claude trusts each Project's folder, or asks first in each TUI an Attach opens there. */
+/** Whether Claude trusts each project's folder, or asks first in each TUI an attach opens there. */
 export const claudeTrustChecks = (
   host: DoctorHost,
   projects: ReadonlyArray<DoctorProject>,
@@ -466,13 +466,13 @@ export const claudeTrustChecks = (
           id: "claude-trust",
           project: project.name,
           status: "warn",
-          summary: `Project ${project.name}: ${project.root} is outside every folder Claude trusts, so Claude asks you to trust it in the TUI of each Claude Thread you Attach there.`,
+          summary: `Project ${project.name}: ${project.root} is outside every folder Claude trusts, so Claude asks you to trust it in the TUI of each Claude Thread you attach there.`,
           fix: `Run \`claude\` once in ${project.root} (or a folder above it) and accept the trust dialog.`,
         };
   });
 };
 
-/** The CLI, then the plugin that carries the Adapter, then the channel allowlist. */
+/** The CLI, then the plugin that carries the adapter, then the channel allowlist. */
 export const claudeChecks = Effect.fn("doctor.claudeChecks")(function* (host: DoctorHost) {
   const claude = yield* claudeCheck(host);
   const plugin = claudePluginChecks(host);

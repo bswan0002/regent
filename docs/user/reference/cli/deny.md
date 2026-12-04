@@ -2,7 +2,7 @@
 
 # regent deny
 
-Deny a pending Approval: the Thread's tool call does not run, and the agent hears why. Only you can run it, not an agent.
+Deny a pending approval: the Thread's tool call does not run, and the agent hears why. Only you can run it, not an agent.
 
 ```sh
 regent deny [flags] <id> [<reason>]
@@ -12,7 +12,7 @@ regent deny [flags] <id> [<reason>]
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `id` | `string` | The Approval's id, as `regent attention` shows it. |
+| `id` | `string` | The approval's id, as `regent attention` shows it. |
 | `reason` | `string, optional` | Why, told to the agent. |
 
 ## Flags

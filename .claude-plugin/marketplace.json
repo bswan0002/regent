@@ -5,7 +5,7 @@
     {
       "name": "regent",
       "source": "./plugins/regent",
-      "description": "regent's Claude Code Adapter: hooks that report turn boundaries to the regent Daemon, and a channel server with the regent_send and regent_threads tools. Inert unless regent launched the session."
+      "description": "Regent's Claude Code adapter: hooks that report turn boundaries to the Regent daemon, and a channel server with the regent_send and regent_threads tools. Inert unless Regent launched the session."
     }
   ]
 }

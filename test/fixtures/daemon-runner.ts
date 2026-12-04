@@ -1,5 +1,5 @@
 /**
- * A stand-in for a test runner, as `daemonLifetime.process.test.ts` runs it: it starts a Daemon
+ * A stand-in for a test runner, as `daemonLifetime.process.test.ts` runs it: it starts a daemon
  * through the real CLI, prints `regent daemon status --json`, and stays alive until it is killed.
  * With `watched`, it names itself as the runner in `REGENT_TEST_RUNNER_PID`, as vite.config.ts
  * does for a test run; with `unwatched`, it clears it, as a shell that is not a test runner has.

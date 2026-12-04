@@ -1,9 +1,9 @@
 #!/usr/bin/env node
 /**
- * A stand-in for `codex app-server --listen unix://PATH`, for testing the Codex Driver's real
+ * A stand-in for `codex app-server --listen unix://PATH`, for testing the Codex driver's real
  * transport without a model (`../codexTransport.test.ts`). It serves JSON-RPC as WebSocket text
  * messages on the socket, as Codex 0.172.0 does, and exits when its stdin ends. It opens one
- * thread and answers each prompt with a turn that replies `echo: <prompt>`. What the Driver does
+ * thread and answers each prompt with a turn that replies `echo: <prompt>`. What the driver does
  * with Codex's other records is tested in-process, against `../scriptedCodex.ts`.
  *
  * Its argv and cwd are written to `$FAKE_CODEX_LOG` as one JSON line before it listens.

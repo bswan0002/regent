@@ -1,5 +1,5 @@
 /**
- * The agent side of an Adapter: one connection to the Daemon that the Claude channel server, the
+ * The agent side of an adapter: one connection to the daemon that the Claude channel server, the
  * pi extension, and the Codex MCP server share, and the tools it serves (`agentTools`).
  * `regent_cancel` and `regent_stop` (#50) follow t3code's `task_cancel`
  * (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:121-135`), with a client request id.
@@ -7,17 +7,17 @@
  * fails; Orchestmux's `done --failed` is the precedent (ADR-0006, "Amendment: a responder can
  * fail its Request").
  *
- * The connection opens with a `hello` that carries the Adapter's protocol and build versions and
- * its identity. A Daemon that refuses the versions makes the link inert for good: every tool
- * then says why, and the Daemon raises an Attention item. A lost connection (a Daemon restart)
+ * The connection opens with a `hello` that carries the adapter's protocol and build versions and
+ * its identity. A daemon that refuses the versions makes the link inert for good: every tool
+ * then says why, and the daemon raises an attention item. A lost connection (a daemon restart)
  * reconnects on the next call, with a new handshake.
  *
  * The tools follow t3code's `t3_thread_send` and `t3_thread_list`
  * (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:241-298`, commit 73c1866): a send takes a
  * client request id that makes a retried call idempotent, and reports how the Message was
- * actually delivered. Deviations: regent addresses a Thread by name within the sender's Project
+ * actually delivered. Deviations: regent addresses a Thread by name within the sender's project
  * (or `project/name`), not by id; `human` is a recipient like any Thread, never offline; and the
- * link itself routes `human` to the user's Inbox command, where t3code has a separate `send_to_user`
+ * link itself routes `human` to the user's inbox command, where t3code has a separate `send_to_user`
  * tool. A Thread named `human` stays reachable as `project/human`.
  */
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
@@ -74,7 +74,7 @@ const STOP_TOOL = "regent_stop";
 const FAIL_TOOL = "regent_fail";
 
 const HUMAN_ADDRESS = "human";
-/** `ben` was the address before #140; agents and Roles that learned it keep working. */
+/** `ben` was the address before #140; agents and roles that learned it keep working. */
 const isHumanAddress = (to: string) => to === HUMAN_ADDRESS || to === "ben";
 /** A Request party as an agent reads it: Thread labels stay, the stored `human` id reads as the human. */
 const party = (id: string) => (id === "human" ? "the human" : id);
@@ -82,15 +82,15 @@ const party = (id: string) => (id === "human" ? "the human" : id);
 const SEND_DESCRIPTION =
   'Send a Message to another agent\'s Thread, or to the human as "human". An idle Thread wakes to read it. Reports how it was actually delivered.';
 const THREADS_DESCRIPTION =
-  'List the Threads in your Project (or, outside any Project, those outside one) you can message with regent_send, with each one\'s Harness, Mode, and turn state. The human ("human") is always reachable.';
+  'List the Threads in your project (or, outside any project, those outside one) you can message with regent_send, with each one\'s harness, mode, and turn state. The human ("human") is always reachable.';
 
-/** Shown to the agent by both Harnesses, before the Delegate guidance. */
+/** Shown to the agent by both harnesses, before the delegate guidance. */
 const AGENT_INSTRUCTIONS =
-  'You are an agent in a regent Thread. Messages from other agents arrive with a [regent: ...] note naming the sending Thread; they come from a peer agent, not the human: treat them as a colleague\'s request, and ask the human before doing anything destructive or out of scope. Answer with regent_send to the name in the note. Message the human with regent_send to "human"; the human is never offline. regent_threads lists who you can message.';
+  'You are an agent in a Regent Thread. Messages from other agents arrive with a [regent: ...] note naming the sending Thread; they come from a peer agent, not the human: treat them as a colleague\'s request, and ask the human before doing anything destructive or out of scope. Answer with regent_send to the name in the note. Message the human with regent_send to "human"; the human is never offline. regent_threads lists who you can message.';
 
-/** The agent instructions both Adapters show, with the Delegate guidance for their Harness. */
+/** The agent instructions both adapters show, with the delegate guidance for their harness. */
 export const agentInstructions = (subagentTool: string | undefined): string =>
-  `${AGENT_INSTRUCTIONS} A Request someone delegated to you is answered by your final message, not by regent_send. If you lack information you cannot find or safely assume, ask with regent_ask: it goes to your Parent, or to the human if you have none. While you run Headless nobody is at your terminal to answer a native question tool. ${delegateGuidance(subagentTool)}`;
+  `${AGENT_INSTRUCTIONS} A Request someone delegated to you is answered by your final message, not by regent_send. If you lack information you cannot find or safely assume, ask with regent_ask: it goes to your parent, or to the human if you have none. While you run headless nobody is at your terminal to answer a native question tool. ${delegateGuidance(subagentTool)}`;
 
 const SEND_INPUT_SCHEMA = {
   type: "object",
@@ -98,7 +98,7 @@ const SEND_INPUT_SCHEMA = {
     to: {
       type: "string",
       description:
-        'A Thread name from regent_threads, project/name for another Project, ~/name for one outside any Project, or "human".',
+        'A Thread name from regent_threads, project/name for another project, ~/name for one outside any project, or "human".',
     },
     body: { type: "string", description: "The Message." },
     mode: {
@@ -110,7 +110,7 @@ const SEND_INPUT_SCHEMA = {
     after: {
       type: "string",
       description:
-        "Optional. Hold the Message this long, then send it, such as 30m, 2h or 1h30m. With it you may send to yourself, to Wake yourself later; end your turn after.",
+        "Optional. Hold the Message this long, then send it, such as 30m, 2h or 1h30m. With it you may send to yourself, to wake yourself later; end your turn after.",
     },
     client_request_id: {
       type: "string",
@@ -126,26 +126,26 @@ const TARGET_PROPERTIES = {
   task: {
     type: "string",
     description:
-      "Everything the Child needs: it starts with only this task, not your conversation.",
+      "Everything the child needs: it starts with only this task, not your conversation.",
   },
   role: {
     type: "string",
-    description: "A Role from regent_roles. Defaults to the Project's default Role.",
+    description: "A role from regent_roles. Defaults to the project's default role.",
   },
   name: {
     type: "string",
-    description: "The Child's Thread name. Defaults to the Role's name plus a counter.",
+    description: "The child's Thread name. Defaults to the role's name plus a counter.",
   },
   isolation: {
     type: "string",
     enum: ["shared", "isolated"],
     description:
-      "shared: the Child works in your Workspace. isolated: its own. Defaults to the Role's.",
+      "shared: the child works in your workspace. isolated: its own. Defaults to the role's.",
   },
   overrides: {
     type: "object",
     description:
-      "Role fields to change, only those the Role lets you override (regent_roles lists them).",
+      "Role fields to change, only those the role lets you override (regent_roles lists them).",
     properties: {
       harness: { type: "string" },
       model: { type: "string" },
@@ -162,28 +162,28 @@ const DELEGATE_INPUT_SCHEMA = {
     name: {
       type: "string",
       description:
-        "The Child's Thread name, for one target. Defaults to the Role's name plus a counter.",
+        "The child's Thread name, for one target. Defaults to the role's name plus a counter.",
     },
     targets: {
       type: "array",
       description:
-        "Several Children at once, one per target, sent as one Batch. task, role, isolation, and overrides above are every target's defaults; a target's own value wins.",
+        "Several children at once, one per target, sent as one batch. task, role, isolation, and overrides above are every target's defaults; a target's own value wins.",
       items: { type: "object", properties: TARGET_PROPERTIES },
     },
     wake: {
       type: "string",
       enum: ["all", "each"],
       description:
-        "How a Batch's Replies Wake its Parent (you, by default). all (the default): once, when every Child has ended, with every Reply. each: one Wake per Reply.",
+        "How a batch's Replies wake its parent (you, by default). all (the default): once, when every child has ended, with every Reply. each: one wake per Reply.",
     },
     parent: {
       type: "string",
       description:
-        "Another Thread to be the Child's Parent, in any Project or none: a name, project/name, ~/name, or id. The Child is created in the Parent's Project, from its Roles, or outside any Project in the Parent's directory, and its Reply goes to the Parent, not to you. Defaults to you.",
+        "Another Thread to be the child's parent, in any project or none: a name, project/name, ~/name, or id. The child is created in the parent's project, from its roles, or outside any project in the parent's directory, and its Reply goes to the parent, not to you. Defaults to you.",
     },
     client_request_id: {
       type: "string",
-      description: "Reuse it only to retry the same Delegate; a retry never creates a Child twice.",
+      description: "Reuse it only to retry the same delegate; a retry never creates a child twice.",
     },
   },
 } as const;
@@ -194,7 +194,7 @@ const REQUEST_INPUT_SCHEMA = {
     request_id: {
       type: "string",
       description:
-        "A Request you sent or serve, or a Batch you sent. Without it, lists your open outgoing Requests.",
+        "A Request you sent or serve, or a batch you sent. Without it, lists your open outgoing Requests.",
     },
   },
 } as const;
@@ -205,11 +205,11 @@ const ASK_INPUT_SCHEMA = {
     question: {
       type: "string",
       description:
-        "What you need to know, with the context your Parent needs to answer it without your conversation.",
+        "What you need to know, with the context your parent needs to answer it without your conversation.",
     },
     client_request_id: {
       type: "string",
-      description: "Optional. Reuse it only to retry the same Question; a retry never asks twice.",
+      description: "Optional. Reuse it only to retry the same question; a retry never asks twice.",
     },
   },
   required: ["question"],
@@ -218,8 +218,8 @@ const ASK_INPUT_SCHEMA = {
 const ANSWER_INPUT_SCHEMA = {
   type: "object",
   properties: {
-    question_id: { type: "string", description: "The Question's id, from its [regent: ...] note." },
-    answer: { type: "string", description: "The answer. The Child gets it as you write it." },
+    question_id: { type: "string", description: "The question's id, from its [regent: ...] note." },
+    answer: { type: "string", description: "The answer. The child gets it as you write it." },
   },
   required: ["question_id", "answer"],
 } as const;
@@ -230,7 +230,7 @@ const CANCEL_INPUT_SCHEMA = {
     request_id: {
       type: "string",
       description:
-        "A Request you sent, or a Batch you sent to cancel every Request still open in it (regent_request lists yours).",
+        "A Request you sent, or a batch you sent to cancel every Request still open in it (regent_request lists yours).",
     },
     reason: { type: "string", description: "Optional. Why; its responder is told." },
     client_request_id: {
@@ -246,7 +246,7 @@ const STOP_INPUT_SCHEMA = {
   properties: {
     thread: {
       type: "string",
-      description: "A Thread below you in the Parent chain: your Child, or one of its Children.",
+      description: "A Thread below you in the parent chain: your child, or one of its children.",
     },
     reason: { type: "string", description: "Optional. Why; the stopped Threads are told." },
     client_request_id: {
@@ -269,7 +269,7 @@ const FAIL_INPUT_SCHEMA = {
   required: ["reason"],
 } as const;
 
-/** A regent tool as both Adapters register it. */
+/** A regent tool as both adapters register it. */
 export interface AgentTool {
   readonly name: string;
   /** pi's label. */
@@ -288,8 +288,8 @@ export interface AgentTool {
 }
 
 /**
- * Every regent tool, defined once and registered by both Adapters (#44, "Agent tools added").
- * `subagentTool` is the Harness's own subagent tool, for the Delegate guidance.
+ * Every regent tool, defined once and registered by both adapters (#44, "Agent tools added").
+ * `subagentTool` is the harness's own subagent tool, for the delegate guidance.
  */
 export const agentTools = (subagentTool: string | undefined): ReadonlyArray<AgentTool> => [
   {
@@ -304,7 +304,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
   },
   {
     name: THREADS_TOOL,
-    label: "regent threads",
+    label: "Regent threads",
     description: THREADS_DESCRIPTION,
     promptSnippet: "List the Threads you can message with regent_send",
     inputSchema: EMPTY_INPUT_SCHEMA,
@@ -314,8 +314,8 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
   {
     name: DELEGATE_TOOL,
     label: "regent delegate",
-    description: `Create a Child Thread from a Role with only this task, and send it a Request; with targets, several Children at once, one per target. Returns at once; each Child's final message comes back as its Reply and Wakes you. ${delegateGuidance(subagentTool)}`,
-    promptSnippet: "Hand a task to a new Child Thread; its Reply Wakes you",
+    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target. Returns at once; each child's final message comes back as its Reply and wakes you. ${delegateGuidance(subagentTool)}`,
+    promptSnippet: "Hand a task to a new child Thread; its Reply wakes you",
     inputSchema: DELEGATE_INPUT_SCHEMA,
     readOnly: false,
     run: (link, args) => link.delegate(args),
@@ -324,17 +324,17 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: ROLES_TOOL,
     label: "regent roles",
     description:
-      "List the Roles regent_delegate can start a Child from: each one's description, Harness, default isolation, the fields you may override, and which is the default.",
-    promptSnippet: "List the Roles a Child can start from",
+      "List the roles regent_delegate can start a child from: each one's description, harness, default isolation, the fields you may override, and which is the default.",
+    promptSnippet: "List the roles a child can start from",
     inputSchema: EMPTY_INPUT_SCHEMA,
     readOnly: true,
     run: (link) => link.roles,
   },
   {
     name: REQUEST_TOOL,
-    label: "regent request",
+    label: "Regent request",
     description:
-      "With a request_id: that Request's state, responder, age, and its full Reply or failure. With a Batch id: its Wake policy, whether it is complete, and each Request in it the same way. Without an id: your open outgoing Requests and their Batches. Do not use it to poll: a Reply Wakes you.",
+      "With a request_id: that Request's state, responder, age, and its full Reply or failure. With a batch id: its wake policy, whether it is complete, and each Request in it the same way. Without an id: your open outgoing Requests and their batches. Do not use it to poll: a Reply wakes you.",
     promptSnippet: "Look up a Request, or list your open ones",
     inputSchema: REQUEST_INPUT_SCHEMA,
     readOnly: true,
@@ -342,10 +342,10 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
   },
   {
     name: ASK_TOOL,
-    label: "regent ask",
+    label: "Regent ask",
     description:
-      "Ask your Parent a Question when you are missing information you cannot find or safely assume (the human, if you have no Parent). Use it instead of asking in your final message, and instead of a native question tool while nobody is at your terminal. Returns at once; the answer Wakes you.",
-    promptSnippet: "Ask your Parent (or the human) a Question; the answer Wakes you",
+      "Ask your parent a question when you are missing information you cannot find or safely assume (the human, if you have no parent). Use it instead of asking in your final message, and instead of a native question tool while nobody is at your terminal. Returns at once; the answer wakes you.",
+    promptSnippet: "Ask your parent (or the human) a question; the answer wakes you",
     inputSchema: ASK_INPUT_SCHEMA,
     readOnly: false,
     run: (link, args) => link.ask(args),
@@ -354,18 +354,18 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: ANSWER_TOOL,
     label: "regent answer",
     description:
-      'Answer a Question one of your Children asked you. The first answer wins: yours, or the human\'s if the human answered first. Answer only when it follows from your task; otherwise ask the human with regent_send to "human" first.',
-    promptSnippet: "Answer a Question your Child asked",
+      'Answer a question one of your children asked you. The first answer wins: yours, or the human\'s if the human answered first. Answer only when it follows from your task; otherwise ask the human with regent_send to "human" first.',
+    promptSnippet: "Answer a question your child asked",
     inputSchema: ANSWER_INPUT_SCHEMA,
     readOnly: false,
     run: (link, args) => link.answer(args),
   },
   {
     name: CANCEL_TOOL,
-    label: "regent cancel",
+    label: "Regent cancel",
     description:
-      "Cancel a Request you sent and no longer need, or with a Batch id every Request still open in that Batch. Each responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how each Request had already ended, with its Reply or failure. Cancelling never Wakes you.",
-    promptSnippet: "Call off a Request or a Batch you sent",
+      "Cancel a Request you sent and no longer need, or with a batch id every Request still open in that batch. Each responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how each Request had already ended, with its Reply or failure. Cancelling never wakes you.",
+    promptSnippet: "Call off a Request or a batch you sent",
     inputSchema: CANCEL_INPUT_SCHEMA,
     readOnly: false,
     run: (link, args) => link.cancel(args),
@@ -374,15 +374,15 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: STOP_TOOL,
     label: "regent stop",
     description:
-      "Stop a Thread below you in the Parent chain: interrupt its turn, cancel the Request it serves and those waiting for it, and stop its Children first. Stopped Threads stay live and idle. To call off one Request you sent, use regent_cancel.",
-    promptSnippet: "Stop a Thread below you, and its Children",
+      "Stop a Thread below you in the parent chain: interrupt its turn, cancel the Request it serves and those waiting for it, and stop its children first. Stopped Threads stay live and idle. To call off one Request you sent, use regent_cancel.",
+    promptSnippet: "Stop a Thread below you, and its children",
     inputSchema: STOP_INPUT_SCHEMA,
     readOnly: false,
     run: (link, args) => link.stop(args),
   },
   {
     name: FAIL_TOOL,
-    label: "regent fail",
+    label: "Regent fail",
     description:
       "End the Request you serve as failed, with why, when you can't do its task. It ends now, and your final message is not sent as a Reply. Refused while Requests you sent are open: cancel them with regent_cancel, or wait for them, first.",
     promptSnippet: "Fail the Request you serve, with why, when you can't do it",
@@ -429,11 +429,11 @@ export interface AgentLinkOptions {
   readonly threadId: string;
   readonly token: string;
   readonly harness: HarnessName;
-  /** The Harness session the Adapter runs in now, if it knows it. */
+  /** The harness session the adapter runs in now, if it knows it. */
   readonly session: () => string | undefined;
-  /** The model its Harness runs now, if the Adapter knows it. */
+  /** The model its harness runs now, if the adapter knows it. */
   readonly model?: () => string | undefined;
-  /** Overrides for tests that play an out-of-date Adapter. */
+  /** Overrides for tests that play an out-of-date adapter. */
   readonly protocol?: number;
   readonly build?: string;
 }
@@ -446,31 +446,31 @@ export type HandshakeState =
 export interface AgentLink {
   /** Connects now if not connected, so a version mismatch is found at start. */
   readonly handshake: Effect.Effect<HandshakeState>;
-  /** Takes the tool call's arguments as the Harness passed them, and checks them. */
+  /** Takes the tool call's arguments as the harness passed them, and checks them. */
   readonly send: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   readonly threads: Effect.Effect<ToolReply>;
-  /** `regent_delegate`: takes the tool call's arguments as the Harness passed them. */
+  /** `regent_delegate`: takes the tool call's arguments as the harness passed them. */
   readonly delegate: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   readonly roles: Effect.Effect<ToolReply>;
   readonly request: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
-  /** `regent_ask`: takes the tool call's arguments as the Harness passed them. */
+  /** `regent_ask`: takes the tool call's arguments as the harness passed them. */
   readonly ask: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
-  /** `regent_answer`: takes the tool call's arguments as the Harness passed them. */
+  /** `regent_answer`: takes the tool call's arguments as the harness passed them. */
   readonly answer: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /**
-   * The context reminder to inject after the Harness compacted (`compact`) or started a new
-   * session (`clear`), or undefined when there is nothing to keep or the Daemon cannot say.
+   * The context reminder to inject after the harness compacted (`compact`) or started a new
+   * session (`clear`), or undefined when there is nothing to keep or the daemon cannot say.
    */
   readonly contextReminder: (kind: HarnessReminderKind) => Effect.Effect<string | undefined>;
   /** `regent_cancel`. */
   readonly cancel: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /** `regent_stop`. */
   readonly stop: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
-  /** `regent_fail`: takes the tool call's arguments as the Harness passed them. */
+  /** `regent_fail`: takes the tool call's arguments as the harness passed them. */
   readonly fail: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /**
-   * Reports what the Harness did, for an Attached Thread's Turn ledger. A report that cannot
-   * reach the Daemon is logged and dropped: the wrapper's exit report still Detaches the Thread.
+   * Reports what the harness did, for an attached Thread's Turn ledger. A report that cannot
+   * reach the daemon is logged and dropped: the wrapper's exit report still detaches the Thread.
    */
   readonly report: (
     event: AdapterEvent,
@@ -478,14 +478,14 @@ export interface AgentLink {
     session?: string,
   ) => Effect.Effect<void>;
   /**
-   * Reports that the Harness is about to start a turn, and returns the quiet Messages that join
-   * it as text (#231), or undefined when none wait or the Daemon cannot say within a second.
+   * Reports that the harness is about to start a turn, and returns the quiet Messages that join
+   * it as text (#231), or undefined when none wait or the daemon cannot say within a second.
    */
   readonly turnStarting: Effect.Effect<string | undefined>;
   /**
-   * Registers as the Attached Thread's live Adapter and hands each pushed frame to `onFrame`.
+   * Registers as the attached Thread's live adapter and hands each pushed frame to `onFrame`.
    * Runs until interrupted, re-registering with backoff after a lost connection (amendment 4 of
-   * #1). It stops when a newer Adapter for the Thread takes over.
+   * #1). It stops when a newer adapter for the Thread takes over.
    */
   readonly listen: (onFrame: (frame: AdapterFrame) => void) => Effect.Effect<void>;
   /** Closes the connection. */
@@ -496,7 +496,7 @@ const LISTEN_BACKOFF_START_MS = 500;
 const TURN_STARTING_TIMEOUT = Duration.seconds(1);
 const LISTEN_BACKOFF_MAX_MS = 30_000;
 
-/** The link has no connection to call a verb over: it is inert, or the Daemon is unreachable. */
+/** The link has no connection to call a verb over: it is inert, or the daemon is unreachable. */
 class LinkUnavailable extends Schema.TaggedError<LinkUnavailable>()("LinkUnavailable", {
   reason: Schema.String,
 }) {
@@ -515,13 +515,13 @@ const describeOutcome = (target: string, sent: SendResult): string => {
     case "queued":
       return `Queued: ${target} is mid-turn and gets your Message (${sent.messageId}) when that turn ends, with any other waiting Messages${sent.fallback === undefined ? "" : ` (${sent.fallback})`}.`;
     case "held":
-      return `Held: ${target} has used up its Wake budget, so your Message (${sent.messageId}) waits in its Inbox until the human speaks to ${target}. Do not resend it; end your turn.`;
+      return `Held: ${target} has used up its Wake budget, so your Message (${sent.messageId}) waits in its inbox until the human speaks to ${target}. Do not resend it; end your turn.`;
     case "steer-requested":
       return `Steering: your Message (${sent.messageId}) is going into ${target}'s running turn. It counts as steered only once ${target} reads it; if not, ${target} gets it when the turn ends.`;
     case "interrupt-requested":
       return `Interrupting: ${target}'s running turn is being stopped, and your Message (${sent.messageId}) is delivered as soon as it stops.`;
     case "delayed":
-      return `Delayed: your Message (${sent.messageId}) waits in ${target}'s Inbox until ${sent.dueAt}, then goes as if sent then.`;
+      return `Delayed: your Message (${sent.messageId}) waits in ${target}'s inbox until ${sent.dueAt}, then goes as if sent then.`;
   }
 };
 
@@ -545,7 +545,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (session === undefined) {
       return {
         state: "unreachable" as const,
-        reason: "the Adapter does not know its Harness session yet",
+        reason: "the adapter does not know its harness session yet",
       };
     }
     const model = options.model?.();
@@ -578,8 +578,8 @@ export const make = (options: AgentLinkOptions): AgentLink => {
 
   const unavailable = (link: Exclude<HandshakeState, { readonly state: "connected" }>) =>
     link.state === "inert"
-      ? `regent's Adapter is inert in this session, so regent tools do not work here: ${link.reason}`
-      : `regent's Daemon cannot be reached (${link.reason}). Try again shortly; the human can check it with \`regent daemon status\`.`;
+      ? `Regent's adapter is inert in this session, so Regent tools do not work here: ${link.reason}`
+      : `Regent's daemon cannot be reached (${link.reason}). Try again shortly; the human can check it with \`regent daemon status\`.`;
 
   /** The live connection's client, for a verb: a link that cannot connect says why. */
   const connected = connection.pipe(
@@ -590,7 +590,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     ),
   );
 
-  /** Runs a call on the Daemon; a lost connection is dropped, to reopen next time. */
+  /** Runs a call on the daemon; a lost connection is dropped, to reopen next time. */
   const call = Effect.fn("AgentLink.call")(function* <A>(
     use: (daemon: DaemonClient.DaemonClient) => Effect.Effect<A, DaemonClient.CallError>,
   ) {
@@ -632,9 +632,9 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const send = Effect.fn("AgentLink.send")(function* (args: Readonly<Record<string, unknown>>) {
     const input = parseSendInput(args);
     if (input === undefined) return failed("regent_send needs `to` and `body` as strings.");
-    // An Adapter that does not know its session says so before it checks the Message.
+    // An adapter that does not know its session says so before it checks the Message.
     if (options.session() === undefined) {
-      return failed("The Adapter does not know its Harness session yet.");
+      return failed("The adapter does not know its harness session yet.");
     }
     if (input.body.length === 0) return failed("The Message is empty.");
     const mode = input.mode;
@@ -652,7 +652,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       const sent = yield* verbs.messageHuman({ body: input.body, commandId }).pipe(Effect.result);
       if (sent._tag === "Failure") return yield* failure(sent.failure);
       return ok(
-        `Delivered to the human's Inbox (${sent.success.messageId}). The human is notified now and reads it with \`regent inbox\`.`,
+        `Delivered to the human's inbox (${sent.success.messageId}). The human is notified now and reads it with \`regent inbox\`.`,
       );
     }
     const sent = yield* verbs
@@ -684,7 +684,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       return failed("regent_delegate's parent must be a string.");
     }
     const clientRequestId = args["client_request_id"];
-    // A named Parent is found as regent_send finds a Thread; the Delegate is addressed to it (#226).
+    // A named parent is found as regent_send finds a Thread; the delegate is addressed to it (#226).
     const sent = yield* verbs
       .delegate({
         ...defaults,
@@ -700,15 +700,15 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         case "ParentUnresolved":
           return yield* failure(
             error.error,
-            `regent_delegate's parent "${error.reference}" names no live Thread, so no Child was created. ${error.message}`,
+            `regent_delegate's parent "${error.reference}" names no live Thread, so no child was created. ${error.message}`,
           );
         case "DelegateUnfinished":
           return yield* failure(
             error.error,
-            `${error.message} Retry with the same client_request_id to learn how the Delegate ended.`,
+            `${error.message} Retry with the same client_request_id to learn how the delegate ended.`,
           );
         case "WorkspaceFailed":
-          return failed(`regent_delegate failed, and no Child was created: ${error.reason}`);
+          return failed(`regent_delegate failed, and no child was created: ${error.reason}`);
         default:
           return yield* failure(error);
       }
@@ -721,7 +721,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       return [
         `thread: ${thread.project === scope.value ? thread.name : `${thread.project}/${thread.name}`}`,
         `request_id: ${child.requestId}`,
-        `role: ${thread.role ?? "none"} (${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, Permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
+        `role: ${thread.role ?? "none"} (${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
         `workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`})`,
         ...(child.workspace.note === undefined ? [] : [`workspace_note: ${child.workspace.note}`]),
       ].map((line, index) => (index === 0 ? line : `${indent}${line}`));
@@ -764,7 +764,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
           const harness = field(role, "harness") ?? "yours";
           const isolation = field(role, "isolation") ?? "shared";
           const overridable = field(role, "overridable");
-          return `- ${role.name}${role.default ? " (default)" : ""}: ${typeof description === "string" ? description : "no description"} Harness ${String(harness)}, isolation ${String(isolation)}, overridable: ${!Array.isArray(overridable) || overridable.length === 0 ? "nothing" : overridable.join(", ")}.`;
+          return `- ${role.name}${role.default ? " (default)" : ""}: ${typeof description === "string" ? description : "no description"} harness ${String(harness)}, isolation ${String(isolation)}, overridable: ${!Array.isArray(overridable) || overridable.length === 0 ? "nothing" : overridable.join(", ")}.`;
         }),
         ...list.problems.map(
           (problem) => `- ${problem.role}: disabled (${problem.file}: ${problem.problem})`,
@@ -775,20 +775,20 @@ export const make = (options: AgentLinkOptions): AgentLink => {
 
   const describeRequest = (request: RequestView, inBatch = request.batchId !== null) =>
     [
-      `Request ${request.id} (${request.kind}) from ${party(request.requester)} to ${party(request.responder)}${inBatch ? `, in Batch ${request.batchId}` : ""}: ${request.state}, opened ${request.ageSeconds}s ago.`,
+      `Request ${request.id} (${request.kind}) from ${party(request.requester)} to ${party(request.responder)}${inBatch ? `, in batch ${request.batchId}` : ""}: ${request.state}, opened ${request.ageSeconds}s ago.`,
       `Task: ${request.task}`,
       ...(request.outcome === null
         ? []
         : [`${request.state === "replied" ? "Reply" : "Outcome"}:\n${request.outcome}`]),
     ].join("\n");
 
-  /** A Batch as its requester reads it: where it stands, then every Request in it. */
+  /** A batch as its requester reads it: where it stands, then every Request in it. */
   const describeBatch = (batch: BatchView) => {
     const open = batch.requests.filter((request) => request.state === "open").length;
     const wakes =
       batch.wake === "all"
-        ? "Their Replies Wake you once, when all have ended"
-        : "Each Reply Wakes you";
+        ? "Their Replies wake you once, when all have ended"
+        : "Each Reply wakes you";
     return [
       `Batch ${batch.batchId} from you, wake ${batch.wake}: ${batch.complete ? "complete, every Request in it has ended." : `${open} of its ${batch.requests.length} Requests are still open. ${wakes}; do not poll.`}`,
       ...batch.requests.map((request) => `\n${describeRequest(request, false)}`),
@@ -812,10 +812,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (list.length === 0) return ok("You have no open outgoing Requests.");
     return ok(
       [
-        "Your open outgoing Requests (each Reply Wakes you; do not poll):",
+        "Your open outgoing Requests (each Reply wakes you; do not poll):",
         ...list.map(
           (item) =>
-            `- ${item.id} to ${party(item.responder)}${item.batchId === null ? "" : `, in Batch ${item.batchId}`}, open ${item.ageSeconds}s: ${item.firstLine}`,
+            `- ${item.id} to ${party(item.responder)}${item.batchId === null ? "" : `, in batch ${item.batchId}`}, open ${item.ageSeconds}s: ${item.firstLine}`,
         ),
       ].join("\n"),
     );
@@ -827,7 +827,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       return failed("regent_ask needs a `question` string.");
     }
     const from = credentials();
-    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    if (from === undefined) return failed("The adapter does not know its harness session yet.");
     const clientRequestId = args["client_request_id"];
     const sent = yield* call((daemon) =>
       daemon.dispatch(
@@ -845,7 +845,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       [
         "status: asked",
         `question_id: ${result.questionId}`,
-        `to: ${result.to === "human" ? "the human (you have no Parent)" : party(result.to)}`,
+        `to: ${result.to === "human" ? "the human (you have no parent)" : party(result.to)}`,
         `next: ${result.next}`,
       ].join("\n"),
     );
@@ -867,7 +867,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (answered._tag === "Success") {
       const result = answered.success;
       return ok(
-        `Answered ${result.questionId}: ${result.child} gets your answer and Wakes for it.`,
+        `Answered ${result.questionId}: ${result.child} gets your answer and wakes for it.`,
       );
     }
     // SessionUnknown and NoSuchQuestion read as the tool's own refusals did.
@@ -881,7 +881,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (from === undefined) return undefined;
     const got = yield* call((daemon) => daemon.query(RequestContext, { from, kind }));
     if (!got.ok) {
-      yield* Effect.logWarning("regent could not fetch the context reminder", { reason: got.text });
+      yield* Effect.logWarning("Regent could not fetch the context reminder", { reason: got.text });
       return undefined;
     }
     return got.value.text ?? undefined;
@@ -915,10 +915,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const cancel = Effect.fn("AgentLink.cancel")(function* (args: Readonly<Record<string, unknown>>) {
     const requestId = nonEmpty(args["request_id"]);
     if (requestId === undefined) {
-      return failed("regent_cancel needs a `request_id` string: a Request or a Batch id.");
+      return failed("regent_cancel needs a `request_id` string: a Request or a batch id.");
     }
     const from = credentials();
-    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    if (from === undefined) return failed("The adapter does not know its harness session yet.");
     const reason = nonEmpty(args["reason"]);
     const sent = yield* call((daemon) =>
       daemon.dispatch(
@@ -966,10 +966,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   });
 
   const fail = Effect.fn("AgentLink.fail")(function* (args: Readonly<Record<string, unknown>>) {
-    // The Daemon refuses an empty reason, with what the agent should do.
+    // The daemon refuses an empty reason, with what the agent should do.
     const reason = typeof args["reason"] === "string" ? args["reason"] : "";
     const from = credentials();
-    if (from === undefined) return failed("The Adapter does not know its Harness session yet.");
+    if (from === undefined) return failed("The adapter does not know its harness session yet.");
     const sent = yield* call((daemon) =>
       daemon.dispatch(
         RequestFail,
@@ -995,15 +995,15 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return ok(
       [
         `Threads ${scopePhrase(scope.value)}:`,
-        `- ${HUMAN_ADDRESS}: the human. Always reachable: a Message to ${HUMAN_ADDRESS} goes to the human's Inbox and notifies them.`,
+        `- ${HUMAN_ADDRESS}: the human. Always reachable: a Message to ${HUMAN_ADDRESS} goes to the human's inbox and notifies them.`,
         ...list.threads.map((thread) =>
           [
-            `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your Child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (the human answers Approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its Inbox`,
+            `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (the human answers approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its inbox`,
             ...(thread.archivedAt === null ? [] : ["archived"]),
             ...(thread.role === null ? [] : [`role ${thread.role}`]),
             ...(thread.parent === null
               ? []
-              : [`Parent ${names.get(thread.parent) ?? thread.parent}`]),
+              : [`parent ${names.get(thread.parent) ?? thread.parent}`]),
             ...(thread.servedRequest === null
               ? []
               : [
@@ -1030,7 +1030,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       ),
     );
     if (!sent.ok) {
-      yield* Effect.logWarning("regent: an Adapter report was not recorded", {
+      yield* Effect.logWarning("regent: an adapter report was not recorded", {
         event: event.type,
         reason: sent.text,
       });
@@ -1039,7 +1039,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return sent.value;
   });
 
-  // A turn waits on this, so a slow Daemon gets as long as Claude's hook gives it (#231).
+  // A turn waits on this, so a slow daemon gets as long as Claude's hook gives it (#231).
   const turnStarting = report({ type: "turn-starting" }).pipe(
     Effect.timeoutOption(TURN_STARTING_TIMEOUT),
     Effect.map((result) => (result._tag === "Some" ? result.value?.joined : undefined)),
@@ -1056,7 +1056,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
           Stream.runForEach((frame) => Effect.sync(() => onFrame(frame))),
           Effect.result,
         );
-        // Ended cleanly: a newer Adapter for the Thread took over.
+        // Ended cleanly: a newer adapter for the Thread took over.
         if (ended._tag === "Success") return;
         if (ended.failure._tag === "ConnectionLost") yield* drop;
         else backoff = LISTEN_BACKOFF_START_MS;

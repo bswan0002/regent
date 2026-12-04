@@ -1,8 +1,8 @@
 /**
- * What the Headless module's events and read rows look like to the other deciders that commit
- * Headless's part of their work: Attach and Detach (ticket #9), the Requests module, and the
- * Turn ledger's translators. Routing and delivery of Messages is the Inbox's (`./inbox.ts`);
- * Continuations are `./continuations.ts`.
+ * What the headless module's events and read rows look like to the other deciders that commit
+ * headless's part of their work: Attach and detach (ticket #9), the Requests module, and the
+ * Turn ledger's translators. Routing and delivery of Messages is the inbox's (`./inbox.ts`);
+ * continuations are `./continuations.ts`.
  *
  * Every helper reads read models. None writes.
  */
@@ -17,9 +17,9 @@ import * as ReadModel from "./readModel.ts";
 import { TurnFailure } from "./turnFailure.ts";
 
 /**
- * Why a Thread's Inbox is held until the user next speaks to it: the user stopped its turn, it hit the
+ * Why a Thread's inbox is held until the user next speaks to it: the user stopped its turn, it hit the
  * crash-loop cap, or `regent stop` or `regent_stop` stopped it (#50), as `inbox_holds` records. A
- * missing directory outside any Project (#242) also holds it, unrecorded (`inbox.ts`).
+ * missing directory outside any project (#242) also holds it, unrecorded (`inbox.ts`).
  */
 export const InboxHoldReason = Schema.Literals(["human-stopped", "crash-loop", "stopped"]);
 export type InboxHoldReason = typeof InboxHoldReason.Type;
@@ -30,9 +30,9 @@ export type ResumeCause = typeof ResumeCause.Type;
 
 /**
  * What a send did at once (amendment 3 of #1). `steer-requested` and `interrupt-requested` are
- * asks the Harness has not answered yet. `held`: the recipient's Wake budget is spent, so the
- * Message waits in its Inbox until the user speaks to it (ticket #7). `delayed`: sent with `after`, it
- * waits in the Inbox until its time (#388). Changes after that are recorded on the Message as a
+ * asks the harness has not answered yet. `held`: the recipient's Wake budget is spent, so the
+ * Message waits in its inbox until the user speaks to it (ticket #7). `delayed`: sent with `after`, it
+ * waits in the inbox until its time (#388). Changes after that are recorded on the Message as a
  * `MessageOutcome`.
  */
 export const SendOutcome = Schema.Literals([
@@ -46,7 +46,7 @@ export const SendOutcome = Schema.Literals([
 export type SendOutcome = typeof SendOutcome.Type;
 
 /**
- * A Message's outcome as it stands. `steered`: the Harness read it into the running turn.
+ * A Message's outcome as it stands. `steered`: the harness read it into the running turn.
  * `interrupted`: the running turn was stopped for it, and it goes out next. A steer that is
  * declined, unread, or late becomes `queued` (amendment 3).
  */
@@ -65,18 +65,18 @@ export const TurnOrigin = Schema.Literals([
 export type TurnOrigin = typeof TurnOrigin.Type;
 const MessageIds = Schema.Array(Schema.String);
 
-// Events. Each carries what its projector (in the Headless module) writes.
+// Events. Each carries what its projector (in the headless module) writes.
 export const MessageQueued = eventDefinition("message.queued", {
   payload: Schema.Struct({
     messageId: Schema.String,
     sender: Schema.String,
-    /** How Peek names the sender. */
+    /** How peek names the sender. */
     senderName: Schema.String,
     body: Schema.String,
     /** A send's `DeliveryMode`, or `quiet`. */
     deliveryMode: Schema.String,
     outcome: SendOutcome,
-    /** Spends no Wake: a planned restart's Continuation, a Request's ending, or a quiet one. */
+    /** Spends no wake: a planned restart's continuation, a Request's ending, or a quiet one. */
     free: Schema.optionalKey(Schema.Boolean),
     /** The Request it carries (#48). */
     requestId: Schema.optionalKey(Schema.String),
@@ -101,7 +101,7 @@ export const DeliveryScheduled = eventDefinition("delivery.scheduled", {
 });
 /**
  * The send (#412): the delivery's prompt is about to be written to the process that holds the
- * Lease as `generation`, and from now on it may have been read. Stores the exact text.
+ * lease as `generation`, and from now on it may have been read. Stores the exact text.
  */
 export const DeliverySendRecorded = eventDefinition("delivery.send-recorded", {
   payload: Schema.Struct({
@@ -113,10 +113,10 @@ export const DeliverySendRecorded = eventDefinition("delivery.send-recorded", {
     possibleRepeat: Schema.optionalKey(Schema.Boolean),
   }),
 });
-/** What a Harness's record says of a sent delivery (`HarnessDefinition.DeliveryVerdict`). */
+/** What a harness's record says of a sent delivery (`HarnessDefinition.DeliveryVerdict`). */
 export const DeliveryVerdict = Schema.Literals(["read", "unread", "unknown", "lost"]);
 /**
- * A delivery sent to a process that is gone was settled on the Harness's record (#413,
+ * A delivery sent to a process that is gone was settled on the harness's record (#413,
  * ADR-0017). An `unknown` one's Messages go again marked as a possible repeat.
  */
 export const DeliverySettled = eventDefinition("delivery.settled", {
@@ -127,7 +127,7 @@ export const DeliverySettled = eventDefinition("delivery.settled", {
   }),
 });
 /**
- * The Harness answered a sent delivery. `done`: it read it, so its Messages are delivered.
+ * The harness answered a sent delivery. `done`: it read it, so its Messages are delivered.
  * Otherwise it accepted it, which changes no status and records when.
  */
 export const DeliverySent = eventDefinition("delivery.sent", {
@@ -144,7 +144,7 @@ export const DeliveryFailed = eventDefinition("delivery.failed", {
     error: Schema.String,
   }),
 });
-/** `requeue`: the Messages that go back to the Inbox. */
+/** `requeue`: the Messages that go back to the inbox. */
 export const DeliveryCancelled = eventDefinition("delivery.cancelled", {
   payload: Schema.Struct({
     deliveryId: Schema.String,
@@ -153,7 +153,7 @@ export const DeliveryCancelled = eventDefinition("delivery.cancelled", {
     unclaimedOnly: Schema.optionalKey(Schema.Boolean),
   }),
 });
-/** A process holds the Thread's Lease: a Headless one, or an Attach's TUI. */
+/** A process holds the Thread's lease: a headless one, or an attach's TUI. */
 export const LeaseAcquired = eventDefinition("lease.acquired", {
   payload: Schema.Struct({
     holderKind: Schema.Literals(["headless", "attached"]),
@@ -163,7 +163,7 @@ export const LeaseAcquired = eventDefinition("lease.acquired", {
     tokenHash: Schema.NullOr(Schema.String),
   }),
 });
-/** The holder of `generation`'s Lease is gone. `leftAt`: when it was last seen, if not now. */
+/** The holder of `generation`'s lease is gone. `leftAt`: when it was last seen, if not now. */
 export const LeaseReleased = eventDefinition("lease.released", {
   payload: Schema.Struct({
     generation: Schema.String,
@@ -221,20 +221,20 @@ export const TurnEndedEvent = eventDefinition("turn.ended", {
 });
 /**
  * A turn the source read as the user's was not theirs, by the source's later account (a scheduled
- * wakeup or Monitor event in an Attached Claude TUI, #10): it becomes the Harness's.
+ * wakeup or Monitor event in an attached Claude TUI, #10): it becomes the harness's.
  */
 export const TurnOriginCorrected = eventDefinition("turn.origin-corrected", {
   payload: Schema.Struct({ turnId: Schema.String, origin: TurnOrigin }),
 });
-/** The user stopped the Thread's turn: its Inbox waits until they next speak to it (amendment 11). */
+/** The user stopped the Thread's turn: its inbox waits until they next speak to it (amendment 11). */
 export const InboxHeld = eventDefinition("inbox.held", {
   /** Absent: the user stopped it. */
   payload: Schema.Struct({ reason: Schema.optionalKey(InboxHoldReason) }),
 });
 export const InboxReleased = eventDefinition("inbox.released", { payload: Schema.Struct({}) });
 /**
- * An automatic Continuation regent sent. The crash-loop cap counts all but `usage-limit`: a
- * paused Account's resume (#421) is free.
+ * An automatic continuation regent sent. The crash-loop cap counts all but `usage-limit`: a
+ * paused account's resume (#421) is free.
  */
 export const ContinuationCounted = eventDefinition("continuation.counted", {
   payload: Schema.Struct({
@@ -242,8 +242,8 @@ export const ContinuationCounted = eventDefinition("continuation.counted", {
   }),
 });
 /**
- * A turn failed at its Account's usage limit (#418): the Account is paused until `pausedUntil`,
- * epoch milliseconds, and its Threads' Inboxes wait. A pause already running is extended, never
+ * A turn failed at its account's usage limit (#418): the account is paused until `pausedUntil`,
+ * epoch milliseconds, and its Threads' inboxes wait. A pause already running is extended, never
  * shortened. Recorded on the Thread whose failure paused it.
  */
 export const AccountPaused = eventDefinition("account.paused", {
@@ -251,21 +251,21 @@ export const AccountPaused = eventDefinition("account.paused", {
     account: Schema.String,
     harness: Schema.String,
     pausedUntil: Schema.Number,
-    /** The Harness reported the reset time; false for a fallback period. */
+    /** The harness reported the reset time; false for a fallback period. */
     reported: Schema.Boolean,
     /**
-     * A fallback pause's place in the Account's run of them (#425), counting this one. A
+     * A fallback pause's place in the account's run of them (#425), counting this one. A
      * reported pause leaves the run as it was.
      */
     fallbackStreak: Schema.optionalKey(Schema.Number),
   }),
 });
-/** The Account's pause lifted: its Threads' Inboxes deliver again. */
+/** The account's pause lifted: its Threads' inboxes deliver again. */
 export const AccountLifted = eventDefinition("account.lifted", {
   payload: Schema.Struct({ account: Schema.String }),
 });
 /**
- * A turn on the Account completed (#425): a pause still running lifts, as its timer would, and
+ * A turn on the account completed (#425): a pause still running lifts, as its timer would, and
  * the next fallback pause starts again from `usage_limit_fallback_seconds`. Recorded on the
  * Thread whose turn completed.
  */
@@ -279,18 +279,18 @@ export const ResumePlanned = eventDefinition("resume.planned", {
 /** The next start took the planned resume. */
 export const ResumeTaken = eventDefinition("resume.taken", { payload: Schema.Struct({}) });
 
-/** The Headless process has exited for an Attach: the yield reports it to the Attach module. */
+/** The headless process has exited for an attach: the yield reports it to the attach module. */
 export const ATTACH_HANDED_OFF = "attach.handed-off";
 /**
- * A shared Attach (Codex, ADR-0012): the Headless process runs, and serves the TUI at its
- * endpoint. The serve effect reports it to the Attach module.
+ * A shared attach (Codex, ADR-0012): the headless process runs, and serves the TUI at its
+ * endpoint. The serve effect reports it to the attach module.
  */
 export const ATTACH_SERVED = "attach.served";
-/** An Attach is given up before its TUI ran, or after it was seen gone: it Detaches. */
+/** An attach is given up before its TUI ran, or after it was seen gone: it detaches. */
 export const ATTACH_ABORT = "attach.abort";
-/** Starts the Thread's Headless process if none runs, for a TUI to join (Codex, #60). */
+/** Starts the Thread's headless process if none runs, for a TUI to join (Codex, #60). */
 export const HEADLESS_SERVE_EFFECT = "headless.serve";
-/** The TUI that shared the Thread's Headless process left it (Codex, #60). */
+/** The TUI that shared the Thread's headless process left it (Codex, #60). */
 export const HEADLESS_TUI_LEFT_EFFECT = "headless.tui-left";
 
 /**
@@ -299,7 +299,7 @@ export const HEADLESS_TUI_LEFT_EFFECT = "headless.tui-left";
  */
 export const SETTLE_EFFECT = "headless.settle";
 /**
- * What a settle's verdict does next, as the exit, recovery, or Detach that started it planned
+ * What a settle's verdict does next, as the exit, recovery, or detach that started it planned
  * (#413, #414).
  */
 export const SettlePlan = Schema.Union([
@@ -314,7 +314,7 @@ export const SettlePlan = Schema.Union([
   }),
   Schema.Struct({
     after: Schema.Literal("recovery"),
-    /** A planned stop's: its Continuation is free. */
+    /** A planned stop's: its continuation is free. */
     planned: Schema.Boolean,
     turnId: Schema.optionalKey(Schema.String),
     why: Schema.String,
@@ -324,24 +324,24 @@ export const SettlePlan = Schema.Union([
   }),
   Schema.Struct({
     after: Schema.Literal("detach"),
-    /** The TUI's Lease generation: only what it was handed is settled, as Attached. */
+    /** The TUI's lease generation: only what it was handed is settled, as attached. */
     generation: Schema.String,
-    /** The turn open when the TUI closed, which the Detach cut. */
+    /** The turn open when the TUI closed, which the detach cut. */
     turnId: Schema.optionalKey(Schema.String),
-    /** The turn the Attach cut to hand the session over, not yet continued. */
+    /** The turn the attach cut to hand the session over, not yet continued. */
     handoffTurnId: Schema.optionalKey(Schema.String),
-    /** The TUI ran, as opposed to an Attach that never opened it. */
+    /** The TUI ran, as opposed to an attach that never opened it. */
     ran: Schema.Boolean,
-    /** The user stopped the open turn: their stop holds the Inbox. */
+    /** The user stopped the open turn: their stop holds the inbox. */
     humanStopped: Schema.Boolean,
-    /** Messages the Detach put back, which a Continuation it plans does not wait behind. */
+    /** Messages the detach put back, which a continuation it plans does not wait behind. */
     putBack: Schema.Array(Schema.String),
     detail: Schema.String,
   }),
 ]);
 export type SettlePlan = typeof SettlePlan.Type;
 /**
- * Whether a TUI whose Lease was `generation` was handed `delivery`, or may have been: one sent
+ * Whether a TUI whose lease was `generation` was handed `delivery`, or may have been: one sent
  * before regent recorded generations settles as unknown with it.
  */
 export const handedTo = (
@@ -360,7 +360,7 @@ export const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
 /** A delayed Message's timer (#388): due at its time, it sends the Message. */
 export const HEADLESS_RELEASE_EFFECT = "headless.release";
 
-/** The sender of a Continuation: regent itself, neither the user nor a Thread. */
+/** The sender of a continuation: regent itself, neither the user nor a Thread. */
 export const REGENT_SENDER = "regent";
 
 export interface ThreadRow {
@@ -369,7 +369,7 @@ export interface ThreadRow {
   readonly name: string;
   readonly harness: HarnessName;
   readonly model: string | null;
-  /** Where the Thread runs: its Workspace, or the directory of one outside any Project. */
+  /** Where the Thread runs: its workspace, or the directory of one outside any project. */
   readonly cwd: string;
   readonly session_ref: string | null;
   readonly archived_at: number | null;
@@ -380,59 +380,59 @@ export interface ThreadRow {
   readonly session_seed: string | null;
   /** What the next delivered prompt opens with: who stopped the Thread, and why (#50). */
   readonly pending_note: string | null;
-  /** When regent's Lease on the current session was last released. */
+  /** When regent's lease on the current session was last released. */
   readonly session_left_at: number | null;
-  /** The Role the Thread was created from; null before Roles (#47). */
+  /** The role the Thread was created from; null before roles (#47). */
   readonly role: string | null;
   readonly role_instructions: string | null;
-  /** The Role's Layout command, a JSON argv, which Attach runs instead of the Project's. */
+  /** The role's layout command, a JSON argv, which attach runs instead of the project's. */
   readonly layout: string | null;
 }
 
-/** An Attach in progress or in place (ticket #9). The row goes when the Thread Detaches. */
+/** An attach in progress or in place (ticket #9). The row goes when the Thread detaches. */
 export interface AttachmentRow {
   readonly thread_id: string;
   readonly attach_id: string;
   /**
-   * `handoff`: the Headless process is being stopped. `opening`: the Layout is opening the TUI.
+   * `handoff`: the headless process is being stopped. `opening`: the layout is opening the TUI.
    * `running`: the attached-run wrapper started the TUI.
    */
   readonly status: "handoff" | "opening" | "running";
-  /** The turn Attach cut off, which the Adapter continues once it connects. */
+  /** The turn attach cut off, which the adapter continues once it connects. */
   readonly cut_turn_id: string | null;
   readonly continued: number;
   /** The Rex block the TUI runs in, once the wrapper reports it. */
   readonly block: string | null;
-  /** The live Adapter's connection id, while one is registered. */
+  /** The live adapter's connection id, while one is registered. */
   readonly adapter: string | null;
   readonly created_at: number;
   /**
-   * 1: the TUI joins the running Headless process (Codex, ADR-0012). The Thread stays Headless
-   * for delivery and its Lease, so `attachment` leaves such a row out; `anyAttachment` has it.
+   * 1: the TUI joins the running headless process (Codex, ADR-0012). The Thread stays headless
+   * for delivery and its lease, so `attachment` leaves such a row out; `anyAttachment` has it.
    */
   readonly shared: number;
   /**
-   * 1: asked while the Thread's Headless start was pending, so it hands off once that start has
-   * made the session (#363). Until then the Thread stays Headless, so `attachment` leaves it out.
+   * 1: asked while the Thread's headless start was pending, so it hands off once that start has
+   * made the session (#363). Until then the Thread stays headless, so `attachment` leaves it out.
    */
   readonly awaiting_session: number;
-  /** A shared Attach's endpoint, once the Headless process serves it. */
+  /** A shared attach's endpoint, once the headless process serves it. */
   readonly endpoint: string | null;
-  /** A shared Attach's wrapper token hash, and its TUI's pid and start time. */
+  /** A shared attach's wrapper token hash, and its TUI's pid and start time. */
   readonly token_hash: string | null;
   readonly pid: number | null;
   readonly process_start: string | null;
   readonly requested_by: RequestedBy;
-  /** The Rex block the Attach was asked from. */
+  /** The Rex block the attach was asked from. */
   readonly origin: string | null;
   readonly focus: number;
-  /** 1: `regent attach --here` runs the TUI, so no Layout opens. */
+  /** 1: `regent attach --here` runs the TUI, so no layout opens. */
   readonly here: number;
-  /** The Hook that asked for the Attach, as a JSON principal, so its depth carries on. */
+  /** The hook that asked for the attach, as a JSON principal, so its depth carries on. */
   readonly hook: string | null;
   /** Who asked `regent detach` to close the TUI, once one has. */
   readonly closing_by: RequestedBy | null;
-  /** The Hook that asked to close it, as a JSON principal. */
+  /** The hook that asked to close it, as a JSON principal. */
   readonly closing_hook: string | null;
 }
 
@@ -448,8 +448,8 @@ export const make = (sql: SqlClient.SqlClient) => {
       `.pipe(Effect.map((rows) => rows[0]));
 
   /**
-   * The Thread's Attach that took its session from Headless. A shared one (Codex), or one still
-   * waiting for the Headless start to make the session, leaves the Thread Headless, so it is not
+   * The Thread's attach that took its session from headless. A shared one (Codex), or one still
+   * waiting for the headless start to make the session, leaves the Thread headless, so it is not
    * here.
    */
   const attachment = (threadId: string) =>
@@ -458,13 +458,13 @@ export const make = (sql: SqlClient.SqlClient) => {
       WHERE thread_id = ${threadId} AND shared = 0 AND awaiting_session = 0
     `.pipe(Effect.map((rows) => rows[0]));
 
-  /** The Thread's Attach, shared or not. */
+  /** The Thread's attach, shared or not. */
   const anyAttachment = (threadId: string) =>
     sql<AttachmentRow>`SELECT * FROM attachments WHERE thread_id = ${threadId}`.pipe(
       Effect.map((rows) => rows[0]),
     );
 
-  /** Whether any Message has reached the Thread yet: until one has, its Role block is still due. */
+  /** Whether any Message has reached the Thread yet: until one has, its role block is still due. */
   const anyDelivered = (threadId: string) =>
     sql`
       SELECT 1 FROM messages WHERE thread_id = ${threadId} AND status = 'delivered' LIMIT 1

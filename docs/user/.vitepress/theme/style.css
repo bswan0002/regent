@@ -467,7 +467,7 @@ body {
 }
 
 /* --- Numbered orders ----------------------------------------------------- */
-/* A step heading's number ("## 1. Declare a Project") hangs in the margin,
+/* A step heading's number ("## 1. Declare a project") hangs in the margin,
    so the steps read as numbered clauses down the left edge. */
 
 .vp-doc h2.rg-order {

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Role Hook (post-detach): archive the Thread when you close it. Exit 2: it still
+# Role hook (post-detach): archive the Thread when you close it. Exit 2: it still
 # has work, so regent left it live.
 set -eu
 id=$(jq -r .thread.id)

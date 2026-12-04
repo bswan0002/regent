@@ -1,4 +1,4 @@
-/** Codex's entry in the Harness registry (ADR-0010, ADR-0012). */
+/** Codex's entry in the harness registry (ADR-0010, ADR-0012). */
 import * as Effect from "effect/Effect";
 import type { AppServerFactory } from "./CodexDriver.ts";
 import { configDirAccount } from "../harness/account.ts";
@@ -22,7 +22,7 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
       import("./CodexDriver.ts").then((module) => module.makeCodexDriver({ command })),
     // The app-server's own events report every turn, the user's from an attached TUI included.
     turnLedger: "driver",
-    // An attached TUI is a client of the app-server the Driver drives (ADR-0012).
+    // An attached TUI is a client of the app-server the driver drives (ADR-0012).
     attach: {
       style: "shared",
       // The shared process makes the session (`headless.serve`).
@@ -32,7 +32,7 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
     // regent reads no Codex rollout: the TUI shares the process, whose events say it all.
     transcript: undefined,
     // Codex's queue and turns, by the id regent gives each prompt (#416). Loaded on demand, as
-    // the Driver is: the reader runs an app-server.
+    // the driver is: the reader runs an app-server.
     evidence: (spec) =>
       Effect.promise(() => import("./evidence.ts")).pipe(
         Effect.flatMap((module) =>
@@ -46,12 +46,12 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
     enforcesPermissionModes: true,
     steersWhileAttached: true,
     subagentTool: undefined,
-    // The Driver sends regent's instructions as the thread's developer instructions.
+    // The driver sends regent's instructions as the thread's developer instructions.
     contextReinjection: "driver",
     // Codex sets the calling thread in every model shell (and its root session beside it).
     shellSession: { proof: "CODEX_THREAD_ID", marks: ["CODEX_THREAD_ID", "CODEX_SESSION_ID"] },
     roleLaunch: CODEX_ROLE_LAUNCH,
-    // Attached and Headless share one app-server, so one login (#418, story 33).
+    // Attached and headless share one app-server, so one login (#418, story 33).
     account: configDirAccount("codex", "CODEX_HOME", ".codex"),
     doctor: { checks: codexChecks },
   };

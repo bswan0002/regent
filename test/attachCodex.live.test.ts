@@ -1,22 +1,22 @@
 /**
- * The opt-in contract check for Codex Attach and Detach (#60, ADR-0012): the real CLI, Daemon,
+ * The opt-in contract check for Codex attach and detach (#60, ADR-0012): the real CLI, daemon,
  * Rex, and Codex CLI, on `gpt-6-luna@low`. Never run by default; run it with
  * `REGENT_LIVE=1 vp test run test/attachCodex.live.test.ts`.
  *
  * - `regent new --attach` starts the Thread's app-server and opens `codex resume --remote` on it
- *   in the Project's Rex session.
- * - A Message sent with `regent send` runs Headless on the shared app-server, and its turn shows
+ *   in the project's Rex session.
+ * - A Message sent with `regent send` runs headless on the shared app-server, and its turn shows
  *   in the TUI.
- * - A prompt typed in the TUI counts as the user's; their Esc records an interrupted turn. The Project
+ * - A prompt typed in the TUI counts as the user's; their Esc records an interrupted turn. The project
  *   runs in `manual`, so that turn waits on the user's approval in the TUI until their Esc.
- * - `/quit` Detaches it; the app-server keeps running, and the next Message runs Headless on it.
- * - The Daemon, its app-server, and the Rex session it used are stopped afterwards. The Rex
+ * - `/quit` detaches it; the app-server keeps running, and the next Message runs headless on it.
+ * - The daemon, its app-server, and the Rex session it used are stopped afterwards. The Rex
  *   session closes even when the run is stopped first (`rexScratch.ts`, #358).
  *
- * The Workspace is one fixed folder, `~/Dev/.regent-live-codex` (or `$REGENT_LIVE_CODEX_WORKSPACE`),
+ * The workspace is one fixed folder, `~/Dev/.regent-live-codex` (or `$REGENT_LIVE_CODEX_WORKSPACE`),
  * emptied before each run and kept after it. Codex asks to trust each new folder, and only the user
  * may answer that, once, so runs never add trust entries to `~/.codex/config.toml`. Plain `codex`
- * doesn't ask in a folder outside git; the TUI asks only as a client of an app-server, as Attach
+ * doesn't ask in a folder outside git; the TUI asks only as a client of an app-server, as attach
  * runs it: `codex app-server --listen unix://<sock>`, then `codex --remote unix://<sock> -C <folder>`. The test is skipped while the folder does not exist, and
  * fails rather than answer a trust dialog. A launch may also ask to review the user's changed hooks
  * (Codex spike, Q2 #9); the test answers "Continue without trusting", so it writes no hook trust.
@@ -66,7 +66,7 @@ const alive = (pid: number) => {
   }
 };
 
-describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
+describe.skipIf(!LIVE)("Codex attach and detach, live", () => {
   const stateDir = mkdir(NodeOS.tmpdir(), "rgx-");
   const configDir = mkdir(NodeOS.tmpdir(), "rgxc-");
   const rexSession = `regent-codex-live-${process.pid}`;
@@ -118,7 +118,7 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
       .toBe(true);
   };
 
-  it("joins the running app-server, shares its turns, and Detaches leaving it running", async () => {
+  it("joins the running app-server, shares its turns, and detaches leaving it running", async () => {
     const workspace = NodeFS.realpathSync(WORKSPACE);
     for (const entry of NodeFS.readdirSync(workspace)) {
       NodeFS.rmSync(NodePath.join(workspace, entry), { recursive: true, force: true });
@@ -141,7 +141,7 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
     const block: string = attached.attach.block;
     await tuiReady(block);
 
-    // A Message runs Headless on the shared app-server, and its turn shows in the TUI.
+    // A Message runs headless on the shared app-server, and its turn shows in the TUI.
     const sent = await regent("send", ref, "Reply with just: PONG-HEADLESS");
     expect(sent.outcome).toBe("woke");
     await expect.poll(async () => (await show(ref)).recentTurns[0]?.status, POLL).toBe("completed");
@@ -170,14 +170,14 @@ describe.skipIf(!LIVE)("Codex Attach and Detach, live", () => {
       .toBe("interrupted");
     expect((await show(ref)).recentTurns[0]).toMatchObject({ origin: "human" });
 
-    // /quit Detaches it; the app-server keeps running and its Lease.
+    // /quit detaches it; the app-server keeps running and its lease.
     type(block, "/quit");
     await expect.poll(async () => (await show(ref)).mode, POLL).toBe("headless");
     const detached = await show(ref);
     expect(detached.lease).toMatchObject({ holder: "headless", pid: appServer });
     expect(alive(appServer)).toBe(true);
 
-    // The next Message runs Headless on the same app-server and session.
+    // The next Message runs headless on the same app-server and session.
     await regent("send", ref, "What did you reply to the first message? Reply with just that.");
     await expect.poll(async () => (await show(ref)).recentTurns.length, POLL).toBe(4);
     await expect.poll(async () => (await show(ref)).recentTurns[0].status, POLL).toBe("completed");

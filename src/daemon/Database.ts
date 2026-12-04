@@ -1,5 +1,5 @@
 /**
- * The Daemon's SQLite database: one file in the state directory, WAL mode.
+ * The daemon's SQLite database: one file in the state directory, WAL mode.
  *
  * Follows t3code `apps/server/src/persistence/Sqlite.ts` (worker-thread client, pragma block,
  * statistics reset, damaged-database message) and `persistence/databaseMigrationHead.ts`
@@ -47,7 +47,7 @@ export class DatabaseTooNew extends Schema.TaggedError<DatabaseTooNew>()("Databa
   buildHead: Schema.Number,
 }) {
   override get message(): string {
-    return `The regent database at ${this.databasePath} has schema version ${this.databaseHead}, newer than the ${this.buildHead} this build knows. A newer regent wrote it. Run that regent version, or move the database aside to start fresh.`;
+    return `The Regent database at ${this.databasePath} has schema version ${this.databaseHead}, newer than the ${this.buildHead} this build knows. A newer Regent wrote it. Run that Regent version, or move the database aside to start fresh.`;
   }
 }
 
@@ -65,7 +65,7 @@ export class DatabaseSkipsMigrations extends Schema.TaggedError<DatabaseSkipsMig
   },
 ) {
   override get message(): string {
-    return `The regent database at ${this.databasePath} has run migrations up to ${this.databaseHead} but not ${this.skipped.join(", ")}, which this build has. regent runs only migrations numbered above the highest one a database has run, so it would never run them: a migration was numbered below one that had already run. Run a build whose migrations are numbered in order, or move the database aside to start fresh.`;
+    return `The Regent database at ${this.databasePath} has run migrations up to ${this.databaseHead} but not ${this.skipped.join(", ")}, which this build has. Regent runs only migrations numbered above the highest one a database has run, so it would never run them: a migration was numbered below one that had already run. Run a build whose migrations are numbered in order, or move the database aside to start fresh.`;
   }
 }
 
@@ -74,7 +74,7 @@ export class DatabaseDamaged extends Schema.TaggedError<DatabaseDamaged>()("Data
   cause: Schema.Defect(),
 }) {
   override get message(): string {
-    return `The regent database at ${this.databasePath} is damaged or is not a SQLite database, so the Daemon cannot start. To recover, move that file and any -wal and -shm files next to it out of the folder, or replace them with a backup. regent creates a new database on the next start.`;
+    return `The Regent database at ${this.databasePath} is damaged or is not a SQLite database, so the daemon cannot start. To recover, move that file and any -wal and -shm files next to it out of the folder, or replace them with a backup. Regent creates a new database on the next start.`;
   }
 }
 
@@ -98,7 +98,7 @@ const openError = (databasePath: string) => (cause: unknown) =>
     ? new DatabaseDamaged({ databasePath, cause })
     : new DatabaseOpenError({ databasePath, cause });
 
-/** The writer worker died. It is never replaced, so the Daemon must end and a fresh one start. */
+/** The writer worker died. It is never replaced, so the daemon must end and a fresh one start. */
 export class DatabaseWriterExited extends Schema.TaggedError<DatabaseWriterExited>()(
   "DatabaseWriterExited",
   {
@@ -107,7 +107,7 @@ export class DatabaseWriterExited extends Schema.TaggedError<DatabaseWriterExite
   },
 ) {
   override get message(): string {
-    return `The regent Daemon's database writer for ${this.databasePath} stopped (${this.detail}), so no write can succeed. The Daemon is ending; the next regent command starts a fresh one.`;
+    return `The Regent daemon's database writer for ${this.databasePath} stopped (${this.detail}), so no write can succeed. The daemon is ending; the next Regent command starts a fresh one.`;
   }
 }
 
@@ -119,7 +119,7 @@ export class DatabaseOpenError extends Schema.TaggedError<DatabaseOpenError>()(
   },
 ) {
   override get message(): string {
-    return `Could not open the regent database at ${this.databasePath}: ${String(this.cause)}`;
+    return `Could not open the Regent database at ${this.databasePath}: ${String(this.cause)}`;
   }
 }
 
@@ -177,8 +177,8 @@ const checkHistory = Effect.fnUntraced(function* (databasePath: string) {
 
 /**
  * What an acknowledged commit survives. `power-cut` syncs the WAL to the drive on every commit:
- * the Daemon's setting. `crash` leaves the sync to checkpoints, as SQLite's `synchronous = NORMAL`
- * does in WAL mode, so a commit survives a Daemon crash but not a power cut. Tests use it: their
+ * the daemon's setting. `crash` leaves the sync to checkpoints, as SQLite's `synchronous = NORMAL`
+ * does in WAL mode, so a commit survives a daemon crash but not a power cut. Tests use it: their
  * temporary databases have no power cut to survive, and with `fullfsync` on a busy Mac each
  * commit's sync took 16-20 ms (#266).
  */
@@ -201,10 +201,10 @@ const setup = Effect.fnUntraced(function* (durability: Durability) {
   }>`SELECT COUNT(*) AS count FROM sqlite_schema WHERE type = 'table'`;
   if (tables[0]?.count === 0) yield* sql`PRAGMA auto_vacuum = INCREMENTAL;`;
   yield* sql`PRAGMA journal_mode = WAL;`;
-  // FULL syncs the WAL on every commit, so a commit the Daemon has acknowledged (a turn
-  // boundary a hook reported, say) survives a power cut, not only a Daemon crash. Writes run
+  // FULL syncs the WAL on every commit, so a commit the daemon has acknowledged (a turn
+  // boundary a hook reported, say) survives a power cut, not only a daemon crash. Writes run
   // in the writer worker, so the ~4 ms sync does not block the event loop. NORMAL, in WAL mode,
-  // still keeps every commit through a Daemon crash.
+  // still keeps every commit through a daemon crash.
   if (durability === "power-cut") {
     yield* sql`PRAGMA synchronous = FULL;`;
     // macOS fsync misses drive caches; F_FULLFSYNC flushes them on commit and at checkpoints.
@@ -262,7 +262,7 @@ export const open: (
 
 /**
  * Checks that this build can open the database at `databasePath` and migrate it, without
- * changing it, so `regent daemon restart` refuses before it stops the running Daemon (#210).
+ * changing it, so `regent daemon restart` refuses before it stops the running daemon (#210).
  * With migrations to apply, they run on a copy at `scratchPath`, which is removed after.
  * After t3code's `servicePreflight.ts`, which runs the staged build against the database
  * before an update stops the old server; regent's CLI is that build, so it checks in process.
@@ -283,7 +283,7 @@ export const preflight: (
   });
   yield* Effect.try({
     try: () => {
-      // A consistent copy, taken while the running Daemon keeps writing.
+      // A consistent copy, taken while the running daemon keeps writing.
       const db = new NodeSqlite.DatabaseSync(databasePath, { readOnly: true });
       try {
         db.prepare("VACUUM INTO ?").run(scratchPath);

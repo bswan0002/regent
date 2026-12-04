@@ -2,7 +2,7 @@
 
 # regent detach
 
-Close the Thread's TUI, which Detaches it back to Headless as closing the TUI would: a turn it cut off continues Headless. A Headless Thread is left as it is, so the command is safe to repeat. Run from an agent's shell, it Detaches only that agent's own descendants.
+Close the Thread's TUI, which detaches it back to headless as closing the TUI would: a turn it cut off continues headless. A headless Thread is left as it is, so the command is safe to repeat. Run from an agent's shell, it detaches only that agent's own descendants.
 
 ```sh
 regent detach [flags] <thread>
@@ -12,14 +12,14 @@ regent detach [flags] <thread>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
+| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
 
 ## Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--force` |  | From a Hook: close the TUI even when the human opened it or typed in it. Without it, a Hook's or an agent's Detach of such a TUI leaves it open and exits with code 2. Refused for agents. Off by default. |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--force` |  | From a hook: close the TUI even when the human opened it or typed in it. Without it, a hook's or an agent's detach of such a TUI leaves it open and exits with code 2. Refused for agents. Off by default. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

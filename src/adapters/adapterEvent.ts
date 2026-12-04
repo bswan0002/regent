@@ -1,6 +1,6 @@
 /**
- * What an Attached Thread's Adapter reports about its Harness (#9). Only pi's Adapter reports
- * so far; the Daemon translates its reports for the Turn ledger in `pi/attachedTurns.ts`.
+ * What an attached Thread's adapter reports about its harness (#9). Only pi's adapter reports
+ * so far; the daemon translates its reports for the Turn ledger in `pi/attachedTurns.ts`.
  */
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
@@ -13,7 +13,7 @@ const TurnOutcome = Schema.Literals(["completed", "interrupted", "failed"]);
 
 /**
  * Who stopped an interrupted turn: the user (Esc), or regent for an interrupt-mode Message. An
- * Adapter from before #477 names the user `ben`, which still reads as `human`.
+ * adapter from before #477 names the user `ben`, which still reads as `human`.
  */
 const AbortedBy = Schema.Literals(["human", "regent", "ben"]).pipe(
   Schema.decodeTo(
@@ -42,7 +42,7 @@ export const AdapterEventPayload = Schema.Struct({
       /** The input's source, when input started it: `interactive` is the user typing. */
       source: Schema.optionalKey(Schema.String),
     }),
-    /** The Harness read a pushed delivery into its context. */
+    /** The harness read a pushed delivery into its context. */
     Schema.Struct({ type: Schema.Literal("delivery-read"), deliveryId: Schema.String }),
     /**
      * The TUI moved to another session (pi `/new`, `/resume`, `/fork`). Sent with the previous
@@ -55,7 +55,7 @@ export const AdapterEventPayload = Schema.Struct({
       outcome: TurnOutcome,
       abortedBy: Schema.optionalKey(AbortedBy),
       finalText: Schema.optionalKey(Schema.String),
-      /** Deliveries pushed for the turn that the Harness never read and no longer holds. */
+      /** Deliveries pushed for the turn that the harness never read and no longer holds. */
       dropped: Schema.Array(Schema.String),
     }),
   ]),

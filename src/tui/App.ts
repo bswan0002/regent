@@ -1,13 +1,13 @@
 /**
- * `regent tui` (#54, #161): a live tree of the fleet, scoped to its own Project or every one. One
- * tree per Project, Children under their Parent. A wide terminal gets a row per Thread with its
- * Role, Harness, Mode, turn state, Inbox and held counts, Attention marker, and the Request it
- * serves; a narrow pane gets one compact line per Thread. The footer counts open Attention items,
+ * `regent tui` (#54, #161): a live tree of the fleet, scoped to its own project or every one. One
+ * tree per project, children under their parent. A wide terminal gets a row per Thread with its
+ * role, harness, mode, turn state, inbox and held counts, attention marker, and the Request it
+ * serves; a narrow pane gets one compact line per Thread. The footer counts open attention items,
  * and while any are open the TUI reports Rex Program Status `blocked` (`programStatus.ts`).
  *
- * It is a pure client of the Daemon socket: everything it shows comes from the `fleet` stream
- * (`feed`). Enter or a click Attaches a Thread (`attach`), a click on a Project collapses it, and
- * `v` opens Peek through the Rex executor port (`peek`). Attaching is the only change it makes
+ * It is a pure client of the daemon socket: everything it shows comes from the `fleet` stream
+ * (`feed`). Enter or a click attaches a Thread (`attach`), a click on a project collapses it, and
+ * `v` opens peek through the Rex executor port (`peek`). Attaching is the only change it makes
  * (spec #156, reversing #44). The frame fills the screen (`screen.ts`), so a click's screen row
  * is a frame line.
  *
@@ -52,11 +52,11 @@ export interface AppProps {
   readonly feed: FleetFeed;
   /** Attaches the Thread, resolving with what the status line says. */
   readonly attach: (thread: FleetThread) => Promise<AttachStatus>;
-  /** Opens Peek on the Thread. Resolves with a status line, or rejects with why it did not. */
+  /** Opens peek on the Thread. Resolves with a status line, or rejects with why it did not. */
   readonly peek: (thread: FleetThread) => Promise<string>;
-  /** The TUI's own Project: `--project`, or the one whose directory holds its cwd. */
+  /** The TUI's own project: `--project`, or the one whose directory holds its cwd. */
   readonly home: string | null;
-  /** Start with every Project shown (`--all`); outside any Project, every one is. */
+  /** Start with every project shown (`--all`); outside any project, every one is. */
   readonly all: boolean;
   /** Epoch milliseconds, for the served Requests' ages. */
   readonly now: () => number;
@@ -109,7 +109,7 @@ const toggled = (set: ReadonlySet<string>, id: string, collapse: boolean) => {
   return next;
 };
 
-/** An Attach whose Layout is still running, and may yet fail. */
+/** An attach whose layout is still running, and may yet fail. */
 interface Opening {
   readonly threadId: string;
   /** The `attach-failed` items open when it was asked, which are not its outcome. */
@@ -174,7 +174,7 @@ const COLUMNS = [
   "attention",
 ] as const;
 
-/** An isolated Workspace's branch, and its state unless it is ready; blank for a shared one. */
+/** An isolated workspace's branch, and its state unless it is ready; blank for a shared one. */
 const workspaceOf = (thread: FleetThread) => {
   const { workspace } = thread;
   if (workspace.provider === "shared") return "";
@@ -215,7 +215,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     return () => clearInterval(timer);
   }, [now, refreshMs]);
 
-  // A Layout fails after the Daemon's reply, so its failure arrives as an Attention item.
+  // A layout fails after the daemon's reply, so its failure arrives as an attention item.
   useEffect(() => {
     if (opening === null) return;
     const failed = attachFailures(fleet, opening.threadId).find(
@@ -280,7 +280,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     if (input === "p") {
       if (home === null) {
         return setStatus(
-          "regent tui is not in a Project's directory, so it shows every Project. Run regent tui --project <name> to show one.",
+          "regent tui is not in a project's directory, so it shows every project. Run regent tui --project <name> to show one.",
         );
       }
       setEveryProject((every) => !every);
@@ -303,7 +303,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
     if (key.return) return open(current.thread);
     if (input === "v") {
       const thread = current.thread;
-      setStatus(`Opening Peek on ${thread.name}…`);
+      setStatus(`Opening peek on ${thread.name}…`);
       peek(thread).then(
         (message) => setStatus(message),
         (error: unknown) =>
@@ -380,7 +380,7 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
         h(
           Text,
           { bold: true, wrap: "truncate-end" },
-          `regent · ${project === null ? "all" : projectHeading(project)}${archived ? " +archived" : ""}`,
+          `Regent · ${project === null ? "all" : projectHeading(project)}${archived ? " +archived" : ""}`,
         ),
       ],
       shownRows.map((row) => {
@@ -414,20 +414,20 @@ export const App = ({ feed, attach, peek, home, all, now, refreshMs = 5_000 }: A
       Math.max(HEADINGS[column].length, ...allCells.map((cell) => cell[column].length)),
     ]),
   ) as Record<(typeof COLUMNS)[number], number>;
-  // The Workspace column shows only when some row has an isolated Workspace.
+  // The workspace column shows only when some row has an isolated workspace.
   const shown = COLUMNS.filter(
     (column) => column !== "workspace" || allCells.some((cell) => cell.workspace !== ""),
   );
   const line = (cell: Readonly<Record<keyof Cells, string>>) =>
     shown.map((column) => cell[column].padEnd(widths[column])).join("  ");
 
-  const scope = project === null ? "all Projects" : scopeHeading(project);
+  const scope = project === null ? "all projects" : scopeHeading(project);
   return screen(
     [
       h(
         Text,
         { bold: true, wrap: "truncate-end" },
-        `regent fleet · ${scope}${archived ? " · archived shown" : ""}`,
+        `Regent fleet · ${scope}${archived ? " · archived shown" : ""}`,
       ),
       ...(rows.length === 0
         ? []

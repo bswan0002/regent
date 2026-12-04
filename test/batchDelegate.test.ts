@@ -1,6 +1,6 @@
 /**
- * A Delegate with several targets, sent as one Batch (#146), and the `each` Wake policy, driven
- * over the Daemon socket as the CLI and the Adapters drive it, with fake pi Drivers.
+ * A delegate with several targets, sent as one batch (#146), and the `each` wake policy, driven
+ * over the daemon socket as the CLI and the adapters drive it, with fake pi drivers.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -12,7 +12,7 @@ import {
   single,
 } from "./delegateFixture.ts";
 
-/** A pi Parent with a live process and Adapter. */
+/** A pi parent with a live process and adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
@@ -31,7 +31,7 @@ const fields = (text: string, key: string) =>
     .filter((line) => line.startsWith(`${key}: `))
     .map((line) => line.slice(key.length + 2));
 
-/** A Child's fake pi process once its Request reached it. */
+/** A child's fake pi process once its Request reached it. */
 const childProcess = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(name);
@@ -46,8 +46,8 @@ const ROLES = {
   scout: 'description = "Scouts."\noverridable = ["model"]\n',
 };
 
-describe("a Delegate with several targets", () => {
-  it.effect("creates one Child per target, with the call's fields as defaults", () =>
+describe("a delegate with several targets", () => {
+  it.effect("creates one child per target, with the call's fields as defaults", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ roles: ROLES });
       const parent = yield* piParent(fixture);
@@ -69,7 +69,7 @@ describe("a Delegate with several targets", () => {
       expect(field(reply.text, "wake")).toBe("each");
       expect(fields(reply.text, "thread")).toEqual(["reviewer-1", "mapper", "reviewer-2"]);
       expect(field(reply.text, "next")).toBe(
-        "Each of their Replies will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.",
+        "Each of their Replies will wake you. Do not poll or wait. Continue other work, and end your turn when none is left.",
       );
       const requestIds = fields(reply.text, "request_id");
       expect(new Set(requestIds).size).toBe(3);
@@ -134,7 +134,7 @@ describe("a Delegate with several targets", () => {
       });
       expect(twice).toEqual({
         isError: true,
-        text: 'targets[0] ("twin") and targets[2] ("twin") share a name. Give each Child its own.',
+        text: 'targets[0] ("twin") and targets[2] ("twin") share a name. Give each child its own.',
       });
       const taken = yield* parent.link.delegate({
         task: "Go.",
@@ -173,7 +173,7 @@ describe("a Delegate with several targets", () => {
       const refusals = [
         {
           target: { role: "nobody" },
-          text: 'targets[1]: No Role named "nobody"',
+          text: 'targets[1]: No role named "nobody"',
         },
         {
           target: { role: "reviewer", overrides: { harness: "claude" } },
@@ -197,7 +197,7 @@ describe("a Delegate with several targets", () => {
       }
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual(["lead"]);
       expect(yield* fixture.regent.requests()).toEqual([]);
-      // The human's own Batch may override any Role field.
+      // The human's own batch may override any role field.
       const human = startedBatch(
         (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
@@ -234,13 +234,13 @@ describe("a Delegate with several targets", () => {
       const refused = yield* parent.link.delegate({ task: "More.", targets: [{}, {}] });
       expect(refused).toEqual({
         isError: true,
-        text: "max_live_children (2) refuses this Delegate: you already have 1 live Children (general-1), and its 2 targets would make 3. Archive finished Children (`regent archive <name>`) to make room.",
+        text: "max_live_children (2) refuses this delegate: you already have 1 live children (general-1), and its 2 targets would make 3. Archive finished children (`regent archive <name>`) to make room.",
       });
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual([
         "lead",
         "general-1",
       ]);
-      // The user's own Batch under the same Parent is not limited.
+      // The user's own batch under the same parent is not limited.
       const human = startedBatch(
         (yield* fixture.verbs.human.delegate({
           where: { project: "alpha" },
@@ -253,7 +253,7 @@ describe("a Delegate with several targets", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a list of one target, or one target with wake, is a single Delegate", () =>
+  it.effect("a list of one target, or one target with wake, is a single delegate", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const parent = yield* piParent(fixture);
@@ -261,7 +261,7 @@ describe("a Delegate with several targets", () => {
       expect(field(listed.text, "batch_id")).toBeUndefined();
       expect(field(listed.text, "thread")).toBe("solo");
       expect(field(listed.text, "next")).toBe(
-        "Its Reply will Wake you. Do not poll or wait. Continue other work, and end your turn when none is left.",
+        "Its Reply will wake you. Do not poll or wait. Continue other work, and end your turn when none is left.",
       );
       const human = single(
         (yield* fixture.verbs.human.delegate({
@@ -276,7 +276,7 @@ describe("a Delegate with several targets", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("isolated targets each get their own Workspace and branch", () =>
+  it.effect("isolated targets each get their own workspace and branch", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
       const parent = yield* piParent(fixture);
@@ -299,8 +299,8 @@ describe("a Delegate with several targets", () => {
   );
 });
 
-describe("the each Wake policy", () => {
-  it.effect("each Reply Wakes the Parent as it comes", () =>
+describe("the each wake policy", () => {
+  it.effect("each Reply wakes the parent as it comes", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const parent = yield* piParent(fixture);

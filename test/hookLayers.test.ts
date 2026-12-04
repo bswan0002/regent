@@ -1,8 +1,8 @@
 /**
- * Hook layers and inspection (#176, ADR-0015), driven over the Daemon socket with the fake Hook
- * runner: global, Project, and Role Hooks; a Project's Role entry replacing the global Role's; a
+ * Hook layers and inspection (#176, ADR-0015), driven over the daemon socket with the fake hook
+ * runner: global, project, and role hooks; a project's role entry replacing the global role's; a
  * bad entry disabling only itself; `.regent.toml` refused; `regent hooks`, `regent hooks test`,
- * and the Hook runs `regent show` lists.
+ * and the hook runs `regent show` lists.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes a repo's .regent.toml.
 import * as NodeFS from "node:fs";
@@ -17,7 +17,7 @@ const argvsOf = (fixture: DelegateFixture, threadId: string, event: string) =>
     .filter((run) => run.payload.thread?.id === threadId && run.payload.event === event)
     .map((run) => run.argv.join(" "));
 
-/** Drains, then checks that the Thread's Hooks have finished, as `regent show` records them. */
+/** Drains, then checks that the Thread's hooks have finished, as `regent show` records them. */
 const finished = (fixture: DelegateFixture, threadId: string, count: number) =>
   Effect.gen(function* () {
     yield* fixture.drain();
@@ -33,7 +33,7 @@ const cliOf = (fixture: DelegateFixture) => {
 
 describe("Hook layers", () => {
   it.effect(
-    "global, Project, and Role Hooks all run for one event, in that order, the Role's only for its Threads",
+    "global, project, and role hooks all run for one event, in that order, the role's only for its Threads",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({
@@ -62,7 +62,7 @@ describe("Hook layers", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("pre-start Hooks layer as the rest do: global, Project, then Role", () =>
+  it.effect("pre-start hooks layer as the rest do: global, project, then role", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         config: '[hooks]\npre-start = ["global"]',
@@ -86,7 +86,7 @@ describe("Hook layers", () => {
   );
 
   it.effect(
-    "a Project's [roles.<name>.hooks] entry replaces the global Role's for that event only",
+    "a project's [roles.<name>.hooks] entry replaces the global role's for that event only",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({
@@ -123,7 +123,7 @@ describe("Hook layers", () => {
         project: '[hooks]\npost-create = []\npost-archive = ["project-archive"]',
         roles: { reviewer: 'hooks = "not a table"\nmodel = "pi-model"' },
       });
-      // Neither config.toml nor the Project file nor the Role is disabled.
+      // Neither config.toml nor the project file nor the role is disabled.
       const thread = (yield* fixture.verbs.human.create({
         where: { project: "alpha" },
         name: "t",
@@ -143,12 +143,12 @@ describe("Hook layers", () => {
         {
           file: config,
           key: "hooks.post-turn",
-          problem: expect.stringContaining('"post-turn" is not a Hook event'),
+          problem: expect.stringContaining('"post-turn" is not a hook event'),
         },
         {
           file: config,
           key: "hooks.post-attention.bad name",
-          problem: expect.stringContaining("not a valid Hook name"),
+          problem: expect.stringContaining("not a valid hook name"),
         },
         { file: project, key: "hooks.post-create", problem: expect.stringMatching(/argv/) },
         { file: role, key: "hooks", problem: expect.stringContaining("must be a table") },
@@ -175,11 +175,11 @@ describe("Hook layers", () => {
           file,
           key: "hooks",
           problem: expect.stringContaining(
-            "cannot define Hooks, so cloning a repo, or an agent editing one, never makes regent run its code (ADR-0011)",
+            "cannot define hooks, so cloning a repo, or an agent editing one, never makes Regent run its code (ADR-0011)",
           ),
         },
       ]);
-      // The Workspace settings the file also holds are refused with the same reason.
+      // The workspace settings the file also holds are refused with the same reason.
       const isolated = yield* fixture
         .dispatch("thread.delegate", { project: "alpha", task: "Go.", isolation: "isolated" })
         .pipe(Effect.flip);
@@ -190,8 +190,8 @@ describe("Hook layers", () => {
   );
 });
 
-describe("seeing Hooks", () => {
-  it.effect("regent hooks lists each Hook's event, command, and source, and --json the same", () =>
+describe("seeing hooks", () => {
+  it.effect("regent hooks lists each hook's event, command, and source, and --json the same", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         config: '[hooks]\npost-create = "announce.sh"',
@@ -235,18 +235,18 @@ describe("seeing Hooks", () => {
 
       const human = yield* cli("hooks");
       expect(human.stderr).toBe("");
-      expect(human.stdout).toContain("Hooks in Project alpha:");
+      expect(human.stdout).toContain("Hooks in project alpha:");
       expect(human.stdout).toContain(
         `post-create\n  hook:post-create  ${NodePath.join(fixture.configDir, "announce.sh")}  global: ${config}, hooks.post-create`,
       );
       expect(human.stdout).toContain(
-        `post-archive\n  hook:tidy  tidy --all  Project: ${project}, hooks.post-archive.tidy`,
+        `post-archive\n  hook:tidy  tidy --all  project: ${project}, hooks.post-archive.tidy`,
       );
       expect(human.stdout).toContain(
-        `post-request-end\n  hook:post-request-end  "say done"  Role reviewer: ${role}, hooks.post-request-end`,
+        `post-request-end\n  hook:post-request-end  "say done"  role reviewer: ${role}, hooks.post-request-end`,
       );
 
-      // Outside every Project: global Hooks and global Roles' only.
+      // Outside every project: global hooks and global roles' only.
       const global = yield* fixture.query("hook.list", { cwd: fixture.configDir });
       expect(global.project).toBeNull();
       expect(global.hooks.map((hook) => hook.layer)).toEqual(["global", "role"]);
@@ -308,7 +308,7 @@ describe("seeing Hooks", () => {
       const runs = fixture.hooks.runs.length;
       const human = yield* cliOf(fixture)("hooks", "test", "post-create", "lead");
       expect(human.stdout).toContain(
-        "post-create for lead would run 1 Hook, in this order. Nothing ran.",
+        "post-create for lead would run 1 hook, in this order. Nothing ran.",
       );
       expect(human.stdout).toContain(`  command  created\n  cwd      ${real.cwd}\n  stdin\n    {`);
       yield* fixture.drain();
@@ -316,7 +316,7 @@ describe("seeing Hooks", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("regent show lists recent Hook runs with event, Hook, outcome, and time", () =>
+  it.effect("regent show lists recent hook runs with event, hook, outcome, and time", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
         config: '[hooks.post-create]\nfine = ["fine"]\nbroken = ["broken"]',
@@ -351,7 +351,7 @@ describe("seeing Hooks", () => {
       ]);
       const human = yield* cliOf(fixture)("show", "t");
       expect(human.stdout).toMatch(
-        /recent Hook runs\s*\n\s+\S+ {2}post-create hook:broken failed: exit code 3: no such file\n\s+\S+ {2}post-create hook:fine succeeded/,
+        /recent hook runs\s*\n\s+\S+ {2}post-create hook:broken failed: exit code 3: no such file\n\s+\S+ {2}post-create hook:fine succeeded/,
       );
     }).pipe(Effect.scoped),
   );

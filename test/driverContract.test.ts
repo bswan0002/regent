@@ -1,11 +1,11 @@
 /**
- * The Driver contract (#295): what every Driver does, whichever Harness it runs, so the Daemon's
- * turn and Inbox logic is the same for each. Every row runs against every entry, through the
- * Driver's interface, with the entry's adapter playing the Harness (`driverContract.ts`).
+ * The driver contract (#295): what every driver does, whichever harness it runs, so the daemon's
+ * turn and inbox logic is the same for each. Every row runs against every entry, through the
+ * driver's interface, with the entry's adapter playing the harness (`driverContract.ts`).
  *
- * A Harness's real difference is a fact on its entry, and has a row of its own. The fake Driver
- * the Daemon tests use runs the table made from a real Driver's facts, so it cannot drift from
- * that Driver. Each Driver's own test file keeps only what no other Harness does.
+ * A harness's real difference is a fact on its entry, and has a row of its own. The fake driver
+ * the daemon tests use runs the table made from a real driver's facts, so it cannot drift from
+ * that driver. Each driver's own test file keeps only what no other harness does.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -26,7 +26,7 @@ import { scriptClaude } from "./scriptedClaude.ts";
 import { scriptPi } from "./scriptedPi.ts";
 import { scriptCodex } from "./scriptedCodex.ts";
 
-/** The fake Driver with none of a Harness's traits, as the Daemon tests make it by default. */
+/** The fake driver with none of a harness's traits, as the daemon tests make it by default. */
 const FAKE_DEFAULTS: HarnessFacts = {
   turnStartsOnPrompt: false,
   sharesProcess: false,
@@ -39,50 +39,50 @@ const FAKE_DEFAULTS: HarnessFacts = {
 
 const ENTRIES: ReadonlyArray<DriverEntry> = [
   {
-    name: "the Claude Driver",
+    name: "the Claude driver",
     facts: CLAUDE_FACTS,
     roleArgs: ["--effort", "high"],
     script: scriptClaude,
   },
   {
-    name: "the fake Driver as Claude",
+    name: "the fake driver as Claude",
     facts: CLAUDE_FACTS,
     roleArgs: ["--effort", "high"],
     script: scriptFake(CLAUDE_FACTS),
   },
   {
-    name: "the Codex Driver",
+    name: "the Codex driver",
     facts: CODEX_FACTS,
     roleArgs: ["-c", "model_verbosity=low", "--enable", "unified_exec"],
     script: scriptCodex,
   },
   {
-    name: "the fake Driver as Codex",
+    name: "the fake driver as Codex",
     facts: CODEX_FACTS,
     roleArgs: ["-c", "model_verbosity=low"],
     script: scriptFake(CODEX_FACTS),
   },
   {
-    name: "the pi Driver",
+    name: "the pi driver",
     facts: PI_FACTS,
     roleArgs: ["--thinking", "high"],
     script: scriptPi,
   },
   {
-    name: "the fake Driver as pi",
+    name: "the fake driver as pi",
     facts: PI_FACTS,
     roleArgs: ["--thinking", "high"],
     script: scriptFake(PI_FACTS),
   },
   {
-    name: "the fake Driver with no traits",
+    name: "the fake driver with no traits",
     facts: FAKE_DEFAULTS,
     roleArgs: ["--any", "arg"],
     script: scriptFake(FAKE_DEFAULTS),
   },
 ];
 
-/** The prompt's ref as the Harness names it when its turn ends. */
+/** The prompt's ref as the harness names it when its turn ends. */
 const refsOf = (sent: { readonly ref?: string }) => (sent.ref === undefined ? [] : [sent.ref]);
 
 describe.each(ENTRIES)("$name", (entry) => {
@@ -100,7 +100,7 @@ describe.each(ENTRIES)("$name", (entry) => {
       yield* driver.harness.endTurn("Hello.", refs);
       const ended = yield* events.next("turn-ended");
       expect(ended).toMatchObject({ outcome: "completed", finalText: "Hello." });
-      // A Harness that names the prompts its turn consumed names this one.
+      // A harness that names the prompts its turn consumed names this one.
       expect(ended.promptRefs ?? refs).toEqual(refs);
       yield* process.stop;
       const turns = (yield* events.all).filter(
@@ -110,7 +110,7 @@ describe.each(ENTRIES)("$name", (entry) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("launches with the model and the Role's [launch] args, in a new session", () =>
+  it.effect("launches with the model and the role's [launch] args, in a new session", () =>
     Effect.gen(function* () {
       const driver = yield* entry.script;
       const process = yield* driver.start({ model: "model-7", launchArgs: entry.roleArgs });
@@ -124,7 +124,7 @@ describe.each(ENTRIES)("$name", (entry) => {
   );
 
   it.effect(
-    "with no model asked for, launches with none and reports the one the Harness runs",
+    "with no model asked for, launches with none and reports the one the harness runs",
     () =>
       Effect.gen(function* () {
         const driver = yield* entry.script;
@@ -164,7 +164,7 @@ describe.each(ENTRIES)("$name", (entry) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("steers the running turn, and reports when the Harness reads the steer", () =>
+  it.effect("steers the running turn, and reports when the harness reads the steer", () =>
     Effect.gen(function* () {
       const driver = yield* entry.script;
       const process = yield* driver.start();
@@ -187,14 +187,14 @@ describe.each(ENTRIES)("$name", (entry) => {
       const process = yield* driver.start();
       const events = yield* watchEvents(process);
       const refused = Effect.fail(
-        new DriverError({ operation: "record the send", detail: "the Lease moved on" }),
+        new DriverError({ operation: "record the send", detail: "the lease moved on" }),
       );
       const received = driver.received(0);
       type Received = Effect.Success<typeof received>;
 
       expect(yield* Effect.flip(process.prompt(delivering("Refused.", refused)))).toMatchObject({
         _tag: "DriverError",
-        detail: "the Lease moved on",
+        detail: "the lease moved on",
       });
       let beforePrompt: Received | undefined;
       yield* process.prompt(
@@ -208,14 +208,14 @@ describe.each(ENTRIES)("$name", (entry) => {
         ),
       );
       expect(beforePrompt).toEqual({ prompts: [], steers: [] });
-      // The Harness got the prompt after the refused one, and never the refused one.
+      // The harness got the prompt after the refused one, and never the refused one.
       expect((yield* driver.received(1)).prompts).toEqual(["Work."]);
       yield* driver.harness.beginTurn;
       yield* events.next("turn-started");
 
       expect(
         yield* Effect.flip(process.steer(delivering("Refused steer.", refused))),
-      ).toMatchObject({ _tag: "DriverError", detail: "the Lease moved on" });
+      ).toMatchObject({ _tag: "DriverError", detail: "the lease moved on" });
       let beforeSteer: Received | undefined;
       yield* process.steer(
         delivering(
@@ -233,7 +233,7 @@ describe.each(ENTRIES)("$name", (entry) => {
   );
 
   it.effect(
-    `reports a prompt or steer the Harness refuses after its send as InputRefused, and keeps the process: ${entry.facts.answersWrites}`,
+    `reports a prompt or steer the harness refuses after its send as InputRefused, and keeps the process: ${entry.facts.answersWrites}`,
     () =>
       Effect.gen(function* () {
         const driver = yield* entry.script;
@@ -271,7 +271,7 @@ describe.each(ENTRIES)("$name", (entry) => {
     { case: "never answers", breaks: false },
     { case: "loses its transport", breaks: true },
   ])(
-    `fails a prompt after its send, not as a refusal, when the Harness $case: ${entry.facts.answersWrites}`,
+    `fails a prompt after its send, not as a refusal, when the harness $case: ${entry.facts.answersWrites}`,
     ({ breaks }) =>
       Effect.gen(function* () {
         const driver = yield* entry.script;
@@ -316,7 +316,7 @@ describe.each(ENTRIES)("$name", (entry) => {
         expect(yield* driver.promptIds).toEqual(
           promptId === undefined ? [] : [promptId(work.deliveryId), promptId(change.deliveryId)],
         );
-        // The Tracker matches the Harness's events to the delivery by this same id.
+        // The Tracker matches the harness's events to the delivery by this same id.
         if (promptId !== undefined) {
           expect([sent.ref, steered.ref]).toEqual(yield* driver.promptIds);
         }
@@ -382,7 +382,7 @@ describe.each(ENTRIES)("$name", (entry) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("answers a question in a Thread with no Parent at once, and reports it", () =>
+  it.effect("answers a question in a Thread with no parent at once, and reports it", () =>
     Effect.gen(function* () {
       const driver = yield* entry.script;
       const lead = yield* driver.start();
@@ -400,7 +400,7 @@ describe.each(ENTRIES)("$name", (entry) => {
       const process = yield* driver.start();
       const events = yield* watchEvents(process);
       yield* process.prompt(delivering("Work."));
-      // The Harness says nothing before the process stops.
+      // The harness says nothing before the process stops.
       yield* process.stop;
       const started = (yield* events.all).some((event) => event.type === "turn-started");
       expect(started).toBe(entry.facts.turnStartsOnPrompt);
@@ -408,7 +408,7 @@ describe.each(ENTRIES)("$name", (entry) => {
   );
 
   it.effect(
-    `sends a Child's own question to regent_ask: ${entry.facts.redirectsChildQuestions}`,
+    `sends a child's own question to regent_ask: ${entry.facts.redirectsChildQuestions}`,
     () =>
       Effect.gen(function* () {
         const driver = yield* entry.script;

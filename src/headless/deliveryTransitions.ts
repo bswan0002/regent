@@ -15,33 +15,33 @@ export type DeliveryStatus = DeliveryRow["status"];
 interface Transition {
   readonly from: ReadonlyArray<DeliveryStatus>;
   readonly to: DeliveryStatus;
-  /** The delivery's Messages go back to the Inbox, in their arrival slots. */
+  /** The delivery's Messages go back to the inbox, in their arrival slots. */
   readonly requeues: boolean;
 }
 
 export const DELIVERY_TRANSITIONS = {
   /**
-   * The send: the Driver is about to write the prompt to the Harness (`delivery.send`, #412).
-   * The command also requires that the receiving process still holds the Lease.
+   * The send: the driver is about to write the prompt to the harness (`delivery.send`, #412).
+   * The command also requires that the receiving process still holds the lease.
    */
   send: { from: ["scheduled"], to: "sent", requeues: false },
-  /** The Harness consumed the prompt and starts no turn for it (`DELIVERY_CONFIRM`, handled). */
+  /** The harness consumed the prompt and starts no turn for it (`DELIVERY_CONFIRM`, handled). */
   handled: { from: ["sent"], to: "done", requeues: false },
   /**
-   * Evidence of reading: the turn it started began, the Harness read its steer, a turn ended
+   * Evidence of reading: the turn it started began, the harness read its steer, a turn ended
    * having read it, or a hook joined it to the prompt that started a turn.
    */
   read: { from: ["scheduled", "sent"], to: "done", requeues: false },
   /** The retries ran out on errors raised before the send. */
   "retries-exhausted": { from: ["scheduled"], to: "failed", requeues: false },
-  /** Evidence of not reading: the Harness, or the TUI's Adapter, dropped it unread. */
+  /** Evidence of not reading: the harness, or the TUI's adapter, dropped it unread. */
   "input-dropped": { from: ["scheduled", "sent"], to: "cancelled", requeues: true },
   /**
-   * Evidence of not reading: the Harness answered the write with a refusal (pi `success:false`,
+   * Evidence of not reading: the harness answered the write with a refusal (pi `success:false`,
    * a Codex error reply).
    */
   refused: { from: ["sent"], to: "cancelled", requeues: true },
-  /** An Attach takes the session: what Headless never sent goes to the TUI. */
+  /** An attach takes the session: what headless never sent goes to the TUI. */
   attach: { from: ["scheduled"], to: "cancelled", requeues: true },
   /** A Thread stop cancels what is not yet claimed; a claimed one finishes and is interrupted. */
   stop: { from: ["scheduled"], to: "cancelled", requeues: true },
@@ -60,14 +60,14 @@ export const DELIVERY_TRANSITIONS = {
   /** The Thread is archived: its deliveries end with it, and its Messages fail. */
   archive: { from: ["scheduled", "sent"], to: "cancelled", requeues: false },
   /**
-   * Settling (#413): the Harness's record shows it read the delivery, after its process was
+   * Settling (#413): the harness's record shows it read the delivery, after its process was
    * gone or its TUI closed (#414).
    */
   "settled-read": { from: ["sent"], to: "done", requeues: false },
-  /** Settling: the Harness's record shows it never read the delivery. */
+  /** Settling: the harness's record shows it never read the delivery. */
   "settled-unread": { from: ["sent"], to: "cancelled", requeues: true },
   /**
-   * Settling: the Harness's record can't tell, so the Messages go again, marked as a possible
+   * Settling: the harness's record can't tell, so the Messages go again, marked as a possible
    * repeat.
    */
   "settled-unknown": { from: ["sent"], to: "cancelled", requeues: true },
@@ -75,7 +75,7 @@ export const DELIVERY_TRANSITIONS = {
 
 export type DeliveryCause = keyof typeof DELIVERY_TRANSITIONS;
 
-/** A cause that puts a delivery's Messages back in the Inbox. */
+/** A cause that puts a delivery's Messages back in the inbox. */
 export type RequeueCause = {
   [Cause in DeliveryCause]: (typeof DELIVERY_TRANSITIONS)[Cause]["requeues"] extends true
     ? Cause

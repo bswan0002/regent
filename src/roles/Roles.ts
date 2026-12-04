@@ -1,27 +1,27 @@
 /**
- * Role resolution (#44, "Roles"): the presets a Thread starts from.
+ * Role resolution (#44, "roles"): the presets a Thread starts from.
  *
- * A Role comes from up to two layers, read on every use like the rest of the user's config:
+ * A role comes from up to two layers, read on every use like the rest of the user's config:
  * - global: `<configDir>/roles/<name>.toml`;
- * - Project: a `[roles.<name>]` table in the Project file, which overrides the global Role key
- *   by key, or defines a Role only that Project has.
- * The built-in `general` Role is the bottom layer of `general` unless a global file defines it.
+ * - Project: a `[roles.<name>]` table in the project file, which overrides the global role key
+ *   by key, or defines a role only that project has.
+ * The built-in `general` role is the bottom layer of `general` unless a global file defines it.
  *
- * A field a Role leaves out falls back, at creation, to the Creator's (a Thread's Harness, model,
- * and Permission mode, unless it creates in another Project or under another Parent), then the
- * Project's `[defaults]`, then regent's own. A model nothing names is the Harness's own default
- * (#245): the Thread records the one its Harness reports running. `[launch]` is a single field:
- * a Project table that sets it replaces the global one whole. Its shape is the Harness's
+ * A field a role leaves out falls back, at creation, to the creator's (a Thread's harness, model,
+ * and permission mode, unless it creates in another project or under another parent), then the
+ * project's `[defaults]`, then regent's own. A model nothing names is the harness's own default
+ * (#245): the Thread records the one its harness reports running. `[launch]` is a single field:
+ * a project table that sets it replaces the global one whole. Its shape is the harness's
  * (`HarnessDefinition.roleLaunch`, ADR-0010).
  *
- * As in `../config/Config.ts`: unknown keys are errors, and a bad layer disables only its Role,
- * with the file, key, and problem. The check that needs the Harness (`[launch]`) runs when
- * the Role names its Harness; one that inherits its Harness is checked at creation.
+ * As in `../config/Config.ts`: unknown keys are errors, and a bad layer disables only its role,
+ * with the file, key, and problem. The check that needs the harness (`[launch]`) runs when
+ * the role names its harness; one that inherits its harness is checked at creation.
  *
- * Prior art: t3code has no Role (its `role` enum adds one prompt line), so this is regent's own
- * design (#44, "Roles"; #1's out-of-scope note).
+ * Prior art: t3code has no role (its `role` enum adds one prompt line), so this is regent's own
+ * design (#44, "roles"; #1's out-of-scope note).
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Role files are read synchronously on every use, as Config is.
+// @effect-diagnostics nodeBuiltinImport:off -- role files are read synchronously on every use, as Config is.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
@@ -38,11 +38,11 @@ import {
 
 export const GENERAL_ROLE = "general";
 
-/** Where a Thread works: the Creator's Workspace, or one of its own (Workspace providers). */
+/** Where a Thread works: the creator's workspace, or one of its own (workspace providers). */
 export const Isolation = Schema.Literals(["shared", "isolated"]);
 export type Isolation = typeof Isolation.Type;
 
-/** The fields a Role may let a Delegate override (`overridable`). */
+/** The fields a role may let a delegate override (`overridable`). */
 const OVERRIDABLE_FIELDS = ["harness", "model", "permission_mode", "isolation", "layout"] as const;
 export type OverridableField = (typeof OVERRIDABLE_FIELDS)[number];
 
@@ -54,12 +54,12 @@ const RoleFile = Schema.Struct({
   model: Schema.optionalKey(NonEmptyString),
   permission_mode: Schema.optionalKey(PermissionMode),
   isolation: Schema.optionalKey(Isolation),
-  /** A Layout command, as a Project's `layout`: paths are absolute, `~/`, or relative to the Project root. */
+  /** A layout command, as a project's `layout`: paths are absolute, `~/`, or relative to the project root. */
   layout: Schema.optionalKey(Config.LayoutValue),
   /** Standing instructions, sent as a `<regent-role>` block ahead of the first Message. */
   instructions: Schema.optionalKey(Schema.String),
   overridable: Schema.optionalKey(Schema.Array(Schema.Literals(OVERRIDABLE_FIELDS))),
-  /** Harness-specific: checked against the Harness's `roleLaunch` Schema. */
+  /** Harness-specific: checked against the harness's `roleLaunch` Schema. */
   launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   /** Read entry by entry, and event by event across layers, by `../hooks/hookConfig.ts`. */
   hooks: Schema.optionalKey(Schema.Unknown),
@@ -67,7 +67,7 @@ const RoleFile = Schema.Struct({
 type RoleFile = typeof RoleFile.Type;
 export type RoleField = keyof RoleFile;
 
-/** Where a Role's field came from. */
+/** Where a role's field came from. */
 export type FieldSource = "built-in" | "global" | "project";
 
 export interface FieldValue {
@@ -77,7 +77,7 @@ export interface FieldValue {
   readonly file?: string;
 }
 
-/** A Role disabled by a bad layer. */
+/** A role disabled by a bad layer. */
 export interface RoleProblem extends Config.ConfigProblem {
   readonly role: string;
 }
@@ -85,10 +85,10 @@ export interface RoleProblem extends Config.ConfigProblem {
 const formatRoleProblem = (problem: RoleProblem): string =>
   `Role "${problem.role}" is disabled. ${Config.formatProblem(problem)}`;
 
-/** A Role as `regent roles` lists it: only the fields its layers set, each with its source. */
+/** A role as `regent roles` lists it: only the fields its layers set, each with its source. */
 export interface RoleListing {
   readonly name: string;
-  /** Whether it is the Project's `default_role` (or `general` when the Project names none). */
+  /** Whether it is the project's `default_role` (or `general` when the project names none). */
   readonly default: boolean;
   readonly fields: Readonly<Partial<Record<RoleField, FieldValue>>>;
 }
@@ -99,27 +99,27 @@ export interface RoleList {
   readonly problems: ReadonlyArray<RoleProblem>;
 }
 
-/** A Role resolved for one new Thread: every field concrete. */
+/** A role resolved for one new Thread: every field concrete. */
 export interface ResolvedRole {
   readonly name: string;
   readonly harness: HarnessName;
   readonly model: string | undefined;
   readonly permissionMode: PermissionMode;
-  /** Set when the Role's (or a default) mode was broader than the Creator's and stepped down. */
+  /** Set when the role's (or a default) mode was broader than the creator's and stepped down. */
   readonly steppedDownFrom?: PermissionMode;
   readonly isolation: Isolation;
-  /** The Layout command, or undefined for the Project's Layout. */
+  /** The layout command, or undefined for the project's layout. */
   readonly layout: ReadonlyArray<string> | undefined;
   readonly instructions: string | undefined;
-  /** The Role's `[launch]` table, checked against its Harness. Empty when it sets none. */
+  /** The role's `[launch]` table, checked against its harness. Empty when it sets none. */
   readonly launch: Readonly<Record<string, unknown>>;
 }
 
 /**
  * Who creates the Thread: the user, uncapped; a Thread, whose settings are the defaults and cap; a
- * Hook whose event an agent or regent caused, capped like a Thread but with the user's defaults (#187);
- * or a Thread creating elsewhere, under another Parent (#226) or in another Project (#233), with
- * the user's defaults and capped by the narrower of its mode and the Role's default.
+ * hook whose event an agent or regent caused, capped like a Thread but with the user's defaults (#187);
+ * or a Thread creating elsewhere, under another parent (#226) or in another project (#233), with
+ * the user's defaults and capped by the narrower of its mode and the role's default.
  */
 export type RoleCreator =
   | "human"
@@ -131,7 +131,7 @@ export type RoleCreator =
   | { readonly hook: string; readonly permissionMode: PermissionMode }
   | { readonly elsewhere: true; readonly permissionMode: PermissionMode };
 
-/** Per-Thread choices over the Role's fields: the user's CLI flags, or an agent's overrides. */
+/** Per-Thread choices over the role's fields: the user's CLI flags, or an agent's overrides. */
 export interface RoleOverrides {
   readonly harness?: HarnessName | undefined;
   readonly model?: string | undefined;
@@ -150,23 +150,23 @@ const OVERRIDE_FIELD: Record<keyof RoleOverrides, OverridableField> = {
 
 export interface RoleContext {
   readonly configDir: string;
-  /** The Project the Thread is created in, or undefined to list global Roles only. */
+  /** The project the Thread is created in, or undefined to list global roles only. */
   readonly project: Config.Project | undefined;
   readonly harnesses: HarnessRegistry;
 }
 
 const GENERAL: RoleFile = {
   description:
-    "The Creator's Harness, model, and Permission mode in its own Project, else the Project's, in a shared Workspace. The default Role.",
+    "The creator's harness, model, and permission mode in its own project, else the project's, in a shared workspace. The default role.",
   isolation: "shared",
-  // Everything; the Permission cap still refuses a broader mode.
+  // Everything; the permission cap still refuses a broader mode.
   overridable: [...OVERRIDABLE_FIELDS],
 };
 
 interface Layer {
   readonly source: FieldSource;
   readonly file: string | undefined;
-  /** The dotted key a field sits under in the file: "" for a Role file, `roles.<name>.` in a Project file. */
+  /** The dotted key a field sits under in the file: "" for a role file, `roles.<name>.` in a project file. */
   readonly prefix: string;
   readonly fields: RoleFile;
 }
@@ -179,7 +179,7 @@ interface MergedField extends FieldValue {
 type Merged = Partial<Record<RoleField, MergedField>>;
 
 const invalidName = (name: string) =>
-  `"${name}" is not a valid Role name. Use letters, digits, ".", "_", and "-", starting with a letter or digit.`;
+  `"${name}" is not a valid role name. Use letters, digits, ".", "_", and "-", starting with a letter or digit.`;
 
 const rolesDir = (configDir: string) => NodePath.join(configDir, "roles");
 
@@ -197,10 +197,10 @@ export const globalRoleNames = (configDir: string): Array<string> => {
 };
 
 /**
- * Why `born` is gone (#208). A Role that still sets it gets this, not an unknown-key error.
+ * Why `born` is gone (#208). A role that still sets it gets this, not an unknown-key error.
  */
 const BORN_RETIRED =
-  "regent no longer runs a Claude Thread's first turn in a hidden TUI: on Claude Code 2.1.334, a session's tools follow the process that runs each turn, so that TUI gave its Headless turns nothing. Every Thread is born Headless, or in its TUI when it is Attached before its first turn (`regent new --attach`, or a `pre-start` Hook that Attaches).";
+  "Regent no longer runs a Claude Thread's first turn in a hidden TUI: on Claude Code 2.1.334, a session's tools follow the process that runs each turn, so that TUI gave its headless turns nothing. Every Thread is born headless, or in its TUI when it is attached before its first turn (`regent new --attach`, or a `pre-start` hook that attaches).";
 
 /** The problem with a layer that still sets `born`, at the key that sets it, if it does. */
 const retiredBorn = (fields: unknown): { key: string; problem: string } | undefined => {
@@ -218,7 +218,7 @@ const retiredBorn = (fields: unknown): { key: string; problem: string } | undefi
   return undefined;
 };
 
-/** A Role's layers, bottom first; a problem when one is bad; undefined when no layer defines it. */
+/** A role's layers, bottom first; a problem when one is bad; undefined when no layer defines it. */
 const layersOf = (
   context: RoleContext,
   name: string,
@@ -306,7 +306,7 @@ const problemAt = (
   problem,
 });
 
-/** The check that needs the Harness: `[launch]` against `harness`. */
+/** The check that needs the harness: `[launch]` against `harness`. */
 const checkAgainstHarness = (
   name: string,
   merged: Merged,
@@ -326,7 +326,7 @@ const checkAgainstHarness = (
       return problemAt(
         name,
         launch,
-        `${decoded.problem.problem} (the ${harness} Harness's [launch] settings)`,
+        `${decoded.problem.problem} (the ${harness} harness's [launch] settings)`,
         decoded.problem.key === undefined ? "" : `.${decoded.problem.key}`,
       );
     }
@@ -334,7 +334,7 @@ const checkAgainstHarness = (
   return undefined;
 };
 
-/** The Role's merged fields, or why it is disabled, or undefined when no layer defines it. */
+/** The role's merged fields, or why it is disabled, or undefined when no layer defines it. */
 const loadRole = (context: RoleContext, name: string): Merged | RoleProblem | undefined => {
   const layers = layersOf(context, name);
   if (layers === undefined || "problem" in layers) return layers;
@@ -354,11 +354,11 @@ const loadRole = (context: RoleContext, name: string): Merged | RoleProblem | un
   return merged;
 };
 
-/** The Role a Delegate starts from when it names none. */
+/** The role a delegate starts from when it names none. */
 const defaultRoleName = (project: Config.Project | undefined): string =>
   project?.defaultRole ?? GENERAL_ROLE;
 
-/** Every Role the Project can use, with field provenance, and every disabled Role's problem. */
+/** Every role the project can use, with field provenance, and every disabled role's problem. */
 export const listRoles = (context: RoleContext): RoleList => {
   const project = context.project;
   const names = new Set([
@@ -378,7 +378,7 @@ export const listRoles = (context: RoleContext): RoleList => {
     }
     const fields: Partial<Record<RoleField, FieldValue>> = {};
     for (const [field, entry] of Object.entries(loaded) as Array<[RoleField, MergedField]>) {
-      // `regent hooks` lists Hooks, merged event by event rather than as one field.
+      // `regent hooks` lists hooks, merged event by event rather than as one field.
       if (field === "hooks") continue;
       fields[field] = {
         value: entry.value,
@@ -395,21 +395,21 @@ export const listRoles = (context: RoleContext): RoleList => {
       file: project.file,
       key: "default_role",
       problem: disabled
-        ? `names Role "${defaultRole}", which is disabled, so Delegates that name no Role are refused.`
-        : `names Role "${defaultRole}", which no Role file or [roles.${defaultRole}] table defines.`,
+        ? `names role "${defaultRole}", which is disabled, so delegates that name no role are refused.`
+        : `names role "${defaultRole}", which no role file or [roles.${defaultRole}] table defines.`,
     });
   }
   return { defaultRole, roles, problems };
 };
 
 const roleRefusal = (problem: RoleProblem) =>
-  `${formatRoleProblem(problem)} Fix it, or start from another Role.`;
+  `${formatRoleProblem(problem)} Fix it, or start from another role.`;
 
 /**
- * The Role `name` resolved for a new Thread created by `creator` with `overrides`, or why it
- * cannot be: an unknown or disabled Role, an override the Role does not allow an agent, or a
- * mode broader than the Creator's. The user's overrides (`overridesBy: "human"`) are not
- * subject to the Role's `overridable` list, and the user is uncapped.
+ * The role `name` resolved for a new Thread created by `creator` with `overrides`, or why it
+ * cannot be: an unknown or disabled role, an override the role does not allow an agent, or a
+ * mode broader than the creator's. The user's overrides (`overridesBy: "human"`) are not
+ * subject to the role's `overridable` list, and the user is uncapped.
  */
 export const resolveRole = (
   context: RoleContext & {
@@ -425,7 +425,7 @@ export const resolveRole = (
   if (loaded === undefined) {
     const known = listRoles(context).roles.map((role) => role.name);
     return {
-      refused: `No Role named "${name}". Roles here: ${known.join(", ")}. Define one in ${rolesDir(context.configDir)}/${name}.toml${project === undefined ? "" : ` or as [roles.${name}] in ${project.file}`}.`,
+      refused: `No role named "${name}". Roles here: ${known.join(", ")}. Define one in ${rolesDir(context.configDir)}/${name}.toml${project === undefined ? "" : ` or as [roles.${name}] in ${project.file}`}.`,
     };
   }
   if ("problem" in loaded) return { refused: roleRefusal(loaded as RoleProblem) };
@@ -464,10 +464,10 @@ export const resolveRole = (
       refused:
         typeof harnessChecked === "string"
           ? harnessChecked
-          : `Role "${name}" does not fit the ${harness} Harness. ${Config.formatProblem(harnessChecked)}`,
+          : `Role "${name}" does not fit the ${harness} harness. ${Config.formatProblem(harnessChecked)}`,
     };
   }
-  // A same-Harness Creator's model, even none: its Child then runs the Harness default too.
+  // A same-harness creator's model, even none: its child then runs the harness default too.
   const model =
     overrides.model ??
     value<string>("model") ??
@@ -481,19 +481,19 @@ export const resolveRole = (
     fromCreator?.permissionMode ??
     project?.defaults.permissionMode ??
     DEFAULT_PERMISSION_MODE;
-  // Elsewhere the Role's default caps too: the caller may not widen it (#226, #233).
+  // Elsewhere the role's default caps too: the caller may not widen it (#226, #233).
   const cap: { readonly mode: PermissionMode | "human"; readonly is?: string } =
     creator === "human"
       ? { mode: "human" }
       : "hook" in creator
         ? {
             mode: creator.permissionMode,
-            is: `Hook "${creator.hook}"'s cap, set by the Thread whose event led to it`,
+            is: `hook "${creator.hook}"'s cap, set by the Thread whose event led to it`,
           }
         : "elsewhere" in creator
           ? {
               mode: narrowerMode(inherited, creator.permissionMode),
-              is: `the narrower of your mode (${creator.permissionMode}) and Role "${name}"'s default (${inherited})`,
+              is: `the narrower of your mode (${creator.permissionMode}) and role "${name}"'s default (${inherited})`,
             }
           : { mode: creator.permissionMode };
   const capped = capPermissionMode({
@@ -511,7 +511,7 @@ export const resolveRole = (
     const path = Config.layoutPath(layoutValue);
     if (path !== undefined && !NodePath.isAbsolute(path) && project === undefined) {
       return {
-        refused: `Role "${name}"'s layout ${path} is a relative path, and a Thread outside any Project has no Project root to resolve it against. Make it absolute or start it with ~/.`,
+        refused: `Role "${name}"'s layout ${path} is a relative path, and a Thread outside any project has no project root to resolve it against. Make it absolute or start it with ~/.`,
       };
     }
     const resolved = Config.resolveLayout(layoutValue, project?.root ?? "/");
@@ -521,7 +521,7 @@ export const resolveRole = (
         refused:
           overrides.layout === undefined && where !== undefined
             ? roleRefusal(problemAt(name, where, resolved.problem))
-            : `The Layout ${resolved.problem}.`,
+            : `The layout ${resolved.problem}.`,
       };
     }
     layout = resolved.argv;
@@ -544,9 +544,9 @@ export const resolveRole = (
 };
 
 /**
- * The block a Thread's first delivered prompt opens with, carrying its Role's standing
+ * The block a Thread's first delivered prompt opens with, carrying its role's standing
  * instructions (#44, story 87). In the first Message, not Claude's `--append-system-prompt`,
- * which is fixed at birth and absent from an Attached TUI's resume.
+ * which is fixed at birth and absent from an attached TUI's resume.
  */
 export const roleBlock = (role: string, instructions: string): string =>
   `<regent-role name="${role}">\n${instructions}\n</regent-role>`;

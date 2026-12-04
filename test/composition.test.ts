@@ -1,6 +1,6 @@
 /**
- * The Daemon composition (#94): the test world runs the modules production runs, in the same
- * order, so tests exercise the Daemon shape that ships.
+ * The daemon composition (#94): the test world runs the modules production runs, in the same
+ * order, so tests exercise the daemon shape that ships.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- The test joins real database and socket paths.
@@ -78,7 +78,7 @@ describe("the command catalogue", () => {
       for (const operation of catalogue.operations) {
         expect(served.get(operation.name)).toBe(operation);
       }
-      // Which commands are user-only is read from the operations the Daemon registers.
+      // Which commands are user-only is read from the operations the daemon registers.
       const humanOnly = modules.flatMap((module) =>
         Object.entries(module.commands ?? {}).filter(([, handler]) => handler.operation?.humanOnly),
       );
@@ -88,7 +88,7 @@ describe("the command catalogue", () => {
         "wake.budget.reset",
         "workspace.remove",
       ]);
-      // A Hook may send none of those, nor answer a Question or mark the user's Inbox read (ADR-0015).
+      // A hook may send none of those, nor answer a question or mark the user's inbox read (ADR-0015).
       const hookForbidden = modules.flatMap((module) =>
         Object.entries(module.commands ?? {}).filter(
           ([, handler]) => handler.operation?.hookForbidden,

@@ -1,7 +1,7 @@
 /**
  * The git the `wt` preset needs (#82). wt needs git 2.43 or newer, and Apple's `/usr/bin/git`
  * (2.39) fails with it, with an error that does not name git's version. `regent doctor` warns
- * about an old git when a Project uses the preset, and the preset's create command checks the git
+ * about an old git when a project uses the preset, and the preset's create command checks the git
  * first on its PATH before it runs wt, so either names the version and the fix.
  *
  * t3code has no counterpart: it runs its own git and has no wt preset. The version check follows
@@ -16,9 +16,9 @@ import { resolveWorkspaceSettings } from "./workspaceConfig.ts";
 const WT_MIN_GIT_VERSION = "2.43";
 
 export const WT_GIT_FIX =
-  "Put Homebrew's git first on PATH: `brew install git`, put `$(brew --prefix)/bin` before `/usr/bin` in PATH in your shell profile, then run `regent daemon stop` so the next Daemon reads that PATH.";
+  "Put Homebrew's git first on PATH: `brew install git`, put `$(brew --prefix)/bin` before `/usr/bin` in PATH in your shell profile, then run `regent daemon stop` so the next daemon reads that PATH.";
 
-/** Whether the Project's Workspaces come from the wt preset. A settings problem counts as no. */
+/** Whether the project's workspaces come from the wt preset. A settings problem counts as no. */
 export const usesWtPreset = (project: Config.Project): boolean => {
   const resolved = resolveWorkspaceSettings(project);
   return (

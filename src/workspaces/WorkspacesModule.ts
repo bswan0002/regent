@@ -1,17 +1,17 @@
 /**
- * Isolated Workspaces (#53; #44, "Workspace providers" and "Workspace cleanup"): the effects that
- * create and clean up Workspaces through the provider port, the commands they report back with,
+ * Isolated workspaces (#53; #44, "workspace providers" and "workspace cleanup"): the effects that
+ * create and clean up workspaces through the provider port, the commands they report back with,
  * `regent workspace rm`, and the stream clients wait on. See `workspaces.ts` for the lifecycle.
  *
- * Workspace commands and git runs are serialized per Project root with a 10-minute timeout, as
+ * Workspace commands and git runs are serialized per project root with a 10-minute timeout, as
  * t3code's `TaskFolders` serializes layout commands (`layoutLocks`, `LAYOUT_COMMAND_TIMEOUT_MS`,
- * `apps/server/src/workspace/TaskFolders.ts`, commit 73c1866), so concurrent Delegates never race
+ * `apps/server/src/workspace/TaskFolders.ts`, commit 73c1866), so concurrent delegates never race
  * in one repo.
  *
- * A Child whose Workspace could not be made is archived here with `thread.archived` directly,
- * not through `thread.archive`: it never had a process, an Inbox, or effects beyond the one
+ * A child whose workspace could not be made is archived here with `thread.archived` directly,
+ * not through `thread.archive`: it never had a process, an inbox, or effects beyond the one
  * reporting. Its Request fails (`failUnstartedRequests`), told to its requester only in an `all`
- * Batch, since the requester learns of it from the Delegate itself (#149).
+ * batch, since the requester learns of it from the delegate itself (#149).
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -139,7 +139,7 @@ export interface WorkspacesModuleOptions {
   readonly configDir: string;
   /** How long a create or remove may run. Tests shorten it. */
   readonly timeoutMs?: number;
-  /** Extra environment for Workspace commands. Tests put a fake `wt` on PATH with it. */
+  /** Extra environment for workspace commands. Tests put a fake `wt` on PATH with it. */
   readonly commandEnv?: Readonly<Record<string, string>>;
 }
 
@@ -159,13 +159,13 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
 
   const label = (row: Row) => `${row.project}/${row.name}`;
 
-  /** The row's Project as the config has it now, or undefined once it left the config. */
+  /** The row's project as the config has it now, or undefined once it left the config. */
   const projectOf = (row: Row) =>
     Config.load(options.configDir).projects.find((candidate) => candidate.name === row.project);
 
   /**
-   * The Workspace settings to remove with, or why there are none. git-worktree needs no config,
-   * so a Project removed from the config still cleans up its git worktrees.
+   * The workspace settings to remove with, or why there are none. git-worktree needs no config,
+   * so a project removed from the config still cleans up its git worktrees.
    */
   const settingsFor = (
     row: Row,
@@ -183,7 +183,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     }
     const resolved = resolveWorkspaceSettings(project);
     if ("problem" in resolved) return resolved;
-    // The provider that made it removes it, whatever the Project uses now.
+    // The provider that made it removes it, whatever the project uses now.
     if (resolved.settings.provider === row.workspace_provider) return resolved.settings;
     return row.workspace_provider === "git-worktree"
       ? plainGit
@@ -197,7 +197,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
 
   /**
    * Inspect, then remove or keep: the cleanup effect's work. On archive (`explicit` false) it
-   * removes only a clean Workspace whose branch is merged or pushed. The user's `workspace rm` removes
+   * removes only a clean workspace whose branch is merged or pushed. The user's `workspace rm` removes
    * a clean one whatever its branch, and a dirty one only with `force`: regent checks, rather
    * than trusting a remove command to refuse (t3code `storageCleanup`: never force a dirty
    * checkout).
@@ -215,7 +215,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     const recorded =
       row.workspace_checkouts === null ? undefined : decodeCheckouts(row.workspace_checkouts);
     const repos = recorded?.map((checkout) => checkout.repo) ?? project?.repos ?? [];
-    // A Workspace whose creation never finished recorded no checkouts: find them by branch.
+    // A workspace whose creation never finished recorded no checkouts: find them by branch.
     const checkouts = recorded ?? (yield* discoverCheckouts(repos, branch, timeoutMs));
     const creator =
       row.creator === null || row.creator === "human" ? undefined : yield* rowOf(row.creator);
@@ -227,8 +227,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       checkouts,
       branch,
       timeoutMs,
-      // "Merged into the base" (#44): an ancestor of the configured base, of the Repo's own
-      // checkout's HEAD, or of its Creator's checkout's HEAD. The start commit alone would count
+      // "Merged into the base" (#44): an ancestor of the configured base, of the repo's own
+      // checkout's HEAD, or of its creator's checkout's HEAD. The start commit alone would count
       // every branch without commits as merged and every branch with them as not.
       mergeTargets: (repo) => [
         ...base,
@@ -268,7 +268,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     commands: {
       [WORKSPACE_BEGIN]: command(WorkspaceBegin, ({ threadId, payload }) =>
         Effect.gen(function* () {
-          if (threadId === undefined) return yield* reject("A Workspace belongs to a Thread.");
+          if (threadId === undefined) return yield* reject("A workspace belongs to a Thread.");
           const row = yield* rowOf(threadId);
           if (row === undefined || row.workspace_state !== "creating") return {};
           return { effects: [createEffect(threadId, payload.plan)] };
@@ -276,12 +276,12 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       ),
       [WORKSPACE_CREATED]: command(WorkspaceCreated, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
-          if (threadId === undefined) return yield* reject("A Workspace belongs to a Thread.");
+          if (threadId === undefined) return yield* reject("A workspace belongs to a Thread.");
           const row = yield* rowOf(threadId);
           // Reported once already, or never asked for: nothing to do.
           if (row === undefined || row.workspace_state !== "creating") return {};
           if (payload.outcome === "failed") {
-            const reason = `Could not create the Workspace for ${label(row)}: ${payload.reason}`;
+            const reason = `Could not create the workspace for ${label(row)}: ${payload.reason}`;
             const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
             yield* stage([
               newEvent(WorkspaceFailed, { threadId, reason }),
@@ -310,25 +310,25 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       [WORKSPACE_REMOVE]: command(WorkspaceRemove, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined)
-            return yield* reject("Name the Thread whose Workspace to remove.");
+            return yield* reject("Name the Thread whose workspace to remove.");
           const row = yield* rowOf(threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           if (row.workspace_provider === null || row.workspace_provider === "shared") {
             return yield* reject(
-              `${label(row)} works in a shared Workspace (${row.cwd}), which regent never removes.`,
+              `${label(row)} works in a shared workspace (${row.cwd}), which Regent never removes.`,
             );
           }
           if (row.archived_at === null) {
             return yield* reject(
-              `${label(row)} is live and works in ${row.cwd}. Archive it first (\`regent archive ${row.thread_id}\`); archiving removes a clean, merged Workspace by itself.`,
+              `${label(row)} is live and works in ${row.cwd}. Archive it first (\`regent archive ${row.thread_id}\`); archiving removes a clean, merged workspace by itself.`,
             );
           }
           if (!removable(row)) {
-            return yield* reject(`${label(row)}'s Workspace ${row.cwd} is already gone.`);
+            return yield* reject(`${label(row)}'s workspace ${row.cwd} is already gone.`);
           }
           if (row.workspace_state === "removing" || row.workspace_state === "creating") {
             return yield* reject(
-              `${label(row)}'s Workspace is being ${row.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
+              `${label(row)}'s workspace is being ${row.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
             );
           }
           const force = payload.force === true;
@@ -354,7 +354,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
               ...(yield* resolveAttention(
                 sql,
                 { causeKeys: [keptCause(threadId)] },
-                "The Workspace was removed.",
+                "The workspace was removed.",
               )),
             ]);
             return {};
@@ -454,7 +454,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           const row = yield* rowOf(payload.threadId).pipe(Effect.orDie);
           if (row === undefined) return;
           const project = projectOf(row);
-          // The create effect's lock key. A Project gone from the config makes no Workspaces.
+          // The create effect's lock key. A project gone from the config makes no workspaces.
           const outcome = yield* locks
             .withLock(project?.root ?? row.cwd, cleanup(row, project, payload))
             .pipe(
@@ -489,7 +489,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
                 `;
           const row = rows[0];
           if (row === undefined) {
-            return yield* reject(`No Thread "${ref}" has an isolated Workspace.`);
+            return yield* reject(`No Thread "${ref}" has an isolated workspace.`);
           }
           return { ...statusOf(row), thread: label(row) };
         }),

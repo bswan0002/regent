@@ -1,8 +1,8 @@
 /**
- * Per-target Workspace outcomes (#149): an isolated Workspace that cannot be made fails only its
- * own target. The Delegate result reports every target, the failed one's Request ends as failed,
- * and the rest of the Batch keeps working. Driven over the Daemon socket as the CLI and the
- * Adapters drive it, with real git in a temp repo and the scripted `command` provider.
+ * Per-target workspace outcomes (#149): an isolated workspace that cannot be made fails only its
+ * own target. The delegate result reports every target, the failed one's Request ends as failed,
+ * and the rest of the batch keeps working. Driven over the daemon socket as the CLI and the
+ * adapters drive it, with real git in a temp repo and the scripted `command` provider.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Tests write a create script for the command provider.
 import * as NodeFS from "node:fs";
@@ -22,7 +22,7 @@ const fields = (text: string, key: string) =>
     .map((line) => line.slice(key.length + 2));
 
 /**
- * A Project whose `command` provider makes a worktree for every Child but `b`, whose create
+ * A project whose `command` provider makes a worktree for every child but `b`, whose create
  * exits 3 with a message on stderr.
  */
 const failingB = Effect.gen(function* () {
@@ -44,9 +44,9 @@ const failingB = Effect.gen(function* () {
   });
 });
 
-const FAILED_B = "Could not create the Workspace for alpha/b:";
+const FAILED_B = "Could not create the workspace for alpha/b:";
 
-/** A pi Thread with a live process and Adapter, idle after its first turn. */
+/** A pi Thread with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
@@ -57,7 +57,7 @@ const agent = (fixture: DelegateFixture, name: string) =>
     return { thread, process, link };
   });
 
-/** A Child's fake pi process once its Request reached it. */
+/** A child's fake pi process once its Request reached it. */
 const childProcess = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(name);
@@ -67,7 +67,7 @@ const childProcess = (fixture: DelegateFixture, name: string) =>
     return process;
   });
 
-/** The processes of a and c, the two Children whose Workspaces were made. */
+/** The processes of a and c, the two children whose workspaces were made. */
 const workingChildren = (fixture: DelegateFixture) =>
   Effect.forEach(["a", "c"], (name) => childProcess(fixture, name)).pipe(
     Effect.map((processes) => processes as [FakeProcess, FakeProcess]),
@@ -79,7 +79,7 @@ const TARGETS = ["a", "b", "c"].map((name) => ({
   isolation: "isolated" as const,
 }));
 
-describe("a Batch with an isolated Workspace that cannot be made", () => {
+describe("a batch with an isolated workspace that cannot be made", () => {
   it.effect("fails only that target, and the result reports every target", () =>
     Effect.gen(function* () {
       const fixture = yield* failingB;
@@ -97,7 +97,7 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
         .map((line) => line.slice(2).split(":")[0]);
       expect(order).toEqual(["thread", "failed", "thread"]);
 
-      // The other two Children run; b leaves no live Thread.
+      // The other two children run; b leaves no live Thread.
       for (const name of ["a", "c"]) {
         const process = yield* childProcess(fixture, name);
         expect(process.prompts[0]).toContain(`Task ${name}.`);
@@ -133,7 +133,7 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
       expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(
-        `[regent: Your Batch ${batchId} is complete: all 3 of its Requests have ended. Their endings follow.]`,
+        `[regent: Your batch ${batchId} is complete: all 3 of its Requests have ended. Their endings follow.]`,
       );
       expect(prompt).toContain("Result A.");
       expect(prompt).toContain("Result C.");
@@ -145,7 +145,7 @@ describe("a Batch with an isolated Workspace that cannot be made", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("under each, the failure Wakes nobody; each Reply Wakes the requester", () =>
+  it.effect("under each, the failure wakes nobody; each Reply wakes the requester", () =>
     Effect.gen(function* () {
       const fixture = yield* failingB;
       const lead = yield* agent(fixture, "lead");

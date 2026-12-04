@@ -1,6 +1,6 @@
 /**
- * Delivery modes `steer` and `interrupt` for Headless Threads (ticket #8), driven over the
- * Daemon socket as the CLI drives it, with a fake Driver playing the Harness.
+ * Delivery modes `steer` and `interrupt` for headless Threads (ticket #8), driven over the
+ * daemon socket as the CLI drives it, with a fake driver playing the harness.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -14,7 +14,7 @@ import { makeWorld } from "./world.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
-/** How long a Harness may take to acknowledge an interrupt (`Interrupter.ts`). */
+/** How long a harness may take to acknowledge an interrupt (`Interrupter.ts`). */
 const ACK_TIMEOUT_MS = 15_000;
 
 const setup = (options: FakeDriverOptions = {}) =>
@@ -24,7 +24,7 @@ const setup = (options: FakeDriverOptions = {}) =>
       pi: options,
       drivers: ({ pi }) => ({ pi: pi.driver }),
     });
-    /** Queries, and the Daemon commands no verb runs. Verbs run through `verbs` (#249). */
+    /** Queries, and the daemon commands no verb runs. Verbs run through `verbs` (#249). */
     const regent = {
       show: world.regent.show,
       messages: world.regent.messages,
@@ -33,7 +33,7 @@ const setup = (options: FakeDriverOptions = {}) =>
     return { fake: world.pi, regent, verbs: world.verbs, drain: world.drain };
   });
 
-/** A Thread whose Headless process is in a turn started by a first Message. */
+/** A Thread whose headless process is in a turn started by a first Message. */
 const busyThread = (options: FakeDriverOptions = {}) =>
   Effect.gen(function* () {
     const { fake, regent, verbs, drain } = yield* setup(options);
@@ -50,7 +50,7 @@ const busyThread = (options: FakeDriverOptions = {}) =>
   });
 
 describe("steer", () => {
-  it.effect("delivers into the running turn and counts as steered once the Harness reads it", () =>
+  it.effect("delivers into the running turn and counts as steered once the harness reads it", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
 
@@ -88,7 +88,7 @@ describe("steer", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("goes back to the Inbox when the Harness drops it unread", () =>
+  it.effect("goes back to the inbox when the harness drops it unread", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Steer me.", mode: "steer" });
@@ -108,7 +108,7 @@ describe("steer", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("goes back to the Inbox when the Harness refuses it, and runs after the turn", () =>
+  it.effect("goes back to the inbox when the harness refuses it, and runs after the turn", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
       fake.failNextWrites(1, "refused");
@@ -125,7 +125,7 @@ describe("steer", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("stops the process when the Harness never answers it, and settles it on the exit", () =>
+  it.effect("stops the process when the harness never answers it, and settles it on the exit", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
       fake.failNextWrites(1, "after-send");
@@ -133,8 +133,8 @@ describe("steer", () => {
       yield* drain({ advance: true });
       expect(process.steers).toHaveLength(1);
       expect(process.exited).toBe(true);
-      // The world's default verdict is unread: the steer is back in the Inbox, and waits while
-      // the cut turn is continued, so a Harness that fails every write cannot loop.
+      // The world's default verdict is unread: the steer is back in the inbox, and waits while
+      // the cut turn is continued, so a harness that fails every write cannot loop.
       expect(fake.processes).toHaveLength(2);
       const next = fake.latest;
       expect(next.prompts).toEqual([expect.stringContaining("Continue where you left off.")]);
@@ -149,7 +149,7 @@ describe("steer", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is queued for the next turn when the turn ends before the Harness reads it", () =>
+  it.effect("is queued for the next turn when the turn ends before the harness reads it", () =>
     Effect.gen(function* () {
       const { regent, verbs, drain, thread, process } = yield* busyThread();
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Too late.", mode: "steer" });
@@ -164,7 +164,7 @@ describe("steer", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("counts as steered when the Harness echoes it before the steer's own reply", () =>
+  it.effect("counts as steered when the harness echoes it before the steer's own reply", () =>
     Effect.gen(function* () {
       const { regent, verbs, drain, thread, process } = yield* busyThread({
         echoSteersEarly: true,
@@ -192,11 +192,11 @@ describe("steer", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("shows the change of outcome in Peek", () =>
+  it.effect("shows the change of outcome in peek", () =>
     Effect.gen(function* () {
       const { regent, verbs, drain, thread, process } = yield* busyThread();
       const subscribed = yield* Deferred.make<void>();
-      // Peek's events reach the client over the socket, after the Daemon is done: collect them
+      // Peek's events reach the client over the socket, after the daemon is done: collect them
       // until the outcome arrives.
       const peeking = yield* regent.peek(thread.id).pipe(
         Stream.tap(() => Deferred.succeed(subscribed, undefined)),
@@ -278,7 +278,7 @@ describe("steer", () => {
 });
 
 describe("interrupt", () => {
-  it.effect("stops the running turn, then delivers the Inbox in arrival order", () =>
+  it.effect("stops the running turn, then delivers the inbox in arrival order", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread();
       expect(
@@ -295,7 +295,7 @@ describe("interrupt", () => {
       expect(process.interrupts).toBe(1);
       expect(fake.prompts).toHaveLength(1);
 
-      // The Harness ends the turn as it acknowledges.
+      // The harness ends the turn as it acknowledges.
       yield* process.endTurn("interrupted");
       yield* process.handled;
       yield* drain();
@@ -314,13 +314,13 @@ describe("interrupt", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("kills a Harness that never acknowledges, and delivers through a new process", () =>
+  it.effect("kills a harness that never acknowledges, and delivers through a new process", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, thread, process } = yield* busyThread({
         holdInterrupts: true,
       });
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Urgent.", mode: "interrupt" });
-      // The acknowledgement timer starts as the interrupt reaches the Harness.
+      // The acknowledgement timer starts as the interrupt reaches the harness.
       yield* process.interrupted(1);
       const interruptedAt = yield* Clock.currentTimeMillis;
       yield* drain({ held: 1 });
@@ -385,7 +385,7 @@ describe("interrupt", () => {
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Start." });
       yield* drain();
       expect(fake.prompts).toEqual(["Start."]);
-      // Accepted, but the Harness has not started its turn.
+      // Accepted, but the harness has not started its turn.
       expect(
         (yield* verbs.human.send({ to: { ref: thread.id }, body: "Now!", mode: "interrupt" })).sent,
       ).toMatchObject({

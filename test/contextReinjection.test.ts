@@ -1,8 +1,8 @@
 /**
- * Context after compaction and `/clear`, and the Continuation on Detach (#52), driven over the
- * Daemon socket as the Adapters drive it: Claude through the plugin's real hook script, pi
- * through regent's real extension in a fake pi, and Codex through its Driver's compaction
- * report. Delegate guidance in the Adapters' tools and instructions is checked at the tool list.
+ * Context after compaction and `/clear`, and the continuation on detach (#52), driven over the
+ * daemon socket as the adapters drive it: Claude through the plugin's real hook script, pi
+ * through regent's real extension in a fake pi, and Codex through its driver's compaction
+ * report. Delegate guidance in the adapters' tools and instructions is checked at the tool list.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -34,7 +34,7 @@ const piTurn = (
     yield* process.handled;
   });
 
-/** A pi Parent that delegates `task` to a Claude reviewer Child, whose first turn has started. */
+/** A pi parent that delegates `task` to a Claude reviewer child, whose first turn has started. */
 const claudeChild = (fixture: DelegateFixture, task: string) =>
   Effect.gen(function* () {
     const lead = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
@@ -58,13 +58,13 @@ const claudeChild = (fixture: DelegateFixture, task: string) =>
 
 describe("a Claude Thread after compaction", () => {
   it.effect(
-    "gets its Role, the Delegate guidance, its Request, and its open Requests back from the hook",
+    "gets its role, the delegate guidance, its Request, and its open Requests back from the hook",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ roles: { reviewer: REVIEWER_ROLE } });
         const long = `Review the diff.\n${"x".repeat(COMPACT_TASK_CHARS)}TAIL-OF-TASK`;
         const { result, process, hooks } = yield* claudeChild(fixture, long);
-        // The Child delegates on its own: an open outgoing Request.
+        // The child delegates on its own: an open outgoing Request.
         const link = yield* fixture.linkOf(process);
         const sub = yield* link.delegate({
           task: "Check the tests.\nAll of them.",
@@ -160,9 +160,9 @@ describe("a Claude Thread after /clear", () => {
   );
 });
 
-describe("a Claude Thread with an open Batch", () => {
+describe("a Claude Thread with an open batch", () => {
   it.effect(
-    "gets the Batch, its Wake policy, and its open Requests back after compaction and /clear",
+    "gets the batch, its wake policy, and its open Requests back after compaction and /clear",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ roles: { reviewer: REVIEWER_ROLE } });
@@ -178,17 +178,17 @@ describe("a Claude Thread with an open Batch", () => {
         const batchId = /batch_id: (\S+)/.exec(sent.text)![1]!;
         const batch = yield* fixture.regent.batch(batchId);
         const [parser, lexer] = batch.requests;
-        // One Request ends: it is no longer listed, and the Batch still waits on the other.
+        // One Request ends: it is no longer listed, and the batch still waits on the other.
         expect((yield* link.cancel({ request_id: parser!.id })).isError).toBe(false);
         const listed = [
-          `- Batch ${batchId}, wake all: 1 of its 2 Requests is still open. Their Replies Wake you once, when all have ended.`,
+          `- Batch ${batchId}, wake all: 1 of its 2 Requests is still open. Their Replies wake you once, when all have ended.`,
           `  - ${lexer!.id} (delegate) to Thread "lexer": Read the lexer.`,
         ].join("\n");
         const compacted = yield* hooks.sessionStart("compact");
         expect(compacted).toContain(listed);
         expect(compacted).not.toContain(parser!.id);
 
-        yield* hooks.stop("p1", "Waiting on the Batch.");
+        yield* hooks.stop("p1", "Waiting on the batch.");
         yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
         yield* process.handled;
         yield* hooks.fire("SessionEnd", { reason: "clear" });
@@ -198,7 +198,7 @@ describe("a Claude Thread with an open Batch", () => {
 });
 
 describe("a pi Thread", () => {
-  /** A pi Child of an idle pi Parent, Attached so its extension runs in a fake pi. */
+  /** A pi child of an idle pi parent, attached so its extension runs in a fake pi. */
   const attachedChild = Effect.gen(function* () {
     const fixture = yield* setupAttach();
     const { thread: lead } = yield* fixture.idleThread;
@@ -226,11 +226,11 @@ describe("a pi Thread", () => {
       expect(sent.deliverAs).toBe("nextTurn");
       expect(sent.content).toContain("[regent: Your context was compacted.");
       expect(sent.content).toContain(`You are serving Request ${result.requestId}`);
-      expect(sent.content).toContain("regent_delegate starts a subagent as a Child Thread.");
+      expect(sent.content).toContain("regent_delegate starts a subagent as a child Thread.");
     }).pipe(Effect.scoped),
   );
 
-  it.effect("gets its open Batch back after compaction and in a new session", () =>
+  it.effect("gets its open batch back after compaction and in a new session", () =>
     Effect.gen(function* () {
       const { fixture, pi, wrapper, tui } = yield* attachedChild;
       const sent = yield* pi.callTool("regent_delegate", {
@@ -243,10 +243,10 @@ describe("a pi Thread", () => {
       expect(sent.isError).toBe(false);
       const batchId = /batch_id: (\S+)/.exec(sent.text)![1]!;
       const batch = yield* fixture.regent.query("request.get", { requestId: batchId });
-      if (!("requests" in batch)) throw new Error("expected a Batch");
+      if (!("requests" in batch)) throw new Error("expected a batch");
       const [linux, macos] = batch.requests;
       const listed = [
-        `- Batch ${batchId}, wake each: 2 of its 2 Requests are still open. Each Reply Wakes you.`,
+        `- Batch ${batchId}, wake each: 2 of its 2 Requests are still open. Each Reply wakes you.`,
         `  - ${linux!.id} (delegate) to Thread "linux": Check Linux.`,
         `  - ${macos!.id} (delegate) to Thread "macos": Check macOS.`,
       ].join("\n");
@@ -280,7 +280,7 @@ describe("a pi Thread", () => {
 });
 
 describe("a Codex Thread", () => {
-  it.effect("opens its next prompt with the reminder after its Driver reports compaction", () =>
+  it.effect("opens its next prompt with the reminder after its driver reports compaction", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const lead = (yield* fixture.verbs.human.create({
@@ -367,7 +367,7 @@ describe("a re-seeded lost session", () => {
 });
 
 describe("Detach of a Thread that still serves a Request", () => {
-  it.effect("after the user's turn sends exactly one Continuation, whose turn then Replies", () =>
+  it.effect("after the user's turn sends exactly one continuation, whose turn then Replies", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { fake, regent, verbs, drain, processOf } = fixture;
@@ -432,22 +432,22 @@ describe("Detach of a Thread that still serves a Request", () => {
 });
 
 describe("Delegate guidance", () => {
-  it("is in regent_delegate's description and the Adapter instructions, by Harness", () => {
+  it("is in regent_delegate's description and the adapter instructions, by harness", () => {
     const claude = AgentLink.agentTools(CLAUDE_HARNESS.subagentTool);
     const pi = AgentLink.agentTools(PI_HARNESS.subagentTool);
     const delegate = (tools: typeof claude) =>
       tools.find((tool) => tool.name === "regent_delegate")!.description;
-    expect(delegate(claude)).toContain("Use your Harness's own subagent (Agent in the foreground)");
+    expect(delegate(claude)).toContain("Use your harness's own subagent (Agent in the foreground)");
     expect(delegate(claude)).toContain("Never start a background Agent; delegate instead.");
     expect(AgentLink.agentInstructions("Agent")).toContain("Never start a background Agent");
-    expect(delegate(pi)).toContain("regent_delegate starts a subagent as a Child Thread.");
+    expect(delegate(pi)).toContain("regent_delegate starts a subagent as a child Thread.");
     // A bare "use regent_delegate" read as a ban on `regent` in the shell (#278).
     const shell =
-      "A `regent` command in your shell acts as your Thread too: run one when your task, Role, or the human gives it.";
+      "A `regent` command in your shell acts as your Thread too: run one when your task, role, or the human gives it.";
     expect(delegate(pi)).toContain(shell);
     expect(AgentLink.agentInstructions(undefined)).toContain(shell);
     const batchGuidance =
-      "To hand several pieces of work out at once, give `regent_delegate` several targets; `wake: all` Wakes you once with every Reply.";
+      "To hand several pieces of work out at once, give `regent_delegate` several targets; `wake: all` wakes you once with every Reply.";
     for (const text of [
       delegate(claude),
       delegate(pi),

@@ -25,7 +25,7 @@ export const claudeFailure = (error: string | undefined): TurnFailure =>
     ? { class: "unknown" }
     : { class: Object.hasOwn(CLASSES, error) ? CLASSES[error]! : "unknown", label: error };
 
-/** What the Agent SDK said about a failed Headless turn. */
+/** What the Agent SDK said about a failed headless turn. */
 export interface SdkTurnErrors {
   /** The `error` of the turn's last top-level assistant message that had one. */
   readonly error?: string | undefined;
@@ -35,7 +35,7 @@ export interface SdkTurnErrors {
 }
 
 /**
- * A failed Headless turn's failure (#424). The assistant `error` gives the class; when it names
+ * A failed headless turn's failure (#424). The assistant `error` gives the class; when it names
  * none Claude maps, the API status does, and a 429 is a usage limit. A usage limit resets when the
  * turn's last rejected `rate_limit_event` says; an API key's 429 has none, so no reset time.
  * `resetsAt` is in epoch seconds (#419, docs/research/claude-usage-limit-facts-2.1.336.md).

@@ -1,4 +1,4 @@
-/** A fake `rex` CLI, a shell script that records how it was called, for the Rex Layout. */
+/** A fake `rex` CLI, a shell script that records how it was called, for the Rex layout. */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes a fake executable and reads what it recorded.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";

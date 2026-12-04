@@ -1,8 +1,8 @@
 /**
  * Crash recovery and restart (ticket #13), driven over the socket. A crash is taken as an image
- * of the database at a chosen point (`crashImage`): the first Daemon closes, and the next one
+ * of the database at a chosen point (`crashImage`): the first daemon closes, and the next one
  * boots on the database as the crash left it, as t3code's restart tests run two runtimes on one
- * database file. A planned stop is the first Daemon's scope closing, as `regent daemon stop`
+ * database file. A planned stop is the first daemon's scope closing, as `regent daemon stop`
  * closes it.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A child plays a TUI the test ends by its pid, and the database loses an older build's missing watch.
@@ -25,7 +25,7 @@ import { statePaths } from "../src/paths.ts";
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
 
 /**
- * A first Daemon that can crash or stop, then hand over to the next on the same directories.
+ * A first daemon that can crash or stop, then hand over to the next on the same directories.
  * Options apply to both unless the next one says otherwise.
  */
 const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
@@ -38,7 +38,7 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
     return {
       first,
       /**
-       * The first Daemon crashes here: nothing it does after this counts. `beforeClose` lets
+       * The first daemon crashes here: nothing it does after this counts. `beforeClose` lets
        * its fakes go so its scope can close.
        */
       crash: (
@@ -61,7 +61,7 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
     };
   });
 
-/** A Thread whose Headless turn is running. */
+/** A Thread whose headless turn is running. */
 const midTurn = (daemon: Running, body = "Long job.") =>
   Effect.gen(function* () {
     const thread = (yield* daemon.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -78,9 +78,9 @@ const midTurn = (daemon: Running, body = "Long job.") =>
 const openKinds = (items: ReadonlyArray<AttentionItemView>) =>
   items.map((item) => item.kind).sort();
 
-describe("a Daemon that crashed", () => {
+describe("a daemon that crashed", () => {
   it.effect(
-    "ends a Codex Attach, whose TUI lost the app-server it shared, and stays Headless",
+    "ends a Codex attach, whose TUI lost the app-server it shared, and stays headless",
     () =>
       Effect.gen(function* () {
         const daemons = yield* restartable({ harness: "codex" });
@@ -105,7 +105,7 @@ describe("a Daemon that crashed", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("continues a Headless turn it cut, in a new process on the same session", () =>
+  it.effect("continues a headless turn it cut, in a new process on the same session", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
       const { thread, process } = yield* midTurn(daemons.first);
@@ -115,7 +115,7 @@ describe("a Daemon that crashed", () => {
       yield* next.drain();
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.latest.spec.sessionRef).toBe(process.sessionRef);
-      expect(next.fake.prompts[0]).toContain("the regent Daemon ended unexpectedly");
+      expect(next.fake.prompts[0]).toContain("the Regent daemon ended unexpectedly");
       expect(next.fake.prompts[0]).toContain("Continue where you left off.");
       yield* next.fake.latest.startTurn;
       yield* next.fake.latest.handled;
@@ -124,7 +124,7 @@ describe("a Daemon that crashed", () => {
         ["continuation", "open"],
         ["regent", "interrupted"],
       ]);
-      // A crash's Continuation spends a Wake (#1, story 7).
+      // A crash's continuation spends a wake (#1, story 7).
       expect(detail.wakeBudgetLeft).toBe(detail.wakeBudget - 1);
     }).pipe(Effect.scoped),
   );
@@ -139,7 +139,7 @@ describe("a Daemon that crashed", () => {
       ).toMatchObject({
         outcome: "woke",
       });
-      // The deliver effect is running: it waits for the Headless process to start.
+      // The deliver effect is running: it waits for the headless process to start.
       yield* daemons.first.fake.startHeld;
       expect(daemons.first.fake.startsWaiting).toBe(1);
 
@@ -160,7 +160,7 @@ describe("a Daemon that crashed", () => {
   );
 
   it.effect(
-    "mid-handoff, abandons the Attach, keeps the Thread Headless, and continues its turn",
+    "mid-handoff, abandons the attach, keeps the Thread headless, and continues its turn",
     () =>
       Effect.gen(function* () {
         const daemons = yield* restartable();
@@ -188,7 +188,7 @@ describe("a Daemon that crashed", () => {
   );
 
   it.effect(
-    "keeps an Attached Thread whose TUI still runs Attached, and its Adapter reconnects",
+    "keeps an attached Thread whose TUI still runs attached, and its adapter reconnects",
     () =>
       Effect.gen(function* () {
         const daemons = yield* restartable();
@@ -200,9 +200,9 @@ describe("a Daemon that crashed", () => {
         const detail = yield* next.regent.show(thread.id);
         expect(detail.attach).toMatchObject({ status: "running" });
         expect(detail.lease).toMatchObject({ holder: "attached", pid: process.pid });
-        // The TUI's pi extension reconnects to the new Daemon by itself, with backoff.
+        // The TUI's pi extension reconnects to the new daemon by itself, with backoff.
         yield* readOutsideDaemon(
-          "the pi extension's Adapter reconnects, after its real-time backoff",
+          "the pi extension's adapter reconnects, after its real-time backoff",
           next.regent.show(thread.id),
           (detail) => detail.attach?.adapter === true,
         );
@@ -239,7 +239,7 @@ describe("a Daemon that crashed", () => {
       expect(detail.attach).toBeNull();
       expect(detail.lease).toBeNull();
       expect(
-        (yield* next.verbs.human.send({ to: { ref: thread.id }, body: "Back to Headless." })).sent,
+        (yield* next.verbs.human.send({ to: { ref: thread.id }, body: "Back to headless." })).sent,
       ).toMatchObject({
         outcome: "woke",
       });
@@ -249,7 +249,7 @@ describe("a Daemon that crashed", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("watches a running Attach that a build without its watch left behind", () =>
+  it.effect("watches a running attach that a build without its watch left behind", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
       const { first } = daemons;
@@ -259,7 +259,7 @@ describe("a Daemon that crashed", () => {
       yield* first.layout.opened(before + 1);
       const wrapper = first.wrapperFor(first.layout.opens.at(-1)!.request);
       yield* wrapper.ready();
-      // A TUI of the test's own: a child it can end once the next Daemon runs.
+      // A TUI of the test's own: a child it can end once the next daemon runs.
       const tui = yield* Effect.acquireRelease(
         Effect.sync(() => NodeChildProcess.spawn("sleep", ["60"], { stdio: "ignore" })),
         (child) => Effect.sync(() => child.kill()),
@@ -285,7 +285,7 @@ describe("a Daemon that crashed", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("stops a Headless process that outlived it before resuming the session", () =>
+  it.effect("stops a headless process that outlived it before resuming the session", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable({ realProcesses: true });
       yield* Effect.addFinalizer(() => daemons.first.fake.killSurvivors);
@@ -300,7 +300,7 @@ describe("a Daemon that crashed", () => {
       };
 
       const next = yield* daemons.crash({ realProcesses: false });
-      // Recovery is over before the Daemon answers, and the survivor is gone by then.
+      // Recovery is over before the daemon answers, and the survivor is gone by then.
       expect(alive()).toBe(false);
       yield* next.drain();
       expect(next.fake.prompts).toHaveLength(1);
@@ -308,7 +308,7 @@ describe("a Daemon that crashed", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("does not continue a turn whose Approval the crash orphaned", () =>
+  it.effect("does not continue a turn whose approval the crash orphaned", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
       const { thread, process } = yield* midTurn(daemons.first);
@@ -347,7 +347,7 @@ describe("a planned restart", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("charges no Wake when the Continuation's turn starts", () =>
+  it.effect("charges no wake when the continuation's turn starts", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
       const { thread } = yield* midTurn(daemons.first);
@@ -358,7 +358,7 @@ describe("a planned restart", () => {
 
       yield* next.drain();
       expect(next.fake.prompts).toHaveLength(1);
-      expect(next.fake.prompts[0]).toContain("regent was restarted");
+      expect(next.fake.prompts[0]).toContain("Regent was restarted");
       yield* next.fake.latest.startTurn;
       yield* next.fake.latest.handled;
       const after = yield* next.regent.show(thread.id);
@@ -451,7 +451,7 @@ describe("the crash-loop cap", () => {
 
       yield* next.drain();
       expect(next.fake.prompts).toHaveLength(1);
-      expect(next.fake.prompts[0]).toContain("regent was restarted");
+      expect(next.fake.prompts[0]).toContain("Regent was restarted");
       yield* next.fake.latest.startTurn;
       yield* next.fake.latest.handled;
       const after = yield* next.regent.show(thread.id);
@@ -475,7 +475,7 @@ describe("the transcript-tip check on resume", () => {
       return { thread, process };
     });
 
-  it.effect("raises an Attention item when the session was written after regent let it go", () =>
+  it.effect("raises an attention item when the session was written after regent let it go", () =>
     Effect.gen(function* () {
       const daemon = yield* setupAttach();
       const { thread, process } = yield* leftIdle(daemon);
@@ -496,12 +496,12 @@ describe("the transcript-tip check on resume", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("catches a session written while a crashed Daemon was down", () =>
+  it.effect("catches a session written while a crashed daemon was down", () =>
     Effect.gen(function* () {
       const daemons = yield* restartable();
       const { thread, process } = yield* daemons.first.idleThread;
       const lastSeen = yield* Clock.currentTimeMillis;
-      // The Daemon crashes with the idle process holding the Lease. The user runs `claude --resume`
+      // The daemon crashes with the idle process holding the lease. The user runs `claude --resume`
       // on the session during the outage, and regent restarts a minute later.
       yield* TestClock.adjust("1 minute");
       const next = yield* daemons.crash();
@@ -520,7 +520,7 @@ describe("the transcript-tip check on resume", () => {
     Effect.gen(function* () {
       const daemons = yield* restartable();
       const { thread, process } = yield* midTurn(daemons.first);
-      // The Harness writes a turn's prompt row a few milliseconds after regent records the
+      // The harness writes a turn's prompt row a few milliseconds after regent records the
       // turn's start (pi: after `agent_start`; Claude: after `UserPromptSubmit`).
       const promptWritten = (yield* Clock.currentTimeMillis) + 3;
       yield* TestClock.adjust("1 minute");
@@ -552,11 +552,11 @@ describe("the transcript-tip check on resume", () => {
   );
 });
 
-describe("an Attached Claude TUI across a Daemon crash", () => {
+describe("an attached Claude TUI across a daemon crash", () => {
   /**
-   * A Claude Thread Attached in a TUI whose turn the user started. `tuiAlive`: the wrapper reports
+   * A Claude Thread attached in a TUI whose turn the user started. `tuiAlive`: the wrapper reports
    * a TUI that is running; otherwise one whose pid was reused, as a TUI that closed while the
-   * Daemon was down leaves it.
+   * daemon was down leaves it.
    */
   const attachedClaude = (tuiAlive: boolean) =>
     Effect.gen(function* () {
@@ -568,7 +568,7 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
         transcriptOf: (sessionRef) => session({}, sessionRef).transcriptPath(),
       });
       const { first } = daemons;
-      // A first Headless turn, reported by the session's hooks.
+      // A first headless turn, reported by the session's hooks.
       const thread = (yield* first.verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* first.verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       yield* first.drain();
@@ -599,12 +599,12 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
       return { daemons, thread, tui, env };
     });
 
-  it.effect("stays Attached when the TUI still runs, and its channel reconnects", () =>
+  it.effect("stays attached when the TUI still runs, and its channel reconnects", () =>
     Effect.gen(function* () {
       const { daemons, thread, tui, env } = yield* attachedClaude(true);
       const channel = yield* startChannel(env);
       yield* readOutsideDaemon(
-        "the channel server registers as the Thread's Adapter",
+        "the channel server registers as the Thread's adapter",
         daemons.first.regent.show(thread.id),
         (detail) => detail.attach?.adapter === true,
       );
@@ -612,7 +612,7 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
       const next = yield* daemons.crash();
 
       expect((yield* next.regent.show(thread.id)).attach).toMatchObject({ status: "running" });
-      // The channel server reconnects to the new Daemon by itself, with backoff.
+      // The channel server reconnects to the new daemon by itself, with backoff.
       yield* readOutsideDaemon(
         "the channel server reconnects, after its real-time backoff",
         next.regent.show(thread.id),
@@ -633,7 +633,7 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("resumes Headless with a Continuation when the TUI closed mid-turn meanwhile", () =>
+  it.effect("resumes headless with a continuation when the TUI closed mid-turn meanwhile", () =>
     Effect.gen(function* () {
       const { daemons, thread } = yield* attachedClaude(false);
 
@@ -685,7 +685,7 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
         const env = { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId };
         const channel = yield* startChannel(env);
         yield* readOutsideDaemon(
-          "the channel server registers as the Thread's Adapter",
+          "the channel server registers as the Thread's adapter",
           first.regent.show(thread.id),
           (detail) => detail.attach?.adapter === true,
         );
@@ -715,7 +715,7 @@ describe("an Attached Claude TUI across a Daemon crash", () => {
   );
 
   it.effect(
-    "leaves the Thread idle, its Inbox held, when the user pressed Esc before it closed",
+    "leaves the Thread idle, its inbox held, when the user pressed Esc before it closed",
     () =>
       Effect.gen(function* () {
         const { daemons, thread, tui } = yield* attachedClaude(false);

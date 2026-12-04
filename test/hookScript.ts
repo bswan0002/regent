@@ -1,10 +1,10 @@
 /**
- * Runs the Adapter plugin's real hook script (`plugins/regent/hooks/regent-hook.pl`) as Claude
+ * Runs the adapter plugin's real hook script (`plugins/regent/hooks/regent-hook.pl`) as Claude
  * Code runs it.
  *
- * A test waits on the hook's exit for its effect, not on time: the hook exits once the Daemon
- * answers, and the Daemon answers a `claude-hook` call after it commits the event. In
- * production the hook gives up after 1 s, so that a wedged Daemon never holds a turn; under a
+ * A test waits on the hook's exit for its effect, not on time: the hook exits once the daemon
+ * answers, and the daemon answers a `claude-hook` call after it commits the event. In
+ * production the hook gives up after 1 s, so that a wedged daemon never holds a turn; under a
  * loaded machine that budget can run out before the commit, and the test then asserts too
  * soon (#81). `REGENT_HOOK_TIMEOUT` therefore raises it here to just under the test timeout
  * (`testTimeout` in vite.config.ts, 30 s).
@@ -19,7 +19,7 @@ export const HOOK_SCRIPT = NodePath.resolve(
   "../plugins/regent/hooks/regent-hook.pl",
 );
 
-/** Env that makes the hook wait for the Daemon's answer for as long as a test may run. */
+/** Env that makes the hook wait for the daemon's answer for as long as a test may run. */
 export const HOOK_TEST_ENV: Readonly<Record<string, string>> = { REGENT_HOOK_TIMEOUT: "25" };
 
 export interface HookRun {

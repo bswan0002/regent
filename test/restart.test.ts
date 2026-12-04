@@ -1,6 +1,6 @@
 /**
- * A CLI from a newer build restarting an older Daemon (#25). The old and new Daemons run in
- * process with overridden versions; the launcher the CLI uses to stop and start the Daemon is
+ * A CLI from a newer build restarting an older daemon (#25). The old and new daemons run in
+ * process with overridden versions; the launcher the CLI uses to stop and start the daemon is
  * swapped for one that closes and boots them, and records what it did.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -24,8 +24,8 @@ const NEW_BUILD: Versions = { protocol: PROTOCOL_VERSION, build: "bbbbbbb@2000" 
 const NEW_PROTOCOL: Versions = { protocol: PROTOCOL_VERSION + 1, build: "aaaaaaa@1000" };
 
 /**
- * The scope the old Daemon runs in, and a launcher that stops it by closing that scope and
- * starts a Daemon on `next` versions in the test's scope. Boot the old Daemon in `oldScope`.
+ * The scope the old daemon runs in, and a launcher that stops it by closing that scope and
+ * starts a daemon on `next` versions in the test's scope. Boot the old daemon in `oldScope`.
  */
 const restartable = (next: Versions) =>
   Effect.gen(function* () {
@@ -50,7 +50,7 @@ const restartable = (next: Versions) =>
     return { stateDir, oldScope, paths: statePaths(stateDir), launcher, log };
   });
 
-/** An old Daemon with no modules, and a launcher that replaces it with one on `next`. */
+/** An old daemon with no modules, and a launcher that replaces it with one on `next`. */
 const oldDaemon = (options: { readonly next: Versions; readonly old?: Versions }) =>
   Effect.gen(function* () {
     const { stateDir, oldScope, ...rest } = yield* restartable(options.next);
@@ -61,13 +61,13 @@ const oldDaemon = (options: { readonly next: Versions; readonly old?: Versions }
   });
 
 /**
- * An old Daemon with a pi Thread that has been sent a Message, so its process is live, and a
+ * An old daemon with a pi Thread that has been sent a Message, so its process is live, and a
  * launcher that replaces it with one on `next`.
  */
 const busyOldDaemon = (next: Versions = NEW_BUILD) =>
   Effect.gen(function* () {
     const { stateDir, oldScope, ...rest } = yield* restartable(next);
-    // The root outlives the old Daemon's scope.
+    // The root outlives the old daemon's scope.
     const root = yield* tempStateDir;
     const old = yield* makeWorld({
       root,
@@ -93,13 +93,13 @@ const busyOldDaemon = (next: Versions = NEW_BUILD) =>
   });
 
 /**
- * An old Daemon with an idle Codex Thread whose TUI is Attached in shared mode (#60): it holds no
- * Lease, so only the Attach records it (#243). A launcher replaces the Daemon with one on `next`.
+ * An old daemon with an idle Codex Thread whose TUI is attached in shared mode (#60): it holds no
+ * lease, so only the attach records it (#243). A launcher replaces the daemon with one on `next`.
  */
 const codexAttachedOldDaemon = (next: Versions) =>
   Effect.gen(function* () {
     const { stateDir, oldScope, ...rest } = yield* restartable(next);
-    // The root outlives the old Daemon's scope.
+    // The root outlives the old daemon's scope.
     const root = yield* tempStateDir;
     const thread = yield* Effect.gen(function* () {
       const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach({
@@ -132,8 +132,8 @@ const capturingStderr = (lines: Array<string>) =>
 
 const statusOf = (daemon: DaemonClient) => daemon.status;
 
-describe("a CLI newer than the Daemon", () => {
-  it.live("restarts an idle Daemon from an older build and completes the command", () =>
+describe("a CLI newer than the daemon", () => {
+  it.live("restarts an idle daemon from an older build and completes the command", () =>
     Effect.gen(function* () {
       const { paths, launcher, log } = yield* oldDaemon({ next: NEW_BUILD });
 
@@ -145,7 +145,7 @@ describe("a CLI newer than the Daemon", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("restarts an idle Daemon on an older protocol, which refuses its handshake", () =>
+  it.live("restarts an idle daemon on an older protocol, which refuses its handshake", () =>
     Effect.gen(function* () {
       const { paths, launcher, log } = yield* oldDaemon({ next: NEW_PROTOCOL });
 
@@ -157,7 +157,7 @@ describe("a CLI newer than the Daemon", () => {
   );
 
   it.effect(
-    "uses a busy Daemon from an older build on the same protocol as is, and says how to restart it",
+    "uses a busy daemon from an older build on the same protocol as is, and says how to restart it",
     () =>
       Effect.gen(function* () {
         const { fake, paths, launcher, log, threadId } = yield* busyOldDaemon();
@@ -172,9 +172,9 @@ describe("a CLI newer than the Daemon", () => {
         expect(log).toEqual([]);
         expect(daemon.welcome).toMatchObject({ build: "aaaaaaa@1000" });
         expect(stderr).toEqual([
-          "regent: the Daemon runs an older build (aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (bbbbbbb (committed 1970-01-01T00:33:20Z)) and did not restart, because 1 Thread has a Headless turn in progress. Run `regent daemon restart` to move it to the new build.",
+          "regent: the daemon runs an older build (aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (bbbbbbb (committed 1970-01-01T00:33:20Z)) and did not restart, because 1 Thread has a headless turn in progress. Run `regent daemon restart` to move it to the new build.",
         ]);
-        // An Attach wrapper uses it too, but keeps its TUI's pane clear of the line.
+        // An attach wrapper uses it too, but keeps its TUI's pane clear of the line.
         yield* connectOrStart(paths, { client: "wrapper", ...NEW_BUILD }, launcher).pipe(
           capturingStderr(stderr),
         );
@@ -185,7 +185,7 @@ describe("a CLI newer than the Daemon", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses to restart a busy Daemon on an older protocol, and says what to run", () =>
+  it.effect("refuses to restart a busy daemon on an older protocol, and says what to run", () =>
     Effect.gen(function* () {
       const { fake, paths, launcher, log, client } = yield* busyOldDaemon(NEW_PROTOCOL);
       yield* fake.latest.startTurn;
@@ -198,16 +198,16 @@ describe("a CLI newer than the Daemon", () => {
       expect(log).toEqual([]);
       expect(refused._tag).toBe("DaemonRestartBlocked");
       expect(refused.message).toBe(
-        `The regent Daemon runs an older version (protocol ${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION + 1}, build aaaaaaa (committed 1970-01-01T00:16:40Z)), so this CLI cannot use it, and it did not restart, because 1 Thread has a Headless turn in progress. Run \`regent daemon restart\` to restart it anyway: interrupted Headless turns continue in the new Daemon.`,
+        `The Regent daemon runs an older version (protocol ${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION + 1}, build aaaaaaa (committed 1970-01-01T00:16:40Z)), so this CLI cannot use it, and it did not restart, because 1 Thread has a headless turn in progress. Run \`regent daemon restart\` to restart it anyway: interrupted headless turns continue in the new daemon.`,
       );
       expect(refused.message).not.toContain("\n");
-      // The old Daemon still serves a client of its own version.
+      // The old daemon still serves a client of its own version.
       expect(yield* client.status).toMatchObject({ build: "aaaaaaa@1000" });
     }).pipe(Effect.scoped),
   );
 
   it.effect(
-    "refuses to restart a Daemon on an older protocol whose idle Harness has background work pending",
+    "refuses to restart a daemon on an older protocol whose idle harness has background work pending",
     () =>
       Effect.gen(function* () {
         const { fake, paths, launcher, log, client, threadId, drain } =
@@ -225,12 +225,12 @@ describe("a CLI newer than the Daemon", () => {
 
         expect(log).toEqual([]);
         expect(refused.message).toContain(
-          "did not restart, because 1 Thread has Harness background work pending.",
+          "did not restart, because 1 Thread has harness background work pending.",
         );
       }).pipe(Effect.scoped),
   );
 
-  it.live("leaves a Daemon from a newer build or protocol alone", () =>
+  it.live("leaves a daemon from a newer build or protocol alone", () =>
     Effect.gen(function* () {
       const { paths, launcher, log } = yield* oldDaemon({ next: NEW_BUILD });
 
@@ -263,10 +263,10 @@ describe("a CLI newer than the Daemon", () => {
 });
 
 /** Installed builds, which carry the version the build stamped (#399). */
-describe("a CLI and a Daemon from installs", () => {
+describe("a CLI and a daemon from installs", () => {
   const install = (build: string): Versions => ({ protocol: PROTOCOL_VERSION, build });
 
-  it.live("restarts an idle Daemon from an older version, as after `npm i -g`", () =>
+  it.live("restarts an idle daemon from an older version, as after `npm i -g`", () =>
     Effect.gen(function* () {
       const { paths, launcher, log } = yield* oldDaemon({
         old: install("0.1.0"),
@@ -284,7 +284,7 @@ describe("a CLI and a Daemon from installs", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("restarts a local build's Daemon for a release", () =>
+  it.live("restarts a local build's daemon for a release", () =>
     Effect.gen(function* () {
       const { paths, launcher, log } = yield* oldDaemon({
         old: install("0.0.0-local.1900000000+abc1234"),
@@ -297,7 +297,7 @@ describe("a CLI and a Daemon from installs", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("never moves a Daemon from a newer version to an older one", () =>
+  it.live("never moves a daemon from a newer version to an older one", () =>
     Effect.gen(function* () {
       const { paths, launcher, log } = yield* oldDaemon({
         old: install("0.2.0"),
@@ -319,7 +319,7 @@ describe("a CLI and a Daemon from installs", () => {
   );
 
   it.live(
-    "leaves an installed Daemon to a checkout's CLI, and a checkout's Daemon to an install's",
+    "leaves an installed daemon to a checkout's CLI, and a checkout's daemon to an install's",
     () =>
       Effect.gen(function* () {
         const installed = yield* oldDaemon({ old: install("0.1.0"), next: NEW_BUILD });
@@ -343,9 +343,9 @@ describe("a CLI and a Daemon from installs", () => {
   );
 });
 
-describe("a Codex TUI Attached in shared mode to an idle Daemon (#243)", () => {
+describe("a Codex TUI attached in shared mode to an idle daemon (#243)", () => {
   it.effect(
-    "counts as Attached in the handshake, so a CLI on another protocol cannot restart it",
+    "counts as attached in the handshake, so a CLI on another protocol cannot restart it",
     () =>
       Effect.gen(function* () {
         const { paths, launcher, log } = yield* codexAttachedOldDaemon(NEW_PROTOCOL);
@@ -357,7 +357,7 @@ describe("a Codex TUI Attached in shared mode to an idle Daemon (#243)", () => {
         expect(log).toEqual([]);
         expect(refused).toMatchObject({ _tag: "DaemonRestartBlocked", attached: true });
         expect(refused.message).toContain(
-          "did not restart, because 1 Thread is Attached or being Attached.",
+          "did not restart, because 1 Thread is attached or being attached.",
         );
       }).pipe(Effect.scoped),
   );
@@ -377,7 +377,7 @@ describe("a Codex TUI Attached in shared mode to an idle Daemon (#243)", () => {
         activity: { turns: 0, attached: 1, background: 0 },
       });
       expect(stderr).toEqual([
-        expect.stringContaining("did not restart, because 1 Thread is Attached or being Attached."),
+        expect.stringContaining("did not restart, because 1 Thread is attached or being attached."),
       ]);
     }).pipe(Effect.scoped),
   );
@@ -392,7 +392,7 @@ describe("a Codex TUI Attached in shared mode to an idle Daemon (#243)", () => {
 
       expect(log).toEqual([]);
       expect(refused.message).toBe(
-        `regent did not restart the Daemon, which keeps running: it runs protocol ${PROTOCOL_VERSION}, so this CLI cannot ask which of its 1 Attached Thread a restart would Detach. Detach them with that build's \`regent detach\`, or run \`regent daemon stop\` to stop it anyway, then retry.`,
+        `Regent did not restart the daemon, which keeps running: it runs protocol ${PROTOCOL_VERSION}, so this CLI cannot ask which of its 1 attached Thread a restart would detach. Detach them with that build's \`regent detach\`, or run \`regent daemon stop\` to stop it anyway, then retry.`,
       );
     }).pipe(Effect.scoped),
   );
@@ -406,13 +406,13 @@ describe("a Codex TUI Attached in shared mode to an idle Daemon (#243)", () => {
       );
 
       expect(log).toEqual([]);
-      expect(refused.message).toContain("it would end the Attach of alpha/");
+      expect(refused.message).toContain("it would end the attach of alpha/");
     }).pipe(Effect.scoped),
   );
 });
 
-describe("regent daemon restart against a Daemon on another protocol", () => {
-  it.live("restarts it when its handshake reports nothing Attached", () =>
+describe("regent daemon restart against a daemon on another protocol", () => {
+  it.live("restarts it when its handshake reports nothing attached", () =>
     Effect.gen(function* () {
       const { paths, launcher, log } = yield* oldDaemon({ next: NEW_PROTOCOL });
       const plans: Array<RestartPlan> = [];
@@ -439,7 +439,7 @@ describe("regent daemon restart against a Daemon on another protocol", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("refuses to move a Daemon to an older build or protocol", () =>
+  it.live("refuses to move a daemon to an older build or protocol", () =>
     Effect.gen(function* () {
       const { paths, launcher, log } = yield* oldDaemon({ next: NEW_BUILD });
       const restart = (versions: Versions) =>
@@ -448,7 +448,7 @@ describe("regent daemon restart against a Daemon on another protocol", () => {
         );
 
       expect((yield* restart({ protocol: OLD.protocol, build: "ccccccc@999" })).message).toBe(
-        "regent did not restart the Daemon, which keeps running: it runs a newer version (protocol " +
+        "Regent did not restart the daemon, which keeps running: it runs a newer version (protocol " +
           `${PROTOCOL_VERSION}, build aaaaaaa (committed 1970-01-01T00:16:40Z)) than this CLI (protocol ${PROTOCOL_VERSION}, build ccccccc (committed 1970-01-01T00:16:39Z)). Run \`regent daemon restart\` from the checkout or install that runs it.`,
       );
       expect(yield* restart({ protocol: OLD.protocol - 1, build: "ddddddd@9000" })).toMatchObject({
@@ -460,10 +460,10 @@ describe("regent daemon restart against a Daemon on another protocol", () => {
 });
 
 describe("restartBlocker", () => {
-  it("allows a restart only when the Daemon reports no turn, no Attached Thread, and no background work", () => {
+  it("allows a restart only when the daemon reports no turn, no attached Thread, and no background work", () => {
     expect(restartBlocker({ turns: 0, attached: 0, background: 0 })).toBeUndefined();
     expect(restartBlocker({ turns: 2, attached: 1, background: 1 })).toBe(
-      "2 Threads have Headless turns in progress, 1 Thread is Attached or being Attached and 1 Thread has Harness background work pending",
+      "2 Threads have headless turns in progress, 1 Thread is attached or being attached and 1 Thread has harness background work pending",
     );
     expect(restartBlocker(undefined)).toBe("it does not report whether a turn is in progress");
   });

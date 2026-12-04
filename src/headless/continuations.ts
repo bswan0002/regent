@@ -1,9 +1,9 @@
 /**
  * Continuations: when regent resumes a Thread by itself, and with what. A turn cut off by an
- * Attach, a Detach, or a lost process gets a Continuation; a Thread the user left idle mid-Request
- * gets one to finish it; a turn its Account's usage limit cut off gets one when the pause lifts
+ * attach, a detach, or a lost process gets a continuation; a Thread the user left idle mid-Request
+ * gets one to finish it; a turn its account's usage limit cut off gets one when the pause lifts
  * (`accounts.ts`); and the crash-loop cap stops a Thread that keeps losing its process.
- * Delivering one is the Inbox's (`./inbox.ts`).
+ * Delivering one is the inbox's (`./inbox.ts`).
  *
  * Reads read models and returns events and effects. Never writes.
  */
@@ -35,7 +35,7 @@ const CONTINUATION_CAP = 3;
 const CONTINUATION_WINDOW_MS = 5 * 60_000;
 
 /**
- * The loop bound on a paused Account's resume (#418, #426): a Thread whose turn fails at the
+ * The loop bound on a paused account's resume (#418, #426): a Thread whose turn fails at the
  * usage limit right after a known reset this many times in a row, with no completed turn
  * between, stops as the crash-loop cap stops one. A wrong reset time cannot loop forever.
  */
@@ -44,8 +44,8 @@ const USAGE_LIMIT_LOOP_CAP = 3;
 const NOTHING = () => ({ events: [] as Array<NewEvent>, effects: [] as Array<never> });
 
 /**
- * The text of a Continuation, after t3code's `RestartContinuation.ts:39-40`, with where the turn
- * stopped (#1, "Attach / Detach").
+ * The text of a continuation, after t3code's `RestartContinuation.ts:39-40`, with where the turn
+ * stopped (#1, "attach / detach").
  */
 const continuationText = (context: {
   readonly why: string;
@@ -64,12 +64,12 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   const { readModel, threadById, anyAttachment } = Decisions.make(sql);
 
   /**
-   * A Continuation for the cut-off turn, delivered alone so it runs before anything else
+   * A continuation for the cut-off turn, delivered alone so it runs before anything else
    * waiting. Undefined when the turn should not be continued: it is not the Thread's latest, or
-   * it was not cut off (t3code `RestartContinuation.ts:45-139`), or a Continuation a lost
+   * it was not cut off (t3code `RestartContinuation.ts:45-139`), or a continuation a lost
    * process queued for it still waits, to go instead (#122). One this command put back and
    * holds back (`holdBack`) does not count as waiting, by design (#289). It was queued for a
-   * turn an earlier loss cut off, so the turn this loss cut off gets its own Continuation. The
+   * turn an earlier loss cut off, so the turn this loss cut off gets its own continuation. The
    * held one stays away from the process that just died.
    */
   const continuation = Effect.fn("continuations.continuation")(function* (
@@ -98,13 +98,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   });
 
   /**
-   * Whether the Thread's Inbox waits for the user. A paused Account's wait is not theirs: a Continuation
+   * Whether the Thread's inbox waits for the user. A paused account's wait is not theirs: a continuation
    * is still queued during it, and goes out when the pause lifts (#421).
    */
   const heldForHuman = (threadId: string) =>
     inbox.holdOf(threadId).pipe(Effect.map((hold) => hold !== undefined && hold !== "usage-limit"));
 
-  /** Automatic Continuations the Thread had within the cap's window. A limit's resume is free. */
+  /** Automatic continuations the Thread had within the cap's window. A limit's resume is free. */
   const recentContinuations = (threadId: string, now: number) =>
     sql<{ readonly count: number }>`
       SELECT COUNT(*) AS count FROM automatic_continuations
@@ -113,7 +113,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     `.pipe(Effect.map((rows) => Number(rows[0]?.count ?? 0)));
 
   /**
-   * The crash-loop cap, or the usage limit's loop bound (`kind`), stops a Thread: its Inbox is
+   * The crash-loop cap, or the usage limit's loop bound (`kind`), stops a Thread: its inbox is
    * held until the user speaks to it, and the user hears why. Both hold as `crash-loop`.
    */
   const loopStop = Effect.fn("continuations.loopStop")(function* (
@@ -128,13 +128,13 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const held = yield* inbox.hold(threadId, { reason: "crash-loop" });
     const check =
       kind === "crash-loop"
-        ? `Check \`regent show ${label}\` and the Daemon log for why it keeps failing`
-        : `The reset times its Harness reported may be wrong: check the Account's usage, and \`regent show ${label}\``;
+        ? `Check \`regent show ${label}\` and the daemon log for why it keeps failing`
+        : `The reset times its harness reported may be wrong: check the account's usage, and \`regent show ${label}\``;
     const raised = yield* openAttention(sql, commandId, now, {
       kind,
       threadId,
       causeKey: `${kind}:${threadId}`,
-      summary: `${label} ${what}, so regent stopped continuing it. Its cut-off turn and waiting Messages stay where they are.`,
+      summary: `${label} ${what}, so Regent stopped continuing it. Its cut-off turn and waiting Messages stay where they are.`,
       hint: `${check}, then send it a Message (\`regent send ${label} "..."\`), which clears this and lets it run again.`,
     });
     // A dead responder ends the Requests it serves: their requesters hear why (#44, story 35).
@@ -143,7 +143,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       commandId,
       now,
       threadId,
-      `${label} ${what}, so regent stopped continuing it before it replied.`,
+      `${label} ${what}, so Regent stopped continuing it before it replied.`,
     );
     return {
       events: [...held, ...raised.events, ...failed.events],
@@ -153,17 +153,17 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
 
   /**
    * regent resumes a Thread by itself after its process was lost (crash recovery, #13): a
-   * Continuation for the turn that was cut off, or, with no turn to continue, the Messages that
+   * continuation for the turn that was cut off, or, with no turn to continue, the Messages that
    * were on their way when the process went (`resend`, put back by this same command). Neither
-   * runs while an expired Approval waits for the user (amendment 9). A lost process (`daemon-crash`,
-   * `process-exit`) counts against the crash-loop cap; past it the Thread stops, its Inbox held
+   * runs while an expired approval waits for the user (amendment 9). A lost process (`daemon-crash`,
+   * `process-exit`) counts against the crash-loop cap; past it the Thread stops, its inbox held
    * until the user speaks, and the user hears of it. A planned stop (`daemon-stop`) is free: it neither
-   * counts nor spends a Wake (amendment 10; t3code `ProviderRuntimeRecoveryService.ts:1015-1016`).
+   * counts nor spends a wake (amendment 10; t3code `ProviderRuntimeRecoveryService.ts:1015-1016`).
    *
    * Deviation: t3code holds every queued run after a crash and resends only unattended prompts
    * (`ProviderRuntimeRecoveryService.ts:446-457,580-603`). regent resends the Messages whose
    * delivery the crash cut, under the same cap, because a send already told their senders the
-   * Thread woke; Messages still waiting behind a turn go out when the Continuation's turn ends.
+   * Thread woke; Messages still waiting behind a turn go out when the continuation's turn ends.
    */
   const resumeAfterLoss = Effect.fn("continuations.resumeAfterLoss")(function* (
     commandId: string,
@@ -189,11 +189,11 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const waiting = (yield* readModel.inbox(threadId)).filter(
       (row) => deliverable(row) && holdBack?.has(row.message_id) !== true,
     );
-    // A Continuation the last loss already queued goes out again rather than a second one.
+    // A continuation the last loss already queued goes out again rather than a second one.
     const queuedContinuation = waiting.some((row) => row.sender === REGENT_SENDER);
     const turnToContinue = queuedContinuation ? undefined : input.turnId;
     // After a loss, only what was on its way goes again: Messages the last process dropped
-    // unread stay put, so a Harness that dies on every prompt cannot loop. A planned stop put
+    // unread stay put, so a harness that dies on every prompt cannot loop. A planned stop put
     // them back itself, so they go.
     const resends =
       waiting.length > 0 && (planned || queuedContinuation || (input.resend?.size ?? 0) > 0);
@@ -230,11 +230,11 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   });
 
   /**
-   * The Continuation a Detach sends a Thread that the user left idle while it still serves a Request
+   * The continuation a detach sends a Thread that the user left idle while it still serves a Request
    * (#44, story 33), or undefined when none is due: the user's turn was its last, it serves exactly
-   * one Request, and nothing holds it (its Inbox or an expired Approval). It counts against the
+   * one Request, and nothing holds it (its inbox or an expired approval). It counts against the
    * crash-loop cap, and past the cap stops the Thread as a lost process would. It never spends
-   * the Wake budget: the user's visit cut the work short, so it is no unsolicited Wake.
+   * the Wake budget: the user's visit cut the work short, so it is no unsolicited wake.
    *
    * t3code has no counterpart: its user never shares a session with a delegated child.
    */
@@ -259,7 +259,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
         commandId,
         now,
         thread,
-        `needed ${CONTINUATION_CAP + 1} automatic Continuations within ${CONTINUATION_WINDOW_MS / 60_000} minutes, the last to finish its Request after it was Detached`,
+        `needed ${CONTINUATION_CAP + 1} automatic continuations within ${CONTINUATION_WINDOW_MS / 60_000} minutes, the last to finish its Request after it was detached`,
       );
       return { ...stopped, continued: false };
     }
@@ -284,10 +284,10 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   });
 
   /**
-   * The Thread's Account's pause lifted (#421): a Headless Thread whose latest turn failed at the
-   * limit is continued, and anything else delivers what waited. The Continuation is free: it
-   * spends no Wake and the crash-loop cap does not count it. Nothing is continued while the
-   * Thread is Attached, as a TUI continues by itself or the user does (#418, story 20), or with
+   * The Thread's account's pause lifted (#421): a headless Thread whose latest turn failed at the
+   * limit is continued, and anything else delivers what waited. The continuation is free: it
+   * spends no wake and the crash-loop cap does not count it. Nothing is continued while the
+   * Thread is attached, as a TUI continues by itself or the user does (#418, story 20), or with
    * `resume_after_usage_limit` off. A hold that remains (a new pause, the user's stop) waits on.
    */
   const afterUsageLimit = Effect.fn("continuations.afterUsageLimit")(function* (
@@ -321,7 +321,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       commandId,
       threadId,
       continuationText({
-        why: "Your Account hit its usage limit, which cut your turn short. The limit has reset, so you are resuming.",
+        why: "Your account hit its usage limit, which cut your turn short. The limit has reset, so you are resuming.",
         startedAt: DateTime.formatIso(DateTime.makeUnsafe(latest.started_at)),
         lastText: latest.final_text,
       }),
@@ -334,9 +334,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
   });
 
   /**
-   * The Thread's turn failed at its Account's usage limit (#426). A failure counts only in a
-   * Continuation that follows a `usage-limit` failure with a known reset: a fallback pause's
-   * back-off already bounds the rest, and an Attached Thread is never continued.
+   * The Thread's turn failed at its account's usage limit (#426). A failure counts only in a
+   * continuation that follows a `usage-limit` failure with a known reset: a fallback pause's
+   * back-off already bounds the rest, and an attached Thread is never continued.
    */
   const usageLimitFailed = Effect.fn("continuations.usageLimitFailed")(function* (
     commandId: string,
@@ -376,7 +376,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       commandId,
       now,
       thread,
-      `hit its Account's usage limit right after each of ${USAGE_LIMIT_LOOP_CAP} resets in a row`,
+      `hit its account's usage limit right after each of ${USAGE_LIMIT_LOOP_CAP} resets in a row`,
       "usage-limit-loop",
     );
   });

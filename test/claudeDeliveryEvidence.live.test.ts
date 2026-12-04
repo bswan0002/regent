@@ -1,5 +1,5 @@
 /**
- * The live spike for Headless Claude's delivery evidence (#407, spec #406, ADR-0017): the facts
+ * The live spike for headless Claude's delivery evidence (#407, spec #406, ADR-0017): the facts
  * its evidence reader (#415) relies on, proved on the real Claude Code with the Agent SDK's
  * streaming input, on Haiku. Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
@@ -12,11 +12,11 @@
  * - A prompt still queued when the process is killed leaves only a `queue-operation` `enqueue`
  *   row, with no uuid and no `user` row, and a resume doesn't run it.
  *
- * Each uuid is derived from a delivery id, as the Claude Driver derives it, and each case also
+ * Each uuid is derived from a delivery id, as the Claude driver derives it, and each case also
  * asks the evidence reader (`src/claude/evidence.ts`) for its verdict on the real transcript.
  *
- * It drives `query()` itself, as `ClaudeDriver.ts` does, with no Daemon: the facts are Claude's,
- * not regent's, and an assertion on the Driver would hide which side a failure came from.
+ * It drives `query()` itself, as `ClaudeDriver.ts` does, with no daemon: the facts are Claude's,
+ * not regent's, and an assertion on the driver would hide which side a failure came from.
  *
  * Deviation from #407: it runs on the user's Claude login, as every Claude live test does, not a
  * scratch `CLAUDE_CONFIG_DIR`. Claude Code keys its keychain login to the config directory, so a
@@ -47,7 +47,7 @@ const env = scrubbedEnv(process.env);
 const claudePath = () =>
   NodeChildProcess.execFileSync("which", ["claude"], { encoding: "utf8" }).trim();
 
-/** Each uuid's delivery id: the uuid is derived from it, as the Claude Driver derives it. */
+/** Each uuid's delivery id: the uuid is derived from it, as the Claude driver derives it. */
 const deliveryIds = new Map<string, string>();
 const newUuid = () => {
   const deliveryId = NodeCrypto.randomUUID();

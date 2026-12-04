@@ -1,6 +1,6 @@
 /**
- * Plays a Daemon that starts a Harness process and is then killed: it starts, through the
- * watched-process module, a stand-in that ignores its pipes closing as a real Harness does,
+ * Plays a daemon that starts a harness process and is then killed: it starts, through the
+ * watched-process module, a stand-in that ignores its pipes closing as a real harness does,
  * prints its pid, and waits. The test SIGKILLs this process. argv[2] is the cleanup directory.
  */
 import * as Effect from "effect/Effect";

@@ -138,7 +138,7 @@ describe("regent <name> with regent-<name> on PATH", () => {
 
     const run = await runCli(["daemon", "stop"], env);
 
-    expect(run).toEqual({ code: 0, stdout: "regent Daemon is not running.\n", stderr: "" });
+    expect(run).toEqual({ code: 0, stdout: "Regent daemon is not running.\n", stderr: "" });
   });
 });
 

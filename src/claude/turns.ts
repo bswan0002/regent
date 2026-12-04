@@ -1,29 +1,29 @@
 /**
- * Claude's two reports of its turns, translated for the Turn ledger (#96, ADR-0007): the Adapter
- * plugin's hooks, and a Headless process's SDK `result`. The rules are
+ * Claude's two reports of its turns, translated for the Turn ledger (#96, ADR-0007): the adapter
+ * plugin's hooks, and a headless process's SDK `result`. The rules are
  * `../headless/TurnLedger.ts`'s; this file states only what each report means.
  *
  * Hooks (#5): `UserPromptSubmit` opens a turn keyed by `prompt_id`, `Stop` closes it with
  * `last_assistant_message`, and a turn still open at the next prompt or at `SessionEnd` was
- * interrupted. A hook proves it belongs to the Lease holder with the launch's token and the
+ * interrupted. A hook proves it belongs to the lease holder with the launch's token and the
  * holder's session id, so a nested `claude` that inherited the env cannot pass for the Thread
- * (amendment 4). Hooks fire the same in a Headless process and an Attached TUI, so one
+ * (amendment 4). Hooks fire the same in a headless process and an attached TUI, so one
  * translator serves both.
  *
  * The SDK result cross-checks the hooks, which are trusted: it closes a turn whose `Stop` was
  * lost, records one no hook reported, and fails a turn Claude reported to its hooks as a success
  * after an API error (amendment 7). A disagreement is logged (#1, "Turn ledger").
  *
- * - Esc in an Attached TUI fires no hook, so the turn the user stopped stays open (the Thread shows
+ * - Esc in an attached TUI fires no hook, so the turn the user stopped stays open (the Thread shows
  *   `working`) until their next prompt cuts it or `SessionEnd` reads Claude's marker. Waiting
- *   Messages stay in the Inbox meanwhile, as amendment 11 asks after the user's stop.
+ *   Messages stay in the inbox meanwhile, as amendment 11 asks after the user's stop.
  * - A Claude `/clear` fires `SessionEnd{reason:"clear"}` on the old session, then
  *   `SessionStart{source:"clear"}` with a new id (observed on Claude Code 2.1.333; `/compact`
  *   keeps the id). The Thread follows the new id only when its own session ended that way under
- *   the same Lease generation (#14).
+ *   the same lease generation (#14).
  *
  * t3code reads turn boundaries from the Agent SDK stream only (`ClaudeAdapterV2.ts`, commit
- * 73c1866); regent reads hooks so that one path serves Headless and Attached sessions.
+ * 73c1866); regent reads hooks so that one path serves headless and attached sessions.
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -51,7 +51,7 @@ import { claudeTurnOrigin, unstartedTurnOrigin } from "./turnOrigin.ts";
 import { channelDeliveryId } from "./channelWrapper.ts";
 
 /**
- * Claude raises Approvals it never withdraws, so a pending one expires with its turn
+ * Claude raises approvals it never withdraws, so a pending one expires with its turn
  * (amendment 9 of #1), and the user's typed prompt reads like a scheduled wakeup until its transcript
  * row says otherwise (#10).
  */
@@ -61,13 +61,13 @@ const CLAUDE_HOOKS: TurnSource = {
   confirmsHumanAtEnd: true,
   endCheckedLater: false,
 };
-/** A Headless process's hooks: its SDK result follows each Stop and decides the Reply. */
+/** A headless process's hooks: its SDK result follows each Stop and decides the Reply. */
 const CLAUDE_HEADLESS_HOOKS: TurnSource = { ...CLAUDE_HOOKS, endCheckedLater: true };
 /** The SDK result, which is the check. */
 /** The SDK result: the check itself, with no account of who typed a prompt. */
 const CLAUDE_RESULT: TurnSource = { ...CLAUDE_HOOKS, confirmsHumanAtEnd: false };
 
-/** The Lease holder's Claude session started: its `SessionStart` hook. Nothing projects it. */
+/** The lease holder's Claude session started: its `SessionStart` hook. Nothing projects it. */
 const SessionStarted = eventDefinition("claude.session-started", {
   payload: Schema.Struct({ sessionId: Schema.String, source: Schema.NullOr(Schema.String) }),
 });
@@ -147,7 +147,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     thread: ThreadRow,
     kind: HarnessReminderKind,
   ) {
-    // Only a Harness whose registry entry puts the context back through a hook.
+    // Only a harness whose registry entry puts the context back through a hook.
     if (harnesses.get(thread.harness)?.contextReinjection !== "hook") return {};
     const reminder = yield* contextReminder(sql, harnesses, {
       threadId: thread.thread_id,
@@ -178,13 +178,13 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
       }
       const lease = yield* leaseToken(threadId);
       if (lease?.token_hash == null || lease.token_hash !== hashToken(payload.token)) {
-        return yield* reject("The hook's token does not belong to the Thread's Lease holder.");
+        return yield* reject("The hook's token does not belong to the Thread's lease holder.");
       }
       const sessionId = hookString(input, "session_id");
       if (sessionId === undefined) return yield* reject("The hook reported no session_id.");
       // A nested `claude` started from the agent's shell inherits the env, token included, but
       // runs its own session, and fires its own SessionStarts. So the Thread follows a new
-      // session only when its own session just ended for `/clear` under this Lease (#14).
+      // session only when its own session just ended for `/clear` under this lease (#14).
       const source = hookString(input, "source");
       if (
         event === "SessionStart" &&
@@ -233,7 +233,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
             attached,
           });
           // The quiet Messages waiting join this turn as context the hook adds (#227), read
-          // as the turn found the Inbox: the user starting it may release a held Message.
+          // as the turn found the inbox: the user starting it may release a held Message.
           const joined = yield* inbox.joinPrompt(commandId, threadId);
           const started = yield* record({
             type: "turn-started",
@@ -296,8 +296,8 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
         }
         case "SessionEnd": {
           const clear = hookString(input, "reason") === "clear";
-          // An Attached TUI closing (#10, Detach): a turn the user stopped with Esc left Claude's
-          // marker. A turn with no marker died mid-turn, and Detach continues it Headless.
+          // An attached TUI closing (#10, detach): a turn the user stopped with Esc left Claude's
+          // marker. A turn with no marker died mid-turn, and detach continues it headless.
           const closing = attached && !clear;
           const humanStopped = payload.transcript?.userInterrupted === true;
           const ended = yield* record({
@@ -316,7 +316,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
         }
         case "PermissionRequest":
           // Claude withdraws a request a hook answers, so this hook never answers (amendment 9
-          // of #1). Headless, `canUseTool` reports the request; Attached, the TUI asks the user.
+          // of #1). Headless, `canUseTool` reports the request; attached, the TUI asks the user.
           return {};
         case "SubagentStart": {
           const agentId = hookString(input, "agent_id");
@@ -383,7 +383,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     } as const;
     if (target === undefined) {
       yield* Effect.logWarning(
-        "No hook recorded a Headless Claude turn; recording it from the result",
+        "No hook recorded a headless Claude turn; recording it from the result",
         { threadId },
       );
       const turnId = `${threadId}:result:${commandId}`;
@@ -403,7 +403,7 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
     if (target.status === "open") {
       // An interrupted turn fires no hook (turn spike, A3); any other end should have.
       if (payload.outcome !== "interrupted") {
-        yield* Effect.logWarning("A Headless Claude turn ended with no Stop hook", {
+        yield* Effect.logWarning("A headless Claude turn ended with no Stop hook", {
           threadId,
           turnId: target.turn_id,
         });

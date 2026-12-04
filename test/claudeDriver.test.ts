@@ -1,6 +1,6 @@
 /**
- * What only the Claude Driver does, against a fake Agent SDK `query()` (`scriptedClaude.ts`). The
- * lifecycle every Driver shares is in the Driver contract table (`driverContract.test.ts`).
+ * What only the Claude driver does, against a fake Agent SDK `query()` (`scriptedClaude.ts`). The
+ * lifecycle every driver shares is in the driver contract table (`driverContract.test.ts`).
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Checks the adapter plugin on disk.
@@ -36,8 +36,8 @@ const start = (spec: Partial<StartSpec> = {}, transcript?: string) =>
 const turnEvents = (events: ReadonlyArray<DriverEvent>) =>
   events.filter((event) => event.type === "turn-started" || event.type === "turn-ended");
 
-describe("the Claude Driver", () => {
-  it.effect("launches with the fixed options, the Adapter plugin, and a fresh session id", () =>
+describe("the Claude driver", () => {
+  it.effect("launches with the fixed options, the adapter plugin, and a fresh session id", () =>
     Effect.gen(function* () {
       const { claude, sdk, process } = yield* start();
       expect(sdk.options).toMatchObject({
@@ -59,7 +59,7 @@ describe("the Claude Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("turns on artifacts Headless, unless the launch env already decides", () =>
+  it.effect("turns on artifacts headless, unless the launch env already decides", () =>
     Effect.gen(function* () {
       const on = yield* start();
       expect(on.sdk.options?.env?.["CLAUDE_CODE_ARTIFACT"]).toBe("1");
@@ -69,7 +69,7 @@ describe("the Claude Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("maps a Role's [launch] args onto the Agent SDK's options", () =>
+  it.effect("maps a role's [launch] args onto the Agent SDK's options", () =>
     Effect.gen(function* () {
       const { sdk } = yield* start({
         launchArgs: [
@@ -97,7 +97,7 @@ describe("the Claude Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it("adds a Role's [launch] args to the Attach command line", () => {
+  it("adds a role's [launch] args to the attach command line", () => {
     const attach = CLAUDE_HARNESS.attach!.command({
       cwd: "/w",
       model: "opus",
@@ -121,7 +121,7 @@ describe("the Claude Driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #65: the hook opens that turn at once, so the Driver must not wait for its first message.
+  // #65: the hook opens that turn at once, so the driver must not wait for its first message.
   it.effect("queues a prompt behind the running turn, and starts its turn when Claude does", () =>
     Effect.gen(function* () {
       const { claude, sdk, process, events } = yield* start();
@@ -378,7 +378,7 @@ describe("the Claude Driver", () => {
                 : untilText(text),
             ),
           );
-      /** Reads pending work once the Driver has handled everything pushed before. */
+      /** Reads pending work once the driver has handled everything pushed before. */
       const pendingAfterPushes = Effect.gen(function* () {
         const text = `marker-${++markers}`;
         sdk.push({
@@ -425,7 +425,7 @@ describe("the Claude Driver", () => {
 /** An abort the test controls, as the SDK's for a request. */
 const newAbort = () => new AbortController();
 
-/** Calls the Driver's `canUseTool` as the SDK does. */
+/** Calls the driver's `canUseTool` as the SDK does. */
 const askToUse = (
   sdk: FakeQuery,
   toolName: string,
@@ -471,7 +471,7 @@ const rateLimit = (status: string, resetsAt: number) => ({
 const RESET = 1_796_313_600;
 const LATER_RESET = RESET + 5 * 3600;
 
-describe("the Claude Driver's failures (#424)", () => {
+describe("the Claude driver's failures (#424)", () => {
   it.effect("ends a turn its subscription's limit rejected with the last reset, in epoch ms", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
@@ -590,7 +590,7 @@ describe("the Claude Driver's failures (#424)", () => {
   );
 });
 
-describe("the Claude Driver's Approvals", () => {
+describe("the Claude driver's approvals", () => {
   it.effect("holds a tool call outside the mode until the user's answer reaches it", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
@@ -715,7 +715,7 @@ describe("the Claude Driver's Approvals", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reports a Child's proposed plan for the user: a plan is not a Question", () =>
+  it.effect("reports a child's proposed plan for the user: a plan is not a question", () =>
     Effect.gen(function* () {
       const { sdk, events } = yield* start({ hasParent: true });
       const planned = yield* askToUse(sdk, "ExitPlanMode", { plan: "1. Do it." });
@@ -779,7 +779,7 @@ describe("the Claude Driver's Approvals", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("applies a new model and Permission mode to the running query", () =>
+  it.effect("applies a new model and permission mode to the running query", () =>
     Effect.gen(function* () {
       const { sdk, process } = yield* start();
       yield* process.applySettings!({ model: "claude-haiku-5-5", permissionMode: "acceptEdits" });
@@ -789,7 +789,7 @@ describe("the Claude Driver's Approvals", () => {
   );
 });
 
-describe("the Claude Driver and lost sessions (#14)", () => {
+describe("the Claude driver and lost sessions (#14)", () => {
   it.effect("refuses a session with turns whose transcript is missing or empty", () =>
     Effect.gen(function* () {
       const missing = yield* Effect.flip(start({ sessionRef: SESSION, mustResume: true }));
@@ -841,7 +841,7 @@ describe("the Claude Driver and lost sessions (#14)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("ends a Headless resume that raises the resume_return dialog as a failed resume", () =>
+  it.effect("ends a headless resume that raises the resume_return dialog as a failed resume", () =>
     Effect.gen(function* () {
       const { sdk, process } = yield* start(
         { sessionRef: SESSION, mustResume: true },

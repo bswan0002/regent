@@ -1,6 +1,6 @@
 /**
- * The Codex Adapter's process entry. The Codex Driver names it in the thread's
- * `mcp_servers.regent` config, run on the Daemon's own Node (`src/codex/CodexDriver.ts`).
+ * The Codex adapter's process entry. The Codex driver names it in the thread's
+ * `mcp_servers.regent` config, run on the daemon's own Node (`src/codex/CodexDriver.ts`).
  *
  * It exits when Codex goes away: the transport closing (stdin reaching its end) is the usual
  * signal, and a parent-pid watchdog covers a parent that died without closing the pipe, as the

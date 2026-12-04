@@ -38,7 +38,7 @@ const withClient = <A, E>(use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E>
   }).pipe(Effect.scoped);
 
 describe("22_retire_born", () => {
-  it.live("turns birth Leases Headless, unbirths a birth cut before its turn, and drops born", () =>
+  it.live("turns birth leases headless, unbirths a birth cut before its turn, and drops born", () =>
     withClient((sql) =>
       Effect.gen(function* () {
         const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>

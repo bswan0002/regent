@@ -1,6 +1,6 @@
 /**
- * The workflow guide's examples (#168) in real Rex: the minimized-float Layout running
- * `regent attach --here` end to end, with the real CLI, Daemon, and Claude Code, and the
+ * The workflow guide's examples (#168) in real Rex: the minimized-float layout running
+ * `regent attach --here` end to end, with the real CLI, daemon, and Claude Code, and the
  * Advisor's Rex action run by `rex do`. They hold Rex to the argv the examples pass it.
  * `attachWrapper.test.ts` and `launchEnv.test.ts` own the TUI's PATH (#214, #220). Runs in the
  * scratch Rex session `liveFixture.ts` creates and kills. Opt-in: `vp run test:live`.
@@ -37,7 +37,7 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
   let live: LiveFixture;
   let origin: string;
   const view = () => JSON.parse(rex("api", "call", "-s", origin, "session.view")) as SessionView;
-  /** The floating layers of the Origin's window. */
+  /** The floating layers of the origin's window. */
   const floating = () =>
     view()
       .windows.filter((window) =>
@@ -61,7 +61,7 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   it(
-    "float-minimized.sh runs attach --here in a minimized layer over the Origin's tab, and detach closes it",
+    "float-minimized.sh runs attach --here in a minimized layer over the origin's tab, and detach closes it",
     async () => {
       const script = NodePath.join(EXAMPLES, "layouts", "float-minimized.sh");
       live.appendProject("guide", `[roles.floater]\nlayout = ${JSON.stringify(script)}\n`);

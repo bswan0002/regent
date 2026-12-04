@@ -210,7 +210,7 @@ const timeline: { t: number; step?: number; run: () => void }[] = [
       s.tab = false;
       s.view = "fleet";
       row("lead").mode = "headless";
-      s.status = "storefront/lead Detached. It carries on Headless.";
+      s.status = "storefront/lead detached. It carries on headless.";
       feed('tool Bash {"command":"gh pr create --title \\"Add Apple Pay to checkout\\""}')();
     },
   },
@@ -321,7 +321,7 @@ const GLYPH = { claude: "✳", codex: "◎", pi: "π" } as const;
           <section class="rx-block rx-tree">
             <header class="rx-block-title">regent tui <span>~/code/storefront</span></header>
             <div class="rx-term">
-              <div class="t-dim">regent fleet · Project storefront</div>
+              <div class="t-dim">Regent fleet · Project storefront</div>
               <div class="rx-grid t-dim">
                 <span>THREAD</span><span>ROLE</span><span>HARNESS</span><span>MODE</span
                 ><span>STATE</span><span>SERVING</span>
@@ -355,7 +355,7 @@ const GLYPH = { claude: "✳", codex: "◎", pi: "π" } as const;
             <header class="rx-block-title">regent peek lead <span>~/code/storefront</span></header>
             <div class="rx-term">
               <div class="t-dim">
-                Peeking at storefront/lead: {{ s.rows[0]?.state }}, pid 48213, 0 in Inbox. Ctrl-C
+                Peeking at storefront/lead: {{ s.rows[0]?.state }}, pid 48213, 0 in inbox. Ctrl-C
                 stops.
               </div>
               <TransitionGroup name="rx-line" tag="div" class="rx-feed">

@@ -1,9 +1,9 @@
 /**
- * The Daemon: lock, database, engine, recovery, worker, then the socket.
+ * The daemon: lock, database, engine, recovery, worker, then the socket.
  *
  * Startup order follows t3code (`apps/server/src/server.ts:1001-1058`,
  * `serverRuntimeStartup.ts`): the lock comes before the database, and the socket listens
- * only after recovery, so a connection that succeeds means the Daemon is ready.
+ * only after recovery, so a connection that succeeds means the daemon is ready.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The state directory and runtime record use the same synchronous node:fs calls as OwnershipLock and RuntimeRecord.
 import * as NodeFS from "node:fs";
@@ -35,7 +35,7 @@ import { SETTLE_LIMIT } from "./stopGrace.ts";
 
 export interface DaemonConfig {
   readonly stateDir: string;
-  /** Overrides for tests that play an older or newer Daemon. */
+  /** Overrides for tests that play an older or newer daemon. */
   readonly versions?: Versions;
   /** Overrides the engine's stream buffer, for tests whose reader falls behind. */
   readonly streamBuffer?: number;
@@ -45,7 +45,7 @@ export interface DaemonConfig {
 
 export interface RunningDaemon {
   readonly paths: StatePaths;
-  /** Completes when a client asks the Daemon to stop; fails if the Daemon can no longer run. */
+  /** Completes when a client asks the daemon to stop; fails if the daemon can no longer run. */
   readonly untilStop: Effect.Effect<void, Database.DatabaseWriterExited>;
   /** Waits for the effect worker to go idle (`Worker.drain`). Only tests call it. */
   readonly drain: (
@@ -63,7 +63,7 @@ export type DaemonStartError =
   | Database.DatabaseOpenError
   | SocketServer.SocketListenError;
 
-/** The Daemon runs until the scope closes. */
+/** The daemon runs until the scope closes. */
 export const start: (
   config: DaemonConfig,
 ) => Effect.Effect<RunningDaemon, DaemonStartError, Scope.Scope | DaemonModules> = Effect.fn(
@@ -113,7 +113,7 @@ export const start: (
 
   // Recovery, before the worker claims anything (amendment 1 of #1; t3code
   // `EffectOutbox.ts:556-588` after `ProviderRuntimeRecoveryService.ts:1130-1191`): cancel the
-  // process-bound effects of the processes the last Daemon lost, recover each Thread from its
+  // process-bound effects of the processes the last daemon lost, recover each Thread from its
   // read models, and only then requeue the replay-safe effects.
   const cancelled = yield* engine.outbox
     .cancelProcessBound({
@@ -147,7 +147,7 @@ export const start: (
       threads: Number(rows[0]?.count ?? 0),
     })),
   );
-  // Attached as `regent list` counts it: an Attach recorded, since a shared one holds no Lease.
+  // Attached as `regent list` counts it: an attach recorded, since a shared one holds no lease.
   const activity: Effect.Effect<DaemonActivity, SqlError> = sql<{
     readonly turns: number;
     readonly attached: number;

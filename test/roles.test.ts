@@ -1,9 +1,9 @@
 /**
- * Roles (#47), driven over the Daemon socket as the CLI and an agent's shell drive them:
- * `regent roles` with field provenance, `regent new --role`, the Permission cap, and the
+ * Roles (#47), driven over the daemon socket as the CLI and an agent's shell drive them:
+ * `regent roles` with field provenance, `regent new --role`, the permission cap, and the
  * `<regent-role>` block in the first delivered prompt.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config, Role, and Layout files.
+// @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config, role, and layout files.
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -36,7 +36,7 @@ const setup = Effect.gen(function* () {
     Effect.gen(function* () {
       const thread = yield* create(payload);
       yield* dispatch("message.send", { body: "Start." }, thread.id);
-      // Its first prompt arrives only once its Lease is held, so the token is the Lease's.
+      // Its first prompt arrives only once its lease is held, so the token is the lease's.
       const process = yield* world.processOf(fake, thread.id);
       expect(process.prompts.length).toBeGreaterThan(0);
       return {
@@ -66,7 +66,7 @@ const setup = Effect.gen(function* () {
 });
 
 describe("regent roles", () => {
-  it.effect("lists the built-in general Role as the default when nothing defines Roles", () =>
+  it.effect("lists the built-in general role as the default when nothing defines roles", () =>
     Effect.gen(function* () {
       const { roles } = yield* setup;
       const list = yield* roles();
@@ -85,7 +85,7 @@ describe("regent roles", () => {
     }),
   );
 
-  it.effect("shows which fields come from the global file and which from the Project file", () =>
+  it.effect("shows which fields come from the global file and which from the project file", () =>
     Effect.gen(function* () {
       const { roles, writeRole, writeProject, roleFile, projectFile } = yield* setup;
       writeRole(
@@ -116,7 +116,7 @@ describe("regent roles", () => {
     }),
   );
 
-  it.effect("a global general file replaces the built-in general Role", () =>
+  it.effect("a global general file replaces the built-in general role", () =>
     Effect.gen(function* () {
       const { roles, writeRole } = yield* setup;
       writeRole("general", `model = "m2"\n`);
@@ -127,7 +127,7 @@ describe("regent roles", () => {
     }),
   );
 
-  it.effect("a bad Role disables only that Role, naming the file, key, and problem", () =>
+  it.effect("a bad role disables only that role, naming the file, key, and problem", () =>
     Effect.gen(function* () {
       const { roles, writeRole, writeProject, roleFile, projectFile } = yield* setup;
       writeRole("good", `model = "m"\n`);
@@ -142,7 +142,7 @@ describe("regent roles", () => {
       expect(problems.typo).toMatchObject({ file: roleFile("typo"), key: "modle" });
       expect(problems.nowhere).toMatchObject({
         key: "harness",
-        problem: expect.stringContaining('Unknown Harness "nope"'),
+        problem: expect.stringContaining('Unknown harness "nope"'),
       });
       expect(problems.launcher).toMatchObject({ file: roleFile("launcher"), key: "launch.args" });
       expect(problems.broken).toMatchObject({
@@ -182,7 +182,7 @@ describe("regent roles", () => {
         expect(problems[role]).toMatchObject({
           file: roleFile(role),
           key: "launch.args",
-          problem: expect.stringContaining(`"${flag}" is set by regent on ${harness} launches`),
+          problem: expect.stringContaining(`"${flag}" is set by Regent on ${harness} launches`),
         });
       }
       // Codex's own overrides pass, and repeat.
@@ -211,13 +211,13 @@ describe("regent roles", () => {
       expect(problems.positional).toContain(`"do it" is not a flag or a flag's value`);
       expect(problems.short).toContain(`"-d" has no Agent SDK option`);
       expect(problems.twice).toContain(`"--effort" is set twice. claude launches take it once.`);
-      expect(problems["regent-env"]).toContain(`"REGENT_SOCKET" is one of regent's own variables`);
+      expect(problems["regent-env"]).toContain(`"REGENT_SOCKET" is one of Regent's own variables`);
       expect(problems.fine).toBeUndefined();
       expect(list.roles.map((role) => role.name)).toContain("fine");
     }),
   );
 
-  it.effect("a Role's [launch] is checked against an inherited Harness at creation", () =>
+  it.effect("a role's [launch] is checked against an inherited harness at creation", () =>
     Effect.gen(function* () {
       const { create, writeRole } = yield* setup;
       writeRole("short", `[launch]\nargs = ["-d"]\n`);
@@ -228,7 +228,7 @@ describe("regent roles", () => {
     }),
   );
 
-  it.effect("passes the Role's [launch] args and env to the Thread's Headless process", () =>
+  it.effect("passes the role's [launch] args and env to the Thread's headless process", () =>
     Effect.gen(function* () {
       const { agent, writeRole, fake } = yield* setup;
       writeRole(
@@ -254,7 +254,7 @@ describe("regent roles", () => {
     }),
   );
 
-  it.effect("says when the Project itself is disabled", () =>
+  it.effect("says when the project itself is disabled", () =>
     Effect.gen(function* () {
       const { roles, writeProject, projectFile } = yield* setup;
       writeProject(`colour = "red"`);
@@ -265,7 +265,7 @@ describe("regent roles", () => {
     }),
   );
 
-  it.effect("a default_role that no Role defines is reported", () =>
+  it.effect("a default_role that no role defines is reported", () =>
     Effect.gen(function* () {
       const { roles, writeProject, projectFile } = yield* setup;
       writeProject(`default_role = "ghost"\n`);
@@ -278,7 +278,7 @@ describe("regent roles", () => {
 });
 
 describe("regent new --role", () => {
-  it.effect("creates a Thread with the Role's Harness, model, Permission mode, and Layout", () =>
+  it.effect("creates a Thread with the role's harness, model, permission mode, and layout", () =>
     Effect.gen(function* () {
       const { create, writeRole, alpha, query } = yield* setup;
       NodeFS.writeFileSync(NodePath.join(alpha, "layout.sh"), "#!/bin/sh\n");
@@ -311,7 +311,7 @@ describe("regent new --role", () => {
     }),
   );
 
-  it.effect("a Role that still sets born is disabled, and says the hidden TUI was retired", () =>
+  it.effect("a role that still sets born is disabled, and says the hidden TUI was retired", () =>
     Effect.gen(function* () {
       const { create, roles, writeRole, writeProject, roleFile, projectFile } = yield* setup;
       writeRole("tui", `harness = "claude"\nborn = "tui"\n`);
@@ -340,19 +340,19 @@ describe("regent new --role", () => {
     }),
   );
 
-  it.effect("refuses an unknown or disabled Role", () =>
+  it.effect("refuses an unknown or disabled role", () =>
     Effect.gen(function* () {
       const { create, writeRole, roleFile } = yield* setup;
       writeRole("typo", `modle = "m"\n`);
       const unknown = yield* rejected(create({ role: "ghost" }));
-      expect(unknown.error.message).toContain('No Role named "ghost"');
+      expect(unknown.error.message).toContain('No role named "ghost"');
       const disabled = yield* rejected(create({ role: "typo" }));
       expect(disabled.error.message).toContain(roleFile("typo"));
       expect(disabled.error.message).toContain("modle");
     }),
   );
 
-  it.effect("without --role, starts from general with the Project's defaults", () =>
+  it.effect("without --role, starts from general with the project's defaults", () =>
     Effect.gen(function* () {
       const { create } = yield* setup;
       const thread = yield* create({});
@@ -368,8 +368,8 @@ describe("regent new --role", () => {
   );
 });
 
-describe("the Permission cap from an agent's shell", () => {
-  it.effect("general inherits the creating agent's Harness, model, and mode", () =>
+describe("the permission cap from an agent's shell", () => {
+  it.effect("general inherits the creating agent's harness, model, and mode", () =>
     Effect.gen(function* () {
       const { create, agent } = yield* setup;
       const { from } = yield* agent({
@@ -382,7 +382,7 @@ describe("the Permission cap from an agent's shell", () => {
     }),
   );
 
-  it.effect("in another Project, takes that Project's defaults, capped by the agent's mode", () =>
+  it.effect("in another project, takes that project's defaults, capped by the agent's mode", () =>
     Effect.gen(function* () {
       const { create, agent, world } = yield* setup;
       world.writeProject(
@@ -395,7 +395,7 @@ describe("the Permission cap from an agent's shell", () => {
         permissionMode: "acceptEdits",
       });
       const created = yield* create({ project: "beta", from });
-      // beta's Harness and model, not the agent's; beta's mode, stepped down to the agent's: the
+      // beta's harness and model, not the agent's; beta's mode, stepped down to the agent's: the
       // cap ThreadsModule computes for a caller elsewhere.
       expect(created).toMatchObject({
         project: "beta",
@@ -410,7 +410,7 @@ describe("the Permission cap from an agent's shell", () => {
   );
 
   it.effect(
-    "in another Project, refuses a mode broader than its default, though the agent's allows it",
+    "in another project, refuses a mode broader than its default, though the agent's allows it",
     () =>
       Effect.gen(function* () {
         const { create, agent, world } = yield* setup;
@@ -421,7 +421,7 @@ describe("the Permission cap from an agent's shell", () => {
         const { from } = yield* agent({ name: "parent", permissionMode: "bypassPermissions" });
         const refused = yield* rejected(create({ project: "beta", from, permissionMode: "auto" }));
         expect(refused.error.message).toContain(
-          'Permission mode auto is broader than manual, the narrower of your mode (bypassPermissions) and Role "general"\'s default (manual), so it is refused.',
+          'Permission mode auto is broader than manual, the narrower of your mode (bypassPermissions) and role "general"\'s default (manual), so it is refused.',
         );
         expect(yield* create({ project: "beta", from })).toMatchObject({
           permissionMode: "manual",
@@ -429,7 +429,7 @@ describe("the Permission cap from an agent's shell", () => {
       }),
   );
 
-  it.effect("refuses an agent's override the Role does not allow", () =>
+  it.effect("refuses an agent's override the role does not allow", () =>
     Effect.gen(function* () {
       const { create, writeRole, agent } = yield* setup;
       writeRole("fixed", `model = "m"\noverridable = ["isolation"]\n`);

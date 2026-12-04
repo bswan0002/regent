@@ -2,7 +2,7 @@
 
 # regent attach
 
-Open the Thread's native TUI through its Layout, or with --here in this terminal. Closing the TUI Detaches it back to Headless. A Codex TUI joins the Thread's running Headless process instead of stopping it. Run from an agent's shell, it Attaches only that agent's own descendants, only while the agent is Attached itself, with the agent's own block as the Origin.
+Open the Thread's native TUI through its layout, or with --here in this terminal. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only that agent's own descendants, only while the agent is attached itself, with the agent's own block as the origin.
 
 ```sh
 regent attach [flags] <thread>
@@ -12,17 +12,17 @@ regent attach [flags] <thread>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any Project, or id. |
+| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
 
 ## Flags
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--here` |  | Run the Thread's TUI in this terminal instead of opening it through its Layout. Closing the TUI Detaches the Thread. Refused in an agent's shell. Off by default. |
-| `--dry-run` |  | Print the Layout request an Attach would send now, Origin included, and the Layout that would get it, without Attaching. Off by default. |
-| `--rex-block` | `string` | The Rex block the Attach is asked from (its Origin), which the Layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |
-| `--focus` |  | Whether the Layout takes focus, and whether an already Attached Thread's TUI is focused. --no-focus leaves the focus where it is. Defaults to --focus in your shell and --no-focus in an agent's or a Hook's. |
-| `--project` | `string` | Project name. Defaults to the Project whose directory holds this one. |
+| `--here` |  | Run the Thread's TUI in this terminal instead of opening it through its layout. Closing the TUI detaches the Thread. Refused in an agent's shell. Off by default. |
+| `--dry-run` |  | Print the layout request an attach would send now, origin included, and the layout that would get it, without attaching. Off by default. |
+| `--rex-block` | `string` | The Rex block the attach is asked from (its origin), which the layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |
+| `--focus` |  | Whether the layout takes focus, and whether an already attached Thread's TUI is focused. --no-focus leaves the focus where it is. Defaults to --focus in your shell and --no-focus in an agent's or a hook's. |
+| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

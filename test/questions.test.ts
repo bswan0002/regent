@@ -1,7 +1,7 @@
 /**
- * Questions (#51): a Child asks its Parent with `regent_ask`, the Parent answers with
- * `regent_answer` or the user with `regent answer`, and the user hears of a Question nobody answers.
- * Driven over the Daemon socket as the CLI and Adapters drive it, with fake pi Drivers.
+ * Questions (#51): a child asks its parent with `regent_ask`, the parent answers with
+ * `regent_answer` or the user with `regent answer`, and the user hears of a question nobody answers.
+ * Driven over the daemon socket as the CLI and adapters drive it, with fake pi drivers.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -28,7 +28,7 @@ const piTurn = (process: FakeProcess, text: string) =>
     yield* process.handled;
   });
 
-/** A pi Parent, idle, with a pi Child that has received its Request and has an Adapter. */
+/** A pi parent, idle, with a pi child that has received its Request and has an adapter. */
 const family = (fixture: DelegateFixture) =>
   Effect.gen(function* () {
     const lead = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
@@ -45,7 +45,7 @@ const family = (fixture: DelegateFixture) =>
     return { lead, leadProcess, leadLink, requestId, worker, workerProcess, workerLink };
   });
 
-/** The Child asks within its turn, then ends the turn; returns the Question's id. */
+/** The child asks within its turn, then ends the turn; returns the question's id. */
 const askAndEnd = (
   fixture: DelegateFixture,
   process: FakeProcess,
@@ -69,7 +69,7 @@ const unanswered = (fixture: DelegateFixture) =>
 
 describe("Questions", () => {
   it.effect(
-    "a Child's Question Wakes its Parent, and the Parent's answer resumes the Child, whose Reply then follows",
+    "a child's question wakes its parent, and the parent's answer resumes the child, whose Reply then follows",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
@@ -86,25 +86,25 @@ describe("Questions", () => {
         expect(field(asked.text, "status")).toBe("asked");
         expect(field(asked.text, "to")).toBe("alpha/lead");
         expect(field(asked.text, "next")).toBe(
-          "The answer will Wake you. Do not poll or wait. Continue what you can without it, and end your turn when nothing is left.",
+          "The answer will wake you. Do not poll or wait. Continue what you can without it, and end your turn when nothing is left.",
         );
-        // The open Question holds the Child's Reply.
+        // The open question holds the child's Reply.
         expect((yield* fixture.regent.request(f.requestId)).state).toBe("open");
 
         expect(f.leadProcess.prompts).toHaveLength(2);
         expect(f.leadProcess.prompts[1]).toBe(
-          `[regent: Thread "worker" asks you a Question (${asked.id}) while serving Request ${f.requestId} ("Fix the login bug."). If the answer follows from your task, answer it with regent_answer, question_id "${asked.id}". Otherwise ask the human with regent_send to "human", then pass the answer on with regent_answer. Do not invent an answer. Your final message does not answer it.]\n\nWhich login flow: OAuth or password?\nBoth are in src/auth.`,
+          `[regent: Thread "worker" asks you a question (${asked.id}) while serving Request ${f.requestId} ("Fix the login bug."). If the answer follows from your task, answer it with regent_answer, question_id "${asked.id}". Otherwise ask the human with regent_send to "human", then pass the answer on with regent_answer. Do not invent an answer. Your final message does not answer it.]\n\nWhich login flow: OAuth or password?\nBoth are in src/auth.`,
         );
-        // A Question spends its Parent's Wake budget.
+        // A question spends its parent's Wake budget.
         const lead = yield* fixture.regent.show(f.lead.id);
         expect(lead.wakeBudgetLeft).toBe(lead.wakeBudget - 1);
 
-        // The Parent's final message does not answer it; regent_answer does.
+        // The parent's final message does not answer it; regent_answer does.
         yield* f.leadProcess.startTurn;
         const answered = yield* f.leadLink.answer({ question_id: asked.id, answer: "OAuth." });
         expect(answered).toEqual({
           isError: false,
-          text: `Answered ${asked.id}: alpha/worker gets your answer and Wakes for it.`,
+          text: `Answered ${asked.id}: alpha/worker gets your answer and wakes for it.`,
         });
         yield* f.leadProcess.endTurn("completed", "Answered worker.");
         yield* f.leadProcess.handled;
@@ -112,9 +112,9 @@ describe("Questions", () => {
 
         expect(f.workerProcess.prompts).toHaveLength(2);
         expect(f.workerProcess.prompts[1]).toBe(
-          `[regent: Thread "lead" answered your Question ${asked.id} ("Which login flow: OAuth or password?"). The answer follows.]\n\nOAuth.`,
+          `[regent: Thread "lead" answered your question ${asked.id} ("Which login flow: OAuth or password?"). The answer follows.]\n\nOAuth.`,
         );
-        // The answer Wakes the Child for free.
+        // The answer wakes the child for free.
         const worker = yield* fixture.regent.show(f.worker.id);
         expect(worker.wakeBudgetLeft).toBe(worker.wakeBudget - 1);
         expect(yield* fixture.regent.request(asked.id)).toMatchObject({
@@ -133,7 +133,7 @@ describe("Questions", () => {
   );
 
   it.effect(
-    "The user answers first, and the Parent's later answer is refused with who answered",
+    "The user answers first, and the parent's later answer is refused with who answered",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
@@ -156,7 +156,7 @@ describe("Questions", () => {
         yield* fixture.drain();
         expect(f.workerProcess.prompts).toHaveLength(2);
         expect(f.workerProcess.prompts[1]).toBe(
-          `[regent: the human answered your Question ${asked.id} ("Which port?"). The answer follows.]\n\n8080.`,
+          `[regent: the human answered your question ${asked.id} ("Which port?"). The answer follows.]\n\n8080.`,
         );
       }).pipe(Effect.scoped),
   );
@@ -172,12 +172,12 @@ describe("Questions", () => {
       expect(answered).toEqual({ questionId: asked.id, child: "alpha/worker" });
       yield* fixture.drain();
       expect(f.workerProcess.prompts[1]).toBe(
-        `[regent: the human answered your Question ${asked.id} ("Which ports?"). The answer follows.]\n\n8080\n9090`,
+        `[regent: the human answered your question ${asked.id} ("Which ports?"). The answer follows.]\n\n8080\n9090`,
       );
     }).pipe(Effect.scoped),
   );
 
-  it.effect("only the Parent that was asked may answer with regent_answer", () =>
+  it.effect("only the parent that was asked may answer with regent_answer", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
@@ -191,11 +191,11 @@ describe("Questions", () => {
       const refused = yield* otherLink.answer({ question_id: asked.id, answer: "1." });
       expect(refused).toMatchObject({ isError: true });
       expect(refused.text).toContain(`No Request ${asked.id} that you sent or serve`);
-      // Nor may the Child answer its own Question.
+      // Nor may the child answer its own question.
       const own = yield* f.workerLink.answer({ question_id: asked.id, answer: "2." });
       expect(own).toEqual({
         isError: true,
-        text: `Only the Parent that was asked, or the human, can answer Question ${asked.id}.`,
+        text: `Only the parent that was asked, or the human, can answer question ${asked.id}.`,
       });
       expect((yield* fixture.regent.request(asked.id)).state).toBe("open");
     }).pipe(Effect.scoped),
@@ -211,29 +211,29 @@ describe("Questions", () => {
       yield* fixture.drain();
       expect(yield* unanswered(fixture)).toEqual([]);
 
-      // The Question's timer is an effect due in 60 seconds: the drain moves the clock to it, and
+      // The question's timer is an effect due in 60 seconds: the drain moves the clock to it, and
       // the summary names the time that passed.
       yield* fixture.drain({ advance: true });
       const [item, ...others] = yield* unanswered(fixture);
       expect(others).toEqual([]);
       expect(item).toMatchObject({
         thread: "alpha/worker",
-        summary: `alpha/worker asked alpha/lead a Question (${asked.id}) that is still unanswered, because nobody answered it in 1 minute: Which port?`,
+        summary: `alpha/worker asked alpha/lead a question (${asked.id}) that is still unanswered, because nobody answered it in 1 minute: Which port?`,
         hint: `Read it with \`regent requests\`, and answer it with \`regent answer ${asked.id} "..."\`.`,
         resolvedAt: null,
       });
-      // The user is notified, as for any new Attention item.
+      // The user is notified, as for any new attention item.
       expect(fixture.notifier.items).toContainEqual(
         expect.objectContaining({ kind: "question-unanswered" }),
       );
 
       yield* fixture.verbs.human.answer({ questionId: asked.id, answer: "8080." });
       const [resolved] = yield* unanswered(fixture);
-      expect(resolved).toMatchObject({ resolution: "The Question was answered." });
+      expect(resolved).toMatchObject({ resolution: "The question was answered." });
     }).pipe(Effect.scoped),
   );
 
-  it.effect("question-unanswered opens at once when the Parent's Wake budget is spent", () =>
+  it.effect("question-unanswered opens at once when the parent's Wake budget is spent", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
       const f = yield* family(fixture);
@@ -243,7 +243,7 @@ describe("Questions", () => {
       yield* fixture.drain();
       expect(yield* unanswered(fixture)).toEqual([]);
 
-      // The first Question spent the Parent's only Wake; the second is held.
+      // The first question spent the parent's only wake; the second is held.
       yield* fixture.verbs.human.send({ to: { ref: f.worker.id }, body: "Ask again." });
       yield* fixture.drain();
       expect(f.workerProcess.prompts).toHaveLength(2);
@@ -252,17 +252,17 @@ describe("Questions", () => {
       expect(items).toHaveLength(1);
       const [item] = items;
       expect(item!.summary).toContain(
-        `(${second.id}) that is still unanswered, because its Parent's Wake budget is spent`,
+        `(${second.id}) that is still unanswered, because its parent's Wake budget is spent`,
       );
       expect(item!.summary).not.toContain(first.id);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("question-unanswered opens at once when the Parent is blocked on an Approval", () =>
+  it.effect("question-unanswered opens at once when the parent is blocked on an approval", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
-      // The Parent is mid-turn, waiting on the user's Approval.
+      // The parent is mid-turn, waiting on the user's approval.
       yield* fixture.verbs.human.send({ to: { ref: f.lead.id }, body: "Write the file." });
       yield* fixture.drain();
       expect(f.leadProcess.prompts).toHaveLength(2);
@@ -272,7 +272,7 @@ describe("Questions", () => {
       yield* fixture.drain();
       expect((yield* fixture.regent.show(f.lead.id)).approvals).toHaveLength(1);
 
-      // Its Child sees it blocked, and is not Woken for it.
+      // Its child sees it blocked, and is not woken for it.
       const listed = yield* f.workerLink.threads;
       expect(listed.text).toContain("- lead: pi, headless, blocked-on-approval");
       expect(f.workerProcess.prompts).toHaveLength(1);
@@ -282,12 +282,12 @@ describe("Questions", () => {
       expect(items).toHaveLength(1);
       const [item] = items;
       expect(item!.summary).toContain(
-        `(${asked.id}) that is still unanswered, because its Parent is blocked on an Approval`,
+        `(${asked.id}) that is still unanswered, because its parent is blocked on an approval`,
       );
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a Parent sees its Child blocked on an Approval in regent_threads, unwoken", () =>
+  it.effect("a parent sees its child blocked on an approval in regent_threads, unwoken", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
@@ -298,13 +298,13 @@ describe("Questions", () => {
       expect((yield* fixture.regent.show(f.worker.id)).approvals).toHaveLength(1);
       const listed = yield* f.leadLink.threads;
       expect(listed.text).toContain(
-        "- worker (your Child): pi, headless, blocked-on-approval (the human answers Approvals; do not wait on it)",
+        "- worker (your child): pi, headless, blocked-on-approval (the human answers approvals; do not wait on it)",
       );
       expect(f.leadProcess.prompts).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a parentless Thread's Question goes to the user at once, and they answer it", () =>
+  it.effect("a parentless Thread's question goes to the user at once, and they answer it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const solo = (yield* fixture.verbs.human.create({
@@ -315,7 +315,7 @@ describe("Questions", () => {
       expect(process.spec.hasParent).toBeFalsy();
       const link = yield* fixture.linkOf(process);
       const asked = yield* askAndEnd(fixture, process, link, "Ship it?");
-      expect(field(asked.text, "to")).toBe("the human (you have no Parent)");
+      expect(field(asked.text, "to")).toBe("the human (you have no parent)");
       // regent_request names the stored `human` responder as the human too.
       expect((yield* link.request({})).text).toMatch(
         new RegExp(`^- ${asked.id} to the human, open \\d+s: Ship it\\?$`, "m"),
@@ -325,20 +325,20 @@ describe("Questions", () => {
       );
       const [item] = yield* unanswered(fixture);
       expect(item!.summary).toBe(
-        `alpha/solo asked you a Question (${asked.id}) that is still unanswered, because it was asked of you: Ship it?`,
+        `alpha/solo asked you a question (${asked.id}) that is still unanswered, because it was asked of you: Ship it?`,
       );
       yield* fixture.verbs.human.answer({ questionId: asked.id, answer: "Yes." });
       yield* fixture.drain();
       expect(process.prompts).toHaveLength(2);
       expect(process.prompts[1]).toBe(
-        `[regent: the human answered your Question ${asked.id} ("Ship it?"). The answer follows.]\n\nYes.`,
+        `[regent: the human answered your question ${asked.id} ("Ship it?"). The answer follows.]\n\nYes.`,
       );
       expect((yield* unanswered(fixture))[0]!.resolvedAt).not.toBeNull();
     }).pipe(Effect.scoped),
   );
 
-  // Archive cascades (#50): the asking Child goes with its Parent, so its Question is cancelled.
-  it.effect("archiving the Parent archives the asking Child and cancels its Question", () =>
+  // Archive cascades (#50): the asking child goes with its parent, so its question is cancelled.
+  it.effect("archiving the parent archives the asking child and cancels its question", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
@@ -352,7 +352,7 @@ describe("Questions", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("stopping the Parent cancels the asking Child's Question once, as the Child's", () =>
+  it.effect("stopping the parent cancels the asking child's question once, as the child's", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
@@ -360,8 +360,8 @@ describe("Questions", () => {
       expect(f.leadProcess.prompts).toHaveLength(2);
       yield* piTurn(f.leadProcess, "Later.");
       const result = yield* fixture.dispatch("thread.stop", {}, f.lead.id);
-      // The Child, stopped first, cancels the Question it asked. The Parent's part of the stop
-      // reads it as ended, so it is no Request the Parent served.
+      // The child, stopped first, cancels the question it asked. The parent's part of the stop
+      // reads it as ended, so it is no Request the parent served.
       expect(result).toMatchObject({ cancelled: [f.requestId] });
       expect(yield* fixture.regent.request(asked.id)).toMatchObject({
         state: "cancelled",
@@ -370,7 +370,7 @@ describe("Questions", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("archiving the Child cancels its Question and clears its Attention item", () =>
+  it.effect("archiving the child cancels its question and clears its attention item", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "question_attention_after_seconds = 60\n" });
       const f = yield* family(fixture);
@@ -380,7 +380,7 @@ describe("Questions", () => {
       yield* fixture.regent.archive(f.worker.id);
       expect(yield* fixture.regent.request(asked.id)).toMatchObject({ state: "cancelled" });
       const [item] = yield* unanswered(fixture);
-      expect(item!.resolution).toBe("The Question was cancelled.");
+      expect(item!.resolution).toBe("The question was cancelled.");
       const late = yield* f.leadLink.answer({ question_id: asked.id, answer: "8080." });
       expect(late.text).toBe(
         `Question ${asked.id} was cancelled: The Thread that asked it was archived.`,
@@ -389,8 +389,8 @@ describe("Questions", () => {
   );
 });
 
-describe("Questions across a Daemon crash", () => {
-  it.effect("a Question's timer survives a crash, and the user can still answer it", () =>
+describe("Questions across a daemon crash", () => {
+  it.effect("a question's timer survives a crash, and the user can still answer it", () =>
     Effect.gen(function* () {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
       const options = { dirs, config: "question_attention_after_seconds = 60\n" };
@@ -403,7 +403,7 @@ describe("Questions across a Daemon crash", () => {
       yield* image.restore;
       const next = yield* setupDelegate(options);
 
-      // The restarted Daemon keeps the Question's timer: the drain moves the clock to it.
+      // The restarted daemon keeps the question's timer: the drain moves the clock to it.
       yield* next.drain({ advance: true });
       const items = yield* unanswered(next);
       expect(items).toHaveLength(1);
@@ -414,7 +414,7 @@ describe("Questions across a Daemon crash", () => {
       yield* next.drain();
       const worker = next.pi.processes.findLast((p) => p.spec.threadId === f.worker.id);
       expect(worker?.prompts).toHaveLength(1);
-      expect(worker!.prompts[0]).toContain(`answered your Question ${asked.id}`);
+      expect(worker!.prompts[0]).toContain(`answered your question ${asked.id}`);
     }).pipe(Effect.scoped),
   );
 });
@@ -435,7 +435,7 @@ describe("The answer verb", () => {
         outcome: "8080.",
         endedBy: "alpha/lead",
       });
-      // The user's later answer is the Daemon's rejection, worded for the user.
+      // The user's later answer is the daemon's rejection, worded for the user.
       const late = yield* rejected(
         fixture.verbs.human.answer({ questionId: asked.id, answer: "1." }),
       );
@@ -444,7 +444,7 @@ describe("The answer verb", () => {
   );
 
   it.effect(
-    "fails with NoSuchQuestion for a Request that is not a Question, as the user or a Thread",
+    "fails with NoSuchQuestion for a Request that is not a question, as the user or a Thread",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
@@ -461,12 +461,12 @@ describe("The answer verb", () => {
         // The agent tool words it for the agent.
         expect(yield* f.leadLink.answer({ question_id: f.requestId, answer: "Yes." })).toEqual({
           isError: true,
-          text: `${f.requestId} is not a Question.`,
+          text: `${f.requestId} is not a question.`,
         });
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a reference that matches no Request is the Daemon's rejection", () =>
+  it.effect("a reference that matches no Request is the daemon's rejection", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const missing = yield* rejected(
@@ -476,7 +476,7 @@ describe("The answer verb", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a Hook before it reaches the Daemon (ADR-0015)", () =>
+  it.effect("refuses a hook before it reaches the daemon (ADR-0015)", () =>
     Effect.gen(function* () {
       const hook = Verbs.make({ kind: "hook", credential: "c" }, () => Effect.die("not reached"));
       const refused = yield* Effect.flip(hook.answer({ questionId: "q-1", answer: "x" }));
@@ -484,7 +484,7 @@ describe("The answer verb", () => {
     }),
   );
 
-  it.effect("fails with SessionUnknown while an Adapter does not know its session", () =>
+  it.effect("fails with SessionUnknown while an adapter does not know its session", () =>
     Effect.gen(function* () {
       const early = Verbs.make(
         { kind: "agent", threadId: "t-1", credentials: () => undefined },

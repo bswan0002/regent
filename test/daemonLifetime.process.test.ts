@@ -1,9 +1,9 @@
 /**
- * A test's Daemon dies with its test runner (#371), however the test ends: a run cut off before its
- * cleanup must not leave Daemons behind. A Daemon started outside a test run keeps outliving the
+ * A test's daemon dies with its test runner (#371), however the test ends: a run cut off before its
+ * cleanup must not leave daemons behind. A daemon started outside a test run keeps outliving the
  * process that started it.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Runs a runner process that starts a real Daemon, and kills the runner.
+// @effect-diagnostics nodeBuiltinImport:off -- Runs a runner process that starts a real daemon, and kills the runner.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
@@ -14,7 +14,7 @@ import { waitOutsideDaemon } from "./realWait.ts";
 
 const RUNNER = NodePath.join(import.meta.dirname, "fixtures", "daemon-runner.ts");
 
-/** A state directory whose Daemons are killed before it is removed. */
+/** A state directory whose daemons are killed before it is removed. */
 const stateDir = Effect.gen(function* () {
   const dir = yield* tempStateDir;
   yield* Effect.addFinalizer(() => Effect.promise(() => killDaemonsIn(dir)));
@@ -43,10 +43,10 @@ const startRunner = (dir: string, mode: "watched" | "unwatched") =>
 
 type Runner = Effect.Success<ReturnType<typeof startRunner>>;
 
-/** The pid of the Daemon the runner started, once it has printed its status. */
+/** The pid of the daemon the runner started, once it has printed its status. */
 const daemonPid = (run: Runner) =>
   waitOutsideDaemon(
-    "the runner's CLI starts a Daemon and prints its status",
+    "the runner's CLI starts a daemon and prints its status",
     () => run.output.endsWith("\n") || run.closed,
     { timeoutMs: 20_000 },
   ).pipe(
@@ -56,8 +56,8 @@ const daemonPid = (run: Runner) =>
     }),
   );
 
-describe("a Daemon's lifetime", () => {
-  it.live("a test Daemon exits when its test runner is SIGKILLed", () =>
+describe("a daemon's lifetime", () => {
+  it.live("a test daemon exits when its test runner is SIGKILLed", () =>
     Effect.gen(function* () {
       const dir = yield* stateDir;
       const run = yield* startRunner(dir, "watched");
@@ -66,13 +66,13 @@ describe("a Daemon's lifetime", () => {
 
       run.child.kill("SIGKILL");
 
-      yield* waitOutsideDaemon("the Daemon finds its runner gone and exits", () => !isAlive(pid), {
+      yield* waitOutsideDaemon("the daemon finds its runner gone and exits", () => !isAlive(pid), {
         timeoutMs: 15_000,
       });
     }).pipe(Effect.scoped),
   );
 
-  it.live("a Daemon started outside a test run outlives the process that started it", () =>
+  it.live("a daemon started outside a test run outlives the process that started it", () =>
     Effect.gen(function* () {
       const dir = yield* stateDir;
       const run = yield* startRunner(dir, "unwatched");
@@ -80,14 +80,14 @@ describe("a Daemon's lifetime", () => {
 
       run.child.kill("SIGKILL");
       yield* waitOutsideDaemon("the runner exits", () => run.closed);
-      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- proves the Daemon stays up past several of a runner watch's polls; an absence marks no event to await.
+      // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- proves the daemon stays up past several of a runner watch's polls; an absence marks no event to await.
       yield* Effect.sleep("3 seconds");
 
       expect(isAlive(pid)).toBe(true);
     }).pipe(Effect.scoped),
   );
 
-  it("names this test run's runner to the Daemons its tests start", () => {
+  it("names this test run's runner to the daemons its tests start", () => {
     const runner = Number(process.env.REGENT_TEST_RUNNER_PID);
     // The runner's main process: this worker's parent, or this process under a threads pool.
     expect([process.ppid, process.pid]).toContain(runner);

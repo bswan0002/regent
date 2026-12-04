@@ -1,17 +1,17 @@
 /**
- * The Real-Harness contract suite for pi (#16; Attach #9): the real CLI, Daemon, Rex, pi, and
- * regent's pi extension, on the user's default pi model, in a trusted temp Project under `~/Dev`.
+ * The Real-harness contract suite for pi (#16; attach #9): the real CLI, daemon, Rex, pi, and
+ * regent's pi extension, on the user's default pi model, in a trusted temp project under `~/Dev`.
  * pi loads none of the user's own extensions, whose handlers can hold a turn open (#396; `liveFixture.ts`).
  * Opt-in: `vp run test:live` (see `liveFixture.ts`).
  *
- * One Thread, born Headless, makes the round trip: Headless turns,
- * steered and interrupted → Attach → a Message Wakes the idle TUI → the user types a turn, which is
- * then steered and interrupted → `/quit` Detaches → a Headless turn on the same session file,
+ * One Thread, born headless, makes the round trip: Headless turns,
+ * steered and interrupted → attach → a Message wakes the idle TUI → the user types a turn, which is
+ * then steered and interrupted → `/quit` detaches → a headless turn on the same session file,
  * which stays linear (the handoff spike's `pichain` check).
  *
  * Hook events on the socket: Attached, the extension is the Turn ledger, so the turns `show`
- * records are its reports. Headless, the Driver keeps the ledger from RPC and the extension
- * only links the agent's tools to the Daemon, so the check is a `regent_send` the agent makes
+ * records are its reports. Headless, the driver keeps the ledger from RPC and the extension
+ * only links the agent's tools to the daemon, so the check is a `regent_send` the agent makes
  * to the user, which arrives over the socket.
  */
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
@@ -43,7 +43,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   it(
-    "makes the Headless → Attach → Detach → Headless round trip on one linear session",
+    "makes the headless → attach → detach → headless round trip on one linear session",
     async () => {
       live.project("roundtrip", { harness: "pi", model: piDefaultModel() });
       const created = await live.regent(
@@ -68,7 +68,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
 
       await live.steerAndInterrupt(ref, sleepTurn);
 
-      // Attach, then a Message Wakes the idle TUI.
+      // Attach, then a Message wakes the idle TUI.
       expect(await live.regent("attach", ref)).toMatchObject({ outcome: "attaching" });
       const attached = await live.attached(ref);
       expect(attached.session.current).toBe(session);
@@ -94,7 +94,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
 
       await live.steerAndInterrupt(ref, sleepTurn);
 
-      // /quit Detaches it, idle; the next Message resumes the same session Headless.
+      // /quit detaches it, idle; the next Message resumes the same session headless.
       typeInto(block, "/quit");
       await expect.poll(async () => (await live.show(ref)).mode, POLL).toBe("headless");
       expect(await live.show(ref)).toMatchObject({ turnState: "idle", attach: null });
@@ -114,7 +114,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
   );
 
   it(
-    "hands the quiet notice to a turn the user types in the Attached TUI, without a turn of its own",
+    "hands the quiet notice to a turn the user types in the attached TUI, without a turn of its own",
     async () => {
       const model = piDefaultModel();
       live.project("noticeto", { harness: "pi", model });
@@ -125,7 +125,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
       const block: string = (await live.attached("noticeto/lead")).attach.block;
       const mark = await live.mark("noticeto/lead");
 
-      // The Child sleeps, so its Reply cannot Wake the Parent before the user types.
+      // The child sleeps, so its Reply cannot wake the parent before the user types.
       const impl = await live.regent(
         "new",
         "--project",
@@ -150,13 +150,13 @@ describe.skipIf(!LIVE)("pi, live", () => {
       const input = piTurnInput(lead.session.current, typed);
       expect(input[0], JSON.stringify(input)).toBe(`user: ${typed}`);
       expect(input, JSON.stringify(input)).toContainEqual(
-        expect.stringMatching(/^custom:regent: .*created your Child/s),
+        expect.stringMatching(/^custom:regent: .*created your child/s),
       );
       expect(lead.inboxCount).toBe(0);
       expect(lead.recentMessages).toContainEqual(
         expect.objectContaining({
           senderThreadId: impl.id,
-          body: expect.stringContaining("created your Child"),
+          body: expect.stringContaining("created your child"),
           status: "delivered",
         }),
       );

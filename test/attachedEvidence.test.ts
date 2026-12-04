@@ -1,6 +1,6 @@
 /**
- * The Attached readers that settle what a TUI was handed at a Detach (#414, ADR-0017), against
- * session files in each Harness's own format. The rows are real ones (pi 1.8.0's session file,
+ * The attached readers that settle what a TUI was handed at a detach (#414, ADR-0017), against
+ * session files in each harness's own format. The rows are real ones (pi 1.8.0's session file,
  * Claude Code 2.1.335's transcript), cut down to the fields that matter and given fixed times.
  */
 import { describe, expect, it } from "@effect/vitest";

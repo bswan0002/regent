@@ -1,10 +1,10 @@
 /**
  * When a session's transcript last had a prompt: the tip the divergence check compares with
- * when regent last knew the session (amendment 5 of #1). That is when its Lease was released,
- * or, after a crash, a few seconds past when the last Daemon last recorded anything for the
- * Thread. A process of regent's that outlived its Daemon could still write tool output and
+ * when regent last knew the session (amendment 5 of #1). That is when its lease was released,
+ * or, after a crash, a few seconds past when the last daemon last recorded anything for the
+ * Thread. A process of regent's that outlived its daemon could still write tool output and
  * abort records, which are not prompts, and the prompt row of the turn it had just started,
- * which the Harness writes milliseconds after regent records the start; no new prompt, since
+ * which the harness writes milliseconds after regent records the start; no new prompt, since
  * only regent prompts it. (One race remains: a steer or queued prompt the process read more
  * than a few seconds after its delivery was recorded, just before the crash. It raises a false
  * alarm, never a missed one.)
@@ -13,7 +13,7 @@
  * process did not write (`ClaudeAdapterV2.ts:1528-1567,14104-14160`, commit 73c1866). Deviation:
  * t3code anchors on the message uuids a warm process emitted, so it checks only before reusing
  * a live process. regent checks before every resume, when no process of its own is running, so
- * it anchors on time instead. Both Harnesses stamp each entry with an ISO `timestamp`.
+ * it anchors on time instead. Both harnesses stamp each entry with an ISO `timestamp`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- A synchronous read of a transcript's tail, run once before a resume.
 import * as NodeFS from "node:fs";
@@ -54,8 +54,8 @@ export const lastEntry = (
 };
 
 /**
- * The newest entry's time, in epoch milliseconds, among those `isPrompt` accepts (the Driver
- * passes its Harness's test for a prompt). Undefined when there is none.
+ * The newest entry's time, in epoch milliseconds, among those `isPrompt` accepts (the driver
+ * passes its harness's test for a prompt). Undefined when there is none.
  */
 export const transcriptTip = (
   path: string,

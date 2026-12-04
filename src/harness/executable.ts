@@ -1,9 +1,9 @@
 /**
- * Where Attach runs a Harness's TUI from (#214): found on the PATH a Headless launch gets, so a
- * Layout's pane with Rex's bare PATH still finds it. Follows t3code's `resolveSpawnExecutableWithNode`
+ * Where attach runs a harness's TUI from (#214): found on the PATH a headless launch gets, so a
+ * layout's pane with Rex's bare PATH still finds it. Follows t3code's `resolveSpawnExecutableWithNode`
  * (`packages/shared/src/shell.ts:85-145`, commit 73c1866), without Windows' PATHEXT, and skipping
  * an empty PATH entry, which there means the cwd. `findClaude` (`../claude/launch.ts`) does the
- * same lookup for the Claude Driver.
+ * same lookup for the Claude driver.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Checks PATH synchronously, as spawn would.
 import * as NodeFS from "node:fs";

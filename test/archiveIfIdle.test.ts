@@ -1,6 +1,6 @@
 /**
- * `regent archive --if-idle` (#174), driven over the Daemon socket as the CLI drives it, and the
- * CLI itself run in-process (`cliInProcess.ts`). Fake pi Drivers play every Thread. A Hook may run
+ * `regent archive --if-idle` (#174), driven over the daemon socket as the CLI drives it, and the
+ * CLI itself run in-process (`cliInProcess.ts`). Fake pi drivers play every Thread. A hook may run
  * it more than once (ADR-0015), so it never archives a Thread with work outstanding and is a no-op
  * on one already archived.
  */
@@ -17,7 +17,7 @@ const ifIdle = (fixture: DelegateFixture, threadId: string) =>
 /** What keeps each Thread live, as `[thread, kind]`. */
 const busy = (result: ArchiveResult) => result.busy.map((item) => [item.thread, item.kind]);
 
-/** A Thread with a live process and Adapter, idle after its first turn. */
+/** A Thread with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
@@ -29,7 +29,7 @@ const agent = (fixture: DelegateFixture, name: string) =>
   });
 
 describe("archive --if-idle", () => {
-  it.effect("archives an idle Thread and its idle Children as archive does", () =>
+  it.effect("archives an idle Thread and its idle children as archive does", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const lead = yield* agent(fixture, "lead");
@@ -39,7 +39,7 @@ describe("archive --if-idle", () => {
       const kidProcess = yield* fixture.processOf(fixture.pi, kid.id);
       expect(kidProcess.prompts).toHaveLength(1);
       yield* piTurn(kidProcess, "Checked.");
-      // The Reply Wakes lead; it reads it and is idle again.
+      // The Reply wakes lead; it reads it and is idle again.
       yield* fixture.drain();
       expect(lead.process.prompts).toHaveLength(2);
       yield* piTurn(lead.process, "Noted.");
@@ -101,12 +101,12 @@ describe("archive --if-idle", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves an idle Thread with Messages still in its Inbox alone", () =>
+  it.effect("leaves an idle Thread with Messages still in its inbox alone", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
       const a = yield* agent(fixture, "a");
       const b = yield* agent(fixture, "b");
-      // The first Message spends b's one Wake; the second is held until the human speaks.
+      // The first Message spends b's one wake; the second is held until the human speaks.
       expect((yield* a.link.send({ to: "b", body: "Look at this." })).isError).toBe(false);
       yield* fixture.drain();
       expect(b.process.prompts).toHaveLength(2);
@@ -122,7 +122,7 @@ describe("archive --if-idle", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves an Attached Thread alone rather than refusing", () =>
+  it.effect("leaves an attached Thread alone rather than refusing", () =>
     Effect.gen(function* () {
       const { regent, idleThread, attachRunning } = yield* setupAttach();
       const { thread } = yield* idleThread;
@@ -134,14 +134,14 @@ describe("archive --if-idle", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves a Thread whose TUI closed mid-turn alone while its Continuation runs", () =>
+  it.effect("leaves a Thread whose TUI closed mid-turn alone while its continuation runs", () =>
     Effect.gen(function* () {
       const { fake, regent, drain, idleThread, attachRunning } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
       yield* pi.humanTypes;
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
-      // The block closed mid-turn: what a post-detach Hook runs right after.
+      // The block closed mid-turn: what a post-detach hook runs right after.
       yield* wrapper.exited(129);
 
       const result = yield* regent.archive(thread.id, { ifIdle: true });
@@ -149,7 +149,7 @@ describe("archive --if-idle", () => {
       for (const item of result.busy) expect(["inbox", "working"]).toContain(item.kind);
       expect((yield* regent.show(thread.id)).archivedAt).toBeNull();
 
-      // Once the Continuation's turn ends, the same command archives it.
+      // Once the continuation's turn ends, the same command archives it.
       yield* drain();
       expect(fake.processes).toHaveLength(2);
       expect(fake.latest.prompts).toHaveLength(1);
@@ -158,7 +158,7 @@ describe("archive --if-idle", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves an idle Parent alone while a Child below it is Attached", () =>
+  it.effect("leaves an idle parent alone while a child below it is attached", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain, idleThread, attachRunning } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;

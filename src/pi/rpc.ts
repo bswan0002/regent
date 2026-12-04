@@ -8,7 +8,7 @@
  *   `resolveSpawnCommand` shell lookup are dropped.
  * - The process runs under `../headless/watchedProcess.ts`, which owns its process group, its
  *   watcher and its termination.
- * - `pid` is exposed, for the Lease.
+ * - `pid` is exposed, for the lease.
  * - The maximum record size is a fixed 64 MiB, since t3code's image budget constants are not
  *   ported.
  * - Request ids are `regent-N`, not `t3-N`.

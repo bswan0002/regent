@@ -22,7 +22,7 @@ const strings = (value: unknown): ReadonlyArray<string> =>
         : [];
 
 describe("text only agents read", () => {
-  it("teaches the address human in the tools and instructions of every Harness", () => {
+  it("teaches the address human in the tools and instructions of every harness", () => {
     for (const subagentTool of ["Task", undefined]) {
       const text = [agentInstructions(subagentTool), ...strings(agentTools(subagentTool))];
       expect(text.flatMap(namesOf), String(subagentTool)).toEqual([]);
@@ -61,7 +61,7 @@ describe("text only agents read", () => {
       "2 Messages arrived while you were working. Read them all before you answer.\n\n[1] From the human:\nGo.\n\n[2] From the human:\nGo.",
     );
     expect(prompts[3]).toMatch(/^\[regent: the human delegated this Request \(r-1\)/);
-    expect(prompts[4]).toMatch(/^\[regent: the human answered your Question q-1/);
+    expect(prompts[4]).toMatch(/^\[regent: the human answered your question q-1/);
   });
 
   // A denied tool call's text is asked for whole in `claudeDriver.test.ts`.

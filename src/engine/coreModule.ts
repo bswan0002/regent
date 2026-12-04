@@ -28,7 +28,7 @@ export const coreModule: ModuleFactory = Effect.gen(function* () {
   return {
     name: "core",
     commands: {
-      // An effect that failed for good raises an Attention item.
+      // An effect that failed for good raises an attention item.
       [EFFECT_FAILED_COMMAND]: command(
         EffectFailedCommand,
         ({ commandId, threadId, payload }, { now }) =>
@@ -37,11 +37,11 @@ export const coreModule: ModuleFactory = Effect.gen(function* () {
               kind: "effect-failed",
               threadId: threadId ?? null,
               causeKey: `effect-failed:${threadId ?? "daemon"}:${payload.effectType}`,
-              summary: `regent could not run a ${payload.effectType} effect after ${payload.attempts} attempts: ${payload.error}`,
+              summary: `Regent could not run a ${payload.effectType} effect after ${payload.attempts} attempts: ${payload.error}`,
               hint:
                 threadId === undefined
-                  ? "Check the Daemon log, then retry what you asked for. This clears when the Daemon restarts."
-                  : "Check `regent show` for the Thread and the Daemon log. This clears when the Thread's next Headless process starts, or when it is archived.",
+                  ? "Check the daemon log, then retry what you asked for. This clears when the daemon restarts."
+                  : "Check `regent show` for the Thread and the daemon log. This clears when the Thread's next headless process starts, or when it is archived.",
             });
             yield* stage([newEvent(EffectFailed, payload), ...raised.events]);
             return {};

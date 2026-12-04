@@ -1,17 +1,17 @@
 /**
- * Verbs (#246): what a speaker does, as the sequence of Daemon calls it takes, written once over
+ * Verbs (#246): what a speaker does, as the sequence of daemon calls it takes, written once over
  * the typed client (`DaemonClient.ts`). A `Verbs` is built once per speaker (the user's shell, an
- * agent's shell, an Adapter's Thread, or a Hook) and attaches that speaker's credentials to every
+ * agent's shell, an adapter's Thread, or a hook) and attaches that speaker's credentials to every
  * call, so no verb takes a sender. Each verb resolves its Thread reference, dispatches, follows
  * up, and returns a structured outcome or a typed error, and its callers (the CLI, the agent
- * tools, the tests) word them: the CLI addresses "you", agent text says "the human". The Daemon's
+ * tools, the tests) word them: the CLI addresses "you", agent text says "the human". The daemon's
  * operations are unchanged; a verb only composes them.
  *
  * Prior art, t3code at commit 73c1866: its `t3 thread` CLI signs in as an MCP client and calls the
  * agents' own tools (`apps/server/src/cli/thread.ts:211-245`), so each verb's sequence lives once,
  * on the server, in `OrchestratorMcpService` (`apps/server/src/mcp/OrchestratorMcpService.ts:182`),
- * which takes the caller's scope on every call. Deviation: regent keeps the Daemon's operations as
- * they are, so an older client still works against a newer Daemon, and composes them on the client
+ * which takes the caller's scope on every call. Deviation: regent keeps the daemon's operations as
+ * they are, so an older client still works against a newer daemon, and composes them on the client
  * side; the speaker is bound when the module is built, not passed per call.
  */
 import * as Effect from "effect/Effect";
@@ -68,11 +68,11 @@ import { type CallError, type DaemonClient, UnreadableResult } from "./DaemonCli
 /** Who a `Verbs` speaks for. */
 export type Speaker =
   | { readonly kind: "human" }
-  /** A Hook's run: its credential travels in the connection's `hello` (ADR-0015). */
+  /** A hook's run: its credential travels in the connection's `hello` (ADR-0015). */
   | { readonly kind: "hook"; readonly credential: string }
   /**
-   * A Thread's agent. An Adapter learns its Harness session after it starts and keeps it as the
-   * Harness switches sessions, so the credentials are read at each verb; undefined until then.
+   * A Thread's agent. An adapter learns its harness session after it starts and keeps it as the
+   * harness switches sessions, so the credentials are read at each verb; undefined until then.
    */
   | {
       readonly kind: "agent";
@@ -80,12 +80,12 @@ export type Speaker =
       readonly credentials: () => AgentCredentials | undefined;
     };
 
-/** What a speaker's connection says in its `hello`: a Hook's credential, or nothing. */
+/** What a speaker's connection says in its `hello`: a hook's credential, or nothing. */
 export interface Hello {
   readonly hook?: { readonly credential: string };
 }
 
-/** Where a bare Thread name is looked up: a Project by name, or the one whose directory holds `cwd`. */
+/** Where a bare Thread name is looked up: a project by name, or the one whose directory holds `cwd`. */
 export interface Where {
   readonly cwd?: string;
   readonly project?: string;
@@ -94,18 +94,18 @@ export interface Where {
 /** A Thread as its speaker names it: an id, `project/name`, or a name looked up `where`. */
 export interface ThreadReference {
   readonly ref: string;
-  /** Omitted: an agent looks in its own Project, the user and a Hook in every Project. */
+  /** Omitted: an agent looks in its own project, the user and a hook in every project. */
   readonly where?: Where | undefined;
 }
 
-/** An agent speaker whose Adapter does not know its Harness session yet. */
+/** An agent speaker whose adapter does not know its harness session yet. */
 class SessionUnknown extends Schema.TaggedError<SessionUnknown>()("SessionUnknown", {}) {
   override get message(): string {
-    return "The Adapter does not know its Harness session yet.";
+    return "The adapter does not know its harness session yet.";
   }
 }
 
-/** This speaker may not use this verb, as a Hook may not answer a Question. */
+/** This speaker may not use this verb, as a hook may not answer a question. */
 export class WrongSpeaker extends Schema.TaggedError<WrongSpeaker>()("WrongSpeaker", {
   verb: Schema.String,
   speaker: Schema.Literals(["human", "hook", "agent"]),
@@ -115,18 +115,18 @@ export class WrongSpeaker extends Schema.TaggedError<WrongSpeaker>()("WrongSpeak
   }
 }
 
-/** The reference names something the speaker can see, but not a Question. */
+/** The reference names something the speaker can see, but not a question. */
 export class NoSuchQuestion extends Schema.TaggedError<NoSuchQuestion>()("NoSuchQuestion", {
   reference: Schema.String,
 }) {
   override get message(): string {
-    return `${this.reference} is not a Question.`;
+    return `${this.reference} is not a question.`;
   }
 }
 
 /**
- * The reference resolves to no live Thread: no such name or id, or a Project that is unknown or
- * that `where` does not give. `error` is the Daemon's rejection, saying which.
+ * The reference resolves to no live Thread: no such name or id, or a project that is unknown or
+ * that `where` does not give. `error` is the daemon's rejection, saying which.
  */
 export class ThreadNotFound extends Schema.TaggedError<ThreadNotFound>()("ThreadNotFound", {
   reference: Schema.String,
@@ -137,7 +137,7 @@ export class ThreadNotFound extends Schema.TaggedError<ThreadNotFound>()("Thread
   }
 }
 
-/** The reference is a bare name live in several Projects; `error` is the Daemon's rejection. */
+/** The reference is a bare name live in several projects; `error` is the daemon's rejection. */
 export class AmbiguousThread extends Schema.TaggedError<AmbiguousThread>()("AmbiguousThread", {
   reference: Schema.String,
   error: ProtocolError,
@@ -151,7 +151,7 @@ export type ResolveError = ThreadNotFound | AmbiguousThread;
 
 const CallErrors = [CallFailed, ConnectionLost, UnreadableResult] as const;
 
-/** A Delegate's `parent` did not resolve, so no Child was created. */
+/** A delegate's `parent` did not resolve, so no child was created. */
 export class ParentUnresolved extends Schema.TaggedError<ParentUnresolved>()("ParentUnresolved", {
   reference: Schema.String,
   error: Schema.Union([ThreadNotFound, AmbiguousThread, ...CallErrors]),
@@ -162,7 +162,7 @@ export class ParentUnresolved extends Schema.TaggedError<ParentUnresolved>()("Pa
 }
 
 /**
- * The Delegate was made, but waiting for its isolated Workspace failed, so how it ended is
+ * The delegate was made, but waiting for its isolated workspace failed, so how it ended is
  * unknown: a retry with the same command id learns it.
  */
 class DelegateUnfinished extends Schema.TaggedError<DelegateUnfinished>()("DelegateUnfinished", {
@@ -174,7 +174,7 @@ class DelegateUnfinished extends Schema.TaggedError<DelegateUnfinished>()("Deleg
 }
 
 export interface AnswerInput {
-  /** The Question's id, as `regent requests` or `regent attention` shows it. */
+  /** The question's id, as `regent requests` or `regent attention` shows it. */
   readonly questionId: string;
   readonly answer: string;
   /** Stable across retries of the same answer. Defaults to a fresh id. */
@@ -196,14 +196,14 @@ export interface MessageHumanInput {
 }
 
 export interface DelegateInput extends DelegateTargetInput {
-  /** Where a parentless Child is created. A Child with a Parent is created in the Parent's Project. */
+  /** Where a parentless child is created. A child with a parent is created in the parent's project. */
   readonly where?: Where | undefined;
   /**
-   * The Child's Parent, in any Project. Omitted: an agent is the Parent, and the user's or a Hook's
-   * Child has none. An agent finds a bare name in its own Project unless `where` names one (#226).
+   * The child's parent, in any project. Omitted: an agent is the parent, and the user's or a hook's
+   * child has none. An agent finds a bare name in its own project unless `where` names one (#226).
    */
   readonly parent?: ThreadReference | undefined;
-  /** Several targets as one Batch; the fields above are every target's defaults. */
+  /** Several targets as one batch; the fields above are every target's defaults. */
   readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
   readonly wake?: string | undefined;
   readonly commandId?: string | undefined;
@@ -227,28 +227,28 @@ export interface ArchiveInput {
   readonly ifIdle?: boolean | undefined;
 }
 
-/** How an Attach is asked for. */
+/** How an attach is asked for. */
 export interface AttachAsk {
-  /** The Rex block the Attach is asked from (GLOSSARY: Origin), which the Layout may use. */
+  /** The Rex block the attach is asked from (GLOSSARY: Origin), which the layout may use. */
   readonly origin?: string | undefined;
-  /** Whether the Layout takes focus. Omitted: the Daemon's default for this speaker. */
+  /** Whether the layout takes focus. Omitted: the daemon's default for this speaker. */
   readonly focus?: boolean | undefined;
   /**
-   * The caller runs the TUI in its own terminal, so no Layout opens; it then claims the Attach
-   * (`attach/wrapper.ts`). The Daemon refuses it from anyone but the user.
+   * The caller runs the TUI in its own terminal, so no layout opens; it then claims the attach
+   * (`attach/wrapper.ts`). The daemon refuses it from anyone but the user.
    */
   readonly here?: boolean | undefined;
 }
 
 export interface CreateInput {
-  /** Where the Thread is created: a Project, or the one whose directory holds `cwd`. */
+  /** Where the Thread is created: a project, or the one whose directory holds `cwd`. */
   readonly where?: Where | undefined;
   readonly name?: string | undefined;
-  /** The Role to start from; the fields below override it. */
+  /** The role to start from; the fields below override it. */
   readonly role?: string | undefined;
   readonly harness?: string | undefined;
   readonly model?: string | undefined;
-  /** An agent's own Permission mode caps it. */
+  /** An agent's own permission mode caps it. */
   readonly permissionMode?: PermissionMode | undefined;
   /** A first Message, from the speaker, which the Thread runs its first turn on. */
   readonly message?: string | undefined;
@@ -269,7 +269,7 @@ export interface AttachInput extends AttachAsk {
 
 export interface DetachInput {
   readonly thread: ThreadReference;
-  /** A Hook's Detach of a TUI that is the user's. The Daemon refuses it from an agent. */
+  /** A hook's detach of a TUI that is the user's. The daemon refuses it from an agent. */
   readonly force?: boolean | undefined;
 }
 
@@ -278,7 +278,7 @@ export interface ListRequestsInput {
   readonly all?: boolean | undefined;
 }
 
-/** A reference the Daemon finds no Request for, or may not show this speaker, is its rejection. */
+/** A reference the daemon finds no Request for, or may not show this speaker, is its rejection. */
 export type AnswerError = WrongSpeaker | SessionUnknown | NoSuchQuestion | CallError;
 export type SendError = SessionUnknown | ResolveError | CallError;
 export type MessageHumanError = WrongSpeaker | SessionUnknown | CallError;
@@ -291,28 +291,28 @@ export type DelegateError =
 export type StopError = SessionUnknown | ResolveError | CallError;
 export type RenameError = SessionUnknown | ResolveError | CallError;
 export type ArchiveError = SessionUnknown | ResolveError | CallError;
-/** An Attach that fails is the Daemon's rejection, even after the Thread is created. */
+/** An attach that fails is the daemon's rejection, even after the Thread is created. */
 export type CreateError = SessionUnknown | CallError;
 export type AttachError = SessionUnknown | ResolveError | CallError;
 export type RequestsError = SessionUnknown | CallError;
 
 export interface Verbs<E, R> {
   /**
-   * An agent's own Project, where its bare names are found; learned once. The user and a Hook have
+   * An agent's own project, where its bare names are found; learned once. The user and a hook have
    * none.
    */
   readonly home: Effect.Effect<string, WrongSpeaker | CallError | E, R>;
-  /** Answers a Question; the first answer, the Parent's or the user's, wins. */
+  /** Answers a question; the first answer, the parent's or the user's, wins. */
   readonly answer: (input: AnswerInput) => Effect.Effect<AnswerResult, AnswerError | E, R>;
-  /** Sends a Thread a Message; the Daemon's result says how it was delivered. */
+  /** Sends a Thread a Message; the daemon's result says how it was delivered. */
   readonly send: (
     input: SendInput,
   ) => Effect.Effect<{ readonly thread: ThreadView; readonly sent: SendResult }, SendError | E, R>;
-  /** An agent's Message to the human's Inbox. */
+  /** An agent's Message to the human's inbox. */
   readonly messageHuman: (
     input: MessageHumanInput,
   ) => Effect.Effect<HumanReceiveResult, MessageHumanError | E, R>;
-  /** Delegates a task to a new Child, or several as a Batch, once their Workspaces are made. */
+  /** Delegates a task to a new child, or several as a batch, once their workspaces are made. */
   readonly delegate: (
     input: DelegateInput,
   ) => Effect.Effect<
@@ -345,7 +345,7 @@ export interface Verbs<E, R> {
     R
   >;
   /**
-   * Creates a Thread, then sends its first Message and opens its TUI in the order its Harness
+   * Creates a Thread, then sends its first Message and opens its TUI in the order its harness
    * needs (`regent new`).
    */
   readonly create: (input: CreateInput) => Effect.Effect<Created, CreateError | E, R>;
@@ -357,7 +357,7 @@ export interface Verbs<E, R> {
     AttachError | E,
     R
   >;
-  /** What an Attach would ask its Layout now, without Attaching. */
+  /** What an attach would ask its layout now, without attaching. */
   readonly attachDryRun: (
     input: Omit<AttachInput, "here">,
   ) => Effect.Effect<
@@ -365,7 +365,7 @@ export interface Verbs<E, R> {
     AttachError | E,
     R
   >;
-  /** Closes a Thread's TUI, which Detaches it back to Headless. */
+  /** Closes a Thread's TUI, which detaches it back to headless. */
   readonly detach: (
     input: DetachInput,
   ) => Effect.Effect<
@@ -373,7 +373,7 @@ export interface Verbs<E, R> {
     AttachError | E,
     R
   >;
-  /** One Request or Batch, by id. An agent sees only those it sent or serves. */
+  /** One Request or batch, by id. An agent sees only those it sent or serves. */
   readonly showRequest: (
     requestId: string,
   ) => Effect.Effect<RequestView | BatchView, RequestsError | E, R>;
@@ -383,7 +383,7 @@ export interface Verbs<E, R> {
   ) => Effect.Effect<{ readonly requests: ReadonlyArray<RequestView> }, RequestsError | E, R>;
 }
 
-/** The Delegate's Children, in target order: one for a single target. */
+/** The delegate's children, in target order: one for a single target. */
 const delegatedChildren = (result: DelegateResult) =>
   "children" in result ? result.children : [result];
 
@@ -397,9 +397,9 @@ const withCommandId = (commandId: string | undefined) =>
   commandId === undefined ? {} : { commandId };
 
 /**
- * `connect` is how a verb reaches the Daemon, given what the speaker says in `hello`: once per
- * verb, so the CLI connects (or starts the Daemon) only after the speaker is allowed, and an
- * Adapter reconnects after a lost connection.
+ * `connect` is how a verb reaches the daemon, given what the speaker says in `hello`: once per
+ * verb, so the CLI connects (or starts the daemon) only after the speaker is allowed, and an
+ * adapter reconnects after a lost connection.
  */
 export const make = <E = never, R = never>(
   speaker: Speaker,
@@ -409,7 +409,7 @@ export const make = <E = never, R = never>(
     connect(speaker.kind === "hook" ? { hook: { credential: speaker.credential } } : {}),
   );
 
-  /** The `from` an agent adds to a payload; the user and a Hook add none. */
+  /** The `from` an agent adds to a payload; the user and a hook add none. */
   const sender = Effect.suspend(() => {
     if (speaker.kind !== "agent") return Effect.succeed({});
     const from = speaker.credentials();
@@ -426,12 +426,12 @@ export const make = <E = never, R = never>(
 
   const home = Effect.suspend((): Effect.Effect<string, WrongSpeaker | CallError | E, R> => {
     if (speaker.kind !== "agent") {
-      return Effect.fail(new WrongSpeaker({ verb: "have a home Project", speaker: speaker.kind }));
+      return Effect.fail(new WrongSpeaker({ verb: "have a home project", speaker: speaker.kind }));
     }
     return Effect.flatMap(daemon, (client) => homeOf(client, speaker.threadId));
   });
 
-  /** The Thread `target` names, looked up in the agent's home Project when `inHome`. */
+  /** The Thread `target` names, looked up in the agent's home project when `inHome`. */
   const resolve = Effect.fn("Verbs.resolve")(function* (
     client: DaemonClient,
     target: ThreadReference,
@@ -466,9 +466,9 @@ export const make = <E = never, R = never>(
   });
 
   const answer = Effect.fn("Verbs.answer")(function* (input: AnswerInput) {
-    // A Hook never answers (ADR-0015).
+    // A hook never answers (ADR-0015).
     if (speaker.kind === "hook") {
-      return yield* new WrongSpeaker({ verb: "answer a Question", speaker: speaker.kind });
+      return yield* new WrongSpeaker({ verb: "answer a question", speaker: speaker.kind });
     }
     const from = yield* sender;
     const client = yield* daemon;
@@ -512,7 +512,7 @@ export const make = <E = never, R = never>(
     const { where, parent, targets, wake, commandId, ...defaults } = input;
     const from = yield* sender;
     const client = yield* daemon;
-    // An agent's outcome is read against its home Project: learn it before anything is created.
+    // An agent's outcome is read against its home project: learn it before anything is created.
     if (speaker.kind === "agent") yield* homeOf(client, speaker.threadId);
     const parentId =
       parent !== undefined
@@ -527,8 +527,8 @@ export const make = <E = never, R = never>(
       delegatePayload({ ...defaults, where, targets, wake, ...from }),
       { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
     );
-    // An isolated Workspace is made after the Delegate commits: wait for it, on a connection
-    // reopened if another call lost this one meanwhile, as an Adapter's calls share theirs.
+    // An isolated workspace is made after the delegate commits: wait for it, on a connection
+    // reopened if another call lost this one meanwhile, as an adapter's calls share theirs.
     const creating = delegatedChildren(started).some(
       (child) => child.workspace.state === "creating",
     );
@@ -573,7 +573,7 @@ export const make = <E = never, R = never>(
     return { thread, archived };
   });
 
-  /** An Attach's payload: only what was asked, so the Daemon applies its own defaults. */
+  /** An attach's payload: only what was asked, so the daemon applies its own defaults. */
   const attachAsk = (ask: AttachAsk) =>
     defined({ origin: ask.origin, focus: ask.focus, here: ask.here });
 
@@ -601,8 +601,8 @@ export const make = <E = never, R = never>(
         { threadId: thread.id },
       );
       // Attach first, so that a Claude or pi Thread is born in its TUI and gets the Message
-      // there. A Harness whose TUI cannot create a session needs the Message to start one
-      // Headless first; the Daemon's second Attach then waits for that session (#363).
+      // there. A harness whose TUI cannot create a session needs the Message to start one
+      // headless first; the daemon's second attach then waits for that session (#363).
       const first = yield* Effect.result(attachThread);
       if (first._tag === "Success") attached = first.success;
       else if (send === undefined) return yield* first.failure;

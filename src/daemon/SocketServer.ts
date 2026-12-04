@@ -1,5 +1,5 @@
 /**
- * The Daemon side of the socket protocol (see `src/protocol.ts`).
+ * The daemon side of the socket protocol (see `src/protocol.ts`).
  *
  * Deviation from t3code, which serves `effect/rpc` over HTTP and WebSocket: regent is
  * local-only and its clients include tiny hook commands and a pi extension with no Effect
@@ -45,7 +45,7 @@ export class SocketListenError extends Schema.TaggedError<SocketListenError>()(
   },
 ) {
   override get message(): string {
-    return `The regent Daemon could not listen on ${this.socketPath}: ${String(this.cause)}`;
+    return `The Regent daemon could not listen on ${this.socketPath}: ${String(this.cause)}`;
   }
 }
 
@@ -66,7 +66,7 @@ export interface ServerHandlers {
 }
 
 const HOOK_ENDED =
-  "This shell's Hook credential is unknown or its run has ended, so regent will not act for it.";
+  "This shell's hook credential is unknown or its run has ended, so Regent will not act for it.";
 
 const decodeHello = Schema.decodeUnknownExit(Schema.fromJsonString(Hello));
 const decodeCall = Schema.decodeUnknownExit(Schema.fromJsonString(CallFrame));
@@ -89,7 +89,7 @@ const toProtocolError = (cause: Cause.Cause<unknown>): ProtocolError => {
   }
   return {
     code: "internal",
-    message: `The Daemon failed to handle the call: ${Cause.pretty(cause)}`,
+    message: `The daemon failed to handle the call: ${Cause.pretty(cause)}`,
   };
 };
 
@@ -100,7 +100,7 @@ export const listen: (
 ) => Effect.Effect<void, SocketListenError, Scope.Scope> = Effect.fn("SocketServer.listen")(
   function* (socketPath, handlers) {
     const fibers = yield* FiberSet.make<unknown, unknown>();
-    /** Adapter builds that differ from the Daemon's, each logged once. */
+    /** Adapter builds that differ from the daemon's, each logged once. */
     const loggedAdapterBuilds = new Set<string>();
     const runFork = yield* FiberSet.runtime(fibers)<never>();
     const sockets = new Set<NodeNet.Socket>();
@@ -128,12 +128,12 @@ export const listen: (
           if (client !== "cli" && handlers.engine.humanOnly(call.command.type)) {
             return Effect.fail(
               new CommandRejected({
-                reason: `Only the human can send ${call.command.type}, from the regent CLI.`,
+                reason: `Only the human can send ${call.command.type}, from the Regent CLI.`,
               }),
             );
           }
           if (hookCredential === undefined) return handlers.engine.dispatch(call.command);
-          // Checked at each command, so a Hook's leftover process cannot act once its run ended.
+          // Checked at each command, so a hook's leftover process cannot act once its run ended.
           const hook = handlers.hookRuns.authenticate(hookCredential);
           if (hook === undefined) return Effect.fail(new CommandRejected({ reason: HOOK_ENDED }));
           return handlers.engine.dispatch(call.command, { hook });
@@ -213,9 +213,9 @@ export const listen: (
               return;
             }
             // Only the protocol must match. The user's installed plugin runs code from their checkout,
-            // so after a pull an Adapter's build differs from a Daemon started earlier, and
-            // refusing it would break the tools until the Daemon restarted. A differing
-            // Adapter build is logged once per build instead.
+            // so after a pull an adapter's build differs from a daemon started earlier, and
+            // refusing it would break the tools until the daemon restarted. A differing
+            // adapter build is logged once per build instead.
             const protocolMismatch = protocol !== versions.protocol;
             welcomed = !protocolMismatch;
             const firstOfBuild =
@@ -226,7 +226,7 @@ export const listen: (
             if (firstOfBuild) loggedAdapterBuilds.add(build);
             const logBuild = firstOfBuild
               ? Effect.logWarning(
-                  "An Adapter runs a different regent build than the Daemon; it works, since the protocol matches",
+                  "An adapter runs a different Regent build than the daemon; it works, since the protocol matches",
                   { adapterBuild: build, daemonBuild: versions.build, threadId: adapter?.threadId },
                 )
               : Effect.void;
@@ -254,8 +254,8 @@ export const listen: (
                 }),
               ),
             );
-            // An Adapter's handshake is recorded before the answer, so an Attention item for a
-            // refused Adapter exists by the time it hears why.
+            // An adapter's handshake is recorded before the answer, so an attention item for a
+            // refused adapter exists by the time it hears why.
             const recordHandshake =
               client !== "adapter" || adapter === undefined
                 ? Effect.void
@@ -269,13 +269,13 @@ export const listen: (
                     )
                     .pipe(
                       Effect.catchCause((cause) =>
-                        Effect.logWarning("An Adapter handshake was not recorded", {
+                        Effect.logWarning("An adapter handshake was not recorded", {
                           threadId: adapter.threadId,
                           cause: Cause.pretty(cause),
                         }),
                       ),
                     );
-            // Logged before the answer, so it is in the log by the time the Adapter is welcomed.
+            // Logged before the answer, so it is in the log by the time the adapter is welcomed.
             runFork(logBuild.pipe(Effect.andThen(recordHandshake), Effect.andThen(answer)));
             return;
           }

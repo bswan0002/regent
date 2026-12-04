@@ -1,6 +1,6 @@
 /**
- * pi's doctor checks (#15): the CLI and its version, and the extension the pi Driver loads.
- * Moved out of `src/doctor/doctor.ts` so the Harness registry can carry them (ADR-0010).
+ * pi's doctor checks (#15): the CLI and its version, and the extension the pi driver loads.
+ * Moved out of `src/doctor/doctor.ts` so the harness registry can carry them (ADR-0010).
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Checks that one file exists.
 import * as NodeFS from "node:fs";
@@ -30,7 +30,7 @@ const piCheck = Effect.fn("doctor.piCheck")(function* (host: DoctorHost) {
 });
 
 /**
- * The pi Driver loads the extension from this regent with `-e` (`src/pi/PiDriver.ts`), so it
+ * The pi driver loads the extension from this regent with `-e` (`src/pi/PiDriver.ts`), so it
  * always has this build's protocol. Unlike the Claude plugin, there is no installed copy that
  * could drift, and existence is the whole check.
  */
@@ -41,7 +41,7 @@ const piExtensionCheck = (host: DoctorHost): Check => {
     : {
         id: "pi-extension",
         status: "fail",
-        summary: `The pi extension is missing from ${extension}, so pi Threads get no Adapter.`,
+        summary: `The pi extension is missing from ${extension}, so pi Threads get no adapter.`,
         fix: restoreFix(host, "piExtension"),
       };
 };

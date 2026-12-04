@@ -1,7 +1,7 @@
 /**
- * The Rex executor against real Rex. The default Layout (#159): its tab goes right after the
- * Origin's tab when the Origin is in the Project's Rex session, and at the end otherwise. Peek
- * (#164): a focused floating layer over the Origin's window, closed by Ctrl-C. Runs in scratch
+ * The Rex executor against real Rex. The default layout (#159): its tab goes right after the
+ * origin's tab when the origin is in the project's Rex session, and at the end otherwise. Peek
+ * (#164): a focused floating layer over the origin's window, closed by Ctrl-C. Runs in scratch
  * Rex sessions it creates and kills by id. Needs a running Rex server:
  * `REGENT_LIVE=1 vp test run test/defaultLayout.live.test.ts`.
  */
@@ -71,7 +71,7 @@ const request = (rexSession: string, origin: string | null, focus: boolean): Lay
   command: ["sleep", "600"],
 });
 
-describe.skipIf(!LIVE)("the default Layout in real Rex", () => {
+describe.skipIf(!LIVE)("the default layout in real Rex", () => {
   it.effect.each(DEFAULT_LAYOUT_CASES)("$name", (row) =>
     Effect.gen(function* () {
       const project =
@@ -86,7 +86,7 @@ describe.skipIf(!LIVE)("the default Layout in real Rex", () => {
             : null;
       yield* makeRexLayout().open(request(project.label, origin, row.focus), undefined);
       const opened = sessionId(project.label)!;
-      // The Layout opens the session when the Project has none.
+      // The layout opens the session when the project has none.
       if (row.project === null) closeRexSessionOnExit(opened);
       const tabs = windows(opened);
       expect(tabs.labels).toEqual(row.tabs.labels);
@@ -123,7 +123,7 @@ const floating = (session: string) =>
   });
 
 describe.skipIf(!LIVE)("Peek in real Rex", () => {
-  it.effect("floats over the Origin's window, focused, and closes on Ctrl-C", () =>
+  it.effect("floats over the origin's window, focused, and closes on Ctrl-C", () =>
     Effect.gen(function* () {
       const project = yield* scratchSession(["orchestrator", "tui"]);
       const tuiWindow = () => sessionView(project.id).windows.find((w) => w.label === "tui")!;
@@ -145,12 +145,12 @@ describe.skipIf(!LIVE)("Peek in real Rex", () => {
       const peek = tuiWindow().focused_block_id;
       // Rex keeps a terminal open when its program exits within `quick_exit_threshold_ms`
       // (250 by default), so the user can read the error. Ctrl-C waits until it has outlived that (#276).
-      yield* waitOutsideDaemon("the Peek's program in real Rex prints that it is peeking", () =>
+      yield* waitOutsideDaemon("the peek's program in real Rex prints that it is peeking", () =>
         rex("block", "capture", "-s", peek, "-b", peek).includes("peeking"),
       );
       rex("send-key", "-s", peek, "-b", peek, "ctrl+c");
       yield* waitOutsideDaemon(
-        "real Rex closes the Peek's floating layer",
+        "real Rex closes the peek's floating layer",
         () => floating(project.id)[1]!.layers.length === 0,
       );
     }).pipe(Effect.scoped),

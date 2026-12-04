@@ -1,4 +1,4 @@
-/** A Layout executor that records its calls: the fake Rex executor for Attach tests. */
+/** A layout executor that records its calls: the fake Rex executor for attach tests. */
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import {
@@ -16,8 +16,8 @@ export interface FakeLayout {
     readonly layout: LayoutCommand | undefined;
   }>;
   /**
-   * Resolves once `opens` holds at least `count` opens. An Attach's open effect runs until its
-   * wrapper reports the TUI running, so a test awaits this, not a drain, for the Layout's open.
+   * Resolves once `opens` holds at least `count` opens. An attach's open effect runs until its
+   * wrapper reports the TUI running, so a test awaits this, not a drain, for the layout's open.
    */
   readonly opened: (count: number) => Effect.Effect<void>;
   readonly focuses: Array<string>;
@@ -25,11 +25,11 @@ export interface FakeLayout {
     readonly request: PeekRequest;
     readonly layout: LayoutCommand | undefined;
   }>;
-  /** Runs at each open, before it returns, to look at the world as the Layout sees it. */
+  /** Runs at each open, before it returns, to look at the world as the layout sees it. */
   onOpen: (() => void) | undefined;
-  /** Set to make each open and Peek fail as a Layout that exits with an error does. */
+  /** Set to make each open and peek fail as a layout that exits with an error does. */
   failWith: string | undefined;
-  /** Runs inside each open, before it fails or returns: a Layout starting its `command`. */
+  /** Runs inside each open, before it fails or returns: a layout starting its `command`. */
   whileOpen: ((request: LayoutRequest) => Effect.Effect<void>) | undefined;
 }
 

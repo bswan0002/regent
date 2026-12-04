@@ -11,7 +11,7 @@
  *    with the WAL-reset corruption bug, which a writer and a checkpoint worker on one file can
  *    trigger.
  * 2. `onWriterExit` config: called once when the writer worker exits other than by this
- *    client's close. t3code lets every later write fail; regent ends the Daemon instead.
+ *    client's close. t3code lets every later write fail; regent ends the daemon instead.
  * 3. Passes `onCommitFailure` to `Client.make`, rolling back after a failed COMMIT as
  *    Effect's `makeSqliteAcquirers` does, so the writer is not left inside a transaction.
  * 4. Service keys are named `regent/sqlite/NodeSqliteClient/...` instead of `@t3tools/...`.

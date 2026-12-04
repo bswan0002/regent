@@ -1,7 +1,7 @@
 /**
- * The Daemon's PATH, from the user's login shell (#480). The Daemon reads it once at startup and
- * puts it first in its own PATH, which every Headless launch and Hook copies (`../env.ts`). The
- * shell that happened to start the Daemon, an IDE task's or cron's, then decides little.
+ * The daemon's PATH, from the user's login shell (#480). The daemon reads it once at startup and
+ * puts it first in its own PATH, which every headless launch and hook copies (`../env.ts`). The
+ * shell that happened to start the daemon, an IDE task's or cron's, then decides little.
  *
  * Copied in part from t3code (commit 73c1866, MIT, see THIRD_PARTY_NOTICES.md):
  * `buildEnvironmentCaptureCommand` and `extractEnvironmentValues` from
@@ -11,7 +11,7 @@
  *
  * Deviations: it reads PATH and `__MISE_DIFF` only; t3code's server also reads JAVA_HOME,
  * FNM_MULTISHELL_PATH, and its own flags. There is no 20 s retry for a slow shell and no launchctl
- * fallback, which t3code's synchronous `fixPath` has: a Daemon start waits on this, and today's
+ * fallback, which t3code's synchronous `fixPath` has: a daemon start waits on this, and today's
  * PATH is the fallback. Nushell's capture is dropped: its PATH falls back.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- The shell's name and os.userInfo's login shell.
@@ -141,7 +141,7 @@ const readLoginShellOutput = Effect.fn("loginShellPath.readOutput")(
 
 /**
  * Puts the login shell's PATH before `env`'s own, and its `__MISE_DIFF` with it. On a timeout,
- * a failure, or no PATH, `env` is left alone and the Daemon log says why.
+ * a failure, or no PATH, `env` is left alone and the daemon log says why.
  */
 export const hydratePathFromLoginShell = Effect.fn("loginShellPath.hydrate")(function* (
   env: NodeJS.ProcessEnv,
@@ -152,7 +152,7 @@ export const hydratePathFromLoginShell = Effect.fn("loginShellPath.hydrate")(fun
   const shell = loginShell(platform, env, userLoginShell());
   if (shell === undefined) return;
   const timeout = options.timeout ?? LOGIN_SHELL_TIMEOUT;
-  const unchanged = `the Daemon keeps the PATH it started with: ${env["PATH"] ?? ""}`;
+  const unchanged = `the daemon keeps the PATH it started with: ${env["PATH"] ?? ""}`;
 
   const command = buildEnvironmentCaptureCommand(shell, NAMES, env["PATH"] ?? "");
   const run = yield* readLoginShellOutput(shell, command).pipe(

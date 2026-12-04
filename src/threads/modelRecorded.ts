@@ -1,6 +1,6 @@
 /**
- * A Thread that nothing named a model for records the one its Harness reports running (#245):
- * a Headless process's Driver, Claude's `SessionStart` hook, or pi's Adapter handshake. The first
+ * A Thread that nothing named a model for records the one its harness reports running (#245):
+ * a headless process's driver, Claude's `SessionStart` hook, or pi's adapter handshake. The first
  * report wins, so a resumed session or a changed default never replaces it. The Threads module
  * projects the event; the reporters that run outside it build it here, a leaf module.
  */

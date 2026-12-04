@@ -1,10 +1,10 @@
 /**
- * How an Adapter proves which Thread it speaks for (amendment 4 of #1).
+ * How an adapter proves which Thread it speaks for (amendment 4 of #1).
  *
- * Each Headless launch gets a random token in its env with `REGENT_THREAD`, and the Lease records
+ * Each headless launch gets a random token in its env with `REGENT_THREAD`, and the lease records
  * its hash (`launchToken.ts`). The token alone is not enough: a nested `claude` or `pi` started
- * from the agent's shell inherits the env, token included. So an Adapter also names its Harness
- * session, which a nested Harness cannot share: Claude gives every MCP server its session id in
+ * from the agent's shell inherits the env, token included. So an adapter also names its harness
+ * session, which a nested harness cannot share: Claude gives every MCP server its session id in
  * `CLAUDE_CODE_SESSION_ID`, a pi extension reads its session file, and Codex names its thread in
  * each MCP call. The Claude hooks prove themselves the same way (`../claude/turns.ts`), and so
  * does the CLI in an agent's shell (`../cli/shellIdentity.ts`).
@@ -26,7 +26,7 @@ import type { HarnessName } from "../harness/HarnessDefinition.ts";
 export const AgentCredentials = Schema.Struct({
   threadId: Schema.String,
   token: Schema.String,
-  /** The Harness session the Adapter runs in: a Claude session id, a pi session file, or a Codex thread id. */
+  /** The harness session the adapter runs in: a Claude session id, a pi session file, or a Codex thread id. */
   session: Schema.String,
 });
 export type AgentCredentials = typeof AgentCredentials.Type;
@@ -40,7 +40,7 @@ export interface AgentThread {
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-/** Whether `token` is the one the Thread's Lease holder was launched with. */
+/** Whether `token` is the one the Thread's lease holder was launched with. */
 export const holdsLeaseToken = (sql: SqlClient.SqlClient, threadId: string, token: string) =>
   sql<{ readonly token_hash: string | null }>`
     SELECT token_hash FROM leases WHERE thread_id = ${threadId}
@@ -67,7 +67,7 @@ export const authenticateAgent = Effect.fn("agentIdentity.authenticateAgent")(fu
   }
   if (!(yield* holdsLeaseToken(sql, credentials.threadId, credentials.token))) {
     return yield* reject(
-      "This session's regent token does not belong to the process that holds the Thread's Lease, so it cannot act for the Thread.",
+      "This session's Regent token does not belong to the process that holds the Thread's lease, so it cannot act for the Thread.",
     );
   }
   if (thread.session_ref !== credentials.session) {

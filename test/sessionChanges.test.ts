@@ -1,6 +1,6 @@
 /**
- * Lost sessions (ticket #14), driven over the Daemon socket as the CLI drives it. A fake Driver
- * plays a Harness whose session can no longer be resumed: at start (its transcript or file is
+ * Lost sessions (ticket #14), driven over the daemon socket as the CLI drives it. A fake driver
+ * plays a harness whose session can no longer be resumed: at start (its transcript or file is
  * gone), or after it started (Claude's "No conversation found", or its `resume_return` dialog).
  * Following a session across `/clear` is in `claudeHeadless.test.ts`, and across a pi session
  * switch in `headless.test.ts`.

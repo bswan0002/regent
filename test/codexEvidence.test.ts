@@ -1,7 +1,7 @@
 /**
  * Codex's evidence reader (#416, ADR-0017) against the scripted app-server (`scriptedCodex.ts`),
  * whose queue and turns outlive each process as Codex's do on disk. A case leaves a thread as a
- * dead process left it, with the real Driver or by hand, then reads it on a fresh app-server.
+ * dead process left it, with the real driver or by hand, then reads it on a fresh app-server.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -101,7 +101,7 @@ describe("Codex's evidence reader", () => {
         "thread/queue/delete",
         "thread/read",
       ]);
-      // Started as the Driver starts it, with the Role's args, then stopped.
+      // Started as the driver starts it, with the role's args, then stopped.
       expect(servers.latest.options).toMatchObject({
         cwd: "/scripted/cwd",
         env: { CODEX_HOME: "/scripted/codex-home" },

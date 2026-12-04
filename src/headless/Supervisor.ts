@@ -1,7 +1,7 @@
 /**
- * The Supervisor owns the Daemon's live Headless processes: at most one per Thread. It starts
+ * The Supervisor owns the daemon's live headless processes: at most one per Thread. It starts
  * them for deliveries, reports what they do as engine commands, stops them after the idle
- * timeout, and reports their exit, which is what releases the Lease.
+ * timeout, and reports their exit, which is what releases the lease.
  *
  * Follows t3code's `ProviderSessionManager` (`apps/server/src/orchestration-v2/ProviderSessionManager.ts`,
  * commit 73c1866): a 2-minute idle timer reset by activity (`:93-99,1754-1847`), and release on
@@ -9,7 +9,7 @@
  * - The idle timer is an outbox timer, not a fiber's sleep (#343): arming it reports
  *   `headless.idle-armed`, whose effect is due at the timeout and calls `idleCheck`. A reset
  *   leaves the old timer to find itself stale; only the latest arm may stop the process.
- * - t3code releases its own session entry on idle; regent's Lease is a read model, so release
+ * - t3code releases its own session entry on idle; regent's lease is a read model, so release
  *   is an engine command dispatched when the exit is observed, never on idleness.
  * - Idle release is pinned while the process reports pending work (Claude background tasks and
  *   scheduled wakeups), for up to 4 hours since the last turn, as t3code pins it
@@ -20,7 +20,7 @@
  *   TUI. While one is on it, the process is never stopped for idleness or new settings;
  *   `tuiLeft` lifts that.
  * - A steer or interrupt into a Claude Thread asks the hook ledger whether a turn runs, as
- *   the Inbox's routing does (`inbox.ts`), since a hook can open the turn before this process's events say so (#65).
+ *   the inbox's routing does (`inbox.ts`), since a hook can open the turn before this process's events say so (#65).
  *   t3code has one ledger, its own, and parks a steer into a starting turn instead
  *   (`Orchestrator.ts:8149-8181`).
  * - A turn the user did not start gets a silence clock here, beside the activity hub, and an outbox
@@ -86,7 +86,7 @@ import {
 } from "./reports.ts";
 
 /**
- * How the Harness took a delivery. `late`: it was meant as a steer, but no turn was running, so
+ * How the harness took a delivery. `late`: it was meant as a steer, but no turn was running, so
  * it went as a prompt after the running turn instead.
  */
 export interface HandOff {
@@ -95,8 +95,8 @@ export interface HandOff {
 }
 
 /**
- * Records a delivery's send for the process that holds the Lease as `generation` (ADR-0017): the
- * `handOver` a Driver runs just before its write. Its command id is per process and delivery, so
+ * Records a delivery's send for the process that holds the lease as `generation` (ADR-0017): the
+ * `handOver` a driver runs just before its write. Its command id is per process and delivery, so
  * running it twice for one process replays the first answer.
  */
 export const recordSend = (
@@ -127,10 +127,10 @@ export const recordSend = (
 /** How long pending background work may keep an idle process warm (amendment 12 of #1). */
 const PENDING_WORK_CAP = Duration.hours(4);
 
-/** Live activity for Peek, not recorded. */
+/** Live activity for peek, not recorded. */
 export type Activity =
   | Extract<DriverEvent, { readonly type: "activity" }>["activity"]
-  /** An interrupt (an Attach's) waits for the running turn's next tool boundary. */
+  /** An interrupt (an attach's) waits for the running turn's next tool boundary. */
   | { readonly kind: "awaiting-tool-boundary" };
 
 /** A watched turn's silence clock (#385). */
@@ -169,7 +169,7 @@ interface Live {
    * is still a fault, not a stop regent planned, so a turn it cut is continued as after a crash.
    */
   unansweredCause: string | undefined;
-  /** The Daemon is stopping: the exit report says so, and the next start continues the turn. */
+  /** The daemon is stopping: the exit report says so, and the next start continues the turn. */
   shuttingDown: boolean;
   /**
    * `regent set` changed a setting this process could not take live: the next delivery that
@@ -196,7 +196,7 @@ interface ThreadRow {
   readonly cwd: string;
   readonly session_ref: string | null;
   readonly archived_at: number | null;
-  /** The Role's `[launch]` table, as JSON. */
+  /** The role's `[launch]` table, as JSON. */
   readonly launch: string | null;
   readonly parent: string | null;
   readonly project: string;
@@ -206,10 +206,10 @@ interface ThreadRow {
 export interface SupervisorOptions {
   readonly sql: SqlClient.SqlClient;
   readonly engine: EngineHandle;
-  /** The Harnesses it runs, with their Drivers. */
+  /** The harnesses it runs, with their drivers. */
   readonly harnesses: HarnessRegistry;
   readonly configDir: string;
-  /** Handed to each process, so its hooks and Adapter can reach the Daemon. */
+  /** Handed to each process, so its hooks and adapter can reach the daemon. */
   readonly socketPath: string;
 }
 
@@ -223,7 +223,7 @@ export const idleTimeout = (configDir: string): Duration.Duration => {
   );
 };
 
-/** How long a watched turn may go without a Driver event, with no tool running and with one. */
+/** How long a watched turn may go without a driver event, with no tool running and with one. */
 const turnSilentAfter = (configDir: string) => {
   const loaded = Config.load(configDir).settings;
   const settings = "problem" in loaded ? Config.DEFAULT_SETTINGS : loaded;
@@ -266,7 +266,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const reportOrWarn = (threadId: string, report: Report) =>
     send(threadId, report).pipe(
       Effect.catchCause((cause) =>
-        Effect.logWarning("A Headless process report was not recorded", {
+        Effect.logWarning("A headless process report was not recorded", {
           threadId,
           type: report.operation.name,
           cause: String(cause),
@@ -285,9 +285,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const isQuiet = (entry: Live) => !entry.tuiAttached && Tracker.isQuiet(entry.tracker);
   /**
    * Whether the Thread's turn is running, for a steer or interrupt: the process's view, which is
-   * ahead of a ledger its Driver events feed, or else the ledger. A Thread whose ledger comes
-   * from hooks asks that ledger, as the Inbox's routing does: Claude's hook can open the turn before the
-   * event pump has handled the Driver's `turn-started` (#65).
+   * ahead of a ledger its driver events feed, or else the ledger. A Thread whose ledger comes
+   * from hooks asks that ledger, as the inbox's routing does: Claude's hook can open the turn before the
+   * event pump has handled the driver's `turn-started` (#65).
    */
   const turnRunning = (entry: Live) =>
     entry.tracker.openTurnId !== undefined || !entry.tracker.source.ledgerFromHooks
@@ -302,7 +302,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       entry.idleArmed = undefined;
     });
 
-  /** Waits for the process's exit to be reported, so the Lease is released before returning. */
+  /** Waits for the process's exit to be reported, so the lease is released before returning. */
   const stopEntry = Effect.fn("Supervisor.stopEntry")(function* (entry: Live) {
     entry.stopping = true;
     yield* entry.process.stop;
@@ -327,7 +327,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     const entry = live.get(threadId);
     if (entry?.generation !== timer.generation || entry.idleArmed !== timer.arm) return;
     if (!Tracker.isQuiet(entry.tracker)) return;
-    // An attached TUI runs on this process; its Detach arms the timer again.
+    // An attached TUI runs on this process; its detach arms the timer again.
     if (entry.tuiAttached) return;
     // A delivery the worker has not run yet keeps the process warm for it.
     if ((yield* readModel.unfinishedDeliveries(threadId).pipe(Effect.orDie)).length > 0) return;
@@ -404,7 +404,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     }
   });
 
-  /** The user answered an Approval the turn waited on: its silence starts again. */
+  /** The user answered an approval the turn waited on: its silence starts again. */
   const answeredSilence = Effect.fn("Supervisor.answeredSilence")(function* (entry: Live) {
     const now = yield* Clock.currentTimeMillis;
     yield* entry.silenceLock.withPermits(1)(
@@ -415,7 +415,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   });
 
   /**
-   * After each Driver event: starts or ends a watched turn's silence clock, or starts its silence
+   * After each driver event: starts or ends a watched turn's silence clock, or starts its silence
    * again. A turn the user started, typing in a TUI that shares the process, is theirs to watch.
    */
   const trackSilence = Effect.fn("Supervisor.trackSilence")(function* (
@@ -497,7 +497,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           // A new payload, so a drain moves the clock to it (#343).
           return again(dueAt - now, { ...watch, dueAt });
         }
-        // Set even if the decider opens nothing (an Approval pending): the next event, or the user's
+        // Set even if the decider opens nothing (an approval pending): the next event, or the user's
         // answer, arms the next watch.
         silence.reported = true;
         const tool = silence.tools.at(-1);
@@ -571,8 +571,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           ),
         );
         if (recorded._tag === "Success") return;
-        // Unrecorded, no one could ever answer it, and the Harness would wait for good.
-        yield* Effect.logWarning("An Approval was not recorded; denying its tool call", {
+        // Unrecorded, no one could ever answer it, and the harness would wait for good.
+        yield* Effect.logWarning("An approval was not recorded; denying its tool call", {
           threadId,
           requestId,
           cause: recorded.failure.message,
@@ -580,7 +580,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         if (entry.process.answerApproval === undefined) return;
         yield* entry.process.answerApproval(requestId, {
           decision: "deny",
-          reason: `regent could not record the Approval: ${recorded.failure.message}`,
+          reason: `Regent could not record the approval: ${recorded.failure.message}`,
         });
         return;
       }
@@ -598,8 +598,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   });
 
   /**
-   * Uninterruptible: once the Lease is recorded, the exit watcher must be running, or an
-   * interrupt (an archive cancelling the delivery) would orphan the process and its Lease.
+   * Uninterruptible: once the lease is recorded, the exit watcher must be running, or an
+   * interrupt (an archive cancelling the delivery) would orphan the process and its lease.
    */
   const start = Effect.fn("Supervisor.start")(function* (threadId: string) {
     const thread = yield* threadRow(threadId);
@@ -610,20 +610,20 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     if (runnable === undefined) {
       return yield* new DriverError({
         operation: "start",
-        detail: `regent has no Headless Driver for ${thread.harness}`,
+        detail: `Regent has no headless driver for ${thread.harness}`,
       });
     }
     const { definition: harness, driver } = runnable;
     const generation = SecureRandom.uuidV4Unsafe();
-    // A session with turns must be resumed: one the Harness can no longer resume is lost (#14).
+    // A session with turns must be resumed: one the harness can no longer resume is lost (#14).
     const mustResume =
       thread.session_ref !== null &&
       (yield* sql`
         SELECT 1 FROM turns WHERE thread_id = ${threadId} AND session_ref = ${thread.session_ref}
         LIMIT 1
       `.pipe(Effect.orDie)).length > 0;
-    // The launch's credential: its hooks and Adapter prove with it that they belong to this
-    // Lease holder (amendment 4 of #1). Only its hash is recorded.
+    // The launch's credential: its hooks and adapter prove with it that they belong to this
+    // lease holder (amendment 4 of #1). Only its hash is recorded.
     const token = newToken();
     const role = roleLaunchSettings(thread.launch);
     const env = launchEnv({
@@ -656,7 +656,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         Scope.provide(scope),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
-    // The Lease is recorded before any prompt. A refusal (archived meanwhile, or another
+    // The lease is recorded before any prompt. A refusal (archived meanwhile, or another
     // holder) stops the process again.
     const acquired = yield* Effect.result(
       send(
@@ -676,7 +676,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       yield* Scope.close(scope, Exit.void);
       return yield* new DriverError({
         operation: "start",
-        detail: `the Lease was refused: ${acquired.failure.message}`,
+        detail: `the lease was refused: ${acquired.failure.message}`,
       });
     }
     const entry: Live = {
@@ -720,7 +720,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     live.set(threadId, entry);
 
     // One event at a time, each handled (its reports committed) before the next is pulled.
-    // Tests rely on this: the fake Driver's `handled` resolves when the pump pulls past an event.
+    // Tests rely on this: the fake driver's `handled` resolves when the pump pulls past an event.
     const pump = yield* spawned.events.pipe(
       Stream.runForEach((event) => onEvent(entry, event)),
       Effect.forkIn(fibers),
@@ -737,13 +737,13 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             generation,
             ...(exit.code === undefined ? {} : { code: exit.code }),
             detail: entry.shuttingDown
-              ? `stopped because the Daemon is stopping (${exit.detail})`
+              ? `stopped because the daemon is stopping (${exit.detail})`
               : entry.stopping
-                ? `stopped by regent (${exit.detail})`
+                ? `stopped by Regent (${exit.detail})`
                 : entry.unansweredCause !== undefined
-                  ? `stopped by regent after a prompt got no answer (${entry.unansweredCause})`
+                  ? `stopped by Regent after a prompt got no answer (${entry.unansweredCause})`
                   : exit.detail,
-            // A process that exits by itself while the Daemon stops is still part of the stop.
+            // A process that exits by itself while the daemon stops is still part of the stop.
             ...(entry.shuttingDown
               ? { stoppedBy: "daemon" }
               : entry.stopping
@@ -768,16 +768,16 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   }, Effect.uninterruptible);
 
   /**
-   * On Daemon shutdown (`regent daemon stop`, or a signal), each process's running turn is
+   * On daemon shutdown (`regent daemon stop`, or a signal), each process's running turn is
    * interrupted and recorded as cut off, for the next start to continue (#1, story 5;
-   * amendment 13), and the process is stopped, so its Lease is released before the database
-   * closes. An interrupt the Harness never acknowledges kills the process.
+   * amendment 13), and the process is stopped, so its lease is released before the database
+   * closes. An interrupt the harness never acknowledges kills the process.
    */
   const shutDown = Effect.fn("Supervisor.shutDown")(function* (entry: Live) {
     entry.shuttingDown = true;
     yield* cancelIdle(entry);
     yield* report(HeadlessStopping, `${entry.generation}:stopping`, entry.threadId, {});
-    // Within the Daemon's stop grace: a Harness slow to acknowledge is stopped anyway, and its
+    // Within the daemon's stop grace: a harness slow to acknowledge is stopped anyway, and its
     // exit cuts the turn.
     if (entry.tracker.openTurnId !== undefined) {
       yield* entry.process.interrupt.pipe(
@@ -814,8 +814,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
 
   /**
    * Hands the entry's process a prompt or steer, whose send records this process's generation.
-   * After the send, a failure other than the Harness's refusal leaves the prompt's fate unknown
-   * (ADR-0017): the process is stopped, and its exit settles the delivery on the Harness's
+   * After the send, a failure other than the harness's refusal leaves the prompt's fate unknown
+   * (ADR-0017): the process is stopped, and its exit settles the delivery on the harness's
    * record. Under the Thread's lock.
    */
   const writeTo = Effect.fn("Supervisor.writeTo")(function* <A>(
@@ -896,7 +896,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     // A turn the hook opened first has no id here yet: it is the next one to start.
     const turnId = entry.tracker.openTurnId ?? Tracker.nextTurnId(entry.tracker);
     return yield* entry.interrupter.interrupt(options).pipe(
-      // The turn ended by itself before the Harness took the interrupt.
+      // The turn ended by itself before the harness took the interrupt.
       Effect.map((result) =>
         result === "interrupted" && Tracker.endedBeforeInterrupt(entry.tracker, turnId)
           ? ("idle" as const)
@@ -975,7 +975,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           return Effect.succeed(false);
         }
         return entry.process.answerApproval(requestId, answer).pipe(
-          // The turn waited for the user, not its Harness: its silence starts now.
+          // The turn waited for the user, not its harness: its silence starts now.
           Effect.tap((answered) => (answered ? answeredSilence(entry) : Effect.void)),
         );
       }),
@@ -1019,7 +1019,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
             if (existing === undefined) yield* stopEntry(entry);
             return yield* new DriverError({
               operation: "serve a TUI",
-              detail: "its Harness's process takes no second client",
+              detail: "its harness's process takes no second client",
             });
           }
           yield* cancelIdle(entry);
@@ -1062,7 +1062,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           return entry === undefined ? Effect.void : stopEntry(entry);
         }),
       ),
-    /** Live tool and text activity for Peek, from the moment of subscribing. */
+    /** Live tool and text activity for peek, from the moment of subscribing. */
     activity: (threadId: string) =>
       hub(threadId).pipe(Effect.flatMap(PubSub.subscribe), Effect.map(Stream.fromSubscription)),
     pid: (threadId: string) => live.get(threadId)?.process.pid,

@@ -1,4 +1,4 @@
-/** The Hooks module's operations that clients call (`engine/Operation.ts`). */
+/** The hooks module's operations that clients call (`engine/Operation.ts`). */
 import * as Schema from "effect/Schema";
 import * as Config from "../config/Config.ts";
 import { queryOperation } from "../engine/Operation.ts";
@@ -13,18 +13,18 @@ const Where = {
   project: Schema.optionalKey(Schema.String),
 };
 
-/** `regent hooks`: every Hook a Project's Threads can run, global, Project, and each Role's. */
+/** `regent hooks`: every hook a project's Threads can run, global, project, and each role's. */
 export const HookList = queryOperation(HOOK_LIST, {
   input: Schema.Struct(Where),
   result: Schema.Struct({
-    /** The Project whose Hooks these are, or null for global Hooks only. */
+    /** The project whose hooks these are, or null for global hooks only. */
     project: Schema.NullOr(Schema.String),
     hooks: Schema.Array(ConfiguredHook),
     problems: Schema.Array(HookProblem),
   }),
 });
 
-/** One Hook `regent hooks test` would run, and what it would read on stdin. */
+/** One hook `regent hooks test` would run, and what it would read on stdin. */
 const HookPreview = Schema.Struct({
   ...ConfiguredHook.fields,
   cwd: Schema.String,
