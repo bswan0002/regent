@@ -10,13 +10,24 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives the real `rex` CLI.
 import * as NodeChildProcess from "node:child_process";
+import * as Effect from "effect/Effect";
+import { hostRexSearch, rexCommand } from "../src/attach/rexInstall.ts";
+import * as HostProcess from "../src/HostProcess.ts";
 import { runOnExit } from "./onExit.ts";
 
+/**
+ * The `rex` the tests run: the one on this process's PATH, else where Rex installs it, as the
+ * daemon finds it (#534). A shell outside Rex may have no `rex` on its PATH (#556).
+ */
+export const REX = rexCommand(
+  hostRexSearch(process.env, Effect.runSync(Effect.service(HostProcess.Platform))),
+);
+
 export const rex = (...args: Array<string>) =>
-  NodeChildProcess.execFileSync("rex", args, { encoding: "utf8" });
+  NodeChildProcess.execFileSync(REX, args, { encoding: "utf8" });
 
 /** Closes the Rex session `id` when this process exits. A second `rex kill` fails, and is ignored. */
-export const closeRexSessionOnExit = (id: string): void => runOnExit("rex", "kill", id);
+export const closeRexSessionOnExit = (id: string): void => runOnExit(REX, "kill", id);
 
 export interface ScratchRexSession {
   readonly id: string;

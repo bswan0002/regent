@@ -69,7 +69,7 @@ export const loginShell = (
  * output around it is ignored. `printenv` is looked up on the shell's PATH, then on
  * `inheritedPath`, then at /usr/bin, since a profile may leave PATH without it.
  */
-const buildEnvironmentCaptureCommand = (
+export const buildEnvironmentCaptureCommand = (
   shell: string,
   names: ReadonlyArray<string>,
   inheritedPath: string,

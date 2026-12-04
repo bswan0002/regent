@@ -21,8 +21,6 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodePerfHooks from "node:perf_hooks";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
-import { BUILD_VERSION } from "../src/protocol.ts";
-import { runCli } from "./cliProcess.ts";
 import {
   CLAUDE_MODEL,
   CLEANUP_TIMEOUT,
@@ -31,6 +29,7 @@ import {
   makeLiveFixture,
   piDefaultModel,
   POLL,
+  REX,
   rex,
 } from "./liveFixture.ts";
 
@@ -54,7 +53,7 @@ const closeAsTheApp = (block: string) => {
     block: { window_id: string };
   };
   const client = NodeChildProcess.spawn(
-    "rex",
+    REX,
     [
       "do",
       "-s",
@@ -85,12 +84,7 @@ describe.skipIf(!LIVE)("closing an attached TUI's tab in the Rex app, live", () 
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   /** `regent attach`, as the band runs it: its exit code and what it printed. */
-  const attachOnce = (ref: string) =>
-    runCli(["attach", ref], {
-      REGENT_STATE_DIR: live.stateDir,
-      REGENT_CONFIG_DIR: live.configDir,
-      REGENT_BUILD: BUILD_VERSION,
-    });
+  const attachOnce = (ref: string) => live.cli(["attach", ref]);
 
   const project = (harness: "pi" | "claude" | "codex") => {
     if (harness === "pi") return live.project(harness, { harness, model: piDefaultModel() });

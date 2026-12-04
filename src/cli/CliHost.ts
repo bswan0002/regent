@@ -6,7 +6,9 @@
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { type LayoutExecutor, makeRexLayout } from "../attach/Layout.ts";
+import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import { connectOrStart, type DaemonLauncher } from "../client/ensureDaemon.ts";
+import * as HostProcess from "../HostProcess.ts";
 import { defaultStateDir, type StatePaths, statePaths } from "../paths.ts";
 import { humanOnly, cliConnectOptions, refuseUnless, type ShellEnv } from "./shellIdentity.ts";
 
@@ -30,7 +32,10 @@ export interface CliHostShape {
 
 export class CliHost extends Context.Service<CliHost, CliHostShape>()("regent/cli/CliHost") {}
 
-/** `stdoutClosed` defaults to never: a test's console never closes. `rex` defaults to `rex` on PATH. */
+/**
+ * `stdoutClosed` defaults to never: a test's console never closes. `rex` defaults to the one
+ * `env` finds as the daemon does (`rexCommand`): a Rex action's PATH has none (#534, #556).
+ */
 export const make = (
   host: Omit<CliHostShape, "paths" | "interactive" | "stdoutClosed" | "rex"> & {
     readonly interactive?: boolean;
@@ -41,7 +46,12 @@ export const make = (
   ...host,
   interactive: host.interactive ?? false,
   stdoutClosed: host.stdoutClosed ?? Effect.never,
-  rex: host.rex ?? makeRexLayout(),
+  rex: host.rex ?? {
+    blockOpen: Effect.fn("CliHost.rex.blockOpen")(function* (block) {
+      const rex = rexCommand(hostRexSearch(host.env, yield* HostProcess.Platform));
+      return yield* makeRexLayout({ rex }).blockOpen(block);
+    }),
+  },
   paths: statePaths(defaultStateDir(host.env)),
 });
 

@@ -1,8 +1,8 @@
 /**
  * The Real-harness contract suite for isolated workspaces (#16, #53): the real CLI, daemon, git,
  * wt, Rex, and Claude Code on Haiku, in temp git repos under `~/Dev`. Opt-in: `vp run test:live`
- * (see `liveFixture.ts`). wt needs git 2.43 or newer first on PATH; with an older one the wt
- * preset case skips and says why.
+ * (see `liveFixture.ts`). wt needs git 2.43 or newer first on the daemon's PATH; with an older one
+ * the wt preset case skips and says why.
  *
  * - The `wt` preset round trip: an isolated delegate makes its workspace with `wt switch`, the
  *   child replies from it, and archiving the clean, merged workspace removes it with `wt remove`.
@@ -32,14 +32,16 @@ const git = (cwd: string, ...args: Array<string>) =>
   NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], { encoding: "utf8" }).trim();
 
 /**
- * Why the git first on PATH cannot run wt, or undefined when it can or cannot be read (#82). The
- * daemon the fixture starts inherits this PATH, so its wt preset runs the same git.
+ * Why the git first on the daemon's PATH cannot run wt, or undefined when it can or cannot be read
+ * (#82). The daemon's PATH is its login shell's, not this process's (#556).
  */
-const wtGitProblem = (): string | undefined => {
+const wtGitProblem = async (live: LiveFixture): Promise<string | undefined> => {
+  const daemon = await live.regent("daemon", "status");
   let output: string;
   try {
     output = NodeChildProcess.execFileSync("sh", ["-c", "command -v git && git --version"], {
       encoding: "utf8",
+      env: { ...live.env, PATH: daemon.path },
     });
   } catch {
     return undefined;
@@ -90,7 +92,7 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
   it(
     "the wt preset makes the workspace with wt switch and removes it with wt remove",
     async ({ skip }) => {
-      const problem = wtGitProblem();
+      const problem = await wtGitProblem(live);
       if (problem !== undefined) skip(`${problem} ${WT_GIT_FIX}`);
       const root = gitProject(live, "wtpreset");
       live.appendProject("wtpreset", '[workspace]\npreset = "wt"\n');

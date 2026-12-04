@@ -13,6 +13,9 @@
  * `wt` reads a scratch Worktrunk config whose worktrees land in a temp folder, never the user's
  * own config and `~/wt` (#498).
  *
+ * Its daemon starts as one a Rex action starts (#556): the CLIs the fixture runs get
+ * `outsideTerminalEnv`, not the environment of the pane or shell that runs the suite.
+ *
  * Prior art: t3code has no live suite. It tests its provider adapters by replaying recorded
  * provider transcripts (`packages/provider-testing/src/replayTranscript.ts`, commit 73c1866).
  * regent's handoffs depend on the real TUIs and on Rex, which a recording cannot stand in for,
@@ -26,12 +29,27 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import { expect } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
-import { resolveLaunchCommand } from "../src/harness/executable.ts";
+import {
+  buildEnvironmentCaptureCommand,
+  extractEnvironmentValues,
+  loginShell,
+} from "../src/daemon/loginShellPath.ts";
+import { findOnPath } from "../src/doctor/probe.ts";
+import { mergePathEntries } from "../src/env.ts";
+import * as HostProcess from "../src/HostProcess.ts";
+import { statePaths } from "../src/paths.ts";
 import { BUILD_VERSION } from "../src/protocol.ts";
-import { BIN, runCli } from "./cliProcess.ts";
+import { BIN, type CliRun, runCli } from "./cliProcess.ts";
 import { removeOnExit } from "./onExit.ts";
-import { newScratchRexSession, rex, rexSessionIds, type ScratchRexSession } from "./rexScratch.ts";
+import {
+  newScratchRexSession,
+  REX,
+  rex,
+  rexSessionIds,
+  type ScratchRexSession,
+} from "./rexScratch.ts";
 
 export const LIVE = process.env["REGENT_LIVE"] === "1";
 
@@ -51,7 +69,42 @@ export const piDefaultModel = (): string => {
   return `${settings.defaultProvider}/${settings.defaultModel}`;
 };
 
-export { rex };
+export { REX, rex };
+
+/** The PATH launchd gives an app it starts, such as Rex: no login shell has run. */
+const LAUNCHD_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
+
+/**
+ * What launchd sets for an app, which a process the app starts inherits. `REX_SERVER` is not
+ * launchd's, but names the Rex server the suite's scratch sessions are on, which the daemon's
+ * layouts must reach.
+ */
+const SESSION_VARIABLES = [
+  "REX_SERVER",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "LANG",
+  "SSH_AUTH_SOCK",
+  "__CF_USER_TEXT_ENCODING",
+];
+
+/**
+ * The environment of a CLI a Rex action starts (#556), and so of the daemon it starts: launchd's
+ * PATH and session variables, and nothing a terminal or Rex pane added, such as `REX_BIN_DIR`'s
+ * `rex` (#534). The daemon then puts its login shell's PATH first (#480). `REGENT_TEST_RUNNER_PID`
+ * (`vite.config.ts`) goes too, so the daemon stops when the run does (#371).
+ */
+export const outsideTerminalEnv = (): Record<string, string> => {
+  const env: Record<string, string> = { PATH: LAUNCHD_PATH };
+  for (const name of [...SESSION_VARIABLES, "REGENT_TEST_RUNNER_PID"]) {
+    const value = process.env[name];
+    if (value !== undefined && value !== "") env[name] = value;
+  }
+  return env;
+};
 
 const rexLabels = () =>
   rex("ls")
@@ -218,6 +271,13 @@ export interface LiveFixture {
     parent?: string,
   ) => string;
   /**
+   * Every variable of each process the fixture runs, and of the daemon they start:
+   * `outsideTerminalEnv`, then the fixture's own.
+   */
+  readonly env: Readonly<Record<string, string>>;
+  /** Runs `regent` with `args`, in `env` alone, and returns how it ended. */
+  readonly cli: (args: ReadonlyArray<string>, cwd?: string) => Promise<CliRun>;
+  /**
    * Stops the daemon, so the next command starts one with `env` added to its own, which every
    * headless process it launches inherits.
    */
@@ -230,6 +290,12 @@ export interface LiveFixture {
   readonly piShimLaunchEnv: (role: string) => string;
   /** The pid of each pi the shim started. */
   readonly piShimPids: () => ReadonlyArray<number>;
+  readonly daemonLog: () => string;
+  /**
+   * Stops the daemon, so the next one reads its PATH from a scripted login shell that prints
+   * `path`, then Node's and launchd's, instead of the user's (`../src/daemon/loginShellPath.ts`).
+   */
+  readonly restartDaemonWithLoginPath: (path: ReadonlyArray<string>) => Promise<void>;
   /** Adds TOML to a project's file, after its `[defaults]` table. */
   readonly appendProject: (name: string, toml: string) => void;
   /** The config directory, for files `config.toml` names. */
@@ -286,10 +352,13 @@ const shimRuns = (dir: string) => NodePath.join(dir, "runs");
  * `[launch.env]` PATH (`piShimLaunchEnv`). The role's goes before the daemon's login-shell PATH
  * (#480, `threadEnv`), so a `pi` there cannot win. `--no-extensions` stops discovery only, so the
  * `-e` regent adds still loads; a role cannot pass it, as `PI_ROLE_LAUNCH` reserves it.
+ *
+ * The shim wraps the `pi` the daemon would run: the first on the login shell's PATH, else on this
+ * process's, which a shell outside Rex may lack (#556).
  */
 const piWithRegentOnly = (dir: string): string => {
-  const pi = resolveLaunchCommand("pi", {});
-  if (NodePath.isAbsolute(pi)) {
+  const pi = findOnPath("pi", { PATH: mergePathEntries(loginShellPath(), process.env["PATH"]) });
+  if (pi !== undefined) {
     const shim = NodePath.join(dir, "pi");
     NodeFS.writeFileSync(
       shim,
@@ -298,6 +367,31 @@ const piWithRegentOnly = (dir: string): string => {
     );
   }
   return dir;
+};
+
+/**
+ * The user's login shell's PATH, read as the daemon reads it at its start
+ * (`../src/daemon/loginShellPath.ts`), or undefined when the shell fails or prints none.
+ */
+const loginShellPath = (): string | undefined => {
+  const platform = Effect.runSync(Effect.service(HostProcess.Platform));
+  const shell = loginShell(platform, process.env, NodeOS.userInfo().shell ?? undefined);
+  if (shell === undefined) return undefined;
+  try {
+    const output = NodeChildProcess.execFileSync(
+      shell,
+      ["-ilc", buildEnvironmentCaptureCommand(shell, ["PATH"], LAUNCHD_PATH)],
+      {
+        encoding: "utf8",
+        env: outsideTerminalEnv(),
+        stdio: ["ignore", "pipe", "ignore"],
+        timeout: 5_000,
+      },
+    );
+    return extractEnvironmentValues(output, ["PATH"]).PATH;
+  } catch {
+    return undefined;
+  }
 };
 
 /** What a temp folder leaves behind: itself and the harnesses' transcripts of it. */
@@ -354,10 +448,11 @@ export const makeLiveFixture = (label: string): LiveFixture => {
   // Pinned to this run's build: a commit to the checkout mid-run would make later CLIs newer than
   // the daemon, which refuses them while it is busy (#193).
   const env: Record<string, string> = {
+    ...outsideTerminalEnv(),
     REGENT_STATE_DIR: stateDir,
     REGENT_CONFIG_DIR: configDir,
     REGENT_BUILD: BUILD_VERSION,
-    PATH: [piShim, process.env["PATH"] ?? ""].join(NodePath.delimiter),
+    PATH: [piShim, LAUNCHD_PATH].join(NodePath.delimiter),
     ...worktrunk.env,
   };
   const rexSession = `regent-live-${label}-${process.pid}`;
@@ -368,8 +463,10 @@ export const makeLiveFixture = (label: string): LiveFixture => {
     return started.firstBlock;
   };
 
+  const cli = (args: ReadonlyArray<string>, cwd?: string) =>
+    runCli(args, env, cwd, { inherit: false });
   const regentIn = async (cwd: string | undefined, ...args: Array<string>) => {
-    const run = await runCli([...args, "--json"], env, cwd);
+    const run = await cli([...args, "--json"], cwd);
     expect(run.stderr).toBe("");
     return JSON.parse(run.stdout);
   };
@@ -391,7 +488,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
    */
   const peekTool = (ref: string) => {
     const peek = NodeChildProcess.spawn(process.execPath, [BIN, "peek", ref, "--json"], {
-      env: { ...process.env, REGENT_THREAD: "", REGENT_TOKEN: "", ...env },
+      env,
       stdio: ["ignore", "pipe", "ignore"],
     });
     let onReady = () => {};
@@ -449,9 +546,11 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       startRex(root);
       return root;
     },
+    env,
+    cli,
     restartDaemonWith: async (added) => {
       // None may run yet.
-      await runCli(["daemon", "stop"], env);
+      await cli(["daemon", "stop"]);
       Object.assign(env, added);
     },
     piShimLaunchEnv,
@@ -459,6 +558,25 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       NodeFS.existsSync(shimRuns(piShim))
         ? NodeFS.readFileSync(shimRuns(piShim), "utf8").split("\n").filter(Boolean).map(Number)
         : [],
+    daemonLog: () => {
+      const log = statePaths(stateDir).log;
+      return NodeFS.existsSync(log) ? NodeFS.readFileSync(log, "utf8") : "";
+    },
+    restartDaemonWithLoginPath: async (path) => {
+      // Node by itself, for pi's launcher: its folder may hold other tools.
+      const node = mkdir(NodeOS.tmpdir(), "rgln-");
+      NodeFS.symlinkSync(process.execPath, NodePath.join(node, "node"));
+      const loginPath = [...path, node, LAUNCHD_PATH].join(NodePath.delimiter);
+      // Named `sh`, so the daemon captures its PATH the POSIX way.
+      const shell = NodePath.join(mkdir(NodeOS.tmpdir(), "rgls-"), "sh");
+      NodeFS.writeFileSync(
+        shell,
+        `#!/bin/sh\nPATH='${loginPath}'\nexport PATH\nexec /bin/sh -c "$2"\n`,
+        { mode: 0o755 },
+      );
+      await cli(["daemon", "stop"]);
+      env["SHELL"] = shell;
+    },
     appendProject: (name, toml) =>
       NodeFS.appendFileSync(NodePath.join(configDir, "projects", `${name}.toml`), toml),
     configDir,
@@ -555,7 +673,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
           failures.push(`${step}: ${String(error)}`);
         }
       };
-      await attempt("daemon stop", () => runCli(["daemon", "stop"], env));
+      await attempt("daemon stop", () => cli(["daemon", "stop"]));
       // By the id it recorded, never by label or pattern (#358).
       const session = started;
       await attempt("rex ls", async () => {

@@ -17,6 +17,7 @@ import {
   type LiveFixture,
   makeLiveFixture,
   POLL,
+  REX,
   rex,
   SCENARIO_TIMEOUT,
 } from "./liveFixture.ts";
@@ -113,7 +114,7 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
         .replace('"/your/PATH"', '"/usr/bin:/bin"'),
     );
     // `rex do` gives the action the block that REX_BLOCK names, as a key press gives the focused one.
-    NodeChildProcess.execFileSync("rex", ["do", action, "--action", "regent_advisor"], {
+    NodeChildProcess.execFileSync(REX, ["do", action, "--action", "regent_advisor"], {
       env: { ...process.env, REX_BLOCK: origin },
     });
     expect(NodeFS.readFileSync(out, "utf8")).toBe(
