@@ -232,16 +232,6 @@ export const make = (
   const humanSpoke = inbox.humanSpoke;
 
   /**
-   * The user typed a prompt in the Thread's TUI: a settled Thread is in play again (#526), as at
-   * their attach. It goes when the prompt starts a turn, not when the source confirms it was the
-   * user's (`confirmsHumanAtEnd`), so the Thread shows while it works. A turn a delivery started is
-   * not the user's, and that delivery unsettles it (`ThreadsModule`).
-   */
-  const humanPrompted = Effect.fn("TurnLedger.humanPrompted")(function* (threadId: string) {
-    return unsettle(yield* threadById(threadId), "prompt");
-  });
-
-  /**
    * Turns ending that the source read as the user's (`confirmsHumanAtEnd`): one its `typedBy` says
    * someone else typed becomes the harness's; any other counts as the user speaking, once.
    */
@@ -346,6 +336,10 @@ export const make = (
         ...(turn.promptId === undefined ? {} : { promptId: turn.promptId }),
       }),
       ...(yield* Requests.responderStarted(sql, threadId)),
+      // The user's prompt puts a settled Thread back in play (#526) when its turn starts, before a
+      // `confirmsHumanAtEnd` source confirms it, so the Thread shows while it works. A delivery's
+      // turn is not the user's: the delivery unsettles it (`ThreadsModule`).
+      ...(turn.origin === "human" ? unsettle(yield* threadById(threadId), "prompt") : []),
     ];
   });
 
@@ -383,7 +377,6 @@ export const make = (
       },
       origin === "human" && !source.confirmsHumanAtEnd ? yield* humanSpoke(threadId) : {},
       { events: wakeSpend },
-      { events: origin === "human" ? yield* humanPrompted(threadId) : [] },
     );
     yield* stage(started.events);
     return { effects: started.effects };
@@ -469,7 +462,6 @@ export const make = (
           deliveryId: yield* unfinishedDelivery(deliveryId),
           promptId: started.promptId,
         })),
-        ...(started.origin === "human" ? yield* humanPrompted(threadId) : []),
       );
       ending = {
         turn_id: input.turnId,
@@ -657,7 +649,7 @@ export const make = (
   /** The user spoke to the Thread outside any turn. */
   const humanSpokeOutside = Effect.fn("TurnLedger.humanSpokeOutside")(function* (threadId: string) {
     const spoke = yield* humanSpoke(threadId);
-    yield* stage([...spoke.events, ...(yield* humanPrompted(threadId))]);
+    yield* stage([...spoke.events, ...unsettle(yield* threadById(threadId), "prompt")]);
     return { effects: spoke.effects };
   });
 

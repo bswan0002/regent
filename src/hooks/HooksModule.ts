@@ -515,11 +515,11 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       reaction(ThreadSettled, (event, cause) =>
         hooksFor("post-settle", event.threadId ?? null, event, cause),
       ),
-      // Only the user's own attach unsettles a Thread by attaching it, and only the user types a
-      // prompt in its TUI (#526), so the user caused those.
+      // Only the user's own attach unsettles a Thread by attaching it, so the user caused that one.
+      // A prompt typed in its TUI may be a Claude wakeup that reads as typed (#526), so not that.
       reaction(ThreadUnsettled, (event, cause) =>
         hooksFor("post-unsettle", event.threadId ?? null, event, cause, {
-          byHuman: event.payload.cause === "attach" || event.payload.cause === "prompt",
+          byHuman: event.payload.cause === "attach",
         }),
       ),
       reaction(
