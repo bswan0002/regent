@@ -116,6 +116,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   command,
   type CommandHandler,
@@ -123,6 +124,7 @@ import {
   DaemonEngine,
   DaemonSocketPath,
   type Decision,
+  again,
   effect,
   hookSenderOf,
   type ModuleFactory,
@@ -137,6 +139,7 @@ import {
 import { eventDefinition, isEvent, newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { MAX_EFFECT_ATTEMPTS } from "../engine/Worker.ts";
+import { STOP_GRACE } from "../daemon/stopGrace.ts";
 import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import type * as AdapterHub from "../adapters/AdapterHub.ts";
 import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
@@ -208,6 +211,7 @@ import {
   TurnOriginCorrected,
   TurnStartedEvent,
 } from "./decisions.ts";
+import { awaitSentSettled } from "./quiesce.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as Reports from "./reports.ts";
@@ -741,6 +745,21 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     socketPath: yield* DaemonSocketPath,
   });
 
+  /** A stop request has begun (#384): no delivery is started from now on. */
+  let quiescing = false;
+  /** The Threads of the delivery effects running now, which a stop request waits for too. */
+  const delivering = yield* SubscriptionRef.make<ReadonlyArray<string>>([]);
+  const whileDelivering = <A, E, R>(threadId: string, run: Effect.Effect<A, E, R>) =>
+    SubscriptionRef.update(delivering, (threads) => [...threads, threadId]).pipe(
+      Effect.andThen(run),
+      Effect.ensuring(
+        SubscriptionRef.update(delivering, (threads) => {
+          const at = threads.indexOf(threadId);
+          return [...threads.slice(0, at), ...threads.slice(at + 1)];
+        }),
+      ),
+    );
+
   const approvals = makeApprovalCommands({ sql, supervisor });
   const ledger = TurnLedger.make(sql, inbox, accounts, continuations);
   const translated: Record<string, CommandHandler> = {};
@@ -1201,136 +1220,138 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const deliveryEffect = (kind: DeliveryKind) =>
     effect(DeliverEffectPayload, {
       processBound: true,
-      execute: Effect.fn("HeadlessModule.executeDelivery")(function* ({
-        threadId,
-        payload,
-        attempt,
-      }) {
-        if (threadId === undefined) return;
-        // A failure after the send is never retried (ADR-0017). The Harness's refusal puts the
-        // delivery back; after any other, the Supervisor stopped the process, whose exit settles it.
-        const failedToSend = Effect.fn("HeadlessModule.failedToSend")(function* (
-          failure: DriverError | InputRefused,
-        ) {
-          const after = yield* inbox.unfinished(payload.deliveryId);
-          if (after?.delivery.status === "sent" && failure._tag === "InputRefused") {
+      execute: Effect.fn("HeadlessModule.executeDelivery")(
+        function* ({ threadId, payload, attempt }) {
+          if (threadId === undefined) return;
+          // The Daemon stops before this runs again; the next start's recovery puts the
+          // delivery's Messages back in the Inbox.
+          if (quiescing) return again(STOP_GRACE);
+          // A failure after the send is never retried (ADR-0017). The Harness's refusal puts the
+          // delivery back; after any other, the Supervisor stopped the process, whose exit settles it.
+          const failedToSend = Effect.fn("HeadlessModule.failedToSend")(function* (
+            failure: DriverError | InputRefused,
+          ) {
+            const after = yield* inbox.unfinished(payload.deliveryId);
+            if (after?.delivery.status === "sent" && failure._tag === "InputRefused") {
+              return {
+                type: DELIVERY_REFUSED,
+                threadId,
+                payload: { deliveryId: payload.deliveryId, error: failure.message },
+              };
+            }
+            if (after?.delivery.status !== "scheduled") return undefined;
+            if (attempt < MAX_EFFECT_ATTEMPTS) return yield* failure;
             return {
-              type: DELIVERY_REFUSED,
+              type: DELIVERY_FAIL,
               threadId,
               payload: { deliveryId: payload.deliveryId, error: failure.message },
             };
-          }
-          if (after?.delivery.status !== "scheduled") return undefined;
-          if (attempt < MAX_EFFECT_ATTEMPTS) return yield* failure;
-          return {
-            type: DELIVERY_FAIL,
-            threadId,
-            payload: { deliveryId: payload.deliveryId, error: failure.message },
-          };
-        });
-        const found = yield* inbox.unfinished(payload.deliveryId);
-        if (found?.delivery.status !== "scheduled") return;
-        const { messages } = found;
-        if (messages.length === 0) return;
-        // A replacement session's first prompt opens with its seed (#14), and the first prompt
-        // after a Driver-reported compaction with the context reminder (`ContextOwed`).
-        const thread = yield* threadById(threadId);
-        const seed = thread?.session_seed ?? null;
-        // A stopped Thread hears why with whatever next Wakes it (#50).
-        const note = thread?.pending_note ?? null;
-        const messagesPrompt = yield* inbox.promptFor(threadId, messages);
-        const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
-        const seeded = seed === null ? noted : `${seed}\n\n${noted}`;
-        // The Thread's first Message opens with its Role's instructions (#44, story 87).
-        const role = thread?.role ?? null;
-        const instructions = thread?.role_instructions ?? null;
-        const prompt =
-          role !== null && instructions !== null && !(yield* decisions.anyDelivered(threadId))
-            ? `${roleBlock(role, instructions)}\n\n${seeded}`
-            : seeded;
-        if ((yield* decisions.attachment(threadId)) !== undefined) {
-          // Attached: through the TUI's Adapter, the send recorded for the TUI's Lease just
-          // before the push. If it has no Adapter, the Messages go back to the Inbox, and the
-          // next Adapter's registration delivers them.
-          const lease = yield* readModel.lease(threadId);
-          if (lease === undefined) {
-            return yield* failedToSend(
-              new DriverError({ operation: "record the send", detail: "no TUI holds the Lease" }),
+          });
+          const found = yield* inbox.unfinished(payload.deliveryId);
+          if (found?.delivery.status !== "scheduled") return;
+          const { messages } = found;
+          if (messages.length === 0) return;
+          // A replacement session's first prompt opens with its seed (#14), and the first prompt
+          // after a Driver-reported compaction with the context reminder (`ContextOwed`).
+          const thread = yield* threadById(threadId);
+          const seed = thread?.session_seed ?? null;
+          // A stopped Thread hears why with whatever next Wakes it (#50).
+          const note = thread?.pending_note ?? null;
+          const messagesPrompt = yield* inbox.promptFor(threadId, messages);
+          const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
+          const seeded = seed === null ? noted : `${seed}\n\n${noted}`;
+          // The Thread's first Message opens with its Role's instructions (#44, story 87).
+          const role = thread?.role ?? null;
+          const instructions = thread?.role_instructions ?? null;
+          const prompt =
+            role !== null && instructions !== null && !(yield* decisions.anyDelivered(threadId))
+              ? `${roleBlock(role, instructions)}\n\n${seeded}`
+              : seeded;
+          if ((yield* decisions.attachment(threadId)) !== undefined) {
+            // Attached: through the TUI's Adapter, the send recorded for the TUI's Lease just
+            // before the push. If it has no Adapter, the Messages go back to the Inbox, and the
+            // next Adapter's registration delivers them.
+            const lease = yield* readModel.lease(threadId);
+            if (lease === undefined) {
+              return yield* failedToSend(
+                new DriverError({ operation: "record the send", detail: "no TUI holds the Lease" }),
+              );
+            }
+            const pushed = yield* Effect.result(
+              adapters.push(
+                threadId,
+                {
+                  type: "deliver",
+                  deliveryId: payload.deliveryId,
+                  prompt,
+                  deliverAs: kind === "steer" ? "steer" : "followUp",
+                },
+                Supervisor.recordSend(engine, {
+                  threadId,
+                  deliveryId: payload.deliveryId,
+                  text: prompt,
+                  generation: lease.generation,
+                }),
+              ),
             );
+            if (pushed._tag === "Failure") return yield* failedToSend(pushed.failure);
+            return pushed.success
+              ? {
+                  type: DELIVERY_CONFIRM,
+                  threadId,
+                  payload: { deliveryId: payload.deliveryId, disposition: "queued" },
+                }
+              : {
+                  type: Reports.INPUT_DROPPED,
+                  threadId,
+                  payload: { deliveryId: payload.deliveryId },
+                };
           }
-          const pushed = yield* Effect.result(
-            adapters.push(
+          // Only a Workspace has a provider to make it again; a Thread outside any Project runs in
+          // a directory Ben made, which regent never recreates. A running turn is left to finish.
+          if (
+            thread?.project === NO_PROJECT &&
+            realDirectory(thread.cwd) === undefined &&
+            (yield* readModel.openTurn(threadId)) === undefined
+          ) {
+            return {
+              type: DIRECTORY_MISSING,
               threadId,
-              {
-                type: "deliver",
-                deliveryId: payload.deliveryId,
-                prompt,
-                deliverAs: kind === "steer" ? "steer" : "followUp",
-              },
-              Supervisor.recordSend(engine, {
-                threadId,
-                deliveryId: payload.deliveryId,
-                text: prompt,
-                generation: lease.generation,
-              }),
-            ),
+              payload: { deliveryId: payload.deliveryId, cwd: thread.cwd },
+            };
+          }
+          const sent = yield* Effect.result(
+            kind === "steer"
+              ? supervisor.steer(threadId, payload.deliveryId, prompt)
+              : supervisor.deliver(threadId, payload.deliveryId, prompt),
           );
-          if (pushed._tag === "Failure") return yield* failedToSend(pushed.failure);
-          return pushed.success
-            ? {
-                type: DELIVERY_CONFIRM,
-                threadId,
-                payload: { deliveryId: payload.deliveryId, disposition: "queued" },
-              }
-            : {
-                type: Reports.INPUT_DROPPED,
-                threadId,
-                payload: { deliveryId: payload.deliveryId },
-              };
-        }
-        // Only a Workspace has a provider to make it again; a Thread outside any Project runs in
-        // a directory Ben made, which regent never recreates. A running turn is left to finish.
-        if (
-          thread?.project === NO_PROJECT &&
-          realDirectory(thread.cwd) === undefined &&
-          (yield* readModel.openTurn(threadId)) === undefined
-        ) {
-          return {
-            type: DIRECTORY_MISSING,
-            threadId,
-            payload: { deliveryId: payload.deliveryId, cwd: thread.cwd },
-          };
-        }
-        const sent = yield* Effect.result(
-          kind === "steer"
-            ? supervisor.steer(threadId, payload.deliveryId, prompt)
-            : supervisor.deliver(threadId, payload.deliveryId, prompt),
-        );
-        if (sent._tag === "Success") {
-          return {
-            type: DELIVERY_CONFIRM,
-            threadId,
-            payload: {
-              deliveryId: payload.deliveryId,
-              disposition: sent.success.disposition,
-              ...(sent.success.late ? { late: true } : {}),
-            },
-          };
-        }
-        if (sent.failure._tag === "SessionLost") {
-          const lease = yield* readModel.lease(threadId);
-          return {
-            type: SESSION_LOST,
-            threadId,
-            payload: {
-              deliveryId: payload.deliveryId,
-              lost: lostReport(sent.failure),
-              holderAlive: lease !== undefined && isSameProcess(lease.pid, lease.process_start),
-            },
-          };
-        }
-        return yield* failedToSend(sent.failure);
-      }),
+          if (sent._tag === "Success") {
+            return {
+              type: DELIVERY_CONFIRM,
+              threadId,
+              payload: {
+                deliveryId: payload.deliveryId,
+                disposition: sent.success.disposition,
+                ...(sent.success.late ? { late: true } : {}),
+              },
+            };
+          }
+          if (sent.failure._tag === "SessionLost") {
+            const lease = yield* readModel.lease(threadId);
+            return {
+              type: SESSION_LOST,
+              threadId,
+              payload: {
+                deliveryId: payload.deliveryId,
+                lost: lostReport(sent.failure),
+                holderAlive: lease !== undefined && isSameProcess(lease.pid, lease.process_start),
+              },
+            };
+          }
+          return yield* failedToSend(sent.failure);
+        },
+        (run, { threadId }) => (threadId === undefined ? run : whileDelivering(threadId, run)),
+      ),
     });
 
   return {
@@ -2585,6 +2606,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
     },
     busy: supervisor.withPendingWork,
+    quiesce: (within) =>
+      Effect.suspend(() => {
+        quiescing = true;
+        return awaitSentSettled(sql, engine, delivering, within);
+      }),
     // Crash recovery (#13). Every Lease is checked against its holder's pid and start time
     // (amendment 5 of #1). A Headless process left by the last Daemon is stopped: its pipe
     // watchdog should have, but make sure, and release its Lease only once it is seen gone, so

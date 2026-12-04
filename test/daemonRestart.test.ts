@@ -16,7 +16,7 @@ import { restartDaemon, type RestartPlan } from "../src/client/restartDaemon.ts"
 import * as Database from "../src/daemon/Database.ts";
 import { statePaths } from "../src/paths.ts";
 import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
-import { tempStateDir } from "./harness.ts";
+import { stoppedInProcess, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
 
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
@@ -37,6 +37,7 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
       stop: () =>
         Effect.sync(() => log.push("stop")).pipe(
           Effect.andThen(Scope.close(firstScope, Exit.void)),
+          Effect.as(stoppedInProcess),
         ),
       spawn: () =>
         Effect.gen(function* () {

@@ -4,6 +4,7 @@
  * TestClock, so tests move time with `TestClock.adjust`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures make real temporary state and config directories.
+import type { StopOutcome } from "../src/client/stopDaemon.ts";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -100,6 +101,17 @@ export const bootDaemon = (
   );
 
 /** A rejection, as the Daemon's error frame carries it. */
+/**
+ * What a test launcher's `stop` reports once it closed an in-process Daemon's scope. Its pid is
+ * this process's, which must never be signalled.
+ */
+export const stoppedInProcess: StopOutcome = {
+  _tag: "Stopped",
+  pid: process.pid,
+  killed: false,
+  unsettled: [],
+};
+
 export interface Rejection {
   readonly error: ProtocolError;
 }

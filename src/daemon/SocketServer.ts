@@ -56,7 +56,12 @@ export interface ServerHandlers {
   /** Read for every handshake answer. Left out of the answer if it fails. */
   readonly activity: Effect.Effect<DaemonActivity, SqlError>;
   readonly status: Effect.Effect<StatusResult, SqlError>;
-  /** Called after the result of `stop` is flushed. */
+  /**
+   * Run before `stop` answers: stops new deliveries and lets sent ones settle (#384). Returns the
+   * Threads, as `project/name`, whose sent deliveries are unsettled.
+   */
+  readonly quiesce: Effect.Effect<ReadonlyArray<string>>;
+  /** Called after the result of `stop` is flushed, or once its caller is gone. */
   readonly requestStop: Effect.Effect<void>;
 }
 
@@ -112,7 +117,13 @@ export const listen: (
         case "status":
           return handlers.status;
         case "stop":
-          return Effect.succeed<StopResult>({ type: "stopping", pid: process.pid });
+          return handlers.quiesce.pipe(
+            Effect.map((unsettled): StopResult => ({
+              type: "stopping",
+              pid: process.pid,
+              unsettled,
+            })),
+          );
         case "dispatch": {
           if (client !== "cli" && handlers.engine.benOnly(call.command.type)) {
             return Effect.fail(
@@ -147,8 +158,10 @@ export const listen: (
         sockets.delete(socket);
         for (const fiber of subscriptions) runFork(Fiber.interrupt(fiber));
       });
+      // `done` runs even when the frame cannot be written, so a stop whose caller left still stops.
       const write = (frame: unknown, done?: () => void) => {
-        if (!socket.destroyed) socket.write(`${JSON.stringify(frame)}\n`, done);
+        if (socket.destroyed) done?.();
+        else socket.write(`${JSON.stringify(frame)}\n`, done);
       };
       // Waits for the socket to take the frame, so a slow reader backs up into the stream's bound.
       const writeAndWait = (frame: unknown) =>

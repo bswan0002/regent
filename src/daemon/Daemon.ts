@@ -31,6 +31,7 @@ import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import * as OwnershipLock from "./OwnershipLock.ts";
 import * as RuntimeRecord from "./RuntimeRecord.ts";
 import * as SocketServer from "./SocketServer.ts";
+import { SETTLE_LIMIT } from "./stopGrace.ts";
 
 export interface DaemonConfig {
   readonly stateDir: string;
@@ -172,12 +173,18 @@ export const start: (
       ),
     ),
   );
+  const quiesce = Effect.forEach(
+    modules,
+    (module) => module.quiesce?.(SETTLE_LIMIT) ?? Effect.succeed([]),
+    { concurrency: "unbounded" },
+  ).pipe(Effect.map((unsettled) => unsettled.flat()));
   yield* SocketServer.listen(paths.socket, {
     versions,
     engine,
     hookRuns,
     activity,
     status,
+    quiesce,
     requestStop: Deferred.succeed(stop, undefined).pipe(Effect.asVoid),
   });
 
