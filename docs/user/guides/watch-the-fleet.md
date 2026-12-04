@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox lists everything that needs you. Opening, settling, and unsettling a Thread, and marking a Message read, are the only changes `regent tui` makes.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included. Opening, settling, and unsettling a Thread, and marking a [Message](../reference/glossary.md#message) read, are the only changes `regent tui` makes.
 
 ## 1. Open the tree
 
@@ -21,7 +21,7 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
  ⏎ open  i inbox 1  v peek  s settle  n next !  p scope  q quit          ? help
 ```
 
-The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item): what's in your [inbox](#_7-read-your-inbox).
+The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item). See [Read your inbox](#_7-read-your-inbox).
 
 Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live. When the TUI shows every project, each one gets a heading, such as `▾ demo  3  ●2 !1`: its Threads, how many are working, and its open attention items.
 
@@ -57,7 +57,7 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | →, or l     | Expand the selected row                                                           |
 | Space       | Collapse or expand the selected row                                               |
 | n, or N     | Select the next or previous Thread that needs you, opening the folds it's behind  |
-| i, or Tab   | Switch to the Inbox. On a Thread that needs you, select its oldest item           |
+| i, or Tab   | Switch to the Inbox tab. On a Thread that needs you, select its oldest item       |
 | g, or G     | Select the first or last row                                                      |
 | s           | Settle the selected Thread and select the next one in play                        |
 | u           | Unsettle the selected Thread                                                      |
@@ -105,7 +105,7 @@ Add `--all` to include Requests that ended. For an ended Request, AGE says how l
 
 ## 7. Read your inbox
 
-Press `i` or Tab. The Inbox lists every open attention item in the projects shown, in two groups. **For you** holds what only you can answer: [approvals](../reference/glossary.md#approval) (`■`), then [questions](../reference/glossary.md#question) (`?`), then Messages Threads sent you (`»`). **Problems** holds the rest, such as a spent Wake budget (`⏸`) or a failed delivery (`✗`). Older items come first in each group.
+Press `i` or Tab. The Inbox tab lists every open attention item in the projects shown, in two groups. **For you** holds what only you can answer: [approvals](../reference/glossary.md#approval) (`■`), then [questions](../reference/glossary.md#question) (`?`), then Messages Threads sent you (`»`). **Problems** holds the rest, such as a spent Wake budget (`⏸`) or a failed delivery (`✗`). Older items come first in each group.
 
 ```text
  regent · all projects   Fleet  Inbox 4     1 Message · 2 to answer · 1 problem
@@ -123,7 +123,7 @@ Press `i` or Tab. The Inbox lists every open attention item in the projects show
  x mark read  o open Thread  i fleet  a read Messages  q quit            ? help
 ```
 
-Each row shows the call an approval asks to run, the question, the Message, or what went wrong. The selected item shows in full beside the list or under it.
+Each row shows the call an approval asks to run, the question, the Message, or what went wrong. A wide pane shows more of the selected item beside the list; a narrower one shows its first lines under it.
 
 | Key       | Action                                |
 | --------- | ------------------------------------- |
@@ -133,7 +133,7 @@ Each row shows the call an approval asks to run, the question, the Message, or w
 | a         | Show or hide the Messages you've read |
 | i, or Tab | Go back to the tree                   |
 
-Moving the selection never marks anything read. A Message leaves the Inbox when you press `x`, run `regent inbox`, or message its sender.
+Moving the selection never marks anything read. A Message leaves the Inbox tab when you press `x`, run `regent inbox`, or message its sender.
 
 ## 8. Act on what you see
 

@@ -158,11 +158,11 @@ How many times unsolicited **Messages** (anything but **Replies**) may **wake** 
 _Avoid_: Hop limit, rate limit
 
 **inbox**:
-The **Messages** addressed to a **Thread** that it has not yet received. Where the user's inbox is also in view, as in the TUI, they are the Thread's _undelivered_ Messages.
+The **Messages** addressed to a **Thread** that it has not yet received. Beside the **user's inbox**, as in the TUI, they are the Thread's _undelivered_ Messages.
 _Avoid_: Queue, mailbox
 
 **user's inbox**:
-The **Messages** **Threads** sent the user, each an **attention item** until the user reads it or messages its sender. The TUI's Inbox lists it with every other open attention item.
+The **Messages** **Threads** sent the user. Each is an **attention item** until the user reads it or messages its sender.
 _Avoid_: Human inbox, Ben's inbox
 
 **delivery**:

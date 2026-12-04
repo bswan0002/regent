@@ -151,6 +151,9 @@ export const wrapLine = (
   return lines;
 };
 
+/** Daemon text on one line: a body, summary, or hint may hold newlines. */
+export const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+
 /** `text` padded with spaces to at least `width` cells, as `padEnd` pads characters. */
 export const padCells = (text: string, width: number): string =>
   text + " ".repeat(Math.max(0, width - cells(text)));

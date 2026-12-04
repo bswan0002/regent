@@ -367,11 +367,10 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "v",
     label: "peek",
     priority: 1,
-    // Hinted for a problem, where the Thread's turns say what went wrong.
-    shown: (selected) => isItem(selected) && selected.group === "problems",
+    // On a problem, where the Thread's turns say what went wrong.
     view: "inbox",
     forItem: true,
-    when: onItsThread,
+    when: (selected) => onItsThread(selected) && selected.group === "problems",
     run: (actions, selected) => {
       if (onItsThread(selected)) actions.peek(selected.thread);
     },

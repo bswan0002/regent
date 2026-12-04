@@ -280,7 +280,7 @@ export const App = ({
     () => treeRows(fleet, { collapsed, collapsedProjects, expandedSettled, project }),
     [fleet, collapsed, collapsedProjects, expandedSettled, project],
   );
-  const shown = fleetIn(fleet, project);
+  const shown = useMemo(() => fleetIn(fleet, project), [fleet, project]);
   const items = useMemo(
     () =>
       inboxRows({
@@ -542,13 +542,15 @@ export const App = ({
   const pane = layout.kind === "pane" ? layout : null;
   const listWidth = pane?.listWidth ?? columns;
 
-  const listed = inboxLines(items, {
-    width: listWidth,
-    now: clock,
-    selected: currentItem?.key ?? null,
-    details,
-    height: listHeight,
-  });
+  const listed = inInbox
+    ? inboxLines(items, {
+        width: listWidth,
+        now: clock,
+        selected: currentItem?.key ?? null,
+        details,
+        height: listHeight,
+      })
+    : [];
   const [lastItemShown, setItemShown] = useState(0);
   const itemLine = Math.max(
     0,

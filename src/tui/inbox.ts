@@ -19,7 +19,7 @@ import type { HumanMessageView } from "../attention/operations.ts";
 import { ageOf } from "../fleet/age.ts";
 import type { RequestView } from "../requests/operations.ts";
 import type { FleetThread } from "./fleetModel.ts";
-import { cells, clipLine, type Line, padCells, seg, wrapLine } from "./line.ts";
+import { cells, clipLine, flat, type Line, padCells, seg, wrapLine } from "./line.ts";
 import type { Role } from "./theme.ts";
 
 /** What an item is, as the Inbox sorts and draws it. */
@@ -147,11 +147,14 @@ export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
     .filter((row) => row.group === "you")
     .sort((a, b) => FOR_YOU.indexOf(a.what) - FOR_YOU.indexOf(b.what) || byAge(a, b));
   const problems = open.filter((row) => row.group === "problems").sort(byAge);
+  // A Message the fleet still shows open is listed once, as open, while the two catch up.
+  const unread = new Set(open.flatMap((row) => (row.messageId === null ? [] : [row.messageId])));
   const read = model.showRead
     ? model.details.messages
         .filter(
           (message) =>
             message.readAt !== null &&
+            !unread.has(message.id) &&
             (model.project === null || message.from.startsWith(`${model.project}/`)),
         )
         .map((message): InboxRow => ({
@@ -204,9 +207,6 @@ const itemText = (row: InboxRow, details: InboxDetails): string => {
   }
   return row.item?.summary ?? "";
 };
-
-/** Daemon text on one line: a body or summary may hold newlines. */
-const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
 export interface InboxSummary {
   readonly messages: number;
@@ -378,9 +378,16 @@ const glyphSeg = (row: InboxRow) => {
   return row.item === null ? seg(glyph, "faint") : seg(glyph, role, bold);
 };
 
-/** Where an approval's call runs: the Thread's directory. */
-const whereOf = (row: InboxRow, context: ItemContext) =>
-  row.thread === null ? null : `in ${tilde(row.thread.cwd, context.homeDir)}`;
+/** Where an approval's call runs: the directory its input names, as Codex's do, or its Thread's. */
+const whereOf = (row: InboxRow, context: ItemContext) => {
+  const input = approvalOf(row, context.details)?.input;
+  const named =
+    typeof input === "object" && input !== null && "cwd" in input && typeof input.cwd === "string"
+      ? input.cwd
+      : null;
+  const cwd = named ?? row.thread?.cwd ?? null;
+  return cwd === null ? null : `in ${tilde(cwd, context.homeDir)}`;
+};
 
 /**
  * The strip's lines for the selected row, under the list below 120 columns: its glyph, name,
@@ -449,7 +456,7 @@ export const itemPaneLines = (
           ? wrap([seg(flat(row.item?.summary ?? ""))])
           : [
               ...wrap([seg(approval.tool, "accent", true)], 1),
-              ...wrap([seg(callDetail(approval.input, approval.title))], 8),
+              ...wrap([seg(callDetail(approval.input, approval.title))]),
             ]),
         ...(where === null ? [] : wrap([seg(where, "muted")], 2)),
         ...(served === null

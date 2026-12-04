@@ -434,6 +434,8 @@ describe("the Inbox's bindings", () => {
     expect(press("x", { ...itemOf("message"), item: null }, "inbox", IN_INBOX)).toEqual([]);
     expect(press("o", itemOf("approval"), "inbox", IN_INBOX)).toEqual(["open fix-peek-scroll"]);
     expect(press("v", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["peek band-dots"]);
+    // v peeks only where it is hinted: at a problem.
+    expect(press("v", itemOf("message"), "inbox", IN_INBOX)).toEqual([]);
     expect(press("o", { ...itemOf("failure"), thread: null }, "inbox", IN_INBOX)).toEqual([]);
     expect(press("a", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["toggleRead"]);
     expect(press("down", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["move 1"]);

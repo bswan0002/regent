@@ -35,14 +35,15 @@ export interface InboxFromTuiOptions {
   ) => Effect.Effect<{ readonly read: ReadonlyArray<string> }, Failure>;
 }
 
-/** Rejects with the failure: the app shows the item's summary when a query fails. */
-const promise = <A>(effect: Effect.Effect<A, Failure>) => Effect.runPromise(effect);
-
 export const inboxFromTui = (options: InboxFromTuiOptions): InboxSource => ({
-  messages: (all) => promise(Effect.map(options.messages(all), (inbox) => inbox.messages)),
-  approval: (approvalId) => promise(options.approval(approvalId)),
+  // A query rejects with its failure; the app shows the item's summary in its place.
+  messages: (all) =>
+    Effect.runPromise(Effect.map(options.messages(all), (inbox) => inbox.messages)),
+  approval: (approvalId) => Effect.runPromise(options.approval(approvalId)),
   question: (requestId) =>
-    promise(Effect.map(options.request(requestId), (view) => ("task" in view ? view : null))),
+    Effect.runPromise(
+      Effect.map(options.request(requestId), (view) => ("task" in view ? view : null)),
+    ),
   markRead: (row) => {
     if (row.messageId === null) {
       return Promise.resolve(err(`Couldn't find the Message from ${row.name}.`));

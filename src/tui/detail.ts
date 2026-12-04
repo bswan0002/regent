@@ -9,7 +9,7 @@ import type { TurnState } from "../headless/readModel.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import type { FleetSelected } from "./bindings.ts";
 import { attachStatusOf, type FleetThread, type SettledRow } from "./fleetModel.ts";
-import { clipLine, type Line, seg, wrapLine } from "./line.ts";
+import { clipLine, flat, type Line, seg, wrapLine } from "./line.ts";
 import { SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 
 const PANE_FROM = 120;
@@ -126,9 +126,6 @@ const noRequest = (thread: FleetThread): Line => [
 
 const itemsOf = (thread: FleetThread, context: DetailContext) =>
   context.attention.filter((each) => each.threadId === thread.id);
-
-/** Daemon text on one line: a summary or hint may hold newlines. */
-const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
 const bang = (each: AttentionItemView): Line => [
   seg("!", each.kind === "approval-pending" ? "err" : "warn", true),

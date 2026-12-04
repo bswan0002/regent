@@ -417,6 +417,32 @@ describe("the Inbox's rows", () => {
     expect(at(24)[1]).toBe("  ■  fix-peek-scroll");
   });
 
+  it("lists a Message once while the fleet still shows it open and the inbox says it's read", () => {
+    const rows = inboxRows({
+      attention: INBOX_SAMPLE.attention,
+      threads: SAMPLE.threads,
+      details: {
+        ...DETAILS,
+        messages: [READ_MESSAGE, { ...MESSAGES[0]!, readAt: READ_MESSAGE.readAt }, MESSAGES[1]!],
+      },
+      showRead: true,
+      project: null,
+    });
+    expect(rows.filter((row) => row.messageId === MESSAGES[0]!.id)).toHaveLength(1);
+    expect(rows.filter((row) => row.group === "read").map((row) => row.messageId)).toEqual([
+      READ_MESSAGE.id,
+    ]);
+  });
+
+  it("shows the directory an approval's input names, as Codex's do", () => {
+    const [approval] = rowsOf(INBOX_SAMPLE.attention);
+    const codex = { ...APPROVAL, input: { command: "make", cwd: `${HOME_DIR}/elsewhere` } };
+    const details = { ...DETAILS, approvals: new Map([[APPROVAL.id, codex]]) };
+    expect(text(itemStripLines(approval!, { now: NOW, details, homeDir: HOME_DIR }, 100))[1]).toBe(
+      " Bash: make  in ~/elsewhere",
+    );
+  });
+
   it("shows where an approval's call runs, under the home directory as ~", () => {
     const [approval] = rowsOf(INBOX_SAMPLE.attention);
     expect(
