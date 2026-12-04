@@ -16,6 +16,7 @@
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type { DriverError } from "./Driver.ts";
 
 /** How long a harness may take to acknowledge an interrupt before regent kills it. */
@@ -25,6 +26,13 @@ const TOOL_BOUNDARY_TIMEOUT = Duration.seconds(30);
 
 /** `interrupted`: the harness acknowledged. `killed`: it did not, so the process was stopped. */
 export type InterruptResult = "interrupted" | "killed";
+
+/**
+ * What the user does to an attach's wait for a tool boundary (#501): `now` interrupts at once, and
+ * `stand-down` calls the interrupt off, so the turn goes on.
+ */
+export const AttachSignal = Schema.Literals(["now", "stand-down"]);
+export type AttachSignal = typeof AttachSignal.Type;
 
 export interface InterrupterOptions {
   /** The driver's interrupt: resolves when the harness acknowledges. */
@@ -42,6 +50,14 @@ export interface Interrupter {
   readonly interrupt: (options?: {
     readonly atToolBoundary?: boolean;
   }) => Effect.Effect<InterruptResult | "idle">;
+  /**
+   * An attach's interrupt at the next tool boundary (#501). While it waits, `signal` can make it
+   * interrupt at once, or call it off: `stood-down`, and nothing was interrupted. Once the
+   * interrupt is under way, the signal changes nothing.
+   */
+  readonly interruptForAttach: (
+    signal: Effect.Effect<AttachSignal>,
+  ) => Effect.Effect<InterruptResult | "idle" | "stood-down">;
   /** Call on every tool boundary the process reports. */
   readonly toolBoundary: Effect.Effect<void>;
   /** Call when the running turn ends: an interrupt waiting for a boundary has nothing to stop. */
@@ -83,19 +99,41 @@ export const makeInterrupter = (options: InterrupterOptions): Interrupter => {
     );
   });
 
-  const atBoundary = Effect.suspend(() => {
-    if (inFlight !== undefined) return Deferred.await(inFlight);
+  /** Arms for the next tool boundary and waits: `ended` when the turn ended first. */
+  const boundaryWait = Effect.suspend(() => {
     const fresh = armed === undefined;
     const boundary = armed ?? Deferred.makeUnsafe<boolean>();
     armed = boundary;
     return (fresh && options.onArmed !== undefined ? options.onArmed : Effect.void).pipe(
       Effect.andThen(Deferred.await(boundary)),
       Effect.timeoutOption(options.boundaryTimeout ?? TOOL_BOUNDARY_TIMEOUT),
-      Effect.flatMap((reached): Effect.Effect<InterruptResult | "idle"> =>
-        reached._tag === "Some" && !reached.value ? Effect.succeed("idle") : fire,
+      // A boundary, or none in time: either way it interrupts.
+      Effect.map((reached) =>
+        reached._tag === "Some" && !reached.value ? ("ended" as const) : ("reached" as const),
       ),
     );
   });
+
+  const afterWait = (outcome: "ended" | "reached" | "now") =>
+    outcome === "ended" ? Effect.succeed("idle" as const) : fire;
+
+  const atBoundary = Effect.suspend(() =>
+    inFlight !== undefined
+      ? Deferred.await(inFlight)
+      : boundaryWait.pipe(Effect.flatMap(afterWait)),
+  );
+
+  // A stand-down leaves the boundary armed, which releases no one when it comes.
+  const forAttach = (signal: Effect.Effect<AttachSignal>) =>
+    Effect.suspend(() =>
+      inFlight !== undefined
+        ? Deferred.await(inFlight)
+        : Effect.raceFirst(boundaryWait, signal).pipe(
+            Effect.flatMap((outcome) =>
+              outcome === "stand-down" ? Effect.succeed("stood-down" as const) : afterWait(outcome),
+            ),
+          ),
+    );
 
   const release = (atBoundary: boolean) =>
     Effect.suspend(() => {
@@ -108,6 +146,7 @@ export const makeInterrupter = (options: InterrupterOptions): Interrupter => {
   return {
     interrupt: (interruptOptions = {}) =>
       interruptOptions.atToolBoundary === true ? atBoundary : fire,
+    interruptForAttach: forAttach,
     toolBoundary: release(true),
     turnEnded: release(false),
   };

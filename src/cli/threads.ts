@@ -66,7 +66,7 @@ import {
   type DetachRequestResult,
   whereTuiOpens,
 } from "../attach/operations.ts";
-import { claimAsked, runTui } from "../attach/wrapper.ts";
+import { attachHere } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import {
   modeLabel,
@@ -250,19 +250,22 @@ const runHere = Effect.fn("cli/threads.runHere")(function* (
   attach: AttachResult,
   json: boolean,
 ) {
-  if (attach.attachId !== undefined && attach.midTurn) {
-    yield* Console.error(
-      `${attach.thread}'s headless turn stops at its next tool boundary, then its TUI opens here and continues the turn.`,
-    );
-  }
   const { env, paths } = yield* CliHost;
-  const claimed = yield* claimAsked(daemon, threadId, attach, ownBlock(env));
-  if (claimed._tag === "Elsewhere") {
-    yield* refuseClosedBlock(claimed.attach);
-    return yield* json ? printJson(claimed.attach) : Console.log(describeAttach(claimed.attach));
+  const ran = yield* attachHere(paths, daemon, threadId, attach, ownBlock(env));
+  if (ran._tag === "Elsewhere") {
+    yield* refuseClosedBlock(ran.attach);
+    return yield* json ? printJson(ran.attach) : Console.log(describeAttach(ran.attach));
   }
-  const exit = yield* runTui(paths, claimed);
-  if (exit.code !== 0) return yield* new ExitCode({ code: exit.code ?? 1 });
+  if (ran._tag === "CalledOff") {
+    // A pane that hung up has no one to tell.
+    if (!ran.hungUp) {
+      yield* Console.error(
+        `Called off before its TUI started: ${ran.attach.thread} keeps working headless.`,
+      );
+    }
+    return yield* new ExitCode({ code: 1 });
+  }
+  if (ran.exit.code !== 0) return yield* new ExitCode({ code: ran.exit.code ?? 1 });
 });
 
 const scopeIn = ({ env, cwd }: CliHostShape, project: Option.Option<string>) => ({
@@ -1047,7 +1050,7 @@ const describeAttach = (result: AttachResult): string => {
       return `${result.thread} is already being attached; its TUI opens ${whereTuiOpens(result)} shortly.`;
     case "attaching":
       return result.midTurn
-        ? `Attaching ${result.thread}: its headless turn stops at the next tool boundary, then its TUI opens ${whereTuiOpens(result)} and continues the turn.`
+        ? `Attaching ${result.thread}: its pane opens ${whereTuiOpens(result)} now, and its TUI starts there once the headless turn stops at the next tool boundary. Ctrl-C in the pane stops it now; closing the pane leaves it headless.`
         : `Attaching ${result.thread}: its TUI opens ${whereTuiOpens(result)}.`;
   }
 };

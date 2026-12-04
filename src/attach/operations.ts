@@ -3,7 +3,12 @@ import * as Schema from "effect/Schema";
 import { AdapterFrame } from "../adapters/AdapterHub.ts";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { HookPrincipal } from "../engine/Module.ts";
-import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
+import {
+  commandOperation,
+  NoResult,
+  queryOperation,
+  streamOperation,
+} from "../engine/Operation.ts";
 
 export const THREAD_ATTACH = "thread.attach";
 export const ATTACH_WRAPPER_READY = "attach.wrapper-ready";
@@ -14,6 +19,8 @@ export const THREAD_DETACH = "thread.detach";
 export const ATTACH_INSTRUCTIONS = "attach.instructions";
 export const ATTACH_DRY_RUN = "attach.dry-run";
 export const ATTACH_LAUNCH_ENV = "attach.launch-env";
+export const ATTACH_HURRY = "attach.hurry";
+export const ATTACH_CANCEL = "attach.cancel";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
 /** Who asked for an attach: the user, an agent attaching its own descendant, or a hook by name. */
@@ -204,6 +211,15 @@ export const AttachClaimable = streamOperation(ATTACH_CLAIMABLE, {
 });
 
 /**
+ * Ctrl-C in a wrapper waiting for the handoff (#501): the headless turn is interrupted now instead
+ * of at its next tool boundary, and the attach goes on.
+ */
+export const AttachHurry = commandOperation(ATTACH_HURRY, {
+  payload: Schema.Struct({ attachId: Schema.String }),
+  result: NoResult,
+});
+
+/**
  * The attached-run wrapper (`regent attach --here`) proves itself with the attach id and a token
  * it made: its first report records the token's hash, and later reports must match it.
  */
@@ -259,6 +275,15 @@ export const AttachLaunchEnv = queryOperation(ATTACH_LAUNCH_ENV, {
     /** The variables the role's `[launch] env` names, which the pane does not override. */
     roleNames: Schema.Array(Schema.String),
   }),
+});
+
+/**
+ * The pane of a wrapper that has not started its TUI closed (#501): the attach is called off. A
+ * headless turn not yet stopped goes on; one already stopped resumes headless.
+ */
+export const AttachCancel = commandOperation(ATTACH_CANCEL, {
+  payload: Schema.Struct({ attachId: Schema.String }),
+  result: Schema.NullOr(DetachResult),
 });
 
 export const AttachStarted = commandOperation(ATTACH_STARTED, {

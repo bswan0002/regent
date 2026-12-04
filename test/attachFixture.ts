@@ -7,6 +7,7 @@
 import { expect } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import {
@@ -20,6 +21,7 @@ import type { LayoutRequest } from "../src/attach/Layout.ts";
 import { type Claimed, claimHere, type ClaimOptions } from "../src/attach/wrapper.ts";
 import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
+import type { PeekEvent } from "../src/headless/operations.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import type { Versions } from "../src/protocol.ts";
 import { single } from "./delegateFixture.ts";
@@ -447,4 +449,22 @@ export const setupFamily = (options: AttachSetupOptions = {}) =>
       asParent: agentOf(parentProcess),
       asChild: agentOf(childProcess),
     };
+  });
+
+/**
+ * Subscribes to the Thread's peek, and once it is live returns what resolves when the peek shows
+ * the yield waiting for the turn's next tool boundary: it then holds one effect running, for
+ * `drain({ held: 1 })`. The peek reaches the test over the socket, so `drain` does not cover it.
+ */
+export const awaitingToolBoundary = <E>(peek: Stream.Stream<PeekEvent, E>) =>
+  Effect.gen(function* () {
+    const live = yield* Deferred.make<void>();
+    const fiber = yield* peek.pipe(
+      Stream.tap(() => Deferred.succeed(live, undefined)),
+      Stream.filter((event) => "kind" in event && event.kind === "awaiting-tool-boundary"),
+      Stream.runHead,
+      Effect.forkScoped,
+    );
+    yield* Deferred.await(live);
+    return Fiber.join(fiber).pipe(Effect.asVoid);
   });

@@ -436,6 +436,11 @@ export interface AttachmentRow {
   readonly closing_by: RequestedBy | null;
   /** The hook that asked to close it, as a JSON principal. */
   readonly closing_hook: string | null;
+  /**
+   * Why the layout failed while the headless process was still being stopped (#501): the
+   * handoff's end fails the attach with it.
+   */
+  readonly layout_failed: string | null;
 }
 
 export const make = (sql: SqlClient.SqlClient) => {

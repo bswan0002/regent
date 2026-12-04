@@ -60,7 +60,12 @@ import {
   type SessionLost,
 } from "./Driver.ts";
 import { SHUTDOWN_INTERRUPT_GRACE, SHUTDOWN_TIMEOUT } from "../daemon/stopGrace.ts";
-import { type InterruptResult, type Interrupter, makeInterrupter } from "./Interrupter.ts";
+import {
+  type AttachSignal,
+  type InterruptResult,
+  type Interrupter,
+  makeInterrupter,
+} from "./Interrupter.ts";
 import { hashToken, newToken } from "./launchToken.ts";
 import * as Tracker from "./processTracker.ts";
 import * as ReadModel from "./readModel.ts";
@@ -187,6 +192,16 @@ interface Live {
   silenceWatches: number;
   /** Orders a watch's item against the event that resolves it. */
   readonly silenceLock: Semaphore.Semaphore;
+  /** The tool calls under way, oldest first, for an attach's waiting pane (#501). */
+  readonly tools: Array<RunningTool>;
+}
+
+/** A tool call under way in a headless turn, as its driver reported it. */
+export interface RunningTool {
+  readonly tool: string;
+  readonly summary: string;
+  /** When it started, in epoch ms. */
+  readonly startedAt: number;
 }
 
 interface ThreadRow {
@@ -360,6 +375,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           yield* cancelIdle(entry);
           break;
         case "turn-ended":
+          entry.tools.length = 0;
           yield* entry.interrupter.turnEnded;
           break;
       }
@@ -414,6 +430,20 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       ),
     );
   });
+
+  /** Keeps the tool calls under way, as `silence.tools` does, with when each started. */
+  const trackTool = (entry: Live, activity: Activity) =>
+    activity.kind === "tool-started"
+      ? Clock.currentTimeMillis.pipe(
+          Effect.map((startedAt) => {
+            entry.tools.push({ tool: activity.tool, summary: activity.summary, startedAt });
+          }),
+        )
+      : Effect.sync(() => {
+          if (activity.kind !== "tool-ended") return;
+          const at = entry.tools.findLastIndex((running) => running.tool === activity.tool);
+          if (at >= 0) entry.tools.splice(at, 1);
+        });
 
   /**
    * After each driver event: starts or ends a watched turn's silence clock, or starts its silence
@@ -593,6 +623,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           { generation, requestId: event.requestId },
         );
       case "activity":
+        yield* trackTool(entry, event.activity);
         if (event.activity.kind === "tool-ended") yield* entry.interrupter.toolBoundary;
         return yield* PubSub.publish(yield* hub(threadId), event.activity);
     }
@@ -716,6 +747,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       tuiAttached: false,
       silence: undefined,
       silenceWatches: 0,
+      tools: [],
       silenceLock: yield* Semaphore.make(1),
     };
     live.set(threadId, entry);
@@ -888,15 +920,18 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     return accepted;
   });
 
-  const interruptTurn = Effect.fn("Supervisor.interruptTurn")(function* (
+  /** Interrupts the running turn with `run`. `idle`: none was running, or it ended first. */
+  const interruptTurn = Effect.fn("Supervisor.interruptTurn")(function* <
+    R extends InterruptResult | "idle" | "stood-down",
+  >(
     threadId: string,
-    options: { readonly atToolBoundary?: boolean },
-  ): Effect.fn.Return<InterruptResult | "idle"> {
+    run: (interrupter: Interrupter) => Effect.Effect<R>,
+  ): Effect.fn.Return<R | "idle"> {
     const entry = live.get(threadId);
-    if (entry === undefined || !(yield* turnRunning(entry))) return "idle";
+    if (entry === undefined || !(yield* turnRunning(entry))) return "idle" as const;
     // A turn the hook opened first has no id here yet: it is the next one to start.
     const turnId = entry.tracker.openTurnId ?? Tracker.nextTurnId(entry.tracker);
-    return yield* entry.interrupter.interrupt(options).pipe(
+    return yield* run(entry.interrupter).pipe(
       // The turn ended by itself before the harness took the interrupt.
       Effect.map((result) =>
         result === "interrupted" && Tracker.endedBeforeInterrupt(entry.tracker, turnId)
@@ -955,7 +990,32 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     interrupt: (
       threadId: string,
       options: { readonly atToolBoundary?: boolean } = {},
-    ): Effect.Effect<InterruptResult | "idle"> => interruptTurn(threadId, options),
+    ): Effect.Effect<InterruptResult | "idle"> =>
+      interruptTurn(threadId, (interrupter) => interrupter.interrupt(options)),
+    /** `Interrupter.interruptForAttach` on the Thread's running turn (#501). */
+    interruptForAttach: (
+      threadId: string,
+      signal: Effect.Effect<AttachSignal>,
+    ): Effect.Effect<InterruptResult | "idle" | "stood-down"> =>
+      interruptTurn(threadId, (interrupter) => interrupter.interruptForAttach(signal)),
+    /**
+     * Arms the running turn's silence watch again: an attach called off before it stopped the turn
+     * cancelled the one armed (#501).
+     */
+    rearmSilence: (threadId: string): Effect.Effect<void> =>
+      Effect.suspend(() => {
+        const entry = live.get(threadId);
+        if (entry === undefined) return Effect.void;
+        return entry.silenceLock.withPermits(1)(
+          Effect.suspend(() =>
+            entry.silence === undefined ? Effect.void : armSilenceWatch(entry, entry.silence),
+          ),
+        );
+      }),
+    /** The tool calls under way in the Thread's headless turn, oldest first. */
+    runningTools: (threadId: string): ReadonlyArray<RunningTool> => [
+      ...(live.get(threadId)?.tools ?? []),
+    ],
     /**
      * Hands the user's answer to the process that asked. `false`: that process is gone, or no longer
      * waits for the request.

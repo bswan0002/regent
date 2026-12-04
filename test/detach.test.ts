@@ -13,7 +13,12 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { processStart } from "../src/headless/processIdentity.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
-import { type AttachSetupOptions, setupAttach, setupFamily } from "./attachFixture.ts";
+import {
+  type AttachSetupOptions,
+  awaitingToolBoundary,
+  setupAttach,
+  setupFamily,
+} from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { rejected } from "./harness.ts";
@@ -103,8 +108,10 @@ describe("regent detach", () => {
       yield* process.stopRequest;
       expect(yield* attachOf()).toEqual({ status: "handoff", block: null });
 
-      yield* process.exit(0);
+      // The layout opened at once (#501); the handoff ends at the exit.
       yield* layout.opened(1);
+      yield* process.exit(0);
+      yield* drain();
       expect(yield* attachOf()).toEqual({ status: "opening", block: null });
 
       const wrapper = wrapperFor(layout.opens[0]!.request);
@@ -169,40 +176,66 @@ describe("regent detach", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "of an attach still stopping a turn opens no TUI, and continues the turn headless",
-    () =>
-      Effect.gen(function* () {
-        const { fake, layout, regent, verbs, drain } = yield* setupAttach({
-          holdInterrupts: true,
-        });
-        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
-        yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
-        yield* drain();
-        expect(fake.processes).toHaveLength(1);
-        const process = fake.latest;
-        expect(process.prompts).toHaveLength(1);
-        yield* process.startTurn;
-        yield* process.handled;
-        expect((yield* regent.show(thread.id)).turnState).toBe("working");
-        expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
-          midTurn: true,
-        });
-        expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
-          outcome: "closing",
-        });
+  /** A Thread mid-turn, attached: the yield waits for the turn's next tool boundary. */
+  const attachMidTurn = Effect.gen(function* () {
+    const fixture = yield* setupAttach({ holdInterrupts: true });
+    const { fake, layout, regent, verbs, drain } = fixture;
+    const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+    yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
+    yield* drain();
+    const process = fake.latest;
+    yield* process.startTurn;
+    yield* process.handled;
+    expect((yield* regent.show(thread.id)).turnState).toBe("working");
+    const boundary = yield* awaitingToolBoundary(regent.peek(thread.id));
+    expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
+      midTurn: true,
+    });
+    // The layout opens before the handoff waits (#501), and its wrapper joins the attach.
+    yield* layout.opened(1);
+    yield* fixture.dispatch("thread.attach", { here: true }, thread.id);
+    yield* boundary;
+    return { ...fixture, thread, process };
+  });
 
-        yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
-        yield* process.interrupted(1);
-        yield* process.endTurn("interrupted", "Halfway through.");
-        yield* process.ackInterrupt;
-        yield* drain();
-        expect(fake.processes).toHaveLength(2);
-        expect(fake.latest.prompts).toHaveLength(1);
-        expect(fake.latest.prompts[0]).toMatch(/Halfway through\./);
-        expect(layout.opens).toHaveLength(0);
-        expect((yield* regent.show(thread.id)).mode).toBe("headless");
-      }).pipe(Effect.scoped),
+  it.effect("of an attach still waiting for a tool boundary leaves the turn running headless", () =>
+    Effect.gen(function* () {
+      const { fake, regent, verbs, thread, process, drain } = yield* attachMidTurn;
+      expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
+        outcome: "closing",
+      });
+      yield* drain();
+      // The yield stood down: nothing was interrupted, and the Thread never left headless.
+      expect((yield* regent.show(thread.id)).mode).toBe("headless");
+      yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
+      yield* drain();
+      expect(process.interrupts).toBe(0);
+      yield* process.endTurn("completed", "All done.");
+      yield* process.handled;
+      yield* drain();
+      expect(fake.processes).toHaveLength(1);
+      expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
+        status: "completed",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("of an attach whose yield already stopped the turn continues it headless", () =>
+    Effect.gen(function* () {
+      const { fake, regent, verbs, thread, process, drain } = yield* attachMidTurn;
+      yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
+      yield* process.interrupted(1);
+      expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
+        outcome: "closing",
+      });
+      yield* process.endTurn("interrupted", "Halfway through.");
+      yield* process.ackInterrupt;
+      yield* drain();
+      expect(fake.processes).toHaveLength(2);
+      expect(fake.latest.prompts).toHaveLength(1);
+      expect(fake.latest.prompts[0]).toMatch(/Halfway through\./);
+      expect((yield* regent.show(thread.id)).mode).toBe("headless");
+    }).pipe(Effect.scoped),
   );
 });
 

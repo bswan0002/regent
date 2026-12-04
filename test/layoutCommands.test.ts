@@ -414,18 +414,21 @@ describe("a layout that fails", () => {
 
   it.effect("leaves the TUI running when it fails after starting the command", () =>
     Effect.gen(function* () {
-      const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach();
+      const { layout, regent, verbs, idleThread, wrapperFor, dispatch, drain } =
+        yield* setupAttach();
       const { thread } = yield* idleThread;
-      const claimed = yield* Deferred.make<ReturnType<typeof wrapperFor>>();
-      layout.whileOpen = (request) => {
-        const wrapper = wrapperFor(request);
-        return wrapper
-          .ready()
-          .pipe(Effect.andThen(Deferred.succeed(claimed, wrapper)), Effect.asVoid, Effect.orDie);
-      };
+      // The command joins the attach while the layout runs, which runs before the handoff (#501),
+      // so the command claims the attach once the layout has failed.
+      layout.whileOpen = (request) =>
+        dispatch("thread.attach", { here: true }, request.thread.id).pipe(
+          Effect.asVoid,
+          Effect.orDie,
+        );
       layout.failWith = "float.sh exited with code 1: rex window move failed";
       yield* verbs.human.attach({ thread: { ref: thread.id } });
-      const wrapper = yield* Deferred.await(claimed);
+      yield* layout.opened(1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
       expect(layout.opens).toHaveLength(1);
       expect((yield* regent.show(thread.id)).attach?.block).toBe("block:test");
       yield* wrapper.started;
