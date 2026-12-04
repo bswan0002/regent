@@ -48,6 +48,17 @@ interface Machine {
   readonly project: (name: string, root: string) => void;
 }
 
+/** How doctor names the PATH it checks git and wt on when no daemon reports its own. */
+const SHELL_PATH = "this shell's PATH (no daemon reported its own)";
+
+/** Sets this process's PATH, the in-process daemon's; returns the one it replaced. */
+const setProcessPath = (path: string | undefined) => {
+  const before = process.env["PATH"];
+  if (path === undefined) delete process.env["PATH"];
+  else process.env["PATH"] = path;
+  return before;
+};
+
 /** A machine where every check passes, for each test to break one thing in. */
 const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(function* () {
   const root = yield* Effect.acquireRelease(
@@ -230,7 +241,7 @@ describe("regent doctor", () => {
       expect(check(before, "git")).toEqual({
         id: "git",
         status: "ok",
-        summary: `git 2.39.5 (${git}).`,
+        summary: `git 2.39.5 (${git}), first on ${SHELL_PATH}.`,
       });
 
       // A repo's .regent.toml may choose the preset, as the user's project file may.
@@ -241,7 +252,7 @@ describe("regent doctor", () => {
       const warned = check(after, "git");
       expect(warned).toMatchObject({
         status: "warn",
-        summary: `git 2.39.5 (${git}) is first on PATH, and wt needs git 2.43 or newer. The wt preset fails for site.`,
+        summary: `git 2.39.5 (${git}) is first on ${SHELL_PATH}, and wt needs git 2.43 or newer. The wt preset fails for site.`,
       });
       expect(warned.fix).toContain("Homebrew's git first on PATH");
       expect(after.ok).toBe(true);
@@ -266,7 +277,46 @@ describe("regent doctor", () => {
       NodeFS.rmSync(NodePath.join(machine.bin, "git"));
       expect(check(yield* runDoctor(machine.host), "git")).toMatchObject({
         status: "warn",
-        summary: "git is not on PATH, so no delegate can get an isolated workspace.",
+        summary: `git is not on ${SHELL_PATH}, so no delegate can get an isolated workspace.`,
+      });
+    }),
+  );
+
+  it.live("checks git and wt on the running daemon's PATH, not this shell's (#497)", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      // This shell finds Apple's git first, as a Rex pane does.
+      machine.command("git", "git version 2.39.5 (Apple Git-154)");
+      const root = NodePath.join(machine.host.home, "Dev", "site");
+      machine.project("site", root);
+      write(NodePath.join(root, ".regent.toml"), '[workspace]\npreset = "wt"\n');
+      const shell = yield* runDoctor(machine.host);
+      expect(check(shell, "git").status).toBe("warn");
+      expect(check(shell, "wt")).toMatchObject({
+        status: "warn",
+        summary: `wt is not on ${SHELL_PATH}, so the wt preset fails for site.`,
+      });
+
+      // The daemon's PATH, from its login shell, has Homebrew's git and wt first. The daemon runs
+      // in this process, so its PATH is this process's.
+      const daemonBin = NodePath.join(machine.root, "daemon-bin");
+      write(NodePath.join(daemonBin, "git"), "#!/bin/sh\necho 'git version 2.47.1'\n", 0o755);
+      write(NodePath.join(daemonBin, "wt"), "#!/bin/sh\n", 0o755);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => setProcessPath(`${daemonBin}${NodePath.delimiter}${machine.bin}`)),
+        (before) => Effect.sync(() => setProcessPath(before)),
+      );
+      yield* bootDaemon({ stateDir: machine.host.stateDir });
+      const daemon = yield* runDoctor(machine.host);
+      expect(check(daemon, "git")).toEqual({
+        id: "git",
+        status: "ok",
+        summary: `git 2.47.1 (${NodePath.join(daemonBin, "git")}), first on the daemon's PATH.`,
+      });
+      expect(check(daemon, "wt")).toEqual({
+        id: "wt",
+        status: "ok",
+        summary: `wt (${NodePath.join(daemonBin, "wt")}), first on the daemon's PATH.`,
       });
     }),
   );

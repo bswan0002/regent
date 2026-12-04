@@ -220,6 +220,12 @@ export const StatusResult = Schema.Struct({
   protocol: Schema.Number,
   build: Schema.String,
   threads: Schema.Number,
+  /**
+   * The daemon's PATH, from its login shell (#480), which each Thread's launches and workspace
+   * commands start from (#497). `regent doctor` checks git and wt on it. An older daemon does not
+   * report it.
+   */
+  path: Schema.optionalKey(Schema.String),
 });
 export type StatusResult = typeof StatusResult.Type;
 

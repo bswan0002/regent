@@ -19,6 +19,8 @@ import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { rejected } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
+import { mergePathEntries } from "../src/env.ts";
+import { LAUNCH_VARIABLES } from "../src/headless/launchEnv.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { ADAPTER_DELIVERIES } from "../src/attach/operations.ts";
 import { statePaths } from "../src/paths.ts";
@@ -132,7 +134,8 @@ describe("Attach", () => {
       yield* process.stopRequest;
       yield* process.exit(0);
       yield* layout.opened(1);
-      expect(yield* wrapperFor(layout.opens[0]!.request).ready()).toEqual({
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      expect(yield* wrapper.ready()).toEqual({
         command: tuiCommand("pi"),
         args: [
           "--session",
@@ -143,10 +146,18 @@ describe("Attach", () => {
           "high",
         ],
         cwd: expect.any(String),
-        env: { ROLE_VAR: "yes" },
-        // The PATH its headless process gets, for the wrapper to add to the pane's (#220).
-        path: daemonPath,
       });
+      // The environment its headless process got, from the daemon, never the pane's (#497).
+      // The daemon's PATH, each entry once.
+      expect(wrapper.threadEnv).toMatchObject({
+        ROLE_VAR: "yes",
+        PATH: mergePathEntries(daemonPath),
+      });
+      expect(wrapper.threadEnv).toEqual(
+        Object.fromEntries(
+          Object.entries(process.spec.env).filter(([name]) => !LAUNCH_VARIABLES.includes(name)),
+        ),
+      );
     }).pipe(Effect.scoped),
   );
 

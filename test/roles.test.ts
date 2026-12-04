@@ -9,9 +9,13 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import type { PayloadOf } from "../src/engine/Operation.ts";
+import { mergePathEntries } from "../src/env.ts";
 import type { ThreadCreate } from "../src/threads/operations.ts";
 import { rejected } from "./harness.ts";
 import { makeWorld } from "./world.ts";
+
+/** The PATH of a launch whose role sets `rolePath`: the role's, then the in-process daemon's (#497). */
+const launchPathWith = (rolePath: string) => mergePathEntries(rolePath, process.env["PATH"]);
 
 const project = (extra = "") => `${extra}\n[defaults]\nharness = "pi"\nmodel = "pi-model"\n`;
 
@@ -244,14 +248,49 @@ describe("regent roles", () => {
       const { thread } = yield* agent({ role: "launcher" });
       const { spec } = processOf(thread.id);
       expect(spec.launchArgs).toEqual(["--thinking", "high"]);
-      // Over the host env, under regent's own variables.
+      // Over the host env, under regent's own variables. Its PATH goes before the daemon's, so
+      // the harness is still found (#497).
       expect(spec.env).toMatchObject({
         ROLE_VAR: "yes",
-        PATH: "/role/bin",
+        PATH: launchPathWith("/role/bin"),
         REGENT_THREAD: thread.id,
         REGENT_HEADLESS: "1",
       });
     }),
+  );
+
+  it.effect(
+    "an edit to a role's [launch] env reaches its existing Thread's next launch (#497)",
+    () =>
+      Effect.gen(function* () {
+        const { agent, writeRole, fake, world, dispatch } = yield* setup;
+        const role = (env: string) =>
+          writeRole("launcher", `harness = "pi"\nmodel = "m"\n[launch]\nenv = { ${env} }\n`);
+        role(`ROLE_VAR = "before", PATH = "/x"`);
+        const { thread } = yield* agent({ role: "launcher" });
+        const first = yield* world.processOf(fake, thread.id);
+        expect(first.spec.env["ROLE_VAR"]).toBe("before");
+
+        role(`ROLE_VAR = "after", PATH = "/y"`);
+        yield* first.exit(0);
+        yield* first.released;
+        yield* world.drain();
+        yield* dispatch("message.send", { body: "Again." }, thread.id);
+        const second = yield* world.processOf(fake, thread.id);
+        expect(second).not.toBe(first);
+        expect(second.spec.env["ROLE_VAR"]).toBe("after");
+        expect(second.spec.env["PATH"]).toBe(launchPathWith("/y"));
+
+        // While the role is disabled, the env the Thread was created with stands in.
+        writeRole("launcher", `harness = "pi"\ncolour = "red"\n`);
+        yield* second.exit(0);
+        yield* second.released;
+        yield* world.drain();
+        yield* dispatch("message.send", { body: "Once more." }, thread.id);
+        const third = yield* world.processOf(fake, thread.id);
+        expect(third).not.toBe(second);
+        expect(third.spec.env["ROLE_VAR"]).toBe("before");
+      }),
   );
 
   it.effect("says when the project itself is disabled", () =>
@@ -460,6 +499,34 @@ describe("Role instructions", () => {
       yield* world.drain();
       expect(fake.prompts).toHaveLength(2);
       expect(fake.prompts[1]).toBe("And PR 8.");
+    }),
+  );
+
+  it.effect("are the role's as the config sets them when the first prompt is sent (#497)", () =>
+    Effect.gen(function* () {
+      const { create, writeRole, dispatch, fake, world } = yield* setup;
+      writeRole("reviewer", `instructions = "Review carefully."\n`);
+      const thread = yield* create({ role: "reviewer" });
+      writeRole("reviewer", `instructions = "Review quickly."\n`);
+      yield* dispatch("message.send", { body: "Review PR 7." }, thread.id);
+      yield* world.drain();
+      expect(fake.prompts[0]).toBe(
+        `<regent-role name="reviewer">\nReview quickly.\n</regent-role>\n\nReview PR 7.`,
+      );
+    }),
+  );
+
+  it.effect("fall back to the Thread's copy while its role is disabled (#497)", () =>
+    Effect.gen(function* () {
+      const { create, writeRole, dispatch, fake, world } = yield* setup;
+      writeRole("reviewer", `instructions = "Review carefully."\n`);
+      const thread = yield* create({ role: "reviewer" });
+      writeRole("reviewer", `instructions = "Review quickly."\ncolour = "red"\n`);
+      yield* dispatch("message.send", { body: "Review PR 7." }, thread.id);
+      yield* world.drain();
+      expect(fake.prompts[0]).toBe(
+        `<regent-role name="reviewer">\nReview carefully.\n</regent-role>\n\nReview PR 7.`,
+      );
     }),
   );
 });

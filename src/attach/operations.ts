@@ -13,6 +13,7 @@ export const ATTACH_CLAIMABLE = "attach.claimable";
 export const THREAD_DETACH = "thread.detach";
 export const ATTACH_INSTRUCTIONS = "attach.instructions";
 export const ATTACH_DRY_RUN = "attach.dry-run";
+export const ATTACH_LAUNCH_ENV = "attach.launch-env";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
 /** Who asked for an attach: the user, an agent attaching its own descendant, or a hook by name. */
@@ -222,13 +223,6 @@ export const WrapperLaunch = Schema.Struct({
   command: Schema.String,
   args: Schema.Array(Schema.String),
   cwd: Schema.String,
-  /** The role's `[launch] env` (#64), which the wrapper sets under regent's variables. */
-  env: Schema.Record(Schema.String, Schema.String),
-  /**
-   * The PATH the Thread's headless process gets, whose entries the pane lacks the wrapper adds
-   * after the pane's (#220). Unset from a daemon older than it, or one with no PATH.
-   */
-  path: Schema.optionalKey(Schema.String),
 });
 export type WrapperLaunch = typeof WrapperLaunch.Type;
 
@@ -250,6 +244,21 @@ export const AttachWrapperReady = commandOperation(ATTACH_WRAPPER_READY, {
 export const DetachResult = Schema.Struct({
   /** `settling`: the Thread resumes once what the TUI was handed is settled (#414). */
   outcome: Schema.Literals(["continued", "idle", "held", "shared", "settling"]),
+});
+
+/**
+ * The Thread's launch environment (#497, `../headless/launchEnv.ts`), for the wrapper that took
+ * the attach, which proves it with its token. A query, not part of `attach.wrapper-ready`'s
+ * result, because the engine stores a command's result, and this holds the daemon's and the
+ * role's environment, secrets and all.
+ */
+export const AttachLaunchEnv = queryOperation(ATTACH_LAUNCH_ENV, {
+  input: Schema.Struct({ threadId: Schema.String, ...WrapperReport }),
+  result: Schema.Struct({
+    env: Schema.Record(Schema.String, Schema.String),
+    /** The variables the role's `[launch] env` names, which the pane does not override. */
+    roleNames: Schema.Array(Schema.String),
+  }),
 });
 
 export const AttachStarted = commandOperation(ATTACH_STARTED, {

@@ -28,13 +28,14 @@ export const usesWtPreset = (project: Config.Project): boolean => {
   );
 };
 
-/** Why `git` at `path` cannot run wt, or undefined when it can. */
+/** Why `git` at `path`, first on `onPath` ("PATH" by default), cannot run wt, or undefined when it can. */
 export const describeWtGitProblem = (git: {
   readonly version: string;
   readonly path: string;
+  readonly onPath?: string;
 }): string | undefined =>
   compareVersions(git.version, WT_MIN_GIT_VERSION) < 0
-    ? `git ${git.version} (${git.path}) is first on PATH, and wt needs git ${WT_MIN_GIT_VERSION} or newer.`
+    ? `git ${git.version} (${git.path}) is first on ${git.onPath ?? "PATH"}, and wt needs git ${WT_MIN_GIT_VERSION} or newer.`
     : undefined;
 
 /**

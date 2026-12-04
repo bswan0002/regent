@@ -145,6 +145,7 @@ export const start: (
       protocol: versions.protocol,
       build: versions.build,
       threads: Number(rows[0]?.count ?? 0),
+      ...(process.env["PATH"] === undefined ? {} : { path: process.env["PATH"] }),
     })),
   );
   // Attached as `regent list` counts it: an attach recorded, since a shared one holds no lease.

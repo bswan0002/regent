@@ -105,7 +105,7 @@ describe("the example layout scripts", () => {
       return { run: { code, stderr }, rex };
     });
 
-  /** The floating layer a float layout asks for. It passes no PATH: regent gives the TUI one (#220). */
+  /** The floating layer a float layout asks for. It passes no PATH: regent gives the TUI the Thread's (#497). */
   const layer = (bounds: ReadonlyArray<number>, focus: boolean) => ({
     window_id: "window:origin",
     bounds,

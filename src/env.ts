@@ -99,7 +99,7 @@ const TERMINAL_PANE_VARIABLES: ReadonlyArray<string> = [
  * a Rex server that is not at the default socket. A harness launch drops it, so a headless agent
  * holds no Rex address of its own. That is not a sandbox: `rex` falls back to its default socket,
  * so an agent that runs `rex` still reaches a Rex server there, but with no block or session to
- * default to. A TUI in a pane regent opened gets that pane's own variables back (`ownPaneEnv`).
+ * default to. A TUI in a pane regent opened gets that pane's own variables back (`paneEnv`).
  *
  * Deviation from t3code's Claude query env (see `../headless/launchEnv.ts`), which keeps the
  * server's whole env apart from the Claude deny-list: t3code has no terminal multiplexer to hide.
@@ -192,15 +192,30 @@ export const scrubProcessEnv = (): void => {
 };
 
 /**
- * The pane variables, and the Rex server, of the pane this process runs in. Only a process in a
- * pane regent opened may pass them on: the attached-run wrapper, which a layout runs in a new Rex
- * block, or in a pane of whatever terminal a project's layout script uses.
+ * What describes the terminal itself rather than its pane: its kind and capabilities. A process
+ * in a pane regent opened takes them from that pane, since the daemon's are those of whatever
+ * terminal started it.
  */
-export const ownPaneEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
+const TERMINAL_KIND_VARIABLES: ReadonlyArray<string> = [
+  "TERM",
+  "TERM_PROGRAM",
+  "TERM_PROGRAM_VERSION",
+  "COLORTERM",
+];
+
+/**
+ * The variables the pane this process runs in contributes to its launch (#497): the terminal's
+ * kind (`TERM`, `COLORTERM`, ...), its pane variables, and every `REX_*`, the Rex server among
+ * them. Never PATH, nor anything else: the rest of the launch's environment is the daemon's
+ * (`../headless/launchEnv.ts`). Only a process in a pane regent opened may pass them on: the
+ * attached-run wrapper, which a layout runs in a new Rex block, or in a pane of whatever terminal
+ * a project's layout script uses.
+ */
+export const paneEnv = (env: NodeJS.ProcessEnv): Record<string, string> => {
+  const names = new Set([...TERMINAL_KIND_VARIABLES, ...TERMINAL_PANE_VARIABLES]);
   const own: Record<string, string> = {};
-  for (const name of [...TERMINAL_PANE_VARIABLES, REX_SERVER]) {
-    const value = env[name];
-    if (value !== undefined) own[name] = value;
+  for (const [name, value] of Object.entries(env)) {
+    if (value !== undefined && (names.has(name) || name.startsWith("REX_"))) own[name] = value;
   }
   return own;
 };

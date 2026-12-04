@@ -2,31 +2,71 @@
  * The environment of a process regent launches for a Thread: a headless process or an attached
  * TUI. The adapter plugin's hooks and channel are inert without it.
  *
- * t3code's counterpart is the Claude query env (`apps/server/src/orchestration-v2/Adapters/ClaudeAdapterV2.ts:1789-1799`,
- * commit 73c1866): the scrubbed host env (`src/env.ts`) plus the thread id
- * (`PortScanner.AGENT_THREAD_ENV`). regent adds the socket, the launch token, and its channel server's file,
- * so the in-harness adapter can reach the daemon (amendment 4 of #1); t3code serves its tools over
- * HTTP MCP instead. `REGENT_HEADLESS` marks a headless launch; a TUI leaves it unset.
+ * A Thread has one launch environment, which the daemon builds (#497): `threadEnv`, the daemon's
+ * own environment, then the role's `[launch] env` (#64) on top, the role's PATH before the
+ * daemon's. A headless launch and an attached TUI start from the same one. The daemon's
+ * environment holds its login shell's PATH (#480, `../daemon/loginShellPath.ts`).
  *
- * A role's `[launch] env` (#64) goes over the host env and under regent's variables, which a
- * role cannot name (`../harness/roleLaunch.ts`).
+ * t3code's counterpart has one source too: `fixPath` (`apps/server/src/os-jank.ts:141`, commit
+ * 73c1866) reads the login shell's environment into the server's once, and every child starts
+ * from it: a provider with `environment ?? process.env` (`provider/ClaudeProvider.ts:685`), an
+ * integrated terminal with the server's env plus its own overrides (`terminal/Manager.ts:1743`,
+ * `createTerminalSpawnEnv`). Its Claude query env (`Adapters/ClaudeAdapterV2.ts:1789-1799`) is that
+ * env scrubbed (`../env.ts`) plus the thread id. regent adds the socket, the launch token, and its
+ * channel server's file, so the in-harness adapter can reach the daemon (amendment 4 of #1);
+ * t3code serves its tools over HTTP MCP instead. `REGENT_HEADLESS` marks a headless launch; a TUI
+ * leaves it unset.
  *
- * The scrub drops the starting pane's identity, `REX_*` among it (#66, `../env.ts`). An attached
- * TUI passes the pane variables of the pane regent opened for it as `ownPane`; they go over the
- * host env and under the role's env, so a role that names a `REX_*` variable (the user's explicit
- * choice) still wins.
+ * Deviation: t3code owns its terminals, so it never has a pane to reconcile. Rex opens an attached
+ * TUI's pane, and its environment is Rex's, whose PATH puts `/usr/bin` before Homebrew's. The
+ * wrapper takes the Thread's environment from the daemon (`AttachLaunchEnv`), and the pane adds
+ * only its terminal's kind and its own pane variables (`paneEnv`), never PATH. This reverses
+ * #220, which put the pane's PATH first so that a PATH typed in a terminal would win: in a
+ * layout's pane nothing was typed.
  *
- * An attached TUI's PATH is the role's, then the pane's, then the entries of its headless
- * process's PATH that those lack (#220). A role's PATH thus wins, as its other variables do, then
- * a PATH typed in a terminal, and a layout's pane with Rex's bare PATH still finds what the agent
- * found headless.
+ * A role's variables go over the daemon's and the pane's, so a role that names a `REX_*`
+ * variable (the user's explicit choice) still wins, and under regent's, which a role cannot name
+ * (`../harness/roleLaunch.ts`).
  */
 import { mergePathEntries, scrubbedEnv } from "../env.ts";
 import { entryFile, LAYOUT, REGENT_ROOT } from "../regentFiles.ts";
 
-/** The PATH of a headless launch with the role's `[launch] env`: the daemon's, or the role's own. */
+/**
+ * The variables `launchEnv` sets on each launch, which a daemon started from an agent's shell
+ * holds as that agent's. None of them is the Thread's: an attached TUI must not inherit
+ * `REGENT_HEADLESS`, nor an installed regent's launch a checkout's `REGENT_ROOT`.
+ */
+export const LAUNCH_VARIABLES: ReadonlyArray<string> = [
+  "REGENT_THREAD",
+  "REGENT_HEADLESS",
+  "REGENT_SOCKET",
+  "REGENT_TOKEN",
+  "REGENT_CHANNEL_SERVER",
+  "REGENT_CLI",
+  "REGENT_ROOT",
+  "REGENT_NODE",
+];
+
+/**
+ * A Thread's launch environment, without regent's own variables: `base` (the daemon's
+ * environment) scrubbed, then the role's `[launch] env`, whose PATH goes before `base`'s rather
+ * than replacing it. The daemon builds it; only `base` is ever another process's in a test.
+ */
+export const threadEnv = (
+  roleEnv: Readonly<Record<string, string>>,
+  base: NodeJS.ProcessEnv = process.env,
+): Record<string, string> => {
+  const env = scrubbedEnv(base, roleEnv);
+  for (const name of LAUNCH_VARIABLES) delete env[name];
+  const path = mergePathEntries(roleEnv["PATH"], base["PATH"]);
+  if (path === undefined) delete env["PATH"];
+  else env["PATH"] = path;
+  return env;
+};
+
+/** The PATH of a Thread's launches with the role's `[launch] env`: the role's, then the daemon's. */
 export const launchPath = (roleEnv: Readonly<Record<string, string>>): string | undefined =>
-  scrubbedEnv(process.env, roleEnv)["PATH"];
+  threadEnv(roleEnv)["PATH"];
 
 export const launchEnv = (input: {
   readonly threadId: string;
@@ -35,16 +75,20 @@ export const launchEnv = (input: {
   readonly token: string;
   /** Set for a headless process; unset for a TUI. */
   readonly headless: boolean;
-  /** The role's `[launch] env`. */
-  readonly roleEnv: Readonly<Record<string, string>>;
-  /** The pane variables of the pane an attached TUI runs in (`ownPaneEnv`). */
-  readonly ownPane?: Readonly<Record<string, string>>;
-  /** For an attached TUI: the PATH its headless process gets, from the daemon. */
-  readonly headlessPath?: string | undefined;
+  /** The Thread's environment, from the daemon (`threadEnv`). */
+  readonly thread: Readonly<Record<string, string>>;
+  /** For an attached TUI: the variables of the pane it runs in (`paneEnv`). */
+  readonly pane?: Readonly<Record<string, string>>;
+  /** The variables the role's `[launch] env` names, already in `thread`: the pane's do not win. */
+  readonly roleNames?: ReadonlyArray<string>;
 }): Record<string, string> => {
-  const env = scrubbedEnv(process.env, {
-    ...input.ownPane,
-    ...input.roleEnv,
+  const pane: Record<string, string> = {};
+  for (const [name, value] of Object.entries(input.pane ?? {})) {
+    if (name !== "PATH" && !(input.roleNames ?? []).includes(name)) pane[name] = value;
+  }
+  return {
+    ...input.thread,
+    ...pane,
     REGENT_THREAD: input.threadId,
     ...(input.headless ? { REGENT_HEADLESS: "1" } : {}),
     REGENT_SOCKET: input.socketPath,
@@ -60,10 +104,5 @@ export const launchEnv = (input: {
     // Remove once no such launcher can run.
     ...(LAYOUT === "checkout" ? { REGENT_ROOT } : {}),
     REGENT_NODE: process.execPath,
-  });
-  if (input.headlessPath !== undefined) {
-    const path = mergePathEntries(input.roleEnv["PATH"], process.env["PATH"], input.headlessPath);
-    if (path !== undefined) env["PATH"] = path;
-  }
-  return env;
+  };
 };
