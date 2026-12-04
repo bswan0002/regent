@@ -7,7 +7,7 @@ Harness-agnostic agent orchestrator. Agents run as durable threads: headless by 
 Adapted from t3code's AGENTS.md.
 
 1. **Killing by pattern.** Kill only a pid you captured when you spawned it. Never `pkill -f`, `pgrep | kill`, or `kill` a pid found by matching a name or path: Ben runs his own Daemons, Claude sessions, and Codex app-servers beside yours, and your own process has the worktree path in its argv.
-2. **Writing to the live install.** `~/.local/state/regent` is Ben's real Daemon state; `~/.codex/config.toml` and `~/.codex/hooks.json` are his Codex setup; his Rex sessions are his. Reading them is fine. Tests and experiments use their own state directory and scratch Rex sessions. A change to the live install is Ben's to make: report what's needed.
+2. **Writing to the live install.** `~/.local/state/regent` is Ben's real Daemon state; `~/.codex/config.toml` and `~/.codex/hooks.json` are his Codex setup; his Rex sessions are his. Reading them is fine. Tests and experiments use their own state directory and scratch Rex sessions. A deliberate change to the live install belongs to the agent whose role or Request grants it, today the lead: it makes the change, then logs what it changed and how to undo it on the open review log (`gh issue list --search "Review log in:title"`). Any other agent puts the change in its Reply, with the exact steps, for the agent that holds the grant.
 
 ## Primitives, not workflows
 
@@ -17,7 +17,7 @@ regent is composable primitives, in the Unix tradition. What a user wants to hap
 
 Run the toolchain through Vite+ (`vp`), not pnpm, which `vp` delegates to. In a fresh worktree, run `vp i` first. `vp check` checks format and lint, and `vp check --fix` fixes what it can. Run any other package.json script as `vp run <script>`.
 
-CI owns the full test suite. While you work, run the test files your change touches, `vp test run <files>` (add `-t "<name>"` for a large file), and `vp run typecheck`. For tests in `plugins/regent/tests`, run `claude plugin test plugins/regent`. The pre-commit hook formats, lints, and runs knip. Then push to the pull request and read CI's result. Run the whole suite locally only when Ben asks.
+CI owns the full test suite. While you work, run the test files your change touches, `vp test run <files>` (add `-t "<name>"` for a large file), and `vp run typecheck`. For tests in `plugins/regent/tests`, run `claude plugin test plugins/regent`. The pre-commit hook formats, lints, and runs knip. Then push to the pull request and read CI's result. Run the whole suite locally only when your Request or Ben asks for it.
 
 In a test, drain, don't poll. After a command, `yield* world.drain()` (`drain` from `bootDaemon` in test/harness.ts) waits for the Daemon's effects, including follow-ups; `drain({ advance: true })` steps the TestClock to retries and timers. To show something did not happen, drain, then assert it did not. For a Driver event, await the fake process's `handled`, then drain. Every Daemon timer is an outbox effect, so drain reaches it. Drain cannot see an Ink frame or another process; for those, use the real-time waits in test/realWait.ts, with a reason that names the work.
 
