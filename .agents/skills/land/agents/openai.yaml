@@ -1,0 +1,3 @@
+interface:
+  display_name: "Land"
+  short_description: "Wait for green CI, merge, and confirm"
