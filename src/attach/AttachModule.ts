@@ -97,6 +97,8 @@ import {
   ATTACH_CLAIMABLE,
   AttachClaimable,
   ATTACH_DRY_RUN,
+  ATTACH_LAUNCH_ENV,
+  AttachLaunchEnv,
   AttachDryRun,
   ATTACH_EXITED,
   ATTACH_INSTRUCTIONS,
@@ -123,9 +125,8 @@ import { hashToken } from "../headless/launchToken.ts";
 import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import { REQUEST_STALL_WATCH_EFFECT } from "../requests/requests.ts";
 import { resolveLaunchCommand } from "../harness/executable.ts";
-import { launchPath } from "../headless/launchEnv.ts";
-import { roleLaunchSettings } from "../harness/roleLaunch.ts";
-import { scrubbedEnv } from "../env.ts";
+import { threadEnv } from "../headless/launchEnv.ts";
+import { threadLaunchSettings } from "../roles/Roles.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
@@ -389,9 +390,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       readonly model: string | null;
       readonly permission_mode: PermissionMode;
       readonly launch: string | null;
-    }>`SELECT cwd, model, permission_mode, launch FROM threads WHERE thread_id = ${threadId}`.pipe(
-      Effect.map((rows) => rows[0]!),
-    );
+      readonly project: string;
+      readonly role: string | null;
+    }>`
+      SELECT cwd, model, permission_mode, launch, project, role FROM threads
+      WHERE thread_id = ${threadId}
+    `.pipe(Effect.map((rows) => rows[0]!));
 
   const attachmentById = (threadId: string, attachId: string) =>
     anyAttachment(threadId).pipe(
@@ -626,12 +630,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     at: number,
   ) {
     const settings = yield* launchSettings(threadId);
-    const role = roleLaunchSettings(settings.launch);
+    const role = threadLaunchSettings(options, settings);
     const sessionRef = newSessionRef({
       id: SecureRandom.uuidV4Unsafe(),
       at,
       cwd: settings.cwd,
-      env: scrubbedEnv(process.env, role.env),
+      env: threadEnv(role.env),
       launchArgs: role.args,
     });
     return newEvent(Decisions.SessionChanged, { sessionRef, previous: null });
@@ -1025,7 +1029,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (row.shared === 1 && row.endpoint === null) {
             return yield* reject("The headless process has not served this attach yet.");
           }
-          const role = roleLaunchSettings(settings.launch);
+          const role = threadLaunchSettings(options, settings);
           const launch = attach?.command({
             cwd: settings.cwd,
             model: settings.model ?? undefined,
@@ -1036,7 +1040,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             ...(row.endpoint === null ? {} : { endpoint: row.endpoint }),
           });
           if (launch === undefined) return yield* reject(`Regent cannot attach ${thread.harness}.`);
-          const path = launchPath(role.env);
           const holder = {
             pid: payload.pid,
             processStart: payload.processStart,
@@ -1052,14 +1055,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           ]);
           return {
             result: {
-              // Found here, on the PATH its headless process gets, not on the pane's, which may
-              // be Rex's bare one (#214).
+              // Found here, on the Thread's PATH, not on the pane's, which may be Rex's bare one
+              // (#214).
               command: resolveLaunchCommand(launch.command, role.env),
               args: launch.args,
               cwd: settings.cwd,
-              env: role.env,
-              // So the agent's commands find what they found headless (#220).
-              ...(path === undefined ? {} : { path }),
             },
           } satisfies Decision<WrapperLaunch>;
         }),
@@ -1380,6 +1380,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     queries: {
       // Refuses what `thread.attach` refuses, and an attached Thread whose project is gone, for
       // which there is no request to show.
+      // The wrapper that took the attach gets the Thread's launch environment (#497): the one its
+      // headless process gets, so the pane's PATH, which may be Rex's, never decides.
+      [ATTACH_LAUNCH_ENV]: query(AttachLaunchEnv, ({ threadId, attachId, token }) =>
+        Effect.gen(function* () {
+          const { row } = yield* wrapperAttachment(threadId, { attachId, token });
+          const role = threadLaunchSettings(options, yield* launchSettings(row.thread_id));
+          return { env: threadEnv(role.env), roleNames: Object.keys(role.env) };
+        }),
+      ),
       [ATTACH_DRY_RUN]: query(AttachDryRun, ({ threadId, ...payload }, { hook }) =>
         Effect.gen(function* () {
           const thread = yield* attachTarget(threadId);

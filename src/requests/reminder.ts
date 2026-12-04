@@ -20,8 +20,7 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { roleBlock } from "../roles/Roles.ts";
+import { type RoleSource, threadRoleBlock } from "../roles/Roles.ts";
 import { delegateGuidance } from "./guidance.ts";
 import { batchesWithSize, firstLine, type RequestRow, servedRequests } from "./requests.ts";
 
@@ -49,10 +48,14 @@ const OPENING: Record<ReminderKind, string> = {
  */
 export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   sql: SqlClient.SqlClient,
-  /** For the delegate guidance: the Thread's harness's own subagent tool. */
-  harnesses: HarnessRegistry,
+  /**
+   * Where the Thread's role is read from now (#497), and, for the delegate guidance, the Thread's
+   * harness's own subagent tool.
+   */
+  roles: RoleSource,
   input: { readonly threadId: string; readonly kind: ReminderKind },
 ) {
+  const harnesses = roles.harnesses;
   const thread = (yield* sql<{
     readonly project: string;
     readonly harness: string;
@@ -67,10 +70,7 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   const outgoing = yield* sql<RequestRow>`
     SELECT * FROM requests WHERE requester = ${input.threadId} AND state = 'open' ORDER BY rowid
   `;
-  const role =
-    thread.role !== null && thread.role_instructions !== null
-      ? roleBlock(thread.role, thread.role_instructions)
-      : undefined;
+  const role = threadRoleBlock(roles, thread);
   if (role === undefined && served.length === 0 && outgoing.length === 0) return undefined;
 
   const ids = [...served.map((r) => r.requester), ...outgoing.map((r) => r.responder)].filter(

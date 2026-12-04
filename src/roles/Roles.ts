@@ -29,10 +29,16 @@ import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import { type HarnessRegistry, unknownHarness } from "../harness/HarnessRegistry.ts";
 import {
+  launchTableEnv,
+  type RoleLaunchSettings,
+  roleLaunchSettings,
+} from "../harness/roleLaunch.ts";
+import {
   capPermissionMode,
   DEFAULT_PERMISSION_MODE,
   NAME_PATTERN,
   narrowerMode,
+  NO_PROJECT,
   PermissionMode,
 } from "../threads/vocabulary.ts";
 
@@ -527,7 +533,7 @@ export const resolveRole = (
     layout = resolved.argv;
   }
 
-  const instructions = value<string>("instructions")?.trim();
+  const instructions = instructionsOf(value<string>("instructions"));
   return {
     role: {
       name,
@@ -537,10 +543,59 @@ export const resolveRole = (
       ...(capped.steppedDownFrom === undefined ? {} : { steppedDownFrom: capped.steppedDownFrom }),
       isolation: overrides.isolation ?? value<Isolation>("isolation") ?? "shared",
       layout,
-      instructions: instructions === undefined || instructions === "" ? undefined : instructions,
+      instructions,
       launch: value<Record<string, unknown>>("launch") ?? {},
     },
   };
+};
+
+/** Where a Thread's role is read from now: the config directory, and the harnesses it is checked with. */
+export interface RoleSource {
+  readonly configDir: string;
+  readonly harnesses: HarnessRegistry;
+}
+
+/** The Thread fields that name its role. */
+interface ThreadRole {
+  readonly project: string;
+  readonly role: string | null;
+}
+
+/** Trimmed instructions, or undefined for none. */
+const instructionsOf = (value: unknown): string | undefined => {
+  const trimmed = typeof value === "string" ? value.trim() : undefined;
+  return trimmed === undefined || trimmed === "" ? undefined : trimmed;
+};
+
+/**
+ * The Thread's role as the config sets it now (#497), so an edit reaches its existing Threads. Undefined
+ * when it cannot be read: the role, or its project, is disabled or gone. The creation-time copy then
+ * stands in, so a typo mid-edit strips nothing.
+ */
+const roleNow = (source: RoleSource, thread: ThreadRole) => {
+  if (thread.role === null) return undefined;
+  const config = Config.load(source.configDir);
+  const project = config.projects.find((each) => each.name === thread.project);
+  if (project === undefined && thread.project !== NO_PROJECT) return undefined;
+  const loaded = loadRole({ ...source, project }, thread.role);
+  if (loaded === undefined || "problem" in loaded) return undefined;
+  const env = loaded.launch === undefined ? {} : launchTableEnv(loaded.launch.value);
+  if (env === undefined) return undefined;
+  return { env, instructions: instructionsOf(loaded.instructions?.value) };
+};
+
+/**
+ * The `[launch]` settings a Thread's next launch applies: its role's env as the config sets it now,
+ * and the args it was created with, which were checked against its harness then (#497).
+ */
+export const threadLaunchSettings = (
+  source: RoleSource,
+  /** `launch`: the role's `[launch]` table the Thread was created with, as JSON. */
+  thread: ThreadRole & { readonly launch: string | null },
+): RoleLaunchSettings => {
+  const stored = roleLaunchSettings(thread.launch);
+  const now = roleNow(source, thread);
+  return now === undefined ? stored : { args: stored.args, env: now.env };
 };
 
 /**
@@ -548,5 +603,19 @@ export const resolveRole = (
  * instructions (#44, story 87). In the first Message, not Claude's `--append-system-prompt`,
  * which is fixed at birth and absent from an attached TUI's resume.
  */
-export const roleBlock = (role: string, instructions: string): string =>
+const roleBlock = (role: string, instructions: string): string =>
   `<regent-role name="${role}">\n${instructions}\n</regent-role>`;
+
+/** The `<regent-role>` block for the Thread, from its role's instructions as the config sets them now (#497). */
+export const threadRoleBlock = (
+  source: RoleSource,
+  /** `role_instructions`: the instructions the Thread was created with. */
+  thread: ThreadRole & { readonly role_instructions: string | null },
+): string | undefined => {
+  if (thread.role === null) return undefined;
+  const now = roleNow(source, thread);
+  const instructions = now === undefined ? thread.role_instructions : now.instructions;
+  return instructions === null || instructions === undefined
+    ? undefined
+    : roleBlock(thread.role, instructions);
+};

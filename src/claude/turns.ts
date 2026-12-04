@@ -114,7 +114,14 @@ const typedBy = (transcript: typeof HookPayload.Type.transcript): TypedBy | unde
         ]),
       );
 
-export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, harnesses }) => {
+export const claudeTurns: TurnTranslator = ({
+  sql,
+  decisions,
+  inbox,
+  ledger,
+  harnesses,
+  configDir,
+}) => {
   const { readModel, threadById } = decisions;
 
   const leaseToken = (threadId: string) =>
@@ -159,10 +166,14 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
   ) {
     // Only a harness whose registry entry puts the context back through a hook.
     if (harnesses.get(thread.harness)?.contextReinjection !== "hook") return {};
-    const reminder = yield* contextReminder(sql, harnesses, {
-      threadId: thread.thread_id,
-      kind,
-    });
+    const reminder = yield* contextReminder(
+      sql,
+      { configDir, harnesses },
+      {
+        threadId: thread.thread_id,
+        kind,
+      },
+    );
     if (reminder === undefined) return {};
     return {
       result: {

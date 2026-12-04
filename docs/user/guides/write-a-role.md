@@ -40,7 +40,7 @@ env = { SOME_VARIABLE = "1" }
 ```
 
 - `args` adds flags to the harness's command line. Regent refuses a flag it sets itself, such as the model or the session, and a value with no flag before it.
-- `env` adds environment variables. Regent refuses names that start with `REGENT_`.
+- `env` adds environment variables, headless and attached alike. A `PATH` goes before your login shell's PATH. Regent refuses names that start with `REGENT_`. The role's existing Threads pick up an edit at their next launch.
 
 So a provider, a reasoning level, or an extension's switch reaches the harness without Regent knowing about it. Your harness's own docs list its flags and variables.
 

@@ -26,6 +26,7 @@ const operations = [
   Attach.AttachInstructions,
   Attach.AdapterDeliveries,
   Attach.AttachDryRun,
+  Attach.AttachLaunchEnv,
   Attention.HumanReceive,
   Attention.HumanInboxRead,
   Attention.AttentionList,

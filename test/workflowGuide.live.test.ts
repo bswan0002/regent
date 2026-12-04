@@ -2,7 +2,7 @@
  * The workflow guide's examples (#168) in real Rex: the minimized-float layout running
  * `regent attach --here` end to end, with the real CLI, daemon, and Claude Code, and the
  * Advisor's Rex action run by `rex do`. They hold Rex to the argv the examples pass it.
- * `attachWrapper.test.ts` and `launchEnv.test.ts` own the TUI's PATH (#214, #220). Runs in the
+ * `attachWrapper.test.ts` and `launchEnv.test.ts` own the TUI's PATH (#214, #497). Runs in the
  * scratch Rex session `liveFixture.ts` creates and kills. Opt-in: `vp run test:live`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives the real `rex` CLI and writes the action's stand-in for regent.
