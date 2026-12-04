@@ -1188,9 +1188,10 @@ describe("regent tui", () => {
         expect(tui.row(thread.name)).toBeUndefined();
         expect(tui.footer()).toMatch(/^ Esc close help +\? help$/);
         // Taller than the pane, it scrolls a line at a time, and no further than its end.
-        expect(tui.lines()[1]).toMatch(/^ ╭─ Keys ─+╮$/);
+        // The header and its rule, then help.
+        expect(tui.lines()[2]).toMatch(/^ ╭─ Keys ─+╮$/);
         yield* tui.press("j");
-        yield* tui.renders("help scrolled a line", () => /^ │ Move /.test(tui.lines()[1] ?? ""));
+        yield* tui.renders("help scrolled a line", () => /^ │ Move /.test(tui.lines()[2] ?? ""));
         for (let line = 0; line < 60; line++) yield* tui.press("j");
         yield* tui.renders("help's last line", () => tui.frame().includes("? or Esc closes"));
         // Widened, it reflows to two columns, shorter, and still ends at its last line.
