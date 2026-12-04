@@ -4,8 +4,8 @@
  * `../headless/TurnLedger.ts`'s; this file states only what each report means.
  *
  * Hooks (#5): `UserPromptSubmit` opens a turn keyed by `prompt_id`, `Stop` closes it with
- * `last_assistant_message`, and a turn still open at the next prompt or at `SessionEnd` was
- * interrupted. A hook proves it belongs to the lease holder with the launch's token and the
+ * `last_assistant_message`, `Interrupt` closes it as interrupted (Claude Code 2.1.335 and later,
+ * #494), and a turn still open at the next prompt or at `SessionEnd` was interrupted. A hook proves it belongs to the lease holder with the launch's token and the
  * holder's session id, so a nested `claude` that inherited the env cannot pass for the Thread
  * (amendment 4). Hooks fire the same in a headless process and an attached TUI, so one
  * translator serves both.
@@ -14,9 +14,12 @@
  * lost, records one no hook reported, and fails a turn Claude reported to its hooks as a success
  * after an API error (amendment 7). A disagreement is logged (#1, "Turn ledger").
  *
- * - Esc in an attached TUI fires no hook, so the turn the user stopped stays open (the Thread shows
- *   `working`) until their next prompt cuts it or `SessionEnd` reads Claude's marker. Waiting
- *   Messages stay in the inbox meanwhile, as amendment 11 asks after the user's stop.
+ * - An interrupt in an attached TUI (Esc, a declined permission, a rewind) fires `Interrupt`, which
+ *   ends the turn as `interrupted` and delivers what waits, as to an idle Thread (#494). Only an
+ *   attached holder's counts: headless, the SDK result reports the interrupt. Claude Code before
+ *   2.1.335 fires no hook for it, so there the turn stays open (the Thread shows `working`) until
+ *   the next prompt cuts it or `SessionEnd` reads Claude's marker, and Waiting Messages stay in
+ *   the inbox meanwhile, as amendment 11 asks after the user's stop.
  * - A Claude `/clear` fires `SessionEnd{reason:"clear"}` on the old session, then
  *   `SessionStart{source:"clear"}` with a new id (observed on Claude Code 2.1.333; `/compact`
  *   keeps the id). The Thread follows the new id only when its own session ended that way under
@@ -41,7 +44,7 @@ import {
 import { hashToken } from "../headless/launchToken.ts";
 import { isAccepted, type TurnRow } from "../headless/readModel.ts";
 import { TURN_RESULT, TurnResult, type TurnResultPayload } from "../headless/reports.ts";
-import type { TurnSource, TurnTranslator, TypedBy } from "../headless/TurnLedger.ts";
+import type { TurnOutcome, TurnSource, TurnTranslator, TypedBy } from "../headless/TurnLedger.ts";
 import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
 import * as Requests from "../requests/requests.ts";
 import { claudeFailure } from "./failure.ts";
@@ -92,6 +95,13 @@ const ClaudeHook = commandOperation(CLAUDE_HOOK, {
 });
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
+
+/** How each hook that ends a turn ends it. */
+const OUTCOME_OF = {
+  Stop: "completed",
+  StopFailure: "failed",
+  Interrupt: "interrupted",
+} as const satisfies Record<string, TurnOutcome>;
 
 /** The transcript's rows as the ledger reads them: `human` is the user typing. */
 const typedBy = (transcript: typeof HookPayload.Type.transcript): TypedBy | undefined =>
@@ -262,8 +272,13 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
           };
         }
         case "Stop":
-        case "StopFailure": {
+        case "StopFailure":
+        case "Interrupt": {
           if (promptId === undefined) return {};
+          // Headless, the SDK result reports an interrupt, and reads whether regent asked for it
+          // (`ClaudeDriver.readResult`): the hook, which an SDK `interrupt()` fires too, adds
+          // nothing there.
+          if (event === "Interrupt" && !attached) return {};
           const finalText = hookString(input, "last_assistant_message");
           // A turn whose UserPromptSubmit never arrived (`unstartedTurnOrigin`) took the
           // delivery Claude accepted, if one waited.
@@ -271,11 +286,12 @@ export const claudeTurns: TurnTranslator = ({ sql, decisions, inbox, ledger, har
           return yield* record({
             type: "turn-ended",
             turnId: `${threadId}:${promptId}`,
-            outcome: event === "Stop" ? "completed" : "failed",
+            outcome: OUTCOME_OF[event],
             ...(finalText === undefined ? {} : { finalText }),
             ...(event === "StopFailure"
               ? { failure: claudeFailure(hookString(input, "error")) }
               : {}),
+            // An interrupt holds nothing: what waits is delivered as to an idle Thread (#494).
             humanStopped: false,
             dropped: [],
             backgroundPending: Requests.backgroundHolds(

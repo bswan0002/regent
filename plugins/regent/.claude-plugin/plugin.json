@@ -1,5 +1,6 @@
 {
   "name": "regent",
   "description": "regent's Claude Code Adapter: hooks that report turn boundaries to the regent Daemon, and a channel server with the regent_send and regent_threads tools. Inert unless regent launched the session.",
-  "version": "0.0.0"
+  "version": "0.0.0",
+  "hooks": "./hooks/interrupt.json"
 }

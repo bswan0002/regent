@@ -614,6 +614,124 @@ describe("turns in an attached Claude TUI", () => {
   );
 });
 
+// #494: Claude Code 2.1.335 fires `Interrupt` when an interrupt ends the main turn, so an
+// interrupted turn ends then, and what waited for it is delivered as to an idle Thread.
+describe("an interrupted turn in an attached Claude TUI", () => {
+  /**
+   * An attached Thread whose child is working on its Request, and whose TUI runs a turn the user
+   * typed when the child's Reply arrives, so the Reply waits.
+   */
+  const replyWaiting = Effect.gen(function* () {
+    const fixture = yield* setupClaude();
+    const { fake, regent, drain } = fixture;
+    const { thread, process } = yield* fixture.idleThread;
+    const link = yield* fixture.linkOf(process, { harness: "claude" });
+    yield* link.delegate({ task: "Look it up.", name: "kid" });
+    yield* drain();
+    const kidProcess = yield* fixture.processOf(fake, (yield* regent.show("kid")).id);
+    const attached = yield* fixture.attachRunning(thread.id);
+    yield* attached.session.prompt("p2", "Meanwhile, tidy the README.", "human");
+    yield* drain();
+
+    yield* kidProcess.startTurn;
+    const kidSession = fixture.headlessSession(kidProcess);
+    yield* kidSession.prompt("k1", kidProcess.prompts[0]!, undefined);
+    yield* kidSession.stop("k1", "Found it.");
+    yield* kidProcess.result({
+      outcome: "completed",
+      finalText: "Found it.",
+      promptRefs: kidProcess.promptRefs,
+    });
+    yield* kidProcess.handled;
+    yield* drain();
+    const working = yield* regent.show(thread.id);
+    expect(working.turnState).toBe("working");
+    expect(working.recentMessages[0]).toMatchObject({ status: "pending" });
+    expect(attached.channel.pushes).toHaveLength(0);
+    return { ...fixture, ...attached, thread };
+  });
+
+  it.effect("ends at the interrupt, and the waiting Reply wakes the Thread", () =>
+    Effect.gen(function* () {
+      const { regent, drain, pushed, thread, session, channel } = yield* replyWaiting;
+      yield* session.interrupt("p2");
+      yield* pushed(channel);
+      expect(channel.pushes[0]!.content).toContain("Found it.");
+      const stopped = yield* regent.show(thread.id);
+      expect(stopped.recentTurns[0]).toMatchObject({ origin: "human", status: "interrupted" });
+
+      // The Reply's prompt starts the next turn, which cuts nothing: p2 ended once, at the interrupt.
+      yield* session.prompt("p3", channelPrompt(channel.pushes[0]!), "peer");
+      yield* drain();
+      const woken = yield* regent.show(thread.id);
+      expect(woken.turnState).toBe("working");
+      expect(woken.recentTurns.map((turn) => turn.status)).toEqual([
+        "open",
+        "interrupted",
+        "completed",
+      ]);
+      expect(woken.recentMessages[0]).toMatchObject({ status: "delivered" });
+
+      // A repeated or late Interrupt for p2 leaves the running turn be.
+      yield* session.interrupt("p2");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({ status: "open" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends at a declined permission prompt as at Esc", () =>
+    Effect.gen(function* () {
+      const { regent, pushed, thread, session, channel } = yield* replyWaiting;
+      yield* session.interrupt("p2", "permission_denied");
+      yield* pushed(channel);
+      const stopped = yield* regent.show(thread.id);
+      expect(stopped.recentTurns[0]).toMatchObject({ status: "interrupted" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "stays open without the hook, until the next prompt cuts it (Claude before 2.1.335)",
+    () =>
+      Effect.gen(function* () {
+        const { regent, drain, thread, session, channel } = yield* replyWaiting;
+        yield* session.escape("p2");
+        yield* drain();
+        expect((yield* regent.show(thread.id)).turnState).toBe("working");
+        expect(channel.pushes).toHaveLength(0);
+
+        yield* session.prompt("p3", "Never mind.", "human");
+        yield* drain();
+        const cut = yield* regent.show(thread.id);
+        expect(cut.recentTurns.map((turn) => turn.status)).toEqual([
+          "open",
+          "interrupted",
+          "completed",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("is the SDK result's to report in a headless process, not the hook's", () =>
+    Effect.gen(function* () {
+      const { regent, verbs, drain, idleThread } = yield* setupClaude();
+      const { thread, process, session } = yield* idleThread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Second task." });
+      yield* drain();
+      yield* process.startTurn;
+      yield* session.prompt("p2", process.prompts.at(-1)!, undefined);
+      yield* session.interrupt("p2");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({ status: "open" });
+
+      yield* process.result({ outcome: "interrupted", promptRefs: process.promptRefs });
+      yield* process.handled;
+      yield* drain();
+      expect((yield* regent.show(thread.id)).recentTurns[0]).toMatchObject({
+        status: "interrupted",
+      });
+    }).pipe(Effect.scoped),
+  );
+});
+
 // #383 (#411): a turn is matched to its delivery by the text the send stored, so what the prompt
 // was rendered from may change between the send and the hook.
 describe("a delivery's turn in an attached Claude TUI", () => {
@@ -943,6 +1061,24 @@ describe("Detach for Claude", () => {
         expect(channel.pushes).toHaveLength(0);
         expect(fake.processes).toHaveLength(1);
       }).pipe(Effect.scoped),
+  );
+
+  // #494: the Interrupt hook already ended the turn, so the close finds none open and holds nothing.
+  it.effect("leaves the Thread idle, holding nothing, when an interrupt ended the turn", () =>
+    Effect.gen(function* () {
+      const { fake, regent, verbs, drain, thread, session, wrapper } = yield* attachedMidTurn;
+      yield* session.interrupt("p2");
+      yield* session.end("other", "p2");
+      expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "idle" } });
+      const detail = yield* regent.show(thread.id);
+      expect(detail).toMatchObject({ mode: "headless", turnState: "cut-off", heldCount: 0 });
+      expect(detail.recentTurns[0]).toMatchObject({ origin: "human", status: "interrupted" });
+
+      // A Message wakes the Thread headless at once.
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Next." });
+      yield* drain();
+      expect(fake.processes).toHaveLength(2);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("leaves the Thread idle when the TUI closed between turns", () =>

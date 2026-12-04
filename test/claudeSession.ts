@@ -124,7 +124,31 @@ export const claudeSession = (options: {
           }),
         ),
       ),
-    /** The user pressed Esc: Claude writes its marker, and fires no hook (turn spike 3a). */
+    /**
+     * The user interrupted the turn on Claude Code 2.1.335 or later: Esc (`stop`) writes Claude's
+     * marker, and any interrupt fires `Interrupt` with the turn's prompt id (#494).
+     */
+    interrupt: (promptId: string, reason: "stop" | "permission_denied" = "stop") =>
+      Effect.sync(() => {
+        if (reason === "stop") {
+          write({
+            type: "user",
+            promptId,
+            message: {
+              role: "user",
+              content: [{ type: "text", text: "[Request interrupted by user]" }],
+            },
+          });
+        }
+      }).pipe(
+        Effect.andThen(
+          fire("Interrupt", { prompt_id: promptId, source: "user", reason, via: "terminal" }),
+        ),
+      ),
+    /**
+     * The user pressed Esc on Claude Code before 2.1.335: Claude writes its marker, and fires no
+     * hook (turn spike 3a).
+     */
     escape: (promptId: string) =>
       Effect.sync(() =>
         write({

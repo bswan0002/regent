@@ -1,0 +1,16 @@
+{
+  "description": "Claude Code 2.1.335 and later: an interrupt ends the turn (#494). Kept out of hooks.json because Claude Code 2.1.0 refuses a hooks file that names an event it does not know, and loads each file on its own.",
+  "hooks": {
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "perl \"${CLAUDE_PLUGIN_ROOT}/hooks/regent-hook.pl\" Interrupt",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
