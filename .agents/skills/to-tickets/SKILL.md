@@ -1,7 +1,6 @@
 ---
 name: to-tickets
-description: Break a plan, spec, or the current conversation into a set of tracer-bullet tickets, each declaring its blocking edges, published as GitHub issues with native blocking links.
-disable-model-invocation: true
+description: Split a spec or plan into tracer-bullet GitHub issues with native blocking links. Use when breaking work into tickets.
 ---
 
 # To Tickets
@@ -14,7 +13,7 @@ The tickets are GitHub issues, made with the `gh` operations in `docs/agents/iss
 
 ### 1. Gather context
 
-Work from whatever is already in the conversation context. If the user passes a reference (a spec path, an issue number or URL) as an argument, fetch it and read its full body and comments.
+Work from the source you were given: the current conversation, or the text of a Request. If it names a reference (a spec path, an issue number or URL), fetch it and read its full body and comments.
 
 ### 2. Explore the codebase (optional)
 
@@ -53,7 +52,7 @@ Ask the user:
 - Are the blocking edges correct: does each ticket only depend on tickets that genuinely gate it?
 - Should any tickets be merged or split further?
 
-Iterate until the user approves the breakdown.
+Iterate until the user approves the breakdown. **Headless** (a Regent Thread with nobody at its terminal), send the breakdown and these questions as one `regent_ask` and end your turn; the answer wakes you for the next pass.
 
 ### 5. Publish the tickets as GitHub issues
 

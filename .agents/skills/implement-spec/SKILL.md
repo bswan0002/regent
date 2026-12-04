@@ -1,42 +1,38 @@
 ---
 name: implement-spec
-description: "Implement the result of /to-spec and /to-tickets in code."
-disable-model-invocation: true
+description: Build a whole ticketed spec on one integration branch through worker Threads. Use when asked to implement a spec that /to-tickets split.
 ---
 
-You have been provided a spec. This spec should have tickets associated with it, describing how to implement the spec.
+You have a spec, and the tickets `/to-tickets` split it into. The issue tracker is described in `docs/agents/issue-tracker.md`.
 
-The issue tracker is described in `docs/agents/issue-tracker.md`.
+The goal is the whole spec built on one **integration branch**, reviewed, and up as one pull request to `main` that closes the spec and every ticket.
 
-The goal is the entire spec implemented on a single **integration branch**, with every ticket resolved the way the issue tracker closes work.
+The tickets are not a list of steps. They are a **task graph** with blocking edges, so there is always a **frontier**: the open tickets whose blockers are all done.
 
-The tickets are not a list of steps. They are a **task graph** with blocking relationships between them. This means there is always a **frontier** of tickets which are ready to be grabbed.
-
-Start every subagent with a fresh context window.
-
-Communication to and from subagents should be sparse. Communicate primarily through **context pointers**: to the spec, tickets, research notes, and previous commits. Don't duplicate information already available via pointers.
-
-**Implementer subagents** should be run in the background where possible for maximum concurrency.
+Each ticket goes to a **worker** Thread, which implements it in its own worktree and opens a PR. Keep each worker's task sparse: give it **context pointers** to the spec, its ticket, research notes, and commits, not copies of them.
 
 ## Steps
 
-1. Read the spec and tickets to understand the task graph.
+1. Read the spec and tickets, and map the task graph.
 
-2. (optional) Use an **exploration subagent** to conduct any exploration required by the tickets - relevant codebase files or external documentation. Ensure the exploration subagent can save files - it should save its markdown notes in a directory outside the repo, accessible by all future subagents. This lets **implementer subagents** focus on implementation rather than exploration.
+2. (optional) If the tickets need exploration (codebase files, external documentation), delegate it first to an `explorer` Thread that saves its notes outside the repo, where every worker can read them. Workers then spend their context on implementation.
 
-3. Create the integration branch. If the issue tracker closes work through PRs, or the user asks for one, open a draft PR after the first merge in step 5 (a branch with no commits ahead of main can't open one), marked as closing the spec and tickets.
+3. Create the integration branch from `main` and push it, without checking it out: `git push origin origin/main:refs/heads/<spec-slug>`. Workers build on it, and you merge into it through `gh`.
 
-4. Use a fresh **implementer subagent** for each ticket, each in its own worktree on its own branch. Each implementer subagent:
-   - confirms its worktree is based on the integration branch before starting, and resets onto it if not;
-   - calls the Skill tool with `tdd` to build the ticket;
-   - merges the integration branch tip into its own branch before reporting done
+4. Delegate the frontier in one `regent_delegate` call: `role: "worker"`, one target per ticket, `wake: "each"`. Each target's task names its ticket, the spec, and the integration branch, and tells the worker to:
+   - reset its worktree onto `origin/<spec-slug>` before starting;
+   - implement the ticket with the `implement` skill;
+   - open its PR against the integration branch (`gh pr create --base <spec-slug>`) with `Part of #<ticket>` rather than `Closes`, since only the final PR to `main` closes issues;
+   - merge `origin/<spec-slug>` into its branch, and get CI green, before it replies.
 
-5. Once an **implementer subagent** completes, merge its work to the integration branch with a **merger subagent**.
+   Then end your turn: each worker's Reply wakes you.
 
-6. If this changes the **frontier** of available tickets, kick off more **implementer subagents** to work on the new tickets. This allows for maximum concurrency.
+5. When a worker replies, merge its PR into the integration branch (`gh pr merge <n> --squash`) and archive the worker (`regent archive <name>`). A conflict or red CI goes back to that worker with `regent_send`.
 
-7. Once all tickets are complete, call the Skill tool with `code-review` on the integration branch. Fix all issues raised by the code review in a single fresh **implementer subagent**.
+6. If the merge moved the frontier, delegate the newly ready tickets as in step 4. End your turn until every ticket is merged.
 
-8. If a draft PR exists, mark it ready for review. Otherwise, resolve each ticket the way the issue tracker closes work, and report the integration branch.
+7. Delegate the finish to one more worker: reset onto `origin/<spec-slug>`, run the `code-review` skill against `main`, fix everything it raises, and open the PR to `main` that closes the spec and every ticket.
 
-9. Clean up all **implementer subagent** worktrees.
+8. Reply with that PR's URL, what each ticket delivered, and what the review fixed. Merging it is your requester's call.
+
+Without Regent (no `regent_delegate`), run the same tasks as implementer subagents, each with a fresh context in its own worktree, and merge into the integration branch yourself.

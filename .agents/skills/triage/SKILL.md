@@ -1,7 +1,6 @@
 ---
 name: triage
-description: Move issues and external PRs through a state machine of triage roles, categorise, verify, grill if needed, and write agent-ready briefs.
-disable-model-invocation: true
+description: Triage raw issues: categorise, verify, label, and write agent briefs. Use to find what needs triage, or to triage or relabel an issue.
 ---
 
 # Triage
@@ -46,12 +45,14 @@ State transitions: an unlabeled issue normally goes to `needs-triage` first; fro
 
 ## Invocation
 
-The maintainer invokes `/triage` and describes what they want in natural language. Interpret the request and act. Examples:
+The maintainer, or a Request on their behalf, describes what they want in natural language. Interpret the request and act. Examples:
 
 - "Show me anything that needs my attention"
 - "Let's look at #42" (issue or PR)
 - "Move #42 to ready-for-agent"
 - "What's ready for agents to pick up?"
+
+**Headless** (a Regent Thread with nobody at its terminal), each step below that waits for the maintainer asks with `regent_ask` and ends your turn; the answer wakes you. A Request that already gives the direction ("move #42 to ready-for-agent") is the maintainer's answer: act on it.
 
 ## Show what needs attention
 
