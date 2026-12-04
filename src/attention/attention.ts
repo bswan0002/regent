@@ -21,7 +21,7 @@ import type { NewEffect, NewEvent } from "../engine/Module.ts";
 /**
  * The kinds raised so far.
  */
-const AttentionKind = Schema.Literals([
+export const AttentionKind = Schema.Literals([
   /** A Thread sent `human` a Message. Resolved when the user reads it or messages that Thread. */
   "message-to-human",
   /** An adapter's versions do not match the daemon's, so it went inert. */

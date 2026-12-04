@@ -35,6 +35,7 @@ const thread = (id: string, name: string, fields: Record<string, unknown> = {}) 
   turnState: "idle",
   attentionCount: 0,
   servedRequest: null,
+  archivedAt: null,
   ...fields,
 });
 
@@ -114,6 +115,37 @@ test("lists the Thread’s descendants as a tree, and a click attaches one as th
   expect(ran).toEqual([
     { argv: ["/node", "/regent/bin/regent.ts", "attach", "c2", "--focus"], env: SESSION },
   ]);
+  await ui.unmount();
+});
+
+test("never draws an archived descendant, even one that holds an attention item", async ($, on) => {
+  const archivedAt = "2026-12-03T11:00:00Z";
+  const threads = [
+    thread("c1", "reviewer"),
+    // `regent list` keeps an archived Thread with an open item, such as a kept workspace.
+    thread("c2", "kept-worker", { archivedAt, attentionCount: 1 }),
+    thread("c3", "archived-quiet", { archivedAt }),
+  ];
+  const { clock } = regentSession(on, [[threads]]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ui = await $.ui.mount(BAND);
+  expect((await ui.findAll({ type: "Button" })).map((row) => row.text)).toEqual([
+    "reviewer claude idle",
+  ]);
+  await ui.unmount();
+});
+
+test("draws nothing when every descendant is archived", async ($, on) => {
+  const { clock } = regentSession(on, [
+    [[thread("c1", "kept-worker", { archivedAt: "2026-12-03T11:00:00Z", attentionCount: 1 })]],
+  ]);
+  await $.session.start({ cwd: "/", surface: "terminal", isInteractive: true });
+  await clock.settle();
+
+  const ui = await $.ui.mount(BAND);
+  expect(await ui.find({ type: "Box" })).toBeUndefined();
   await ui.unmount();
 });
 

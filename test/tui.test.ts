@@ -303,7 +303,7 @@ describe("regent tui", () => {
   );
 
   it.effect(
-    "keeps an archived Thread whose workspace was kept in sight, with its branch and marker",
+    "keeps an archived Thread whose workspace was kept in sight, labelled, with its branch and marker",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
@@ -332,8 +332,58 @@ describe("regent tui", () => {
         );
         // Two items: the kept workspace, and the user's failed Request (archiving fails it).
         expect(tui.frame()).toContain("Attention: 2 open");
-        expect(tui.row("impl")).toMatch(/\sarchived\s.*regent\/impl \(kept\)\s+!2$/);
+        expect(tui.row("impl")).toMatch(
+          /\sarchived · workspace kept\s.*regent\/impl \(kept\)\s+!2$/,
+        );
+        expect(tui.frame()).not.toContain("archived shown");
+
+        // The workspace goes, and the failed Request still waits on the user.
+        yield* regent.removeWorkspace(started.thread.id, true);
+        yield* tui.renders(
+          "impl's row with its workspace removed",
+          () => tui.row("impl")?.includes("(removed)") === true,
+        );
+        expect(tui.row("impl")).toMatch(/\sarchived · needs you\s.*\s!1$/);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops an archived Thread from the tree once its kept workspace is removed", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ git: true });
+      const { regent, verbs, pi, drain } = fixture;
+      const started = single(
+        (yield* verbs.human.delegate({
+          where: { project: "alpha" },
+          task: "Work in your own checkout.",
+          isolation: "isolated",
+          name: "impl",
+        })).delegated,
+      );
+      const settled = yield* regent.settled(started.thread.id);
+      yield* drain();
+      yield* piTurn(yield* fixture.processOf(pi, started.thread.id), "Done.");
+      yield* drain();
+      // Reading the Reply resolves its item, so only the kept workspace will hold impl in sight.
+      const { messages } = yield* fixture.query("human.inbox", {});
+      yield* fixture.dispatch("human.inbox.read", { messageIds: messages.map((m) => m.id) });
+      const tui = yield* renderTui(fixture);
+      yield* tui.renders("impl's row", () => tui.row("impl") !== undefined);
+
+      NodeFS.writeFileSync(NodePath.join(settled.path, "scratch.txt"), "unsaved\n");
+      yield* regent.archive(started.thread.id);
+      yield* tui.renders(
+        "impl labelled as a kept workspace",
+        () => tui.row("impl")?.includes("archived · workspace kept") === true,
+      );
+      expect(tui.row("impl")).toMatch(/\s!1$/);
+      // A narrow pane, which has no MODE column, says it too.
+      yield* tui.resize(40);
+      yield* tui.renders("the narrow layout", () => !tui.frame().includes("HARNESS"));
+      expect(tui.row("impl")).toMatch(/impl ○ !1 archived · workspace kept$/);
+
+      yield* regent.removeWorkspace(started.thread.id, true);
+      yield* tui.renders("impl gone from the tree", () => tui.row("impl") === undefined);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("counts the open attention items in the footer and marks their Thread", () =>

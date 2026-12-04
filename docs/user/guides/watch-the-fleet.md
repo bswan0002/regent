@@ -19,14 +19,14 @@ Attention: 1 open  ·  ↑↓ move  ←→ collapse  space toggle  p scope  a ar
 
 Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/messages-and-delegation.md#delegate-creates-a-child-thread). The tree updates live.
 
-| Column      | What it shows                                                                                                                                     |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `MODE`      | `headless`, `attached`, or `archived` when archived Threads are shown. See [Threads and modes](../concepts/threads-and-modes.md)                  |
-| `STATE`     | `working`, `waiting`, `idle`, `cut-off`, or `blocked-on-approval`                                                                                 |
-| `INBOX`     | Messages waiting for the Thread, and how many its [Wake budget](../concepts/messages-and-delegation.md#the-wake-budget-stops-runaway-loops) holds |
-| `WORKSPACE` | The branch of an isolated workspace, with its state, such as `(kept)`, unless it's ready. The column shows only when some Thread has one          |
-| `!`         | Open [attention items](../concepts/attention-and-inbox.md) for the Thread                                                                         |
-| `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                            |
+| Column      | What it shows                                                                                                                                                                                                                  |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `MODE`      | `headless` or `attached`. An archived Thread that still needs you shows `archived · workspace kept` or `archived · needs you`, and `a` shows the rest as `archived`. See [Threads and modes](../concepts/threads-and-modes.md) |
+| `STATE`     | `working`, `waiting`, `idle`, `cut-off`, or `blocked-on-approval`                                                                                                                                                              |
+| `INBOX`     | Messages waiting for the Thread, and how many its [Wake budget](../concepts/messages-and-delegation.md#the-wake-budget-stops-runaway-loops) holds                                                                              |
+| `WORKSPACE` | The branch of an isolated workspace, with its state, such as `(kept)`, unless it's ready. The column shows only when some Thread has one                                                                                       |
+| `!`         | Open [attention items](../concepts/attention-and-inbox.md) for the Thread                                                                                                                                                      |
+| `SERVING`   | The Request the Thread works on, how long ago it came, and who sent it                                                                                                                                                         |
 
 The footer shows how many [attention items](../reference/glossary.md#attention-item) are open in the projects shown. While any are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
@@ -53,7 +53,7 @@ The mark is `●` working, `◐` waiting, `○` idle, `◌` cut-off, or `■` bl
 | →, or l     | Expand the selected Thread                                                           |
 | Space       | Collapse or expand the selected Thread                                               |
 | p           | Switch between this project and every project                                        |
-| a           | Show or hide archived Threads                                                        |
+| a           | Show or hide the archived Threads that need nothing from you                         |
 | Enter       | Open the selected Thread                                                             |
 | v           | [Peek](../reference/glossary.md#peek) at the selected Thread                         |
 | q, or Esc   | Quit                                                                                 |

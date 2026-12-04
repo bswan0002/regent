@@ -59,7 +59,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { SqlError } from "effect/sql/SqlError";
-import { listItems, resolveAttention } from "../attention/attention.ts";
+import { type AttentionKind, listItems, resolveAttention } from "../attention/attention.ts";
 import { pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
@@ -371,6 +371,7 @@ interface Runtime {
   readonly heldCount: number;
   readonly servedRequest: ServedRequest | null;
   readonly attentionCount: number;
+  readonly attentionKinds: ReadonlyArray<AttentionKind>;
   readonly wakeBudgetLeft: number;
 }
 
@@ -384,6 +385,7 @@ const fresh = (settings: Config.DaemonSettings): Runtime => ({
   heldCount: 0,
   servedRequest: null,
   attentionCount: 0,
+  attentionKinds: [],
   wakeBudgetLeft: settings.wakeBudget,
 });
 
@@ -418,6 +420,7 @@ const toView = (
   heldCount: runtime.heldCount,
   servedRequest: runtime.servedRequest,
   attentionCount: runtime.attentionCount,
+  attentionKinds: runtime.attentionKinds,
   wakeBudgetLeft: runtime.wakeBudgetLeft,
   wakeBudget: settings.wakeBudget,
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
@@ -500,9 +503,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const attached = (yield* sql<
       Pick<Decisions.AttachmentRow, "status" | "block" | "closing_by">
     >`SELECT status, block, closing_by FROM attachments WHERE thread_id = ${threadId}`)[0];
-    const attention = yield* sql<{ readonly count: number }>`
-      SELECT count(*) AS count FROM attention_items
+    const attention = yield* sql<{ readonly kind: AttentionKind; readonly count: number }>`
+      SELECT kind, count(*) AS count FROM attention_items
       WHERE thread_id = ${threadId} AND resolved_at IS NULL
+      GROUP BY kind ORDER BY kind
     `;
     return {
       mode: attached === undefined ? ("headless" as const) : ("attached" as const),
@@ -518,7 +522,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       inboxCount: inbox.length,
       heldCount: inbox.filter((message) => message.status === "held").length,
       servedRequest: yield* servedRequestOf(threadId),
-      attentionCount: attention[0]?.count ?? 0,
+      attentionCount: attention.reduce((sum, row) => sum + row.count, 0),
+      attentionKinds: attention.map((row) => row.kind),
       wakeBudgetLeft: yield* WakeBudget.left(sql, threadId, settings.wakeBudget),
     } satisfies Runtime;
   });

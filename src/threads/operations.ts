@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { ApprovalView } from "../approvals/approvals.ts";
 import { RequestedBy } from "../attach/operations.ts";
-import { AttentionItemView } from "../attention/attention.ts";
+import { AttentionItemView, AttentionKind } from "../attention/attention.ts";
 import { Dropped } from "../engine/boundedFeed.ts";
 import { HookRunView } from "../hooks/hookHistory.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
@@ -107,6 +107,11 @@ const threadViewFields = {
   servedRequest: Schema.NullOr(ServedRequest),
   /** Its open attention items. */
   attentionCount: Schema.Number,
+  /**
+   * The kinds of its open attention items, each once (#512). Optional only because a busy older
+   * Daemon, which a newer CLI keeps using (#210), leaves it out.
+   */
+  attentionKinds: Schema.optionalKey(Schema.Array(AttentionKind)),
   /** Unsolicited Messages that may still wake the Thread before the user next speaks to it. */
   wakeBudgetLeft: Schema.Number,
   /** The configured Wake budget. */

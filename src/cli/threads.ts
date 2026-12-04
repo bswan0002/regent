@@ -66,7 +66,13 @@ import {
 } from "../attach/operations.ts";
 import { claimAsked, runTui } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
-import { modelLabel, NO_PROJECT, PermissionMode, scopePhrase } from "../threads/vocabulary.ts";
+import {
+  modeLabel,
+  modelLabel,
+  NO_PROJECT,
+  PermissionMode,
+  scopePhrase,
+} from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
 import {
   type FinishedDelegate,
@@ -514,7 +520,7 @@ const printList = Effect.fn("cli/threads.printList")(function* (list: ListResult
         thread.name,
         thread.project,
         thread.harness,
-        thread.archivedAt === null ? thread.mode : "archived",
+        modeLabel(thread),
         thread.turnState,
         String(thread.inboxCount),
         String(thread.wakeBudgetLeft),
