@@ -987,7 +987,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
-    const listed = yield* call((daemon) => daemon.query(ThreadList, { project: scope.value }));
+    // Settled Threads too (#511): a parent may still send its settled child a follow-up.
+    const listed = yield* call((daemon) =>
+      daemon.query(ThreadList, { project: scope.value, settled: true }),
+    );
     if (!listed.ok) return failed(listed.text);
     const list = listed.value;
     const names = new Map(list.threads.map((thread) => [thread.id, thread.name]));
@@ -1000,6 +1003,9 @@ export const make = (options: AgentLinkOptions): AgentLink => {
           [
             `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (the human answers approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its inbox`,
             ...(thread.archivedAt === null ? [] : ["archived"]),
+            ...(thread.archivedAt === null && thread.settledAt != null
+              ? ["settled (done for now; a Message wakes it and puts it back in play)"]
+              : []),
             ...(thread.role === null ? [] : [`role ${thread.role}`]),
             ...(thread.parent === null
               ? []

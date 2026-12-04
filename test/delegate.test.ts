@@ -440,7 +440,7 @@ describe("Delegate refusals", () => {
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain("max_live_children (1)");
       expect(refused.text).toContain("general-1");
-      expect(refused.text).toContain("Archive finished children");
+      expect(refused.text).toContain("Settle or archive finished children");
     }).pipe(Effect.scoped),
   );
 

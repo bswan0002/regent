@@ -373,6 +373,8 @@ export interface ThreadRow {
   readonly cwd: string;
   readonly session_ref: string | null;
   readonly archived_at: number | null;
+  /** When it was settled (#511); null while it is in play. */
+  readonly settled_at: number | null;
   readonly session_ending: string | null;
   readonly session_ending_generation: string | null;
   readonly session_held: string | null;

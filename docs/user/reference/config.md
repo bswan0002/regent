@@ -20,7 +20,7 @@ A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-ou
 | `wake_budget`                      | `20`    | How many times other Threads' Messages can wake a Thread before you next speak to it                                                                    |
 | `headless_idle_timeout_seconds`    | `120`   | How long a [headless](glossary.md#headless) Thread's [harness](glossary.md#harness) process stays running after a turn. `0` stops it when the turn ends |
 | `max_delegate_depth`               | `4`     | How many levels of children can sit below a Thread with no [parent](glossary.md#parent)                                                                 |
-| `max_live_children`                | `8`     | How many children that aren't archived one Thread can have                                                                                              |
+| `max_live_children`                | `8`     | How many children that aren't [settled](glossary.md#settled) or archived one Thread can have                                                            |
 | `question_attention_after_seconds` | `600`   | How long a [question](glossary.md#question) waits for an answer before it becomes an [attention item](glossary.md#attention-item)                       |
 | `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an attention item, if the Thread serving it is idle                                                     |
 | `turn_silent_after_seconds`        | `300`   | How long a turn Regent runs can go without a sign of its harness working before it becomes an attention item                                            |
@@ -44,6 +44,8 @@ A [hook](../concepts/hooks.md) is a command Regent runs when something happens t
 | `pre-start`          | before a new Thread's first turn, which waits for it    | none                     |
 | `post-create`        | after a Thread is created                               | none                     |
 | `post-archive`       | after a Thread is archived                              | none                     |
+| `post-settle`        | after a Thread is settled                               | none                     |
+| `post-unsettle`      | after a settled Thread is back in play                  | none                     |
 | `post-request-end`   | after a Request the Thread serves ends                  | `request`                |
 | `post-attention`     | after an attention item opens, for its Thread if any    | `attention`, `request`   |
 | `post-attach`        | after the Thread's TUI starts                           | `attach`                 |

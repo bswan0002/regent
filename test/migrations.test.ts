@@ -102,7 +102,8 @@ describe("23_harness_model", () => {
           ) VALUES ('old', 'p', 'old', 'pi', 'm', 'auto', '/w', 0, 'up', 'kept', 'why')
         `;
 
-        yield* run(migrations);
+        // Only 23: a later migration may add a column of its own.
+        yield* run(upTo(23));
 
         const columns = yield* sql<{ readonly name: string; readonly notnull: number }>`
           PRAGMA table_info(threads)
@@ -360,6 +361,30 @@ describe("30_human_identity", () => {
           VALUES ('old', 't1', 'ben', 'open', 2)
         `.pipe(Effect.flip);
         expect(String(oldOrigin.cause)).toMatch(/ConstraintError/);
+      }),
+    ),
+  );
+});
+
+describe("31_settled", () => {
+  it.live("adds settled_at, and every existing Thread starts live", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(30));
+        yield* sql`
+          INSERT INTO threads (thread_id, project, name, harness, permission_mode, cwd, created_at)
+          VALUES ('t1', 'p', 'worker', 'pi', 'auto', '/w', 0)
+        `;
+
+        yield* run(migrations);
+
+        expect(yield* sql`SELECT thread_id, settled_at FROM threads`).toEqual([
+          { thread_id: "t1", settled_at: null },
+        ]);
       }),
     ),
   );

@@ -20,6 +20,10 @@ import { PermissionMode } from "./vocabulary.ts";
 export const THREAD_CREATE = "thread.create";
 export const THREAD_RENAME = "thread.rename";
 export const THREAD_ARCHIVE = "thread.archive";
+/** `regent settle` (#511): done for now, hidden from the default views, and nothing else. */
+export const THREAD_SETTLE = "thread.settle";
+/** `regent unsettle` (#511). */
+export const THREAD_UNSETTLE = "thread.unsettle";
 export const THREAD_LIST = "thread.list";
 /** `regent tui`'s stream: the fleet's snapshot, then its changes (#44). */
 export const FLEET = "fleet";
@@ -118,6 +122,12 @@ const threadViewFields = {
   wakeBudget: Schema.Number,
   createdAt: Schema.String,
   archivedAt: Schema.NullOr(Schema.String),
+  /**
+   * When it was settled (#511): done for now, so the default views leave it out. Null while it is
+   * in play. Optional only because an older Daemon, which a newer CLI keeps using (#210), leaves
+   * it out.
+   */
+  settledAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
 };
 
 /** What `list` prints for each Thread, and the head of what `show` prints. */
@@ -517,7 +527,10 @@ const FailedMessage = Schema.Struct({
   body: Schema.String,
 });
 
-/** Work that keeps `archive --if-idle` from archiving a Thread (#174). */
+/**
+ * Work that keeps `archive --if-idle` from archiving a Thread (#174), or `settle` from settling
+ * one (#511), which never counts `attached`.
+ */
 const ArchiveBusy = Schema.Struct({
   id: Schema.String,
   /** `project/name`. */
@@ -600,6 +613,51 @@ export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
   result: ArchiveResult,
 });
 
+export const SettleResult = Schema.Struct({
+  /**
+   * `settled`; `already-settled` when there was nothing to do; or, only with `ifIdle`, `busy` when
+   * work kept it in play.
+   */
+  outcome: Schema.Literals(["settled", "busy", "already-settled"]),
+  /** The Thread as it is now. */
+  thread: ThreadView,
+  /** Why it was not settled. */
+  busy: Schema.Array(ArchiveBusy),
+});
+export type SettleResult = typeof SettleResult.Type;
+
+/**
+ * `regent settle` (#511). Refused while the Thread has work outstanding: with `ifIdle`, it changes
+ * nothing and says why. Settling a settled Thread changes nothing, so a hook may run it twice.
+ */
+export const ThreadSettle = commandOperation(THREAD_SETTLE, {
+  payload: Schema.Struct({
+    ifIdle: Schema.optionalKey(Schema.Boolean),
+    /** An agent's credentials, when an agent asks: it may settle only its descendants. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: SettleResult,
+});
+
+export const UnsettleResult = Schema.Struct({
+  /** `unsettled`, or `not-settled` when there was nothing to do. */
+  outcome: Schema.Literals(["unsettled", "not-settled"]),
+  thread: ThreadView,
+});
+export type UnsettleResult = typeof UnsettleResult.Type;
+
+export const ThreadUnsettle = commandOperation(THREAD_UNSETTLE, {
+  payload: Schema.Struct({
+    /** An agent's credentials, when an agent asks: it may unsettle only its descendants. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: UnsettleResult,
+});
+
+/** Whether the default views leave the Thread out as settled (#511): a live, settled Thread. */
+export const hiddenAsSettled = (thread: ThreadView): boolean =>
+  thread.archivedAt === null && thread.settledAt != null;
+
 const ListResult = Schema.Struct({
   /** The project listed, or null for every project. */
   project: Schema.NullOr(Schema.String),
@@ -616,6 +674,8 @@ export const ThreadList = queryOperation(THREAD_LIST, {
     all: Schema.optionalKey(Schema.Boolean),
     /** Include archived Threads. */
     archived: Schema.optionalKey(Schema.Boolean),
+    /** Include settled Threads (#511). */
+    settled: Schema.optionalKey(Schema.Boolean),
   }),
   result: ListResult,
 });
@@ -710,6 +770,8 @@ export const Fleet = streamOperation(FLEET, {
   input: Schema.Struct({
     /** Include archived Threads. */
     archived: Schema.optionalKey(Schema.Boolean),
+    /** Include settled Threads (#511). */
+    settled: Schema.optionalKey(Schema.Boolean),
   }),
   event: FleetEvent,
 });
