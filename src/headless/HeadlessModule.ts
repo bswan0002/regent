@@ -1964,9 +1964,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               attachEnded(attachRow, "the daemon stopped before the headless start made a session"),
             );
           }
-          // An attach whose wrapper claimed it and still runs stays too, for the TUI that wrapper
-          // may be starting (#521). Its lease holds the wrapper's pid, and the watch the attach
-          // module starts at recovery ends it if the wrapper goes first.
+          // An opening attach's live lease holder is the wrapper that claimed it, which may be
+          // starting its TUI (#521).
           if (
             (attached?.status === "running" || attached?.status === "opening") &&
             payload.attachedAlive

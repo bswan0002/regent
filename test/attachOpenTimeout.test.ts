@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { AttachClaimable } from "../src/attach/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
-import { readOutsideDaemon } from "./realWait.ts";
+import { looseCommand } from "./harness.ts";
 
 /** The attach's open timeout (`OPEN_TIMEOUT` in `src/attach/AttachModule.ts`). */
 const OPEN_TIMEOUT = "60 seconds";
@@ -60,10 +60,19 @@ describe("an attach's open timeout", () => {
 
   it.effect("never detaches a TUI that starts exactly as the timeout fires", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, wrapper, drain } = yield* claimedNotStarted;
-      // The timeout falls due, and the TUI's start is reported before the drain runs it.
-      yield* TestClock.adjust(OPEN_TIMEOUT);
+      const { fake, regent, thread, wrapper, dispatch, drain } = yield* claimedNotStarted;
+      // The timeout read the attach as opening, then the TUI's start committed before its abort.
       yield* wrapper.started;
+      yield* dispatch(
+        looseCommand("attach.abort"),
+        {
+          attachId: wrapper.attachId,
+          reason: "the layout did not start the TUI within 1m",
+          layoutFailed: true,
+          ifUnclaimed: true,
+        },
+        thread.id,
+      );
       yield* drain();
 
       const detail = yield* regent.show(thread.id);
@@ -72,6 +81,12 @@ describe("an attach's open timeout", () => {
       expect(yield* regent.attention).toEqual([]);
       // No headless process started beside the TUI.
       expect(fake.processes).toHaveLength(1);
+
+      // And as the timer itself fires.
+      yield* TestClock.adjust(OPEN_TIMEOUT);
+      yield* drain();
+      expect((yield* regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+      expect(yield* regent.attention).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
@@ -84,20 +99,17 @@ describe("an attach's open timeout", () => {
       const archiving = yield* verbs.human
         .archive({ thread: { ref: thread.id } })
         .pipe(Effect.forkScoped);
-      const closing = yield* readOutsideDaemon(
-        "the archive reaches the daemon over its own socket",
-        regent.show(thread.id),
-        (detail) => detail.attach?.closingBy !== undefined,
-      );
+      // The wrapper hears the archive's close before its TUI has started.
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      const closing = yield* regent.show(thread.id);
       expect(closing.archivedAt).toBeNull();
       expect(closing.attach).toMatchObject({ status: "opening", closingBy: "human" });
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached.outcome).toBe(
         "closing",
       );
 
-      // The late TUI starts, hears the close, and its exit detaches the Thread.
+      // The late TUI starts, is closed, and its exit detaches the Thread.
       yield* wrapper.started;
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
       expect((yield* regent.show(thread.id)).archivedAt).toBeNull();
       yield* wrapper.exited(0);
       const { archived, detached } = yield* Fiber.join(archiving);

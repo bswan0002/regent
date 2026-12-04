@@ -161,17 +161,11 @@ const ATTACH_OPEN_EFFECT = "attach.open";
 const ATTACH_AFTER_START_EFFECT = "attach.after-start";
 const ATTACH_START_SETTLED = "attach.start-settled";
 const ATTACH_FOCUS_EFFECT = "attach.focus";
-/**
- * Gives up an attach that no wrapper has claimed `OPEN_TIMEOUT` after it began to open. One a
- * wrapper has claimed is the wrapper's to end (#521): its TUI may be starting.
- */
+/** Gives up an attach that no wrapper has claimed `OPEN_TIMEOUT` after it began to open. */
 const ATTACH_OPEN_TIMEOUT_EFFECT = "attach.open-timeout";
-/**
- * Watches the pid an attach's lease holds, every `PID_WATCH_INTERVAL`, until the attach ends: the
- * TUI's once it runs, and before that the wrapper's that claimed it (#521).
- */
+/** Watches a claimed attach's pid, every `PID_WATCH_INTERVAL`, until the attach ends. */
 const ATTACH_WATCH_EFFECT = "attach.watch";
-/** At daemon start, watches every running attach, including one an older build left unwatched. */
+/** At daemon start, watches every claimed attach, including one an older build left unwatched. */
 const ATTACH_WATCH_ALL = "attach.watch-all";
 /** The watch found a running attach's Rex block closed while its TUI runs on (#493). */
 const ATTACH_BLOCK_CLOSED = "attach.block-closed";
@@ -219,10 +213,7 @@ const AttachServing = eventDefinition("attach.serving", {
 /** How often the daemon checks that each running attach's TUI is still alive. */
 const PID_WATCH_INTERVAL = Duration.seconds(2);
 
-/**
- * How long the layout has to get a wrapper to claim the attach before the attach is given up. A
- * wrapper that claimed it ends it itself, by its exit report, or by dying, which the watch sees.
- */
+/** How long the layout has to get a wrapper to claim the attach before it is given up. */
 const OPEN_TIMEOUT = Duration.seconds(60);
 
 /** This regent's CLI, which a layout's command runs. */
@@ -718,7 +709,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   return {
     name: "attach",
-    // Watches every running attach, as an attach that ran on across a daemon restart has none
+    // Watches every claimed attach, as an attach that ran on across a daemon restart has none
     // from an older build. A watch already enqueued is kept, its id being the attach's.
     recover: engine
       .dispatch({
@@ -737,8 +728,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     commands: {
       [ATTACH_WATCH_ALL]: command(AttachWatchAll, () =>
         Effect.gen(function* () {
-          // An attach a wrapper claimed but whose TUI has not started is watched too (#521).
-          const running = yield* sql<{ readonly thread_id: string; readonly attach_id: string }>`
+          // Claimed but not yet running: the watch follows the wrapper's pid (#521).
+          const watchable = yield* sql<{ readonly thread_id: string; readonly attach_id: string }>`
             SELECT a.thread_id, a.attach_id FROM attachments a
             WHERE a.status = 'running' OR (a.status = 'opening' AND EXISTS (
               SELECT 1 FROM leases l
@@ -746,7 +737,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 AND l.token_hash IS NOT NULL
             ))
           `;
-          return { effects: running.map((row) => watchEffect(row.attach_id, row.thread_id)) };
+          return { effects: watchable.map((row) => watchEffect(row.attach_id, row.thread_id)) };
         }),
       ),
       // The human closed the TUI's tab, and Rex holds it so they can undo the close: its TUI runs
@@ -1303,8 +1294,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         }),
       }),
       // Replay-safe: it reads the attach first. Enqueued with the open effect, so the layout and
-      // the wait for its `--here` share one timeout. A wrapper can claim the attach, or start its
-      // TUI, between this read and the abort, so the abort decides whether it is unclaimed (#521).
+      // the wait for its `--here` share one timeout. A wrapper can claim the attach between this
+      // read and the abort, so the abort decides that (#521).
       [ATTACH_OPEN_TIMEOUT_EFFECT]: effect(AttachIdPayload, {
         processBound: false,
         execute: Effect.fn("AttachModule.executeOpenTimeout")(function* ({ threadId, payload }) {
@@ -1337,7 +1328,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           function* ({ threadId, payload }) {
             if (threadId === undefined) return;
             const row = yield* attachmentById(threadId, payload.attachId);
-            // Only a claimed attach is watched: before its TUI runs, the pid is its wrapper's.
+            // Before its TUI runs, a claimed attach's lease holds its wrapper's pid.
             if (row === undefined || row.status === "handoff") return;
             const running = row.status === "running";
             const watched = (yield* sql<{
