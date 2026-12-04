@@ -1,7 +1,6 @@
 <script setup lang="ts">
 import DefaultTheme from "vitepress/theme-without-fonts";
-import Articles from "./components/Articles.vue";
-import Charter from "./components/Charter.vue";
+import Hero from "./components/Hero.vue";
 import Seal from "./components/Seal.vue";
 
 const { Layout } = DefaultTheme;
@@ -10,10 +9,7 @@ const { Layout } = DefaultTheme;
 <template>
   <Layout>
     <template #home-hero-before>
-      <Charter />
-    </template>
-    <template #home-features-before>
-      <Articles />
+      <Hero />
     </template>
     <template #doc-footer-before>
       <div class="rg-signoff">
