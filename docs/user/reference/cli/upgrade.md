@@ -19,7 +19,7 @@ regent upgrade [flags] [<ref>]
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--repo` | `string` | The repository to fetch the commit from. Defaults to https://github.com/bswan0002/regent.git. |
-| `--keep` | `integer` | How many builds to keep installed, the live one among them. Defaults to 3. |
+| `--keep` | `integer` | How many builds to keep installed, the live one among them. A build a running daemon or attached TUI still runs from is never removed, and counts toward it. Defaults to 3. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).
