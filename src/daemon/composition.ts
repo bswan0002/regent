@@ -17,6 +17,7 @@ import { makeHooksModule } from "../hooks/HooksModule.ts";
 import { makeProjectsModule } from "../projects/ProjectsModule.ts";
 import { makeRequestsModule } from "../requests/RequestsModule.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
+import { testRunnerPid } from "./runnerWatch.ts";
 import {
   makeWorkspacesModule,
   type WorkspacesModuleOptions,
@@ -86,10 +87,13 @@ export const moduleList = (set: DaemonModuleSet): ReadonlyArray<ModuleFactory> =
   set.projects,
 ];
 
-/** The production ports: Rex, real hook processes, and every built-in driver. */
+/**
+ * The production ports: Rex, real hook processes, and every built-in driver. A test Daemon, one
+ * a test run starts (`runnerWatch.ts`), leaves the person's Rex apps showing what they show (#535).
+ */
 export const productionPorts = async (configDir: string): Promise<DaemonPorts> => ({
   configDir,
   harnesses: await loadHarnessRegistry(),
-  layout: makeRexLayout(),
+  layout: makeRexLayout({ apps: testRunnerPid(process.env) === undefined }),
   hooks: processHookRunner,
 });

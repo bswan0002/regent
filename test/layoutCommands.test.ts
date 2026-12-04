@@ -19,6 +19,7 @@ import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import * as Verbs from "../src/client/Verbs.ts";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import * as Deferred from "effect/Deferred";
+import { FAKE_CLIENTS } from "./defaultLayoutCases.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { rejected, tempStateDir } from "./harness.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
@@ -151,16 +152,16 @@ describe("the default layout", () => {
   const setupDefault = (blocks: Parameters<typeof fakeRex>[2]) =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const rex = fakeRex(yield* tempStateDir, ["alpha-rex"], blocks);
+      const rex = fakeRex(yield* tempStateDir, ["alpha-rex"], blocks, { clients: FAKE_CLIENTS });
       const laidOut = yield* Deferred.make<void>();
       fixture.layout.whileOpen = (request) =>
-        makeRexLayout({ rex: rex.path })
+        makeRexLayout({ rex: rex.path, apps: true })
           .open(request, undefined)
           .pipe(Effect.orDie, Effect.ensuring(Deferred.succeed(laidOut, undefined)));
       return { ...fixture, rex, laidOut: Deferred.await(laidOut) };
     });
 
-  it.effect("opens the user's attach in a focused tab right after the origin's tab", () =>
+  it.effect("opens the user's attach in a tab right after the origin's, shown in the Rex app", () =>
     Effect.gen(function* () {
       const { rex, layout, verbs, idleThread, laidOut } = yield* setupDefault({
         "block:orchestrator": { session: "alpha-rex", window: "window:orchestrator" },
@@ -175,9 +176,11 @@ describe("the default layout", () => {
           `^window new -s session:alpha-rex ${thread.name} -c \\S+ --focus=true --json -- .* attach ${thread.id} --here$`,
         ),
       );
-      expect(calls.at(-1)).toBe(
+      expect(calls.slice(-3)).toEqual([
         "window move -s session:alpha-rex window:new --after window:orchestrator",
-      );
+        "client ls --json",
+        "-C client:mac do session.select session_id=session:alpha-rex window_id=window:new",
+      ]);
     }).pipe(Effect.scoped),
   );
 
@@ -195,6 +198,9 @@ describe("the default layout", () => {
       yield* laidOut;
       expect(rex.calls().find((call) => call.startsWith("window new"))).toContain("--focus=false");
       expect(rex.calls().some((call) => call.startsWith("window move"))).toBe(false);
+      expect(rex.calls().some((call) => call.startsWith("client") || call.startsWith("-C"))).toBe(
+        false,
+      );
     }).pipe(Effect.scoped),
   );
 });

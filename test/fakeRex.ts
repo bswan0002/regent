@@ -3,6 +3,14 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+/** A client as `rex client ls --json` lists it, with the fields the Rex layout reads. */
+export interface FakeRexClient {
+  readonly client_id: string;
+  readonly info?: { readonly kind?: string };
+  readonly session_ids?: ReadonlyArray<string> | null;
+  readonly connection_state?: string;
+}
+
 /** Real `rex block inspect --json` also prints the block's API, about 100 KB. */
 const REX_API = { description: "x".repeat(100_000) };
 
@@ -11,13 +19,21 @@ const REX_API = { description: "x".repeat(100_000) };
  * the blocks in `blocks` (block id to session label and window), and fails for any other block;
  * `window new --json` names the new window `window:new`; `window move` fails after `window:closed`.
  * `api call` with `-` records its input, and `session.new_layer` names the new layer `layer:new`.
- * `block call ... process` reports the cwd `cwds` gives the block.
+ * `block call ... process` reports the cwd `cwds` gives the block. `client ls --json` lists
+ * `clients`; `new --json` names the new session `session:<label>` and its tab `window:new`.
  */
 export const fakeRex = (
   dir: string,
   sessions: ReadonlyArray<string>,
   blocks: Record<string, { readonly session: string; readonly window: string }> = {},
-  { cwds = {} }: { readonly cwds?: Record<string, string> } = {},
+  {
+    cwds = {},
+    clients = [],
+  }: {
+    readonly cwds?: Record<string, string>;
+    /** What `rex client ls --json` lists, as Rex prints each client. */
+    readonly clients?: ReadonlyArray<FakeRexClient>;
+  } = {},
 ) => {
   const argvLog = NodePath.join(dir, "rex.argv");
   const inputs = NodePath.join(dir, "rex.input");
@@ -52,6 +68,10 @@ export const fakeRex = (
       'for arg in "$@"; do call="$call$arg$us"; done',
       `printf '%s\\036' "$call" >> '${argvLog}'`,
       `if [ "$1" = ls ]; then printf '%s' '${listed}'; fi`,
+      `if [ "$1 $2" = "client ls" ]; then printf '%s' '${JSON.stringify({ clients })}'; fi`,
+      'if [ "$1" = new ]; then for arg in "$@"; do if [ "$arg" = --json ]; then',
+      `  printf '{"session_id":"session:%s","initial_windows":[{"window_id":"window:new","block_ids":["block:new"]}]}' "$2"`,
+      "fi; done; fi",
       `if [ "$1 $2" = "window new" ]; then printf '%s' '{"window_id":"window:new"}'; fi`,
       'if [ "$1 $2 $7" = "window move window:closed" ]; then echo "window not found" >&2; exit 3; fi',
       `if [ "$1 $2 $6" = "api call -" ]; then cat >> '${inputs}'; printf '\\036' >> '${inputs}'; fi`,
