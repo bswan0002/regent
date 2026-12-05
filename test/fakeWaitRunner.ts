@@ -1,0 +1,78 @@
+/**
+ * A fake wait runner (#710): records each start, spawns nothing, and plays the command's end when
+ * the test says. `end` returns once the daemon has recorded the end, so a drain after it delivers
+ * the return Message. A second start of the same wait records nothing and returns the first pid,
+ * as the process runner does.
+ */
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import type { WaitEnd, WaitRunner, WaitSpawn } from "../src/waits/WaitRunner.ts";
+
+export interface FakeWaitRun extends WaitSpawn {
+  readonly pid: number;
+}
+
+/** How the command ended: an exit code and output, or a whole end. */
+type Played = { readonly code: number; readonly tail?: string } | WaitEnd;
+
+export interface FakeWaitRunner {
+  readonly runner: WaitRunner;
+  /** Every start so far, in order. */
+  readonly runs: Array<FakeWaitRun>;
+  /** Waits for the next start after the ones already taken. */
+  readonly next: Effect.Effect<FakeWaitRun>;
+  /** Ends the wait's command, once the daemon watches it, and returns once the end is recorded. */
+  readonly end: (waitId: string, played: Played) => Effect.Effect<void>;
+}
+
+interface Watcher {
+  readonly report: (end: WaitEnd) => Effect.Effect<void>;
+  readonly done: Deferred.Deferred<void>;
+}
+
+export const makeFakeWaitRunner = (): FakeWaitRunner => {
+  const queue = Effect.runSync(Queue.unbounded<FakeWaitRun>());
+  const runs: Array<FakeWaitRun> = [];
+  const watchers = new Map<string, Deferred.Deferred<Watcher>>();
+  const watcherOf = (waitId: string) => {
+    let watcher = watchers.get(waitId);
+    if (watcher === undefined) {
+      watcher = Deferred.makeUnsafe<Watcher>();
+      watchers.set(waitId, watcher);
+    }
+    return watcher;
+  };
+  let nextPid = 40_000;
+  return {
+    runs,
+    next: Queue.take(queue),
+    runner: {
+      start: (spawn) =>
+        Effect.gen(function* () {
+          const earlier = runs.find((run) => run.waitId === spawn.waitId);
+          if (earlier !== undefined) return { pid: earlier.pid };
+          const run = { ...spawn, pid: nextPid++ };
+          runs.push(run);
+          yield* Queue.offer(queue, run);
+          return { pid: run.pid };
+        }),
+      watch: (wait, report) =>
+        Effect.gen(function* () {
+          const done = yield* Deferred.make<void>();
+          yield* Deferred.succeed(watcherOf(wait.waitId), { report, done });
+          yield* Deferred.await(done);
+        }),
+    },
+    end: (waitId, played) =>
+      Effect.gen(function* () {
+        const watcher = yield* Deferred.await(watcherOf(waitId));
+        yield* watcher.report(
+          "ending" in played
+            ? played
+            : { ending: { kind: "exited", code: played.code }, tail: played.tail ?? "" },
+        );
+        yield* Deferred.succeed(watcher.done, undefined);
+      }),
+  };
+};

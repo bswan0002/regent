@@ -36,6 +36,7 @@
 
 import { firstLine } from "../requests/requests.ts";
 import { hookNameOf, isHookSender } from "../engine/Module.ts";
+import { isWaitSender } from "../waits/waits.ts";
 import { isQuiet } from "./operations.ts";
 import type { ThreadRow } from "../threads/row.ts";
 import { nameSeenFrom, threadLabel } from "../threads/vocabulary.ts";
@@ -214,8 +215,9 @@ export type SenderLabel = Pick<ThreadRow, "project" | "name"> & {
   readonly self?: boolean;
 };
 
-/** regent wrote it: a continuation, or a quiet notice about its sender (#227). */
-const fromRegent = (message: EnvelopeMessage) => message.sender === "regent" || isQuiet(message);
+/** regent wrote it: a continuation, a wait's end (#710), or a quiet notice about its sender (#227). */
+const fromRegent = (message: EnvelopeMessage) =>
+  message.sender === "regent" || isWaitSender(message.sender) || isQuiet(message);
 
 const describeSender = (
   message: EnvelopeMessage,

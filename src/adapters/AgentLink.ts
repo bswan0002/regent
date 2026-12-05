@@ -62,6 +62,7 @@ import { delegateGuidance } from "../requests/guidance.ts";
 import { ageOf } from "../fleet/age.ts";
 import { isArchived, isSettled } from "../fleet/scope.ts";
 import { modelLabel, nameSeenFrom, scopePhrase } from "../threads/vocabulary.ts";
+import { WaitStart } from "../waits/operations.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -73,6 +74,7 @@ const ANSWER_TOOL = "regent_answer";
 const CANCEL_TOOL = "regent_cancel";
 const STOP_TOOL = "regent_stop";
 const FAIL_TOOL = "regent_fail";
+const WAIT_TOOL = "regent_wait";
 
 const HUMAN_ADDRESS = "human";
 /** `ben` was the address before #140; agents and roles that learned it keep working. */
@@ -270,6 +272,19 @@ const FAIL_INPUT_SCHEMA = {
   required: ["reason"],
 } as const;
 
+const WAIT_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    command: {
+      type: "array",
+      items: { type: "string" },
+      description:
+        'The command as an argv array, such as ["gh", "pr", "checks", "12", "--watch"]. For a pipeline or redirect, pass ["sh", "-c", "..."].',
+    },
+  },
+  required: ["command"],
+} as const;
+
 /** A regent tool as both adapters register it. */
 export interface AgentTool {
   readonly name: string;
@@ -391,6 +406,16 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     readOnly: false,
     run: (link, args) => link.fail(args),
   },
+  {
+    name: WAIT_TOOL,
+    label: "Regent wait",
+    description:
+      "Hand Regent a command to run until it exits, such as a CI watch or a long build, instead of running it in the foreground. Returns a wait id at once. Regent runs it in your workspace with its output to a log; end your turn, and a Message wakes you when it exits, with its exit status, how long it ran, the end of its output, and the log's path.",
+    promptSnippet: "Run a long command in the background; its end wakes you",
+    inputSchema: WAIT_INPUT_SCHEMA,
+    readOnly: false,
+    run: (link, args) => link.wait(args),
+  },
 ];
 
 /** The send tool's arguments, or undefined when `to` or `body` is missing. */
@@ -469,6 +494,8 @@ export interface AgentLink {
   readonly stop: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /** `regent_fail`: takes the tool call's arguments as the harness passed them. */
   readonly fail: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /** `regent_wait`: takes the tool call's arguments as the harness passed them. */
+  readonly wait: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /**
    * Reports what the harness did, for an attached Thread's Turn ledger. A report that cannot
    * reach the daemon is logged and dropped: the wrapper's exit report still detaches the Thread.
@@ -981,6 +1008,39 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     );
   });
 
+  const wait = Effect.fn("AgentLink.wait")(function* (args: Readonly<Record<string, unknown>>) {
+    const argv = args["command"];
+    if (
+      !Array.isArray(argv) ||
+      argv.length === 0 ||
+      !argv.every((item): item is string => typeof item === "string")
+    ) {
+      return failed(
+        'regent_wait needs `command` as an array of strings, such as ["gh", "pr", "checks", "12", "--watch"].',
+      );
+    }
+    const sent = yield* verbs
+      .command(
+        WaitStart,
+        { command: argv },
+        {
+          to: { own: "start a wait" },
+          commandId: `agent:${options.threadId}:wait:${SecureRandom.uuidV4Unsafe()}`,
+        },
+      )
+      .pipe(Effect.result);
+    if (sent._tag === "Failure") return yield* failure(sent.failure);
+    const result = sent.success.result;
+    return ok(
+      [
+        "status: started",
+        `wait_id: ${result.waitId}`,
+        `log: ${result.logPath}`,
+        `next: ${result.next}`,
+      ].join("\n"),
+    );
+  });
+
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
@@ -1096,6 +1156,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     cancel,
     stop,
     fail,
+    wait,
     report: (event, session) => Effect.asVoid(report(event, session)),
     turnStarting,
     listen,

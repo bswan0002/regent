@@ -31,6 +31,7 @@ import { makePiHarness } from "../src/pi/harness.ts";
 import { newPiSessionFile } from "../src/pi/sessionFile.ts";
 import type { DriverError, HeadlessDriver } from "../src/headless/Driver.ts";
 import type { HookRunner } from "../src/hooks/HookRunner.ts";
+import type { WaitRunner } from "../src/waits/WaitRunner.ts";
 import type {
   CommandOperation,
   InputOf,
@@ -43,6 +44,7 @@ import type { ThreadArchive } from "../src/threads/operations.ts";
 import { CLAUDE_FACTS, CODEX_FACTS, fakeTraits, PI_FACTS } from "./driverContract.ts";
 import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { makeFakeHookRunner } from "./fakeHookRunner.ts";
+import { makeFakeWaitRunner } from "./fakeWaitRunner.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { makeFakeLayout } from "./fakeLayout.ts";
 import { catalogue } from "./catalogue.ts";
@@ -116,6 +118,8 @@ export interface WorldOptions {
   readonly probes?: ReadonlyArray<ModuleFactory>;
   /** Runs hooks for real instead of on the fake runner, which then records nothing. */
   readonly hookRunner?: HookRunner;
+  /** Runs waits' commands for real instead of on the fake runner, which then records nothing. */
+  readonly waitRunner?: WaitRunner;
   /** Plays an older or newer daemon, and connects as a client of the same versions. */
   readonly versions?: Versions;
   /** A smaller engine stream buffer, for a reader that falls behind. */
@@ -258,11 +262,13 @@ export const makeWorld = (options: WorldOptions = {}) =>
     const layout = makeFakeLayout();
     const notifier = makeFakeNotifier();
     const hooks = makeFakeHookRunner();
+    const waits = makeFakeWaitRunner();
     const composed = composeDaemon({
       configDir,
       harnesses: makeHarnessRegistry({ definitions, drivers }),
       layout: layout.layout,
       hooks: options.hookRunner ?? hooks.runner,
+      waits: options.waitRunner ?? waits.runner,
       ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces }),
     });
     const modules = [
@@ -440,6 +446,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       layout,
       notifier,
       hooks,
+      waits,
       /** The module factories the daemon booted with, in order. */
       modules,
       client,

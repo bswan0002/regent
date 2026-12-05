@@ -98,6 +98,7 @@ describe("the test world", () => {
         "requests",
         "workspaces",
         "hooks",
+        "waits",
         "projects",
       ]);
       expect(yield* namesOf(world.modules)).toEqual(production);
