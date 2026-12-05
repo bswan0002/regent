@@ -213,6 +213,12 @@ export default defineConfig({
         rules: { "regent/sender-through-verbs": "error" },
       },
       {
+        // The attach row is the attach area's own (#610): the migrations declare its table.
+        files: ["src/**"],
+        excludeFiles: ["src/attach/**", "src/daemon/migrations.ts"],
+        rules: { "regent/attach-table-in-attach-area": "error" },
+      },
+      {
         files: ["src/HostProcess.ts"],
         rules: { "regent/no-global-process-runtime": "off" },
       },

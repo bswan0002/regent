@@ -17,7 +17,7 @@ export const attachRoots = (
   sql: SqlClient.SqlClient,
 ): Effect.Effect<ReadonlyArray<string | null>, SqlError> =>
   Phase.make(sql).snapshots.pipe(
-    Effect.map((snapshots) => snapshots.filter(Phase.mayRunTui).map((s) => s.attach.root)),
+    Effect.map((snapshots) => snapshots.filter(Phase.mayRunTui).map((s) => s.attachRow.root)),
   );
 
 /** Whether a stopped daemon's database records an attach, read without changing the file. */

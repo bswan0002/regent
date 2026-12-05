@@ -47,7 +47,7 @@ import {
   toItemView,
 } from "../attention/attention.ts";
 import { AttachRunning } from "../attach/AttachModule.ts";
-import { AttachEnded, attachViewOf, principalOf } from "../attach/events.ts";
+import { AttachEnded } from "../attach/events.ts";
 import { HookAttach } from "../attach/operations.ts";
 import * as Phase from "../attach/phase.ts";
 import * as Config from "../config/Config.ts";
@@ -372,14 +372,14 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           reason: `${label} has no parent, so ${event} never runs for it.`,
         });
       }
-      const row = (yield* phases.snapshot(whose))?.attach;
-      if (row === undefined) {
+      const s = yield* phases.snapshot(whose);
+      if (s === undefined) {
         const who = mode.ofParent ? `${label}'s parent` : label;
         return yield* new CommandRejected({
           reason: `${who} is not attached, so ${event} has no attach to show. Test it while it is.`,
         });
       }
-      const attach = attachViewOf(row);
+      const attach = Phase.hookView(s);
       return { attach: mode.change === "detach" ? { ...attach, detachedBy: null } : attach };
     }
     return {};
@@ -544,15 +544,15 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         AttachRunning,
         Effect.fn("HooksModule.attachRunning")(function* (event, cause) {
           if (event.threadId === undefined) return [];
-          const row = (yield* phases.snapshot(event.threadId))?.attach;
-          if (row === undefined) return [];
+          const s = yield* phases.snapshot(event.threadId);
+          if (s === undefined) return [];
           return yield* modeChanged(
             "attach",
             event.threadId,
             event,
             cause,
-            attachViewOf(row),
-            principalOf(row.hook),
+            Phase.hookView(s),
+            Phase.askedByHook(s),
           );
         }),
       ),

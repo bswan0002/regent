@@ -25,6 +25,7 @@ const QUESTIONS = {
   attachedTuiRuns: Phase.attachedTuiRuns,
   leaseHeldForTui: Phase.leaseHeldForTui,
   sharesHeadless: Phase.sharesHeadless,
+  adapterRegistered: Phase.adapterRegistered,
 } satisfies Record<string, (s: Phase.AttachSnapshot) => boolean>;
 type Question = keyof typeof QUESTIONS;
 
@@ -93,7 +94,7 @@ const snap = (
   attach: Partial<Phase.AttachmentRow>,
   lease: Phase.PhaseLease | undefined,
   workspaceState: string | null = "ready",
-): Phase.AttachSnapshot => ({ attach: row(attach), lease, workspaceState });
+): Phase.AttachSnapshot => ({ attachRow: row(attach), lease, workspaceState });
 
 const ROWS: ReadonlyArray<Row> = [
   {
@@ -281,6 +282,7 @@ const ROWS: ReadonlyArray<Row> = [
     name: "#9: a running TUI whose adapter registered takes what waits, so the inbox holds none",
     snapshot: snap({ status: "running", adapter: "conn-1" }, tuiLease),
     yes: [
+      "adapterRegistered",
       "claimable",
       "claimed",
       "opened",
@@ -322,6 +324,40 @@ describe("the attach phase", () => {
       expect(Phase.shownStatus(snap({ status }, undefined))).toBe(status);
       expect(Phase.shownStatus(snap({ status, closing_by: "human" }, undefined))).toBe("closing");
     }
+  });
+
+  it("tells other modules the plain facts they print, and the attach a hook sees (#610)", () => {
+    const hook: HookPrincipal = { name: "on-attach", depth: 1, chain: ["on-attach"] };
+    const s = snap(
+      {
+        status: "running",
+        block: "b-7",
+        requested_by: "agent",
+        origin: "b-1",
+        created_at: 1234,
+        closing_by: "human",
+        hook: JSON.stringify(hook),
+      },
+      tuiLease,
+    );
+    expect(Phase.facts(s)).toEqual({
+      threadId: "thread-1",
+      attachId: ATTACH,
+      status: "running",
+      block: "b-7",
+      requestedBy: "agent",
+      origin: "b-1",
+      createdAt: 1234,
+      closingBy: "human",
+    });
+    expect(Phase.hookView(s)).toEqual({
+      id: ATTACH,
+      requestedBy: "agent",
+      origin: "b-1",
+      block: "b-7",
+    });
+    expect(Phase.askedByHook(s)).toEqual(hook);
+    expect(Phase.askedByHook(snap({}, undefined))).toBeUndefined();
   });
 
   it("knows a workspace is being made only while it is created (#581)", () => {

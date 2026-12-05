@@ -424,6 +424,20 @@ interface Runtime {
   readonly wakeBudgetLeft: number;
 }
 
+/** The attach as `regent show` prints it: its facts, and whether its adapter is there or shared. */
+const attachDetail = (s: Phase.AttachSnapshot): NonNullable<ThreadDetail["attach"]> => {
+  const facts = Phase.facts(s);
+  return {
+    status: facts.status,
+    block: facts.block,
+    adapter: Phase.adapterRegistered(s),
+    shared: Phase.sharesHeadless(s),
+    requestedBy: facts.requestedBy,
+    origin: facts.origin,
+    ...(facts.closingBy === null ? {} : { closingBy: facts.closingBy }),
+  };
+};
+
 /** A Thread with nothing recorded yet. */
 const fresh = (settings: Config.DaemonSettings): Runtime => ({
   mode: "headless",
@@ -564,7 +578,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           ? null
           : {
               status: Phase.shownStatus(attached),
-              block: attached.attach.block,
+              block: Phase.facts(attached).block,
             },
       turnState: yield* readModel.turnState(threadId),
       blockedOnApproval: (yield* pendingApprovals(sql, threadId)).length > 0,
@@ -587,7 +601,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     settings: Config.DaemonSettings,
   ) {
     const lease = yield* readModel.lease(row.thread_id);
-    const attachment = (yield* phases.snapshot(row.thread_id))?.attach;
+    const snapshot = yield* phases.snapshot(row.thread_id);
     const superseded = yield* sql<{ readonly session_ref: string }>`
           SELECT session_ref FROM superseded_sessions WHERE thread_id = ${row.thread_id} ORDER BY rowid
         `;
@@ -646,18 +660,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               processStart: lease.process_start,
               since: iso(lease.acquired_at)!,
             },
-      attach:
-        attachment === undefined
-          ? null
-          : {
-              status: attachment.status,
-              block: attachment.block,
-              adapter: attachment.adapter !== null,
-              shared: attachment.shared === 1,
-              requestedBy: attachment.requested_by,
-              origin: attachment.origin,
-              ...(attachment.closing_by === null ? {} : { closingBy: attachment.closing_by }),
-            },
+      attach: snapshot === undefined ? null : attachDetail(snapshot),
       recentTurns: turns.map((turn) => ({
         id: turn.turn_id,
         origin: turn.origin,
@@ -1063,13 +1066,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       const outgoing = (yield* Requests.openOutgoing(sql, id)).length;
       if (outgoing > 0)
         add("outgoing-requests", `waits on ${count(outgoing, "open Request")} it sent`);
-      const attached = (yield* phases.snapshot(id))?.attach;
+      const snapshot = yield* phases.snapshot(id);
+      const attached = snapshot === undefined ? undefined : Phase.facts(snapshot);
       if (attached !== undefined && attachedIsBusy) add("attached", "is attached");
       else if (attached !== undefined && humanTypedSince !== undefined) {
         // A turn the human started in this TUI, and that was running since `humanTypedSince`.
         const typed = yield* sql`
           SELECT 1 FROM turns
-          WHERE thread_id = ${id} AND origin = 'human' AND started_at >= ${attached.created_at}
+          WHERE thread_id = ${id} AND origin = 'human' AND started_at >= ${attached.createdAt}
             AND COALESCE(ended_at, started_at) >= ${humanTypedSince}
           LIMIT 1
         `;

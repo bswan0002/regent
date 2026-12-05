@@ -9,7 +9,6 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { AttachmentRow } from "../attach/phase.ts";
 import { eventDefinition } from "../engine/Event.ts";
 import type { NewEffect } from "../engine/Module.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
@@ -403,8 +402,6 @@ export interface ThreadRow {
   readonly layout: string | null;
 }
 
-export type { AttachmentRow };
-
 export const make = (sql: SqlClient.SqlClient) => {
   const readModel = ReadModel.make(sql);
 
@@ -416,30 +413,13 @@ export const make = (sql: SqlClient.SqlClient) => {
         FROM threads WHERE thread_id = ${threadId}
       `.pipe(Effect.map((rows) => rows[0]));
 
-  /**
-   * The Thread's attach that took its session from headless. A shared one (Codex), or one still
-   * waiting for the headless start to make the session, leaves the Thread headless, so it is not
-   * here.
-   */
-  const attachment = (threadId: string) =>
-    sql<AttachmentRow>`
-      SELECT * FROM attachments
-      WHERE thread_id = ${threadId} AND shared = 0 AND awaiting_session = 0
-    `.pipe(Effect.map((rows) => rows[0]));
-
-  /** The Thread's attach, shared or not. */
-  const anyAttachment = (threadId: string) =>
-    sql<AttachmentRow>`SELECT * FROM attachments WHERE thread_id = ${threadId}`.pipe(
-      Effect.map((rows) => rows[0]),
-    );
-
   /** Whether any Message has reached the Thread yet: until one has, its role block is still due. */
   const anyDelivered = (threadId: string) =>
     sql`
       SELECT 1 FROM messages WHERE thread_id = ${threadId} AND status = 'delivered' LIMIT 1
     `.pipe(Effect.map((rows) => rows.length > 0));
 
-  return { readModel, threadById, attachment, anyAttachment, anyDelivered };
+  return { readModel, threadById, anyDelivered };
 };
 
 export type Decisions = ReturnType<typeof make>;
