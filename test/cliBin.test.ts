@@ -8,15 +8,25 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
 import { BIN, runCli } from "./cliProcess.ts";
 import { stateDirPerTest, statusOf } from "./cliFixture.ts";
 
 const { newStateDir } = stateDirPerTest();
 
+/**
+ * A scratch config directory per test. Without one the CLI and Daemon read the developer's
+ * Regent config, where a project rooted at this checkout changes the CLI's answers (#672).
+ */
+const scratchEnv = () => {
+  const configDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rgc-"));
+  onTestFinished(() => NodeFS.rmSync(configDir, { recursive: true, force: true }));
+  return { REGENT_STATE_DIR: newStateDir(), REGENT_CONFIG_DIR: configDir };
+};
+
 describe("bin/regent.ts", () => {
   it("prints a --json command's output, and exits 1 with the message on a failure", async () => {
-    const env = { REGENT_STATE_DIR: newStateDir() };
+    const env = scratchEnv();
     expect(await statusOf(env)).toMatchObject({ threads: 0 });
     expect(await runCli(["show", "leda"], env)).toEqual({
       code: 1,
@@ -26,13 +36,13 @@ describe("bin/regent.ts", () => {
   });
 
   it("ends list --watch with exit 0 and nothing on stderr once its reader closes stdout", async () => {
-    const scratch = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rgw-"));
-    const env = { REGENT_STATE_DIR: newStateDir(), REGENT_CONFIG_DIR: scratch };
+    const env = scratchEnv();
+    const configDir = env.REGENT_CONFIG_DIR;
     expect(await statusOf(env)).toMatchObject({ threads: 0 });
     const watch = NodeChildProcess.spawn(
       process.execPath,
       [BIN, "list", "--watch", "--json", "--all"],
-      { env: { ...process.env, REGENT_THREAD: "", REGENT_TOKEN: "", ...env }, cwd: scratch },
+      { env: { ...process.env, REGENT_THREAD: "", REGENT_TOKEN: "", ...env }, cwd: configDir },
     );
     let stderr = "";
     watch.stderr.setEncoding("utf8").on("data", (chunk: string) => (stderr += chunk));
@@ -44,8 +54,7 @@ describe("bin/regent.ts", () => {
 
     watch.stdout.destroy();
     // A pipe tells its writer the reader is gone only when written to: change the list.
-    expect((await runCli(["new", "--name", "one", "--json"], env, scratch)).code).toBe(0);
+    expect((await runCli(["new", "--name", "one", "--json"], env, configDir)).code).toBe(0);
     expect({ code: await exited, stderr }).toEqual({ code: 0, stderr: "" });
-    NodeFS.rmSync(scratch, { recursive: true, force: true });
   });
 });
