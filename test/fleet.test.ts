@@ -9,6 +9,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type { FleetEvent } from "../src/fleet/fleetStream.ts";
 import { fleetStream } from "../src/fleet/fleetStream.ts";
+import { isSettled } from "../src/fleet/scope.ts";
 import {
   applyFleetEvent,
   emptyFleet,
@@ -139,6 +140,33 @@ describe("the fleet stream", () => {
       yield* listMatches(fixture, fleet);
       expect(fleet.thread("general-1")?.archivedAt).not.toBeNull();
       expect(fleet.thread("general-1")).toBeDefined();
+    }).pipe(Effect.scoped),
+  );
+
+  // #689: a settled Thread is live, so the fleet holds it whatever an older client asks.
+  it.effect("holds a settled Thread, with no settled input and with settled: false", () =>
+    Effect.gen(function* () {
+      const {
+        world: { verbs, subscribe, query, drain },
+      } = yield* setupDelegate();
+      const kid = (yield* verbs.human.create({ where: { project: "alpha" }, name: "kid" })).thread;
+      expect((yield* verbs.human.settle({ thread: { ref: kid.id } })).settled.outcome).toBe(
+        "settled",
+      );
+      yield* drain();
+
+      for (const input of [{}, { settled: false }]) {
+        const snapshot = yield* subscribe("fleet", input).pipe(Stream.runHead);
+        expect(
+          snapshot._tag === "Some" && snapshot.value.type === "snapshot"
+            ? snapshot.value.threads.map((thread) => [thread.name, isSettled(thread)])
+            : snapshot,
+        ).toEqual([["kid", true]]);
+        const listed = yield* query("thread.list", { ...input, all: true });
+        expect(listed.threads.map((thread) => [thread.name, isSettled(thread)])).toEqual([
+          ["kid", true],
+        ]);
+      }
     }).pipe(Effect.scoped),
   );
 

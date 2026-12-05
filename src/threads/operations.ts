@@ -722,7 +722,10 @@ export const ThreadList = queryOperation(THREAD_LIST, {
     all: Schema.optionalKey(Schema.Boolean),
     /** Include archived Threads. */
     archived: Schema.optionalKey(Schema.Boolean),
-    /** Include settled Threads (#511). */
+    /**
+     * Ignored: the fleet holds settled Threads (#689). Kept so that an older client's call decodes;
+     * it goes at the next protocol bump.
+     */
     settled: Schema.optionalKey(Schema.Boolean),
   }),
   result: ListResult,
@@ -818,7 +821,10 @@ export const Fleet = streamOperation(FLEET, {
   input: Schema.Struct({
     /** Include archived Threads. */
     archived: Schema.optionalKey(Schema.Boolean),
-    /** Include settled Threads (#511). */
+    /**
+     * Ignored: the fleet holds settled Threads (#689). Kept so that an older client's call decodes;
+     * it goes at the next protocol bump.
+     */
     settled: Schema.optionalKey(Schema.Boolean),
   }),
   event: FleetEvent,

@@ -688,15 +688,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
    * The fleet: Threads in project order, then by creation, and every open attention item. `regent
    * list`, `regent_threads`, and the `fleet` stream all read it, so they never disagree (#44).
    * Archived Threads are left out unless asked for, except one with an open attention item, such
-   * as a kept workspace (#53): what waits on the user stays in sight. Settled ones are left out
-   * unless asked for (#511), as `hiddenAsSettled` (`operations.ts`) leaves them out for clients.
+   * as a kept workspace (#53): what waits on the user stays in sight. Settled ones are live, so
+   * they stay: clients hide them (`scopeFleet`), and the archive's wait for a TUI needs them (#689).
    */
   const fleetOf = Effect.fn("ThreadsModule.fleetOf")(function* (
     settings: Config.DaemonSettings,
     filter: {
       readonly project?: string | undefined;
       readonly archived: boolean;
-      readonly settled: boolean;
     },
   ) {
     const rows = yield* sql<ThreadRow>`
@@ -706,7 +705,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           SELECT 1 FROM attention_items a
           WHERE a.thread_id = threads.thread_id AND a.resolved_at IS NULL
         ))
-        AND (${filter.settled ? 1 : 0} = 1 OR settled_at IS NULL OR archived_at IS NOT NULL)
       ORDER BY project, created_at, rowid
     `;
     return {
@@ -1969,7 +1967,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const fleet = yield* fleetOf(settings, {
             project,
             archived: input.archived === true,
-            settled: input.settled === true,
           });
           return {
             project: project ?? null,
@@ -1989,10 +1986,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             const read = loadConfig.pipe(
               Effect.flatMap((config) => {
                 if (!("problem" in config.settings)) settings = config.settings;
-                return fleetOf(settings, {
-                  archived: input.archived === true,
-                  settled: input.settled === true,
-                });
+                return fleetOf(settings, { archived: input.archived === true });
               }),
               NodeSqliteClient.readOnly,
               Effect.orDie,

@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as Verbs from "../src/client/Verbs.ts";
+import { projectWhere, scopeFleet } from "../src/fleet/scope.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { MessageSend, type PeekEvent } from "../src/headless/operations.ts";
 import { ThreadSettle } from "../src/threads/operations.ts";
@@ -57,9 +58,14 @@ const settle =
       .pipe(Effect.map(({ settled }) => settled));
 
 const listed = (fixture: DelegateFixture, settled: boolean) =>
-  fixture.world
-    .query("thread.list", { project: "alpha", settled })
-    .pipe(Effect.map((list) => list.threads.map((thread) => thread.name)));
+  fixture.world.query("thread.list", { project: "alpha" }).pipe(
+    // The fleet holds settled Threads (#689); a client's view leaves them out, as `regent list` does.
+    Effect.map((list) =>
+      scopeFleet({ ...list, attention: [] }, { where: projectWhere("alpha"), settled }).threads.map(
+        (thread) => thread.name,
+      ),
+    ),
+  );
 
 describe("regent settle", () => {
   it.effect("hides an idle Thread from the list, which --settled and regent_threads keep", () =>

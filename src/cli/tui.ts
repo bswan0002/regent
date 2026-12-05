@@ -100,7 +100,7 @@ export const tuiCommand = Command.make("tui", {
       const daemon = yield* daemonClient.pipe(Scope.provide(firstScope));
       const home = yield* homeProject(daemon, cwd, project);
       if (json) {
-        const first = yield* daemon.subscribe(Fleet, { settled: true }).pipe(Stream.runHead);
+        const first = yield* daemon.subscribe(Fleet, {}).pipe(Stream.runHead);
         if (first._tag === "None") return yield* printJson(null);
         const shown = all ? null : home;
         const { threads, attention } = scopeFleet(applyFleetEvent(emptyFleet, first.value), {

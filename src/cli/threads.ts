@@ -621,7 +621,7 @@ const watchList = Effect.fn("cli/threads.watchList")(function* (
     Effect.suspend(() => {
       // Each subscription starts with a snapshot, which replaces the fleet held.
       let fleet = emptyFleet;
-      return daemon.subscribe(Fleet, { archived, settled: true }).pipe(
+      return daemon.subscribe(Fleet, { archived }).pipe(
         Stream.runForEach((event) => {
           fleet = applyFleetEvent(fleet, event);
           if (event.type === "dropped") return Effect.void;
@@ -679,7 +679,6 @@ const listCommand = Command.make("list", {
               ...(yield* scopeOf(flags.project)),
               all: flags.all,
               archived: flags.archived,
-              settled: true,
             });
             return { list, where: projectWhere(list.project) };
           }
@@ -687,7 +686,6 @@ const listCommand = Command.make("list", {
           const list = yield* daemon.query(ThreadList, {
             all: true,
             archived: flags.archived,
-            settled: true,
           });
           return { list, where: { kind: "descendants", of: ancestor.id } satisfies Where };
         }),
