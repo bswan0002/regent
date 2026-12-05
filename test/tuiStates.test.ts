@@ -147,7 +147,7 @@ const renderStates = (
   });
 
 const RULE = "─".repeat(80);
-const HEADER = " regent · regent   Fleet  Inbox          ● 1 working  ◌ 1 cut off  ■ 1 approval";
+const HEADER = " Regent · regent   Fleet  Inbox          ● 1 working  ◌ 1 cut off  ■ 1 approval";
 
 describe("regent tui's states", () => {
   it.effect("says it is connecting, with no tallies, until the first snapshot", () =>
@@ -155,7 +155,7 @@ describe("regent tui's states", () => {
       const tui = yield* renderStates();
       yield* tui.renders("connecting", () => tui.lines().join("\n").includes("Connecting"));
       expect(tui.lines().slice(0, 3)).toEqual([
-        " regent · regent   Fleet  Inbox",
+        " Regent · regent   Fleet  Inbox",
         RULE,
         "   ◌ Connecting to the Daemon…",
       ]);
@@ -168,7 +168,7 @@ describe("regent tui's states", () => {
       yield* tui.emit({ type: "snapshot", threads: [], attention: [] });
       yield* tui.renders("no Threads", () => tui.lines().join("\n").includes("No Threads"));
       expect(tui.lines().slice(0, 5)).toEqual([
-        " regent · regent   Fleet  Inbox",
+        " Regent · regent   Fleet  Inbox",
         RULE,
         "   No Threads in regent yet.",
         // The spec's `regent new <name> "<task>"` is not regent new's syntax: the name is a flag.

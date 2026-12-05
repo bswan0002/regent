@@ -24,15 +24,15 @@ const SHORT = "●3 ◐1 ◌1 ■1";
 
 describe("the TUI's header", () => {
   it.each([
-    [48, SAMPLE, " regent · regent   Fleet  Inbox 3   ●3 ◐1 ◌1 ■1"],
-    [60, SAMPLE, " regent · regent   Fleet  Inbox 3               ●3 ◐1 ◌1 ■1"],
-    [80, SAMPLE, " regent · regent   Fleet  Inbox 3                                   ●3 ◐1 ◌1 ■1"],
+    [48, SAMPLE, " Regent · regent   Fleet  Inbox 3   ●3 ◐1 ◌1 ■1"],
+    [60, SAMPLE, " Regent · regent   Fleet  Inbox 3               ●3 ◐1 ◌1 ■1"],
+    [80, SAMPLE, " Regent · regent   Fleet  Inbox 3                                   ●3 ◐1 ◌1 ■1"],
     // The spec's 100- and 140-column frames end the long form two cells short of the edge, where
     // every other frame keeps one: a prototype artifact, so one cell is kept here too.
     [
       100,
       SAMPLE,
-      " regent · regent   Fleet  Inbox 3               ● 3 working  ◐ 1 waiting  ◌ 1 cut off  ■ 1 approval",
+      " Regent · regent   Fleet  Inbox 3               ● 3 working  ◐ 1 waiting  ◌ 1 cut off  ■ 1 approval",
     ],
     [
       140,
@@ -42,7 +42,7 @@ describe("the TUI's header", () => {
         inbox: 6,
         tallies: { working: 4, waiting: 2, "cut-off": 1, "blocked-on-approval": 1 },
       },
-      " regent · all projects   Fleet  Inbox 6                                                 ● 4 working  ◐ 2 waiting  ◌ 1 cut off  ■ 1 approval",
+      " Regent · all projects   Fleet  Inbox 6                                                 ● 4 working  ◐ 2 waiting  ◌ 1 cut off  ■ 1 approval",
     ],
   ] as const)("matches the spec's frame at %i columns", (width, model, frame) => {
     expect(text(headerLine(model, width))).toBe(frame);
@@ -72,31 +72,31 @@ describe("the TUI's header", () => {
   it("tries the short tallies, then drops them, the archived mark, and the tabs, in that order", () => {
     const model = { ...SAMPLE, archived: true };
     const at = (width: number) => text(headerLine(model, width));
-    expect(at(140)).toMatch(/^ regent · regent \+archived {3}Fleet {2}Inbox 3 +● 3 working/);
-    expect(at(80)).toMatch(/^ regent · regent \+archived {3}Fleet {2}Inbox 3 +●3 ◐1 ◌1 ■1$/);
-    expect(at(50)).toBe(" regent · regent +archived   Fleet  Inbox 3");
-    expect(at(40)).toBe(" regent · regent   Fleet  Inbox 3");
-    expect(at(30)).toBe(" regent · regent +archived");
-    expect(at(20)).toBe(" regent · regent");
+    expect(at(140)).toMatch(/^ Regent · regent \+archived {3}Fleet {2}Inbox 3 +● 3 working/);
+    expect(at(80)).toMatch(/^ Regent · regent \+archived {3}Fleet {2}Inbox 3 +●3 ◐1 ◌1 ■1$/);
+    expect(at(50)).toBe(" Regent · regent +archived   Fleet  Inbox 3");
+    expect(at(40)).toBe(" Regent · regent   Fleet  Inbox 3");
+    expect(at(30)).toBe(" Regent · regent +archived");
+    expect(at(20)).toBe(" Regent · regent");
     // Only the scope itself is ever cut, once nothing else is left.
-    expect(at(12)).toBe(" regent · r…");
+    expect(at(12)).toBe(" Regent · r…");
   });
 
   it("leaves the right side empty while there are no tallies, and the Inbox count off at 0", () => {
     expect(text(headerLine({ ...SAMPLE, inbox: 0, tallies: {} }, 80))).toBe(
-      " regent · regent   Fleet  Inbox",
+      " Regent · regent   Fleet  Inbox",
     );
     expect(text(headerLine({ ...SAMPLE, tallies: { idle: 4 } }, 80))).toBe(
-      " regent · regent   Fleet  Inbox 3",
+      " Regent · regent   Fleet  Inbox 3",
     );
     expect(text(headerLine({ ...SAMPLE, project: "~", tallies: {} }, 80))).toMatch(
-      /^ regent · No project {3}Fleet/,
+      /^ Regent · No project {3}Fleet/,
     );
   });
 
-  it("styles regent and the active tab in bold accent, and the Inbox count in bold amber", () => {
+  it("styles Regent and the active tab in bold accent, and the Inbox count in bold amber", () => {
     const line = headerLine(SAMPLE, 100);
-    expect(line.find((part) => part.text === "regent")).toMatchObject({
+    expect(line.find((part) => part.text === "Regent")).toMatchObject({
       role: "accent",
       bold: true,
     });
@@ -134,13 +134,13 @@ describe("the TUI's header", () => {
     };
     const at = (width: number) => text(headerLine(inbox, width));
     expect(at(140)).toMatch(
-      /^ regent · all projects {3}Fleet {2}Inbox 6 {3,}2 Messages · 2 to answer · 2 problems$/,
+      /^ Regent · all projects {3}Fleet {2}Inbox 6 {3,}2 Messages · 2 to answer · 2 problems$/,
     );
     expect(cells(at(140))).toBe(139);
     expect(at(80)).toBe(
-      " regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems",
+      " Regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems",
     );
-    expect(at(79)).toBe(" regent · all projects   Fleet  Inbox 6");
+    expect(at(79)).toBe(" Regent · all projects   Fleet  Inbox 6");
     const line = headerLine(inbox, 80);
     expect(line.find((part) => part.text === "Inbox")).toMatchObject({
       role: "accent",

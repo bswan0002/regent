@@ -229,7 +229,7 @@ describe("regent tui", () => {
       const link = yield* fixture.world.linkOf(leadProcess);
       const tui = yield* renderTui(fixture.world, { home: null });
       yield* tui.renders("lead's row", () => tui.row("lead") !== undefined);
-      expect(tui.lines()[0]).toMatch(/^ regent · all projects {3}Fleet {2}Inbox\b/);
+      expect(tui.lines()[0]).toMatch(/^ Regent · all projects {3}Fleet {2}Inbox\b/);
       expect(tui.frame()).toContain(" ▾ alpha  1");
       expect(tui.footer()).not.toMatch(/i inbox \d+/);
 
@@ -661,7 +661,7 @@ describe("regent tui", () => {
       );
       // The Inbox counts the one open item, the Message's, once.
       expect(yield* world.regent.attention()).toHaveLength(1);
-      expect(tui.lines()[0]).toMatch(/^ regent · alpha {3}Fleet {2}Inbox 1 {3,}1 Message$/);
+      expect(tui.lines()[0]).toMatch(/^ Regent · alpha {3}Fleet {2}Inbox 1 {3,}1 Message$/);
       expect(tui.lines().filter((line) => / » {2}ours /.test(line))).toHaveLength(1);
 
       yield* tui.press("x");
@@ -675,7 +675,7 @@ describe("regent tui", () => {
       ]);
       expect(yield* world.regent.attention()).toEqual([]);
       yield* tui.renders("the empty Inbox", () => tui.text().includes("Nothing needs you."));
-      expect(tui.lines()[0]).toBe(" regent · alpha   Fleet  Inbox");
+      expect(tui.lines()[0]).toBe(" Regent · alpha   Fleet  Inbox");
     }).pipe(Effect.scoped),
   );
 
@@ -910,16 +910,16 @@ describe("regent tui", () => {
       yield* create("beta", "theirs");
       const tui = yield* renderTui(world, { home: "alpha" });
       yield* tui.renders("ours's row", () => tui.row("ours") !== undefined);
-      expect(tui.lines()[0]).toMatch(/^ regent · alpha {3}Fleet {2}Inbox\b/);
+      expect(tui.lines()[0]).toMatch(/^ Regent · alpha {3}Fleet {2}Inbox\b/);
       expect(tui.row("theirs")).toBeUndefined();
 
       yield* tui.press("p");
       yield* tui.renders("every project", () => tui.row("theirs") !== undefined);
-      expect(tui.lines()[0]).toMatch(/^ regent · all projects {3}Fleet {2}Inbox\b/);
+      expect(tui.lines()[0]).toMatch(/^ Regent · all projects {3}Fleet {2}Inbox\b/);
       expect(tui.row("ours")).toBeDefined();
       yield* tui.press("p");
       yield* tui.renders("its own project again", () => tui.row("theirs") === undefined);
-      expect(tui.lines()[0]).toMatch(/^ regent · alpha {3}Fleet {2}Inbox\b/);
+      expect(tui.lines()[0]).toMatch(/^ Regent · alpha {3}Fleet {2}Inbox\b/);
 
       // `--all` starts with every project; outside any project, `p` has nowhere to go.
       const all = yield* renderTui(world, { home: "alpha", all: true });
@@ -986,7 +986,7 @@ describe("regent tui", () => {
         // Shown alone, as `regent tui --project ~` shows it, it is No project too.
         const alone = yield* renderTui(fixture.world, { home: "~" });
         yield* alone.renders("loose's row", () => alone.row("loose") !== undefined);
-        expect(alone.lines()[0]).toMatch(/^ regent · No project {3}Fleet {2}Inbox\b/);
+        expect(alone.lines()[0]).toMatch(/^ Regent · No project {3}Fleet {2}Inbox\b/);
       }).pipe(Effect.scoped),
   );
 
@@ -1022,7 +1022,7 @@ describe("regent tui", () => {
       );
       // A header with no room for the tallies, a row per Thread with its glyph and its Request's
       // age, and a footer fitted to 40. The project's heading is left out, as the header names it.
-      expect(tui.lines()[0]).toBe(" regent · alpha   Fleet  Inbox 1");
+      expect(tui.lines()[0]).toBe(" Regent · alpha   Fleet  Inbox 1");
       expect(tui.lines()[2]).toBe(tui.row("lead"));
       expect(tui.row("lead")).toMatch(/^▌ [●◐◌■○] lead\s*$/);
       expect(tui.row("scout")).toMatch(/^ {2}└ [●◐◌■○] scout +\d+[smhd]$/);
@@ -1043,7 +1043,7 @@ describe("regent tui", () => {
       yield* tui.renders("the Request and the harness", () =>
         / {2}Look around\.\s+pi\s+\d+[smhd]$/.test(tui.row("scout") ?? ""),
       );
-      expect(tui.lines()[0]).toMatch(/^ regent · alpha {3}Fleet {2}Inbox 1 {3,}[●◐◌■] \d [a-z]/);
+      expect(tui.lines()[0]).toMatch(/^ Regent · alpha {3}Fleet {2}Inbox 1 {3,}[●◐◌■] \d [a-z]/);
       expect(tui.row("lead")).toMatch(/^▌ [●◐◌■○] lead\s+pi\s*$/);
       yield* tui.resize(50);
       yield* tui.renders("the narrow rows", () => !/ pi\b/.test(tui.row("lead") ?? " pi"));

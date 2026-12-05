@@ -39,7 +39,7 @@ export interface InboxRow {
   readonly thread: FleetThread | null;
   /** The id of the Thread it is about, which its answer or reply is addressed to, if any. */
   readonly threadId: string | null;
-  /** The Thread's name, or `regent` for an item about none. */
+  /** The Thread's name, or `Regent` for an item about none. */
   readonly name: string;
   /** The Thread as `project/name`, when there is one. */
   readonly path: string | null;
@@ -96,7 +96,7 @@ const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: bool
 };
 
 const nameOf = (path: string | null) =>
-  path === null ? "regent" : path.slice(path.indexOf("/") + 1);
+  path === null ? "Regent" : path.slice(path.indexOf("/") + 1);
 
 const byAge = (a: InboxRow, b: InboxRow) =>
   a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
