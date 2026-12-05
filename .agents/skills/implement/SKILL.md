@@ -11,7 +11,7 @@ Call the Skill tool with "tdd" where possible, at pre-agreed seams.
 
 Run typechecking and the test files your change touches regularly. Which tests to run before you finish, and whether the full suite is yours or CI's, is set by the repo's AGENTS.md: follow it.
 
-When you shorten a verification command's output, keep its exit status and its full log. A pipe into `tail`, `head` or `grep` reports the filter's exit status, so a failing run reads as a pass. Send the output to a file, keep the command's status, then shorten from the file:
+When you shorten a verification command's output, keep its exit status and its full log. By default a pipe into `tail`, `head` or `grep` reports the filter's exit status, so a failing run reads as a pass. Shorten from a log file instead:
 
 ```sh
 log=$(mktemp); vp test run <files> >"$log" 2>&1; rc=$?; tail -40 "$log"; echo "exit $rc, full log: $log"; exit $rc
