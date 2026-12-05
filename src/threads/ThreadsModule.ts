@@ -267,8 +267,8 @@ const underParentNext = (parent: string, count: number, wake: WakePolicy) =>
  * from it now.
  */
 const parentNotice = (input: {
-  readonly creator: ThreadRow;
-  readonly parent: ThreadRow;
+  readonly creator: Pick<ThreadRow, "project" | "name">;
+  readonly parent: Pick<ThreadRow, "project">;
   readonly batch: { readonly batchId: string; readonly wake: WakePolicy } | undefined;
   readonly children: ReadonlyArray<{
     readonly name: string;
@@ -549,14 +549,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     if (served === undefined) return null;
     const responder = yield* threadById(threadId);
     // The left join's project and name are null together, for a requester that is no Thread.
-    const named =
+    const requesterThread =
       served.name === null ? undefined : { project: served.project!, name: served.name };
     const requester =
-      named === undefined
+      requesterThread === undefined
         ? served.requester
         : responder === undefined
-          ? qualifiedName(named)
-          : nameSeenFrom(named, responder.project);
+          ? qualifiedName(requesterThread)
+          : nameSeenFrom(requesterThread, responder.project);
     return {
       id: served.request_id,
       requester,
@@ -723,7 +723,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     sql<ThreadRow>`SELECT * FROM threads WHERE archived_at IS NULL AND project = ${project}`;
 
   const knownProjects = (config: Config.LoadedConfig) =>
-    sql<{ readonly project: string }>`
+    sql<Pick<ThreadRow, "project">>`
       SELECT DISTINCT project FROM threads WHERE project != ${NO_PROJECT}
     `.pipe(
       Effect.map((rows) => [
@@ -803,7 +803,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /** A parent's Home: its project's, or, outside any project, its own directory. */
-  const homeOfParent = (config: Config.LoadedConfig, parent: ThreadRow) =>
+  const homeOfParent = (config: Config.LoadedConfig, parent: Pick<ThreadRow, "project" | "cwd">) =>
     parent.project === NO_PROJECT
       ? Effect.succeed(noProjectHome(parent.cwd))
       : homeForNewThread(config, { project: parent.project });
@@ -1025,7 +1025,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
    * too (#566), whoever asks: an agent run with the human's environment reads as the human.
    */
   const busyWork = Effect.fn("ThreadsModule.busyWork")(function* (
-    threads: ReadonlyArray<ThreadRow>,
+    threads: ReadonlyArray<Pick<ThreadRow, "thread_id" | "project" | "name">>,
     attachedIsBusy: boolean,
     humanTypedSince?: number,
   ) {
@@ -1345,7 +1345,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           if (limited !== undefined) {
             // A settled child is done for now, so it leaves room (#511).
-            const live = yield* sql<{ readonly name: string }>`
+            const live = yield* sql<Pick<ThreadRow, "name">>`
               SELECT name FROM threads
               WHERE parent = ${limited.thread_id} AND archived_at IS NULL AND settled_at IS NULL
             `;
@@ -1793,8 +1793,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           );
           yield* stage([
             newEvent(ThreadUnarchived, {}),
-            // Unarchived, a Thread that was settled is back in play.
-            ...unsettle({ ...row, archived_at: null }, "unarchive"),
+            // The Thread as this unarchive leaves it: live, and settled if it was.
+            ...unsettle({ archived_at: null, settled_at: row.settled_at }, "unarchive"),
             ...workspace.events,
             ...resolved,
           ]);

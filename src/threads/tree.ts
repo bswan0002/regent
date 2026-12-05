@@ -91,10 +91,10 @@ export const refuseUnlessDescendant = Effect.fn("tree.refuseUnlessDescendant")(f
     if (created.length > 0) return;
   }
   const asker = qualifiedName(agent);
-  const named = qualifiedName(target);
+  const targetName = qualifiedName(target);
   return yield* new CommandRejected({
     reason: orCreated
-      ? `Thread ${named} is not a descendant of ${asker}, nor did ${asker} create it, so ${asker} cannot ${verb} it: an agent may ${verb} only the Threads it created, its own children, and their descendants.`
-      : `Thread ${named} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own children and their descendants.`,
+      ? `Thread ${targetName} is not a descendant of ${asker}, nor did ${asker} create it, so ${asker} cannot ${verb} it: an agent may ${verb} only the Threads it created, its own children, and their descendants.`
+      : `Thread ${targetName} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own children and their descendants.`,
   });
 });
