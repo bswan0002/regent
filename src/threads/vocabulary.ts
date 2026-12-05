@@ -135,7 +135,10 @@ export const scopePhrase = (project: string): string =>
 export const projectHeading = (project: string): string =>
   project === NO_PROJECT ? "No project" : project;
 
-/** The three forms below are how text names a Thread (#612): write none of them by hand. */
+/**
+ * The three forms below are how text names a Thread (#612): write none of them by hand. The lint
+ * rule `regent/no-hand-written-qualified-name` refuses `${project}/${name}` everywhere but here.
+ */
 interface Named {
   readonly project: string;
   readonly name: string;

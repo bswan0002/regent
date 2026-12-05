@@ -12,6 +12,7 @@ import {
   requestProject,
 } from "../attach/Layout.ts";
 import { formatProblem, load } from "../config/Config.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import type { FleetThread } from "./fleetModel.ts";
 
 export interface PeekFromTuiOptions {
@@ -31,7 +32,7 @@ const planPeek = (options: PeekFromTuiOptions, thread: FleetThread) => {
   const layout = config.settings.peekLayout;
   if (layout === undefined && options.origin === undefined) {
     return {
-      refused: `regent tui is not running in Rex, so it cannot float peek. Run regent peek ${thread.project}/${thread.name} instead.`,
+      refused: `regent tui is not running in Rex, so it cannot float peek. Run regent peek ${qualifiedName(thread)} instead.`,
     };
   }
   const project = projectFor(config, thread.project);

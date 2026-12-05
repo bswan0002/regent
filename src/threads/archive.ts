@@ -30,6 +30,7 @@ import { archiveContribution, type FailedMessage } from "../headless/HeadlessMod
 import * as ReadModel from "../headless/readModel.ts";
 import * as Requests from "../requests/requests.ts";
 import { archiveCleanup, type WorkspaceRow } from "../workspaces/workspaces.ts";
+import type { ThreadRow } from "./row.ts";
 import { liveDescendants } from "./tree.ts";
 import { qualifiedName } from "./vocabulary.ts";
 
@@ -37,11 +38,7 @@ import { qualifiedName } from "./vocabulary.ts";
 export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
 
 /** The columns the cascade reads of each Thread it archives. */
-export interface ArchiveRow extends WorkspaceRow {
-  readonly thread_id: string;
-  readonly project: string;
-  readonly name: string;
-}
+export type ArchiveRow = WorkspaceRow & Pick<ThreadRow, "thread_id" | "project" | "name">;
 
 /** The Thread and its live descendants: the locks an archive of it holds. */
 export const subtreeLocks = (sql: SqlClient.SqlClient, threadId: string) =>

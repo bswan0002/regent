@@ -21,6 +21,7 @@ import {
   encodePrincipal,
   principalOf,
 } from "./events.ts";
+import { readThread, type ThreadRow } from "../threads/row.ts";
 import type { HookAttach, RequestedBy } from "./operations.ts";
 
 /**
@@ -458,12 +459,12 @@ export const make = (sql: SqlClient.SqlClient): AttachPhases => {
   const snapshots = select(sql`1 = 1`).pipe(Effect.map((rows) => rows.map(snapshotOf)));
 
   const workspaceMaking = (threadId: string) =>
-    sql<{ readonly workspace_state: string | null }>`
-      SELECT workspace_state FROM threads WHERE thread_id = ${threadId}
-    `.pipe(Effect.map((rows) => workspaceBeingMade(rows[0]?.workspace_state ?? null)));
+    readThread(sql, threadId).pipe(
+      Effect.map((thread) => workspaceBeingMade(thread?.workspace_state ?? null)),
+    );
 
   const attachedIn = (project: string) =>
-    sql<{ readonly name: string }>`
+    sql<Pick<ThreadRow, "name">>`
       SELECT t.name FROM attachments a JOIN threads t ON t.thread_id = a.thread_id
       WHERE t.project = ${project} ORDER BY t.name
     `.pipe(Effect.map((rows) => rows.map((row) => row.name)));

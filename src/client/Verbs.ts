@@ -87,7 +87,7 @@ import {
   ThreadUnsettle,
   type ThreadView,
 } from "../threads/operations.ts";
-import type { PermissionMode } from "../threads/vocabulary.ts";
+import { type PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
 import {
   finishDelegate,
   type FinishedDelegate,
@@ -908,7 +908,7 @@ export const make = <E = never, R = never>(
       return yield* new WorkspaceFailed({
         reason:
           status.reason ??
-          `${view.project}/${view.name} was archived again before its workspace was ready.`,
+          `${qualifiedName(view)} was archived again before its workspace was ready.`,
       });
     }
     return {

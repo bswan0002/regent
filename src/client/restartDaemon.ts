@@ -19,6 +19,7 @@ import * as RuntimeRecord from "../daemon/RuntimeRecord.ts";
 import type { StatePaths } from "../paths.ts";
 import { currentVersions, type DaemonActivity, type Versions } from "../protocol.ts";
 import { type ThreadDetail, ThreadList, ThreadShow } from "../threads/operations.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import * as Connection from "./Connection.ts";
 import * as DaemonClient from "./DaemonClient.ts";
 import { connectOrStart, type DaemonLauncher, processLauncher } from "./ensureDaemon.ts";
@@ -116,7 +117,11 @@ export const stuckDeliveries = (
           ? undefined
           : ("no-turn" as const);
     if (reason === undefined) return [];
-    return thread.deliveringIds.map((message) => ({ thread: label(thread), message, reason }));
+    return thread.deliveringIds.map((message) => ({
+      thread: qualifiedName(thread),
+      message,
+      reason,
+    }));
   });
 
 /** One line per stuck delivery, and what frees it, for a person. */
@@ -143,9 +148,6 @@ const identity = ({ pid, protocol, build }: DaemonIdentity): DaemonIdentity => (
   protocol,
   build,
 });
-
-const label = (thread: { readonly project: string; readonly name: string }) =>
-  `${thread.project}/${thread.name}`;
 
 const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
@@ -180,8 +182,8 @@ const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClie
     if (thread.mode !== "attached") continue;
     const detail = yield* daemon.query(ThreadShow, { ref: thread.id });
     const ends = detail.attach === null ? undefined : attachEnds(detail.attach);
-    if (ends === undefined) attached.push(label(thread));
-    else ending.push(`${label(thread)} (${ends})`);
+    if (ends === undefined) attached.push(qualifiedName(thread));
+    else ending.push(`${qualifiedName(thread)} (${ends})`);
   }
   if (ending.length > 0) {
     return yield* new DaemonRestartRefused({
@@ -193,8 +195,10 @@ const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClie
   return {
     daemon: identity(welcome),
     turns: welcome.activity?.turns ?? 0,
-    continued: headless.filter((thread) => thread.turnState === "working").map(label),
-    approvals: headless.filter((thread) => thread.turnState === "blocked-on-approval").map(label),
+    continued: headless.filter((thread) => thread.turnState === "working").map(qualifiedName),
+    approvals: headless
+      .filter((thread) => thread.turnState === "blocked-on-approval")
+      .map(qualifiedName),
     attached,
     background: welcome.activity?.background ?? 0,
   } satisfies RestartPlan;
