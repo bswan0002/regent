@@ -32,8 +32,10 @@
  * token and sends it in its first report, so the daemon keeps only its hash and no stored
  * command result holds it.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- The wrapper runs the TUI as a child with an inherited terminal, which only node:child_process gives.
+// @effect-diagnostics nodeBuiltinImport:off -- The wrapper runs the TUI as a child with an inherited terminal, which only node:child_process gives, and finds its command first.
 import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -80,7 +82,29 @@ const REPORT_ATTEMPTS = 10;
  * execs the TUI in its place, keeping its pid and start time. EOF, from a wrapper that gave up or
  * died, exits instead.
  */
-const GATE = 'IFS= read -r go <&3 && [ "$go" = go ] || exit 125; exec "$0" "$@" 3<&-';
+/** How a TUI's process exits when it was let go at the gate without running the TUI. */
+export const GATE_ABANDONED = 125;
+
+const GATE = `IFS= read -r go <&3 && [ "$go" = go ] || exit ${GATE_ABANDONED}; exec "$0" "$@" 3<&-`;
+
+/**
+ * Whether `command` runs: a path that is executable, or a name found so on `PATH`. The gate's
+ * shell would fail only at exec, after the daemon recorded a TUI that never opened.
+ */
+const runnable = (command: string, path: string | undefined): boolean => {
+  const executable = (file: string) => {
+    try {
+      NodeFS.accessSync(file, NodeFS.constants.X_OK);
+      return NodeFS.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  };
+  if (command.includes("/")) return executable(command);
+  return (path ?? "")
+    .split(":")
+    .some((dir) => dir !== "" && executable(NodePath.join(dir, command)));
+};
 
 /** How long a TUI told to close has after the hangup before it is killed. */
 const CLOSE_GRACE = Duration.seconds(10);
@@ -338,7 +362,7 @@ export interface RunningTui {
   readonly processStart: string;
   /** Runs the TUI's program, once the daemon has recorded the pid. */
   readonly begin: Effect.Effect<void>;
-  /** Ends the process without running the TUI's program: it exits with code 125. */
+  /** Ends the process without running the TUI's program: it exits with `GATE_ABANDONED`. */
   readonly abandon: Effect.Effect<void>;
   readonly exited: Effect.Effect<TuiExit>;
   /** Hangs the TUI up, as closing its Rex block would, and kills it if it outlasts the grace. */
@@ -358,6 +382,10 @@ export const runChild: TuiRunner = (launch, env) =>
     // outlive the TUI to report its exit. The TUI reads Ctrl+C from the terminal itself.
     process.on("SIGHUP", () => {});
     process.on("SIGINT", () => {});
+    if (!runnable(launch.command, env["PATH"])) {
+      resume(Effect.fail(new WrapperFailed({ detail: `${launch.command}: command not found` })));
+      return;
+    }
     const child = NodeChildProcess.spawn("/bin/sh", ["-c", GATE, launch.command, ...launch.args], {
       cwd: launch.cwd,
       env,

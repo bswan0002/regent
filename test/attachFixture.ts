@@ -21,6 +21,7 @@ import { AttachExited, AttachStarted } from "../src/attach/operations.ts";
 import {
   type Claimed,
   claimHere,
+  GATE_ABANDONED,
   type ClaimOptions,
   type RunningTui,
   runTui,
@@ -187,7 +188,7 @@ const answered = (reply: ReportReply | undefined) =>
 /**
  * A fake TUI for the real wrapper's `runTui`: the test starts it as the pid it picks, and ends
  * it; `closed` resolves once the wrapper has closed it, as it does on `regent detach`. Its program
- * runs (`ran`) once the wrapper lets it past the gate; abandoned there, it exits with code 125.
+ * runs (`ran`) once the wrapper lets it past the gate; abandoned there, it exits with `GATE_ABANDONED`.
  */
 export const makeFakeTui = () => {
   const spawned = Deferred.makeUnsafe<{ readonly pid: number; readonly processStart: string }>();
@@ -200,7 +201,9 @@ export const makeFakeTui = () => {
         Effect.map((started) => ({
           ...started,
           begin: Deferred.succeed(begun, undefined).pipe(Effect.asVoid),
-          abandon: Deferred.succeed(exit, { code: 125, signal: null }).pipe(Effect.asVoid),
+          abandon: Deferred.succeed(exit, { code: GATE_ABANDONED, signal: null }).pipe(
+            Effect.asVoid,
+          ),
           exited: Deferred.await(exit),
           close: Deferred.succeed(closed, undefined).pipe(Effect.asVoid),
         })),

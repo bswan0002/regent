@@ -38,7 +38,15 @@ const realNow = Effect.flatMap(testClock, (test) =>
 export const waitOutsideDaemon = (
   reason: string,
   check: () => boolean,
-  options: { readonly timeoutMs?: number } = {},
+  options: {
+    readonly timeoutMs?: number;
+    /**
+     * Steps the TestClock by this before each look: for another client's retries, which wait on
+     * the test's clock and then work over a socket, such as a wrapper listening again for a
+     * daemon that restarted.
+     */
+    readonly step?: Duration.Input;
+  } = {},
 ): Effect.Effect<void> =>
   Effect.gen(function* () {
     const deadline = (yield* realNow) + (options.timeoutMs ?? 5_000);
@@ -46,6 +54,7 @@ export const waitOutsideDaemon = (
       if ((yield* realNow) > deadline) {
         return yield* Effect.die(new Error(`Timed out waiting until ${reason}`));
       }
+      if (options.step !== undefined) yield* TestClock.adjust(options.step);
       yield* realPause;
     }
   });
@@ -70,27 +79,5 @@ export const readOutsideDaemon = <A, E, R>(
         return yield* Effect.die(new Error(`Timed out waiting until ${reason}`));
       }
       yield* realPause;
-    }
-  });
-
-/**
- * Polls `check` on real time as `waitOutsideDaemon` does, stepping the TestClock by `step` before
- * each look: for another client's retries, which wait on the test's clock and then work over a
- * socket, such as a wrapper listening again for a daemon that restarted.
- */
-export const advanceOutsideDaemon = (
-  reason: string,
-  check: () => boolean,
-  step: Duration.Input,
-  options: { readonly timeoutMs?: number } = {},
-): Effect.Effect<void> =>
-  Effect.gen(function* () {
-    const deadline = (yield* realNow) + (options.timeoutMs ?? 5_000);
-    while (!check()) {
-      if ((yield* realNow) > deadline) {
-        return yield* Effect.die(new Error(`Timed out waiting until ${reason}`));
-      }
-      yield* TestClock.adjust(step);
-      yield* realSleep(10);
     }
   });

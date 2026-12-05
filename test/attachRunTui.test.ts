@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { AttachExited, AttachStarted, AttachWrapperReady } from "../src/attach/operations.ts";
-import { claimHere, runChild, runTui } from "../src/attach/wrapper.ts";
+import { claimHere, GATE_ABANDONED, runChild, runTui } from "../src/attach/wrapper.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import { makeFakeTui, recordingConnection, setupAttach } from "./attachFixture.ts";
 import { looseCommand } from "./harness.ts";
@@ -88,7 +88,6 @@ describe("the wrapper's run of its TUI", () => {
       yield* Fiber.interrupt(wrapper);
 
       // The open timeout starts the pid watch, which sees the wrapper gone and ends the attach.
-      yield* TestClock.adjust("60 seconds");
       yield* drain({ advance: true });
       expect(yield* regent.show(thread.id)).toMatchObject({ mode: "headless", attach: null });
       yield* verbs.human.send({ to: { ref: thread.id }, body: "After the attach." });
@@ -206,8 +205,20 @@ describe("the TUI's process", () => {
         const { marker, launch } = yield* writesItsPid;
         const tui = yield* runChild(launch, { PATH: "/usr/bin:/bin" });
         yield* tui.abandon;
-        expect(yield* tui.exited).toEqual({ code: 125, signal: null });
+        expect(yield* tui.exited).toEqual({ code: GATE_ABANDONED, signal: null });
         expect(NodeFS.existsSync(marker)).toBe(false);
       }),
+  );
+
+  it.effect("fails before it starts a process when the TUI's command is not found", () =>
+    Effect.gen(function* () {
+      const failed = yield* Effect.flip(
+        runChild(
+          { command: "regent-no-such-tui", args: [], cwd: NodeOS.tmpdir() },
+          { PATH: "/usr/bin:/bin" },
+        ),
+      );
+      expect(failed.message).toBe("regent-no-such-tui: command not found");
+    }),
   );
 });
