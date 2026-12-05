@@ -613,7 +613,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   /**
    * Begins an attach's handoff: stages `begin`, then asks the headless module to yield the
    * Thread's process. Deliveries whose effects this cancels go back to the inbox, for the TUI's
-   * adapter. The TUI asks the user natively, so pending approvals are superseded (#12). A call blocked
+   * adapter. So does what a gone process or TUI was sent, whose settle this cancels (#705). The TUI asks the user natively, so pending approvals are superseded (#12). A call blocked
    * on one never reaches a tool boundary, so the yield interrupts at once instead.
    */
   const handOff = Effect.fn("AttachModule.handOff")(function* (
@@ -623,8 +623,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     begin: ReadonlyArray<NewEvent>,
   ) {
     const requeue = (yield* moves.move("attach", { threadId })).events;
+    // The process that holds the lease keeps what it was sent, and its exit settles it.
+    const unsettled = (yield* readModel.unsettledDeliveries(threadId)).map(
+      (delivery) => delivery.delivery_id,
+    );
+    const takenBack = (yield* moves.move("attach-unsettled", unsettled)).events;
     const superseded = yield* supersedeApprovals(sql, threadId);
-    yield* stage([...begin, ...superseded, ...requeue]);
+    yield* stage([...begin, ...superseded, ...takenBack, ...requeue]);
     return {
       effects: [
         {
