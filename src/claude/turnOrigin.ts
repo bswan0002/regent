@@ -22,10 +22,8 @@
  * `/loop` text and the same fields as a typed prompt, and its `scheduled_task_fire` row and the
  * prompt row (`turnOrigin: "scheduled"`) reach the transcript only after the hook runs. A Monitor
  * event's prompt is a `<task-notification>`, so it is marked. The transcript row's `turnOrigin`
- * settles it when the turn ends (`transcript.ts`; the Turn ledger's `confirmsHumanAtEnd`): only
- * then does a turn reset the wake budget and put a settled Thread back in play, and one that was
- * not the user's becomes `harness`. A turn with no `UserPromptSubmit` takes its origin from that row
- * alone (`unstartedTurnOrigin`).
+ * settles it when the turn ends (`transcript.ts`; the Turn ledger's `confirmsHumanAtEnd`). A turn
+ * with no `UserPromptSubmit` takes its origin from that row alone (`unstartedTurnOrigin`).
  */
 export type TurnOrigin = "human" | "regent" | "continuation" | "subagent" | "harness";
 

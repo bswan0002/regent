@@ -704,6 +704,16 @@ describe("turns in an attached Claude TUI", () => {
         expect((yield* regent.show(thread.id)).settledAt).not.toBeNull();
         expect(unsettles()).toHaveLength(0);
 
+        // A turn whose row the transcript's read tail lost may be a wakeup: no unsettle.
+        yield* session.fire("UserPromptSubmit", {
+          prompt_id: "p1x",
+          prompt: "/loop check the build",
+        });
+        yield* session.stop("p1x", "Still green.");
+        yield* drain();
+        expect((yield* regent.show(thread.id)).settledAt).not.toBeNull();
+        expect(unsettles()).toHaveLength(0);
+
         yield* session.prompt("p2", "Now add tests.", "human");
         yield* drain();
         expect(yield* regent.show(thread.id)).toMatchObject({ turnState: "working" });
