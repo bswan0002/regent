@@ -1183,19 +1183,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       return { effects: next.effects };
     }
     // A turn opened since the cut takes its place (#693): only a late verdict finds one, as the
-    // exit and recovery cut theirs first. It is not continued, and what waits goes at that
-    // turn's end (#635).
-    const turnId =
-      (yield* readModel.openTurn(threadId)) === undefined
-        ? (settled.cutTurnId ?? plan.turnId)
-        : undefined;
+    // exit and recovery cut theirs first. Nothing resumes after a loss, so nothing counts
+    // against the crash-loop cap, and what waits goes at that turn's end (#635).
+    const turnOpen = (yield* readModel.openTurn(threadId)) !== undefined;
+    const turnId = settled.cutTurnId ?? plan.turnId;
     if (plan.after === "recovery") {
-      const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
-        cause: plan.planned ? "daemon-stop" : "daemon-crash",
-        turnId,
-        why: plan.why,
-        resend: new Set([...plan.resend, ...settled.requeued]),
-      });
+      const resumed = turnOpen
+        ? yield* inbox.deliver(commandId, threadId, { cause: "resumed-after-loss" })
+        : yield* continuations.resumeAfterLoss(commandId, threadId, now, {
+            cause: plan.planned ? "daemon-stop" : "daemon-crash",
+            turnId,
+            why: plan.why,
+            resend: new Set([...plan.resend, ...settled.requeued]),
+          });
       yield* stage(resumed.events);
       return { effects: resumed.effects };
     }
@@ -1203,7 +1203,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       (row) => Inbox.deliverable(row) && !settled.requeued.has(row.message_id),
     );
     const holdBack = arrived ? undefined : settled.requeued;
-    if (plan.stoppedBy === undefined && turnId !== undefined) {
+    if (!turnOpen && plan.stoppedBy === undefined && turnId !== undefined) {
       const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
         cause: "process-exit",
         turnId,

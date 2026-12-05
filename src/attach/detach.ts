@@ -170,9 +170,9 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
   const holdBack = new Set([...plan.putBack, ...settled.requeued]);
   // A turn opened since the cut takes its place (#693): only a late verdict finds one, as the
   // detach cut its own first. No turn is continued, and what waits goes at that turn's end (#635).
-  const opened = (yield* kit.decisions.readModel.openTurn(threadId)) !== undefined;
+  const turnOpen = (yield* kit.decisions.readModel.openTurn(threadId)) !== undefined;
   const cutTurnId = settled.cutTurnId ?? plan.turnId;
-  const continued = opened
+  const continued = turnOpen
     ? undefined
     : cutTurnId !== undefined
       ? yield* continuations.continuation(
@@ -203,7 +203,7 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
   // The user left it idle mid-Request: one continuation, ahead of what waits (#44, story 33), or
   // past the crash-loop cap, a stop. A turn the detach cut was not left idle.
   const serving =
-    !opened && cutTurnId === undefined
+    !turnOpen && cutTurnId === undefined
       ? yield* continuations.servingContinuation(commandId, threadId, now)
       : undefined;
   if (serving !== undefined) {
