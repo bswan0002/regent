@@ -721,6 +721,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     project: Config.Project | null,
     asked: Asked,
   ) {
+    // A decider's own join (#612): the parent and its running attach's block in one read.
     const parent = (yield* sql<
       Pick<ThreadRow, "thread_id" | "name"> & { readonly block: string | null }
     >`

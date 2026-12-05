@@ -54,6 +54,14 @@ ruleTester.run("no-hand-written-qualified-name", rule, {
       errors: [{ message: MESSAGE }, { message: MESSAGE }],
     },
     {
+      name: "reports each of two qualified names in one sentence at its own place",
+      code: `const line = \`\${a.project}/\${a.name} and \${b.project}/\${b.name}\`;`,
+      errors: [
+        { message: MESSAGE, column: 16 },
+        { message: MESSAGE, column: 43 },
+      ],
+    },
+    {
       name: "reports names that only end in project and name, in either case",
       code: `
       const renamed = \`\${view.project}/\${view.previousName}\`;

@@ -6,8 +6,7 @@ import { getPropertyName, unwrapExpression } from "../utils.ts";
 const MESSAGE =
   "This writes a Thread's qualified name by hand. Call `qualifiedName` from `src/threads/vocabulary.ts`, or `nameSeenFrom` for the name as another project sees it (#612). If this is a key or a path, not a Thread's name, suppress the rule with the reason.";
 
-/** The name an expression ends in: an identifier, or the last property of a member access. */
-const lastName = (node: ESTree.Node): string | undefined =>
+const expressionName = (node: ESTree.Node): string | undefined =>
   Option.getOrUndefined(
     Option.flatMap(unwrapExpression(node), (expression) =>
       expression.type === "MemberExpression"
@@ -17,13 +16,10 @@ const lastName = (node: ESTree.Node): string | undefined =>
   );
 
 const endsIn = (node: ESTree.Node, word: string) =>
-  lastName(node)?.toLowerCase().endsWith(word) === true;
+  expressionName(node)?.toLowerCase().endsWith(word) === true;
 
-// regent's own (#619, spec #612). The label in the vocabulary module is how text names a Thread,
-// and the lint config turns this rule off there. Without types it knows the shape by its names:
-// two adjacent expressions joined by exactly a slash, the first ending in "project" and the
-// second in "name", in either case. A prefix (`${project}/`) or a key whose second part is
-// another field passes.
+// regent's own (#619, spec #612). Lint runs without types, so the rule knows a project and a name
+// by the expressions' own names.
 export default defineRule({
   meta: {
     type: "suggestion",
@@ -42,7 +38,7 @@ export default defineRule({
           const second = node.expressions[i + 1];
           if (first === undefined || second === undefined) continue;
           if (endsIn(first, "project") && endsIn(second, "name")) {
-            context.report({ node, message: MESSAGE });
+            context.report({ node: first, message: MESSAGE });
           }
         }
       },

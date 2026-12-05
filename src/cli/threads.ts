@@ -107,7 +107,9 @@ const unexpandHome = (env: ShellEnv, value: string): string => {
   if (home === undefined || home === "") return value;
   if (value === home) return NO_PROJECT;
   const rest = value.startsWith(`${home}/`) ? value.slice(home.length + 1) : "";
-  return rest !== "" && !rest.includes("/") ? `${NO_PROJECT}/${rest}` : value;
+  return rest !== "" && !rest.includes("/")
+    ? qualifiedName({ project: NO_PROJECT, name: rest })
+    : value;
 };
 
 /** Read through `scopeOf` or `threadRef`, which put back the shell's `~`. */

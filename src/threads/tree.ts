@@ -57,7 +57,7 @@ export const ancestorsOf = Effect.fn("tree.ancestorsOf")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
 ) {
-  const rows = yield* sql<{ readonly thread_id: string }>`
+  const rows = yield* sql<Pick<ThreadRow, "thread_id">>`
     WITH RECURSIVE above(thread_id, depth) AS (
       SELECT parent, 1 FROM threads WHERE thread_id = ${threadId} AND parent IS NOT NULL
       UNION
