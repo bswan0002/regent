@@ -31,8 +31,10 @@ Each ticket goes to a **worker** Thread, which implements it in its own worktree
 
 6. If the merge moved the frontier, delegate it as in step 4. End your turn until every ticket is merged.
 
-7. Delegate the finish to one more worker: reset onto `origin/<spec-slug>`, run the `code-review` skill against `main`, fix everything it raises, and open the PR to `main` that closes the spec and every ticket.
+7. Delegate the finish to one more worker: reset onto `origin/<spec-slug>`, run the `code-review` skill against `main`, fix everything it raises, open the PR to `main` that closes the spec and every ticket, and Reply with its URL without landing it.
 
-8. Reply with that PR's URL, what each ticket delivered, and what the review fixed. Merging it is your requester's call.
+8. Start a wait on that PR's checks: call `regent_wait` with `command: ["gh", "pr", "checks", "<pr>", "--watch"]`, then end your turn. Its end wakes you with the exit code and the end of its output: 0 is green. On any other code, read why from that output or the failed check's log (`gh run view <run-id> --log-failed`), delegate the fix to a worker that pushes to the PR's branch and Replies, and when it Replies, start the wait again.
+
+9. Once the checks are green, Reply with the PR's URL, what each ticket delivered, and what the review fixed. Merging it is your requester's call.
 
 Without Regent (no `regent_delegate`), run the same tasks as implementer subagents, each with a fresh context in its own worktree, landing its own PR.

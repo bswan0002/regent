@@ -8,9 +8,10 @@
 #   4 closed     the PR was closed without merging
 #   64 usage     no PR number given
 #   75 pending   checks still running when the wait ran out, or a gh call did not answer in time
-# LAND_WAIT (seconds, default 540) bounds the wait and LAND_GH_TIMEOUT (seconds, default 45) each
-# gh call, so the script ends within LAND_WAIT + LAND_GH_TIMEOUT + 2s and a foreground call fits a
-# 10-minute Bash timeout. LAND_POLL (seconds, default 30) is the time between reads.
+# LAND_WAIT (seconds, default 6600) bounds the wait and LAND_GH_TIMEOUT (seconds, default 45) each
+# gh call, so the script ends within LAND_WAIT + LAND_GH_TIMEOUT + 2s: by default, inside a Regent
+# wait's 2-hour timeout, so it reports 75 itself rather than being killed. LAND_POLL (seconds,
+# default 30) is the time between reads.
 set -u
 
 pr=${1:-}
@@ -20,7 +21,7 @@ case "$pr" in
     exit 64
     ;;
 esac
-wait=${LAND_WAIT:-540}
+wait=${LAND_WAIT:-6600}
 poll=${LAND_POLL:-30}
 gh_limit=${LAND_GH_TIMEOUT:-45}
 
