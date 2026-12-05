@@ -150,6 +150,8 @@ export const DeliveryCancelled = eventDefinition("delivery.cancelled", {
     requeue: MessageIds,
     /** A stop's (#50): only if its effect is still unclaimed, checked in the transaction. */
     unclaimedOnly: Schema.optionalKey(Schema.Boolean),
+    /** Its requeued Messages go as a possible repeat (#705). */
+    possibleRepeat: Schema.optionalKey(Schema.Boolean),
   }),
 });
 /** A process holds the Thread's lease: a headless one, or an attach's TUI. */

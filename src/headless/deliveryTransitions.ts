@@ -40,6 +40,8 @@ interface Transition {
   readonly to: DeliveryStatus;
   /** The delivery's Messages go back to the inbox, in their arrival slots. */
   readonly requeues: boolean;
+  /** Nothing will settle whether the harness read it, so its Messages go as a possible repeat. */
+  readonly marksPossibleRepeat?: true;
 }
 
 export const DELIVERY_TRANSITIONS = {
@@ -66,6 +68,16 @@ export const DELIVERY_TRANSITIONS = {
   refused: { from: ["sent"], to: "cancelled", requeues: true },
   /** An attach takes the session: what headless never sent goes to the TUI. */
   attach: { from: ["scheduled"], to: "cancelled", requeues: true },
+  /**
+   * An attach cancelled the pending settle of what a gone process or TUI was sent (#705):
+   * nothing will answer it now, so it goes to the new TUI.
+   */
+  "settle-cancelled": {
+    from: ["sent"],
+    to: "cancelled",
+    requeues: true,
+    marksPossibleRepeat: true,
+  },
   /** A Thread stop cancels what is not yet claimed; a claimed one finishes and is interrupted. */
   stop: { from: ["scheduled"], to: "cancelled", requeues: true },
   /**
@@ -258,6 +270,10 @@ export const plan = <Cause extends DeliveryCause>(
           deliveryId,
           requeue: back.map((message) => message.message_id),
           ...(given.unclaimedOnly === true ? { unclaimedOnly: true } : {}),
+          ...((DELIVERY_TRANSITIONS[cause] as Transition).marksPossibleRepeat === true &&
+          back.length > 0
+            ? { possibleRepeat: true }
+            : {}),
         }),
         // A steer that went back to the queue, through no fault of the Messages in it; for a
         // stop, every Message it puts back.
@@ -506,8 +522,10 @@ export const projectors = (sql: SqlClient.SqlClient) => [
         RETURNING delivery_id
       `;
       if (moved.length === 0 || p.requeue.length === 0) return;
+      // A Message already marked as a possible repeat keeps its mark.
       yield* sql`
-        UPDATE messages SET status = 'pending', delivery_id = NULL
+        UPDATE messages SET status = 'pending', delivery_id = NULL,
+          possible_repeat = MAX(possible_repeat, ${p.possibleRepeat === true ? 1 : 0})
         WHERE ${sql.in("message_id", p.requeue)}
       `;
     }),

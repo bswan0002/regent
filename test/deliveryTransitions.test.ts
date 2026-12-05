@@ -59,6 +59,7 @@ interface Row {
   readonly to: ReachedStatus;
   readonly event: EventName;
   readonly requeues: boolean;
+  readonly marksPossibleRepeat?: true;
   readonly ticket: string;
 }
 
@@ -92,6 +93,14 @@ const ROWS: Record<DeliveryCause, Row> = {
     event: CANCELLED,
     requeues: true,
     ticket: "#409",
+  },
+  "settle-cancelled": {
+    from: ["sent"],
+    to: "cancelled",
+    event: CANCELLED,
+    requeues: true,
+    marksPossibleRepeat: true,
+    ticket: "#705",
   },
   stop: { from: ["scheduled"], to: "cancelled", event: CANCELLED, requeues: true, ticket: "#50" },
   "session-lost": {
@@ -177,12 +186,16 @@ describe("the delivery transition table", () => {
   it("has a row per cause, with its move, event, requeue and ticket", () => {
     expect(Object.keys(ROWS).toSorted()).toEqual([...CAUSES].toSorted());
     for (const cause of CAUSES) {
-      const { from, to, requeues } = DELIVERY_TRANSITIONS[cause];
+      const transition = DELIVERY_TRANSITIONS[cause];
+      const { from, to, requeues } = transition;
+      const marksPossibleRepeat =
+        "marksPossibleRepeat" in transition ? transition.marksPossibleRepeat : undefined;
       const row = ROWS[cause];
-      expect({ from, to, requeues }, cause).toEqual({
+      expect({ from, to, requeues, marksPossibleRepeat }, cause).toEqual({
         from: row.from,
         to: row.to,
         requeues: row.requeues,
+        marksPossibleRepeat: row.marksPossibleRepeat,
       });
       expect(EVENT_OF[to].name, cause).toBe(row.event);
       expect(row.ticket, cause).toMatch(/^(#\d+|ADR-\d{4})$/);
@@ -231,6 +244,7 @@ describe("the delivery transition table", () => {
     expect(requeuesSent).toEqual([
       "input-dropped",
       "refused",
+      "settle-cancelled",
       "session-lost",
       "settled-unread",
       "settled-unknown",
@@ -271,7 +285,11 @@ describe("a delivery's move", () => {
       const [cancelled] = ofType(events, CANCELLED);
       const outcomes = ofType(events, MessageOutcomeChanged.name);
       if (ROWS[cause].requeues) {
-        expect(cancelled?.payload, cause).toEqual({ deliveryId: "d1", requeue: ["m1", "m2"] });
+        expect(cancelled?.payload, cause).toEqual({
+          deliveryId: "d1",
+          requeue: ["m1", "m2"],
+          ...(ROWS[cause].marksPossibleRepeat === true ? { possibleRepeat: true } : {}),
+        });
         expect(
           outcomes.map((event) => event.payload),
           cause,
@@ -425,6 +443,24 @@ describe("the projectors that move a delivery", () => {
               );
             }
           }
+        }
+        // A cancel that marks a possible repeat marks the Messages it put back, and only if it moved.
+        for (const status of STATUSES) {
+          const id = `repeat:${status}`;
+          yield* seed(id, status);
+          yield* project(
+            newEvent(EVENT_OF.cancelled, {
+              deliveryId: id,
+              requeue: [`m:${id}`],
+              possibleRepeat: true,
+            }),
+          );
+          const repeat = (yield* sql<{ readonly possible_repeat: number }>`
+            SELECT possible_repeat FROM messages WHERE message_id = ${`m:${id}`}
+          `)[0]!.possible_repeat;
+          expect(repeat, `a possible repeat from ${status}`).toBe(
+            guard("cancelled").includes(status) ? 1 : 0,
+          );
         }
         // The turn's start moves its delivery to done by the `read` cause's guard.
         for (const status of STATUSES) {

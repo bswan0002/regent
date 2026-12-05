@@ -12,6 +12,7 @@ import * as Stream from "effect/Stream";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import type { DaemonModuleSet } from "../src/daemon/composition.ts";
 import { CommandRejected, DaemonEngine, type EngineHandle } from "../src/engine/Module.ts";
+import { DriverError } from "../src/headless/Driver.ts";
 import { DELIVERY_SEND } from "../src/headless/reports.ts";
 import { awaitingToolBoundary, setupAttach } from "./attachFixture.ts";
 import { piTurn, single } from "./delegateFixture.ts";
@@ -320,6 +321,44 @@ describe("a detach's verdict", () => {
           expect.stringMatching(/The human attached to this session/),
           "woke",
           "pending",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+});
+
+describe("a new attach before a detach's verdict", () => {
+  it.effect(
+    "hands the new TUI what the old TUI was handed, once, marked as a possible repeat (#705)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupAttach();
+        const {
+          world: { regent, verbs, drain, settleWith },
+        } = fixture;
+        const { thread } = yield* fixture.idleThread;
+        const first = yield* fixture.attachRunning(thread.id);
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Handed." });
+        yield* first.pi.received(1);
+        yield* drain();
+        // The record can't be read yet, so the settle waits out a retry's backoff, pending.
+        settleWith(() =>
+          Effect.fail(new DriverError({ operation: "read the session", detail: "unreachable" })),
+        );
+        expect(yield* first.wrapper.exited()).toMatchObject({ result: { outcome: "settling" } });
+        yield* drain();
+
+        const second = yield* fixture.attachRunning(thread.id);
+        // Its handoff cancelled the settle, so nothing else will answer the old TUI's delivery.
+        yield* second.pi.received(1);
+        yield* drain({ advance: true });
+        expect(first.pi.sent.map((sent) => sent.content)).toEqual(["Handed."]);
+        expect(second.pi.sent.map((sent) => sent.content)).toEqual([
+          expect.stringMatching(/^\[regent: This Message may be a repeat\.[\s\S]*Handed\.$/),
+        ]);
+        expect(yield* regent.messages(thread.id)).toContainEqual([
+          "Handed.",
+          expect.any(String),
+          "delivering",
         ]);
       }).pipe(Effect.scoped),
   );
