@@ -219,6 +219,12 @@ export default defineConfig({
         rules: { "regent/attach-table-in-attach-area": "error" },
       },
       {
+        // The one-while-idle rule is the inbox's (#627): the harness registry's entries set the fact.
+        files: ["src/**"],
+        excludeFiles: ["src/headless/inbox.ts", "src/*/harness.ts"],
+        rules: { "regent/steer-fact-in-inbox": "error" },
+      },
+      {
         // The label (#612): the vocabulary module is where a qualified name is written.
         files: ["src/**"],
         excludeFiles: ["src/threads/vocabulary.ts"],

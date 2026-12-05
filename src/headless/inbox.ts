@@ -16,11 +16,15 @@
  * turn in one place (`ThreadManagementService.ts:905-953`), and `planDelegatedCompletionDelivery`
  * is the one planner every caller asks to deliver a child's completion (`Orchestrator.ts`).
  * regent follows both: a send and a Request's ending route through the same `route`.
- * A caller stages its events before it asks the inbox to deliver, and reports what changed as a
- * cause (`DeliverReport`): the inbox reads the rest from the tables, the open turn included, and
- * decides whether a delivery is due (`./due.ts`, ADR-0008). The new Message a send
- * or `compose` routes (`extra`) is the exception: its event records the outcome the routing
- * decides, so the caller stages it after.
+ * Whether what waits is due now is the inbox's to decide (`./due.ts`, #627, ADR-0008). A caller
+ * stages what it decided, then reports what changed for the Thread as a cause (`DeliverReport`),
+ * with, for two causes, the Messages its command put back that stay waiting. The inbox reads the
+ * rest for itself from the Thread as it stands after that stage: its holds, an attach still
+ * opening, the open turn, the deliveries under way, and whether its TUI takes one delivery only
+ * while idle. Every caller asks after its stage; none reads the open turn or what is under way on
+ * the inbox's behalf. A send or `compose` also hands over the new Message it routes (`extra`),
+ * which is not in the tables yet: its event records the outcome the routing decides, so its
+ * caller stages it after.
  *
  * A quiet Message (#227) never starts a turn: no delivery carries only quiet Messages. It goes
  * with the next prompt regent delivers, or `joinPrompt` adds it to the prompt of a Claude turn
@@ -135,21 +139,6 @@ export interface Reset extends Planned {
 }
 
 /**
- * What a caller wants of a delivery (#283). Each states the caller's wish, which the tables
- * cannot show; nothing stands in for what the command committed. The flag form, which a caller
- * that reports a cause (`DeliverReport`) no longer uses; it goes once every caller does (#632).
- */
-export interface DeliverIntent {
-  /**
-   * Messages this command put back in the inbox that stay there for now: the crash-loop guard, so
-   * a harness that dies on every prompt is not handed the same prompt again at once.
-   */
-  readonly holdBack?: ReadonlySet<string>;
-  /** Deliver what waits even while a scheduled delivery is still under way. */
-  readonly despiteUnderWay?: boolean;
-}
-
-/**
  * What changed for the Thread (`./due.ts`, #627), which the caller staged before it reports. The
  * inbox reads the open turn and what is under way itself. Two causes carry the Messages the
  * command put back that stay waiting: the crash-loop guard's choice.
@@ -183,7 +172,7 @@ type Hold = Due.Hold;
 interface Picking {
   /** The new Message a send or `compose` routes, which its caller stages after. */
   readonly extra?: WakeBudget.Candidate;
-  /** Messages the command put back that stay waiting (`DeliverIntent.holdBack`). */
+  /** Messages the command put back that stay waiting (`DeliverReport`'s `holdBack`). */
   readonly holdBack?: ReadonlySet<string>;
 }
 const { passesHold } = Due;
@@ -391,32 +380,21 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
 
   /**
    * Delivers what waited in the Thread's inbox, if it is due now for the reported cause
-   * (`Due.decide`), from the Thread as it stands after its caller staged. In the flag form, once
-   * nothing else is under way, unless the caller delivers `despiteUnderWay`; that caller checked
-   * the open turn itself. Returns the deliveries, and the Messages the Wake budget held.
+   * (`Due.decide`), from the Thread as it stands after its caller staged. Returns the deliveries,
+   * and the Messages the Wake budget held.
    */
   const deliver = Effect.fn("inbox.deliver")(function* (
     commandId: string,
     threadId: string,
-    intent: DeliverIntent | DeliverReport = {},
+    report: DeliverReport,
   ) {
-    const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
-    if ("cause" in intent) {
-      const holdBack = "holdBack" in intent ? intent.holdBack : undefined;
-      const options = holdBack === undefined ? {} : { holdBack };
-      const now = yield* standing(threadId);
-      const answer = Due.decide(intent.cause, now);
-      if (answer.deliver) return yield* pick(commandId, threadId, now.hold, options);
-      return answer.why === "on-hold" ? yield* heldOnHold(threadId, options) : none;
-    }
-    if (
-      intent.despiteUnderWay !== true &&
-      (yield* readModel.unfinishedDeliveries(threadId)).length > 0
-    ) {
-      return none;
-    }
-    const { holdBack } = intent;
-    return yield* deliverNow(commandId, threadId, holdBack === undefined ? {} : { holdBack });
+    const holdBack = "holdBack" in report ? report.holdBack : undefined;
+    const options = holdBack === undefined ? {} : { holdBack };
+    const now = yield* standing(threadId);
+    const answer = Due.decide(report.cause, now);
+    if (answer.deliver) return yield* pick(commandId, threadId, now.hold, options);
+    if (answer.why === "on-hold") return yield* heldOnHold(threadId, options);
+    return { events: [], effects: [], held: [] as ReadonlyArray<string> };
   });
 
   /**

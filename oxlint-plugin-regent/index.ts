@@ -1,8 +1,8 @@
 /**
  * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
  * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts` and every rule in `rules/` but
- * regent's own `no-ben-in-copy`, `sender-through-verbs`, `attach-table-in-attach-area` and
- * `no-hand-written-qualified-name` are copied verbatim. The rules' tests keep t3code's cases but not
+ * regent's own `no-ben-in-copy`, `sender-through-verbs`, `attach-table-in-attach-area`,
+ * `no-hand-written-qualified-name` and `steer-fact-in-inbox` are copied verbatim. The rules' tests keep t3code's cases but not
  * its harness (see below).
  *
  * Deviations from t3code, each with its reason:
@@ -11,10 +11,12 @@
  * - It is a folder in the one regent package, not a workspace package with its own package.json,
  *   tsconfig.json, and `test` script. Its dependency (`@oxlint/plugins`) is a root devDependency,
  *   the root `tsconfig.json` typechecks it, and the root `vp test` config runs its tests.
- * - It adds four rules of its own: `no-ben-in-copy` (#140), copy never names Ben;
+ * - It adds five rules of its own: `no-ben-in-copy` (#140), copy never names Ben;
  *   `sender-through-verbs` (#641), only Verbs attaches an agent's credentials;
- *   `attach-table-in-attach-area` (#610), only the attach area reads the attach row; and
- *   `no-hand-written-qualified-name` (#619), text names a Thread through the label.
+ *   `attach-table-in-attach-area` (#610), only the attach area reads the attach row;
+ *   `no-hand-written-qualified-name` (#619), text names a Thread through the label; and
+ *   `steer-fact-in-inbox` (#632), only the inbox reads the harness fact behind the
+ *   one-while-idle rule.
  * - Rule tests run in-process through oxlint's `RuleTester` (`test/ruleTester.ts`, #297). t3code's
  *   `test/utils.ts` spawns oxlint once per case: here that was about 65 s of CI time, and it checked
  *   only the exit code and a regex over oxlint's text output. RuleTester checks each case's error
@@ -56,6 +58,7 @@ import preferCatchTags from "./rules/prefer-catch-tags.ts";
 import preferEffectFn from "./rules/prefer-effect-fn.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
 import senderThroughVerbs from "./rules/sender-through-verbs.ts";
+import steerFactInInbox from "./rules/steer-fact-in-inbox.ts";
 
 export default definePlugin({
   meta: {
@@ -79,5 +82,6 @@ export default definePlugin({
     "prefer-effect-fn": preferEffectFn,
     "require-suppression-reason": requireSuppressionReason,
     "sender-through-verbs": senderThroughVerbs,
+    "steer-fact-in-inbox": steerFactInInbox,
   },
 });
