@@ -13,6 +13,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import type { PayloadOf } from "../src/engine/Operation.ts";
 import type { ThreadDelegate } from "../src/threads/operations.ts";
@@ -1370,5 +1371,163 @@ describe("Workspaces across a daemon crash", () => {
         });
         expect(child.prompts).toHaveLength(1);
       }).pipe(Effect.scoped),
+  );
+});
+
+describe("a workspace that cannot be made archives as regent archive does (#620)", () => {
+  /**
+   * A project whose create and restore scripts hold the workspace while `held`, then fail while
+   * `failing`. Neither holds nor fails until told to.
+   */
+  const controlled = Effect.gen(function* () {
+    const bin = yield* tempStateDir;
+    const made = NodePath.join(bin, "made");
+    const release = NodePath.join(bin, "release");
+    const fail = NodePath.join(bin, "fail");
+    NodeFS.writeFileSync(release, "");
+    const hold = [
+      `touch ${made}`,
+      `while [ ! -e ${release} ]; do sleep 0.05; done`,
+      `if [ -e ${fail} ]; then echo 'disk quota exceeded' >&2; exit 3; fi`,
+    ];
+    const create = script(
+      bin,
+      "create.sh",
+      [
+        ...hold,
+        'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH" "$REGENT_WORKSPACE_BASE" >&2',
+        'echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
+      ].join("\n"),
+    );
+    const restore = script(bin, "restore.sh", hold.join("\n"));
+    const remove = script(bin, "remove.sh", 'git worktree remove "$REGENT_WORKSPACE_PATH"');
+    const fixture = yield* setupDelegate({
+      git: true,
+      config: "question_attention_after_seconds = 60\n",
+      project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "sh ${remove}"\nrestore = "sh ${restore}"\n`,
+    });
+    return {
+      fixture,
+      /** The next create or restore waits for `release`, then fails. */
+      holdAndFail: () => {
+        NodeFS.rmSync(made, { force: true });
+        NodeFS.rmSync(release);
+        NodeFS.writeFileSync(fail, "");
+      },
+      /** The create or restore script is running, and holds its effect, so a drain would hang. */
+      started: waitOutsideDaemon("the workspace script has started", () => NodeFS.existsSync(made)),
+      release: () => NodeFS.writeFileSync(release, ""),
+    };
+  });
+
+  const processesOf = (fixture: DelegateFixture, threadId: string) =>
+    fixture.pi.processes.filter((p) => p.spec.threadId === threadId);
+
+  it.effect(
+    "a failed restore ends the unarchived Thread's Messages, Requests, attention, and children",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, holdAndFail, started, release } = yield* controlled;
+        const { verbs, regent } = fixture;
+        const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
+        const id = settled.threadId;
+        yield* regent.archive(id);
+        expect((yield* regent.settled(id)).state).toBe("removed");
+        const before = processesOf(fixture, id).length;
+
+        holdAndFail();
+        const unarchiving = yield* verbs.human
+          .unarchive({ thread: { ref: id } })
+          .pipe(Effect.flip, Effect.forkScoped);
+        yield* started;
+        // While its workspace is made again, the Thread is live: it takes a Message and a child,
+        // and the child asks it a question that goes unanswered long enough to raise an item.
+        yield* verbs.human.send({ to: { ref: id }, body: "Then add tests." });
+        const kid = single(
+          (yield* verbs.human.delegate({
+            where: { project: "alpha" },
+            task: "Look around.",
+            name: "kid",
+            parent: { ref: id },
+          })).delegated,
+        );
+        // Its Request's send waits behind the restore, on the parent's queue; a Message wakes it.
+        yield* verbs.human.send({ to: { ref: kid.thread.id }, body: "Start." });
+        yield* fixture.drain({ held: 1 });
+        const kidProcess = processesOf(fixture, kid.thread.id)[0]!;
+        const kidLink = yield* fixture.linkOf(kidProcess);
+        yield* kidProcess.startTurn;
+        const asked = yield* kidLink.ask({ question: "Which branch?" });
+        const questionId = field(asked.text, "question_id")!;
+        yield* kidProcess.endTurn("completed", "I asked.");
+        yield* kidProcess.handled;
+        yield* fixture.drain({ advance: true, held: 1 });
+        const unanswered = () =>
+          regent
+            .attention()
+            .pipe(
+              Effect.map((items) => items.filter((item) => item.kind === "question-unanswered")),
+            );
+        expect(yield* unanswered()).toMatchObject([{ thread: "alpha/kid", resolvedAt: null }]);
+        expect((yield* regent.show(id)).recentMessages.map((m) => m.status)).toContain("pending");
+
+        release();
+        const failed = yield* Fiber.join(unarchiving);
+        expect(failed._tag).toBe("WorkspaceFailed");
+        yield* fixture.drain();
+
+        const shown = yield* regent.show(id);
+        expect(shown.archivedAt).not.toBeNull();
+        expect(shown.workspace).toMatchObject({ state: "failed" });
+        // Every Message waiting for it failed, as an archive fails its inbox.
+        const sinceUnarchive = shown.recentMessages.filter(
+          (m) => m.body !== "Work in your own checkout.",
+        );
+        expect(sinceUnarchive.length).toBeGreaterThan(0);
+        for (const message of sinceUnarchive) expect(message.status).toBe("failed");
+        expect(shown.deliveringIds).toEqual([]);
+        // Its child went with it, and the child's Request and question ended.
+        const kidShown = yield* regent.show(kid.thread.id);
+        expect(kidShown.archivedAt).not.toBeNull();
+        expect(yield* regent.request(kid.requestId)).toMatchObject({ state: "failed" });
+        expect(yield* regent.request(questionId)).toMatchObject({ state: "cancelled" });
+        expect(yield* unanswered()).toMatchObject([
+          { thread: "alpha/kid", resolvedAt: expect.any(String) },
+        ]);
+        // No process ran for it again, and the child's stopped.
+        yield* kidProcess.released;
+        expect(processesOf(fixture, id)).toHaveLength(before);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("a failed first create fails a Message sent while the workspace was being made", () =>
+    Effect.gen(function* () {
+      const { fixture, holdAndFail, started, release } = yield* controlled;
+      holdAndFail();
+      const delegated = yield* startDelegate(fixture, {
+        task: "Fix the parser.",
+        name: "impl",
+        isolation: "isolated",
+      });
+      const id = delegated.thread.id;
+      yield* started;
+      yield* fixture.verbs.human.send({ to: { ref: id }, body: "Look around first." });
+      release();
+      expect((yield* fixture.regent.settled(id)).state).toBe("failed");
+      yield* fixture.drain();
+
+      const shown = yield* fixture.regent.show(id);
+      expect(shown.archivedAt).not.toBeNull();
+      expect(shown.recentMessages.find((m) => m.body === "Look around first.")).toMatchObject({
+        status: "failed",
+      });
+      expect(shown.deliveringIds).toEqual([]);
+      // Its Request failed with the workspace's reason, as before.
+      expect(yield* fixture.regent.request(delegated.requestId)).toMatchObject({
+        state: "failed",
+        outcome: expect.stringContaining("Could not create the workspace for alpha/impl"),
+      });
+      expect(processesOf(fixture, id)).toEqual([]);
+    }).pipe(Effect.scoped),
   );
 });

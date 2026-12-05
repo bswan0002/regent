@@ -8,10 +8,14 @@
  * `apps/server/src/workspace/TaskFolders.ts`, commit 73c1866), so concurrent delegates never race
  * in one repo.
  *
- * A child whose workspace could not be made is archived here with `thread.archived` directly,
- * not through `thread.archive`: it never had a process, an inbox, or effects beyond the one
- * reporting. Its Request fails (`failUnstartedRequests`), told to its requester only in an `all`
- * batch, since the requester learns of it from the delegate itself (#149).
+ * A Thread whose workspace could not be made, at its birth or on its unarchive (#566), is
+ * archived by `workspace.created` through the archive cascade `regent archive` runs
+ * (`threads/archive.ts`, #620), in the transaction that records the failure and under the
+ * subtree's locks: while its workspace was being made, it could be sent Messages, asked
+ * questions, and given children. The delegate Request it was born to serve fails first
+ * (`failUnstartedRequests`) with the workspace's reason, told to its requester only in an `all`
+ * batch, since the requester learns of it from the delegate itself (#149); the cascade ends the
+ * rest as an archive does.
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -36,7 +40,7 @@ import {
 import { isEvent, newEvent } from "../engine/Event.ts";
 import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
 import { isThreadId } from "../threads/vocabulary.ts";
-import { ThreadArchived } from "../threads/ThreadsModule.ts";
+import { archiveOrder, archiveSubtree, subtreeLocks } from "../threads/archive.ts";
 import {
   anyOnDisk,
   Checkout,
@@ -284,38 +288,55 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           return { effects: [createEffect(threadId, payload.plan)] };
         }),
       ),
-      [WORKSPACE_CREATED]: command(WorkspaceCreated, ({ commandId, threadId, payload }, { now }) =>
-        Effect.gen(function* () {
-          if (threadId === undefined) return yield* reject("A workspace belongs to a Thread.");
-          const row = yield* rowOf(threadId);
-          // Reported once already, or never asked for: nothing to do.
-          if (row === undefined || row.workspace_state !== "creating") return {};
-          if (payload.outcome === "failed") {
-            const reason = `Could not create the workspace for ${label(row)}: ${payload.reason}`;
-            const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
-            yield* stage([
-              newEvent(WorkspaceFailed, { threadId, reason }),
-              ...failed.events,
-              ...(row.archived_at === null ? [newEvent(ThreadArchived, {})] : []),
-            ]);
-            return { effects: failed.effects };
-          }
-          const ready = newEvent(WorkspaceReady, {
-            threadId,
-            path: payload.path,
-            checkouts: payload.checkouts,
-          });
-          // Archived while it was being made: clean up what was made.
-          if (row.archived_at !== null) {
-            yield* stage([ready, newEvent(WorkspaceRemoving, { threadId })]);
-            return {
-              effects: [cleanupEffect(commandId, { threadId, force: false, explicit: false })],
-            };
-          }
-          const requests = yield* openIncoming(sql, threadId);
-          yield* stage([ready]);
-          return { effects: requests.flatMap((request) => sendRequest(request).effects) };
-        }),
+      [WORKSPACE_CREATED]: command(
+        WorkspaceCreated,
+        ({ commandId, threadId, payload }, { now }) =>
+          Effect.gen(function* () {
+            if (threadId === undefined) return yield* reject("A workspace belongs to a Thread.");
+            const row = yield* rowOf(threadId);
+            // Reported once already, or never asked for: nothing to do.
+            if (row === undefined || row.workspace_state !== "creating") return {};
+            if (payload.outcome === "failed") {
+              const reason = `Could not create the workspace for ${label(row)}: ${payload.reason}`;
+              const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
+              yield* stage([newEvent(WorkspaceFailed, { threadId, reason }), ...failed.events]);
+              // Archived while it was being made: that archive already ended the rest.
+              if (row.archived_at !== null) return { effects: failed.effects };
+              const archived = yield* archiveSubtree(sql, {
+                commandId,
+                now,
+                order: yield* archiveOrder(sql, row),
+                root: row,
+                rootReason: `${label(row)} was archived before it replied: its workspace could not be made.`,
+              });
+              return {
+                effects: [...failed.effects, ...archived.effects],
+                cancelPendingEffects: archived.cancel,
+              };
+            }
+            const ready = newEvent(WorkspaceReady, {
+              threadId,
+              path: payload.path,
+              checkouts: payload.checkouts,
+            });
+            // Archived while it was being made: clean up what was made.
+            if (row.archived_at !== null) {
+              yield* stage([ready, newEvent(WorkspaceRemoving, { threadId })]);
+              return {
+                effects: [cleanupEffect(commandId, { threadId, force: false, explicit: false })],
+              };
+            }
+            const requests = yield* openIncoming(sql, threadId);
+            yield* stage([ready]);
+            return { effects: requests.flatMap((request) => sendRequest(request).effects) };
+          }),
+        {
+          // A failure archives the Thread's subtree, as `thread.archive` does.
+          lockThreads: ({ threadId, payload }) =>
+            threadId === undefined || payload.outcome !== "failed"
+              ? Effect.succeed([])
+              : subtreeLocks(sql, threadId),
+        },
       ),
       [WORKSPACE_REMOVE]: command(WorkspaceRemove, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {

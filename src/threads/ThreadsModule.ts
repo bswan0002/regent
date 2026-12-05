@@ -6,15 +6,15 @@
  * section 5), so those follow #1's "Thread record". Archive follows t3code's order
  * (`apps/server/src/orchestration-v2/Orchestrator.ts:4704-4747`, commit 73c1866): refuse an already archived Thread, cancel
  * its pending effects in the same transaction, and refuse later commands on it. The archive
- * decider also calls headless's `archiveContribution` to cancel deliveries, fail the inbox, and
- * stop the process (ticket #4), so this module depends on headless openly (ticket #27). It refuses
- * an attached Thread, or one being attached (#9). It fails the open Requests the Thread was to
- * answer (#48) and cancels the questions it asked (#51) (`requests.ts` `endRequestsOnArchive`),
- * sparing the effects that deliver those endings, and asks for each archived Thread's own
- * isolated workspace's cleanup (#53, `workspaces.ts` `archiveCleanup`).
- * It cascades to the Thread's live children, depth first, in the same transaction (#50): each goes
- * through the one-Thread path, `archiveOne`, and the result lists every Thread archived, each
- * child before its parent. t3code archives one thread per command and stops a parent's delegates
+ * decider refuses an attached Thread, or one being attached (#9), then runs the archive cascade
+ * (`archive.ts`), which the workspaces module also runs for a Thread whose workspace could not be
+ * made (#620): headless's `archiveContribution` cancels deliveries, fails the inbox, and stops the
+ * process (ticket #4), so this module depends on headless openly (ticket #27); the open Requests
+ * the Thread was to answer fail (#48) and the questions it asked are cancelled (#51)
+ * (`requests.ts` `endRequestsOnArchive`), sparing the effects that deliver those endings; and
+ * each archived Thread's own isolated workspace is cleaned up (#53, `workspaces.ts`
+ * `archiveCleanup`). It cascades to the Thread's live children, depth first, in the same
+ * transaction (#50), and the result lists every Thread archived, each child before its parent. t3code archives one thread per command and stops a parent's delegates
  * with `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`); regent archives the subtree
  * in one transaction, so a restart never leaves a live child under an archived parent.
  *
@@ -101,11 +101,7 @@ import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type Fleet, fleetStream } from "../fleet/fleetStream.ts";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
-import {
-  archiveContribution,
-  type FailedMessage,
-  settingsContribution,
-} from "../headless/HeadlessModule.ts";
+import { settingsContribution } from "../headless/HeadlessModule.ts";
 import * as Accounts from "../headless/accounts.ts";
 import * as Decisions from "../headless/decisions.ts";
 import * as Inbox from "../headless/inbox.ts";
@@ -126,22 +122,18 @@ import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.t
 import { Checkout, decodeCheckouts, isCheckoutOf, planWorkspace } from "../workspaces/providers.ts";
 import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
 import {
-  archiveCleanup,
   keptCause,
   startEffect,
   unarchiveWorkspace,
-  WORKSPACE_CREATE_EFFECT,
-  WORKSPACE_RESTORE_EFFECT,
-  WORKSPACE_START_EFFECT,
   type WorkspaceState,
 } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { closeTui, endWaiting } from "../attach/detach.ts";
 import { decodeLayout } from "../attach/Layout.ts";
-import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { liveDescendants, refuseUnlessDescendant } from "./tree.ts";
+import { archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { attachedAgentBlock } from "../attach/agentAttach.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import { ThreadUnsettled } from "./unsettled.ts";
@@ -374,8 +366,6 @@ export const ThreadCreated = eventDefinition("thread.created", {
 const ThreadRenamed = eventDefinition("thread.renamed", {
   payload: Schema.Struct({ name: Schema.String }),
 });
-/** The workspaces module also archives a child whose workspace could not be made. */
-export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
 /** `regent unarchive` (#566): the Thread is live again. */
 const ThreadUnarchived = eventDefinition("thread.unarchived", { payload: Schema.Struct({}) });
 /** `regent settle` (#511): the Thread is done for now, and the default views leave it out. */
@@ -1054,70 +1044,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * Archives one Thread, for `thread.archive` to commit with the rest of its cascade (#50): its
-   * headless part, the Requests it leaves open, and the attention items it caused. `root` is the
-   * Thread the user archived. It stages its events, so a later Thread's reads see a Request it ended
-   * as ended. Each event and effect names its Thread.
-   */
-  const archiveOne = Effect.fn("ThreadsModule.archiveOne")(function* (
-    commandId: string,
-    now: number,
-    thread: ThreadRow,
-    root: ThreadRow,
-  ) {
-    const id = thread.thread_id;
-    const key = id === root.thread_id ? commandId : `${commandId}:${id}`;
-    const headless = yield* archiveContribution(sql, readModel, id, key);
-    // A Request it can no longer answer ends, and its requester hears why (#44, story 35).
-    // A requester archived in this same cascade takes nothing.
-    const ended = yield* Requests.endRequestsOnArchive(
-      sql,
-      commandId,
-      now,
-      id,
-      id === root.thread_id
-        ? `${thread.project}/${thread.name} was archived before it replied.`
-        : `${thread.project}/${thread.name} was archived with ${root.project}/${root.name}, above it, before it replied.`,
-    );
-    // Its causes went with it. Messages it sent the user stay until they read them.
-    const resolved = yield* resolveAttention(
-      sql,
-      {
-        threadId: id,
-        kinds: [
-          "adapter-mismatch",
-          "headless-failure",
-          "effect-failed",
-          "dialog-cancelled",
-          "session-held",
-          "lost-session",
-          "approval-expired",
-          "directory-missing",
-          "turn-failed",
-        ],
-      },
-      "The Thread was archived.",
-    );
-    const stamp = <A extends { readonly threadId?: string | null }>(item: A): A =>
-      item.threadId === undefined ? { ...item, threadId: id } : item;
-    // Its own isolated workspace is removed if nothing would be lost, else kept (#53).
-    const workspace = archiveCleanup(key, thread);
-    yield* stage(
-      [
-        newEvent(ThreadArchived, {}),
-        ...headless.events,
-        ...resolved,
-        ...ended.events,
-        ...workspace.events,
-      ].map(stamp),
-    );
-    return {
-      effects: [...headless.effects, ...ended.effects, ...workspace.effects].map(stamp),
-      failedMessages: headless.failedMessages,
-    };
-  });
-
-  /**
    * What keeps `archive --if-idle` from archiving these Threads (#174). Attachment counts only
    * when the archive may not close the TUI (#513), and never for `settle` (#511): a settled
    * Thread keeps its TUI. An attached Thread the human typed in since `humanTypedSince` counts
@@ -1768,44 +1694,21 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   : `Archiving ${row.project}/${row.name} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.${force}`,
               );
             }
-            const effects: Array<NewEffect> = [];
-            const failedMessages: Array<FailedMessage> = [];
-            for (const thread of order) {
-              const one = yield* archiveOne(commandId, now, thread, row);
-              effects.push(...one.effects);
-              failedMessages.push(...one.failedMessages);
-            }
+            const archived = yield* archiveSubtree(sql, { commandId, now, order, root: row });
             return {
-              effects,
-              // Its Replies and failures still reach their requesters.
-              cancelPendingEffects: {
-                reason: "Thread archived.",
-                threadIds: ids,
-                // A workspace being made finishes, so its cleanup sees all of it (#53), and so
-                // does a pre-start hook, as a post- hook does.
-                spareEffectTypes: [
-                  Requests.REQUEST_SEND_EFFECT,
-                  WORKSPACE_START_EFFECT,
-                  WORKSPACE_CREATE_EFFECT,
-                  WORKSPACE_RESTORE_EFFECT,
-                  HOOK_RUN_EFFECT,
-                ],
-              },
+              effects: archived.effects,
+              cancelPendingEffects: archived.cancel,
               result: {
                 outcome: "archived",
                 archived: order.map((thread) => toView({ ...thread, archived_at: now }, settings)),
-                failedMessages,
+                failedMessages: archived.failedMessages,
                 busy: [],
               } satisfies ArchiveResult,
             };
           }),
         {
           lockThreads: ({ threadId }) =>
-            threadId === undefined
-              ? Effect.succeed([])
-              : liveDescendants(sql, threadId).pipe(
-                  Effect.map((rows) => [threadId, ...rows.map((thread) => thread.thread_id)]),
-                ),
+            threadId === undefined ? Effect.succeed([]) : subtreeLocks(sql, threadId),
         },
       ),
       // Settle (#511) is a flag on one live Thread: it never cascades, stops nothing, fails

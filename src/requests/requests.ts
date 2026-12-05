@@ -229,10 +229,11 @@ export const sendRequest = (request: RequestRow): Planned => ({
 });
 
 /**
- * Fails a Thread's open Requests for a delegate whose workspace could not be made: no Thread
- * remains to serve them (#44, story 107; #149). The caller already got the failure as the
+ * Fails the delegate Request a Thread was born to serve when its workspace could not be made: no
+ * Thread remains to serve it (#44, story 107; #149). The caller already got the failure as the
  * delegate's result, so it is not told again, except in an `all` batch: there the ending counts
  * toward completion and goes out with the batch's other endings, so the batch arrives whole.
+ * A question asked of the Thread is the archive's to end (#620).
  */
 export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")(function* (
   sql: SqlClient.SqlClient,
@@ -243,6 +244,7 @@ export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")
 ) {
   const planned: Planned = { events: [], effects: [] };
   for (const request of yield* openIncoming(sql, threadId)) {
+    if (request.kind !== "delegate") continue;
     const ended = yield* endRequest(sql, commandId, now, {
       request,
       state: "failed",
