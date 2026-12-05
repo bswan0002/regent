@@ -1,6 +1,6 @@
 # Delegate and walk away
 
-Hand a task to a new Thread, leave, and come back to its answer in your [inbox](../reference/glossary.md#inbox). This guide assumes you have a [project](../reference/glossary.md#project), as in [Your first Thread](../get-started/first-thread.md). [Messages, Requests, and delegation](../concepts/messages-and-delegation.md) explains the terms.
+Hand a task to a new Thread, leave, and come back to its answer in your [inbox](../reference/glossary.md#inbox). This guide assumes you have a [project](../reference/glossary.md#project), as in [Your first Thread](../get-started/first-thread.md). [Delegation](../concepts/delegation.md) explains the terms.
 
 ## 1. Pick a role
 
