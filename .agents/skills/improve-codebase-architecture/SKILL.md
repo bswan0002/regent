@@ -1,6 +1,6 @@
 ---
 name: improve-codebase-architecture
-description: Improve a codebase's architecture: survey it for deepening refactors, then grill through the one picked.
+description: "Improve a codebase's architecture: survey it for deepening refactors, then grill through the one picked."
 ---
 
 # Improve Codebase Architecture

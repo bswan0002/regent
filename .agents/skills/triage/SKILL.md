@@ -1,6 +1,6 @@
 ---
 name: triage
-description: Triage raw issues: find what needs it, categorise, verify, label, and write agent briefs.
+description: "Triage raw issues: find what needs it, categorise, verify, label, and write agent briefs."
 ---
 
 # Triage
