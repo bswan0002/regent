@@ -64,6 +64,7 @@ describe("the pi adapter extension", () => {
         ["regent_cancel", "direct"],
         ["regent_stop", "direct"],
         ["regent_fail", "direct"],
+        ["regent_wait", "direct"],
       ]);
       yield* pi.emit("session_start");
       expect(pi.notices).toEqual([]);

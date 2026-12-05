@@ -40,7 +40,7 @@ A Request ends replied, failed, or cancelled, even if the Thread serving it dies
 
 ## The Wake budget stops runaway loops
 
-The Wake budget limits how many times Messages from other Threads can wake a Thread before you next speak to it. Replies don't count.
+The Wake budget limits how many times Messages from other Threads can wake a Thread before you next speak to it. Replies don't count, and neither does the Message that says a Thread's wait has ended.
 
 When the budget runs out, new Messages wait in the Thread's inbox, and you get an [attention item](../reference/glossary.md#attention-item). It refills when you speak to the Thread or a Thread above it, by a Message or in its TUI. Set its size with `wake_budget` in the [config file](../reference/config.md).
 

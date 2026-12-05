@@ -1018,6 +1018,31 @@ const attachmentsRoot = Effect.gen(function* () {
   yield* sql`ALTER TABLE attachments ADD COLUMN root TEXT`;
 });
 
+/**
+ * Waits (#710): a command regent runs for a Thread until it exits. `pid` is the one its start
+ * captured, null until recorded; `ending` and `exit_code` say how it ended, once it has.
+ */
+const waits = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE waits (
+      wait_id TEXT PRIMARY KEY,
+      thread_id TEXT NOT NULL,
+      command_json TEXT NOT NULL,
+      cwd TEXT NOT NULL,
+      dir TEXT NOT NULL,
+      log_path TEXT NOT NULL,
+      status_path TEXT NOT NULL,
+      pid INTEGER,
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER,
+      ending TEXT CHECK (ending IN ('exited', 'timed-out', 'cancelled', 'lost')),
+      exit_code INTEGER
+    )
+  `;
+  yield* sql`CREATE INDEX waits_pending ON waits (thread_id) WHERE ended_at IS NULL`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1053,4 +1078,5 @@ export const migrations = {
   "32_attachments_layout_failed": attachmentsLayoutFailed,
   "33_attachments_layout_opened": attachmentsLayoutOpened,
   "34_attachments_root": attachmentsRoot,
+  "35_waits": waits,
 };

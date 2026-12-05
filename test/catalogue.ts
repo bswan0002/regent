@@ -13,6 +13,7 @@ import * as Hooks from "../src/hooks/operations.ts";
 import * as Projects from "../src/projects/operations.ts";
 import * as Requests from "../src/requests/operations.ts";
 import * as Threads from "../src/threads/operations.ts";
+import * as Waits from "../src/waits/operations.ts";
 import * as Workspaces from "../src/workspaces/operations.ts";
 
 const operations = [
@@ -73,6 +74,7 @@ const operations = [
   Workspaces.WorkspaceRemove,
   Workspaces.WorkspaceFind,
   Workspaces.WorkspaceSettled,
+  Waits.WaitStart,
 ] as const;
 
 type Operations = (typeof operations)[number];

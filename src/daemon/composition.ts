@@ -17,6 +17,8 @@ import { makeHooksModule } from "../hooks/HooksModule.ts";
 import { makeProjectsModule } from "../projects/ProjectsModule.ts";
 import { makeRequestsModule } from "../requests/RequestsModule.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
+import { makeProcessWaitRunner, type WaitRunner } from "../waits/WaitRunner.ts";
+import { makeWaitsModule } from "../waits/WaitsModule.ts";
 import { testRunnerPid } from "./runnerWatch.ts";
 import {
   makeWorkspacesModule,
@@ -30,6 +32,8 @@ export interface DaemonPorts {
   readonly layout: LayoutExecutor;
   /** Runs hook commands (ADR-0015). */
   readonly hooks: HookRunner;
+  /** Runs the commands Threads wait on (#710). */
+  readonly waits: WaitRunner;
   /** The workspace command timeout and extra command environment. */
   readonly workspaces?: Omit<WorkspacesModuleOptions, "configDir">;
 }
@@ -44,6 +48,7 @@ export interface DaemonModuleSet {
   readonly requests: ModuleFactory;
   readonly workspaces: ModuleFactory;
   readonly hooks: ModuleFactory;
+  readonly waits: ModuleFactory;
   readonly projects: ModuleFactory;
 }
 
@@ -70,6 +75,7 @@ export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
     requests: makeRequestsModule({ configDir, harnesses }),
     workspaces: makeWorkspacesModule({ configDir, ...ports.workspaces }),
     hooks: makeHooksModule({ configDir, runner: ports.hooks }),
+    waits: makeWaitsModule({ configDir, harnesses, runner: ports.waits }),
     projects: makeProjectsModule({ configDir }),
   };
 };
@@ -84,11 +90,12 @@ export const moduleList = (set: DaemonModuleSet): ReadonlyArray<ModuleFactory> =
   set.requests,
   set.workspaces,
   set.hooks,
+  set.waits,
   set.projects,
 ];
 
 /**
- * The production ports: Rex, real hook processes, and every built-in driver. A test Daemon, one
+ * The production ports: Rex, real hook and wait processes, and every built-in driver. A test Daemon, one
  * a test run starts (`runnerWatch.ts`), leaves the person's Rex apps showing what they show (#535).
  */
 export const productionPorts = async (configDir: string): Promise<DaemonPorts> => ({
@@ -96,4 +103,5 @@ export const productionPorts = async (configDir: string): Promise<DaemonPorts> =
   harnesses: await loadHarnessRegistry(),
   layout: makeRexLayout({ apps: testRunnerPid(process.env) === undefined }),
   hooks: processHookRunner,
+  waits: makeProcessWaitRunner(),
 });
