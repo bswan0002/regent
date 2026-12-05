@@ -11,7 +11,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { WaitEnding as WaitEndingSchema } from "./waits.ts";
@@ -71,16 +70,28 @@ export interface WaitRunner {
 const TAIL_LINES = 20;
 /** The most of the log's end read for the tail. */
 const TAIL_BYTES = 16_384;
-/** How often a pid this process did not spawn is checked, after a replay. */
-const PID_POLL = Duration.seconds(1);
+/** How often a pid this process did not spawn is checked, after a restart or a replay. */
+const PID_POLL_MS = 1_000;
 
 /**
- * Runs as `sh -c WRAPPER regent-wait <status file> <command> <args…>`. `env` runs the command as
- * a program, so a shell builtin such as `exit` cannot end the wrapper before it records the status.
- * The status is written whole, then renamed into place.
+ * A pause on the wall clock, not the daemon's `Clock`: the process it waits on runs in real time,
+ * and a test's TestClock, which nothing advances for a forked watch, must not hold it still.
+ */
+const pidPollPause = Effect.callback<void>((resume) => {
+  // @effect-diagnostics-next-line globalTimersInEffect:off -- Wall-clock on purpose, as the doc above says.
+  const timer = setTimeout(() => resume(Effect.void), PID_POLL_MS);
+  return Effect.sync(() => clearTimeout(timer));
+});
+
+/**
+ * Runs as `sh -c WRAPPER regent-wait <status file> <pid file> <command> <args…>`. The wrapper
+ * records its own pid first, so a daemon that stops before it writes the pid file still leaves the
+ * pid for a replay. `env` runs the command as a program, so a shell builtin such as `exit` cannot
+ * end the wrapper before it records the status. Each file is written whole, then renamed into place.
  */
 const WRAPPER = [
-  'S=$1; shift; /usr/bin/env -- "$@"',
+  `S=$1; P=$2; shift 2; printf '%s' "$$" > "$P.part" && mv -f "$P.part" "$P"`,
+  '/usr/bin/env -- "$@"',
   "c=$?",
   `printf '%s\\n' "$c" > "$S.part" && mv -f "$S.part" "$S"`,
   'exit "$c"',
@@ -126,6 +137,29 @@ const alive = (pid: number) => {
   }
 };
 
+/**
+ * Whether the live process `pid` is still this wait's wrapper, whose argv names the wait's status
+ * file. A daemon that was down while the command ended may find its pid reused by another
+ * process (#717): that process is no wait's, so the watch must not wait on it. This checks the
+ * recorded pid; it never looks a process up by name (AGENTS.md).
+ */
+const runsWait = (pid: number, statusPath: string) => {
+  try {
+    const args = NodeChildProcess.execFileSync(
+      "/bin/ps",
+      ["-ww", "-o", "args=", "-p", String(pid)],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+    return args.includes(statusPath);
+  } catch {
+    // `ps` exits 1 when the pid is gone; any other failure keeps the pid's own word.
+    return alive(pid);
+  }
+};
+
 /** The process runner. Its children are kept so a watch of one it spawned hears its exit. */
 export const makeProcessWaitRunner = (): WaitRunner => {
   const children = new Map<string, NodeChildProcess.ChildProcess>();
@@ -137,6 +171,18 @@ export const makeProcessWaitRunner = (): WaitRunner => {
       if (command === undefined || command === "") {
         return Effect.fail(new WaitStartFailed({ reason: "The command is empty." }));
       }
+      // Started before: never again, even if its working directory has gone since.
+      const startedBefore = () => {
+        const pid = readNumber(files.pid);
+        return pid === undefined
+          ? Effect.fail(
+              new WaitStartFailed({
+                reason: "Regent started it before but did not record its pid.",
+              }),
+            )
+          : Effect.succeed({ pid });
+      };
+      if (NodeFS.existsSync(files.log)) return startedBefore();
       if (!NodeFS.existsSync(spawn.cwd)) {
         return Effect.fail(
           new WaitStartFailed({ reason: `Its working directory ${spawn.cwd} is missing.` }),
@@ -147,27 +193,17 @@ export const makeProcessWaitRunner = (): WaitRunner => {
         NodeFS.mkdirSync(spawn.dir, { recursive: true });
         log = NodeFS.openSync(files.log, "wx");
       } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
-          return Effect.fail(
-            new WaitStartFailed({ reason: `Regent could not create its log: ${String(error)}` }),
-          );
-        }
-        // Started before: never again.
-        const pid = readNumber(files.pid);
-        return pid === undefined
-          ? Effect.fail(
-              new WaitStartFailed({
-                reason: "Regent started it before but did not record its pid.",
-              }),
-            )
-          : Effect.succeed({ pid });
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") return startedBefore();
+        return Effect.fail(
+          new WaitStartFailed({ reason: `Regent could not create its log: ${String(error)}` }),
+        );
       }
       return Effect.callback<{ readonly pid: number }, WaitStartFailed>((resume) => {
         let child: NodeChildProcess.ChildProcess;
         try {
           child = NodeChildProcess.spawn(
             "/bin/sh",
-            ["-c", WRAPPER, "regent-wait", files.status, ...spawn.argv],
+            ["-c", WRAPPER, "regent-wait", files.status, files.pid, ...spawn.argv],
             { cwd: spawn.cwd, env: spawn.env, detached: true, stdio: ["ignore", log, log] },
           );
         } catch (error) {
@@ -203,7 +239,13 @@ export const makeProcessWaitRunner = (): WaitRunner => {
     const child = children.get(wait.waitId);
     if (child === undefined) {
       return Effect.gen(function* () {
-        while (alive(wait.pid)) yield* Effect.sleep(PID_POLL);
+        // A pid another process has taken since is as gone as the wait's own. Its wrapper
+        // writes the status just before it exits, so a status file ends the watch too, before
+        // the pid can be taken between two polls.
+        const { status } = waitFiles(wait.dir);
+        if (alive(wait.pid) && runsWait(wait.pid, status)) {
+          while (alive(wait.pid) && !NodeFS.existsSync(status)) yield* pidPollPause;
+        }
         return { signal: null as NodeJS.Signals | null };
       });
     }

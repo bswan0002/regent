@@ -31,6 +31,7 @@ import {
   stage,
 } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
+import type { EffectStatus } from "../engine/Outbox.ts";
 import { hookEnv } from "../env.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Inbox from "../headless/inbox.ts";
@@ -52,6 +53,8 @@ import {
 const WAIT_SPAWN_EFFECT = "wait.spawn";
 const WAIT_SPAWNED = "wait.spawned";
 const WAIT_END = "wait.end";
+const SPAWN_PREFIX = "wait-spawn:";
+const spawnEffectId = (waitId: string) => `${SPAWN_PREFIX}${waitId}`;
 
 const WaitSpawnedCommand = commandOperation(WAIT_SPAWNED, {
   payload: WaitSpawned.payload,
@@ -170,8 +173,32 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
     return undefined;
   });
 
+  /**
+   * At daemon start (#717), takes up each pending wait again without starting its command: a
+   * wait with a pid is watched, and the watch reads its status file or polls the pid. A wait
+   * whose spawn is still in the outbox is left to the spawn's replay. One with neither ends lost.
+   */
+  const recover = Effect.gen(function* () {
+    const rows = yield* sql<WaitRow & { readonly spawn_status: EffectStatus | null }>`
+      SELECT waits.*, effect_outbox.status AS spawn_status
+      FROM waits
+      LEFT JOIN effect_outbox ON effect_outbox.effect_id = ${SPAWN_PREFIX} || waits.wait_id
+      WHERE waits.ended_at IS NULL
+    `;
+    for (const row of rows) {
+      if (row.pid !== null) yield* watch(row, row.pid);
+      else if (row.spawn_status !== "pending" && row.spawn_status !== "running") {
+        yield* report(row)({
+          ending: { kind: "lost", detail: "Regent lost it before it recorded its process." },
+          tail: "",
+        }).pipe(Effect.forkIn(scope));
+      }
+    }
+  }).pipe(Effect.orDie);
+
   return {
     name: "waits",
+    recover,
     commands: {
       [WAIT_START]: command(WaitStart, ({ threadId, payload }) =>
         Effect.gen(function* () {
@@ -207,7 +234,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
           return {
             effects: [
               {
-                id: `wait-spawn:${waitId}`,
+                id: spawnEffectId(waitId),
                 type: WAIT_SPAWN_EFFECT,
                 threadId: queueOf(threadId),
                 payload: { waitId },
