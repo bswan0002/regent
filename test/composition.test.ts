@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { composeDaemon, moduleList, productionPorts } from "../src/daemon/composition.ts";
 import * as Database from "../src/daemon/Database.ts";
+import { outlivingTypes } from "../src/engine/Engine.ts";
 import {
   DaemonEngine,
   DaemonRoot,
@@ -71,6 +72,13 @@ const isOperation = (value: unknown): value is { readonly kind: string; readonly
   "name" in value &&
   typeof value.name === "string";
 
+/** The modules production builds, from its own ports. */
+const productionModules = Effect.gen(function* () {
+  const world = yield* makeWorld();
+  const ports = yield* Effect.promise(() => productionPorts(world.configDir));
+  return yield* build(moduleList(composeDaemon(ports)));
+});
+
 const namesOf = (factories: ReadonlyArray<ModuleFactory>) =>
   build(factories).pipe(Effect.map((modules) => modules.map((module) => module.name)));
 
@@ -115,9 +123,7 @@ describe("the command catalogue", () => {
 
   it.effect("declares an operation for every command, query, and stream production serves", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld();
-      const ports = yield* Effect.promise(() => productionPorts(world.configDir));
-      const modules = yield* build(moduleList(composeDaemon(ports)));
+      const modules = yield* productionModules;
       const handlers = modules.flatMap((module) => [
         ...Object.entries(module.commands ?? {}),
         ...Object.entries(module.queries ?? {}),
@@ -158,6 +164,42 @@ describe("the command catalogue", () => {
         "wake.budget.reset",
         "workspace.remove",
       ]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("the effect types an attach or an archive spares", () => {
+  it.effect("are those whose module declares they outlive it", () =>
+    Effect.gen(function* () {
+      const modules = yield* productionModules;
+      const effects = new Map(modules.flatMap((module) => Object.entries(module.effects ?? {})));
+      const outliving = outlivingTypes(effects);
+
+      expect(outliving.attach.toSorted()).toEqual([
+        "attach.after-start",
+        "headless.release",
+        "hook.run",
+        "request.stall-watch",
+        "workspace.create",
+        "workspace.restore",
+      ]);
+      expect(outliving.archive.toSorted()).toEqual([
+        "attach.after-start",
+        "attach.open",
+        "attach.open-timeout",
+        "attach.watch",
+        "headless.yield",
+        "hook.run",
+        "request.send",
+        "workspace.create",
+        "workspace.restore",
+        "workspace.start",
+      ]);
+      for (const [type, handler] of effects) {
+        for (const reason of Object.values(handler.outlives ?? {})) {
+          expect(reason, type).not.toBe("");
+        }
+      }
     }).pipe(Effect.scoped),
   );
 });

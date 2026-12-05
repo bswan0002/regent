@@ -126,10 +126,11 @@ export interface Decision<Result = never> {
     /** Leave running effects alone: cancel only those not yet claimed. */
     readonly pendingOnly?: boolean;
     /**
-     * Types to leave running: effects that act for other Threads, such as delivering a Reply
-     * the Thread already gave to its requester (#48).
+     * An attach's or an archive's cancel: it leaves the effect types that declare they outlive
+     * it (`EffectHandler.outlives`), such as delivering a Reply the Thread already gave to its
+     * requester (#48).
      */
-    readonly spareEffectTypes?: ReadonlyArray<string>;
+    readonly spareWhatOutlives?: CancelOccasion;
     readonly reason: string;
   };
   /** What the client gets back. Stored with the receipt so a replay returns the same value. */
@@ -259,8 +260,17 @@ export interface ClaimedEffect<P = unknown> {
   readonly attempt: number;
 }
 
+/** A cancel of a Thread's pending effects that spares what outlives it (`EffectHandler.outlives`). */
+export type CancelOccasion = "attach" | "archive";
+
 export interface EffectHandler {
   readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
+  /**
+   * Each occasion the effect type outlives, with why: an attach or an archive of its Thread
+   * cancels the Thread's pending and running effects but these. The module that owns the type
+   * declares it, so no other module keeps a list of types to spare (#581, #639).
+   */
+  readonly outlives?: { readonly [O in CancelOccasion]?: string };
   /**
    * Process-bound effects act on a live harness process (deliver, steer, interrupt, answer an
    * approval). After a daemon crash they are cancelled, not re-run. Others are replay-safe and
@@ -411,6 +421,7 @@ export const effect = <A>(
   payload: Schema.Codec<A, any, never, never>,
   options: {
     readonly processBound: boolean;
+    readonly outlives?: EffectHandler["outlives"];
     readonly execute: (
       effect: ClaimedEffect<A>,
     ) => Effect.Effect<FollowUp | Again<A> | void, unknown>;
@@ -418,6 +429,7 @@ export const effect = <A>(
 ): EffectHandler => ({
   decodePayload: Schema.decodeUnknownEffect(payload),
   processBound: options.processBound,
+  ...(options.outlives === undefined ? {} : { outlives: options.outlives }),
   execute: options.execute as EffectHandler["execute"],
 });
 

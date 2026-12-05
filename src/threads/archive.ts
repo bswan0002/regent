@@ -22,22 +22,14 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { ATTACH_ENDING_EFFECT_TYPES } from "../attach/AttachModule.ts";
 import * as Phase from "../attach/phase.ts";
 import { resolveAttention } from "../attention/attention.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type NewEffect, stage } from "../engine/Module.ts";
 import { archiveContribution, type FailedMessage } from "../headless/HeadlessModule.ts";
 import * as ReadModel from "../headless/readModel.ts";
-import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import * as Requests from "../requests/requests.ts";
-import {
-  archiveCleanup,
-  WORKSPACE_CREATE_EFFECT,
-  WORKSPACE_RESTORE_EFFECT,
-  WORKSPACE_START_EFFECT,
-  type WorkspaceRow,
-} from "../workspaces/workspaces.ts";
+import { archiveCleanup, type WorkspaceRow } from "../workspaces/workspaces.ts";
 import { liveDescendants } from "./tree.ts";
 
 /** Staged only by the archive cascade below. */
@@ -75,9 +67,9 @@ export const archiveOrder = Effect.fn("archive.archiveOrder")(function* <R exten
 });
 
 /**
- * Ends the attach of each descendant in `order`, as the Daemon (#651), and returns the effect
- * types `archiveSubtree`'s cancellation must spare so each runs to its end. The root's attach
- * waits for the failed workspace, and `workspace.failed` ends it (#581).
+ * Ends the attach of each descendant in `order`, as the Daemon (#651). The effects that carry a
+ * closing attach to its end outlive the archive. The root's attach waits for the failed workspace,
+ * and `workspace.failed` ends it (#581).
  */
 export const endDescendantAttaches = Effect.fn("archive.endDescendantAttaches")(function* (
   sql: SqlClient.SqlClient,
@@ -85,20 +77,17 @@ export const endDescendantAttaches = Effect.fn("archive.endDescendantAttaches")(
   root: ArchiveRow,
 ) {
   const phases = Phase.make(sql);
-  let closing = false;
   for (const thread of order) {
     if (thread.thread_id === root.thread_id) continue;
     const s = yield* phases.snapshot(thread.thread_id);
     if (s === undefined) continue;
-    const ending = Phase.end(
+    const { events } = Phase.end(
       s,
       { requestedBy: "daemon" },
       "its Thread was archived before its TUI opened",
     );
-    closing ||= ending.ending === "closing";
-    yield* stage(ending.events.map((event) => ({ ...event, threadId: thread.thread_id })));
+    yield* stage(events.map((event) => ({ ...event, threadId: thread.thread_id })));
   }
-  return closing ? ATTACH_ENDING_EFFECT_TYPES : [];
 });
 
 /**
@@ -184,8 +173,6 @@ export const archiveSubtree = Effect.fn("archive.archiveSubtree")(function* (
     readonly order: ReadonlyArray<ArchiveRow>;
     readonly root: ArchiveRow;
     readonly rootReason?: string;
-    /** More effect types for the cancellation to spare, from `endDescendantAttaches`. */
-    readonly spare?: ReadonlyArray<string>;
   },
 ) {
   const readModel = ReadModel.make(sql);
@@ -205,16 +192,7 @@ export const archiveSubtree = Effect.fn("archive.archiveSubtree")(function* (
     cancel: {
       reason: "Thread archived.",
       threadIds: input.order.map((thread) => thread.thread_id),
-      // Its Replies and failures still reach their requesters. A workspace being made finishes,
-      // so its cleanup sees all of it (#53), and so does a pre-start hook, as a post- hook does.
-      spareEffectTypes: [
-        Requests.REQUEST_SEND_EFFECT,
-        WORKSPACE_START_EFFECT,
-        WORKSPACE_CREATE_EFFECT,
-        WORKSPACE_RESTORE_EFFECT,
-        HOOK_RUN_EFFECT,
-        ...(input.spare ?? []),
-      ],
+      spareWhatOutlives: "archive" as const,
     },
   };
 });

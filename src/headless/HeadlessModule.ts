@@ -2492,6 +2492,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [HEADLESS_DELIVER_EFFECT]: deliveryEffect("prompt"),
       [HEADLESS_RELEASE_EFFECT]: effect(ReleasePayload, {
         processBound: false,
+        outlives: { attach: "A delayed Message's timer (#388) outlasts the handoff." },
         execute: ({ threadId, payload }) =>
           Effect.succeed(
             threadId === undefined ? undefined : { type: MESSAGE_RELEASE, threadId, payload },
@@ -2600,6 +2601,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // Thread stays headless.
       [HEADLESS_YIELD_EFFECT]: effect(YieldPayload, {
         processBound: true,
+        outlives: {
+          archive:
+            "A failed workspace's archive asks a descendant's TUI to close, and the handoff's end ends the attach (#651).",
+        },
         execute: Effect.fn("HeadlessModule.executeYield")(function* ({ threadId, payload }) {
           if (threadId === undefined) return;
           const signal = yieldSignal(payload.attachId);
