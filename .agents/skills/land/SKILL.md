@@ -11,18 +11,19 @@ You land your own PR: you wait for its checks, fix what goes red, and merge it. 
 
 1. Note the time: you give up 2 hours from now.
 
-2. Run `.agents/skills/land/land.sh <pr>` in the foreground, with a Bash timeout of 600000. It returns within about 9 minutes. Keep your turn open the whole time: a turn that ends becomes your Reply (#558), so waiting in the background or ending the turn to wait sends your Reply before the PR has merged.
+2. Start the wait: call `regent_wait` with `command: [".agents/skills/land/land.sh", "<pr>"]` and `timeout` set to what is left of your 2 hours, then end your turn. The wait holds your Reply, and its end wakes you with land.sh's exit code and output. Answer any Message that wakes you before then and end that turn too. Without Regent (no `regent_wait`), run `LAND_WAIT=540 .agents/skills/land/land.sh <pr>` in the foreground with a Bash timeout of 600000 instead.
 
-3. Act on its exit code, then go back to step 2 unless the code ends the loop:
+3. Act on the exit code, then go back to step 2 unless the code ends the loop:
 
    | Code | Means | You |
    | --- | --- | --- |
    | 0 | merged; it prints the merge commit | Reply (step 4). |
-   | 75 | checks still running, or a `gh` call did not answer in time | Run it again. |
+   | 75 | checks still running, or a `gh` call did not answer in time | Start the wait again. |
    | 1 | red; it names each failed check and its log URL | Read the log (`gh run view <run-id> --log-failed`), fix, commit, push. This is one red round. |
    | 3 | the PR conflicts with its base | `git fetch origin`, merge `origin/<base>` in (`gh pr view <pr> --json baseRefName`), resolve, run the tests the conflict touched, push. |
    | 4 | closed without merging | Reply stuck. |
-   | 2 | `gh` failed or refused the merge; it prints `gh`'s reason | If the reason is transient (the head or base moved, a network error), run it again. Otherwise Reply stuck with the reason. |
+   | 2 | `gh` failed or refused the merge; it prints `gh`'s reason | If the reason is transient (the head or base moved, a network error), start the wait again. Otherwise Reply stuck with the reason. |
+   | none | the wait timed out, was lost, or was cancelled | Lost: start the wait again. Timed out: your 2 hours are up. Cancelled: Reply stuck with the cancel's reason. |
 
    You're stuck, and Reply so, after a 4, an unresolvable 2, a third red round, a conflict you can't resolve with confidence, or 2 hours.
 

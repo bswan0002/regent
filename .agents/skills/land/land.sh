@@ -1,26 +1,33 @@
 #!/bin/sh
-# land.sh <pr>: wait for the PR's checks to pass, squash-merge it, and read back that it MERGED.
+# land.sh [--no-merge] <pr>: wait for the PR's checks to pass, squash-merge it, and read back that
+# it MERGED. With --no-merge it stops at green: it exits 0 and prints the head it found green.
 # Safe to run again at any point. Exit codes (the land skill's SKILL.md says what each asks of you):
-#   0 merged     gh reports the PR MERGED; prints the merge commit
+#   0 merged     gh reports the PR MERGED; prints the merge commit (--no-merge: every check passed)
 #   1 red        a check failed; prints each failed check and its log URL
 #   2 gh error   a gh read failed, or gh refused the merge, or the merge did not read back MERGED
 #   3 conflict   the PR conflicts with its base
 #   4 closed     the PR was closed without merging
 #   64 usage     no PR number given
 #   75 pending   checks still running when the wait ran out, or a gh call did not answer in time
-# LAND_WAIT (seconds, default 540) bounds the wait and LAND_GH_TIMEOUT (seconds, default 45) each
-# gh call, so the script ends within LAND_WAIT + LAND_GH_TIMEOUT + 2s and a foreground call fits a
-# 10-minute Bash timeout. LAND_POLL (seconds, default 30) is the time between reads.
+# LAND_WAIT (seconds, default 6600) bounds the wait and LAND_GH_TIMEOUT (seconds, default 45) each
+# gh call, so the script ends within LAND_WAIT + LAND_GH_TIMEOUT + 2s: by default, inside a Regent
+# wait's 2-hour timeout, so it reports 75 itself rather than being killed. LAND_POLL (seconds,
+# default 30) is the time between reads.
 set -u
 
+merge=yes
+if [ "${1:-}" = --no-merge ]; then
+  merge=
+  shift
+fi
 pr=${1:-}
 case "$pr" in
   '' | *[!0-9]*)
-    echo "usage: land.sh <pr-number>" >&2
+    echo "usage: land.sh [--no-merge] <pr-number>" >&2
     exit 64
     ;;
 esac
-wait=${LAND_WAIT:-540}
+wait=${LAND_WAIT:-6600}
 poll=${LAND_POLL:-30}
 gh_limit=${LAND_GH_TIMEOUT:-45}
 
@@ -136,6 +143,10 @@ while :; do
         exit 2
         ;;
     esac
+    if [ -z "$running" ] && [ -z "$merge" ]; then
+      printf 'green #%s %s\n' "$pr" "$head"
+      exit 0
+    fi
     if [ -z "$running" ]; then
       # --match-head-commit: merge exactly the commit whose checks passed. Never --delete-branch:
       # wt removes the branch with the worktree when the worker is archived.
