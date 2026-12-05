@@ -688,9 +688,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
    * The fleet: Threads in project order, then by creation, and every open attention item. `regent
    * list`, `regent_threads`, and the `fleet` stream all read it, so they never disagree (#44).
    * Archived Threads are left out unless asked for, except one with an open attention item, such
-   * as a kept workspace (#53): what waits on the user stays in sight. A settled Thread is live, so
-   * it is in the fleet: a client that hides it does so through `scopeFleet` (`fleet/scope.ts`,
-   * #686), and the archive's wait for a TUI to close sees it (#689).
+   * as a kept workspace (#53): what waits on the user stays in sight. Settled ones are live, so
+   * they stay: clients hide them (`scopeFleet`), and the archive's wait for a TUI needs them (#689).
    */
   const fleetOf = Effect.fn("ThreadsModule.fleetOf")(function* (
     settings: Config.DaemonSettings,

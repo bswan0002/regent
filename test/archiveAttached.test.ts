@@ -136,8 +136,8 @@ describe("the user's regent archive of an attached Thread", () => {
       // its first fleet subscription reads, which it reads only while it still waits.
       let archives = 0;
       const resent = yield* Deferred.make<"archived again">();
-      const readOn = yield* Deferred.make<"read on">();
-      const firstRead = yield* Deferred.make<void>();
+      const nextEventRead = yield* Deferred.make<"next event read">();
+      const snapshotRead = yield* Deferred.make<void>();
       let subscriptions = 0;
       const counting: DaemonClient = {
         ...client,
@@ -154,8 +154,8 @@ describe("the user's regent archive of an attached Thread", () => {
           return stream.pipe(
             Stream.tap(() =>
               ++read === 1
-                ? Deferred.succeed(firstRead, undefined)
-                : Deferred.succeed(readOn, "read on"),
+                ? Deferred.succeed(snapshotRead, undefined)
+                : Deferred.succeed(nextEventRead, "next event read"),
             ),
           );
         },
@@ -165,11 +165,11 @@ describe("the user's regent archive of an attached Thread", () => {
         .pipe(Effect.forkScoped);
 
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
-      yield* Deferred.await(firstRead);
+      yield* Deferred.await(snapshotRead);
       // A change to the fleet that leaves the archive's wait as it was.
       yield* verbs.human.rename({ thread: { ref: lead.id }, name: "boss" });
-      expect(yield* Effect.raceFirst(Deferred.await(resent), Deferred.await(readOn))).toBe(
-        "read on",
+      expect(yield* Effect.raceFirst(Deferred.await(resent), Deferred.await(nextEventRead))).toBe(
+        "next event read",
       );
       expect(archives).toBe(1);
       yield* wrapper.exited(0);
