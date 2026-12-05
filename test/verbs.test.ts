@@ -35,18 +35,28 @@ const running = (fixture: DelegateFixture, name: string) =>
     return { thread, process, verbs: fixture.verbs.of(process) };
   });
 
-/** The user's verbs on `client`, recording the name of each query they ask, in order. */
-const recordingQueries = (client: DaemonClient) => {
+/** The user's verbs on `client`, recording the name of each command and query they send, in order. */
+const recordingHuman = (client: DaemonClient) => {
+  const dispatched: Array<string> = [];
   const queried: Array<string> = [];
   const recording: DaemonClient = {
     ...client,
+    dispatch: (operation, payload, options) =>
+      Effect.suspend(() => {
+        dispatched.push(operation.name);
+        return client.dispatch(operation, payload, options);
+      }),
     query: (operation, input) =>
       Effect.suspend(() => {
         queried.push(operation.name);
         return client.query(operation, input);
       }),
   };
-  return { verbs: Verbs.make({ kind: "human" }, () => Effect.succeed(recording)), queried };
+  return {
+    verbs: Verbs.make({ kind: "human" }, () => Effect.succeed(recording)),
+    dispatched,
+    queried,
+  };
 };
 
 /** A speaker's verbs whose every connect dies: a call that fails first never reaches it. */
@@ -84,7 +94,7 @@ describe("The path", () => {
         where: { project: "alpha" },
         name: "target",
       });
-      const { verbs, queried } = recordingQueries(fixture.client);
+      const { verbs, queried } = recordingHuman(fixture.client);
       const sent = yield* verbs.command(
         MessageSend,
         { body: "From you." },
@@ -397,20 +407,6 @@ const noTuiSessions = (pi: FakeDriverOptions = {}) =>
       ),
     drivers: ({ pi }) => ({ pi: pi.driver }),
   });
-
-/** The user's verbs on `client`, recording the name of each command they dispatch, in order. */
-const recordingHuman = (client: DaemonClient) => {
-  const dispatched: Array<string> = [];
-  const recording: DaemonClient = {
-    ...client,
-    dispatch: (operation, payload, options) =>
-      Effect.suspend(() => {
-        dispatched.push(operation.name);
-        return client.dispatch(operation, payload, options);
-      }),
-  };
-  return { verbs: Verbs.make({ kind: "human" }, () => Effect.succeed(recording)), dispatched };
-};
 
 describe("The create verb", () => {
   it.effect(

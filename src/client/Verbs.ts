@@ -374,8 +374,14 @@ type CarriesSender<P> = P extends unknown
     : false
   : never;
 
-/** Nothing for an operation that carries the sender; `never`, which refuses it, for any other. */
-type SenderGuard<P> = [CarriesSender<P>] extends [true] ? unknown : never;
+/**
+ * Nothing for an operation that carries the sender; `never`, which refuses it, for any other. An
+ * operation widened to the catalogue's base type has an `any` payload, and is refused too.
+ */
+type SenderGuard<P> = 0 extends 1 & P ? never : [CarriesSender<P>] extends [true] ? unknown : never;
+
+/** Nothing for a query whose input takes a Thread id; `never`, which refuses it, for any other. */
+type ThreadIdGuard<I> = 0 extends 1 & I ? never : "threadId" extends keyof I ? unknown : never;
 
 /** A payload or input as its caller gives it: without the sender, which the path adds. */
 export type Unsent<P> = P extends unknown ? Omit<P, "from"> : never;
@@ -440,7 +446,7 @@ export interface Path<E, R> {
       input: Unsent<InputOf<Op>>,
     ): Effect.Effect<Sent<ResultOf<Op>, undefined>, PathError<undefined> | E, R>;
     <Op extends QueryOperation>(
-      operation: Op & SenderGuard<InputOf<Op>>,
+      operation: Op & SenderGuard<InputOf<Op>> & ThreadIdGuard<InputOf<Op>>,
       input: Unaddressed<Unsent<InputOf<Op>>>,
       thread: ThreadReference,
     ): Effect.Effect<
@@ -585,6 +591,16 @@ const defined = <T extends object>(fields: T) =>
 const withCommandId = (commandId: string | undefined) =>
   commandId === undefined ? {} : { commandId };
 
+/** `fields` with the speaker's sender in place of any `from` its caller left in. */
+const withSender = (fields: object, sender: { readonly from?: AgentCredentials }) => {
+  const { from: _left, ...rest } = fields as { readonly from?: unknown };
+  return { ...rest, ...sender };
+};
+
+/** A path call's result, with the Thread its reference resolved to when it had one. */
+const withThread = <Result>(result: Result, thread: ThreadView | undefined) =>
+  thread === undefined ? { result } : { thread, result };
+
 /**
  * `connect` is how a verb reaches the daemon, given what the speaker says in `hello`: once per
  * verb, so the CLI connects (or starts the daemon) only after the speaker is allowed, and an
@@ -660,24 +676,26 @@ export const make = <E = never, R = never>(
       const from = yield* sender;
       const client = yield* daemon;
       if (address === undefined) return { from, client };
-      if ("threadId" in address) return { from, client, threadId: address.threadId };
+      if ("reference" in address) {
+        const { reference } = address;
+        const thread = yield* resolve(client, reference, reference.where === undefined);
+        return { from, client, threadId: thread.id, thread };
+      }
       // Only an agent passes the check above.
       if ("own" in address && speaker.kind === "agent") {
         return { from, client, threadId: speaker.threadId };
       }
-      const { reference } = address as { readonly reference: ThreadReference };
-      const thread = yield* resolve(client, reference, reference.where === undefined);
-      return { from, client, threadId: thread.id, thread };
+      return { from, client, threadId: (address as { readonly threadId: string }).threadId };
     }).pipe(Effect.withSpan("Verbs.reach")) as never;
 
   const command: Path<E, R>["command"] = (operation, payload, options = {}) =>
     Effect.flatMap(reach(options.to), ({ from, client, threadId, thread }) =>
       Effect.map(
-        client.dispatch(operation, { ...payload, ...from } as PayloadOf<typeof operation>, {
+        client.dispatch(operation, withSender(payload, from) as PayloadOf<typeof operation>, {
           ...(threadId === undefined ? {} : { threadId }),
           ...withCommandId(options.commandId),
         }),
-        (result) => (thread === undefined ? { result } : { thread, result }),
+        (result) => withThread(result, thread),
       ),
     ) as never;
 
@@ -691,11 +709,10 @@ export const make = <E = never, R = never>(
       ({ from, client, threadId, thread }) =>
         Effect.map(
           client.query(operation, {
+            ...withSender(input, from),
             ...(threadId === undefined ? {} : { threadId }),
-            ...input,
-            ...from,
           }),
-          (result) => (thread === undefined ? { result } : { thread, result }),
+          (result) => withThread(result, thread),
         ),
     )) as never;
 
