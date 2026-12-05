@@ -31,17 +31,19 @@ const piTurn = (process: FakeProcess, text: string) =>
 /** A pi parent, idle, with a pi child that has received its Request and has an adapter. */
 const family = (fixture: DelegateFixture) =>
   Effect.gen(function* () {
-    const lead = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
-      .thread;
-    const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
-    const leadLink = yield* fixture.linkOf(leadProcess);
+    const lead = (yield* fixture.world.verbs.human.create({
+      where: { project: "alpha" },
+      name: "lead",
+    })).thread;
+    const leadProcess = yield* fixture.world.wake(fixture.world.pi, lead.id);
+    const leadLink = yield* fixture.world.linkOf(leadProcess);
     const delegated = yield* leadLink.delegate({ task: "Fix the login bug.", name: "worker" });
     const requestId = field(delegated.text, "request_id")!;
     yield* piTurn(leadProcess, "Delegated.");
     const worker = yield* fixture.regent.show("worker");
-    const workerProcess = yield* fixture.processOf(fixture.pi, worker.id);
+    const workerProcess = yield* fixture.world.processOf(fixture.world.pi, worker.id);
     expect(workerProcess.prompts).toHaveLength(1);
-    const workerLink = yield* fixture.linkOf(workerProcess);
+    const workerLink = yield* fixture.world.linkOf(workerProcess);
     return { lead, leadProcess, leadLink, requestId, worker, workerProcess, workerLink };
   });
 
@@ -58,13 +60,13 @@ const askAndEnd = (
     const asked = yield* link.ask({ question });
     yield* process.endTurn("completed", finalText);
     yield* process.handled;
-    yield* fixture.drain();
+    yield* fixture.world.drain();
     return { id: field(asked.text, "question_id")!, text: asked.text };
   });
 
 const unanswered = (fixture: DelegateFixture) =>
-  fixture.regent
-    .attention()
+  fixture.world.regent
+    .attention(true)
     .pipe(Effect.map((items) => items.filter((item) => item.kind === "question-unanswered")));
 
 describe("Questions", () => {
@@ -108,7 +110,7 @@ describe("Questions", () => {
         });
         yield* f.leadProcess.endTurn("completed", "Answered worker.");
         yield* f.leadProcess.handled;
-        yield* fixture.drain();
+        yield* fixture.world.drain();
 
         expect(f.workerProcess.prompts).toHaveLength(2);
         expect(f.workerProcess.prompts[1]).toBe(
@@ -125,7 +127,7 @@ describe("Questions", () => {
         });
 
         yield* piTurn(f.workerProcess, "Fixed the OAuth login.");
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(f.leadProcess.prompts).toHaveLength(3);
         expect(f.leadProcess.prompts[2]).toContain("Fixed the OAuth login.");
         expect((yield* fixture.regent.request(f.requestId)).state).toBe("replied");
@@ -141,7 +143,10 @@ describe("Questions", () => {
         const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which port?");
         expect(f.leadProcess.prompts).toHaveLength(2);
 
-        const human = yield* fixture.verbs.human.answer({ questionId: asked.id, answer: "8080." });
+        const human = yield* fixture.world.verbs.human.answer({
+          questionId: asked.id,
+          answer: "8080.",
+        });
         expect(human).toEqual({ questionId: asked.id, child: "alpha/worker" });
         const late = yield* f.leadLink.answer({ question_id: asked.id, answer: "3000." });
         expect(late).toEqual({
@@ -149,11 +154,11 @@ describe("Questions", () => {
           text: `Question ${asked.id} was already answered by the human.`,
         });
         const again = yield* rejected(
-          fixture.verbs.human.answer({ questionId: asked.id, answer: "9090." }),
+          fixture.world.verbs.human.answer({ questionId: asked.id, answer: "9090." }),
         );
         expect(again.error.message).toBe(`Question ${asked.id} was already answered by you.`);
 
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(f.workerProcess.prompts).toHaveLength(2);
         expect(f.workerProcess.prompts[1]).toBe(
           `[regent: the human answered your question ${asked.id} ("Which port?"). The answer follows.]\n\n8080.`,
@@ -166,11 +171,11 @@ describe("Questions", () => {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
       const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which ports?");
-      const { json } = makeCli({ root: fixture.root, stateDir: fixture.stateDir });
+      const { json } = makeCli({ root: fixture.world.root, stateDir: fixture.world.stateDir });
 
       const answered = yield* json(["answer", asked.id, "-"], { stdin: "8080\n9090" });
       expect(answered).toEqual({ questionId: asked.id, child: "alpha/worker" });
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(f.workerProcess.prompts[1]).toBe(
         `[regent: the human answered your question ${asked.id} ("Which ports?"). The answer follows.]\n\n8080\n9090`,
       );
@@ -182,12 +187,12 @@ describe("Questions", () => {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
       const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which port?");
-      const other = (yield* fixture.verbs.human.create({
+      const other = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "other",
       })).thread;
-      const otherProcess = yield* fixture.wake(fixture.pi, other.id);
-      const otherLink = yield* fixture.linkOf(otherProcess);
+      const otherProcess = yield* fixture.world.wake(fixture.world.pi, other.id);
+      const otherLink = yield* fixture.world.linkOf(otherProcess);
       const refused = yield* otherLink.answer({ question_id: asked.id, answer: "1." });
       expect(refused).toMatchObject({ isError: true });
       expect(refused.text).toContain(`No Request ${asked.id} that you sent or serve`);
@@ -208,12 +213,12 @@ describe("Questions", () => {
       const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which port?");
       expect(f.leadProcess.prompts).toHaveLength(2);
       yield* piTurn(f.leadProcess, "Thinking about it.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(yield* unanswered(fixture)).toEqual([]);
 
       // The question's timer is an effect due in 60 seconds: the drain moves the clock to it, and
       // the summary names the time that passed.
-      yield* fixture.drain({ advance: true });
+      yield* fixture.world.drain({ advance: true });
       const [item, ...others] = yield* unanswered(fixture);
       expect(others).toEqual([]);
       expect(item).toMatchObject({
@@ -223,11 +228,11 @@ describe("Questions", () => {
         resolvedAt: null,
       });
       // The user is notified, as for any new attention item.
-      expect(fixture.notifier.items).toContainEqual(
+      expect(fixture.world.notifier.items).toContainEqual(
         expect.objectContaining({ kind: "question-unanswered" }),
       );
 
-      yield* fixture.verbs.human.answer({ questionId: asked.id, answer: "8080." });
+      yield* fixture.world.verbs.human.answer({ questionId: asked.id, answer: "8080." });
       const [resolved] = yield* unanswered(fixture);
       expect(resolved).toMatchObject({ resolution: "The question was answered." });
     }).pipe(Effect.scoped),
@@ -240,12 +245,12 @@ describe("Questions", () => {
       const first = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "First?");
       expect(f.leadProcess.prompts).toHaveLength(2);
       yield* piTurn(f.leadProcess, "Not now.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(yield* unanswered(fixture)).toEqual([]);
 
       // The first question spent the parent's only wake; the second is held.
-      yield* fixture.verbs.human.send({ to: { ref: f.worker.id }, body: "Ask again." });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: f.worker.id }, body: "Ask again." });
+      yield* fixture.world.drain();
       expect(f.workerProcess.prompts).toHaveLength(2);
       const second = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Second?");
       const items = yield* unanswered(fixture);
@@ -263,13 +268,13 @@ describe("Questions", () => {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
       // The parent is mid-turn, waiting on the user's approval.
-      yield* fixture.verbs.human.send({ to: { ref: f.lead.id }, body: "Write the file." });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: f.lead.id }, body: "Write the file." });
+      yield* fixture.world.drain();
       expect(f.leadProcess.prompts).toHaveLength(2);
       yield* f.leadProcess.startTurn;
       yield* f.leadProcess.requestApproval({ requestId: "toolu_1", tool: "Write", input: {} });
       yield* f.leadProcess.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect((yield* fixture.regent.show(f.lead.id)).approvals).toHaveLength(1);
 
       // Its child sees it blocked, and is not woken for it.
@@ -294,7 +299,7 @@ describe("Questions", () => {
       yield* f.workerProcess.startTurn;
       yield* f.workerProcess.requestApproval({ requestId: "toolu_9", tool: "Bash", input: {} });
       yield* f.workerProcess.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect((yield* fixture.regent.show(f.worker.id)).approvals).toHaveLength(1);
       const listed = yield* f.leadLink.threads;
       expect(listed.text).toContain(
@@ -307,13 +312,13 @@ describe("Questions", () => {
   it.effect("a parentless Thread's question goes to the user at once, and they answer it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const solo = (yield* fixture.verbs.human.create({
+      const solo = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "solo",
       })).thread;
-      const process = yield* fixture.wake(fixture.pi, solo.id);
+      const process = yield* fixture.world.wake(fixture.world.pi, solo.id);
       expect(process.spec.hasParent).toBeFalsy();
-      const link = yield* fixture.linkOf(process);
+      const link = yield* fixture.world.linkOf(process);
       const asked = yield* askAndEnd(fixture, process, link, "Ship it?");
       expect(field(asked.text, "to")).toBe("the human (you have no parent)");
       // regent_request names the stored `human` responder as the human too.
@@ -327,8 +332,8 @@ describe("Questions", () => {
       expect(item!.summary).toBe(
         `alpha/solo asked you a question (${asked.id}) that is still unanswered, because it was asked of you: Ship it?`,
       );
-      yield* fixture.verbs.human.answer({ questionId: asked.id, answer: "Yes." });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.answer({ questionId: asked.id, answer: "Yes." });
+      yield* fixture.world.drain();
       expect(process.prompts).toHaveLength(2);
       expect(process.prompts[1]).toBe(
         `[regent: the human answered your question ${asked.id} ("Ship it?"). The answer follows.]\n\nYes.`,
@@ -345,7 +350,7 @@ describe("Questions", () => {
       const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which port?");
       expect(f.leadProcess.prompts).toHaveLength(2);
       yield* piTurn(f.leadProcess, "Later.");
-      const result = yield* fixture.regent.archive(f.lead.id);
+      const result = yield* fixture.world.regent.archive(f.lead.id);
       expect(result.archived.map((thread) => thread.name)).toEqual(["worker", "lead"]);
       expect((yield* fixture.regent.request(asked.id)).state).toBe("cancelled");
       expect(yield* unanswered(fixture)).toEqual([]);
@@ -359,7 +364,7 @@ describe("Questions", () => {
       const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which port?");
       expect(f.leadProcess.prompts).toHaveLength(2);
       yield* piTurn(f.leadProcess, "Later.");
-      const result = yield* fixture.dispatch("thread.stop", {}, f.lead.id);
+      const result = yield* fixture.world.dispatch("thread.stop", {}, f.lead.id);
       // The child, stopped first, cancels the question it asked. The parent's part of the stop
       // reads it as ended, so it is no Request the parent served.
       expect(result).toMatchObject({ cancelled: [f.requestId] });
@@ -375,9 +380,9 @@ describe("Questions", () => {
       const fixture = yield* setupDelegate({ config: "question_attention_after_seconds = 60\n" });
       const f = yield* family(fixture);
       const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which port?");
-      yield* fixture.drain({ advance: true });
+      yield* fixture.world.drain({ advance: true });
       expect(yield* unanswered(fixture)).toHaveLength(1);
-      yield* fixture.regent.archive(f.worker.id);
+      yield* fixture.world.regent.archive(f.worker.id);
       expect(yield* fixture.regent.request(asked.id)).toMatchObject({ state: "cancelled" });
       const [item] = yield* unanswered(fixture);
       expect(item!.resolution).toBe("The question was cancelled.");
@@ -393,7 +398,10 @@ describe("Questions across a daemon crash", () => {
   it.effect("a question's timer survives a crash, and the user can still answer it", () =>
     Effect.gen(function* () {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
-      const options = { dirs, config: "question_attention_after_seconds = 60\n" };
+      const options = {
+        ...dirs,
+        config: "question_attention_after_seconds = 60\n",
+      };
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
       const first = yield* setupDelegate(options).pipe(Scope.provide(scope));
       const f = yield* family(first).pipe(Scope.provide(scope));
@@ -404,15 +412,15 @@ describe("Questions across a daemon crash", () => {
       const next = yield* setupDelegate(options);
 
       // The restarted daemon keeps the question's timer: the drain moves the clock to it.
-      yield* next.drain({ advance: true });
+      yield* next.world.drain({ advance: true });
       const items = yield* unanswered(next);
       expect(items).toHaveLength(1);
       expect(items[0]!.summary).toContain(
         `(${asked.id}) that is still unanswered, because nobody answered it in 1 minute`,
       );
-      yield* next.verbs.human.answer({ questionId: asked.id, answer: "8080." });
-      yield* next.drain();
-      const worker = next.pi.processes.findLast((p) => p.spec.threadId === f.worker.id);
+      yield* next.world.verbs.human.answer({ questionId: asked.id, answer: "8080." });
+      yield* next.world.drain();
+      const worker = next.world.pi.processes.findLast((p) => p.spec.threadId === f.worker.id);
       expect(worker?.prompts).toHaveLength(1);
       expect(worker!.prompts[0]).toContain(`answered your question ${asked.id}`);
     }).pipe(Effect.scoped),
@@ -427,7 +435,7 @@ describe("The answer verb", () => {
       const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which port?");
       expect(f.leadProcess.prompts).toHaveLength(2);
 
-      const lead = fixture.verbs.of(f.leadProcess);
+      const lead = fixture.world.verbs.of(f.leadProcess);
       const answered = yield* lead.answer({ questionId: asked.id, answer: "8080." });
       expect(answered).toEqual({ questionId: asked.id, child: "alpha/worker" });
       expect(yield* fixture.regent.request(asked.id)).toMatchObject({
@@ -437,7 +445,7 @@ describe("The answer verb", () => {
       });
       // The user's later answer is the daemon's rejection, worded for the user.
       const late = yield* rejected(
-        fixture.verbs.human.answer({ questionId: asked.id, answer: "1." }),
+        fixture.world.verbs.human.answer({ questionId: asked.id, answer: "1." }),
       );
       expect(late.error.message).toBe(`Question ${asked.id} was already answered by alpha/lead.`);
     }).pipe(Effect.scoped),
@@ -450,11 +458,11 @@ describe("The answer verb", () => {
         const fixture = yield* setupDelegate();
         const f = yield* family(fixture);
         const asHuman = yield* Effect.flip(
-          fixture.verbs.human.answer({ questionId: f.requestId, answer: "Yes." }),
+          fixture.world.verbs.human.answer({ questionId: f.requestId, answer: "Yes." }),
         );
         expect(asHuman).toMatchObject({ _tag: "NoSuchQuestion", reference: f.requestId });
         const asLead = yield* Effect.flip(
-          fixture.verbs.of(f.leadProcess).answer({ questionId: f.requestId, answer: "Yes." }),
+          fixture.world.verbs.of(f.leadProcess).answer({ questionId: f.requestId, answer: "Yes." }),
         );
         expect(asLead).toMatchObject({ _tag: "NoSuchQuestion", reference: f.requestId });
         expect((yield* fixture.regent.request(f.requestId)).state).toBe("open");
@@ -470,7 +478,7 @@ describe("The answer verb", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const missing = yield* rejected(
-        fixture.verbs.human.answer({ questionId: "q-1", answer: "x" }),
+        fixture.world.verbs.human.answer({ questionId: "q-1", answer: "x" }),
       );
       expect(missing.error.message).toBe("No Request q-1.");
     }).pipe(Effect.scoped),

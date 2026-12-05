@@ -20,15 +20,12 @@ import {
 import type { LayoutRequest } from "../src/attach/Layout.ts";
 import { type Claimed, claimHere, type ClaimOptions } from "../src/attach/wrapper.ts";
 import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
-import type { HookRunner } from "../src/hooks/HookRunner.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
-import type { Versions } from "../src/protocol.ts";
 import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { readOutsideDaemon } from "./realWait.ts";
-import type { CodexHome } from "./scriptedCodex.ts";
-import { makeWorld, nextCommandId, type SettleScript, type WorldOptions } from "./world.ts";
+import { makeWorld, nextCommandId, type WorldOptions } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
@@ -163,19 +160,25 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
   };
 };
 
-export interface AttachSetupOptions extends FakeDriverOptions {
-  /** Where each Claude session's transcript is (`WorldOptions`). */
-  readonly transcriptOf?: (sessionRef: string) => string;
-  /** Transcript tips from the start (`WorldOptions`). */
-  readonly transcriptTips?: Readonly<Record<string, number>>;
-  /** Directories from an earlier daemon, for restart tests. Fresh ones by default. */
-  readonly dirs?: { readonly root: string; readonly stateDir: string };
+/**
+ * World options pass through as they are, but for those the scenario sets: the project file, the
+ * drivers, and the harness's fake driver options, which are `driver`.
+ */
+export interface AttachSetupOptions extends Omit<
+  WorldOptions,
+  "projects" | "drivers" | "pi" | "claude" | "codex"
+> {
   /**
    * The project's harness. Defaults to pi. Claude's Turn ledger comes from hooks. Codex's TUI
    * shares the headless process (#60).
    */
   readonly harness?: "pi" | "claude" | "codex";
-  /** The TUI command line the harness gives attach. Defaults to its registry entry's. */
+  /** Options for the project's harness's fake driver. */
+  readonly driver?: FakeDriverOptions;
+  /**
+   * The TUI command line the harness gives attach, applied after `definitions`. Defaults to its
+   * registry entry's.
+   */
   readonly tui?: HarnessAttach["command"];
   /** Appended to the project file. */
   readonly projectToml?: string;
@@ -183,24 +186,6 @@ export interface AttachSetupOptions extends FakeDriverOptions {
   readonly noModel?: boolean;
   /** Top-level keys of the project file, such as its `layout`. */
   readonly projectKeys?: string;
-  /** A smaller engine stream buffer (`WorldOptions`). */
-  readonly streamBuffer?: number;
-  /** Extra lines for `config.toml`. */
-  readonly config?: string;
-  /** Runs hooks for real (`world.ts`). The fake runner by default. */
-  readonly hookRunner?: HookRunner;
-  /** Plays an older or newer daemon (`WorldOptions`). */
-  readonly versions?: Versions;
-  /** The settle verdicts from the start (`WorldOptions`). */
-  readonly settle?: SettleScript;
-  /** Codex's queue and rollouts (`WorldOptions`). */
-  readonly codexHome?: CodexHome;
-  /** Changes the registry entries (`WorldOptions`), before `tui` applies. */
-  readonly definitions?: WorldOptions["definitions"];
-  /** Changes composed modules in place (`WorldOptions`). */
-  readonly instrument?: WorldOptions["instrument"];
-  /** Plays a daemon run from this root (`WorldOptions`). */
-  readonly daemonRoot?: string;
 }
 
 /**
@@ -211,58 +196,33 @@ export interface AttachSetupOptions extends FakeDriverOptions {
 export const tuiCommand = (name: string) => expect.stringMatching(new RegExp(`^(/.+/)?${name}$`));
 
 export const setupAttach = ({
-  config,
-  hookRunner,
-  versions,
+  harness = "pi",
+  driver,
+  tui,
+  projectToml,
   noModel,
+  projectKeys,
   ...options
 }: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
-    const harness = options.harness ?? "pi";
     const model = harness === "claude" ? CLAUDE_MODEL : harness === "codex" ? CODEX_MODEL : MODEL;
     const world = yield* makeWorld({
-      ...(options.dirs === undefined ? {} : options.dirs),
+      ...options,
       projects: {
-        alpha: `rex_session = "alpha-rex"\n${options.projectKeys ?? ""}[defaults]\nharness = "${harness}"\n${noModel === true ? "" : `model = "${model}"\n`}${options.projectToml ?? ""}`,
+        alpha: `rex_session = "alpha-rex"\n${projectKeys ?? ""}[defaults]\nharness = "${harness}"\n${noModel === true ? "" : `model = "${model}"\n`}${projectToml ?? ""}`,
       },
-      [harness]: options,
-      ...(config === undefined ? {} : { config }),
-      ...(hookRunner === undefined ? {} : { hookRunner }),
-      ...(versions === undefined ? {} : { versions }),
-      ...(options.transcriptOf === undefined ? {} : { transcriptOf: options.transcriptOf }),
-      ...(options.transcriptTips === undefined ? {} : { transcriptTips: options.transcriptTips }),
-      ...(options.settle === undefined ? {} : { settle: options.settle }),
-      ...(options.codexHome === undefined ? {} : { codexHome: options.codexHome }),
-      ...(options.streamBuffer === undefined ? {} : { streamBuffer: options.streamBuffer }),
-      ...(options.instrument === undefined ? {} : { instrument: options.instrument }),
-      ...(options.daemonRoot === undefined ? {} : { daemonRoot: options.daemonRoot }),
+      ...(driver === undefined ? {} : { [harness]: driver }),
       drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
       definitions: (builtIn) =>
         (options.definitions?.(builtIn) ?? builtIn).map((definition) =>
-          options.tui !== undefined &&
-          definition.name === harness &&
-          definition.attach !== undefined
-            ? { ...definition, attach: { ...definition.attach, command: options.tui } }
+          tui !== undefined && definition.name === harness && definition.attach !== undefined
+            ? { ...definition, attach: { ...definition.attach, command: tui } }
             : definition,
         ),
     });
     const fake = world[harness];
-    const { layout, query } = world;
+    const { layout } = world;
     const alpha = world.dir("alpha");
-    const show = world.regent.show;
-    /**
-     * Queries, and the daemon commands no verb runs. Verbs run through `verbs` (#249): as the user,
-     * `verbs.human`; as a Thread, `verbs.of(process)`.
-     */
-    const regent = {
-      query,
-      peek: world.regent.peek,
-      archive: world.regent.archive,
-      show,
-      /** Open attention items. */
-      attention: world.regent.attention(),
-      messages: world.regent.messages,
-    };
     const human = world.verbs.human;
 
     /** A Thread with a headless process that has run one turn and is idle. */
@@ -386,25 +346,18 @@ export const setupAttach = ({
         yield* pi.emit("session_start", { reason: "startup" });
         yield* readOutsideDaemon(
           "the pi extension's adapter registers with the daemon over its own socket",
-          regent.show(threadId),
+          world.regent.show(threadId),
           (detail) => detail.attach?.adapter === true,
         );
         return { wrapper, pi, tui };
       });
 
     return {
+      world,
+      /** The fake driver of the project's harness. */
       fake,
-      setTranscriptTip: world.setTranscriptTip,
-      settleWith: world.settleWith,
-      codexHome: world.codexHome,
-      layout,
-      regent,
-      verbs: world.verbs,
-      client: world.client,
-      notifier: world.notifier,
+      alpha,
       idleThread,
-      processOf: world.processOf,
-      linkOf: world.linkOf,
       wrapperFor,
       here,
       attachRunning,
@@ -414,15 +367,6 @@ export const setupAttach = ({
         makeExtension(env)(pi.api);
         return pi;
       },
-      socketPath: world.socketPath,
-      hooks: world.hooks,
-      dispatch: world.dispatch,
-      query: world.query,
-      subscribe: world.subscribe,
-      drain: world.drain,
-      configDir: world.configDir,
-      alpha,
-      dirs: { root: world.root, stateDir: world.stateDir },
     };
   });
 
@@ -430,10 +374,10 @@ export const setupAttach = ({
 export const setupFamily = (options: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
     const fixture = yield* setupAttach(options);
-    const { fake, verbs, idleThread } = fixture;
+    const { fake, world, idleThread } = fixture;
     const { thread: parent, process: parentProcess } = yield* idleThread;
     const delegated = single(
-      (yield* verbs.human.delegate({
+      (yield* world.verbs.human.delegate({
         where: { project: "alpha" },
         task: "Review it.",
         role: "general",

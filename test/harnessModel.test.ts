@@ -90,10 +90,15 @@ describe("a Thread with no model named", () => {
 describe("Attach of a Thread with no model named", () => {
   it.effect("omits the model before the first report, and passes the recorded one after", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, attachRunning, idleThread, layout, wrapperFor, drain } =
-        yield* setupAttach({
-          noModel: true,
-        });
+      const {
+        fake,
+        attachRunning,
+        idleThread,
+        wrapperFor,
+        world: { regent, verbs, layout, drain },
+      } = yield* setupAttach({
+        noModel: true,
+      });
       const born = (yield* verbs.human.create({ where: { project: "alpha" }, name: "born" }))
         .thread;
       const { tui } = yield* attachRunning(born.id);
@@ -121,7 +126,10 @@ describe("Attach of a Thread with no model named", () => {
 
   it.effect("records the model a Claude TUI it was born in names at SessionStart", () =>
     Effect.gen(function* () {
-      const { regent, verbs, layout, wrapperFor } = yield* setupAttach({
+      const {
+        wrapperFor,
+        world: { regent, verbs, layout },
+      } = yield* setupAttach({
         harness: "claude",
         noModel: true,
       });

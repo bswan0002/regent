@@ -12,7 +12,7 @@ import { makeCli } from "./cliInProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 
 const ifIdle = (fixture: DelegateFixture, threadId: string) =>
-  fixture.regent.archive(threadId, { ifIdle: true });
+  fixture.world.regent.archive(threadId, { ifIdle: true });
 
 /** What keeps each Thread live, as `[thread, kind]`. */
 const busy = (result: ArchiveResult) => result.busy.map((item) => [item.thread, item.kind]);
@@ -20,10 +20,12 @@ const busy = (result: ArchiveResult) => result.busy.map((item) => [item.thread, 
 /** A Thread with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
-      .thread;
-    const process = yield* fixture.wake(fixture.pi, thread.id);
-    const link = yield* fixture.linkOf(process);
+    const thread = (yield* fixture.world.verbs.human.create({
+      where: { project: "alpha" },
+      name: name,
+    })).thread;
+    const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
+    const link = yield* fixture.world.linkOf(process);
     yield* piTurn(process, "Ready.");
     return { thread, process, link };
   });
@@ -34,13 +36,13 @@ describe("archive --if-idle", () => {
       const fixture = yield* setupDelegate();
       const lead = yield* agent(fixture, "lead");
       expect((yield* lead.link.delegate({ task: "Check it.", name: "kid" })).isError).toBe(false);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       const kid = yield* fixture.regent.show("kid");
-      const kidProcess = yield* fixture.processOf(fixture.pi, kid.id);
+      const kidProcess = yield* fixture.world.processOf(fixture.world.pi, kid.id);
       expect(kidProcess.prompts).toHaveLength(1);
       yield* piTurn(kidProcess, "Checked.");
       // The Reply wakes lead; it reads it and is idle again.
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       yield* piTurn(lead.process, "Noted.");
 
@@ -48,7 +50,7 @@ describe("archive --if-idle", () => {
       expect(result.outcome).toBe("archived");
       expect(result.busy).toEqual([]);
       expect(result.archived.map((thread) => thread.name)).toEqual(["kid", "lead"]);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect([lead.process, kidProcess].map((process) => process.stopRequested)).toEqual([
         true,
         true,
@@ -63,9 +65,9 @@ describe("archive --if-idle", () => {
       const lead = yield* agent(fixture, "lead");
       const reply = yield* lead.link.delegate({ task: "Write the changelog.", name: "kid" });
       expect(reply.isError).toBe(false);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       const kid = yield* fixture.regent.show("kid");
-      const kidProcess = yield* fixture.processOf(fixture.pi, kid.id);
+      const kidProcess = yield* fixture.world.processOf(fixture.world.pi, kid.id);
       expect(kidProcess.prompts).toHaveLength(1);
       yield* kidProcess.startTurn;
       yield* kidProcess.handled;
@@ -90,7 +92,7 @@ describe("archive --if-idle", () => {
         "lead",
       ]);
       expect((yield* fixture.regent.requests()).map((request) => request.state)).toEqual(["open"]);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(kidProcess.stopRequested).toBe(false);
 
       // The same command on kid alone names kid's reasons only.
@@ -108,7 +110,7 @@ describe("archive --if-idle", () => {
       const b = yield* agent(fixture, "b");
       // The first Message spends b's one wake; the second is held until the human speaks.
       expect((yield* a.link.send({ to: "b", body: "Look at this." })).isError).toBe(false);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(b.process.prompts).toHaveLength(2);
       yield* piTurn(b.process, "Looked.");
       expect((yield* a.link.send({ to: "b", body: "And this." })).isError).toBe(false);
@@ -125,7 +127,11 @@ describe("archive --if-idle", () => {
   // An older client, which does not wait for a TUI to close (#513), as a hook without --force.
   it.effect("leaves an attached Thread alone rather than refusing", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, attachRunning } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
       const result = yield* regent.archive(thread.id, { ifIdle: true });
@@ -137,7 +143,12 @@ describe("archive --if-idle", () => {
 
   it.effect("leaves a Thread whose TUI closed mid-turn alone while its continuation runs", () =>
     Effect.gen(function* () {
-      const { fake, regent, drain, idleThread, attachRunning } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
       yield* pi.humanTypes;
@@ -162,7 +173,12 @@ describe("archive --if-idle", () => {
   // An older client, as above.
   it.effect("leaves an idle parent alone while a child below it is attached", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, drain, idleThread, attachRunning } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const kid = single(
         (yield* verbs.human.delegate({
@@ -188,7 +204,7 @@ describe("archive --if-idle", () => {
   it.effect("succeeds unchanged on a Thread already archived, so a replay is harmless", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const thread = (yield* fixture.verbs.human.create({
+      const thread = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "advisor",
       })).thread;
@@ -206,11 +222,14 @@ describe("archive --if-idle", () => {
   it.effect("the CLI says why and exits 2 when busy, and 0 once archived or already archived", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { run } = makeCli(fixture);
+      const { run } = makeCli(fixture.world);
       const cli = (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
       const advisor = yield* agent(fixture, "advisor");
-      yield* fixture.verbs.human.send({ to: { ref: advisor.thread.id }, body: "One more thing." });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({
+        to: { ref: advisor.thread.id },
+        body: "One more thing.",
+      });
+      yield* fixture.world.drain();
       expect(advisor.process.prompts).toHaveLength(2);
       yield* advisor.process.startTurn;
       yield* advisor.process.handled;

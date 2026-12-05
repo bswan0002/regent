@@ -46,8 +46,8 @@ const latestOf = (daemon: Running, threadId: string) =>
  */
 const hitsLimit = (daemon: Running, threadId: string, process: FakeProcess) =>
   Effect.gen(function* () {
-    yield* daemon.verbs.human.send({ to: { ref: threadId }, body: "Big job." });
-    yield* daemon.drain();
+    yield* daemon.world.verbs.human.send({ to: { ref: threadId }, body: "Big job." });
+    yield* daemon.world.drain();
     const resetsAt = (yield* Clock.currentTimeMillis) + TWO_HOURS;
     yield* process.startTurn;
     yield* process.endTurn("failed", "You've hit your limit.", {
@@ -56,7 +56,7 @@ const hitsLimit = (daemon: Running, threadId: string, process: FakeProcess) =>
       label: "rate_limit",
     });
     yield* process.handled;
-    yield* daemon.drain();
+    yield* daemon.world.drain();
     return resetsAt;
   });
 
@@ -71,20 +71,20 @@ describe("a paused account", () => {
         const resetsAt = yield* hitsLimit(daemon, a.thread.id, a.process);
         expect(promptsOf(daemon, a.thread.id)).toHaveLength(2);
 
-        const sent = yield* daemon.verbs
+        const sent = yield* daemon.world.verbs
           .of(a.process)
           .send({ to: { ref: b.thread.id }, body: "From a." });
         expect(sent.sent).toMatchObject({
           outcome: "queued",
           fallback: expect.stringContaining("usage limit"),
         });
-        yield* daemon.drain();
+        yield* daemon.world.drain();
         expect(promptsOf(daemon, b.thread.id)).toHaveLength(1);
-        expect((yield* daemon.regent.show(b.thread.id)).paused).toEqual({
+        expect((yield* daemon.world.regent.show(b.thread.id)).paused).toEqual({
           account: expect.stringMatching(/^pi:.+:openai-codex$/),
           until: iso(resetsAt),
         });
-        const items = yield* daemon.regent.attention;
+        const items = yield* daemon.world.regent.attention();
         expect(items).toHaveLength(1);
         expect(items[0]).toMatchObject({
           kind: "usage-limit",
@@ -93,9 +93,9 @@ describe("a paused account", () => {
         });
         expect(items[0]!.summary).toContain(`alpha/${a.thread.name}`);
         expect(items[0]!.summary).toContain(`alpha/${b.thread.name}`);
-        expect(daemon.notifier.items.map((item) => item.kind)).toContain("usage-limit");
+        expect(daemon.world.notifier.items.map((item) => item.kind)).toContain("usage-limit");
 
-        yield* daemon.drain({ advance: true });
+        yield* daemon.world.drain({ advance: true });
 
         expect(yield* Clock.currentTimeMillis).toBeGreaterThanOrEqual(resetsAt);
         const continued = promptsOf(daemon, a.thread.id);
@@ -103,8 +103,8 @@ describe("a paused account", () => {
         expect(continued[2]).toContain("usage limit");
         expect(continued[2]).toContain("Continue where you left off.");
         expect(promptsOf(daemon, b.thread.id).at(-1)).toContain("From a.");
-        expect((yield* daemon.regent.show(b.thread.id)).paused).toBeUndefined();
-        expect(yield* daemon.regent.attention).toEqual([]);
+        expect((yield* daemon.world.regent.show(b.thread.id)).paused).toBeUndefined();
+        expect(yield* daemon.world.regent.attention()).toEqual([]);
       }).pipe(Effect.scoped),
   );
 
@@ -112,7 +112,7 @@ describe("a paused account", () => {
     Effect.gen(function* () {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
-      const { human } = daemon.verbs;
+      const { human } = daemon.world.verbs;
       const other = (yield* human.create({ where: { project: "alpha" }, role: "anthropic" }))
         .thread;
       const elsewhere = (yield* human.create({ where: { project: "alpha" }, role: "elsewhere" }))
@@ -122,9 +122,9 @@ describe("a paused account", () => {
       for (const thread of [other, elsewhere]) {
         const sent = yield* human.send({ to: { ref: thread.id }, body: "Still on." });
         expect(sent.sent.outcome).toBe("woke");
-        yield* daemon.drain();
+        yield* daemon.world.drain();
         expect(promptsOf(daemon, thread.id)).toHaveLength(1);
-        expect((yield* daemon.regent.show(thread.id)).paused).toBeUndefined();
+        expect((yield* daemon.world.regent.show(thread.id)).paused).toBeUndefined();
       }
     }).pipe(Effect.scoped),
   );
@@ -134,13 +134,13 @@ describe("a paused account", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       yield* hitsLimit(daemon, a.thread.id, a.process);
-      const before = (yield* daemon.regent.show(a.thread.id)).wakeBudgetLeft;
+      const before = (yield* daemon.world.regent.show(a.thread.id)).wakeBudgetLeft;
 
-      yield* daemon.drain({ advance: true });
+      yield* daemon.world.drain({ advance: true });
       const resumed = latestOf(daemon, a.thread.id);
       yield* resumed.startTurn;
       yield* resumed.handled;
-      const after = yield* daemon.regent.show(a.thread.id);
+      const after = yield* daemon.world.regent.show(a.thread.id);
       expect(after.recentTurns[0]).toMatchObject({ origin: "continuation", status: "open" });
       expect(after.wakeBudgetLeft).toBe(before);
 
@@ -150,14 +150,14 @@ describe("a paused account", () => {
         const dying = latestOf(daemon, a.thread.id);
         yield* dying.exit(1);
         yield* dying.released;
-        yield* daemon.drain();
+        yield* daemon.world.drain();
         const next = latestOf(daemon, a.thread.id);
         expect(next).not.toBe(dying);
         expect(next.prompts).toHaveLength(1);
         yield* next.startTurn;
         yield* next.handled;
       }
-      expect(yield* daemon.regent.attention).toEqual([]);
+      expect(yield* daemon.world.regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
@@ -169,17 +169,17 @@ describe("a paused account", () => {
       // b's own turn hits the limit; then the user takes it into their TUI.
       yield* hitsLimit(daemon, b.thread.id, b.process);
       const { pi } = yield* daemon.attachRunning(b.thread.id);
-      yield* daemon.drain();
+      yield* daemon.world.drain();
       const sentBefore = pi.sent.length;
 
-      const sent = yield* daemon.verbs
+      const sent = yield* daemon.world.verbs
         .of(a.process)
         .send({ to: { ref: b.thread.id }, body: "From a." });
       expect(sent.sent.outcome).toBe("queued");
-      yield* daemon.drain();
+      yield* daemon.world.drain();
       expect(pi.sent).toHaveLength(sentBefore);
 
-      yield* daemon.drain({ advance: true });
+      yield* daemon.world.drain({ advance: true });
 
       expect(pi.sent.slice(sentBefore).map((delivery) => delivery.content)).toEqual([
         expect.stringContaining("From a."),
@@ -196,18 +196,18 @@ describe("a paused account", () => {
       const a = yield* daemon.idleThread;
       const b = yield* daemon.idleThread;
       yield* hitsLimit(daemon, a.thread.id, a.process);
-      yield* daemon.verbs.of(a.process).send({ to: { ref: b.thread.id }, body: "From a." });
-      yield* daemon.drain();
+      yield* daemon.world.verbs.of(a.process).send({ to: { ref: b.thread.id }, body: "From a." });
+      yield* daemon.world.drain();
       expect(promptsOf(daemon, b.thread.id)).toHaveLength(1);
-      expect((yield* daemon.regent.attention)[0]?.summary).toContain(
+      expect((yield* daemon.world.regent.attention())[0]?.summary).toContain(
         "`resume_after_usage_limit` is off",
       );
 
-      yield* daemon.drain({ advance: true });
+      yield* daemon.world.drain({ advance: true });
 
       expect(promptsOf(daemon, a.thread.id)).toHaveLength(2);
       expect(promptsOf(daemon, b.thread.id).at(-1)).toContain("From a.");
-      expect(yield* daemon.regent.attention).toEqual([]);
+      expect(yield* daemon.world.regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
@@ -216,8 +216,8 @@ describe("a paused account", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       const b = yield* daemon.idleThread;
-      yield* daemon.verbs.human.send({ to: { ref: b.thread.id }, body: "Also big." });
-      yield* daemon.drain();
+      yield* daemon.world.verbs.human.send({ to: { ref: b.thread.id }, body: "Also big." });
+      yield* daemon.world.drain();
       yield* b.process.startTurn;
       yield* b.process.handled;
       // b's turn was running when a's failed, so it carries on, and then fails too, with a
@@ -229,16 +229,16 @@ describe("a paused account", () => {
         resetsAt: later,
       });
       yield* b.process.handled;
-      yield* daemon.drain();
-      const items = yield* daemon.regent.attention;
+      yield* daemon.world.drain();
+      const items = yield* daemon.world.regent.attention();
       expect(items.map((item) => item.kind)).toEqual(["usage-limit"]);
       expect(items[0]!.summary).toContain(iso(later));
-      expect((yield* daemon.regent.show(a.thread.id)).paused?.until).toBe(iso(later));
+      expect((yield* daemon.world.regent.show(a.thread.id)).paused?.until).toBe(iso(later));
 
-      yield* daemon.drain({ advance: true });
+      yield* daemon.world.drain({ advance: true });
 
       expect(yield* Clock.currentTimeMillis).toBeGreaterThanOrEqual(later);
-      expect(yield* daemon.regent.attention).toEqual([]);
+      expect(yield* daemon.world.regent.attention()).toEqual([]);
       for (const thread of [a.thread, b.thread]) {
         expect(promptsOf(daemon, thread.id).at(-1)).toContain("Continue where you left off.");
       }
@@ -250,18 +250,18 @@ describe("a paused account", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       const b = yield* daemon.idleThread;
-      yield* daemon.verbs.human.send({ to: { ref: b.thread.id }, body: "Long job." });
-      yield* daemon.drain();
+      yield* daemon.world.verbs.human.send({ to: { ref: b.thread.id }, body: "Long job." });
+      yield* daemon.world.drain();
       yield* b.process.startTurn;
       yield* b.process.handled;
       yield* hitsLimit(daemon, a.thread.id, a.process);
 
       yield* b.process.exit(1);
       yield* b.process.released;
-      yield* daemon.drain();
+      yield* daemon.world.drain();
       expect(promptsOf(daemon, b.thread.id)).toHaveLength(2);
 
-      yield* daemon.drain({ advance: true });
+      yield* daemon.world.drain({ advance: true });
 
       const prompts = promptsOf(daemon, b.thread.id);
       expect(prompts).toHaveLength(3);
@@ -274,37 +274,41 @@ describe("a paused account", () => {
     Effect.gen(function* () {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
-      const first = yield* setup({ dirs }).pipe(Scope.provide(scope));
+      const first = yield* setup({
+        ...dirs,
+      }).pipe(Scope.provide(scope));
       const a = yield* first.idleThread;
       const b = yield* first.idleThread;
       const resetsAt = yield* hitsLimit(first, a.thread.id, a.process);
       yield* Scope.close(scope, Exit.void);
 
-      const next = yield* setup({ dirs });
-      yield* next.drain();
-      expect((yield* next.regent.show(b.thread.id)).paused?.until).toBe(iso(resetsAt));
+      const next = yield* setup({
+        ...dirs,
+      });
+      yield* next.world.drain();
+      expect((yield* next.world.regent.show(b.thread.id)).paused?.until).toBe(iso(resetsAt));
       // A Thread on another account sends: a turn completing on this one would lift the pause.
-      const { thread: c } = yield* next.verbs.human.create({
+      const { thread: c } = yield* next.world.verbs.human.create({
         where: { project: "alpha" },
         role: "anthropic",
       });
-      yield* next.verbs.human.send({ to: { ref: c.id }, body: "First task." });
+      yield* next.world.verbs.human.send({ to: { ref: c.id }, body: "First task." });
       const cProcess = yield* next.fake.started(c.id);
       yield* cProcess.startTurn;
       yield* cProcess.endTurn("completed", "Did it.");
       yield* cProcess.handled;
-      const sent = yield* next.verbs
+      const sent = yield* next.world.verbs
         .of(cProcess)
         .send({ to: { ref: b.thread.id }, body: "After." });
       expect(sent.sent.outcome).toBe("queued");
-      yield* next.drain();
+      yield* next.world.drain();
       expect(promptsOf(next, b.thread.id)).toEqual([]);
 
-      yield* next.drain({ advance: true });
+      yield* next.world.drain({ advance: true });
 
       expect(promptsOf(next, a.thread.id).at(-1)).toContain("Continue where you left off.");
       expect(promptsOf(next, b.thread.id).at(-1)).toContain("After.");
-      expect(yield* next.regent.attention).toEqual([]);
+      expect(yield* next.world.regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

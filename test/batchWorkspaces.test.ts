@@ -49,10 +49,12 @@ const FAILED_B = "Could not create the workspace for alpha/b:";
 /** A pi Thread with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
-      .thread;
-    const process = yield* fixture.wake(fixture.pi, thread.id);
-    const link = yield* fixture.linkOf(process);
+    const thread = (yield* fixture.world.verbs.human.create({
+      where: { project: "alpha" },
+      name: name,
+    })).thread;
+    const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
+    const link = yield* fixture.world.linkOf(process);
     yield* piTurn(process, "Ready.");
     return { thread, process, link };
   });
@@ -61,8 +63,8 @@ const agent = (fixture: DelegateFixture, name: string) =>
 const childProcess = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(name);
-    const process = yield* fixture.processOf(fixture.pi, child.id);
-    yield* fixture.drain();
+    const process = yield* fixture.world.processOf(fixture.world.pi, child.id);
+    yield* fixture.world.drain();
     expect(process.prompts).toHaveLength(1);
     return process;
   });
@@ -125,11 +127,11 @@ describe("a batch with an isolated workspace that cannot be made", () => {
       const before = lead.process.prompts.length;
 
       yield* piTurn(a, "Result A.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(before);
 
       yield* piTurn(c, "Result C.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(
@@ -140,7 +142,7 @@ describe("a batch with an isolated workspace that cannot be made", () => {
       expect(prompt).toContain(`to Thread "b" ("Task b.") failed.`);
       expect(prompt).toContain(FAILED_B);
       yield* piTurn(lead.process, "All in.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
     }).pipe(Effect.scoped),
   );
@@ -153,11 +155,11 @@ describe("a batch with an isolated workspace that cannot be made", () => {
       expect(reply.isError, reply.text).toBe(false);
       const [a] = yield* workingChildren(fixture);
       const before = lead.process.prompts.length;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(before);
 
       yield* piTurn(a, "Result A.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
       expect(lead.process.prompts[before]).toContain("Result A.");
       expect(lead.process.prompts[before]).not.toContain(FAILED_B);

@@ -20,7 +20,11 @@ const OPEN_TIMEOUT = "60 seconds";
 /** An idle Thread whose layout's wrapper has claimed the attach but not yet started its TUI. */
 const claimedNotStarted = Effect.gen(function* () {
   const fixture = yield* setupAttach();
-  const { layout, verbs, idleThread, wrapperFor, drain } = fixture;
+  const {
+    idleThread,
+    wrapperFor,
+    world: { layout, verbs, drain },
+  } = fixture;
   const { thread } = yield* idleThread;
   yield* verbs.human.attach({ thread: { ref: thread.id } });
   // The layout runs before the handoff (#501); its wrapper claims the attach once that ends.
@@ -34,11 +38,15 @@ const claimedNotStarted = Effect.gen(function* () {
 describe("an attach's open timeout", () => {
   it.effect("keeps an attach its wrapper claimed, and the TUI that starts late runs attached", () =>
     Effect.gen(function* () {
-      const { regent, thread, wrapper, drain } = yield* claimedNotStarted;
+      const {
+        thread,
+        wrapper,
+        world: { regent, drain },
+      } = yield* claimedNotStarted;
       yield* TestClock.adjust(OPEN_TIMEOUT);
       yield* drain();
 
-      expect(yield* regent.attention).toEqual([]);
+      expect(yield* regent.attention()).toEqual([]);
       const opening = yield* regent.show(thread.id);
       expect(opening.mode).not.toBe("headless");
       expect(opening.attach).toMatchObject({ status: "opening" });
@@ -49,13 +57,18 @@ describe("an attach's open timeout", () => {
       const running = yield* regent.show(thread.id);
       expect(running.attach).toMatchObject({ status: "running" });
       expect(running.lease).toMatchObject({ holder: "attached" });
-      expect(yield* regent.attention).toEqual([]);
+      expect(yield* regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
   it.effect("never detaches a TUI that starts exactly as the timeout fires", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, wrapper, dispatch, drain } = yield* claimedNotStarted;
+      const {
+        fake,
+        thread,
+        wrapper,
+        world: { regent, dispatch, drain },
+      } = yield* claimedNotStarted;
       // The timeout read the attach as opening, then the TUI's start committed before its abort.
       yield* wrapper.started;
       yield* dispatch(
@@ -73,7 +86,7 @@ describe("an attach's open timeout", () => {
       const detail = yield* regent.show(thread.id);
       expect(detail.attach).toMatchObject({ status: "running" });
       expect(detail.lease).toMatchObject({ holder: "attached" });
-      expect(yield* regent.attention).toEqual([]);
+      expect(yield* regent.attention()).toEqual([]);
       // No headless process started beside the TUI.
       expect(fake.processes).toHaveLength(1);
 
@@ -81,13 +94,17 @@ describe("an attach's open timeout", () => {
       yield* TestClock.adjust(OPEN_TIMEOUT);
       yield* drain();
       expect((yield* regent.show(thread.id)).attach).toMatchObject({ status: "running" });
-      expect(yield* regent.attention).toEqual([]);
+      expect(yield* regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
   it.effect("leaves regent detach and regent archive to wait for the late TUI's exit", () =>
     Effect.gen(function* () {
-      const { regent, verbs, thread, wrapper, drain } = yield* claimedNotStarted;
+      const {
+        thread,
+        wrapper,
+        world: { regent, verbs, drain },
+      } = yield* claimedNotStarted;
       yield* TestClock.adjust(OPEN_TIMEOUT);
       yield* drain();
 
@@ -117,7 +134,11 @@ describe("an attach's open timeout", () => {
 
   it.effect("ends an attach whose wrapper died before it started the TUI", () =>
     Effect.gen(function* () {
-      const { fake, regent, idleThread, dispatch, subscribe, drain } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        world: { regent, dispatch, subscribe, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       // `regent attach --here`, whose process is gone by the time the timeout fires.
       const { attachId } = yield* dispatch("thread.attach", { here: true }, thread.id);
@@ -145,7 +166,7 @@ describe("an attach's open timeout", () => {
       expect(detail).toMatchObject({ mode: "headless", attach: null, lease: null });
       expect(fake.processes).toHaveLength(1);
       // The user ran the wrapper themselves, so no layout failed.
-      expect(yield* regent.attention).toEqual([]);
+      expect(yield* regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

@@ -16,7 +16,11 @@ import { setupAttach, tuiCommand } from "./attachFixture.ts";
  */
 const attachedThread = Effect.gen(function* () {
   const setup = yield* setupAttach({ harness: "codex" });
-  const { layout, regent, verbs, idleThread, wrapperFor, drain } = setup;
+  const {
+    idleThread,
+    wrapperFor,
+    world: { layout, regent, verbs, drain },
+  } = setup;
   const { thread, process } = yield* idleThread;
   yield* verbs.human.attach({ thread: { ref: thread.id } });
   yield* drain();
@@ -32,7 +36,13 @@ const attachedThread = Effect.gen(function* () {
 describe("Attach for Codex", () => {
   it.effect("opens the TUI on the running app-server, which keeps the lease", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, process, tui } = yield* attachedThread;
+      const {
+        fake,
+        thread,
+        process,
+        tui,
+        world: { regent },
+      } = yield* attachedThread;
       expect(tui).toMatchObject({
         command: tuiCommand("codex"),
         args: [
@@ -66,7 +76,11 @@ describe("Attach for Codex", () => {
 
   it.effect("starts the app-server for a Thread with no process, and with no session yet", () =>
     Effect.gen(function* () {
-      const { fake, layout, regent, verbs, wrapperFor, drain } = yield* setupAttach({
+      const {
+        fake,
+        wrapperFor,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach({
         harness: "codex",
       });
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -97,7 +111,12 @@ describe("Attach for Codex", () => {
 
   it.effect("delivers Messages through the shared process, and its turns show in the TUI", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process, drain } = yield* attachedThread;
+      const {
+        fake,
+        thread,
+        process,
+        world: { regent, verbs, drain },
+      } = yield* attachedThread;
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Second task." });
       yield* drain();
       expect(process.prompts).toHaveLength(2);
@@ -115,7 +134,11 @@ describe("Attach for Codex", () => {
   // #526: Codex tells a turn the user typed in its TUI from one a delivery started.
   it.effect("puts a settled Thread back in play when the user types a prompt", () =>
     Effect.gen(function* () {
-      const { regent, verbs, thread, process, drain } = yield* attachedThread;
+      const {
+        thread,
+        process,
+        world: { regent, verbs, drain },
+      } = yield* attachedThread;
       yield* verbs.human.settle({ thread: { ref: thread.id }, ifIdle: false });
       yield* process.startTurnByHuman;
       yield* process.handled;
@@ -129,7 +152,11 @@ describe("Attach for Codex", () => {
 
   it.effect("records the user's Esc as an interrupted turn that holds the inbox", () =>
     Effect.gen(function* () {
-      const { regent, verbs, thread, process, drain } = yield* attachedThread;
+      const {
+        thread,
+        process,
+        world: { regent, verbs, drain },
+      } = yield* attachedThread;
       yield* process.startTurnByHuman;
       yield* process.handled;
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Wait for the user." });
@@ -150,7 +177,12 @@ describe("Attach for Codex", () => {
 
   it.effect("never stops the shared process for idleness while the TUI is on it", () =>
     Effect.gen(function* () {
-      const { regent, thread, process, wrapper, drain } = yield* attachedThread;
+      const {
+        thread,
+        process,
+        wrapper,
+        world: { regent, drain },
+      } = yield* attachedThread;
       // A turn's end arms the idle timer even with the TUI on the process: it runs, and finds the
       // TUI there.
       yield* process.startTurn;
@@ -175,7 +207,10 @@ describe("Attach for Codex", () => {
 
   it.effect("focuses the TUI of an already attached Thread", () =>
     Effect.gen(function* () {
-      const { layout, verbs, thread, drain } = yield* attachedThread;
+      const {
+        thread,
+        world: { layout, verbs, drain },
+      } = yield* attachedThread;
       expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "focused",
       });
@@ -187,7 +222,10 @@ describe("Attach for Codex", () => {
 
   it.effect("gives up an attach whose TUI never starts, and leaves the process running", () =>
     Effect.gen(function* () {
-      const { layout, regent, verbs, idleThread, drain } = yield* setupAttach({
+      const {
+        idleThread,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach({
         harness: "codex",
       });
       const { thread, process } = yield* idleThread;
@@ -207,7 +245,12 @@ describe("Attach for Codex", () => {
 describe("Detach for Codex", () => {
   it.effect("ends the attach when the app-server the TUI shared exits", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process, drain } = yield* attachedThread;
+      const {
+        fake,
+        thread,
+        process,
+        world: { regent, verbs, drain },
+      } = yield* attachedThread;
       yield* process.exit(1);
       yield* process.released;
       yield* drain();
@@ -224,7 +267,13 @@ describe("Detach for Codex", () => {
 
   it.effect("leaves the app-server running, and the next Message runs headless on it", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process, wrapper, drain } = yield* attachedThread;
+      const {
+        fake,
+        thread,
+        process,
+        wrapper,
+        world: { regent, verbs, drain },
+      } = yield* attachedThread;
       expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "shared" } });
       yield* drain();
       const detail = yield* regent.show(thread.id);
@@ -245,8 +294,13 @@ describe("Detach for Codex", () => {
     "settles nothing when the TUI leaves: the app-server keeps what it was sent (#414)",
     () =>
       Effect.gen(function* () {
-        const { fake, regent, verbs, thread, process, wrapper, settleWith, drain } =
-          yield* attachedThread;
+        const {
+          fake,
+          thread,
+          process,
+          wrapper,
+          world: { regent, verbs, settleWith, drain },
+        } = yield* attachedThread;
         const asked: Array<string> = [];
         settleWith((delivery) => {
           asked.push(delivery.deliveryId);
@@ -275,7 +329,12 @@ describe("Detach for Codex", () => {
 
   it.effect("leaves a turn running in the app-server when the TUI closes mid-turn", () =>
     Effect.gen(function* () {
-      const { regent, thread, process, wrapper, drain } = yield* attachedThread;
+      const {
+        thread,
+        process,
+        wrapper,
+        world: { regent, drain },
+      } = yield* attachedThread;
       yield* process.startTurnByHuman;
       yield* process.handled;
       yield* wrapper.exited(0);

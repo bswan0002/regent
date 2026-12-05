@@ -33,7 +33,11 @@ const MODE_HOOKS = [
 describe("the mode hooks", () => {
   it.effect("post-attach and post-detach run with the attach's requestedBy and origin", () =>
     Effect.gen(function* () {
-      const { verbs, idleThread, here, hooks, drain } = yield* setupAttach({ config: MODE_HOOKS });
+      const {
+        idleThread,
+        here,
+        world: { verbs, hooks, drain },
+      } = yield* setupAttach({ config: MODE_HOOKS });
       const { thread } = yield* idleThread;
       const terminal = here(thread.id, { origin: "block:origin" });
       yield* terminal.ready("block:tui");
@@ -77,7 +81,12 @@ describe("the mode hooks", () => {
 
   it.effect("a parent's attach and detach run the parent hooks for each child", () =>
     Effect.gen(function* () {
-      const { fake, verbs, idleThread, attachRunning, hooks, drain } = yield* setupAttach({
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { verbs, hooks, drain },
+      } = yield* setupAttach({
         config: MODE_HOOKS,
       });
       const { thread: parent } = yield* idleThread;
@@ -135,13 +144,13 @@ describe("the mode hooks", () => {
       });
       // The Thread has a session to attach only after its first turn.
       const gate = yield* Deferred.make<void>();
-      fixture.hooks.play((run) =>
+      fixture.world.hooks.play((run) =>
         run.payload.event === "post-detach"
           ? Effect.succeed(OK)
           : Effect.scoped(
               Effect.gen(function* () {
                 yield* Deferred.await(gate);
-                const hook = yield* connect(fixture.socketPath, {
+                const hook = yield* connect(fixture.world.socketPath, {
                   hook: { credential: run.credential },
                 });
                 const threadId = run.payload.thread!.id;
@@ -156,15 +165,15 @@ describe("the mode hooks", () => {
       );
       const { thread } = yield* fixture.idleThread;
       yield* Deferred.succeed(gate, undefined);
-      yield* fixture.layout.opened(1);
-      const wrapper = fixture.wrapperFor(fixture.layout.opens[0]!.request);
+      yield* fixture.world.layout.opened(1);
+      const wrapper = fixture.wrapperFor(fixture.world.layout.opens[0]!.request);
       yield* wrapper.ready();
       yield* wrapper.started;
       // post-create's hook attached it (depth 1); post-attach's hook closes it (depth 2).
       expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
       yield* wrapper.exited(129);
-      yield* fixture.drain();
-      const runs = fixture.hooks.runs;
+      yield* fixture.world.drain();
+      const runs = fixture.world.hooks.runs;
       const of = (event: string) => runs.find((run) => run.payload.event === event)!.payload;
       expect(of("post-attach")).toMatchObject({
         thread: { id: thread.id },
@@ -187,10 +196,10 @@ describe("the mode hooks' permission cap (#187)", () => {
         config: '[hooks]\npost-parent-detach = ["parent-detached"]',
       });
       const replies: Array<unknown> = [];
-      fixture.hooks.play((run) =>
+      fixture.world.hooks.play((run) =>
         Effect.scoped(
           Effect.gen(function* () {
-            const hook = yield* connect(fixture.socketPath, {
+            const hook = yield* connect(fixture.world.socketPath, {
               hook: { credential: run.credential },
             });
             replies.push(
@@ -205,10 +214,10 @@ describe("the mode hooks' permission cap (#187)", () => {
         ).pipe(Effect.orDie),
       );
       const { thread: parent } = yield* fixture.idleThread;
-      yield* fixture.dispatch("thread.set", { permissionMode: "manual" }, parent.id);
+      yield* fixture.world.dispatch("thread.set", { permissionMode: "manual" }, parent.id);
       // The user's own delegate under the parent may be broader than it.
       single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Wait.",
           overrides: { permissionMode: "bypassPermissions" },
@@ -218,7 +227,7 @@ describe("the mode hooks' permission cap (#187)", () => {
       const { wrapper } = yield* fixture.attachRunning(parent.id);
       // The TUI closes by itself, which is not counted as the user's detach.
       yield* wrapper.exited(0);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(replies).toHaveLength(1);
       const reply = replies[0];
       expect(isRejection(reply) ? reply.error.message : reply).toContain(
@@ -231,7 +240,12 @@ describe("the mode hooks' permission cap (#187)", () => {
 describe("regent hooks test for the mode hooks", () => {
   it.effect("shows the attach as post-attach gave it, and the parent's for a child", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, idleThread, here, hooks, drain } = yield* setupAttach({
+      const {
+        fake,
+        idleThread,
+        here,
+        world: { verbs, hooks, drain, query },
+      } = yield* setupAttach({
         config: MODE_HOOKS,
       });
       const { thread: parent } = yield* idleThread;
@@ -246,7 +260,7 @@ describe("regent hooks test for the mode hooks", () => {
       yield* drain();
       expect(fake.processes.some((p) => p.spec.threadId === child.thread.id)).toBe(true);
       const test = (event: Config.HookEvent, ref: string) =>
-        regent.query("hook.test", { project: "alpha", event, ref });
+        query("hook.test", { project: "alpha", event, ref });
 
       // Nothing is attached yet, so there is no attach to show.
       const none = yield* rejected(test("post-attach", parent.id));
@@ -308,16 +322,23 @@ describe("the follow-the-parent recipe", () => {
   /** The user opens a parent whose child is mid-turn on its Request: the recipe opens the child too. */
   const childFollows = Effect.gen(function* () {
     const fixture = yield* setupAttach({
-      holdInterrupts: true,
       config: [
         '[hooks.post-parent-attach]\nfollow = ["follow-parent"]',
         '[hooks.post-parent-detach]\nfollow = ["follow-parent"]',
         '[hooks.post-request-end]\nfollow = ["follow-parent"]',
       ].join("\n"),
+      driver: {
+        holdInterrupts: true,
+      },
     });
-    const { fake, layout, regent, verbs, idleThread, attachRunning, wrapperFor, hooks, drain } =
-      fixture;
-    hooks.play(follow(fixture.socketPath));
+    const {
+      fake,
+      idleThread,
+      attachRunning,
+      wrapperFor,
+      world: { layout, regent, verbs, hooks, drain },
+    } = fixture;
+    hooks.play(follow(fixture.world.socketPath));
     const { thread: parent } = yield* idleThread;
     const child = single(
       (yield* verbs.human.delegate({
@@ -369,8 +390,8 @@ describe("the follow-the-parent recipe", () => {
   /** Nothing focused, and no hook of the recipe failed. */
   const quietly = (fixture: Effect.Success<typeof childFollows>["fixture"]) =>
     Effect.gen(function* () {
-      expect(fixture.layout.focuses).toEqual([]);
-      const failed = (yield* fixture.regent.attention).filter(
+      expect(fixture.world.layout.focuses).toEqual([]);
+      const failed = (yield* fixture.world.regent.attention()).filter(
         (item) => item.kind === "hook-failed",
       );
       expect(failed).toEqual([]);
@@ -379,7 +400,10 @@ describe("the follow-the-parent recipe", () => {
   it.effect("opens a working child beside its parent, and closes it with the parent", () =>
     Effect.gen(function* () {
       const { fixture, parent, child, childProcess, parentTui, childTui } = yield* childFollows;
-      const { fake, regent, drain } = fixture;
+      const {
+        fake,
+        world: { regent, drain },
+      } = fixture;
 
       // The user closes the parent: the child closes too, and its turn continues headless.
       yield* parentTui.wrapper.exited(0);
@@ -400,7 +424,10 @@ describe("the follow-the-parent recipe", () => {
   it.effect("closes the child when its Request ends, and leaves the parent open", () =>
     Effect.gen(function* () {
       const { fixture, parent, child, childTui, tui } = yield* childFollows;
-      const { regent, loadExtension, drain } = fixture;
+      const {
+        loadExtension,
+        world: { regent, drain },
+      } = fixture;
 
       // The child finishes its turn in the TUI, which Replies and ends the Request.
       const pi = loadExtension(childTui.env, tui.args[1]!);

@@ -31,36 +31,36 @@ const failsAtLimit = (daemon: Running, threadId: string, known = true) =>
       ...(known ? { resetsAt: (yield* Clock.currentTimeMillis) + TWO_HOURS } : {}),
     });
     yield* process.handled;
-    yield* daemon.drain();
+    yield* daemon.world.drain();
   });
 
 /** The pause lifts at its reset, and the Thread the limit cut off is continued. */
 const resumes = (daemon: Running, threadId: string) =>
   Effect.gen(function* () {
     const before = promptsOf(daemon, threadId).length;
-    yield* daemon.drain({ advance: true });
+    yield* daemon.world.drain({ advance: true });
     const prompts = promptsOf(daemon, threadId);
     expect(prompts).toHaveLength(before + 1);
     expect(prompts.at(-1)).toContain("usage limit");
   });
 
 const loopItems = (daemon: Running) =>
-  daemon.regent.attention.pipe(
-    Effect.map((items) => items.filter((item) => item.kind === "usage-limit-loop")),
-  );
+  daemon.world.regent
+    .attention()
+    .pipe(Effect.map((items) => items.filter((item) => item.kind === "usage-limit-loop")));
 
 /** A child of an idle parent, at work on the parent's Request. */
 const delegated = (daemon: Running) =>
   Effect.gen(function* () {
     const parent = yield* daemon.idleThread;
     const child = single(
-      (yield* daemon.verbs.of(parent.process).delegate({
+      (yield* daemon.world.verbs.of(parent.process).delegate({
         where: { project: "alpha" },
         task: "Review it.",
         role: "general",
       })).delegated,
     ).thread;
-    yield* daemon.drain();
+    yield* daemon.world.drain();
     yield* daemon.fake.started(child.id);
     return { parent, child };
   });
@@ -89,26 +89,26 @@ describe("a Thread that keeps hitting the usage limit", () => {
           threadId: child.id,
           summary: expect.stringContaining("usage limit"),
         });
-        expect(daemon.notifier.items.map((item) => item.kind)).toContain("usage-limit-loop");
+        expect(daemon.world.notifier.items.map((item) => item.kind)).toContain("usage-limit-loop");
 
         // The reset continues nothing. The parent, on the same account, hears then that its
         // Request failed, and why; and another Thread's Message waits for the user.
         const prompts = promptsOf(daemon, child.id).length;
-        yield* daemon.drain({ advance: true });
+        yield* daemon.world.drain({ advance: true });
         expect(promptsOf(daemon, child.id)).toHaveLength(prompts);
         expect(promptsOf(daemon, parent.thread.id)).toHaveLength(parentPrompts + 1);
         expect(promptsOf(daemon, parent.thread.id).at(-1)).toContain(
           "usage limit right after each of 3 resets in a row, so Regent stopped continuing it before it replied",
         );
-        const sent = yield* daemon.verbs
+        const sent = yield* daemon.world.verbs
           .of(latestOf(daemon, parent.thread.id))
           .send({ to: { ref: child.id }, body: "Still there?" });
         expect(sent.sent.outcome).toBe("queued");
-        yield* daemon.drain();
+        yield* daemon.world.drain();
         expect(promptsOf(daemon, child.id)).toHaveLength(prompts);
 
-        yield* daemon.verbs.human.send({ to: { ref: child.id }, body: "Try again." });
-        yield* daemon.drain();
+        yield* daemon.world.verbs.human.send({ to: { ref: child.id }, body: "Try again." });
+        yield* daemon.world.drain();
         expect(promptsOf(daemon, child.id).slice(prompts).join("\n")).toContain("Try again.");
         expect(yield* loopItems(daemon)).toEqual([]);
       }).pipe(Effect.scoped),
@@ -128,12 +128,12 @@ describe("a Thread that keeps hitting the usage limit", () => {
       yield* working.startTurn;
       yield* working.endTurn("completed", "Done a bit.");
       yield* working.handled;
-      yield* daemon.drain();
+      yield* daemon.world.drain();
 
-      yield* daemon.verbs
+      yield* daemon.world.verbs
         .of(latestOf(daemon, parent.thread.id))
         .send({ to: { ref: child.id }, body: "More." });
-      yield* daemon.drain();
+      yield* daemon.world.drain();
       yield* failsAtLimit(daemon, child.id);
       for (let i = 0; i < 2; i++) {
         yield* resumes(daemon, child.id);
@@ -152,15 +152,15 @@ describe("a Thread that keeps hitting the usage limit", () => {
       yield* failsAtLimit(daemon, child.id);
       for (let i = 0; i < 4; i++) {
         const prompts = promptsOf(daemon, child.id).length;
-        yield* daemon.drain({ advance: true });
+        yield* daemon.world.drain({ advance: true });
         expect(promptsOf(daemon, child.id)).toHaveLength(prompts);
         // The reset continued nothing, so the parent, woken by the user, asks again.
-        yield* daemon.verbs.human.send({ to: { ref: parent.thread.id }, body: "Nudge it." });
-        yield* daemon.drain();
-        yield* daemon.verbs
+        yield* daemon.world.verbs.human.send({ to: { ref: parent.thread.id }, body: "Nudge it." });
+        yield* daemon.world.drain();
+        yield* daemon.world.verbs
           .of(latestOf(daemon, parent.thread.id))
           .send({ to: { ref: child.id }, body: `Go on, ${i}.` });
-        yield* daemon.drain();
+        yield* daemon.world.drain();
         expect(promptsOf(daemon, child.id).at(-1)).toContain(`Go on, ${i}.`);
         yield* failsAtLimit(daemon, child.id);
       }
@@ -181,7 +181,9 @@ describe("a Thread that keeps hitting the usage limit", () => {
       }
 
       expect(yield* loopItems(daemon)).toEqual([]);
-      expect((yield* daemon.regent.show(child.id)).paused).toMatchObject({ basis: "fallback" });
+      expect((yield* daemon.world.regent.show(child.id)).paused).toMatchObject({
+        basis: "fallback",
+      });
     }).pipe(Effect.scoped),
   );
 });

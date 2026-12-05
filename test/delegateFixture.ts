@@ -15,41 +15,24 @@ import * as Option from "effect/Option";
 import type { BatchView, RequestView } from "../src/requests/operations.ts";
 import type { DelegateResult } from "../src/threads/operations.ts";
 import type { FinishedDelegate } from "../src/workspaces/awaitWorkspace.ts";
-import type { HookRunner } from "../src/hooks/HookRunner.ts";
-import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
+import type { FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
-import { makeWorld } from "./world.ts";
+import { makeWorld, type WorldOptions } from "./world.ts";
 
 const PI_MODEL = "openai-codex/gpt-6.2-sol";
 const TEST_PATH = process.env["PATH"] ?? "";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
-export interface DelegateFixtureOptions {
+/** World options pass through as they are, with `projects` written beside alpha's. */
+export interface DelegateFixtureOptions extends WorldOptions {
   /** Extra lines for alpha's project file. */
   readonly project?: string;
-  /** Other projects' files, by name, each under its own directory beside alpha. */
-  readonly projects?: Readonly<Record<string, string>>;
-  /** Role files, by name. */
-  readonly roles?: Readonly<Record<string, string>>;
-  /** Extra lines for `config.toml`. */
-  readonly config?: string;
-  /** Options for the fake pi driver. */
-  readonly pi?: FakeDriverOptions;
   /**
    * Make alpha a git repo with one commit, or with `repos`, a multi-repo project: each named
    * directory under alpha is its own repo with one commit.
    */
   readonly git?: boolean | { readonly repos: ReadonlyArray<string> };
-  /** The workspaces module's command timeout and extra command environment. */
-  readonly workspaces?: {
-    readonly timeoutMs?: number;
-    readonly commandEnv?: Record<string, string>;
-  };
-  /** Runs hooks for real (`world.ts`). */
-  readonly hookRunner?: HookRunner;
-  /** Reuse these directories, to boot a second daemon on the first one's database. */
-  readonly dirs?: { readonly root: string; readonly stateDir: string };
 }
 
 /** Runs git in `cwd` and returns its trimmed stdout. */
@@ -117,37 +100,31 @@ const oneBatch = (view: RequestView | BatchView): BatchView => {
   return view;
 };
 
-export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
+export const setupDelegate = ({ project, git, ...options }: DelegateFixtureOptions = {}) =>
   Effect.gen(function* () {
-    const root = options.dirs?.root ?? (yield* tempStateDir);
+    const root = options.root ?? (yield* tempStateDir);
     const alpha = NodePath.join(root, "alpha");
     const fresh = !NodeFS.existsSync(alpha);
-    const repos = typeof options.git === "object" ? options.git.repos : undefined;
-    if (fresh && options.git !== undefined && options.git !== false) {
+    const repos = typeof git === "object" ? git.repos : undefined;
+    if (fresh && git !== undefined && git !== false) {
       if (repos === undefined) initRepo(alpha);
       else for (const repo of repos) initRepo(NodePath.join(alpha, repo));
     }
     const world = yield* makeWorld({
+      ...options,
       root,
-      ...(options.dirs === undefined ? {} : { stateDir: options.dirs.stateDir }),
       projects: {
         ...options.projects,
-        alpha: `${repos === undefined ? "" : `repos = [${repos.map((repo) => `"${repo}"`).join(", ")}]\n`}${options.project ?? ""}\n[defaults]\nharness = "pi"\nmodel = "${PI_MODEL}"\n`,
+        alpha: `${repos === undefined ? "" : `repos = [${repos.map((repo) => `"${repo}"`).join(", ")}]\n`}${project ?? ""}\n[defaults]\nharness = "pi"\nmodel = "${PI_MODEL}"\n`,
       },
-      ...(options.config === undefined ? {} : { config: options.config }),
-      ...(options.roles === undefined ? {} : { roles: options.roles }),
-      ...(options.pi === undefined ? {} : { pi: options.pi }),
-      ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces }),
-      ...(options.hookRunner === undefined ? {} : { hookRunner: options.hookRunner }),
     });
-    const { pi, claude, codex, dispatch, query } = world;
+    const { dispatch, query } = world;
 
     /**
-     * Queries, and the daemon commands no verb runs. Verbs run through `verbs` (#249): as the user,
-     * `verbs.human`; as a Thread, `verbs.of(process)`.
+     * Queries of the alpha scenario, and the daemon commands no verb runs. The world's own, such
+     * as `archive`, are on `world.regent`; verbs run through `world.verbs` (#249).
      */
     const regent = {
-      archive: world.regent.archive,
       show: (ref: string) => query("thread.show", { project: "alpha", ref }),
       list: () => query("thread.list", { project: "alpha" }).pipe(Effect.map((r) => r.threads)),
       requests: (all = false) =>
@@ -168,32 +145,11 @@ export const setupDelegate = (options: DelegateFixtureOptions = {}) =>
       /** The user's `regent workspace rm`. */
       removeWorkspace: (threadId: string, force = false) =>
         dispatch("workspace.remove", { force }, threadId),
-      attention: () => world.regent.attention(true),
     };
 
     return {
-      pi,
-      claude,
-      codex,
-      notifier: world.notifier,
-      layout: world.layout,
-      hooks: world.hooks,
+      world,
       regent,
-      verbs: world.verbs,
-      dispatch,
-      query,
-      /** The test's own daemon connection, as `regent attach --here` holds one. */
-      client: world.client,
-      subscribe: world.subscribe,
-      drain: world.drain,
-      socketPath: world.socketPath,
-      wake: world.wake,
-      processOf: world.processOf,
-      linkOf: world.linkOf,
-      root,
-      configDir: world.configDir,
-      stateDir: world.stateDir,
-      writeRole: world.writeRole,
       alpha,
     };
   });

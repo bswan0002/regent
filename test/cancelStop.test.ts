@@ -34,10 +34,12 @@ const piTurn = (
 /** A Thread with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
-      .thread;
-    const process = yield* fixture.wake(fixture.pi, thread.id);
-    const link = yield* fixture.linkOf(process);
+    const thread = (yield* fixture.world.verbs.human.create({
+      where: { project: "alpha" },
+      name: name,
+    })).thread;
+    const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
+    const link = yield* fixture.world.linkOf(process);
     yield* piTurn(process, "Ready.");
     return { thread, process, link };
   });
@@ -53,9 +55,9 @@ const childOf = (
     const reply = yield* parent.link.delegate({ task, name });
     expect(reply.isError).toBe(false);
     const thread = yield* fixture.regent.show(name);
-    const process = yield* fixture.processOf(fixture.pi, thread.id);
+    const process = yield* fixture.world.processOf(fixture.world.pi, thread.id);
     expect(process.prompts).toHaveLength(1);
-    const link = yield* fixture.linkOf(process);
+    const link = yield* fixture.world.linkOf(process);
     return { thread, process, link, requestId: field(reply.text, "request_id")! };
   });
 
@@ -87,7 +89,7 @@ describe("stop", () => {
         const { regent } = fixture;
         const { lead, mid, leaf } = yield* tree(fixture);
 
-        const result = (yield* fixture.verbs.human.stop({
+        const result = (yield* fixture.world.verbs.human.stop({
           thread: { ref: lead.thread.id },
           reason: "Plans changed",
         })).stopped;
@@ -100,11 +102,11 @@ describe("stop", () => {
           cancelled: [leaf.requestId, mid.requestId],
         });
         // leaf's running turn is interrupted; it ends that way and nothing starts after it.
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(leaf.process.interrupts).toBe(1);
         yield* leaf.process.endTurn("interrupted", "Half a changelog.");
         yield* leaf.process.handled;
-        yield* fixture.drain();
+        yield* fixture.world.drain();
 
         for (const request of [mid.requestId, leaf.requestId]) {
           expect(yield* regent.request(request)).toMatchObject({
@@ -135,25 +137,28 @@ describe("stop", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid } = yield* tree(fixture);
-      yield* fixture.verbs.human.stop({ thread: { ref: lead.thread.id }, reason: "Plans changed" });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.stop({
+        thread: { ref: lead.thread.id },
+        reason: "Plans changed",
+      });
+      yield* fixture.world.drain();
       expect(mid.process.prompts).toHaveLength(1);
 
       // Its inbox waits for the user; their Message wakes it, and the note comes first.
-      const sent = (yield* fixture.verbs.human.send({
+      const sent = (yield* fixture.world.verbs.human.send({
         to: { ref: mid.thread.id },
         body: "What were you doing?",
       })).sent;
       expect(sent).toMatchObject({ outcome: "woke" });
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(mid.process.prompts).toHaveLength(2);
       expect(mid.process.prompts[1]).toBe(
         `[regent: the human stopped you with alpha/lead, above you: Plans changed. Request ${mid.requestId} from alpha/lead ("Plan the release.") was cancelled: do not continue it. Your Request ${(yield* fixture.regent.requests(true)).find((r) => r.responder === "alpha/leaf")!.id} to alpha/leaf ("Write the changelog.") was cancelled with it.]\n\nWhat were you doing?`,
       );
       // Only once.
       yield* piTurn(mid.process, "I was planning.");
-      yield* fixture.verbs.human.send({ to: { ref: mid.thread.id }, body: "Thanks." });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: mid.thread.id }, body: "Thanks." });
+      yield* fixture.world.drain();
       expect(mid.process.prompts).toHaveLength(3);
       expect(mid.process.prompts[2]).toBe("Thanks.");
     }).pipe(Effect.scoped),
@@ -163,11 +168,11 @@ describe("stop", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid } = yield* tree(fixture);
-      yield* fixture.verbs.human.stop({ thread: { ref: mid.thread.id } });
+      yield* fixture.world.verbs.human.stop({ thread: { ref: mid.thread.id } });
       // lead is not stopped, but its Messages to mid now wait.
       const sent = yield* lead.link.send({ to: "mid", body: "Status?" });
       expect(sent.text).toContain("the Thread was stopped");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(mid.process.prompts).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
@@ -183,7 +188,7 @@ describe("stop", () => {
         `stopped: alpha/leaf (each stays live and idle)\ncancelled: ${leaf.requestId}`,
       );
       // mid sent the Request lead cancelled: a notice wakes it like a Reply, free.
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(mid.process.prompts).toHaveLength(2);
       expect(mid.process.prompts[1]).toBe(
         `[regent: Your Request ${leaf.requestId} to Thread "leaf" ("Write the changelog.") was cancelled.]\n\nCancelled: alpha/lead stopped alpha/leaf: Not needed.`,
@@ -231,12 +236,12 @@ describe("regent_cancel", () => {
       expect(cancelled.text).toBe(
         `status: cancelled\nrequest_id: ${child.requestId}\nstopped: alpha/worker (each stays live and idle)`,
       );
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(child.process.interrupts).toBe(1);
       // A Reply produced after the cancel is recorded on the turn, never delivered.
       yield* child.process.endTurn("completed", "Late answer.");
       yield* child.process.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(1);
       expect(yield* fixture.regent.request(child.requestId)).toMatchObject({
         state: "cancelled",
@@ -259,7 +264,7 @@ describe("regent_cancel", () => {
       const lead = yield* agent(fixture, "lead");
       const child = yield* childOf(fixture, lead, "worker");
       yield* piTurn(child.process, "42.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
 
       const late = yield* lead.link.cancel({ request_id: child.requestId });
@@ -267,7 +272,7 @@ describe("regent_cancel", () => {
         `status: already replied\nrequest_id: ${child.requestId}\nReply:\n42.`,
       );
       expect(child.process.interrupts).toBe(0);
-      const sent = (yield* fixture.verbs.human.send({
+      const sent = (yield* fixture.world.verbs.human.send({
         to: { ref: child.thread.id },
         body: "One more thing.",
       })).sent;
@@ -285,13 +290,13 @@ describe("regent_cancel", () => {
       const questionId = field(asked.text, "question_id")!;
       yield* child.process.endTurn("completed", "I asked.");
       yield* child.process.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       yield* piTurn(lead.process, "Never mind the work.");
 
       yield* lead.link.cancel({ request_id: child.requestId });
       expect(yield* fixture.regent.request(questionId)).toMatchObject({ state: "cancelled" });
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       expect(child.process.prompts).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -318,9 +323,9 @@ describe("archive", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { lead, mid, leaf } = yield* tree(fixture);
-      const result = yield* fixture.regent.archive(lead.thread.id);
+      const result = yield* fixture.world.regent.archive(lead.thread.id);
       expect(result.archived.map((thread) => thread.name)).toEqual(["leaf", "mid", "lead"]);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect([lead, mid, leaf].map(({ process }) => process.stopRequested)).toEqual([
         true,
         true,
@@ -338,7 +343,12 @@ describe("archive", () => {
 
   it.effect("refuses, archiving nothing, when a Thread below is attached", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, processOf, idleThread, attachRunning } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, processOf },
+      } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const result = single(
         (yield* verbs.human.delegate({
@@ -368,18 +378,18 @@ describe("a dead responder fails its Request", () => {
       const lead = yield* agent(fixture, "lead");
       const child = yield* childOf(fixture, lead, "worker");
       yield* piTurn(child.process, "Found the bug in parser.ts.", "interrupted");
-      yield* fixture.verbs.human.send({ to: { ref: child.thread.id }, body: "Keep going." });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: child.thread.id }, body: "Keep going." });
+      yield* fixture.world.drain();
       expect(child.process.prompts).toHaveLength(2);
       yield* child.process.startTurn;
       yield* child.process.handled;
       const processes = () =>
-        fixture.pi.processes.filter((p) => p.spec.threadId === child.thread.id);
+        fixture.world.pi.processes.filter((p) => p.spec.threadId === child.thread.id);
       for (let i = 0; i < 3; i++) {
         const count = processes().length;
         yield* processes().at(-1)!.exit(1);
         yield* processes().at(-1)!.released;
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(processes()).toHaveLength(count + 1);
         expect(processes().at(-1)!.prompts.length).toBeGreaterThan(0);
         yield* processes().at(-1)!.startTurn;
@@ -388,7 +398,7 @@ describe("a dead responder fails its Request", () => {
       yield* processes().at(-1)!.exit(1);
       yield* processes().at(-1)!.released;
 
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain(`Your Request ${child.requestId}`);
       expect(lead.process.prompts[1]).toContain("failed");
@@ -408,12 +418,12 @@ describe("a dead responder fails its Request", () => {
       yield* piTurn(child.process, "Half done.", "interrupted");
       yield* child.process.exit(0);
       yield* child.process.released;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect((yield* fixture.regent.show(child.thread.id)).lease).toBeNull();
-      fixture.pi.loseSession(child.process.sessionRef, yield* Clock.currentTimeMillis);
+      fixture.world.pi.loseSession(child.process.sessionRef, yield* Clock.currentTimeMillis);
 
-      yield* fixture.verbs.human.send({ to: { ref: child.thread.id }, body: "Carry on." });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: child.thread.id }, body: "Carry on." });
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain("failed");
       expect(lead.process.prompts[1]).toContain("is on hold until its session is replaced");
@@ -428,29 +438,35 @@ describe("a stop across a daemon crash", () => {
     Effect.gen(function* () {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
       const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
-      const first = yield* setupAttach({ dirs }).pipe(Scope.provide(scope));
-      const lead = (yield* first.verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
-        .thread;
+      const first = yield* setupAttach({
+        ...dirs,
+      }).pipe(Scope.provide(scope));
+      const lead = (yield* first.world.verbs.human.create({
+        where: { project: "alpha" },
+        name: "lead",
+      })).thread;
       const result = single(
-        (yield* first.verbs.human.delegate({
+        (yield* first.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Survive.",
           parent: { ref: lead.id },
         })).delegated,
       );
-      const kid = yield* first.processOf(first.fake, result.thread.id);
+      const kid = yield* first.world.processOf(first.fake, result.thread.id);
       expect(kid.prompts).toHaveLength(1);
-      yield* first.verbs.human.stop({ thread: { ref: result.thread.id }, reason: "Halt" });
+      yield* first.world.verbs.human.stop({ thread: { ref: result.thread.id }, reason: "Halt" });
       // The crash may fall before or after the notice was queued: either way it goes once.
       const image = yield* crashImage(dirs.stateDir);
       yield* Scope.close(scope, Exit.void);
       yield* image.restore;
-      const next = yield* setupAttach({ dirs });
+      const next = yield* setupAttach({
+        ...dirs,
+      });
 
-      expect(
-        yield* next.regent.query("request.get", { requestId: result.requestId }),
-      ).toMatchObject({ state: "cancelled" });
-      const parent = yield* next.processOf(next.fake, lead.id);
+      expect(yield* next.world.query("request.get", { requestId: result.requestId })).toMatchObject(
+        { state: "cancelled" },
+      );
+      const parent = yield* next.world.processOf(next.fake, lead.id);
       expect(parent.prompts).toHaveLength(1);
       expect(parent.prompts[0]).toContain("was cancelled.");
       expect(parent.prompts[0]).toContain("Cancelled: the human stopped alpha/");

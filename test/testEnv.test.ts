@@ -146,7 +146,7 @@ describe.runIf(INNER)("the test setup, in a run started with a live Thread's var
         hookRunner: processHookRunner,
       });
 
-      const started = yield* fixture.dispatch("thread.delegate", {
+      const started = yield* fixture.world.dispatch("thread.delegate", {
         project: "alpha",
         task: "Work in your own checkout.",
         isolation: "isolated",
@@ -155,7 +155,7 @@ describe.runIf(INNER)("the test setup, in a run started with a live Thread's var
       if (!("thread" in started)) return;
       expect(yield* fixture.regent.settled(started.thread.id)).toMatchObject({ state: "ready" });
       // The hook's process runs inside the hook run's effect, so the drain waits for it to exit.
-      yield* fixture.drain();
+      yield* fixture.world.drain();
 
       const seen = (log: string) => JSON.parse(NodeFS.readFileSync(log, "utf8")) as string[];
       for (const log of [createLog, hookLog]) {

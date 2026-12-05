@@ -68,7 +68,10 @@ describe("the pre-start hook", () => {
   it.effect("holds a delegate's first delivery until it exits, then the child starts", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks]\npre-start = ["prepare"]' });
-      const { regent, verbs, hooks, drain } = fixture;
+      const {
+        regent,
+        world: { verbs, hooks, drain },
+      } = fixture;
       const gate = yield* Deferred.make<void>();
       const holding = yield* Deferred.make<FakeHookRun>();
       hooks.play((run) =>
@@ -81,8 +84,8 @@ describe("the pre-start hook", () => {
       );
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
-      const process = yield* fixture.wake(fixture.pi, lead.id);
-      const link = yield* fixture.linkOf(process);
+      const process = yield* fixture.world.wake(fixture.world.pi, lead.id);
+      const link = yield* fixture.world.linkOf(process);
       yield* link.delegate({ task: "Say done." });
       const child = yield* regent.show("general-1");
 
@@ -98,11 +101,11 @@ describe("the pre-start hook", () => {
       });
       // The hook still runs: everything else the daemon would do is done.
       yield* drain({ held: 1 });
-      expect(fixture.pi.processes.some((p) => p.spec.threadId === child.id)).toBe(false);
+      expect(fixture.world.pi.processes.some((p) => p.spec.threadId === child.id)).toBe(false);
 
       yield* Deferred.succeed(gate, undefined);
       yield* drain();
-      const childProcess = yield* fixture.processOf(fixture.pi, child.id);
+      const childProcess = yield* fixture.world.processOf(fixture.world.pi, child.id);
       expect(childProcess.prompts).toHaveLength(1);
       expect(childProcess.prompts[0]).toContain("Say done.");
     }).pipe(Effect.scoped),
@@ -111,7 +114,9 @@ describe("the pre-start hook", () => {
   it.effect("runs before the first Message a Thread created without one later gets", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ config: '[hooks]\npre-start = ["prepare"]' });
-      const { verbs, hooks, drain } = fixture;
+      const {
+        world: { verbs, hooks, drain },
+      } = fixture;
       const gate = yield* Deferred.make<void>();
       hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
       const thread = (yield* verbs.human.create({ where: { project: "alpha" }, name: "later" }))
@@ -123,11 +128,11 @@ describe("the pre-start hook", () => {
       yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       // The hook still runs: everything else the daemon would do is done.
       yield* drain({ held: 1 });
-      expect(fixture.pi.processes).toEqual([]);
+      expect(fixture.world.pi.processes).toEqual([]);
 
       yield* Deferred.succeed(gate, undefined);
       yield* drain();
-      const process = yield* fixture.processOf(fixture.pi, thread.id);
+      const process = yield* fixture.world.processOf(fixture.world.pi, thread.id);
       expect(process.prompts).toHaveLength(1);
       expect(process.prompts[0]).toContain("First task.");
       // Once only: later Messages run no pre-start.
@@ -144,7 +149,14 @@ describe("the pre-start hook", () => {
         const fixture = yield* setupDelegate({
           config: '[hooks.pre-start]\nprepare = ["prepare"]',
         });
-        const { regent, verbs, hooks, drain } = fixture;
+        const {
+          world: {
+            verbs,
+            hooks,
+            drain,
+            regent: { attention },
+          },
+        } = fixture;
         hooks.play(() =>
           Effect.succeed({ ok: false, detail: "killed after 30 s" } satisfies HookOutcome),
         );
@@ -152,9 +164,9 @@ describe("the pre-start hook", () => {
           .thread;
         yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
         yield* drain();
-        const process = yield* fixture.processOf(fixture.pi, thread.id);
+        const process = yield* fixture.world.processOf(fixture.world.pi, thread.id);
         expect(process.prompts).toHaveLength(1);
-        const items = yield* regent.attention();
+        const items = yield* attention(true);
         expect(items.find((item) => item.kind === "hook-failed")).toMatchObject({
           thread: "alpha/starter",
           summary: 'Hook "prepare" (pre-start) failed for alpha/starter: killed after 30 s',
@@ -169,23 +181,27 @@ describe("the pre-start hook", () => {
         config: '[hooks.pre-start]\ndiscard = ["discard"]\nprepare = ["prepare"]',
       });
       const finished = yield* Deferred.make<void>();
-      fixture.hooks.play((run) =>
-        asHook(fixture.socketPath, run, (client, threadId) =>
+      fixture.world.hooks.play((run) =>
+        asHook(fixture.world.socketPath, run, (client, threadId) =>
           client
             .dispatch(ThreadArchive, {}, { threadId })
             .pipe(Effect.andThen(Deferred.succeed(finished, undefined))),
         ),
       );
-      const thread = (yield* fixture.verbs.human.create({
+      const thread = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "brief",
       })).thread;
       yield* Deferred.await(finished);
       expect((yield* fixture.regent.show(thread.id)).archivedAt).not.toBeNull();
-      yield* fixture.drain();
-      expect(preStarts(fixture.hooks.runs).map((run) => run.payload.hook)).toEqual(["discard"]);
+      yield* fixture.world.drain();
+      expect(preStarts(fixture.world.hooks.runs).map((run) => run.payload.hook)).toEqual([
+        "discard",
+      ]);
       expect(
-        (yield* fixture.regent.attention()).filter((item) => item.kind.startsWith("hook-")),
+        (yield* fixture.world.regent.attention(true)).filter((item) =>
+          item.kind.startsWith("hook-"),
+        ),
       ).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -196,7 +212,10 @@ describe("the pre-start hook", () => {
         git: true,
         config: '[hooks]\npre-start = ["prepare"]',
       });
-      const { regent, verbs, hooks, drain } = fixture;
+      const {
+        regent,
+        world: { verbs, hooks, drain },
+      } = fixture;
       const gate = yield* Deferred.make<void>();
       hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
       const started = single(
@@ -215,10 +234,10 @@ describe("the pre-start hook", () => {
       expect(run.cwd).toBe(NodeFS.realpathSync(settled.path));
       // The hook still runs: everything else the daemon would do is done.
       yield* drain({ held: 1 });
-      expect(fixture.pi.processes).toEqual([]);
+      expect(fixture.world.pi.processes).toEqual([]);
       yield* Deferred.succeed(gate, undefined);
       yield* drain();
-      const process = yield* fixture.processOf(fixture.pi, started.thread.id);
+      const process = yield* fixture.world.processOf(fixture.world.pi, started.thread.id);
       expect(process.prompts).toHaveLength(1);
       expect(preStarts(hooks.runs)).toHaveLength(1);
     }).pipe(Effect.scoped),
@@ -234,7 +253,10 @@ describe("birth through the pre-start hook", () => {
           harness: "claude",
           config: '[hooks.pre-start]\nopen = ["open-it"]',
         });
-        const { regent, verbs, layout, hooks, fake, socketPath, drain } = fixture;
+        const {
+          fake,
+          world: { regent, verbs, layout, hooks, socketPath, drain },
+        } = fixture;
         const attached = yield* Deferred.make<void>();
         const exit = yield* Deferred.make<void>();
         hooks.play((run) =>
@@ -282,7 +304,10 @@ describe("birth through the pre-start hook", () => {
 
   it.effect("with no attach, a Claude Thread is born headless", () =>
     Effect.gen(function* () {
-      const { verbs, layout, hooks, fake, drain } = yield* setupAttach({
+      const {
+        fake,
+        world: { verbs, layout, hooks, drain },
+      } = yield* setupAttach({
         harness: "claude",
         config: '[hooks]\npre-start = ["look"]',
       });
@@ -306,7 +331,10 @@ describe("birth through the pre-start hook", () => {
           harness: "claude",
           config: '[hooks.pre-start]\nfollow = ["follow-parent"]',
         });
-        const { regent, verbs, layout, hooks, fake, socketPath, drain } = fixture;
+        const {
+          fake,
+          world: { regent, verbs, layout, hooks, socketPath, drain },
+        } = fixture;
         hooks.play(openWithParent(socketPath));
 
         // The user opens the parent; its own pre-start finds no parent and does nothing.

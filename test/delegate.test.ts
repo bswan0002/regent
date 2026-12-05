@@ -15,10 +15,12 @@ import { type DelegateFixture, hooksOf, setupDelegate, single } from "./delegate
 /** A pi parent with a live process and adapter. */
 const piParent = (fixture: DelegateFixture, name = "lead") =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
-      .thread;
-    const process = yield* fixture.wake(fixture.pi, thread.id);
-    const link = yield* fixture.linkOf(process);
+    const thread = (yield* fixture.world.verbs.human.create({
+      where: { project: "alpha" },
+      name: name,
+    })).thread;
+    const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
+    const link = yield* fixture.world.linkOf(process);
     return { thread, process, link };
   });
 
@@ -47,7 +49,10 @@ describe("Delegate", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
-        const { regent, pi } = fixture;
+        const {
+          regent,
+          world: { pi },
+        } = fixture;
         const parent = yield* piParent(fixture);
         // The parent's own turn ends; it is idle when the Reply comes.
         const reply = yield* parent.link.delegate({
@@ -70,8 +75,8 @@ describe("Delegate", () => {
           harness: "pi",
           workspace: { provider: "shared", path: child.cwd },
         });
-        const childProcess = yield* fixture.processOf(pi, child.id);
-        yield* fixture.drain();
+        const childProcess = yield* fixture.world.processOf(pi, child.id);
+        yield* fixture.world.drain();
         expect(childProcess.prompts).toHaveLength(1);
         expect(childProcess.prompts[0]).toBe(
           `[regent: Thread "lead" delegated this Request (${requestId}) to you. Do the task. When you end your turn with nothing outstanding, your final message is sent back to "lead" as your Reply, so make it your answer; do not send it with regent_send. If you can't do the task, call regent_fail with why, instead of replying.]\n\nCount the files in src.\nThen report.`,
@@ -79,7 +84,7 @@ describe("Delegate", () => {
         expect(childProcess.spec.cwd).toBe(parent.process.spec.cwd);
 
         yield* piTurn(childProcess, "There are 42 files.");
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(parent.process.prompts).toHaveLength(2);
         expect(parent.process.prompts[1]).toBe(
           `[regent: Thread "general-1" replied to your Request ${requestId} ("Count the files in src."). Its Reply follows.]\n\nThere are 42 files.`,
@@ -105,11 +110,11 @@ describe("Delegate", () => {
       const requestId = field(sent.text, "request_id")!;
       yield* piTurn(parent.process, "Waiting.");
       const child = yield* fixture.regent.show("general-1");
-      const childProcess = yield* fixture.processOf(fixture.pi, child.id);
-      yield* fixture.drain();
+      const childProcess = yield* fixture.world.processOf(fixture.world.pi, child.id);
+      yield* fixture.world.drain();
       expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "done");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(parent.process.prompts).toHaveLength(2);
       expect(parent.process.prompts[1]).toContain(requestId);
       const shown = yield* fixture.regent.show(parent.thread.id);
@@ -123,7 +128,7 @@ describe("Delegate", () => {
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
         const result = single(
-          (yield* fixture.verbs.human.delegate({
+          (yield* fixture.world.verbs.human.delegate({
             where: { project: "alpha" },
             task: "Summarize the README.",
           })).delegated,
@@ -132,17 +137,17 @@ describe("Delegate", () => {
           status: "started",
           thread: { parent: null, creator: "human" },
         });
-        const childProcess = yield* fixture.processOf(fixture.pi, result.thread.id);
-        yield* fixture.drain();
+        const childProcess = yield* fixture.world.processOf(fixture.world.pi, result.thread.id);
+        yield* fixture.world.drain();
         expect(childProcess.prompts).toHaveLength(1);
         expect(childProcess.prompts[0]).toContain("[regent: the human delegated this Request");
         yield* piTurn(childProcess, "It is short.");
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         const inbox = yield* fixture.regent.inbox();
         expect(inbox).toHaveLength(1);
         expect(inbox[0]).toMatchObject({ from: "alpha/general-1" });
         expect(inbox[0]!.body).toContain("It is short.");
-        const attention = yield* fixture.regent.attention();
+        const attention = yield* fixture.world.regent.attention(true);
         expect(attention).toContainEqual(
           expect.objectContaining({
             kind: "message-to-human",
@@ -156,14 +161,14 @@ describe("Delegate", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ project: "max_live_children = 1" });
       const parent = yield* piParent(fixture);
-      yield* fixture.verbs.human.delegate({
+      yield* fixture.world.verbs.human.delegate({
         where: { project: "alpha" },
         task: "One.",
         parent: { ref: parent.thread.id },
       });
       // The user is not limited by max_live_children.
       const second = single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Two.",
           parent: { ref: parent.thread.id },
@@ -173,11 +178,11 @@ describe("Delegate", () => {
         thread: { parent: parent.thread.id, creator: "human", name: "general-2" },
       });
       yield* piTurn(parent.process, "Idle.");
-      const childProcess = yield* fixture.processOf(fixture.pi, second.thread.id);
-      yield* fixture.drain();
+      const childProcess = yield* fixture.world.processOf(fixture.world.pi, second.thread.id);
+      yield* fixture.world.drain();
       expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "Two done.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(parent.process.prompts).toHaveLength(2);
       expect(parent.process.prompts[1]).toContain("Two done.");
     }).pipe(Effect.scoped),
@@ -188,15 +193,18 @@ describe("the implicit Reply's holds", () => {
   it.effect("a child with its own open delegate replies only after its grandchild's Reply", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, pi } = fixture;
+      const {
+        regent,
+        world: { pi },
+      } = fixture;
       const parent = yield* piParent(fixture);
       yield* parent.link.delegate({ task: "Plan and delegate.", name: "mid" });
       yield* piTurn(parent.process, "Waiting.");
       const mid = yield* regent.show("mid");
-      const midProcess = yield* fixture.processOf(pi, mid.id);
-      yield* fixture.drain();
+      const midProcess = yield* fixture.world.processOf(pi, mid.id);
+      yield* fixture.world.drain();
       expect(midProcess.prompts).toHaveLength(1);
-      const midLink = yield* fixture.linkOf(midProcess);
+      const midLink = yield* fixture.world.linkOf(midProcess);
 
       // mid delegates within its turn, then ends it: no Reply yet (quiescence).
       yield* midProcess.startTurn;
@@ -207,17 +215,17 @@ describe("the implicit Reply's holds", () => {
       expect(open.map((request) => request.responder)).toEqual(["alpha/mid", "alpha/leaf"]);
 
       const leaf = yield* regent.show("leaf");
-      const leafProcess = yield* fixture.processOf(pi, leaf.id);
-      yield* fixture.drain();
+      const leafProcess = yield* fixture.world.processOf(pi, leaf.id);
+      yield* fixture.world.drain();
       expect(leafProcess.prompts).toHaveLength(1);
       yield* piTurn(leafProcess, "Leaf result.");
       // The grandchild's Reply wakes mid; mid's next completed turn is its Reply.
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(midProcess.prompts).toHaveLength(2);
       expect(midProcess.prompts[1]).toContain("Leaf result.");
       expect(parent.process.prompts).toHaveLength(1);
       yield* piTurn(midProcess, "Mid result, from leaf.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(parent.process.prompts).toHaveLength(2);
       expect(parent.process.prompts[1]).toContain("Mid result, from leaf.");
       expect(yield* regent.requests()).toEqual([]);
@@ -230,24 +238,24 @@ describe("the implicit Reply's holds", () => {
       const parent = yield* piParent(fixture);
       yield* piTurn(parent.process, "Ready.");
       const result = single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Try.",
           parent: { ref: parent.thread.id },
         })).delegated,
       );
-      const childProcess = yield* fixture.processOf(fixture.pi, result.thread.id);
-      yield* fixture.drain();
+      const childProcess = yield* fixture.world.processOf(fixture.world.pi, result.thread.id);
+      yield* fixture.world.drain();
       expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "half", "interrupted");
       yield* piTurn(childProcess, "broken", "failed");
       expect((yield* fixture.regent.request(result.requestId)).state).toBe("open");
       // The user nudges it; the turn that delivers their Message completes and is the Reply.
-      yield* fixture.verbs.human.send({ to: { ref: result.thread.id }, body: "Go on." });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: result.thread.id }, body: "Go on." });
+      yield* fixture.world.drain();
       expect(childProcess.prompts).toHaveLength(2);
       yield* piTurn(childProcess, "Finished.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(parent.process.prompts).toHaveLength(2);
       expect(parent.process.prompts[1]).toContain("Finished.");
     }).pipe(Effect.scoped),
@@ -255,7 +263,12 @@ describe("the implicit Reply's holds", () => {
 
   it.effect("a turn the user typed in the attached child is never its Reply", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain, query },
+      } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const result = single(
         (yield* verbs.human.delegate({
@@ -276,7 +289,7 @@ describe("the implicit Reply's holds", () => {
       yield* pi.settles();
       yield* drain();
       expect((yield* regent.show(result.thread.id)).turnState).toBe("idle");
-      const request = yield* regent.query("request.get", { requestId: result.requestId });
+      const request = yield* query("request.get", { requestId: result.requestId });
       expect(request).toMatchObject({ state: "open" });
     }).pipe(Effect.scoped),
   );
@@ -287,18 +300,18 @@ describe("the implicit Reply's holds", () => {
       const parent = yield* piParent(fixture);
       yield* piTurn(parent.process, "Ready.");
       const result = single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Long job.",
           parent: { ref: parent.thread.id },
         })).delegated,
       );
-      const childProcess = yield* fixture.processOf(fixture.pi, result.thread.id);
-      yield* fixture.drain();
+      const childProcess = yield* fixture.world.processOf(fixture.world.pi, result.thread.id);
+      yield* fixture.world.drain();
       expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "Partial notes.", "interrupted");
-      yield* fixture.regent.archive(result.thread.id);
-      yield* fixture.drain();
+      yield* fixture.world.regent.archive(result.thread.id);
+      yield* fixture.world.drain();
       expect(parent.process.prompts).toHaveLength(2);
       expect(parent.process.prompts[1]).toContain(`Your Request ${result.requestId}`);
       expect(parent.process.prompts[1]).toContain("failed");
@@ -321,15 +334,15 @@ describe("a Claude child", () => {
       const parent = yield* piParent(fixture);
       yield* piTurn(parent.process, "Ready.");
       const result = single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Review the diff.",
           overrides: { harness: "claude", model: "claude-haiku-5-5" },
           parent: { ref: parent.thread.id },
         })).delegated,
       );
-      const process = yield* fixture.processOf(fixture.claude, result.thread.id);
-      yield* fixture.drain();
+      const process = yield* fixture.world.processOf(fixture.world.claude, result.thread.id);
+      yield* fixture.world.drain();
       expect(process.prompts).toHaveLength(1);
       return { parent, result, process, hooks: hooksOf(process) };
     });
@@ -348,7 +361,7 @@ describe("a Claude child", () => {
         promptRefs: [process.promptRefs[0]!],
       });
       yield* process.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(parent.process.prompts).toHaveLength(2);
       expect(parent.process.prompts[1]).toContain("Looks good.");
     }).pipe(Effect.scoped),
@@ -394,7 +407,7 @@ describe("a Claude child", () => {
         });
         yield* process.handled;
         // The turn read the Request's prompt, so it serves the Request (#301).
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(parent.process.prompts).toHaveLength(2);
         expect(parent.process.prompts[1]).toContain("Looks good.");
         expect(yield* fixture.regent.request(result.requestId)).toMatchObject({ state: "replied" });
@@ -423,7 +436,7 @@ describe("a Claude child", () => {
       yield* hooks.stop("p2", "Reviewed: ship it.", [{ type: "local_bash", id: "server" }]);
       yield* process.result({ outcome: "completed", finalText: "Reviewed: ship it." });
       yield* process.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(parent.process.prompts).toHaveLength(2);
       expect(parent.process.prompts[1]).toContain("Reviewed: ship it.");
     }).pipe(Effect.scoped),
@@ -450,13 +463,15 @@ describe("Delegate refusals", () => {
       const parent = yield* piParent(fixture);
       yield* parent.link.delegate({ task: "Go.", name: "mid" });
       const mid = yield* fixture.regent.show("mid");
-      const midProcess = yield* fixture.processOf(fixture.pi, mid.id);
-      const refused = yield* (yield* fixture.linkOf(midProcess)).delegate({ task: "Deeper." });
+      const midProcess = yield* fixture.world.processOf(fixture.world.pi, mid.id);
+      const refused = yield* (yield* fixture.world.linkOf(midProcess)).delegate({
+        task: "Deeper.",
+      });
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain("max_delegate_depth (1)");
       // The user's own delegate under mid is not limited.
       const human = single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Deeper.",
           parent: { ref: mid.id },
@@ -494,13 +509,13 @@ describe("Delegate refusals", () => {
         const fixture = yield* setupDelegate({
           roles: { wild: 'permission_mode = "bypassPermissions"\n' },
         });
-        const lead = (yield* fixture.verbs.human.create({
+        const lead = (yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           name: "lead",
           permissionMode: "acceptEdits",
         })).thread;
-        const process = yield* fixture.wake(fixture.pi, lead.id);
-        const link = yield* fixture.linkOf(process);
+        const process = yield* fixture.world.wake(fixture.world.pi, lead.id);
+        const link = yield* fixture.world.linkOf(process);
         const refused = yield* link.delegate({
           task: "Go.",
           overrides: { permission_mode: "auto" },
@@ -534,20 +549,23 @@ describe("the Wake budget and parents", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
-        const { regent, verbs, pi } = fixture;
+        const {
+          regent,
+          world: { verbs, pi },
+        } = fixture;
         const parent = yield* piParent(fixture);
         yield* parent.link.delegate({ task: "Work.", name: "kid" });
         yield* piTurn(parent.process, "Waiting.");
         const kid = yield* regent.show("kid");
-        const kidProcess = yield* fixture.processOf(pi, kid.id);
-        yield* fixture.drain();
+        const kidProcess = yield* fixture.world.processOf(pi, kid.id);
+        yield* fixture.world.drain();
         expect(kidProcess.prompts).toHaveLength(1);
         // The Request spent kid's one wake. It holds the parent's next plain Message.
         yield* piTurn(kidProcess, "half", "interrupted");
         const held = yield* parent.link.send({ to: "kid", body: "Also this." });
         expect(held.text).toMatch(/^Held:/);
         yield* verbs.human.send({ to: { ref: parent.thread.id }, body: "Carry on." });
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(kidProcess.prompts).toHaveLength(2);
         expect(kidProcess.prompts[1]).toContain("Also this.");
         expect((yield* regent.show(kid.id)).wakeBudgetLeft).toBe(1);
@@ -560,27 +578,30 @@ describe("the Wake budget and parents", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
-        const { regent, verbs, codex } = fixture;
+        const {
+          regent,
+          world: { verbs, codex },
+        } = fixture;
         const thread = (yield* verbs.human.create({
           where: { project: "alpha" },
           name: "lead",
           harness: "codex",
           model: "gpt-6-luna@low",
         })).thread;
-        const parent = yield* fixture.wake(codex, thread.id);
-        const link = yield* fixture.linkOf(parent);
+        const parent = yield* fixture.world.wake(codex, thread.id);
+        const link = yield* fixture.world.linkOf(parent);
         yield* link.delegate({ task: "Work.", name: "kid" });
         yield* piTurn(parent, "Waiting.");
         const kid = yield* regent.show("kid");
-        const kidProcess = yield* fixture.processOf(codex, kid.id);
-        yield* fixture.drain();
+        const kidProcess = yield* fixture.world.processOf(codex, kid.id);
+        yield* fixture.world.drain();
         expect(kidProcess.prompts).toHaveLength(1);
         yield* piTurn(kidProcess, "half", "interrupted");
         expect((yield* link.send({ to: "kid", body: "Also this." })).text).toMatch(/^Held:/);
 
         yield* parent.startTurnByHuman;
         yield* parent.handled;
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(kidProcess.prompts).toHaveLength(2);
         expect(kidProcess.prompts[1]).toContain("Also this.");
         expect(yield* regent.show(kid.id)).toMatchObject({ wakeBudgetLeft: 1, heldCount: 0 });
@@ -595,13 +616,15 @@ describe("Delegate across a daemon crash", () => {
       Effect.gen(function* () {
         const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
         const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
-        const first = yield* setupAttach({ dirs }).pipe(Scope.provide(scope));
-        const lead = (yield* first.verbs.human.create({
+        const first = yield* setupAttach({
+          ...dirs,
+        }).pipe(Scope.provide(scope));
+        const lead = (yield* first.world.verbs.human.create({
           where: { project: "alpha" },
           name: "lead",
         })).thread;
         const result = single(
-          (yield* first.verbs.human.delegate({
+          (yield* first.world.verbs.human.delegate({
             where: { project: "alpha" },
             task: "Survive.",
             parent: { ref: lead.id },
@@ -611,14 +634,16 @@ describe("Delegate across a daemon crash", () => {
         const image = yield* crashImage(dirs.stateDir);
         yield* Scope.close(scope, Exit.void);
         yield* image.restore;
-        const next = yield* setupAttach({ dirs });
+        const next = yield* setupAttach({
+          ...dirs,
+        });
 
-        yield* next.drain();
+        yield* next.world.drain();
         const child = next.fake.processes.findLast((p) => p.spec.threadId === result.thread.id);
         expect(child?.prompts).toHaveLength(1);
         expect(child!.prompts[0]).toContain(`delegated this Request (${result.requestId})`);
         yield* piTurn(child!, "Survived.");
-        yield* next.drain();
+        yield* next.world.drain();
         const parent = next.fake.processes.findLast((p) => p.spec.threadId === lead.id);
         expect(parent?.prompts).toHaveLength(1);
         expect(parent!.prompts[0]).toContain("Survived.");

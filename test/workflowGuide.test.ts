@@ -736,11 +736,15 @@ describe("the follow-the-parent recipe, end to end", () => {
         const bin = yield* regentOnPath(stateDir);
         const fixture = yield* setupAttach({
           harness: "codex",
-          dirs: { root: yield* tempStateDir, stateDir },
+          root: yield* tempStateDir,
+          stateDir,
           hookRunner: processHooksWith(bin),
         });
-        const { regent, verbs, layout, wrapperFor, drain } = fixture;
-        install(fixture.configDir, ["reviewer"]);
+        const {
+          wrapperFor,
+          world: { regent, verbs, layout, drain },
+        } = fixture;
+        install(fixture.world.configDir, ["reviewer"]);
 
         // The user opens the implementor, which delegates a review.
         const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
@@ -794,17 +798,18 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
       const bin = yield* regentOnPath(stateDir);
       const hookState = yield* tempStateDir;
       const fixture = yield* setupDelegate({
-        dirs: { root: yield* tempStateDir, stateDir },
+        root: yield* tempStateDir,
+        stateDir,
         hookRunner: processHooksWith(bin, { XDG_STATE_HOME: hookState }),
         config: '[hooks.post-attention]\nnudge = "hooks/nudge-stalled.sh"',
       });
-      install(fixture.configDir, []);
-      const lead = (yield* fixture.verbs.human.create({
+      install(fixture.world.configDir, []);
+      const lead = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "lead",
       })).thread;
-      const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
-      yield* (yield* fixture.linkOf(leadProcess)).delegate({
+      const leadProcess = yield* fixture.world.wake(fixture.world.pi, lead.id);
+      yield* (yield* fixture.world.linkOf(leadProcess)).delegate({
         task: "Fix the login bug.",
         name: "worker",
       });
@@ -812,13 +817,17 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
       const worker = yield* fixture.regent.show("worker");
       /** Every prompt a Thread's pi processes were given, as an idle process exits. */
       const promptsOf = (threadId: string) =>
-        fixture.pi.processes
+        fixture.world.pi.processes
           .filter((each) => each.spec.threadId === threadId)
           .flatMap((each) => each.prompts);
       /** The worker's newest turn is cut off with no Reply, so its Request stalls. */
       const stall = Effect.gen(function* () {
-        yield* piTurn(yield* fixture.processOf(fixture.pi, worker.id), "Half.", "interrupted");
-        yield* fixture.drain({ advance: true });
+        yield* piTurn(
+          yield* fixture.world.processOf(fixture.world.pi, worker.id),
+          "Half.",
+          "interrupted",
+        );
+        yield* fixture.world.drain({ advance: true });
       });
 
       // The first stall nudges the worker, without the task.
@@ -834,12 +843,12 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
       expect(promptsOf(lead.id)[1]).toContain("Your child worker stalled again");
 
       // The third tells no one: the item waits for the user.
-      yield* piTurn(yield* fixture.processOf(fixture.pi, lead.id), "Noted.");
-      yield* fixture.verbs.human.send({ to: { ref: worker.id }, body: "Go on." });
+      yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, lead.id), "Noted.");
+      yield* fixture.world.verbs.human.send({ to: { ref: worker.id }, body: "Go on." });
       yield* stall;
       expect(promptsOf(worker.id)).toHaveLength(3);
       expect(promptsOf(lead.id)).toHaveLength(2);
-      const { items } = yield* fixture.query("attention.list", {});
+      const { items } = yield* fixture.world.query("attention.list", {});
       expect(items.map((item) => item.kind)).toContain("request-stalled");
       expect(items.filter((item) => item.kind === "hook-failed")).toEqual([]);
     }).pipe(Effect.scoped),
@@ -852,50 +861,53 @@ describe("the settle-when-replied recipe, end to end", () => {
       const stateDir = yield* tempStateDir;
       const bin = yield* regentOnPath(stateDir);
       const fixture = yield* setupDelegate({
-        dirs: { root: yield* tempStateDir, stateDir },
+        root: yield* tempStateDir,
+        stateDir,
         hookRunner: processHooksWith(bin),
         config: '[hooks.post-request-end]\nsettle = "hooks/settle-when-replied.sh"',
       });
-      install(fixture.configDir, []);
-      const lead = (yield* fixture.verbs.human.create({
+      install(fixture.world.configDir, []);
+      const lead = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "lead",
       })).thread;
       /** The lead's adapter, on whichever pi process now runs it. */
       const leadLink = Effect.gen(function* () {
-        return yield* fixture.linkOf(yield* fixture.processOf(fixture.pi, lead.id));
+        return yield* fixture.world.linkOf(
+          yield* fixture.world.processOf(fixture.world.pi, lead.id),
+        );
       });
       const settledAt = (name: string) =>
         fixture.regent.show(name).pipe(Effect.map((thread) => thread.settledAt ?? null));
 
       // The worker replies: its Request ends replied, and the recipe settles it.
-      const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+      const leadProcess = yield* fixture.world.wake(fixture.world.pi, lead.id);
       yield* (yield* leadLink).delegate({ task: "Fix the login bug.", name: "worker" });
       yield* piTurn(leadProcess, "Delegated.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       const worker = yield* fixture.regent.show("worker");
-      yield* piTurn(yield* fixture.processOf(fixture.pi, worker.id), "Fixed.");
-      yield* fixture.drain();
+      yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, worker.id), "Fixed.");
+      yield* fixture.world.drain();
       expect(yield* settledAt("worker")).not.toBeNull();
 
       // The Reply wakes the lead, whose follow-up wakes the worker and puts it back in play.
       yield* (yield* leadLink).send({ to: "worker", body: "Add a test." });
-      yield* piTurn(yield* fixture.processOf(fixture.pi, lead.id), "Asked.");
-      yield* fixture.drain();
+      yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, lead.id), "Asked.");
+      yield* fixture.world.drain();
       expect(yield* settledAt("worker")).toBeNull();
 
       // A worker whose Request is cancelled stays live, for the user to see.
       yield* (yield* leadLink).delegate({ task: "Fix the logout bug.", name: "other" });
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       const other = yield* fixture.regent.show("other");
       const open = (yield* fixture.regent.requests()).find(
         (request) => request.responderId === other.id,
       );
       yield* (yield* leadLink).cancel({ request_id: open!.id });
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(yield* settledAt("other")).toBeNull();
       expect(
-        (yield* fixture.query("attention.list", {})).items.filter(
+        (yield* fixture.world.query("attention.list", {})).items.filter(
           (item) => item.kind === "hook-failed",
         ),
       ).toEqual([]);
@@ -905,18 +917,18 @@ describe("the settle-when-replied recipe, end to end", () => {
 
 /** Open `hook-failed` attention items. */
 const hookFailures = (fixture: Effect.Success<ReturnType<typeof setupAttach>>) =>
-  fixture.regent.attention.pipe(
-    Effect.map((items) => items.filter((item) => item.kind === "hook-failed")),
-  );
+  fixture.world.regent
+    .attention()
+    .pipe(Effect.map((items) => items.filter((item) => item.kind === "hook-failed")));
 
 describe("the example roles", () => {
   it.effect("load as they are, and regent hooks shows their hooks and what each would run", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      install(fixture.configDir, ["reviewer", "ui-check", "advisor", "implementor"]);
-      const { json } = makeCli({ root: fixture.alpha, stateDir: fixture.dirs.stateDir });
+      install(fixture.world.configDir, ["reviewer", "ui-check", "advisor", "implementor"]);
+      const { json } = makeCli({ root: fixture.alpha, stateDir: fixture.world.stateDir });
       const cli = (...args: ReadonlyArray<string>) =>
-        json(args, { env: { REGENT_CONFIG_DIR: fixture.configDir }, cwd: fixture.alpha });
+        json(args, { env: { REGENT_CONFIG_DIR: fixture.world.configDir }, cwd: fixture.alpha });
 
       const roles = yield* cli("roles");
       expect(roles.problems).toEqual([]);
@@ -928,7 +940,7 @@ describe("the example roles", () => {
         "ui-check",
       ]);
 
-      const script = (name: string) => NodePath.join(fixture.configDir, "hooks", name);
+      const script = (name: string) => NodePath.join(fixture.world.configDir, "hooks", name);
       const hooks = yield* cli("hooks");
       expect(hooks.problems).toEqual([]);
       expect(
@@ -948,7 +960,7 @@ describe("the example roles", () => {
       ]);
 
       // The guide's check: what pre-start would run for a reviewer, and the JSON it would read.
-      const review = (yield* fixture.verbs.human.create({
+      const review = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "review-1",
         role: "reviewer",
@@ -974,8 +986,8 @@ describe("the Codex fan-out", () => {
   it.effect("the guide's regent delegate starts one headless ui-check child per task", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({ harness: "codex" });
-      install(fixture.configDir, ["ui-check"]);
-      const { json } = makeCli({ root: fixture.alpha, stateDir: fixture.dirs.stateDir });
+      install(fixture.world.configDir, ["ui-check"]);
+      const { json } = makeCli({ root: fixture.alpha, stateDir: fixture.world.stateDir });
       yield* json(
         [
           "delegate",
@@ -984,11 +996,11 @@ describe("the Codex fan-out", () => {
           "Check the new login form at http://localhost:3000/login.",
           "Check the settings page at http://localhost:3000/settings.",
         ],
-        { env: { REGENT_CONFIG_DIR: fixture.configDir }, cwd: fixture.alpha },
+        { env: { REGENT_CONFIG_DIR: fixture.world.configDir }, cwd: fixture.alpha },
       );
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(fixture.fake.processes).toHaveLength(2);
-      const listed = yield* fixture.regent.query("thread.list", { all: true });
+      const listed = yield* fixture.world.query("thread.list", { all: true });
       const checks = listed.threads.filter(
         (thread: { role: string | null }) => thread.role === "ui-check",
       );
@@ -1011,11 +1023,15 @@ describe("the Advisor", () => {
         const bin = yield* regentOnPath(stateDir);
         const fixture = yield* setupAttach({
           harness: "claude",
-          dirs: { root: yield* tempStateDir, stateDir },
+          root: yield* tempStateDir,
+          stateDir,
           hookRunner: processHooksWith(bin),
         });
-        const { regent, layout, wrapperFor, drain } = fixture;
-        install(fixture.configDir, ["advisor"]);
+        const {
+          wrapperFor,
+          world: { regent, layout, drain },
+        } = fixture;
+        install(fixture.world.configDir, ["advisor"]);
         const rexDir = yield* tempStateDir;
         fakeRex(rexDir, [], {}, { cwds: { "block:focused": fixture.alpha } });
 
@@ -1025,7 +1041,7 @@ describe("the Advisor", () => {
           [bin, rexDir, SYSTEM_PATH].join(":"),
           {
             args: ["--rex-block", "block:focused"],
-            env: { REGENT_CONFIG_DIR: fixture.configDir },
+            env: { REGENT_CONFIG_DIR: fixture.world.configDir },
             cwd: NodeOS.tmpdir(),
           },
         );
@@ -1075,20 +1091,20 @@ describe("work in another project", () => {
           projects: { beta: BETA },
           roles: { implementor: role },
         });
-        const bin = yield* regentOnPath(fixture.stateDir);
+        const bin = yield* regentOnPath(fixture.world.stateDir);
 
         // The implementor role tells its agent to use the script.
         expect(role).toContain("regent delegate-to <project>");
-        const impl = (yield* fixture.verbs.human.create({
+        const impl = (yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           name: "impl",
           role: "implementor",
           harness: "claude",
           model: "claude-haiku-5-5",
         })).thread;
-        const implProcess = yield* fixture.wake(fixture.claude, impl.id);
+        const implProcess = yield* fixture.world.wake(fixture.world.claude, impl.id);
         const shell = {
-          REGENT_CONFIG_DIR: fixture.configDir,
+          REGENT_CONFIG_DIR: fixture.world.configDir,
           REGENT_THREAD: implProcess.spec.env["REGENT_THREAD"]!,
           REGENT_TOKEN: implProcess.spec.env["REGENT_TOKEN"]!,
           [sessionVariable("claude")]: implProcess.sessionRef,
@@ -1106,12 +1122,15 @@ describe("work in another project", () => {
             }),
           );
         const betaThreads = () =>
-          fixture
+          fixture.world
             .query("thread.list", { project: "beta" })
             .pipe(Effect.map((list) => list.threads.map((thread) => thread.name).sort()));
         // No beta-main yet: the script creates it, then delegates under it.
         const first = yield* delegateTo("Fix the bug.");
-        const main = yield* fixture.query("thread.show", { project: "beta", ref: "beta-main" });
+        const main = yield* fixture.world.query("thread.show", {
+          project: "beta",
+          ref: "beta-main",
+        });
         // regent new in another project takes that project's defaults: beta's pi.
         expect(main).toMatchObject({
           project: "beta",
@@ -1130,10 +1149,10 @@ describe("work in another project", () => {
         expect(yield* betaThreads()).toEqual(["beta-main", "general-1", "general-2"]);
 
         // The child's Reply wakes beta-main, with the notice of who created the child.
-        const child = yield* fixture.processOf(fixture.pi, first.thread.id);
+        const child = yield* fixture.world.processOf(fixture.world.pi, first.thread.id);
         expect(child.prompts).toHaveLength(1);
         yield* piTurn(child, "Fixed.");
-        const mainProcess = yield* fixture.processOf(fixture.pi, main.id);
+        const mainProcess = yield* fixture.world.processOf(fixture.world.pi, main.id);
         expect(mainProcess.prompts).toHaveLength(1);
         expect(mainProcess.prompts[0]).toContain("Fixed.");
         expect(mainProcess.prompts[0]).toContain(`Thread "impl" in project "alpha" created`);

@@ -34,9 +34,9 @@ const agent = (
   payload: Record<string, unknown> = {},
 ) =>
   Effect.gen(function* () {
-    const thread = yield* fixture.dispatch("thread.create", { project, name, ...payload });
-    const process = yield* fixture.wake(fixture.pi, thread.id);
-    const link = yield* fixture.linkOf(process);
+    const thread = yield* fixture.world.dispatch("thread.create", { project, name, ...payload });
+    const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
+    const link = yield* fixture.world.linkOf(process);
     yield* piTurn(process, "Ready.");
     return { thread, process, link };
   });
@@ -45,8 +45,8 @@ const agent = (
 const childProcess = (fixture: DelegateFixture, ref: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(ref);
-    const process = yield* fixture.processOf(fixture.pi, child.id);
-    yield* fixture.drain();
+    const process = yield* fixture.world.processOf(fixture.world.pi, child.id);
+    yield* fixture.world.drain();
     expect(process.prompts).toHaveLength(1);
     return { child, process };
   });
@@ -86,7 +86,7 @@ describe("a delegate naming another project's Thread as parent", () => {
 
         const implPrompts = impl.process.prompts.length;
         yield* piTurn(process, "Fixed.");
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(lead.process.prompts).toHaveLength(2);
         expect(lead.process.prompts[1]).toContain(`replied to your Request ${requestId}`);
         expect(lead.process.prompts[1]).toContain("Fixed.");
@@ -153,10 +153,10 @@ describe("a delegate naming another project's Thread as parent", () => {
       const one = yield* childProcess(fixture, "beta/one");
       const two = yield* childProcess(fixture, "beta/two");
       yield* piTurn(one.process, "One done.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts.length).toBe(1);
       yield* piTurn(two.process, "Two done.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain("One done.");
       expect(lead.process.prompts[1]).toContain("Two done.");
@@ -246,7 +246,7 @@ describe("a parent that cannot take the child", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const gone = yield* agent(fixture, "beta", "gone");
-      yield* fixture.regent.archive(gone.thread.id);
+      yield* fixture.world.regent.archive(gone.thread.id);
       const impl = yield* agent(fixture, "alpha", "impl");
       const unknown = yield* impl.link.delegate({ task: "Go.", parent: "beta/nobody" });
       expect(unknown.isError).toBe(true);
@@ -256,7 +256,7 @@ describe("a parent that cannot take the child", () => {
       const archived = yield* impl.link.delegate({ task: "Go.", parent: gone.thread.id });
       expect(archived.isError).toBe(true);
       expect(archived.text).toContain("beta/gone is archived, so it cannot be a parent.");
-      const threads = yield* fixture.query("thread.list", { all: true, archived: true });
+      const threads = yield* fixture.world.query("thread.list", { all: true, archived: true });
       expect(threads.threads.map((thread) => thread.name).sort()).toEqual(["gone", "impl"]);
     }).pipe(Effect.scoped),
   );
@@ -267,14 +267,14 @@ describe("regent delegate --parent from an agent's shell", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
-      const thread = yield* fixture.dispatch("thread.create", {
+      const thread = yield* fixture.world.dispatch("thread.create", {
         project: "alpha",
         name: "impl",
         harness: "claude",
         model: "claude-haiku-5-5",
       });
-      const process = yield* fixture.wake(fixture.claude, thread.id);
-      const cli = makeCli(fixture);
+      const process = yield* fixture.world.wake(fixture.world.claude, thread.id);
+      const cli = makeCli(fixture.world);
       const env = {
         REGENT_THREAD: process.spec.env["REGENT_THREAD"]!,
         REGENT_TOKEN: process.spec.env["REGENT_TOKEN"]!,

@@ -33,17 +33,20 @@ describe("an attach whose layout fails", () => {
   it.effect("makes `regent attach` exit non-zero with why, and raises attach-failed", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, regent, idleThread, drain } = fixture;
+      const {
+        idleThread,
+        world: { layout, regent, drain },
+      } = fixture;
       const { thread } = yield* idleThread;
       layout.failWith = "rex is not on PATH. Run `regent doctor`";
-      const failed = yield* makeCli(fixture.dirs).run(["attach", thread.id]);
+      const failed = yield* makeCli(fixture.world).run(["attach", thread.id]);
       expect(failed).toMatchObject({ code: 1, stdout: "" });
       expect(failed.stderr).toBe(
         "regent: alpha/pi-1's TUI did not open: The layout failed: rex is not on PATH. Run `regent doctor`. Run `regent doctor` to check Rex, then run `regent attach alpha/pi-1` again. `regent attach alpha/pi-1 --here` opens it in your terminal meanwhile.\n",
       );
       // The CLI reads the failure the attach records; the item follows the handoff's end.
       yield* drain();
-      expect(yield* regent.attention).toEqual([
+      expect(yield* regent.attention()).toEqual([
         expect.objectContaining({ kind: "attach-failed", threadId: thread.id }),
       ]);
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
@@ -53,8 +56,8 @@ describe("an attach whose layout fails", () => {
   it.effect("makes `regent new --attach` say it created the Thread, then exit non-zero", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      fixture.layout.failWith = "no block named block:gone";
-      const made = yield* makeCli(fixture.dirs).run(["new", "--attach"], { cwd: fixture.alpha });
+      fixture.world.layout.failWith = "no block named block:gone";
+      const made = yield* makeCli(fixture.world).run(["new", "--attach"], { cwd: fixture.alpha });
       expect(made.code).toBe(1);
       expect(made.stdout).toMatch(/^Created Thread alpha\/pi-1 /);
       expect(made.stderr).toMatch(/^regent: alpha\/pi-1's TUI did not open: .*block:gone/);
@@ -65,10 +68,10 @@ describe("an attach whose layout fails", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread } = yield* fixture.idleThread;
-      const opened = yield* makeCli(fixture.dirs).run(["attach", thread.id]);
+      const opened = yield* makeCli(fixture.world).run(["attach", thread.id]);
       expect(opened).toMatchObject({ code: 0, stderr: "" });
       expect(opened.stdout).toMatch(/^Attaching alpha\/pi-1: its TUI opens in Rex session/);
-      expect(fixture.layout.opens).toHaveLength(1);
+      expect(fixture.world.layout.opens).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 });
@@ -78,13 +81,13 @@ describe("the default layout on a daemon's PATH (#534)", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread } = yield* fixture.idleThread;
-      fixture.layout.realOpen = makeRexLayout().open;
+      fixture.world.layout.realOpen = makeRexLayout().open;
       // This shell is a Rex pane's, with rex on its PATH; the daemon's has none.
       const shellBin = yield* tempStateDir;
       fakeRex(shellBin, ["alpha-rex"]);
       const empty = yield* tempStateDir;
       yield* daemonPath(empty);
-      const failed = yield* makeCli(fixture.dirs).run(["attach", thread.id], {
+      const failed = yield* makeCli(fixture.world).run(["attach", thread.id], {
         env: { PATH: shellBin, REX_BLOCK: "block:origin" },
       });
       expect(failed.code).toBe(1);
@@ -98,10 +101,10 @@ describe("the default layout on a daemon's PATH (#534)", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread } = yield* fixture.idleThread;
-      fixture.layout.realOpen = makeRexLayout().open;
+      fixture.world.layout.realOpen = makeRexLayout().open;
       const empty = yield* tempStateDir;
       yield* daemonPath(empty);
-      const failed = yield* makeCli(fixture.dirs).run(["attach", thread.id], {
+      const failed = yield* makeCli(fixture.world).run(["attach", thread.id], {
         env: { PATH: empty },
       });
       expect(failed.code).toBe(1);
@@ -113,11 +116,11 @@ describe("the default layout on a daemon's PATH (#534)", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread } = yield* fixture.idleThread;
-      fixture.layout.realOpen = makeRexLayout().open;
+      fixture.world.layout.realOpen = makeRexLayout().open;
       const bin = yield* tempStateDir;
       const rex = fakeRex(bin, ["alpha-rex"]);
       yield* daemonPath(`${bin}${NodePath.delimiter}/usr/bin${NodePath.delimiter}/bin`);
-      const opened = yield* makeCli(fixture.dirs).run(["attach", thread.id]);
+      const opened = yield* makeCli(fixture.world).run(["attach", thread.id]);
       expect(opened).toMatchObject({ code: 0, stderr: "" });
       expect(rex.calls()).toEqual([
         "ls --json",

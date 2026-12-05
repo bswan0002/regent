@@ -26,18 +26,18 @@ const turn = (
   failure?: Failure,
 ) =>
   Effect.gen(function* () {
-    yield* daemon.verbs.human.send({ to: { ref: threadId }, body: "A job." });
-    yield* daemon.drain();
+    yield* daemon.world.verbs.human.send({ to: { ref: threadId }, body: "A job." });
+    yield* daemon.world.drain();
     yield* process.startTurn;
     yield* process.endTurn(outcome, outcome === "failed" ? "It failed." : "Done.", failure);
     yield* process.handled;
-    yield* daemon.drain();
+    yield* daemon.world.drain();
   });
 
 const open = (daemon: Running) =>
-  daemon.regent.attention.pipe(
-    Effect.map((items) => items.filter((item) => item.kind !== "message-to-human")),
-  );
+  daemon.world.regent
+    .attention()
+    .pipe(Effect.map((items) => items.filter((item) => item.kind !== "message-to-human")));
 
 describe("Attention for a failure waiting won't fix", () => {
   it.effect(
@@ -60,10 +60,10 @@ describe("Attention for a failure waiting won't fix", () => {
         });
         expect(items[0]!.summary).toContain("authentication_failed");
         expect(
-          daemon.notifier.items.filter((item) => item.kind === "account-blocked"),
+          daemon.world.notifier.items.filter((item) => item.kind === "account-blocked"),
         ).toHaveLength(1);
         // No pause: the account's Threads still take deliveries.
-        expect((yield* daemon.regent.show(b.thread.id)).paused).toBeUndefined();
+        expect((yield* daemon.world.regent.show(b.thread.id)).paused).toBeUndefined();
 
         yield* turn(daemon, b.thread.id, b.process, "completed");
 
@@ -88,9 +88,9 @@ describe("Attention for a failure waiting won't fix", () => {
         ["account-blocked", b.thread.id],
       ]);
       expect(items[1]!.summary).toContain("billing");
-      expect(daemon.notifier.items.filter((item) => item.kind === "account-blocked")).toHaveLength(
-        2,
-      );
+      expect(
+        daemon.world.notifier.items.filter((item) => item.kind === "account-blocked"),
+      ).toHaveLength(2);
 
       yield* turn(daemon, a.thread.id, a.process, "completed");
 
@@ -103,16 +103,16 @@ describe("Attention for a failure waiting won't fix", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       yield* turn(daemon, a.thread.id, a.process, "failed", { class: "billing" });
-      const { thread } = yield* daemon.verbs.human.create({
+      const { thread } = yield* daemon.world.verbs.human.create({
         where: { project: "alpha" },
         role: "anthropic",
       });
-      yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "A job." });
+      yield* daemon.world.verbs.human.send({ to: { ref: thread.id }, body: "A job." });
       const other = yield* daemon.fake.started(thread.id);
       yield* other.startTurn;
       yield* other.endTurn("completed", "Done.");
       yield* other.handled;
-      yield* daemon.drain();
+      yield* daemon.world.drain();
 
       expect((yield* open(daemon)).map((item) => item.kind)).toEqual(["account-blocked"]);
     }).pipe(Effect.scoped),
@@ -134,7 +134,7 @@ describe("Attention for a failure waiting won't fix", () => {
         expect(items).toHaveLength(1);
         expect(items[0]).toMatchObject({ kind: "turn-failed", threadId: a.thread.id });
         expect(items[0]!.summary).toContain("model_not_found");
-        expect(daemon.notifier.items.map((item) => item.kind)).toContain("turn-failed");
+        expect(daemon.world.notifier.items.map((item) => item.kind)).toContain("turn-failed");
 
         // Another Thread on the same account completing a turn fixes nothing of a's.
         yield* turn(daemon, b.thread.id, b.process, "completed");
@@ -152,8 +152,8 @@ describe("Attention for a failure waiting won't fix", () => {
       yield* turn(daemon, a.thread.id, a.process, "failed", { class: "thread" });
       expect((yield* open(daemon)).map((item) => item.kind)).toEqual(["turn-failed"]);
 
-      yield* daemon.verbs.human.archive({ thread: { ref: a.thread.id } });
-      yield* daemon.drain();
+      yield* daemon.world.verbs.human.archive({ thread: { ref: a.thread.id } });
+      yield* daemon.world.drain();
 
       expect(yield* open(daemon)).toEqual([]);
     }).pipe(Effect.scoped),

@@ -20,8 +20,15 @@ const attachMidTool = (
   waits = true,
 ) =>
   Effect.gen(function* () {
-    const fixture = yield* setupAttach({ holdInterrupts: true });
-    const { fake, layout, regent, verbs, drain } = fixture;
+    const fixture = yield* setupAttach({
+      driver: {
+        holdInterrupts: true,
+      },
+    });
+    const {
+      fake,
+      world: { layout, regent, verbs, drain },
+    } = fixture;
     layoutDoes(fixture);
     const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
     yield* verbs.human.send({ to: { ref: thread.id }, body: "Watch the run." });
@@ -46,7 +53,7 @@ const attachMidTool = (
     expect(process.interrupts).toBe(0);
     const wrapper = fixture.wrapperFor(layout.opens[0]!.request);
     /** The attach's id, as the layout's `regent attach --here` learns it when it claims it. */
-    const claimId = fixture
+    const claimId = fixture.world
       .dispatch("thread.attach", { here: true }, thread.id)
       .pipe(Effect.map((claimed) => claimed.attachId!));
     return { ...fixture, thread, process, wrapper, claimId };
@@ -55,7 +62,13 @@ const attachMidTool = (
 describe("the attach layout runs at once", () => {
   it.effect("and Ctrl-C in its pane stops the tool call now, then opens the TUI", () =>
     Effect.gen(function* () {
-      const { regent, thread, process, wrapper, claimId, dispatch, drain } = yield* attachMidTool();
+      const {
+        thread,
+        process,
+        wrapper,
+        claimId,
+        world: { regent, dispatch, drain },
+      } = yield* attachMidTool();
       // The wrapper claims the attach and waits for the handoff.
       const attachId = yield* claimId;
       const claiming = yield* wrapper.ready().pipe(Effect.forkScoped);
@@ -78,8 +91,13 @@ describe("the attach layout runs at once", () => {
 
   it.effect("and closing its pane before the turn stops leaves the turn running headless", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process, claimId, dispatch, drain } =
-        yield* attachMidTool();
+      const {
+        fake,
+        thread,
+        process,
+        claimId,
+        world: { regent, verbs, dispatch, drain },
+      } = yield* attachMidTool();
       const attachId = yield* claimId;
       // A Message sent while the handoff waits is the TUI's, until the attach is called off.
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Then report back." });
@@ -110,13 +128,18 @@ describe("the attach layout runs at once", () => {
 
   it.effect("and closing its pane leaves the running turn watched for silence", () =>
     Effect.gen(function* () {
-      const { regent, thread, process, claimId, dispatch, drain } = yield* attachMidTool();
+      const {
+        thread,
+        process,
+        claimId,
+        world: { regent, dispatch, drain },
+      } = yield* attachMidTool();
       const attachId = yield* claimId;
       yield* dispatch("attach.cancel", { attachId }, thread.id);
       yield* drain();
       // The handoff cancelled the turn's silence watch; calling it off armed it again.
       yield* drain({ advance: true });
-      expect(yield* regent.attention).toContainEqual(
+      expect(yield* regent.attention()).toContainEqual(
         expect.objectContaining({ kind: "turn-silent", threadId: thread.id }),
       );
       yield* process.endTurn("completed", "The run passed.");
@@ -127,7 +150,13 @@ describe("the attach layout runs at once", () => {
 
   it.effect("and closing its pane after the handoff resumes the stopped turn headless", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, process, claimId, dispatch, drain } = yield* attachMidTool();
+      const {
+        fake,
+        thread,
+        process,
+        claimId,
+        world: { regent, dispatch, drain },
+      } = yield* attachMidTool();
       const attachId = yield* claimId;
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.interrupted(1);
@@ -149,11 +178,16 @@ describe("the attach layout runs at once", () => {
 
   it.effect("and a layout that fails while the turn runs fails the attach, leaving the turn", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, process, drain } = yield* attachMidTool(({ layout }) => {
+      const {
+        fake,
+        thread,
+        process,
+        world: { regent, drain },
+      } = yield* attachMidTool(({ world: { layout } }) => {
         layout.failWith = "float.sh exited with code 1: no block named block:gone";
       }, false);
       yield* drain();
-      const [item, ...others] = yield* regent.attention;
+      const [item, ...others] = yield* regent.attention();
       expect(others).toEqual([]);
       expect(item).toMatchObject({ kind: "attach-failed", threadId: thread.id });
       expect(item!.summary).toMatch(/TUI did not open: .*no block named block:gone/);
@@ -170,7 +204,14 @@ describe("the attach layout runs at once", () => {
 
   it.effect("and a layout that fails while a call waits on approval still stops the turn", () =>
     Effect.gen(function* () {
-      const { fake, layout, regent, verbs, drain } = yield* setupAttach({ holdInterrupts: true });
+      const {
+        fake,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach({
+        driver: {
+          holdInterrupts: true,
+        },
+      });
       layout.failWith = "float.sh exited with code 1: no block named block:gone";
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Write the file." });
@@ -187,7 +228,7 @@ describe("the attach layout runs at once", () => {
       yield* process.endTurn("interrupted", "Was about to write.");
       yield* process.ackInterrupt;
       yield* drain();
-      const [item] = yield* regent.attention;
+      const [item] = yield* regent.attention();
       expect(item).toMatchObject({ kind: "attach-failed", threadId: thread.id });
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
       expect(fake.processes).toHaveLength(2);
@@ -197,19 +238,22 @@ describe("the attach layout runs at once", () => {
 
   it.effect("and a layout that fails after starting its wrapper leaves the attach to it", () =>
     Effect.gen(function* () {
-      const { regent, thread, process, wrapper, drain } = yield* attachMidTool(
-        ({ layout, dispatch }) => {
-          // The layout starts `regent attach --here`, which claims the attach, then fails.
-          layout.whileOpen = (request) =>
-            dispatch("thread.attach", { here: true }, request.thread.id).pipe(
-              Effect.asVoid,
-              Effect.orDie,
-            );
-          layout.failWith = "float.sh exited with code 1: rex window move failed";
-        },
-      );
+      const {
+        thread,
+        process,
+        wrapper,
+        world: { regent, drain },
+      } = yield* attachMidTool(({ world: { layout, dispatch } }) => {
+        // The layout starts `regent attach --here`, which claims the attach, then fails.
+        layout.whileOpen = (request) =>
+          dispatch("thread.attach", { here: true }, request.thread.id).pipe(
+            Effect.asVoid,
+            Effect.orDie,
+          );
+        layout.failWith = "float.sh exited with code 1: rex window move failed";
+      });
       yield* drain({ held: 1 });
-      expect(yield* regent.attention).toEqual([]);
+      expect(yield* regent.attention()).toEqual([]);
       expect((yield* regent.show(thread.id)).attach?.status).toBe("handoff");
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.interrupted(1);
@@ -224,7 +268,11 @@ describe("the attach layout runs at once", () => {
 
   it.effect("shows the running tool call in peek's snapshot", () =>
     Effect.gen(function* () {
-      const { regent, thread, process, drain } = yield* attachMidTool();
+      const {
+        thread,
+        process,
+        world: { regent, drain },
+      } = yield* attachMidTool();
       const snapshot = yield* regent
         .peek(thread.id)
         .pipe(Stream.runHead, Effect.map(Option.getOrThrow));
