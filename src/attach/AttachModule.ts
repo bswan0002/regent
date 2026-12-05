@@ -613,8 +613,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   /**
    * Begins an attach's handoff: stages `begin`, then asks the headless module to yield the
    * Thread's process. Deliveries whose effects this cancels go back to the inbox, for the TUI's
-   * adapter. So does what a gone process or TUI was sent, whose settle this cancels (#705). The TUI asks the user natively, so pending approvals are superseded (#12). A call blocked
-   * on one never reaches a tool boundary, so the yield interrupts at once instead.
+   * adapter, as does what a settle this cancels was settling (#705). The TUI asks the user
+   * natively, so pending approvals are superseded (#12). A call blocked on one never reaches a
+   * tool boundary, so the yield interrupts at once instead.
    */
   const handOff = Effect.fn("AttachModule.handOff")(function* (
     commandId: string,
@@ -623,11 +624,18 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     begin: ReadonlyArray<NewEvent>,
   ) {
     const requeue = (yield* moves.move("attach", { threadId })).events;
-    // The process that holds the lease keeps what it was sent, and its exit settles it.
-    const unsettled = (yield* readModel.unsettledDeliveries(threadId)).map(
-      (delivery) => delivery.delivery_id,
-    );
-    const takenBack = (yield* moves.move("attach-unsettled", unsettled)).events;
+    // A settle already running keeps what it settles, and the lease's holder what it was sent.
+    const settlePending = yield* sql`
+      SELECT 1 FROM effect_outbox
+      WHERE thread_id = ${threadId} AND effect_type = ${Decisions.SETTLE_EFFECT}
+        AND status = 'pending'
+      LIMIT 1
+    `;
+    const unsettled =
+      settlePending.length === 0
+        ? []
+        : (yield* readModel.unsettledDeliveries(threadId)).map((delivery) => delivery.delivery_id);
+    const takenBack = (yield* moves.move("settle-cancelled", unsettled)).events;
     const superseded = yield* supersedeApprovals(sql, threadId);
     yield* stage([...begin, ...superseded, ...takenBack, ...requeue]);
     return {

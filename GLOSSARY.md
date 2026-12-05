@@ -186,7 +186,7 @@ The **Messages** **Threads** sent the user. Each is an **attention item** until 
 _Avoid_: Human inbox, Ben's inbox
 
 **delivery**:
-One attempt to give a **Thread** **Messages** from its **inbox**, as a prompt or a steer. It is _sent_ from the moment Regent starts writing it to the **harness**. Past that point Regent treats it as possibly read, and puts its Messages back in the inbox only with evidence that the harness never read them. Once the process it was sent to is gone, Regent _resolves_ it on the harness's own record: read, unread, or unknown. An unknown one's Messages go again, marked as a _possible repeat_.
+One attempt to give a **Thread** **Messages** from its **inbox**, as a prompt or a steer. It is _sent_ from the moment Regent starts writing it to the **harness**. Past that point Regent treats it as possibly read, and puts its Messages back in the inbox only with evidence that the harness never read them. Once the process it was sent to is gone, Regent _resolves_ it on the harness's own record: read, unread, or unknown. An unknown one's Messages go again, marked as a _possible repeat_, as do those of a settle a new **attach** cancels.
 _Avoid_: Hand-off, handing over (an **attach**'s handoff passes the **lease**, not a prompt)
 
 **delivery mode**:

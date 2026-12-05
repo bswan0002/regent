@@ -150,7 +150,7 @@ export const DeliveryCancelled = eventDefinition("delivery.cancelled", {
     requeue: MessageIds,
     /** A stop's (#50): only if its effect is still unclaimed, checked in the transaction. */
     unclaimedOnly: Schema.optionalKey(Schema.Boolean),
-    /** The requeued Messages go again marked as a possible repeat (#705). */
+    /** Its requeued Messages go as a possible repeat (#705). */
     possibleRepeat: Schema.optionalKey(Schema.Boolean),
   }),
 });

@@ -59,8 +59,7 @@ interface Row {
   readonly to: ReachedStatus;
   readonly event: EventName;
   readonly requeues: boolean;
-  /** The Messages it puts back go again marked as a possible repeat. */
-  readonly repeats?: true;
+  readonly marksPossibleRepeat?: true;
   readonly ticket: string;
 }
 
@@ -95,12 +94,12 @@ const ROWS: Record<DeliveryCause, Row> = {
     requeues: true,
     ticket: "#409",
   },
-  "attach-unsettled": {
+  "settle-cancelled": {
     from: ["sent"],
     to: "cancelled",
     event: CANCELLED,
     requeues: true,
-    repeats: true,
+    marksPossibleRepeat: true,
     ticket: "#705",
   },
   stop: { from: ["scheduled"], to: "cancelled", event: CANCELLED, requeues: true, ticket: "#50" },
@@ -189,13 +188,14 @@ describe("the delivery transition table", () => {
     for (const cause of CAUSES) {
       const transition = DELIVERY_TRANSITIONS[cause];
       const { from, to, requeues } = transition;
-      const repeats = "repeats" in transition ? transition.repeats : undefined;
+      const marksPossibleRepeat =
+        "marksPossibleRepeat" in transition ? transition.marksPossibleRepeat : undefined;
       const row = ROWS[cause];
-      expect({ from, to, requeues, repeats }, cause).toEqual({
+      expect({ from, to, requeues, marksPossibleRepeat }, cause).toEqual({
         from: row.from,
         to: row.to,
         requeues: row.requeues,
-        repeats: row.repeats,
+        marksPossibleRepeat: row.marksPossibleRepeat,
       });
       expect(EVENT_OF[to].name, cause).toBe(row.event);
       expect(row.ticket, cause).toMatch(/^(#\d+|ADR-\d{4})$/);
@@ -244,7 +244,7 @@ describe("the delivery transition table", () => {
     expect(requeuesSent).toEqual([
       "input-dropped",
       "refused",
-      "attach-unsettled",
+      "settle-cancelled",
       "session-lost",
       "settled-unread",
       "settled-unknown",
@@ -288,7 +288,7 @@ describe("a delivery's move", () => {
         expect(cancelled?.payload, cause).toEqual({
           deliveryId: "d1",
           requeue: ["m1", "m2"],
-          ...(ROWS[cause].repeats === true ? { possibleRepeat: true } : {}),
+          ...(ROWS[cause].marksPossibleRepeat === true ? { possibleRepeat: true } : {}),
         });
         expect(
           outcomes.map((event) => event.payload),

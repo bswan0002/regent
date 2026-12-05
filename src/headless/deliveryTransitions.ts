@@ -38,11 +38,8 @@ interface Transition {
   readonly to: DeliveryStatus;
   /** The delivery's Messages go back to the inbox, in their arrival slots. */
   readonly requeues: boolean;
-  /**
-   * The harness may have read it, and nothing will settle whether it did: the Messages it puts
-   * back go again marked as a possible repeat.
-   */
-  readonly repeats?: true;
+  /** Nothing will settle whether the harness read it, so its Messages go as a possible repeat. */
+  readonly marksPossibleRepeat?: true;
 }
 
 export const DELIVERY_TRANSITIONS = {
@@ -70,10 +67,15 @@ export const DELIVERY_TRANSITIONS = {
   /** An attach takes the session: what headless never sent goes to the TUI. */
   attach: { from: ["scheduled"], to: "cancelled", requeues: true },
   /**
-   * An attach cancels the settle of what a gone process or TUI was sent (#705): nothing will
-   * answer it now, so it goes to the new TUI, marked as a possible repeat.
+   * An attach cancelled the pending settle of what a gone process or TUI was sent (#705):
+   * nothing will answer it now, so it goes to the new TUI.
    */
-  "attach-unsettled": { from: ["sent"], to: "cancelled", requeues: true, repeats: true },
+  "settle-cancelled": {
+    from: ["sent"],
+    to: "cancelled",
+    requeues: true,
+    marksPossibleRepeat: true,
+  },
   /** A Thread stop cancels what is not yet claimed; a claimed one finishes and is interrupted. */
   stop: { from: ["scheduled"], to: "cancelled", requeues: true },
   /**
@@ -249,7 +251,8 @@ export const plan = <Cause extends DeliveryCause>(
           deliveryId,
           requeue: back.map((message) => message.message_id),
           ...(given.unclaimedOnly === true ? { unclaimedOnly: true } : {}),
-          ...((DELIVERY_TRANSITIONS[cause] as Transition).repeats === true && back.length > 0
+          ...((DELIVERY_TRANSITIONS[cause] as Transition).marksPossibleRepeat === true &&
+          back.length > 0
             ? { possibleRepeat: true }
             : {}),
         }),
@@ -434,15 +437,12 @@ export const projectors = (sql: SqlClient.SqlClient) => [
         RETURNING delivery_id
       `;
       if (moved.length === 0 || p.requeue.length === 0) return;
+      // A Message already marked as a possible repeat keeps its mark.
       yield* sql`
-        UPDATE messages SET status = 'pending', delivery_id = NULL
+        UPDATE messages SET status = 'pending', delivery_id = NULL,
+          possible_repeat = MAX(possible_repeat, ${p.possibleRepeat === true ? 1 : 0})
         WHERE ${sql.in("message_id", p.requeue)}
       `;
-      if (p.possibleRepeat === true) {
-        yield* sql`
-          UPDATE messages SET possible_repeat = 1 WHERE ${sql.in("message_id", p.requeue)}
-        `;
-      }
     }),
   ),
 ];
