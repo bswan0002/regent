@@ -10,6 +10,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
@@ -20,6 +21,7 @@ import { crashImage, tempStateDir } from "./harness.ts";
 import { failingSends } from "./failingSends.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import type { AttentionItemView } from "../src/attention/attention.ts";
+import { ATTACHED_CHECK_EFFECT } from "../src/headless/attachedRecovery.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import { statePaths } from "../src/paths.ts";
 
@@ -847,6 +849,100 @@ describe("an attached Claude TUI across a daemon crash", () => {
       yield* next.drain();
       expect(yield* message()).toMatchObject({ status: "delivered" });
     }).pipe(Effect.scoped),
+  );
+
+  // #633: the adapter's go-live delivered despite a delivery under way, so B went out while A,
+  // handed to the TUI before the restart, was unsettled.
+  it.effect(
+    "holds what waits from a reconnected adapter until the restart's check settles what the TUI was handed",
+    () =>
+      Effect.gen(function* () {
+        const { daemons, thread, tui, env } = yield* attachedClaude(true, {
+          // The verdict comes from the transcript the test writes.
+          settle: () => undefined,
+        });
+        const channel = yield* startChannel(env);
+        yield* readOutsideDaemon(
+          "the channel server registers as the Thread's adapter",
+          daemons.first.regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* tui.stop("p2", "Refactored.");
+        yield* daemons.first.drain();
+        // A reaches the idle TUI, which starts no turn before the restart.
+        yield* daemons.first.verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
+        yield* daemons.first.drain();
+        yield* waitOutsideDaemon(
+          "the channel server pushes A to Claude Code",
+          () => channel.pushes.length === 1,
+        );
+        const queued = yield* daemons.first.verbs.human.send({
+          to: { ref: thread.id },
+          body: "Then the docs.",
+        });
+        expect(queued.sent).toMatchObject({ outcome: "queued" });
+
+        // The restart's check of the TUI reports only once the adapter is live.
+        const checking = yield* Deferred.make<void>();
+        const adapterLive = yield* Deferred.make<void>();
+        const next = yield* daemons.stop({
+          instrument: (modules) => ({
+            ...modules,
+            headless: modules.headless.pipe(
+              Effect.map((module) => {
+                const check = module.effects![ATTACHED_CHECK_EFFECT]!;
+                return {
+                  ...module,
+                  effects: {
+                    ...module.effects,
+                    [ATTACHED_CHECK_EFFECT]: {
+                      ...check,
+                      execute: (claimed) =>
+                        Deferred.succeed(checking, undefined).pipe(
+                          Effect.andThen(Deferred.await(adapterLive)),
+                          // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A Module's executor may fail with anything, as the worker runs it.
+                          Effect.andThen(check.execute(claimed)),
+                        ),
+                    },
+                  },
+                };
+              }),
+            ),
+          }),
+        });
+        yield* readOutsideDaemon(
+          "the channel server reconnects, after its real-time backoff",
+          next.regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* Deferred.await(checking);
+        yield* next.drain({ held: 1 });
+        const message = (body: string) =>
+          next.regent
+            .show(thread.id)
+            .pipe(
+              Effect.map((detail) =>
+                detail.recentMessages.find((candidate) => candidate.body === body),
+              ),
+            );
+        expect(yield* message("Then the docs.")).toMatchObject({ status: "pending" });
+        expect(channel.pushes).toHaveLength(1);
+
+        yield* Deferred.succeed(adapterLive, undefined);
+        yield* next.drain();
+        // A's verdict sends it again, with B behind it in the same delivery.
+        yield* waitOutsideDaemon(
+          "the channel server pushes A again, and B, to Claude Code",
+          () => channel.pushes.length === 2,
+        );
+        const resent = channel.pushes[1]!.content;
+        expect(resent).toMatch(/Check the build\.[\s\S]*Then the docs\./);
+        yield* tui.prompt("p3", channelPrompt(channel.pushes[1]!), "peer");
+        yield* next.drain();
+        expect(yield* message("Check the build.")).toMatchObject({ status: "delivered" });
+        expect(yield* message("Then the docs.")).toMatchObject({ status: "delivered" });
+        expect(channel.pushes).toHaveLength(2);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("resumes headless with a continuation when the TUI closed mid-turn meanwhile", () =>
