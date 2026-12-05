@@ -274,6 +274,18 @@ export const end = (s: AttachSnapshot, asker: Asker, detail: string): Ending =>
             ],
       };
 
+/** Whether the attach's TUI joins the Thread's headless process (Codex, ADR-0012). */
+export const sharesHeadless = (s: AttachSnapshot): boolean => s.attach.shared === 1;
+
+/**
+ * What the headless process's exit ends (#60): a TUI that shared it lost it, so its attach ends
+ * now, waiting or not. A later process serves no TUI.
+ */
+export const headlessExited = (s: AttachSnapshot, detail: string): ReadonlyArray<NewEvent> =>
+  sharesHeadless(s)
+    ? [endedNow(s.attach, undefined, `the headless process the TUI shared exited (${detail})`)]
+    : [];
+
 /**
  * Whether the attach holds the lease for its TUI: it took the session from headless and its
  * handoff is over, so the lease's holder is a wrapper that may be starting its TUI (#521), or that
@@ -301,9 +313,7 @@ export const afterRestart = (s: AttachSnapshot, holderAlive: boolean): AfterRest
     outcome: "ended",
     events: [endedNow(s.attach, undefined, detail)],
   });
-  if (s.attach.shared === 1) {
-    return ended("the daemon ended, and the headless process the TUI shared");
-  }
+  if (sharesHeadless(s)) return ended("the daemon ended, and the headless process the TUI shared");
   if (awaitsStart(s)) return ended("the daemon stopped before the headless start made a session");
   if (!leaseHeldForTui(s)) return ended("the daemon stopped first");
   if (holderAlive) return { outcome: "stays" };

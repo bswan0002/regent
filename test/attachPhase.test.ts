@@ -24,6 +24,7 @@ const QUESTIONS = {
   tuiStarted: Phase.tuiStarted,
   attachedTuiRuns: Phase.attachedTuiRuns,
   leaseHeldForTui: Phase.leaseHeldForTui,
+  sharesHeadless: Phase.sharesHeadless,
 } satisfies Record<string, (s: Phase.AttachSnapshot) => boolean>;
 type Question = keyof typeof QUESTIONS;
 
@@ -118,7 +119,7 @@ const ROWS: ReadonlyArray<Row> = [
   {
     name: "#581: a shared attach waits for its workspace too, before its process serves",
     snapshot: snap({ status: "opening", shared: 1, awaiting_session: 1 }, undefined, "creating"),
-    yes: ["waits", "awaitsWorkspace"],
+    yes: ["waits", "awaitsWorkspace", "sharesHeadless"],
   },
   {
     name: "#581: closed while it waited for its workspace",
@@ -228,12 +229,12 @@ const ROWS: ReadonlyArray<Row> = [
   {
     name: "ADR-0012: a shared attach no process serves yet is not claimable",
     snapshot: snap({ status: "opening", shared: 1 }, headlessLease),
-    yes: [],
+    yes: ["sharesHeadless"],
   },
   {
     name: "ADR-0012: a shared attach its process serves is claimable",
     snapshot: snap({ status: "opening", shared: 1, endpoint: "ws://e" }, headlessLease),
-    yes: ["claimable"],
+    yes: ["claimable", "sharesHeadless"],
   },
   {
     name: "#521, #646: a shared attach a wrapper claimed is claimed, and watched after a restart",
@@ -248,7 +249,7 @@ const ROWS: ReadonlyArray<Row> = [
       },
       headlessLease,
     ),
-    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "mayRunTui"],
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "mayRunTui", "sharesHeadless"],
     watches: { pid: 42, processStart: "wrapper-start" },
   },
   {
@@ -272,6 +273,7 @@ const ROWS: ReadonlyArray<Row> = [
       "closesWithBlock",
       "mayRunTui",
       "tuiStarted",
+      "sharesHeadless",
     ],
     watches: { pid: 43, processStart: "tui-start" },
   },
@@ -562,5 +564,27 @@ describe("an attach after a daemon restart", () => {
       ends === undefined ? [] : [ends],
     );
     expect(restart.outcome === "detaches" ? restart.detail : undefined).toBe(detail);
+  });
+});
+
+describe("an attach when its headless process exits", () => {
+  it("#60: a shared TUI lost the process, so its attach ends with it, waiting or not", () => {
+    for (const snapshot of [
+      snap({ status: "running", shared: 1, endpoint: "ws://e" }, headlessLease),
+      snap({ status: "opening", shared: 1, awaiting_session: 1 }, undefined, "creating"),
+    ]) {
+      expect(Phase.headlessExited(snapshot, "exit 1").map(eventOf)).toEqual([
+        endedBy("the headless process the TUI shared exited (exit 1)", null),
+      ]);
+    }
+  });
+
+  it("an attach that took the session, or waits for its own start, does not end with it", () => {
+    for (const snapshot of [
+      snap({ status: "running" }, tuiLease),
+      snap({ awaiting_session: 1 }, headlessLease),
+    ]) {
+      expect(Phase.headlessExited(snapshot, "exit 1")).toEqual([]);
+    }
   });
 });

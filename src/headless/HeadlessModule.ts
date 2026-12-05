@@ -158,10 +158,9 @@ import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { NO_PROJECT, PermissionMode } from "../threads/vocabulary.ts";
 import { realDirectory } from "../config/Config.ts";
-import type { EvidenceSpec, HarnessName } from "../harness/HarnessDefinition.ts";
+import type { EvidenceSpec } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, detach, resumeDetached } from "../attach/detach.ts";
-import { attachEnded } from "../attach/events.ts";
 import * as Phase from "../attach/phase.ts";
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import { threadEnv } from "./launchEnv.ts";
@@ -1102,12 +1101,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     ];
     // A TUI that shared the process (Codex, #60) lost it: its attach ends with it, and a
     // later process serves no TUI.
-    const sharedAttach = yield* decisions.anyAttachment(threadId);
-    if (sharedAttach?.shared === 1) {
-      events.push(
-        attachEnded(sharedAttach, `the headless process the TUI shared exited (${payload.detail})`),
-      );
-    }
+    const attach = yield* phases.snapshot(threadId);
+    if (attach !== undefined) events.push(...Phase.headlessExited(attach, payload.detail));
     const effects: Array<NewEffect> = [...orphaned.effects];
     const unfinished = yield* readModel.unfinishedDeliveries(threadId);
     const sent = unfinished.filter((delivery) => delivery.status === "sent");
@@ -2791,27 +2786,29 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       const inFlight = yield* sql<{ readonly thread_id: string }>`
         SELECT thread_id FROM turns WHERE status = 'open'
         UNION SELECT thread_id FROM deliveries WHERE status IN ('scheduled', 'sent')
-        UNION SELECT thread_id FROM attachments
         UNION SELECT thread_id FROM planned_resumes
       `;
+      const attaches = yield* phases.snapshots;
+      // In the order the union of both reads gave when it was one query.
+      const busy = [
+        ...new Set([
+          ...inFlight.map((row) => row.thread_id),
+          ...attaches.map((s) => s.attach.thread_id),
+        ]),
+      ].toSorted();
       const threads = new Set(
-        [...leases.map((lease) => lease.thread_id), ...inFlight.map((row) => row.thread_id)].filter(
+        [...leases.map((lease) => lease.thread_id), ...busy].filter(
           (threadId) => !stillHeld.has(threadId),
         ),
       );
       // A TUI that closed while the daemon was down lost its `SessionEnd` hook, which would
       // have said whether the user stopped its open turn; its transcript still does.
-      const deadTuis = yield* sql<{
-        readonly thread_id: string;
-        readonly harness: HarnessName;
-        readonly cwd: string;
-        readonly session_ref: string | null;
-      }>`
-        SELECT t.thread_id, t.harness, t.cwd, t.session_ref FROM attachments a
-        JOIN threads t ON t.thread_id = a.thread_id
-        WHERE a.status = 'running'
-          AND EXISTS (SELECT 1 FROM turns WHERE thread_id = a.thread_id AND status = 'open')
-      `;
+      const deadTuis: Array<ThreadRow> = [];
+      for (const s of attaches.filter(Phase.tuiStarted)) {
+        if ((yield* readModel.openTurn(s.attach.thread_id)) === undefined) continue;
+        const thread = yield* threadById(s.attach.thread_id);
+        if (thread !== undefined) deadTuis.push(thread);
+      }
       const humanStopped = new Set<string>();
       for (const row of deadTuis) {
         const transcript = options.harnesses.get(row.harness)?.transcript;

@@ -1063,15 +1063,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       const outgoing = (yield* Requests.openOutgoing(sql, id)).length;
       if (outgoing > 0)
         add("outgoing-requests", `waits on ${count(outgoing, "open Request")} it sent`);
-      const attached = yield* sql<{ readonly created_at: number }>`
-        SELECT created_at FROM attachments WHERE thread_id = ${id}
-      `;
-      if (attached[0] !== undefined && attachedIsBusy) add("attached", "is attached");
-      else if (attached[0] !== undefined && humanTypedSince !== undefined) {
+      const attached = (yield* phases.snapshot(id))?.attach;
+      if (attached !== undefined && attachedIsBusy) add("attached", "is attached");
+      else if (attached !== undefined && humanTypedSince !== undefined) {
         // A turn the human started in this TUI, and that was running since `humanTypedSince`.
         const typed = yield* sql`
           SELECT 1 FROM turns
-          WHERE thread_id = ${id} AND origin = 'human' AND started_at >= ${attached[0].created_at}
+          WHERE thread_id = ${id} AND origin = 'human' AND started_at >= ${attached.created_at}
             AND COALESCE(ended_at, started_at) >= ${humanTypedSince}
           LIMIT 1
         `;
