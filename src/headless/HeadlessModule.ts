@@ -161,7 +161,7 @@ import { NO_PROJECT, PermissionMode, qualifiedName } from "../threads/vocabulary
 import { realDirectory } from "../config/Config.ts";
 import type { EvidenceSpec } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { AttachAdapter, detach, resumeDetached } from "../attach/detach.ts";
+import { AttachAdapter, detach } from "../attach/detach.ts";
 import * as Phase from "../attach/phase.ts";
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import { threadEnv } from "./launchEnv.ts";
@@ -174,6 +174,7 @@ import * as Continuations from "./continuations.ts";
 import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import * as Inbox from "./inbox.ts";
+import * as Resume from "./resume.ts";
 import * as Requests from "../requests/requests.ts";
 import { contextReminder } from "../requests/reminder.ts";
 import {
@@ -403,8 +404,6 @@ const DeliverySettlePayload = Schema.Struct({
   verdicts: Schema.Array(Schema.Struct({ deliveryId: Schema.String, verdict: DeliveryVerdict })),
   plan: SettlePlan,
 });
-/** A plan carried out with nothing settled: an exit or recovery that had nothing sent. */
-const NOTHING_SETTLED = { requeued: new Set<string>(), cutTurnId: undefined };
 
 // The commands the headless module's effects, the Supervisor, and hooks report with.
 const DeliveryConfirm = commandOperation(DELIVERY_CONFIRM, {
@@ -1125,7 +1124,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       detail: payload.detail,
     };
     if (sent.length === 0) {
-      const resumed = yield* afterSettle(commandId, threadId, now, plan, NOTHING_SETTLED);
+      const resumed = yield* afterSettle(commandId, threadId, now, plan, Resume.NOTHING_RESOLVED);
       return { effects: [...effects, ...(resumed.effects ?? [])] };
     }
     // What the process was sent is settled on the harness's record, and the verdict resumes the
@@ -1148,79 +1147,26 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   /**
-   * Resumes the Thread after an exit, recovery, or detach, once what was sent is settled (#413,
-   * #414). After an exit, what the settle put back waits for the next delivery, so a harness that
-   * dies on every prompt cannot loop, unless other Messages wait: then all go, in arrival order.
+   * Resumes the Thread after an exit, recovery, detach, or an attached TUI's check, once what was
+   * sent is settled (#413, #414, #560): `./resume.ts` decides what resumes it.
    */
   const afterSettle = Effect.fn("HeadlessModule.afterSettle")(function* (
     commandId: string,
     threadId: string,
     now: number,
     plan: SettlePlan,
-    settled: {
-      readonly requeued: ReadonlySet<string>;
-      /** The turn a read delivery started, recorded cut. */
-      readonly cutTurnId: string | undefined;
-    },
+    settled: Resume.Verdict,
   ) {
-    if (plan.after === "detach") {
-      const resumed = yield* resumeDetached(
-        { decisions, inbox, continuations, phases },
-        commandId,
-        now,
-        threadId,
-        plan,
-        settled,
-      );
-      return { effects: resumed.effects ?? [] };
-    }
-    // The TUI stays: what waits goes out through its adapter, unless a turn has started since.
-    if (plan.after === "attached") {
-      const s = yield* phases.snapshotById(threadId, plan.generation);
-      if (s === undefined || !Phase.takenFromHeadless(s)) return {};
-      const next = yield* inbox.deliver(commandId, threadId, { cause: "delivery-settled" });
-      yield* stage(next.events);
-      return { effects: next.effects };
-    }
-    // A turn opened since the cut takes its place (#693): only a late verdict finds one, as the
-    // exit and recovery cut theirs first. Nothing resumes after a loss, so nothing counts
-    // against the crash-loop cap, and what waits goes at that turn's end (#635).
-    const turnOpen = (yield* readModel.openTurn(threadId)) !== undefined;
-    const turnId = settled.cutTurnId ?? plan.turnId;
-    if (plan.after === "recovery") {
-      const resumed = turnOpen
-        ? yield* inbox.deliver(commandId, threadId, { cause: "resumed-after-loss" })
-        : yield* continuations.resumeAfterLoss(commandId, threadId, now, {
-            cause: plan.planned ? "daemon-stop" : "daemon-crash",
-            turnId,
-            why: plan.why,
-            resend: new Set([...plan.resend, ...settled.requeued]),
-          });
-      yield* stage(resumed.events);
-      return { effects: resumed.effects };
-    }
-    const arrived = (yield* readModel.inbox(threadId)).some(
-      (row) => Inbox.deliverable(row) && !settled.requeued.has(row.message_id),
+    const resumed = yield* Resume.afterVerdict(
+      { decisions, inbox, continuations, phases },
+      commandId,
+      threadId,
+      now,
+      plan,
+      settled,
     );
-    const holdBack = arrived ? undefined : settled.requeued;
-    if (!turnOpen && plan.stoppedBy === undefined && turnId !== undefined) {
-      const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
-        cause: "process-exit",
-        turnId,
-        why: plan.why,
-        ...(holdBack === undefined ? {} : { holdBack }),
-      });
-      if (resumed.effects.length > 0 || resumed.events.length > 0) {
-        yield* stage(resumed.events);
-        return { effects: resumed.effects };
-      }
-    }
-    const next = yield* inbox.deliver(commandId, threadId, {
-      cause: "process-exited",
-      ...(holdBack === undefined ? {} : { holdBack }),
-    });
-    yield* stage(next.events);
-    return { effects: next.effects };
+    yield* stage(resumed.events);
+    return { effects: resumed.effects };
   });
 
   /** The Thread's launch settings: where its harness keeps its record can come from `[launch] env`. */
@@ -2085,7 +2031,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if ((yield* readModel.unsettledDeliveries(threadId)).length > 0) {
             return { effects: [...orphaned.effects, settleEffect(commandId, plan)] };
           }
-          const resumed = yield* afterSettle(commandId, threadId, now, plan, NOTHING_SETTLED);
+          const resumed = yield* afterSettle(
+            commandId,
+            threadId,
+            now,
+            plan,
+            Resume.NOTHING_RESOLVED,
+          );
           return { effects: [...orphaned.effects, ...(resumed.effects ?? [])] };
         }),
       ),
