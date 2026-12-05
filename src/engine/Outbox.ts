@@ -78,6 +78,8 @@ export interface Outbox {
   readonly nextClaimableAt: (skip?: Skip) => Effect.Effect<number | undefined, SqlError>;
   /** The types of the effects running, or pending and due at `now`, for a drain's error. */
   readonly dueEffectTypes: (now: number) => Effect.Effect<ReadonlyArray<string>, SqlError>;
+  /** The type of each effect this worker has claimed and not yet settled, for a drain's error. */
+  readonly runningEffectTypes: (workerId: string) => Effect.Effect<ReadonlyArray<string>, SqlError>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
   readonly clearCancellation: (effectId: string) => Effect.Effect<void>;
   readonly status: (effectId: string) => Effect.Effect<EffectStatus | undefined, SqlError>;
@@ -275,6 +277,15 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
         sql<{ readonly effect_type: string }>`
           SELECT DISTINCT effect_type FROM effect_outbox
           WHERE status = 'running' OR (status = 'pending' AND available_at <= ${now})
+          ORDER BY effect_type
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows.map((row) => row.effect_type)),
+        ),
+      runningEffectTypes: (workerId) =>
+        sql<{ readonly effect_type: string }>`
+          SELECT effect_type FROM effect_outbox
+          WHERE status = 'running' AND claim_owner = ${workerId}
           ORDER BY effect_type
         `.pipe(
           NodeSqliteClient.readOnly,

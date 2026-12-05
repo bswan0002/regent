@@ -48,6 +48,28 @@ export class DrainCeilingReached extends Schema.TaggedError<DrainCeilingReached>
   }
 }
 
+/**
+ * A drain passed its deadline: an effect it waits for never returned. Names the effects still
+ * running against the count the caller declared held, so an expected hold reads apart from a stall.
+ */
+export class DrainStalled extends Schema.TaggedError<DrainStalled>()("DrainStalled", {
+  deadlineMs: Schema.Number,
+  /** How many effects the caller declared held (`DrainOptions.held`). */
+  held: Schema.Number,
+  /** The type of each effect this worker was still running. */
+  running: Schema.Array(Schema.String),
+  /** The types of the effects running, or pending and due. */
+  due: Schema.Array(Schema.String),
+}) {
+  override get message(): string {
+    return (
+      `The drain did not finish within ${this.deadlineMs} ms. Running: ${this.running.join(", ") || "none"}; ` +
+      `held: ${this.held} declared; due: ${this.due.join(", ") || "none"}. A test that holds an ` +
+      `effect on purpose awaits its milestone, then drains with held set to the number it holds.`
+    );
+  }
+}
+
 export interface DrainOptions {
   /**
    * Moves the clock to a time when a waiting effect becomes claimable, so the drain goes on
@@ -66,6 +88,11 @@ export interface DrainOptions {
    * know the held effects are already running, or the drain may return while one is being claimed.
    */
   readonly held?: number;
+  /**
+   * Fails the drain with `DrainStalled` if `wait` completes first. Tests pass a real-time sleep of
+   * `ms`, under the test timeout: an effect that never returns does not move the TestClock.
+   */
+  readonly deadline?: { readonly ms: number; readonly wait: Effect.Effect<void> };
 }
 
 const DEFAULT_DRAIN_CEILING = 1_000;
@@ -286,11 +313,12 @@ export const make = (engine: Engine, options: WorkerOptions) => {
    * since the last drain. It never claims work itself; the `run` loop does. Effects a running
    * effect's report enqueues are waited for too. An effect enqueued by a command that commits
    * after the drain found the worker idle is not. Run one drain at a time: each resets the count.
-   * With `held`, it waits until only the held claims are running and nothing else is due.
+   * With `held`, it waits until only the held claims are running and nothing else is due. With
+   * `deadline`, it fails with `DrainStalled` if the deadline passes first.
    */
-  const drain: (options?: DrainOptions) => Effect.Effect<number, DrainCeilingReached> = Effect.fn(
-    "Worker.drain",
-  )(
+  const drain: (
+    options?: DrainOptions,
+  ) => Effect.Effect<number, DrainCeilingReached | DrainStalled> = Effect.fn("Worker.drain")(
     function* (options: DrainOptions = {}) {
       const ceiling = options.maxEffects ?? DEFAULT_DRAIN_CEILING;
       const held = Math.max(0, options.held ?? 0);
@@ -328,6 +356,18 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         yield* outbox.notifyAvailable;
         yield* Deferred.await(seen);
       }
+    },
+    (untilIdle, options: DrainOptions = {}) => {
+      const deadline = options.deadline;
+      if (deadline === undefined) return untilIdle;
+      const stalled = Effect.gen(function* () {
+        yield* deadline.wait;
+        const running = yield* outbox.runningEffectTypes(workerId).pipe(Effect.orDie);
+        const due = yield* outbox.dueEffectTypes(yield* Clock.currentTimeMillis).pipe(Effect.orDie);
+        const held = Math.max(0, options.held ?? 0);
+        return yield* new DrainStalled({ deadlineMs: deadline.ms, held, running, due });
+      });
+      return Effect.raceFirst(untilIdle, stalled);
     },
     Effect.ensuring(
       Effect.sync(() => {

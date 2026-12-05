@@ -225,6 +225,41 @@ describe("engine drain", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "past its deadline, fails naming the running effect and the held count, and held: 1 still returns (#674)",
+    () =>
+      Effect.gen(function* () {
+        const { probe, client, drain } = yield* bootWithProbe;
+        yield* client.send({
+          commandId: "c-1",
+          type: "probe.start",
+          threadId: "t-1",
+          payload: { key: "held", hang: true },
+        });
+        yield* probe.hanging(1);
+        yield* client.send({
+          commandId: "c-2",
+          type: "probe.start",
+          threadId: "t-2",
+          payload: { key: "free" },
+        });
+
+        // The test holds the effect but declares no hold, so the drain cannot finish.
+        const stalled = yield* Effect.flip(drain({ deadlineMs: 200 }));
+        expect(stalled).toMatchObject({
+          _tag: "DrainStalled",
+          deadlineMs: 200,
+          held: 0,
+          running: ["probe.effect"],
+        });
+        expect(stalled.message).toContain("probe.effect");
+        expect(stalled.message).toContain("held: 0");
+
+        yield* drain({ held: 1 });
+        expect(probe.calls.map((call) => call.key)).toEqual(["held", "free"]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("with held effects in every slot and work due, dies instead of hanging", () =>
     Effect.gen(function* () {
       const { probe, client, drain } = yield* bootWithProbe;

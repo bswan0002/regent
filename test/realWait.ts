@@ -20,6 +20,14 @@ const realPause = Effect.flatMap(testClock, (test) => {
   // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for work outside the daemon (see the header).
   return test.withLive(Effect.sleep("5 millis"));
 });
+/** Completes after `ms` of real time, under `it.effect` as under `it.live`: a deadline, not a poll. */
+export const realDeadline = (ms: number): Effect.Effect<void> =>
+  Effect.flatMap(testClock, (test) => {
+    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- a deadline on real time for work that may never return (see the header).
+    if (test === undefined) return Effect.sleep(ms);
+    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- a deadline on real time for work that may never return (see the header).
+    return test.withLive(Effect.sleep(ms));
+  });
 const realNow = Effect.flatMap(testClock, (test) =>
   test === undefined ? Clock.currentTimeMillis : test.withLive(Clock.currentTimeMillis),
 );
