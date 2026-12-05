@@ -94,7 +94,7 @@ const snap = (
   attach: Partial<Phase.AttachmentRow>,
   lease: Phase.PhaseLease | undefined,
   workspaceState: string | null = "ready",
-): Phase.AttachSnapshot => ({ attach: row(attach), lease, workspaceState });
+): Phase.AttachSnapshot => ({ attachRow: row(attach), lease, workspaceState });
 
 const ROWS: ReadonlyArray<Row> = [
   {

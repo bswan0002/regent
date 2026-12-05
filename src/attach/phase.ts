@@ -95,7 +95,7 @@ export interface PhaseLease {
 }
 
 export interface AttachSnapshot {
-  readonly attach: AttachmentRow;
+  readonly attachRow: AttachmentRow;
   readonly lease: PhaseLease | undefined;
   /** Null for a Thread with no workspace of its own. */
   readonly workspaceState: string | null;
@@ -107,9 +107,8 @@ export interface WatchedProcess {
 }
 
 /**
- * The plain facts about an attach that modules outside the attach area print or key by: which
- * attach it is, the status `regent show` prints, the block its TUI runs in, who asked and from
- * where, when, and who asked to close it.
+ * What modules outside the attach area may read of the row: facts they print or key by, which
+ * no phase rule depends on. `status` is the row's, which `regent show` prints beside `closingBy`.
  */
 export interface AttachFacts {
   readonly threadId: string;
@@ -122,7 +121,7 @@ export interface AttachFacts {
   readonly closingBy: RequestedBy | null;
 }
 
-export const facts = ({ attach }: AttachSnapshot): AttachFacts => ({
+export const facts = ({ attachRow: attach }: AttachSnapshot): AttachFacts => ({
   threadId: attach.thread_id,
   attachId: attach.attach_id,
   status: attach.status,
@@ -133,25 +132,25 @@ export const facts = ({ attach }: AttachSnapshot): AttachFacts => ({
   closingBy: attach.closing_by,
 });
 
-/** The attach as a mode hook is told of it. */
-export const hookView = (s: AttachSnapshot): HookAttach => attachViewOf(s.attach);
+/** The attach as a mode hook is told of it (`attach.running`, `regent hooks test`). */
+export const hookView = (s: AttachSnapshot): HookAttach => attachViewOf(s.attachRow);
 
 /** The hook that asked for the attach, so a hook it runs carries on its depth. */
 export const askedByHook = (s: AttachSnapshot): HookPrincipal | undefined =>
-  principalOf(s.attach.hook);
+  principalOf(s.attachRow.hook);
 
 /**
  * Whether a TUI's adapter registered its connection. The row keeps it until the adapter leaves or
  * the attach ends, so after a daemon restart it names a connection that is gone.
  */
-export const adapterRegistered = (s: AttachSnapshot): boolean => s.attach.adapter !== null;
+export const adapterRegistered = (s: AttachSnapshot): boolean => s.attachRow.adapter !== null;
 
 /** Whether a Thread's workspace is being made, or made again (#581, #566). */
 export const workspaceBeingMade = (workspaceState: string | null): boolean =>
   workspaceState === "creating";
 
 /** Whether the attach waits, for its workspace or its headless start: no handoff has begun. */
-export const waits = (s: AttachSnapshot): boolean => s.attach.awaiting_session === 1;
+export const waits = (s: AttachSnapshot): boolean => s.attachRow.awaiting_session === 1;
 
 /** Whether the attach waits for its Thread's workspace to be made, with no pane yet (#581). */
 export const awaitsWorkspace = (s: AttachSnapshot): boolean =>
@@ -169,7 +168,8 @@ export const awaitsStart = (s: AttachSnapshot): boolean =>
  * and interrupts go to the TUI, and no headless process may start. A shared attach (Codex,
  * ADR-0012) leaves the Thread headless, and so does one that waits (#363, #581).
  */
-export const takenFromHeadless = (s: AttachSnapshot): boolean => s.attach.shared === 0 && !waits(s);
+export const takenFromHeadless = (s: AttachSnapshot): boolean =>
+  s.attachRow.shared === 0 && !waits(s);
 
 /**
  * Whether the inbox holds Messages for a TUI with no live adapter yet: the attach took the session,
@@ -177,10 +177,10 @@ export const takenFromHeadless = (s: AttachSnapshot): boolean => s.attach.shared
  * delivers them.
  */
 export const holdsForTui = (s: AttachSnapshot): boolean =>
-  takenFromHeadless(s) && (!tuiStarted(s) || s.attach.adapter === null);
+  takenFromHeadless(s) && (!tuiStarted(s) || !adapterRegistered(s));
 
 /** Whether the attach's TUI has started (`attach.started`), shared or not. */
-export const tuiStarted = (s: AttachSnapshot): boolean => s.attach.status === "running";
+export const tuiStarted = (s: AttachSnapshot): boolean => s.attachRow.status === "running";
 
 /**
  * Whether a TUI that took the session has started, so the deliveries sent to it are checked
@@ -190,7 +190,7 @@ export const attachedTuiRuns = (s: AttachSnapshot): boolean =>
   takenFromHeadless(s) && tuiStarted(s);
 
 /** Whether the TUI has been asked to close: by `regent detach`, or by a closed block (#495). */
-export const closing = (s: AttachSnapshot): boolean => s.attach.closing_by !== null;
+export const closing = (s: AttachSnapshot): boolean => s.attachRow.closing_by !== null;
 
 /**
  * Whether a wrapper has claimed the attach with its token (#521). A shared attach's row holds the
@@ -198,11 +198,11 @@ export const closing = (s: AttachSnapshot): boolean => s.attach.closing_by !== n
  * headless process's, which claims nothing.
  */
 export const claimed = (s: AttachSnapshot): boolean =>
-  s.attach.shared === 1 ? s.attach.token_hash !== null : leaseClaimed(s);
+  s.attachRow.shared === 1 ? s.attachRow.token_hash !== null : leaseClaimed(s);
 
 /** The Thread's lease, while this attach holds it. */
 const heldLease = (s: AttachSnapshot): PhaseLease | undefined =>
-  s.lease?.generation === s.attach.attach_id ? s.lease : undefined;
+  s.lease?.generation === s.attachRow.attach_id ? s.lease : undefined;
 
 /** Whether this attach holds the lease, and a wrapper's token is on it. */
 const leaseClaimed = (s: AttachSnapshot): boolean => (heldLease(s)?.token_hash ?? null) !== null;
@@ -212,16 +212,16 @@ const leaseClaimed = (s: AttachSnapshot): boolean => (heldLease(s)?.token_hash ?
  * serves it. A claim by a second wrapper is refused when it comes, not here.
  */
 export const claimable = (s: AttachSnapshot): boolean =>
-  s.attach.status !== "handoff" && (s.attach.shared === 0 || s.attach.endpoint !== null);
+  s.attachRow.status !== "handoff" && (s.attachRow.shared === 0 || s.attachRow.endpoint !== null);
 
 /**
  * Whether the attach's pane is open (#534): its layout ran, `--here` runs its TUI, or a wrapper
  * claimed it or started its TUI. A layout failure is the caller's to check first.
  */
 export const opened = (s: AttachSnapshot): boolean =>
-  s.attach.layout_opened === 1 ||
-  s.attach.here === 1 ||
-  s.attach.status === "running" ||
+  s.attachRow.layout_opened === 1 ||
+  s.attachRow.here === 1 ||
+  s.attachRow.status === "running" ||
   claimed(s);
 
 /**
@@ -230,7 +230,7 @@ export const opened = (s: AttachSnapshot): boolean =>
  * or the daemon recorded the root it launches the TUI from.
  */
 export const mayRunTui = (s: AttachSnapshot): boolean =>
-  s.attach.root !== null || s.attach.status === "running" || claimed(s);
+  s.attachRow.root !== null || s.attachRow.status === "running" || claimed(s);
 
 /**
  * The status `regent list` and the fleet's runtime view print. `regent show` prints the row's
@@ -239,7 +239,7 @@ export const mayRunTui = (s: AttachSnapshot): boolean =>
 export type ShownStatus = AttachmentRow["status"] | "closing";
 
 export const shownStatus = (s: AttachSnapshot): ShownStatus =>
-  closing(s) ? "closing" : s.attach.status;
+  closing(s) ? "closing" : s.attachRow.status;
 
 /**
  * Whether a daemon's recovery starts a watch for the attach: its TUI runs, or a wrapper claimed it
@@ -247,7 +247,7 @@ export const shownStatus = (s: AttachSnapshot): ShownStatus =>
  * (#646), though headless recovery ends every shared attach on a restart before the watch starts.
  */
 export const watchedAfterRestart = (s: AttachSnapshot): boolean =>
-  s.attach.status === "running" || (s.attach.status === "opening" && claimed(s));
+  s.attachRow.status === "running" || (s.attachRow.status === "opening" && claimed(s));
 
 /**
  * The process the attach watch follows: the lease's holder, which is the wrapper until its TUI
@@ -255,11 +255,11 @@ export const watchedAfterRestart = (s: AttachSnapshot): boolean =>
  * when the lease is still the headless process's.
  */
 export const watchedProcess = (s: AttachSnapshot): WatchedProcess | undefined => {
-  if (s.attach.status === "handoff") return undefined;
-  if (s.attach.shared === 1) {
-    return s.attach.pid === null || s.attach.process_start === null
+  if (s.attachRow.status === "handoff") return undefined;
+  if (s.attachRow.shared === 1) {
+    return s.attachRow.pid === null || s.attachRow.process_start === null
       ? undefined
-      : { pid: s.attach.pid, processStart: s.attach.process_start };
+      : { pid: s.attachRow.pid, processStart: s.attachRow.process_start };
   }
   const lease = heldLease(s);
   return lease === undefined ? undefined : { pid: lease.pid, processStart: lease.process_start };
@@ -276,7 +276,7 @@ export const closesWithBlock = (s: AttachSnapshot): boolean => tuiStarted(s) && 
  * (#501): a handoff under way whose layout's wrapper has joined.
  */
 export const standsDown = (s: AttachSnapshot): boolean =>
-  s.attach.status === "handoff" && !waits(s) && s.attach.here === 1;
+  s.attachRow.status === "handoff" && !waits(s) && s.attachRow.here === 1;
 
 /** Who asks for an attach to end: `regent detach`'s caller, or an archive's. */
 export interface Asker {
@@ -315,7 +315,7 @@ export type Ending =
  */
 export const end = (s: AttachSnapshot, asker: Asker, detail: string): Ending =>
   awaitsWorkspace(s)
-    ? { ending: "ended", events: [endedNow(s.attach, asker, detail)] }
+    ? { ending: "ended", events: [endedNow(s.attachRow, asker, detail)] }
     : {
         ending: "closing",
         events: closing(s)
@@ -329,7 +329,7 @@ export const end = (s: AttachSnapshot, asker: Asker, detail: string): Ending =>
       };
 
 /** Whether the attach's TUI joins the Thread's headless process (Codex, ADR-0012). */
-export const sharesHeadless = (s: AttachSnapshot): boolean => s.attach.shared === 1;
+export const sharesHeadless = (s: AttachSnapshot): boolean => s.attachRow.shared === 1;
 
 /**
  * What the headless process's exit ends (#60): a TUI that shared it lost it, so its attach ends
@@ -337,7 +337,7 @@ export const sharesHeadless = (s: AttachSnapshot): boolean => s.attach.shared ==
  */
 export const headlessExited = (s: AttachSnapshot, detail: string): ReadonlyArray<NewEvent> =>
   sharesHeadless(s)
-    ? [endedNow(s.attach, undefined, `the headless process the TUI shared exited (${detail})`)]
+    ? [endedNow(s.attachRow, undefined, `the headless process the TUI shared exited (${detail})`)]
     : [];
 
 /**
@@ -346,7 +346,7 @@ export const headlessExited = (s: AttachSnapshot, detail: string): ReadonlyArray
  * TUI. `mayRunTui` is `regent upgrade`'s question, not this one.
  */
 export const leaseHeldForTui = (s: AttachSnapshot): boolean =>
-  takenFromHeadless(s) && s.attach.status !== "handoff";
+  takenFromHeadless(s) && s.attachRow.status !== "handoff";
 
 /**
  * What a daemon restart does to an attach (#13), given whether its lease's holder still runs: it
@@ -365,7 +365,7 @@ export const afterRestart = (s: AttachSnapshot, holderAlive: boolean): AfterRest
   // headless start (#363), or its handoff had not stopped the headless process.
   const ended = (detail: string): AfterRestart => ({
     outcome: "ended",
-    events: [endedNow(s.attach, undefined, detail)],
+    events: [endedNow(s.attachRow, undefined, detail)],
   });
   if (sharesHeadless(s)) return ended("the daemon ended, and the headless process the TUI shared");
   if (awaitsStart(s)) return ended("the daemon stopped before the headless start made a session");
@@ -374,7 +374,7 @@ export const afterRestart = (s: AttachSnapshot, holderAlive: boolean): AfterRest
   return {
     outcome: "detaches",
     detail:
-      s.attach.status === "running"
+      s.attachRow.status === "running"
         ? "the TUI exited while the daemon was down"
         : "the daemon stopped before the TUI started",
   };
@@ -394,9 +394,9 @@ const snapshotOf = ({
   lease_pid,
   lease_process_start,
   lease_token_hash,
-  ...attach
+  ...attachRow
 }: SnapshotRow): AttachSnapshot => ({
-  attach,
+  attachRow,
   lease:
     lease_generation === null
       ? undefined
@@ -448,7 +448,9 @@ export const make = (sql: SqlClient.SqlClient): AttachPhases => {
     );
 
   const snapshotById = (threadId: string, attachId: string) =>
-    snapshot(threadId).pipe(Effect.map((s) => (s?.attach.attach_id === attachId ? s : undefined)));
+    snapshot(threadId).pipe(
+      Effect.map((s) => (s?.attachRow.attach_id === attachId ? s : undefined)),
+    );
 
   const is = (threadId: string, question: (s: AttachSnapshot) => boolean) =>
     snapshot(threadId).pipe(Effect.map((s) => s !== undefined && question(s)));

@@ -1,26 +1,31 @@
 import { defineRule, type ESTree } from "@oxlint/plugins";
 
 /**
- * SQL that names the attach table: read from it, join it, or write to it. Case is ignored, so a
- * lowercase query is caught too.
+ * SQL that names the attach table: read from it, join it, or write to it, quoted or under its
+ * schema's name too.
  */
-const NAMES_TABLE = /\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+attachments\b/iu;
+const NAMES_TABLE =
+  /\b(?:FROM|JOIN|INTO|UPDATE|TABLE)\s+(?:["`[]?\w+["`\]]?\.)?["`[]?attachments\b/iu;
 
 /**
- * A query that only asks whether an attach exists: `SELECT COUNT(*)` or `SELECT 1` from the
- * table, under an alias or not, for every Thread or for one, and nothing after it but the end of the query or of its
- * subquery. It reads no column, so it restates no phase rule. The Daemon's status count is one.
+ * A query that only asks whether an attach exists, for every Thread or for one: it reads no
+ * column but the Thread's id, so it restates no phase rule. The Daemon's status count is one. The
+ * id is a bound value or another table's `thread_id`, and nothing follows but the end of the query
+ * or of its subquery.
  */
 const EXISTENCE_CHECK =
-  /SELECT\s+(?:COUNT\(\s*\*\s*\)|1)\s+FROM\s+attachments(?:\s+(?:AS\s+)?(?!WHERE\b|LIMIT\b)\w+)?(?:\s+WHERE\s+(?:\w+\.)?thread_id\s*=\s*[\w.?]+)?(?:\s+LIMIT\s+1)?(?=\s*(?:\)|;|$))/giu;
+  /SELECT\s+(?:COUNT\(\s*\*\s*\)|1)\s+FROM\s+attachments(?:\s+(?:AS\s+)?(?!WHERE\b|LIMIT\b)\w+)?(?:\s+WHERE\s+(?:\w+\.)?thread_id\s*=\s*(?:\?|\w+\.thread_id))?(?:\s+LIMIT\s+1)?(?=\s*(?:\)|;|$))/giu;
 
-/** The attach row's type, which the attach area declares in `src/attach/phase.ts`. */
-const ROW_TYPE = "AttachmentRow";
+/**
+ * The row's names: its type, and the snapshot's field that holds it. An indexed access type names
+ * the field as a string (`AttachSnapshot["attachRow"]`).
+ */
+const ROW_NAMES: ReadonlySet<string> = new Set(["AttachmentRow", "attachRow"]);
 
 const SQL =
   "This SQL names the attach table outside src/attach. Ask the phase module (`src/attach/phase.ts`) for a snapshot, and its questions and `facts` for what you need; only a query that asks whether any attach exists may read the table here.";
 const ROW =
-  "The attach row is the attach area's own (#610). Outside src/attach, hold an `AttachSnapshot` and read its questions and `Phase.facts`.";
+  "The attach row is the attach area's own (#610). Outside src/attach, hold an `AttachSnapshot` and read its questions and `Phase.facts`, not its row.";
 
 /** Whether the text names the attach table for more than an existence check. */
 const readsAttachTable = (text: string) => NAMES_TABLE.test(text.replace(EXISTENCE_CHECK, ""));
@@ -28,7 +33,7 @@ const readsAttachTable = (text: string) => NAMES_TABLE.test(text.replace(EXISTEN
 // regent's own (#610, spec #604). Like `sender-through-verbs`, it keeps raw access inside one
 // boundary, which the lint config draws: it runs on src/ outside src/attach and the migrations,
 // which declare the table. Without types it knows SQL by the text of a string or template, which
-// catches a query whatever its tag, and the row's type by its name.
+// catches a query whatever its tag, and the row by its type's and field's names.
 export default defineRule({
   meta: {
     type: "problem",
@@ -54,12 +59,12 @@ export default defineRule({
         if (readsAttachTable(text)) context.report({ node, message: SQL });
       },
       Literal(node) {
-        if (typeof node.value === "string" && readsAttachTable(node.value)) {
-          context.report({ node, message: SQL });
-        }
+        if (typeof node.value !== "string") return;
+        if (ROW_NAMES.has(node.value)) reportRow(node);
+        else if (readsAttachTable(node.value)) context.report({ node, message: SQL });
       },
       Identifier(node) {
-        if (node.name === ROW_TYPE) reportRow(node);
+        if (ROW_NAMES.has(node.name)) reportRow(node);
       },
     };
   },

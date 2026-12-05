@@ -52,11 +52,13 @@ export const detach = Effect.fn("detach")(function* (
      * lost while the daemon was down would have ended it so (`../claude/turns.ts`).
      */
     readonly humanStopped?: boolean;
+    /** The turn the handoff cut, when it ends before its row records the cut (`attach.opening`). */
+    readonly cutTurnId?: string | null;
   } = {},
 ) {
   const { inbox } = kit;
   const { readModel } = kit.decisions;
-  const row = attach.attach;
+  const row = attach.attachRow;
   const threadId = row.thread_id;
   // The attach ends first, so the inbox and continuations read the Thread as headless again,
   // where t3code would fold the pending event over its projection in memory (`Engine.ts`).
@@ -85,11 +87,12 @@ export const detach = Effect.fn("detach")(function* (
       : { events: [], messageIds: new Set<string>() };
   const open = yield* readModel.openTurn(threadId);
   const humanStopped = open !== undefined && options.humanStopped === true;
+  const handoffTurnId = options.cutTurnId === undefined ? row.cut_turn_id : options.cutTurnId;
   const plan: DetachPlan = {
     after: "detach",
     generation: row.attach_id,
     ...(open === undefined ? {} : { turnId: open.turn_id }),
-    ...(row.cut_turn_id !== null && row.continued === 0 ? { handoffTurnId: row.cut_turn_id } : {}),
+    ...(handoffTurnId !== null && row.continued === 0 ? { handoffTurnId } : {}),
     ran: row.status === "running",
     humanStopped,
     putBack: [...requeued.messageIds],

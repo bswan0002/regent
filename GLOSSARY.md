@@ -64,7 +64,7 @@ Moving a **Thread** from **attached** back to **headless**, triggered by the TUI
 _Avoid_: Close, release
 
 **phase** (of an attach):
-Where an **attach** stands between being asked for and its TUI's exit: _handoff_ while the Thread is still **headless**, its headless process being stopped or the attach waiting for its headless start's session or its **workspace**; _opening_ once the attach holds the **lease** and its TUI has not started; _running_ once the TUI has started; and _closing_ once the TUI has been asked to close, from any of the others. A TUI that shares the headless process (Codex) takes no lease, so its attach has no handoff and is _opening_ from the start. `regent show` and the fleet print it. What an attach permits, such as taking a **delivery** or being claimed, follows from its phase and the facts beside it, such as whether it shares the headless process.
+Where an **attach** stands between being asked for and its TUI's exit: _handoff_ until it takes the **lease** from the **headless** process, waiting first, if it must, for its headless start's session or its **workspace**; _opening_ once it holds the lease and its TUI has not started; _running_ once the TUI has started; and _closing_ once the TUI has been asked to close, from any of the others. A TUI that shares the headless process (Codex) takes no lease, so its attach is _opening_ until the TUI starts. What an attach permits, such as taking a **delivery** or being claimed, follows from its phase and the facts beside it.
 _Avoid_: Status, state, stage
 
 **continuation**:

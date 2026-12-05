@@ -424,6 +424,20 @@ interface Runtime {
   readonly wakeBudgetLeft: number;
 }
 
+/** The attach as `regent show` prints it: its facts, and whether its adapter is there or shared. */
+const attachDetail = (s: Phase.AttachSnapshot): NonNullable<ThreadDetail["attach"]> => {
+  const facts = Phase.facts(s);
+  return {
+    status: facts.status,
+    block: facts.block,
+    adapter: Phase.adapterRegistered(s),
+    shared: Phase.sharesHeadless(s),
+    requestedBy: facts.requestedBy,
+    origin: facts.origin,
+    ...(facts.closingBy === null ? {} : { closingBy: facts.closingBy }),
+  };
+};
+
 /** A Thread with nothing recorded yet. */
 const fresh = (settings: Config.DaemonSettings): Runtime => ({
   mode: "headless",
@@ -587,8 +601,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     settings: Config.DaemonSettings,
   ) {
     const lease = yield* readModel.lease(row.thread_id);
-    const attachment = yield* phases.snapshot(row.thread_id);
-    const attached = attachment === undefined ? undefined : Phase.facts(attachment);
+    const snapshot = yield* phases.snapshot(row.thread_id);
     const superseded = yield* sql<{ readonly session_ref: string }>`
           SELECT session_ref FROM superseded_sessions WHERE thread_id = ${row.thread_id} ORDER BY rowid
         `;
@@ -647,18 +660,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               processStart: lease.process_start,
               since: iso(lease.acquired_at)!,
             },
-      attach:
-        attachment === undefined || attached === undefined
-          ? null
-          : {
-              status: attached.status,
-              block: attached.block,
-              adapter: Phase.adapterRegistered(attachment),
-              shared: Phase.sharesHeadless(attachment),
-              requestedBy: attached.requestedBy,
-              origin: attached.origin,
-              ...(attached.closingBy === null ? {} : { closingBy: attached.closingBy }),
-            },
+      attach: snapshot === undefined ? null : attachDetail(snapshot),
       recentTurns: turns.map((turn) => ({
         id: turn.turn_id,
         origin: turn.origin,

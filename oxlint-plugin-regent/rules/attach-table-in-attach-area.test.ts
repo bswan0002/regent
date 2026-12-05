@@ -25,6 +25,10 @@ ruleTester.run("attach-table-in-attach-area", rule, {
         WHERE EXISTS (SELECT 1 FROM attachments a WHERE a.thread_id = t.thread_id)
       \`;
       const counted = "SELECT COUNT(*) FROM attachments WHERE thread_id = ?";
+      const joined = sql\`
+        SELECT t.name FROM threads t
+        WHERE (SELECT COUNT(*) FROM attachments WHERE thread_id = t.thread_id) = 0
+      \`;
     `,
     },
     {
@@ -72,8 +76,9 @@ ruleTester.run("attach-table-in-attach-area", rule, {
       code: `
       const running = sql\`SELECT COUNT(*) FROM attachments WHERE status = 'running'\`;
       const shared = sql\`SELECT 1 FROM attachments WHERE thread_id = \${id} AND shared = 1\`;
+      const column = sql\`SELECT COUNT(*) FROM attachments WHERE thread_id = status\`;
     `,
-      errors: [{ message: SQL }, { message: SQL }],
+      errors: [{ message: SQL }, { message: SQL }, { message: SQL }],
     },
     {
       name: "reports a write, and SQL in a plain string or in lowercase",
@@ -82,6 +87,24 @@ ruleTester.run("attach-table-in-attach-area", rule, {
       const close = "update attachments set closing_by = 'human'";
     `,
       errors: [{ message: SQL }, { message: SQL }],
+    },
+    {
+      name: "reports the table quoted, or under its schema's name",
+      code: `
+      const quoted = sql\`SELECT status FROM "attachments" WHERE thread_id = \${id}\`;
+      const schema = sql\`SELECT status FROM main.attachments\`;
+      const both = sql\`SELECT 1 FROM "main"."attachments" a JOIN leases l USING (thread_id)\`;
+    `,
+      errors: [{ message: SQL }, { message: SQL }, { message: SQL }],
+    },
+    {
+      name: "reports the snapshot's row read, destructured, or named by its type",
+      code: `
+      const block = snapshot.attachRow.block;
+      const { attachRow } = snapshot;
+      type Row = Phase.AttachSnapshot["attachRow"];
+    `,
+      errors: [{ message: ROW }, { message: ROW }, { message: ROW }],
     },
     {
       name: "reports the row's type, imported or named through the namespace",
