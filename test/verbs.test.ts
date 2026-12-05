@@ -1,12 +1,21 @@
 /**
- * The send, delegate, stop, rename, and archive verbs (#255, #272), run through the verbs module against the in-process
- * daemon as the user and as a named Thread. The agent tools' and the CLI's wording of them are covered
+ * The path that sends any operation carrying the sender (#622), and the send, delegate, stop,
+ * rename, and archive verbs (#255, #272), run through the verbs module against the in-process
+ * daemon as the user, a hook, and a named Thread. The agent tools' and the CLI's wording of them are covered
  * where those callers are tested (`messaging.test.ts`, `delegate.test.ts`, `cliText.test.ts`).
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import { AttachDryRun, ThreadDetach } from "../src/attach/operations.ts";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import * as Verbs from "../src/client/Verbs.ts";
+import { MessageSend } from "../src/headless/operations.ts";
+import type { HookOutcome } from "../src/hooks/HookRunner.ts";
+import { ProjectRename } from "../src/projects/operations.ts";
+import { QuestionAsk, ThreadStop } from "../src/requests/operations.ts";
+import { ThreadShow } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
@@ -25,6 +34,185 @@ const running = (fixture: DelegateFixture, name: string) =>
     yield* piTurn(process, "Ready.");
     return { thread, process, verbs: fixture.verbs.of(process) };
   });
+
+/** The user's verbs on `client`, recording the name of each command and query they send, in order. */
+const recordingHuman = (client: DaemonClient) => {
+  const dispatched: Array<string> = [];
+  const queried: Array<string> = [];
+  const recording: DaemonClient = {
+    ...client,
+    dispatch: (operation, payload, options) =>
+      Effect.suspend(() => {
+        dispatched.push(operation.name);
+        return client.dispatch(operation, payload, options);
+      }),
+    query: (operation, input) =>
+      Effect.suspend(() => {
+        queried.push(operation.name);
+        return client.query(operation, input);
+      }),
+  };
+  return {
+    verbs: Verbs.make({ kind: "human" }, () => Effect.succeed(recording)),
+    dispatched,
+    queried,
+  };
+};
+
+/** A speaker's verbs whose every connect dies: a call that fails first never reaches it. */
+const unconnected = (speaker: Verbs.Speaker) =>
+  Verbs.make(speaker, () => Effect.die("not reached"));
+
+describe("The path", () => {
+  it.effect("sends as a named Thread with its credentials, finding a bare name at home", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      const { verbs } = yield* running(fixture, "lead");
+      const { thread: target } = yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "peer",
+      });
+      yield* fixture.dispatch("thread.create", { project: "beta", name: "peer" });
+      const { thread, result } = yield* verbs.command(
+        MessageSend,
+        { body: "From lead." },
+        { to: { reference: { ref: "peer" } } },
+      );
+      expect(thread.id).toBe(target.id);
+      expect(result.outcome).toBe("woke");
+      expect((yield* fixture.regent.show(target.id)).recentMessages[0]).toMatchObject({
+        body: "From lead.",
+        sender: "alpha/lead",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends as the user with no sender, to a Thread id in hand with no resolve", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { thread: target } = yield* fixture.verbs.human.create({
+        where: { project: "alpha" },
+        name: "target",
+      });
+      const { verbs, queried } = recordingHuman(fixture.client);
+      const sent = yield* verbs.command(
+        MessageSend,
+        { body: "From you." },
+        { to: { threadId: target.id } },
+      );
+      expect(sent).toEqual({ result: expect.objectContaining({ outcome: "woke" }) });
+      expect(queried).toEqual([]);
+      expect((yield* fixture.regent.show(target.id)).recentMessages[0]).toMatchObject({
+        body: "From you.",
+        sender: "human",
+      });
+      // A reference, by contrast, is resolved first.
+      yield* verbs.command(ThreadStop, {}, { to: { reference: { ref: target.id } } });
+      expect(queried).toEqual(["thread.resolve"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends as a hook with no sender: its credential travels in the connection", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({ config: '[hooks.post-create]\nhand = ["hand"]' });
+      // A hook's credential lasts only while it runs.
+      const done = yield* Deferred.make<HookOutcome>();
+      fixture.hooks.play(() => Deferred.await(done));
+      const run = yield* fixture.hooks.next.pipe(Effect.forkScoped);
+      const { thread } = yield* fixture.idleThread;
+      const asHook = fixture.verbs.hook((yield* Fiber.join(run)).credential);
+      yield* asHook.command(
+        MessageSend,
+        { body: "From the hook." },
+        { to: { reference: { ref: thread.id } } },
+      );
+      expect((yield* fixture.regent.show(thread.id)).recentMessages[0]).toMatchObject({
+        body: "From the hook.",
+        sender: "hook:hand",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fills a query's Thread id from a reference", () =>
+    Effect.gen(function* () {
+      const { layout, verbs, idleThread } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      const preview = yield* verbs.human.query(
+        AttachDryRun,
+        { origin: "block:origin" },
+        { ref: thread.name, where: { project: "alpha" } },
+      );
+      expect(preview.thread.id).toBe(thread.id);
+      expect(preview.result.request).toMatchObject({ thread: { id: thread.id } });
+      expect(layout.opens).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails with ThreadNotFound or AmbiguousThread, with the daemon's reason", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "dev" });
+      yield* fixture.verbs.human.create({ where: { project: "beta" }, name: "dev" });
+      const missing = yield* Effect.flip(
+        fixture.verbs.human.command(
+          ThreadDetach,
+          {},
+          { to: { reference: { ref: "nobody", where: { project: "alpha" } } } },
+        ),
+      );
+      expect(missing).toMatchObject({
+        _tag: "ThreadNotFound",
+        reference: "nobody",
+        error: { code: "rejected" },
+        message: 'No live Thread named "nobody" in project "alpha".',
+      });
+      const ambiguous = yield* Effect.flip(
+        fixture.verbs.human.query(AttachDryRun, {}, { ref: "dev" }),
+      );
+      expect(ambiguous).toMatchObject({
+        _tag: "AmbiguousThread",
+        reference: "dev",
+        error: { code: "rejected" },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails with SessionUnknown or WrongSpeaker before it connects", () =>
+    Effect.gen(function* () {
+      const early = unconnected({ kind: "agent", threadId: "t-1", credentials: () => undefined });
+      const unknown = yield* Effect.flip(
+        early.command(MessageSend, { body: "x" }, { to: { reference: { ref: "x" } } }),
+      );
+      expect(unknown).toMatchObject({ _tag: "SessionUnknown" });
+      expect(yield* Effect.flip(early.query(AttachDryRun, {}, { ref: "x" }))).toMatchObject({
+        _tag: "SessionUnknown",
+      });
+      for (const speaker of [{ kind: "human" }, { kind: "hook", credential: "c" }] as const) {
+        const own = yield* Effect.flip(
+          unconnected(speaker).command(
+            QuestionAsk,
+            { question: "Which?" },
+            { to: { own: "ask a question" } },
+          ),
+        );
+        expect(own).toMatchObject({ _tag: "WrongSpeaker", speaker: speaker.kind });
+        expect(own.message).toBe(`A ${speaker.kind} cannot ask a question.`);
+      }
+    }),
+  );
+
+  it("takes only an operation that carries the sender", () => {
+    const verbs = unconnected({ kind: "human" });
+    // Built, never run: the type checker is the test.
+    const refused = [
+      // @ts-expect-error -- thread.show carries no sender: the connection alone attributes it.
+      verbs.query(ThreadShow, { ref: "x" }),
+      // @ts-expect-error -- a project rename's `from` is a project's name, not a sender.
+      verbs.command(ProjectRename, { to: "y" }),
+    ];
+    expect(refused).toHaveLength(2);
+  });
+});
 
 describe("The send verb", () => {
   it.effect("sends as the user to a name in the project `where` names", () =>
@@ -219,20 +407,6 @@ const noTuiSessions = (pi: FakeDriverOptions = {}) =>
       ),
     drivers: ({ pi }) => ({ pi: pi.driver }),
   });
-
-/** The user's verbs on `client`, recording the name of each command they dispatch, in order. */
-const recordingHuman = (client: DaemonClient) => {
-  const dispatched: Array<string> = [];
-  const recording: DaemonClient = {
-    ...client,
-    dispatch: (operation, payload, options) =>
-      Effect.suspend(() => {
-        dispatched.push(operation.name);
-        return client.dispatch(operation, payload, options);
-      }),
-  };
-  return { verbs: Verbs.make({ kind: "human" }, () => Effect.succeed(recording)), dispatched };
-};
 
 describe("The create verb", () => {
   it.effect(

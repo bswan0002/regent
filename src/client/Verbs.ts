@@ -2,10 +2,19 @@
  * Verbs (#246): what a speaker does, as the sequence of daemon calls it takes, written once over
  * the typed client (`DaemonClient.ts`). A `Verbs` is built once per speaker (the user's shell, an
  * agent's shell, an adapter's Thread, or a hook) and attaches that speaker's credentials to every
- * call, so no verb takes a sender. Each verb resolves its Thread reference, dispatches, follows
- * up, and returns a structured outcome or a typed error, and its callers (the CLI, the agent
- * tools, the tests) word them: the CLI addresses "you", agent text says "the human". The daemon's
- * operations are unchanged; a verb only composes them.
+ * call, so no verb takes a sender.
+ *
+ * One path (#621) sends any operation that carries the sender: `command` and `query` add the
+ * speaker's credentials, resolve the address, make the call, and hand back the result, with the
+ * Thread a reference resolved to. The type checker refuses an operation whose payload or input
+ * has no `from` for an agent's credentials, so the path needs no run-time list of them; an
+ * operation without one is attributed by its connection alone and goes on the plain client. The
+ * one-call verbs (send, stop, rename, settle, unsettle, attach and its dry run, detach, message
+ * the human, show a Request, list Requests) are each one call over the path; the composed verbs
+ * (answer, delegate, archive, unarchive, create) use its sender and resolution. Each returns a
+ * structured outcome or a typed error, and its callers (the CLI, the agent tools, the tests) word
+ * them: the CLI addresses "you", agent text says "the human". The daemon's operations are
+ * unchanged; a verb only composes them.
  *
  * Prior art, t3code at commit 73c1866: its `t3 thread` CLI signs in as an MCP client and calls the
  * agents' own tools (`apps/server/src/cli/thread.ts:211-245`), so each verb's sequence lives once,
@@ -35,6 +44,13 @@ import {
   messagePayload,
   type SendResult,
 } from "../headless/operations.ts";
+import type {
+  CommandOperation,
+  InputOf,
+  PayloadOf,
+  QueryOperation,
+  ResultOf,
+} from "../engine/Operation.ts";
 import { ProtocolError } from "../protocol.ts";
 import {
   type AnswerResult,
@@ -346,7 +362,102 @@ export type CreateError = SessionUnknown | CallError;
 export type AttachError = SessionUnknown | ResolveError | CallError;
 export type RequestsError = SessionUnknown | CallError;
 
-export interface Verbs<E, R> {
+/**
+ * Whether `P`, an operation's payload or input, carries the sender: a `from`, required or
+ * optional, that is an agent's credentials. A project rename's `from` is a project's name.
+ */
+type CarriesSender<P> = P extends unknown
+  ? "from" extends keyof P
+    ? [Exclude<P["from" & keyof P], undefined>] extends [AgentCredentials]
+      ? true
+      : false
+    : false
+  : never;
+
+/**
+ * Nothing for an operation that carries the sender; `never`, which refuses it, for any other. An
+ * operation widened to the catalogue's base type has an `any` payload, and is refused too.
+ */
+type SenderGuard<P> = 0 extends 1 & P ? never : [CarriesSender<P>] extends [true] ? unknown : never;
+
+/** Nothing for a query whose input takes a Thread id; `never`, which refuses it, for any other. */
+type ThreadIdGuard<I> = 0 extends 1 & I ? never : "threadId" extends keyof I ? unknown : never;
+
+/** A payload or input as its caller gives it: without the sender, which the path adds. */
+export type Unsent<P> = P extends unknown ? Omit<P, "from"> : never;
+
+/** Where a command goes. Omitted: nowhere, for a command addressed to no Thread. */
+export type Address =
+  /** A Thread reference, resolved as `ThreadReference` says. */
+  | { readonly reference: ThreadReference }
+  /**
+   * The speaker's own Thread, which only an agent has. `own` names the verb, for the
+   * `WrongSpeaker` the user or a hook gets.
+   */
+  | { readonly own: string }
+  /** A Thread id in hand, sent as it is. */
+  | { readonly threadId: string };
+
+/** What the path's call returns: the result, and the Thread a reference resolved to. */
+export type Sent<Result, A> = A extends { readonly reference: ThreadReference }
+  ? { readonly thread: ThreadView; readonly result: Result }
+  : { readonly result: Result };
+
+/** The path's errors that `A` adds: a reference's, or a speaker's that has no own Thread. */
+export type AddressError<A> = A extends { readonly reference: ThreadReference }
+  ? ResolveError
+  : A extends { readonly own: string }
+    ? WrongSpeaker
+    : never;
+
+/** The path's one error set, less what an address it was not given would add. */
+export type PathError<A> = SessionUnknown | AddressError<A> | CallError;
+
+export interface CommandOptions<A extends Address | undefined> {
+  readonly to?: A;
+  /** Stable across retries of the same command. Defaults to a fresh id. */
+  readonly commandId?: string | undefined;
+}
+
+/** What the path reaches before its call: the sender, the connection, and the Thread addressed. */
+type Reached<A> = {
+  readonly from: { readonly from?: AgentCredentials };
+  readonly client: DaemonClient;
+  readonly threadId?: string;
+} & (A extends { readonly reference: ThreadReference }
+  ? { readonly threadId: string; readonly thread: ThreadView }
+  : { readonly thread?: undefined });
+
+/** A query's input without the Thread id that its reference fills in. */
+type Unaddressed<I> = I extends unknown ? Omit<I, "threadId"> : never;
+
+/** Sends an operation that carries the sender, as this speaker (#621). */
+export interface Path<E, R> {
+  /** Dispatches a command, to `to` when given. */
+  readonly command: <Op extends CommandOperation, const A extends Address | undefined = undefined>(
+    operation: Op & SenderGuard<PayloadOf<Op>>,
+    payload: Unsent<PayloadOf<Op>>,
+    options?: CommandOptions<A>,
+  ) => Effect.Effect<Sent<ResultOf<Op>, A>, PathError<A> | E, R>;
+  /** Asks a query; given a Thread reference, the path fills the input's `threadId` in. */
+  readonly query: {
+    <Op extends QueryOperation>(
+      operation: Op & SenderGuard<InputOf<Op>>,
+      input: Unsent<InputOf<Op>>,
+    ): Effect.Effect<Sent<ResultOf<Op>, undefined>, PathError<undefined> | E, R>;
+    <Op extends QueryOperation>(
+      operation: Op & SenderGuard<InputOf<Op>> & ThreadIdGuard<InputOf<Op>>,
+      input: Unaddressed<Unsent<InputOf<Op>>>,
+      thread: ThreadReference,
+    ): Effect.Effect<
+      Sent<ResultOf<Op>, { readonly reference: ThreadReference }>,
+      PathError<{ readonly reference: ThreadReference }> | E,
+      R
+    >;
+  };
+}
+
+export interface Verbs<E, R> extends Path<E, R> {
   /**
    * An agent's own project, where its bare names are found; learned once. The user and a hook have
    * none.
@@ -480,6 +591,16 @@ const defined = <T extends object>(fields: T) =>
 const withCommandId = (commandId: string | undefined) =>
   commandId === undefined ? {} : { commandId };
 
+/** `fields` with the speaker's sender in place of any `from` its caller left in. */
+const withSender = (fields: object, sender: { readonly from?: AgentCredentials }) => {
+  const { from: _left, ...rest } = fields as { readonly from?: unknown };
+  return { ...rest, ...sender };
+};
+
+/** A path call's result, with the Thread its reference resolved to when it had one. */
+const withThread = <Result>(result: Result, thread: ThreadView | undefined) =>
+  thread === undefined ? { result } : { thread, result };
+
 /**
  * `connect` is how a verb reaches the daemon, given what the speaker says in `hello`: once per
  * verb, so the CLI connects (or starts the daemon) only after the speaker is allowed, and an
@@ -541,21 +662,66 @@ export const make = <E = never, R = never>(
     );
   });
 
-  /** The speaker's `from`, its connection, and the Thread `target` names. */
-  const addressed = Effect.fn("Verbs.addressed")(function* (target: ThreadReference) {
-    const from = yield* sender;
-    const client = yield* daemon;
-    const thread = yield* resolve(client, target, target.where === undefined);
-    return { from, client, thread };
-  });
+  /**
+   * The speaker's `from`, its connection, and where `address` leads: a Thread id, and the Thread
+   * when it was a reference. The speaker's checks come first, so a refused call never connects.
+   */
+  const reach = <A extends Address | undefined>(
+    address: A,
+  ): Effect.Effect<Reached<A>, PathError<A> | E, R> =>
+    Effect.gen(function* () {
+      if (address !== undefined && "own" in address && speaker.kind !== "agent") {
+        return yield* new WrongSpeaker({ verb: address.own, speaker: speaker.kind });
+      }
+      const from = yield* sender;
+      const client = yield* daemon;
+      if (address === undefined) return { from, client };
+      if ("reference" in address) {
+        const { reference } = address;
+        const thread = yield* resolve(client, reference, reference.where === undefined);
+        return { from, client, threadId: thread.id, thread };
+      }
+      // Only an agent passes the check above.
+      if ("own" in address && speaker.kind === "agent") {
+        return { from, client, threadId: speaker.threadId };
+      }
+      return { from, client, threadId: (address as { readonly threadId: string }).threadId };
+    }).pipe(Effect.withSpan("Verbs.reach")) as never;
+
+  const command: Path<E, R>["command"] = (operation, payload, options = {}) =>
+    Effect.flatMap(reach(options.to), ({ from, client, threadId, thread }) =>
+      Effect.map(
+        client.dispatch(operation, withSender(payload, from) as PayloadOf<typeof operation>, {
+          ...(threadId === undefined ? {} : { threadId }),
+          ...withCommandId(options.commandId),
+        }),
+        (result) => withThread(result, thread),
+      ),
+    ) as never;
+
+  const query: Path<E, R>["query"] = ((
+    operation: QueryOperation,
+    input: object,
+    reference?: ThreadReference,
+  ) =>
+    Effect.flatMap(
+      reach(reference === undefined ? undefined : { reference }),
+      ({ from, client, threadId, thread }) =>
+        Effect.map(
+          client.query(operation, {
+            ...withSender(input, from),
+            ...(threadId === undefined ? {} : { threadId }),
+          }),
+          (result) => withThread(result, thread),
+        ),
+    )) as never;
 
   const answer = Effect.fn("Verbs.answer")(function* (input: AnswerInput) {
     // A hook never answers (ADR-0015).
     if (speaker.kind === "hook") {
       return yield* new WrongSpeaker({ verb: "answer a question", speaker: speaker.kind });
     }
-    const from = yield* sender;
-    const client = yield* daemon;
+    const { from, client } = yield* reach(undefined);
     const question = yield* client.query(RequestGet, { requestId: input.questionId, ...from });
     if ("requests" in question || question.kind !== "question" || question.requesterId === null) {
       return yield* new NoSuchQuestion({ reference: input.questionId });
@@ -568,34 +734,23 @@ export const make = <E = never, R = never>(
     );
   });
 
-  const send = Effect.fn("Verbs.send")(function* (input: SendInput) {
-    const { from, client, thread } = yield* addressed(input.to);
-    const sent = yield* client.dispatch(
+  const send = (input: SendInput) =>
+    command(
       MessageSend,
-      messagePayload({ body: input.body, mode: input.mode, afterMs: input.afterMs, ...from }),
-      { threadId: thread.id, ...withCommandId(input.commandId) },
-    );
-    return { thread, sent };
-  });
+      messagePayload({ body: input.body, mode: input.mode, afterMs: input.afterMs }),
+      { to: { reference: input.to }, commandId: input.commandId },
+    ).pipe(Effect.map(({ thread, result }) => ({ thread, sent: result })));
 
-  const messageHuman = Effect.fn("Verbs.messageHuman")(function* (input: MessageHumanInput) {
-    if (speaker.kind !== "agent") {
-      return yield* new WrongSpeaker({ verb: "message the human", speaker: speaker.kind });
-    }
-    const from = speaker.credentials();
-    if (from === undefined) return yield* new SessionUnknown();
-    const client = yield* daemon;
-    return yield* client.dispatch(
+  const messageHuman = (input: MessageHumanInput) =>
+    command(
       HumanReceive,
-      { from, body: input.body },
-      { threadId: speaker.threadId, ...withCommandId(input.commandId) },
-    );
-  });
+      { body: input.body },
+      { to: { own: "message the human" }, commandId: input.commandId },
+    ).pipe(Effect.map(({ result }) => result));
 
   const delegate = Effect.fn("Verbs.delegate")(function* (input: DelegateInput) {
     const { where, parent, targets, wake, commandId, ...defaults } = input;
-    const from = yield* sender;
-    const client = yield* daemon;
+    const { from, client } = yield* reach(undefined);
     // An agent's outcome is read against its home project: learn it before anything is created.
     if (speaker.kind === "agent") yield* homeOf(client, speaker.threadId);
     const parentId =
@@ -627,25 +782,16 @@ export const make = <E = never, R = never>(
     return { delegated, parentId };
   });
 
-  const stop = Effect.fn("Verbs.stop")(function* (input: StopInput) {
-    const { from, client, thread } = yield* addressed(input.thread);
-    const stopped = yield* client.dispatch(
-      ThreadStop,
-      { ...(input.reason === undefined ? {} : { reason: input.reason }), ...from },
-      { threadId: thread.id, ...withCommandId(input.commandId) },
-    );
-    return { thread, stopped };
-  });
+  const stop = (input: StopInput) =>
+    command(ThreadStop, defined({ reason: input.reason }), {
+      to: { reference: input.thread },
+      commandId: input.commandId,
+    }).pipe(Effect.map(({ thread, result }) => ({ thread, stopped: result })));
 
-  const rename = Effect.fn("Verbs.rename")(function* (input: RenameInput) {
-    const { from, client, thread } = yield* addressed(input.thread);
-    const renamed = yield* client.dispatch(
-      ThreadRename,
-      { name: input.name, ...from },
-      { threadId: thread.id },
+  const rename = (input: RenameInput) =>
+    command(ThreadRename, { name: input.name }, { to: { reference: input.thread } }).pipe(
+      Effect.map(({ thread, result }) => ({ thread, renamed: result })),
     );
-    return { thread, renamed };
-  });
 
   /**
    * Waits until no Thread in `waiting` is attached, as the fleet shows them, deleting each as it
@@ -681,7 +827,7 @@ export const make = <E = never, R = never>(
    * runs again once they have detached, so the subtree is still archived in one transaction.
    */
   const archive = Effect.fn("Verbs.archive")(function* (input: ArchiveInput) {
-    const { from, client, thread } = yield* addressed(input.thread);
+    const { from, client, thread } = yield* reach({ reference: input.thread });
     const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(ARCHIVE_DETACH_TIMEOUT);
     const detached: Array<ArchiveDetaching> = [];
     for (let retry = false; ; retry = true) {
@@ -717,18 +863,13 @@ export const make = <E = never, R = never>(
     }
   });
 
-  const settle = Effect.fn("Verbs.settle")(function* (input: SettleInput) {
-    const { from, client, thread } = yield* addressed(input.thread);
-    const settled = yield* client.dispatch(
-      ThreadSettle,
-      { ...(input.ifIdle === true ? { ifIdle: true } : {}), ...from },
-      { threadId: thread.id },
-    );
-    return { thread, settled };
-  });
+  const settle = (input: SettleInput) =>
+    command(ThreadSettle, input.ifIdle === true ? { ifIdle: true } : {}, {
+      to: { reference: input.thread },
+    }).pipe(Effect.map(({ thread, result }) => ({ thread, settled: result })));
 
   const unarchive = Effect.fn("Verbs.unarchive")(function* (input: UnarchiveInput) {
-    const { from, client, thread } = yield* addressed(input.thread);
+    const { from, client, thread } = yield* reach({ reference: input.thread });
     const unarchived = yield* client.dispatch(
       ThreadUnarchive,
       { ...from },
@@ -759,11 +900,10 @@ export const make = <E = never, R = never>(
     };
   });
 
-  const unsettle = Effect.fn("Verbs.unsettle")(function* (input: UnsettleInput) {
-    const { from, client, thread } = yield* addressed(input.thread);
-    const unsettled = yield* client.dispatch(ThreadUnsettle, { ...from }, { threadId: thread.id });
-    return { thread, unsettled };
-  });
+  const unsettle = (input: UnsettleInput) =>
+    command(ThreadUnsettle, {}, { to: { reference: input.thread } }).pipe(
+      Effect.map(({ thread, result }) => ({ thread, unsettled: result })),
+    );
 
   /** An attach's payload: only what was asked, so the daemon applies its own defaults. */
   const attachAsk = (ask: AttachAsk) =>
@@ -771,8 +911,7 @@ export const make = <E = never, R = never>(
 
   const create = Effect.fn("Verbs.create")(function* (input: CreateInput) {
     const { where, message, attach, ...settings } = input;
-    const from = yield* sender;
-    const client = yield* daemon;
+    const { from, client } = yield* reach(undefined);
     const thread = yield* client.dispatch(ThreadCreate, {
       ...where,
       ...defined(settings),
@@ -808,53 +947,34 @@ export const make = <E = never, R = never>(
     return { thread, ...defined({ sent, attached }) } satisfies Created;
   });
 
-  const attach = Effect.fn("Verbs.attach")(function* (input: AttachInput) {
+  const attach = (input: AttachInput) => {
     const { thread: target, ...ask } = input;
-    const { from, client, thread } = yield* addressed(target);
-    const attached = yield* client.dispatch(
-      ThreadAttach,
-      { ...attachAsk(ask), ...from },
-      { threadId: thread.id },
+    return command(ThreadAttach, attachAsk(ask), { to: { reference: target } }).pipe(
+      Effect.map(({ thread, result }) => ({ thread, attached: result })),
     );
-    return { thread, attached };
-  });
+  };
 
-  const attachDryRun = Effect.fn("Verbs.attachDryRun")(function* (
-    input: Omit<AttachInput, "here">,
-  ) {
+  const attachDryRun = (input: Omit<AttachInput, "here">) => {
     const { thread: target, ...ask } = input;
-    const { from, client, thread } = yield* addressed(target);
-    const dryRun = yield* client.query(AttachDryRun, {
-      threadId: thread.id,
-      ...attachAsk(ask),
-      ...from,
-    });
-    return { thread, dryRun };
-  });
-
-  const detach = Effect.fn("Verbs.detach")(function* (input: DetachInput) {
-    const { from, client, thread } = yield* addressed(input.thread);
-    const detached = yield* client.dispatch(
-      ThreadDetach,
-      { ...(input.force === true ? { force: true } : {}), ...from },
-      { threadId: thread.id },
+    return query(AttachDryRun, attachAsk(ask), target).pipe(
+      Effect.map(({ thread, result }) => ({ thread, dryRun: result })),
     );
-    return { thread, detached };
-  });
+  };
 
-  const showRequest = Effect.fn("Verbs.showRequest")(function* (requestId: string) {
-    const from = yield* sender;
-    const client = yield* daemon;
-    return yield* client.query(RequestGet, { requestId, ...from });
-  });
+  const detach = (input: DetachInput) =>
+    command(ThreadDetach, input.force === true ? { force: true } : {}, {
+      to: { reference: input.thread },
+    }).pipe(Effect.map(({ thread, result }) => ({ thread, detached: result })));
 
-  const listRequests = Effect.fn("Verbs.listRequests")(function* (input: ListRequestsInput = {}) {
-    const from = yield* sender;
-    const client = yield* daemon;
-    return yield* client.query(RequestList, { ...defined({ all: input.all }), ...from });
-  });
+  const showRequest = (requestId: string) =>
+    query(RequestGet, { requestId }).pipe(Effect.map(({ result }) => result));
+
+  const listRequests = (input: ListRequestsInput = {}) =>
+    query(RequestList, defined({ all: input.all })).pipe(Effect.map(({ result }) => result));
 
   return {
+    command,
+    query,
     home,
     answer,
     send,
