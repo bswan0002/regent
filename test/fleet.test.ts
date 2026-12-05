@@ -142,6 +142,33 @@ describe("the fleet stream", () => {
     }).pipe(Effect.scoped),
   );
 
+  // #689: a settled Thread is live, so the fleet holds it whatever an older client asks.
+  it.effect("holds a settled Thread, with no settled input and with settled: false", () =>
+    Effect.gen(function* () {
+      const {
+        world: { verbs, subscribe, query, drain },
+      } = yield* setupDelegate();
+      const kid = (yield* verbs.human.create({ where: { project: "alpha" }, name: "kid" })).thread;
+      expect((yield* verbs.human.settle({ thread: { ref: kid.id } })).settled.outcome).toBe(
+        "settled",
+      );
+      yield* drain();
+
+      for (const input of [{}, { settled: false }]) {
+        const snapshot = yield* subscribe("fleet", input).pipe(Stream.runHead);
+        expect(
+          snapshot._tag === "Some" && snapshot.value.type === "snapshot"
+            ? snapshot.value.threads.map((thread) => [thread.name, thread.settledAt !== null])
+            : snapshot,
+        ).toEqual([["kid", true]]);
+        const listed = yield* query("thread.list", { ...input, all: true });
+        expect(listed.threads.map((thread) => [thread.name, thread.settledAt !== null])).toEqual([
+          ["kid", true],
+        ]);
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("regent_threads names each Thread's role, parent, and the Request it serves", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();

@@ -9,11 +9,15 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import type { DaemonClient } from "../src/client/DaemonClient.ts";
+import * as Verbs from "../src/client/Verbs.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
+import { Fleet, ThreadArchive } from "../src/threads/operations.ts";
 import {
   type AttachSetupOptions,
   awaitingToolBoundary,
@@ -100,6 +104,79 @@ describe("the user's regent archive of an attached Thread", () => {
       expect(detached).toEqual([{ id: kid.id, thread: "alpha/kid" }]);
       expect(archived.outcome).toBe("archived");
       expect(archived.archived.map((thread) => thread.name)).toEqual(["kid", lead.name]);
+    }).pipe(Effect.scoped),
+  );
+
+  // #689: the wait reads the fleet, and a settled Thread is live, so it stays in the wait.
+  it.effect("waits once for a settled child's TUI, and archives again only after it closes", () =>
+    Effect.gen(function* () {
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { client, verbs, processOf, drain },
+      } = yield* setupAttach();
+      const { thread: lead } = yield* idleThread;
+      const kid = single(
+        (yield* verbs.human.delegate({
+          where: { project: "alpha" },
+          task: "Investigate.",
+          name: "kid",
+          parent: { ref: lead.id },
+        })).delegated,
+      ).thread;
+      yield* piTurn(yield* processOf(fake, kid.id), "Found it.");
+      const { wrapper } = yield* attachRunning(kid.id);
+      expect((yield* verbs.human.settle({ thread: { ref: kid.id } })).settled.outcome).toBe(
+        "settled",
+      );
+      yield* drain();
+
+      // The user's archive, on a connection that marks its second archive, and the second event
+      // its first fleet subscription reads, which it reads only while it still waits.
+      let archives = 0;
+      const resent = yield* Deferred.make<"archived again">();
+      const readOn = yield* Deferred.make<"read on">();
+      const firstRead = yield* Deferred.make<void>();
+      let subscriptions = 0;
+      const counting: DaemonClient = {
+        ...client,
+        dispatch: (operation, payload, options) => {
+          if (operation.name === ThreadArchive.name && ++archives === 2) {
+            Deferred.doneUnsafe(resent, Exit.succeed("archived again"));
+          }
+          return client.dispatch(operation, payload, options);
+        },
+        subscribe: (operation, input) => {
+          const stream = client.subscribe(operation, input);
+          if (operation.name !== Fleet.name || ++subscriptions > 1) return stream;
+          let read = 0;
+          return stream.pipe(
+            Stream.tap(() =>
+              ++read === 1
+                ? Deferred.succeed(firstRead, undefined)
+                : Deferred.succeed(readOn, "read on"),
+            ),
+          );
+        },
+      };
+      const archiving = yield* Verbs.make({ kind: "human" }, () => Effect.succeed(counting))
+        .archive({ thread: { ref: lead.id } })
+        .pipe(Effect.forkScoped);
+
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* Deferred.await(firstRead);
+      // A change to the fleet that leaves the archive's wait as it was.
+      yield* verbs.human.rename({ thread: { ref: lead.id }, name: "boss" });
+      expect(yield* Effect.raceFirst(Deferred.await(resent), Deferred.await(readOn))).toBe(
+        "read on",
+      );
+      expect(archives).toBe(1);
+      yield* wrapper.exited(0);
+      const { archived, detached } = yield* Fiber.join(archiving);
+      expect(archives).toBe(2);
+      expect(detached).toEqual([{ id: kid.id, thread: "alpha/kid" }]);
+      expect(archived.outcome).toBe("archived");
     }).pipe(Effect.scoped),
   );
 

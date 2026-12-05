@@ -142,8 +142,8 @@ const subscribeFleet = (
   archived: boolean,
   onEvent: (event: FleetEvent<FleetThread>) => void,
 ): Effect.Effect<string> =>
-  // Settled Threads too, which the tree folds (#514).
-  Stream.suspend(() => link.subscribe(Fleet, { archived, settled: true })).pipe(
+  // The fleet holds settled Threads, which the tree folds (#514).
+  Stream.suspend(() => link.subscribe(Fleet, { archived })).pipe(
     Stream.runForEach((event) => Effect.sync(() => onEvent(event))),
     Effect.matchCauseEffect({
       onSuccess: () => Effect.succeed("the Daemon ended the fleet stream"),

@@ -174,7 +174,8 @@ const refuseNewer = (daemon: Versions, client: Versions) =>
 
 /** The plan for a daemon this CLI can talk to, or a refusal naming the attaches it would end. */
 const planFor = Effect.fn("restartDaemon.planFor")(function* (daemon: DaemonClient.DaemonClient) {
-  // A settled Thread may be attached too (#511).
+  // A settled Thread may be attached too (#511). The Daemon being replaced may be an older build
+  // whose fleet leaves settled Threads out unless asked (#689), so this still asks.
   const list = yield* daemon.query(ThreadList, { all: true, settled: true });
   const ending: Array<string> = [];
   const attached: Array<string> = [];
@@ -250,6 +251,7 @@ const preflight = (paths: StatePaths) =>
 
 /** The attached Threads' deliveries that nothing can settle now. */
 const stuckNow = Effect.fn("restartDaemon.stuckNow")(function* (daemon: DaemonClient.DaemonClient) {
+  // Asks for settled Threads, as `planFor` does, of a Daemon that may be older.
   const list = yield* daemon.query(ThreadList, { all: true, settled: true });
   const attached = yield* Effect.forEach(
     list.threads.filter((thread) => thread.mode === "attached"),

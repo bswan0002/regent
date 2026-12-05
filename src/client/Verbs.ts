@@ -33,6 +33,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { AgentCredentials } from "../adapters/agentIdentity.ts";
+import { isLive } from "../fleet/scope.ts";
 import {
   AttachDryRun,
   type AttachResult,
@@ -820,14 +821,14 @@ export const make = <E = never, R = never>(
 
   /**
    * Waits until no Thread in `waiting` is attached, as the fleet shows them, deleting each as it
-   * detaches; a Thread gone from the fleet was archived. A `dropped` marker is followed by a fresh
-   * snapshot.
+   * detaches; a Thread archived, or gone from the fleet, waits no more. A settled Thread is live and
+   * keeps its TUI, so it waits (#689). A `dropped` marker is followed by a fresh snapshot.
    */
   const detachedAll = (client: DaemonClient, waiting: Set<string>) => {
     const ids = [...waiting];
     const see = (thread: ThreadView) => {
       if (!ids.includes(thread.id)) return;
-      if (thread.mode === "attached" && thread.archivedAt === null) waiting.add(thread.id);
+      if (thread.mode === "attached" && isLive(thread)) waiting.add(thread.id);
       else waiting.delete(thread.id);
     };
     return client.subscribe(Fleet, {}).pipe(
