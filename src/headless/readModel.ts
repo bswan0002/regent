@@ -11,6 +11,7 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { batchAwaits } from "../requests/requests.ts";
+import { hasPendingWait } from "../waits/waits.ts";
 import type { DeliveryKind, TurnOrigin } from "./decisions.ts";
 import type { FailureClass } from "./turnFailure.ts";
 
@@ -168,7 +169,8 @@ export const make = (sql: SqlClient.SqlClient) => {
   /**
    * Blocked on an approval while one waits for the user (#12); working while a turn is open or a
    * delivery has not reached the harness yet; cut off when the last turn was interrupted;
-   * waiting when otherwise idle with open outgoing Requests (#44, "Fleet stream").
+   * waiting when otherwise idle with open outgoing Requests (#44, "Fleet stream") or a pending
+   * wait (#714).
    */
   const turnState = Effect.fn("readModel.turnState")(function* (threadId: string) {
     const pending = yield* sql`
@@ -182,7 +184,8 @@ export const make = (sql: SqlClient.SqlClient) => {
     const outgoing = yield* sql`
       SELECT 1 FROM requests WHERE requester = ${threadId} AND state = 'open' LIMIT 1
     `;
-    return outgoing.length > 0 ? ("waiting" as const) : ("idle" as const);
+    if (outgoing.length > 0) return "waiting" as const;
+    return (yield* hasPendingWait(sql, threadId)) ? ("waiting" as const) : ("idle" as const);
   });
 
   return {

@@ -142,33 +142,33 @@ describe("the footer", () => {
 
 /**
  * The spec's frames, with `r` (#549), which reconnects only while the Daemon is lost, and the
- * Inbox's `a` (#547), which shows the Messages you have read.
+ * Inbox's `a` (#547), which shows the Messages you have read, and ◐ for a wait as well as a Reply (#714).
  */
 const HELP_80 = `
-   ╭─ Keys ─────────────────────────────────────────────────────────────────╮
-   │ Move                                    Inbox                          │
-   │ ↑↓ jk  previous / next row              i Tab  fleet ⇄ inbox           │
-   │ ←→ hl  fold / unfold, or to parent      y  Y   allow / for the session │
-   │ n  N   next / previous that needs you   d      deny, with a reason     │
-   │ g  G   first / last row                 r      reply, or answer        │
-   │                                         x      mark a Message read     │
-   │ Act on the selected Thread              b      reset the Wake budget   │
-   │ ⏎      open its TUI (focus if open)     o      open its Thread         │
-   │ v      peek at its live turns           a      show read Messages      │
-   │ s      settle; select the next in play                                 │
-   │ u      unsettle                         Legend                         │
-   │                                         ●  working                     │
-   │ View                                    ◐  waiting on a Reply          │
-   │ p      this project / all projects      ○  idle                        │
-   │ a      show archived Threads            ◌  cut off                     │
-   │ r      reconnect to a lost Daemon now   ■  needs approval              │
-   │ ?      this help                        ✓  settled                     │
-   │ q Esc  quit                             ◆  attached in Rex             │
-   │                                         !2 items in your inbox         │
-   │                                         »  a Message to you            │
-   │                                         ?  a question for you          │
-   ╰────────────────────────────────────────────────────────────────────────╯
-     ? or Esc closes`;
+  ╭─ Keys ──────────────────────────────────────────────────────────────────╮
+  │ Move                                    Inbox                           │
+  │ ↑↓ jk  previous / next row              i Tab  fleet ⇄ inbox            │
+  │ ←→ hl  fold / unfold, or to parent      y  Y   allow / for the session  │
+  │ n  N   next / previous that needs you   d      deny, with a reason      │
+  │ g  G   first / last row                 r      reply, or answer         │
+  │                                         x      mark a Message read      │
+  │ Act on the selected Thread              b      reset the Wake budget    │
+  │ ⏎      open its TUI (focus if open)     o      open its Thread          │
+  │ v      peek at its live turns           a      show read Messages       │
+  │ s      settle; select the next in play                                  │
+  │ u      unsettle                         Legend                          │
+  │                                         ●  working                      │
+  │ View                                    ◐  waiting on a Reply or a wait │
+  │ p      this project / all projects      ○  idle                         │
+  │ a      show archived Threads            ◌  cut off                      │
+  │ r      reconnect to a lost Daemon now   ■  needs approval               │
+  │ ?      this help                        ✓  settled                      │
+  │ q Esc  quit                             ◆  attached in Rex              │
+  │                                         !2 items in your inbox          │
+  │                                         »  a Message to you             │
+  │                                         ?  a question for you           │
+  ╰─────────────────────────────────────────────────────────────────────────╯
+    ? or Esc closes`;
 
 const HELP_48 = `
  ╭─ Keys ─────────────────────────────────────╮
@@ -203,7 +203,7 @@ const HELP_48 = `
  │                                            │
  │ Legend                                     │
  │ ●  working                                 │
- │ ◐  waiting on a Reply                      │
+ │ ◐  waiting on a Reply or a wait            │
  │ ○  idle                                    │
  │ ◌  cut off                                 │
  │ ■  needs approval                          │
