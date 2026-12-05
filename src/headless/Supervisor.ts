@@ -44,8 +44,8 @@ import type { CommandOperation, PayloadOf } from "../engine/Operation.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
 import { again, type Again, type EngineHandle } from "../engine/Module.ts";
 import { launchEnv, threadEnv } from "./launchEnv.ts";
-import type { PermissionMode } from "../threads/vocabulary.ts";
-import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import { isLive, readThread } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { threadLaunchSettings } from "../roles/Roles.ts";
 import {
@@ -204,21 +204,6 @@ export interface RunningTool {
   readonly startedAt: number;
 }
 
-interface ThreadRow {
-  readonly harness: HarnessName;
-  readonly model: string | null;
-  readonly permission_mode: PermissionMode;
-  readonly cwd: string;
-  readonly session_ref: string | null;
-  readonly archived_at: number | null;
-  /** The role's `[launch]` table, as JSON, as the Thread was created with it. */
-  readonly launch: string | null;
-  readonly role: string | null;
-  readonly parent: string | null;
-  readonly project: string;
-  readonly name: string;
-}
-
 export interface SupervisorOptions {
   readonly sql: SqlClient.SqlClient;
   readonly engine: EngineHandle;
@@ -258,15 +243,6 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const readModel = ReadModel.make(sql);
   const lock = yield* KeyedLock.make<string>();
   const live = new Map<string, Live>();
-  const threadRow = (threadId: string) =>
-    sql<ThreadRow>`
-      SELECT harness, model, permission_mode, cwd, session_ref, archived_at, launch, role, parent,
-        project, name
-      FROM threads WHERE thread_id = ${threadId}
-    `.pipe(
-      Effect.orDie,
-      Effect.map((rows) => rows[0]),
-    );
   const hubs = new Map<string, PubSub.PubSub<Activity>>();
 
   const hub = Effect.fn("Supervisor.hub")(function* (threadId: string) {
@@ -634,8 +610,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
    * interrupt (an archive cancelling the delivery) would orphan the process and its lease.
    */
   const start = Effect.fn("Supervisor.start")(function* (threadId: string) {
-    const thread = yield* threadRow(threadId);
-    if (thread === undefined || thread.archived_at !== null) {
+    const thread = yield* readThread(sql, threadId).pipe(Effect.orDie);
+    if (!isLive(thread)) {
       return yield* new DriverError({ operation: "start", detail: "the Thread is archived" });
     }
     const runnable = harnesses.runnable(thread.harness);
@@ -674,7 +650,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     const spawned = yield* driver
       .start({
         threadId,
-        label: `${thread.project}/${thread.name}`,
+        label: qualifiedName(thread),
         cwd: thread.cwd,
         model: thread.model ?? undefined,
         permissionMode: thread.permission_mode,

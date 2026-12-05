@@ -38,7 +38,9 @@ import type { TranscriptSpec } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Phase from "../attach/phase.ts";
 import * as Decisions from "./decisions.ts";
-import { settleEffect, type ThreadRow } from "./decisions.ts";
+import { settleEffect } from "./decisions.ts";
+import { isLive, type ThreadRow } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import {
   DELIVERIES_SETTLE_STUCK,
   DELIVERIES_STUCK,
@@ -194,16 +196,14 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
         .map((f) => [f.threadId, f.attachId]),
     );
     if (generationByThread.size === 0) return [];
-    const sent = yield* sql<{
-      readonly thread_id: string;
-      readonly project: string;
-      readonly name: string;
-      readonly harness: string;
-      readonly delivery_id: string;
-      readonly sent_at: number;
-      readonly messages: number;
-      readonly sent_generation: string | null;
-    }>`
+    const sent = yield* sql<
+      Pick<ThreadRow, "thread_id" | "project" | "name" | "harness"> & {
+        readonly delivery_id: string;
+        readonly sent_at: number;
+        readonly messages: number;
+        readonly sent_generation: string | null;
+      }
+    >`
       SELECT d.thread_id, t.project, t.name, t.harness, d.delivery_id, d.sent_at,
         d.sent_generation,
         (SELECT COUNT(*) FROM messages m WHERE m.delivery_id = d.delivery_id) AS messages
@@ -229,7 +229,7 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
         found === undefined
           ? {
               threadId: row.thread_id,
-              thread: `${row.project}/${row.name}`,
+              thread: qualifiedName(row),
               deliveryIds: [row.delivery_id],
               messages: row.messages,
               sentAt: DateTime.formatIso(DateTime.makeUnsafe(row.sent_at)),
@@ -319,7 +319,7 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
       execute: Effect.fn("attachedRecovery.check")(function* ({ threadId, payload }) {
         if (threadId === undefined) return;
         const thread = yield* threadById(threadId);
-        if (thread === undefined || thread.archived_at !== null) return;
+        if (!isLive(thread)) return;
         const checked = { type: ATTACHED_CHECKED, threadId, payload };
         const open = yield* readModel.openTurn(threadId);
         const reader = harnesses.get(thread.harness)?.transcript?.endedTurn;
