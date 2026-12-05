@@ -33,7 +33,6 @@ import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Requests from "../requests/requests.ts";
 import { unsettle } from "../threads/unsettled.ts";
 import {
-  DeliverySent,
   REGENT_SENDER,
   SessionChanged,
   TurnEndedEvent,
@@ -201,7 +200,7 @@ export const make = (
 
   /** A delivery's Messages still on their way, if it is unfinished. */
   const deliveringOf = (deliveryId: string) =>
-    inbox.unfinished(deliveryId).pipe(Effect.map((found) => found?.messages ?? []));
+    moves.unfinished(deliveryId).pipe(Effect.map((found) => found?.messages ?? []));
 
   /** Who a turn a delivery started counts as: a continuation, or regent delivering Messages. */
   const deliveryOrigin = (deliveryId: string) =>
@@ -275,27 +274,20 @@ export const make = (
     read: ReadonlyArray<string> | undefined,
   ) {
     const listed = new Set(read);
-    const folded = (yield* readModel.unfinishedDeliveries(threadId)).filter(
-      (delivery) =>
-        Transitions.allows("read", delivery.status) &&
-        (source.idleHoldsNothing ? isAccepted(delivery) : listed.has(delivery.delivery_id)),
+    const folded = (yield* readModel.unfinishedDeliveries(threadId)).filter((delivery) =>
+      source.idleHoldsNothing ? isAccepted(delivery) : listed.has(delivery.delivery_id),
     );
-    const events: Array<NewEvent> = [];
-    for (const delivery of folded) {
-      const messageIds = (yield* deliveringOf(delivery.delivery_id)).map(
-        (message) => message.message_id,
-      );
-      events.push(
-        newEvent(DeliverySent, { deliveryId: delivery.delivery_id, messageIds, done: true }),
-      );
-    }
-    return { events };
+    const moved = yield* moves.move(
+      "read",
+      folded.map((delivery) => delivery.delivery_id),
+    );
+    return { events: moved.events };
   });
 
   /** A delivery the turn starting now may read: its start moves it to `done`. */
   const readable = Effect.fn("TurnLedger.readable")(function* (deliveryId: string | undefined) {
     if (deliveryId === undefined) return undefined;
-    return (yield* inbox.movable(deliveryId, "read"))?.delivery;
+    return (yield* moves.movable(deliveryId, "read"))?.delivery;
   });
 
   /** The origin a turn takes from its delivery or, without one, from who typed it. */

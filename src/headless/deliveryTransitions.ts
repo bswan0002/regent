@@ -27,6 +27,8 @@ import {
   DeliveryScheduled,
   DeliverySendRecorded,
   DeliverySent,
+  DeliverySettled,
+  type DeliveryVerdict,
   MessageOutcomeChanged,
 } from "./decisions.ts";
 import * as ReadModel from "./readModel.ts";
@@ -151,15 +153,34 @@ export type Needs<Cause extends DeliveryCause> =
             readonly unclaimedOnly?: boolean;
             /** Messages the caller fails, which stay out of the inbox: a stop's withdrawn ones. */
             readonly fails?: ReadonlySet<string>;
+            /**
+             * Every Message put back is queued again, whatever its outcome, not only a steer's:
+             * a stop's (#50), whose Messages leave whatever their Request asked of them.
+             */
+            readonly queuesAll?: boolean;
           }
         : {
             /** The harness read a steer into its running turn: its Messages count as steered. */
             readonly steered?: boolean;
           };
 
+type UnionToIntersection<U> = (U extends unknown ? (u: U) => void : never) extends (
+  i: infer I,
+) => void
+  ? I
+  : never;
+
+/**
+ * What every cause in `Cause` needs: a call that names one of several causes gives what each of
+ * them needs, so `plan(cause as "send" | "read", …)` still requires the send's text.
+ */
+type AllNeeds<Cause extends DeliveryCause> = UnionToIntersection<
+  Cause extends DeliveryCause ? Needs<Cause> : never
+>;
+
 /** `needs`, which a caller may leave out when every field is optional. */
 type NeedsArgument<Cause extends DeliveryCause> =
-  object extends Needs<Cause> ? [needs?: Needs<Cause>] : [needs: Needs<Cause>];
+  object extends AllNeeds<Cause> ? [needs?: AllNeeds<Cause>] : [needs: AllNeeds<Cause>];
 
 /** A delivery and the Messages it carries that are still on their way. */
 export interface Carried {
@@ -169,15 +190,13 @@ export interface Carried {
   >;
 }
 
-/** Records a later outcome on Messages, when it changes any of them. */
+/** Records a later outcome on the Messages `only` picks, when it picks any. */
 const outcomeChange = (
   messages: Carried["messages"],
   outcome: "queued" | "steered",
   only: (message: Carried["messages"][number]) => boolean,
 ): Array<NewEvent> => {
-  const changed = messages
-    .filter((message) => message.outcome !== outcome && only(message))
-    .map((message) => message.message_id);
+  const changed = messages.filter(only).map((message) => message.message_id);
   return changed.length === 0
     ? []
     : [newEvent(MessageOutcomeChanged, { messageIds: changed, outcome })];
@@ -226,7 +245,7 @@ export const plan = <Cause extends DeliveryCause>(
     case "done":
       return [
         ...(given.steered === true && carried.delivery.kind === "steer"
-          ? outcomeChange(carried.messages, "steered", () => true)
+          ? outcomeChange(carried.messages, "steered", (message) => message.outcome !== "steered")
           : []),
         newEvent(EVENT_OF.done, { deliveryId, messageIds, done: true }),
       ];
@@ -240,8 +259,13 @@ export const plan = <Cause extends DeliveryCause>(
           requeue: back.map((message) => message.message_id),
           ...(given.unclaimedOnly === true ? { unclaimedOnly: true } : {}),
         }),
-        // A steer that went back to the queue, through no fault of the Messages in it.
-        ...outcomeChange(back, "queued", (message) => message.outcome === "steer-requested"),
+        // A steer that went back to the queue, through no fault of the Messages in it; for a
+        // stop, every Message it puts back.
+        ...outcomeChange(
+          back,
+          "queued",
+          (message) => given.queuesAll === true || message.outcome === "steer-requested",
+        ),
       ];
     }
     case "scheduled":
@@ -267,6 +291,32 @@ export const joined = (
     messages,
   }) ?? []),
 ];
+
+/** The one status a delivery is accepted in. */
+const ACCEPTS: DeliveryStatus = "sent";
+
+/**
+ * Accepting a sent delivery (`DELIVERY_CONFIRM`, accepted): the harness took it, and it moves no
+ * status, so it is no cause. Its event records when, and only while the delivery is sent (#412).
+ */
+export const accepted = (carried: Carried): ReadonlyArray<NewEvent> | undefined =>
+  carried.delivery.status === ACCEPTS
+    ? [
+        newEvent(EVENT_OF.done, {
+          deliveryId: carried.delivery.delivery_id,
+          messageIds: [],
+          done: false,
+        }),
+      ]
+    : undefined;
+
+/** The cause each settle verdict moves a delivery for (#413, ADR-0017). */
+const SETTLED_BY = {
+  read: "settled-read",
+  unread: "settled-unread",
+  unknown: "settled-unknown",
+  lost: "session-lost",
+} as const satisfies Record<typeof DeliveryVerdict.Type, DeliveryCause>;
 
 /** What a move did: its events, the deliveries it moved, and the Messages it put back. */
 export interface Moved {
@@ -342,7 +392,42 @@ export const make = (sql: SqlClient.SqlClient) => {
     return { events, deliveryIds: moved, messageIds } satisfies Moved;
   });
 
-  return planners({ move, unfinished, movable });
+  /** A delivery sent and not yet resolved: one an accept, or a late steer, applies to. */
+  const sent = Effect.fn("deliveryTransitions.sent")(function* (deliveryId: string) {
+    const found = yield* unfinished(deliveryId);
+    return found?.delivery.status === ACCEPTS ? found : undefined;
+  });
+
+  /** Accepts a sent delivery: its event, or none when it is not sent. */
+  const accept = Effect.fn("deliveryTransitions.accept")(function* (deliveryId: string) {
+    const found = yield* unfinished(deliveryId);
+    return [...((found === undefined ? undefined : accepted(found)) ?? [])];
+  });
+
+  /**
+   * A settle's verdict on a sent delivery (#413): the verdict's record beside its cause's move,
+   * or undefined when the cause may not move it. The record moves no status. A `read` verdict's
+   * move is the turn the Turn ledger records for it (`readAtTurnStart`), so it has no event here.
+   */
+  const settle = Effect.fn("deliveryTransitions.settle")(function* (
+    deliveryId: string,
+    verdict: typeof DeliveryVerdict.Type,
+  ) {
+    const cause = SETTLED_BY[verdict];
+    const found = yield* movable(deliveryId, cause);
+    if (found === undefined) return undefined;
+    const carriedIds = found.messages.map((message) => message.message_id);
+    const events: Array<NewEvent> = [
+      newEvent(DeliverySettled, { deliveryId, messageIds: carriedIds, verdict }),
+      ...(cause === "settled-read" ? [] : (plan(cause, found) ?? [])),
+    ];
+    const requeue = new Set(
+      requeued(cause, found.messages, undefined).map((message) => message.message_id),
+    );
+    return { delivery: found.delivery, cause, events, messageIds: requeue };
+  });
+
+  return planners({ move, unfinished, movable, sent, accept, settle });
 };
 
 export type DeliveryMoves = ReturnType<typeof make>;
