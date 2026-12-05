@@ -3,7 +3,7 @@
  * handling dispatches through it, the footer reads its hints from it, and help its entries.
  */
 import type { Key } from "ink";
-import { hiddenAsSettled } from "../threads/operations.ts";
+import { isInPlay, isSettled } from "../fleet/scope.ts";
 import { type ComposePurpose, replyPurpose } from "./composer.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "./fleetModel.ts";
 import { type InboxRow, unreadMessage } from "./inbox.ts";
@@ -168,7 +168,7 @@ const direction = (key: KeyName) => (key === "up" || key === "k" ? -1 : 1);
 const isThread = (selected: Selected | undefined): selected is ThreadRow =>
   selected?.kind === "thread";
 
-const isSettled = (selected: Selected | undefined): selected is SettledRow =>
+const isSettledRow = (selected: Selected | undefined): selected is SettledRow =>
   selected?.kind === "settled";
 
 const isItem = (selected: Selected | undefined): selected is InboxRow => selected?.kind === "item";
@@ -200,8 +200,7 @@ const onItsThread = (
   isItem(selected) && selected.thread !== null;
 
 /** A Thread that is neither settled nor archived. */
-const inPlay = (selected: Selected | undefined) =>
-  isThread(selected) && selected.thread.archivedAt === null && !hiddenAsSettled(selected.thread);
+const inPlay = (selected: Selected | undefined) => isThread(selected) && isInPlay(selected.thread);
 
 /** A row with something under it to fold: a Thread's subtree, or a fold line's settled Threads. */
 const hasChildren = (selected: Selected | undefined) =>
@@ -263,14 +262,14 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     keys: ["return"],
     hint: "⏎",
     label: (selected) =>
-      isSettled(selected) && !selected.collapsed ? "hide settled" : "show settled",
-    short: (selected) => (isSettled(selected) && !selected.collapsed ? "hide" : "show"),
+      isSettledRow(selected) && !selected.collapsed ? "hide settled" : "show settled",
+    short: (selected) => (isSettledRow(selected) && !selected.collapsed ? "hide" : "show"),
     priority: 0,
     view: "fleet",
     whileLost: "run",
-    when: isSettled,
+    when: isSettledRow,
     run: (actions, selected) => {
-      if (isSettled(selected)) actions.foldSettled(selected, !selected.collapsed);
+      if (isSettledRow(selected)) actions.foldSettled(selected, !selected.collapsed);
     },
   },
   {
@@ -313,7 +312,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "u",
     label: "unsettle",
     priority: 1,
-    shown: (selected) => isThread(selected) && hiddenAsSettled(selected.thread),
+    shown: (selected) => isThread(selected) && isSettled(selected.thread),
     help: { group: "Act on the selected Thread", keys: "u", text: "unsettle" },
     view: "fleet",
     run: (actions, row) => actions.unsettle(row.thread),

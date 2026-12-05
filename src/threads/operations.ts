@@ -698,7 +698,11 @@ export const ThreadUnarchive = commandOperation(THREAD_UNARCHIVE, {
   result: UnarchiveResult,
 });
 
-/** Whether the default views leave the Thread out as settled (#511): a live, settled Thread. */
+/**
+ * Whether the default views leave the Thread out as settled (#511): a live, settled Thread.
+ *
+ * @public Kept with no caller until #690 deletes it; call `isSettled` (`../fleet/scope.ts`).
+ */
 export const hiddenAsSettled = (thread: ThreadView): boolean =>
   thread.archivedAt === null && thread.settledAt != null;
 

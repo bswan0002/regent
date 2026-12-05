@@ -272,6 +272,13 @@ describe("the detail's lines", () => {
     expect(text(stripLines(threadRow(asked), context(), 80))[1]).toBe(" you · 2m  Look around.");
   });
 
+  it("calls an archived Thread archived, though it keeps its settled time (#688)", () => {
+    const settled = { ...thread("gone"), settledAt: "2026-12-03T00:00:00Z" };
+    const archived = { ...settled, archivedAt: "2026-12-04T00:00:00Z" };
+    expect(text(stripLines(threadRow(settled), context(), 80))[0]).toMatch(/^ gone {2}✓ settled/);
+    expect(text(stripLines(threadRow(archived), context(), 80))[0]).toMatch(/^ gone {2}○ archived/);
+  });
+
   it("wraps the Request to 3 lines and each item to 2, ending a cut one in …", () => {
     const long = thread("long", {
       attach: "running",

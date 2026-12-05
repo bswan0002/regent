@@ -15,7 +15,8 @@
  */
 import type { AttentionItemView } from "../attention/attention.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
-import { hiddenAsSettled, type ThreadView } from "../threads/operations.ts";
+import { isInPlay, isSettled } from "../fleet/scope.ts";
+import type { ThreadView } from "../threads/operations.ts";
 
 export type FleetThread = ThreadView;
 
@@ -182,8 +183,7 @@ const placeRows = (state: FleetState, view: TreeView, everyRow: boolean): Readon
       const known = holds.get(thread.id);
       if (known !== undefined) return known;
       const held =
-        !hiddenAsSettled(thread) ||
-        (children.get(thread.id) ?? []).some((child) => holdsRow(child));
+        !isSettled(thread) || (children.get(thread.id) ?? []).some((child) => holdsRow(child));
       holds.set(thread.id, held);
       return held;
     };
@@ -194,7 +194,7 @@ const placeRows = (state: FleetState, view: TreeView, everyRow: boolean): Readon
         row: {
           kind: "project",
           project,
-          threads: threads.filter((thread) => !hiddenAsSettled(thread)).length,
+          threads: threads.filter((thread) => !isSettled(thread)).length,
           collapsed: collapsedProject,
         },
         behind: [],
@@ -299,9 +299,6 @@ export const nextNeedingYou = (
   return null;
 };
 
-/** Whether `s` may move the selection to the Thread: it is in play, neither settled nor archived. */
-const inPlay = (thread: FleetThread) => thread.archivedAt === null && thread.settledAt == null;
-
 /**
  * Where `s` moves the selection (#514): the next Thread in play after `threadId` in tree order,
  * wrapping around, or null when no other is shown. Planned before the settle, as t3code's
@@ -314,7 +311,7 @@ export const nextUnsettled = (rows: ReadonlyArray<Row>, threadId: string): strin
   if (at === -1) return null;
   for (let step = 1; step < threadRows.length; step++) {
     const { thread } = threadRows[(at + step) % threadRows.length]!;
-    if (inPlay(thread)) return thread.id;
+    if (isInPlay(thread)) return thread.id;
   }
   return null;
 };
