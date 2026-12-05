@@ -1182,7 +1182,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       yield* stage(next.events);
       return { effects: next.effects };
     }
-    const turnId = settled.cutTurnId ?? plan.turnId;
+    // A turn opened since the cut takes its place (#693): only a late verdict finds one, as the
+    // exit and recovery cut theirs first. It is not continued, and what waits goes at that
+    // turn's end (#635).
+    const turnId =
+      (yield* readModel.openTurn(threadId)) === undefined
+        ? (settled.cutTurnId ?? plan.turnId)
+        : undefined;
     if (plan.after === "recovery") {
       const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
         cause: plan.planned ? "daemon-stop" : "daemon-crash",
@@ -1616,7 +1622,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               continue;
             }
             // A turn's start would have made it done, so the ledger has no turn for it.
-            const read = yield* ledger.readWhileGone(threadId, deliveryId, payload.plan.detail);
+            const read = yield* ledger.readWhileGone(
+              threadId,
+              deliveryId,
+              found.delivery.sent_at,
+              payload.plan.detail,
+            );
             events.push(...read.events);
             cutTurnId = read.turnId;
           }
@@ -2387,7 +2398,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               )
               VALUES (
                 ${p.turnId}, ${event.threadId!}, ${p.origin}, ${p.deliveryId}, 'open',
-                ${event.occurredAt}, ${p.promptId ?? null},
+                ${p.startedAt ?? event.occurredAt}, ${p.promptId ?? null},
                 (SELECT session_ref FROM threads WHERE thread_id = ${event.threadId!})
               )
             `;
