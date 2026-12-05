@@ -38,7 +38,11 @@ const setupClaude = (
         : {}),
       ...attachOptions,
     });
-    const { fake, regent, verbs, layout, wrapperFor, drain } = fixture;
+    const {
+      fake,
+      wrapperFor,
+      world: { regent, verbs, layout, drain },
+    } = fixture;
 
     /** The headless process's Claude session, seen through its hooks. */
     const headlessSession = (process: (typeof fake.processes)[number]) =>
@@ -166,8 +170,13 @@ const awaitingToolBoundary = (events: Queue.Queue<PeekEvent>) =>
 describe("Attach for Claude", () => {
   it.effect("opens claude --resume on the Thread's session, and the channel wakes the TUI", () =>
     Effect.gen(function* () {
-      const { pushed, fake, regent, verbs, layout, drain, idleThread, attachRunning } =
-        yield* setupClaude();
+      const {
+        pushed,
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, layout, drain },
+      } = yield* setupClaude();
       const { thread, process } = yield* idleThread;
 
       const { tui, channel, session } = yield* attachRunning(thread.id);
@@ -207,7 +216,12 @@ describe("Attach for Claude", () => {
 
   it.effect("never raises turn-silent for a turn in the TUI, which no driver reports (#385)", () =>
     Effect.gen(function* () {
-      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Work in the TUI." });
@@ -218,7 +232,7 @@ describe("Attach for Claude", () => {
 
       yield* TestClock.adjust("30 minutes");
       yield* drain({ advance: true });
-      expect((yield* regent.attention).filter((item) => item.kind === "turn-silent")).toEqual([]);
+      expect((yield* regent.attention()).filter((item) => item.kind === "turn-silent")).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
@@ -226,8 +240,14 @@ describe("Attach for Claude", () => {
     "interrupts a mid-turn Thread at its next tool boundary, and the channel continues it",
     () =>
       Effect.gen(function* () {
-        const { pushed, fake, layout, regent, verbs, drain, headlessSession, playTui, peekQueue } =
-          yield* setupClaude();
+        const {
+          pushed,
+          fake,
+          headlessSession,
+          playTui,
+          peekQueue,
+          world: { layout, regent, verbs, drain },
+        } = yield* setupClaude();
         const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
         yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
         yield* drain();
@@ -268,8 +288,13 @@ describe("Attach for Claude", () => {
 
   it.effect("with an approval pending, supersedes it and interrupts the call at once", () =>
     Effect.gen(function* () {
-      const { pushed, fake, regent, verbs, layout, drain, dispatch, headlessSession, playTui } =
-        yield* setupClaude();
+      const {
+        pushed,
+        fake,
+        headlessSession,
+        playTui,
+        world: { regent, verbs, layout, drain, dispatch, query },
+      } = yield* setupClaude();
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Write the file." });
       yield* drain();
@@ -305,11 +330,11 @@ describe("Attach for Claude", () => {
       const detail = yield* regent.show(thread.id);
       expect(detail.approvals).toEqual([]);
       expect(detail.mode).toBe("attached");
-      expect(yield* regent.query("approval.get", { approvalId })).toMatchObject({
+      expect(yield* query("approval.get", { approvalId })).toMatchObject({
         status: "superseded",
       });
       // The call's withdrawal changes nothing: the approval neither expires nor blocks.
-      const attention = (yield* regent.query("attention.list", { all: false })).items;
+      const attention = (yield* query("attention.list", { all: false })).items;
       expect(
         attention.filter(
           (item) => item.kind === "approval-pending" || item.kind === "approval-expired",
@@ -327,8 +352,14 @@ describe("Attach for Claude", () => {
   it.effect("births a Thread with no session yet in the TUI, with no headless process", () =>
     Effect.gen(function* () {
       // `regent new --attach`: the Thread has had no Message.
-      const { pushed, fake, regent, verbs, layout, drain, transcripts, runWrapper, startAdapter } =
-        yield* setupClaude();
+      const {
+        pushed,
+        fake,
+        transcripts,
+        runWrapper,
+        startAdapter,
+        world: { regent, verbs, layout, drain },
+      } = yield* setupClaude();
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attaching",
@@ -369,7 +400,12 @@ describe("Attach for Claude", () => {
 
   it.effect("queues steer and interrupt Messages, and says why", () =>
     Effect.gen(function* () {
-      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
       yield* session.prompt("p2", "Work on it.");
@@ -403,7 +439,12 @@ describe("Attach for Claude", () => {
 describe("the adapter of an attached Claude TUI", () => {
   it.effect("is the newest authenticated connection for the lease holder, and only that", () =>
     Effect.gen(function* () {
-      const { verbs, subscribe, pushed, idleThread, attachRunning } = yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { verbs, subscribe },
+      } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const first = yield* attachRunning(thread.id);
       // The channel server restarts (Claude Code reconnects it): the new one takes over, and the
@@ -436,8 +477,13 @@ describe("the adapter of an attached Claude TUI", () => {
 describe("/clear in an attached Claude TUI", () => {
   it.effect("moves the Thread to the new session, and the channel and tools keep working", () =>
     Effect.gen(function* () {
-      const { pushed, fake, regent, verbs, drain, idleThread, attachRunning } =
-        yield* setupClaude();
+      const {
+        pushed,
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupClaude();
       const { thread, process } = yield* idleThread;
       const { channel, session, wrapper } = yield* attachRunning(thread.id);
       const cleared = "44444444-4444-4444-8444-444444444444";
@@ -476,8 +522,12 @@ describe("/clear in an attached Claude TUI", () => {
 
   it.effect("creates a cleared session that never ran a turn when attached again", () =>
     Effect.gen(function* () {
-      const { regent, verbs, drain, idleThread, attachRunning, layout, runWrapper } =
-        yield* setupClaude();
+      const {
+        idleThread,
+        attachRunning,
+        runWrapper,
+        world: { regent, verbs, drain, layout },
+      } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { session, wrapper } = yield* attachRunning(thread.id);
       const cleared = "55555555-5555-4555-8555-555555555555";
@@ -501,8 +551,14 @@ describe("turns in an attached Claude TUI", () => {
    * An idle attached Thread whose mid-turn attach's continuation spent a wake, so a reset shows.
    */
   const attachedAfterContinuation = Effect.gen(function* () {
-    const { pushed, fake, regent, verbs, layout, drain, headlessSession, playTui, peekQueue } =
-      yield* setupClaude();
+    const {
+      pushed,
+      fake,
+      headlessSession,
+      playTui,
+      peekQueue,
+      world: { regent, verbs, layout, drain },
+    } = yield* setupClaude();
     const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
     yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
     yield* drain();
@@ -586,11 +642,14 @@ describe("turns in an attached Claude TUI", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupClaude({ config: '[hooks]\npost-unsettle = ["unsettled"]' });
-        const { regent, verbs, drain, pushed } = fixture;
+        const {
+          pushed,
+          world: { regent, verbs, drain },
+        } = fixture;
         const { thread } = yield* fixture.idleThread;
         const { session, channel } = yield* fixture.attachRunning(thread.id);
         const unsettles = () =>
-          fixture.hooks.runs.filter((run) => run.payload.event === "post-unsettle");
+          fixture.world.hooks.runs.filter((run) => run.payload.event === "post-unsettle");
         const settle = verbs.human.settle({ thread: { ref: thread.id }, ifIdle: false });
         yield* settle;
 
@@ -630,13 +689,16 @@ describe("turns in an attached Claude TUI", () => {
   it.effect("a turn the user types releases what the Thread's child held, and delivers it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupClaude({ config: "wake_budget = 1\n" });
-      const { fake, regent, drain } = fixture;
+      const {
+        fake,
+        world: { regent, drain },
+      } = fixture;
       const { thread, process } = yield* fixture.idleThread;
-      const link = yield* fixture.linkOf(process, { harness: "claude" });
+      const link = yield* fixture.world.linkOf(process, { harness: "claude" });
       yield* link.delegate({ task: "Work.", name: "kid" });
       yield* drain();
       const kid = yield* regent.show("kid");
-      const kidProcess = yield* fixture.processOf(fake, kid.id);
+      const kidProcess = yield* fixture.world.processOf(fake, kid.id);
       expect(kidProcess.prompts).toHaveLength(1);
       // The Request spent kid's one wake. It holds the parent's next plain Message.
       yield* kidProcess.startTurn;
@@ -665,12 +727,15 @@ describe("an interrupted turn in an attached Claude TUI", () => {
    */
   const replyWaiting = Effect.gen(function* () {
     const fixture = yield* setupClaude();
-    const { fake, regent, drain } = fixture;
+    const {
+      fake,
+      world: { regent, drain },
+    } = fixture;
     const { thread, process } = yield* fixture.idleThread;
-    const link = yield* fixture.linkOf(process, { harness: "claude" });
+    const link = yield* fixture.world.linkOf(process, { harness: "claude" });
     yield* link.delegate({ task: "Look it up.", name: "kid" });
     yield* drain();
-    const kidProcess = yield* fixture.processOf(fake, (yield* regent.show("kid")).id);
+    const kidProcess = yield* fixture.world.processOf(fake, (yield* regent.show("kid")).id);
     const attached = yield* fixture.attachRunning(thread.id);
     yield* attached.session.prompt("p2", "Meanwhile, tidy the README.", "human");
     yield* drain();
@@ -695,7 +760,13 @@ describe("an interrupted turn in an attached Claude TUI", () => {
 
   it.effect("ends at the interrupt, and the waiting Reply wakes the Thread", () =>
     Effect.gen(function* () {
-      const { regent, drain, pushed, thread, session, channel } = yield* replyWaiting;
+      const {
+        pushed,
+        thread,
+        session,
+        channel,
+        world: { regent, drain },
+      } = yield* replyWaiting;
       yield* session.interrupt("p2");
       yield* pushed(channel);
       // Under a headline, since Claude Code shows it as `← regent: <its first line>` (#504).
@@ -730,7 +801,13 @@ describe("an interrupted turn in an attached Claude TUI", () => {
 
   it.effect("ends at a declined permission prompt as at Esc", () =>
     Effect.gen(function* () {
-      const { regent, pushed, thread, session, channel } = yield* replyWaiting;
+      const {
+        pushed,
+        thread,
+        session,
+        channel,
+        world: { regent },
+      } = yield* replyWaiting;
       yield* session.interrupt("p2", "permission_denied");
       yield* pushed(channel);
       const stopped = yield* regent.show(thread.id);
@@ -742,7 +819,12 @@ describe("an interrupted turn in an attached Claude TUI", () => {
     "stays open without the hook, until the next prompt cuts it (Claude before 2.1.335)",
     () =>
       Effect.gen(function* () {
-        const { regent, drain, thread, session, channel } = yield* replyWaiting;
+        const {
+          thread,
+          session,
+          channel,
+          world: { regent, drain },
+        } = yield* replyWaiting;
         yield* session.escape("p2");
         yield* drain();
         expect((yield* regent.show(thread.id)).turnState).toBe("working");
@@ -761,7 +843,10 @@ describe("an interrupted turn in an attached Claude TUI", () => {
 
   it.effect("is the SDK result's to report in a headless process, not the hook's", () =>
     Effect.gen(function* () {
-      const { regent, verbs, drain, idleThread } = yield* setupClaude();
+      const {
+        idleThread,
+        world: { regent, verbs, drain },
+      } = yield* setupClaude();
       const { thread, process, session } = yield* idleThread;
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Second task." });
       yield* drain();
@@ -786,8 +871,12 @@ describe("an interrupted turn in an attached Claude TUI", () => {
 describe("a delivery's turn in an attached Claude TUI", () => {
   it.effect("is matched after its sender is renamed, and reads the delivery when it starts", () =>
     Effect.gen(function* () {
-      const { pushed, regent, verbs, drain, idleThread, attachRunning, linkOf } =
-        yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain, linkOf },
+      } = yield* setupClaude();
       const sender = yield* idleThread;
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
@@ -816,8 +905,13 @@ describe("a delivery's turn in an attached Claude TUI", () => {
 
   it.effect("is matched after the question it carries ends", () =>
     Effect.gen(function* () {
-      const { pushed, fake, regent, verbs, drain, idleThread, attachRunning, linkOf, processOf } =
-        yield* setupClaude();
+      const {
+        pushed,
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain, linkOf, processOf, query },
+      } = yield* setupClaude();
       const { thread, process } = yield* idleThread;
       const parentLink = yield* linkOf(process, { harness: "claude" });
       yield* parentLink.delegate({ task: "Work.", name: "kid" });
@@ -836,7 +930,7 @@ describe("a delivery's turn in an attached Claude TUI", () => {
       expect(question.content).toContain("Which branch?");
       yield* verbs.human.archive({ thread: { ref: kid.id } });
       yield* drain();
-      expect(yield* regent.query("request.get", { requestId: questionId })).toMatchObject({
+      expect(yield* query("request.get", { requestId: questionId })).toMatchObject({
         state: "cancelled",
       });
 
@@ -852,7 +946,12 @@ describe("a delivery's turn in an attached Claude TUI", () => {
 
   it.effect("is matched by its channel's delivery_id when the text no longer matches", () =>
     Effect.gen(function* () {
-      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
@@ -875,7 +974,12 @@ describe("a delivery's turn in an attached Claude TUI", () => {
 
   it.effect("is matched by a delivery_id Claude Code escaped as an XML attribute", () =>
     Effect.gen(function* () {
-      const { pushed, regent, drain, idleThread, attachRunning, linkOf } = yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { regent, drain, linkOf },
+      } = yield* setupClaude();
       const sender = yield* idleThread;
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
@@ -895,7 +999,12 @@ describe("a delivery's turn in an attached Claude TUI", () => {
 
   it.effect("is not matched by a prompt the user types while it waits", () =>
     Effect.gen(function* () {
-      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
@@ -911,7 +1020,12 @@ describe("a delivery's turn in an attached Claude TUI", () => {
 
   it.effect("is not matched by a delivery_id naming another Thread's delivery", () =>
     Effect.gen(function* () {
-      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupClaude();
       const other = yield* idleThread;
       const { thread } = yield* idleThread;
       const elsewhere = yield* attachRunning(other.thread.id);
@@ -935,7 +1049,12 @@ describe("a delivery's turn in an attached Claude TUI", () => {
 
   it.effect("is not matched by a delivery_id naming a finished delivery", () =>
     Effect.gen(function* () {
-      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
@@ -964,7 +1083,12 @@ describe("a delivery's turn in an attached Claude TUI", () => {
 describe("a delivery an attached Claude TUI takes into a running turn", () => {
   it.effect("is read when that turn ends, and the next Message goes out then", () =>
     Effect.gen(function* () {
-      const { pushed, regent, verbs, drain, idleThread, attachRunning } = yield* setupClaude();
+      const {
+        pushed,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupClaude();
       const { thread } = yield* idleThread;
       const { channel, session } = yield* attachRunning(thread.id);
       const message = (body: string) =>
@@ -1011,7 +1135,11 @@ describe("regent doctor, for a delivery an attached Claude TUI was handed and no
   it.effect("finds it, and --fix settles it from the transcript and sends it again", () =>
     Effect.gen(function* () {
       const sends = failingSends();
-      const { regent, verbs, drain, idleThread, attachRunning, socketPath } = yield* setupClaude({
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain, socketPath },
+      } = yield* setupClaude({
         readsTranscripts: true,
         settle: () => undefined,
         instrument: sends.instrument,
@@ -1079,14 +1207,20 @@ describe("Detach for Claude", () => {
     const { thread } = yield* fixture.idleThread;
     const attached = yield* fixture.attachRunning(thread.id);
     yield* attached.session.prompt("p2", "Refactor the parser.");
-    yield* fixture.drain();
-    expect((yield* fixture.regent.show(thread.id)).turnState).toBe("working");
+    yield* fixture.world.drain();
+    expect((yield* fixture.world.regent.show(thread.id)).turnState).toBe("working");
     return { ...fixture, ...attached, thread };
   });
 
   it.effect("resumes headless with a continuation when the TUI closed mid-turn", () =>
     Effect.gen(function* () {
-      const { fake, regent, drain, thread, session, wrapper } = yield* attachedMidTurn;
+      const {
+        fake,
+        thread,
+        session,
+        wrapper,
+        world: { regent, drain },
+      } = yield* attachedMidTurn;
       // The Rex tab closes: SessionEnd carries the running prompt, and no marker was written.
       yield* session.end("other", "p2");
       expect(yield* wrapper.exited(129)).toMatchObject({ result: { outcome: "continued" } });
@@ -1106,7 +1240,13 @@ describe("Detach for Claude", () => {
     "leaves the Thread idle, its inbox held, when the user pressed Esc before closing",
     () =>
       Effect.gen(function* () {
-        const { fake, regent, drain, thread, session, wrapper } = yield* attachedMidTurn;
+        const {
+          fake,
+          thread,
+          session,
+          wrapper,
+          world: { regent, drain },
+        } = yield* attachedMidTurn;
         yield* session.escape("p2");
         yield* session.end("other", "p2");
         expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "held" } });
@@ -1122,7 +1262,13 @@ describe("Detach for Claude", () => {
 
   it.effect("keeps the inbox held when the user stops a turn again before closing", () =>
     Effect.gen(function* () {
-      const { regent, drain, thread, session, wrapper, attachRunning } = yield* attachedMidTurn;
+      const {
+        thread,
+        session,
+        wrapper,
+        attachRunning,
+        world: { regent, drain },
+      } = yield* attachedMidTurn;
       yield* session.escape("p2");
       yield* session.end("other", "p2");
       expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "held" } });
@@ -1142,8 +1288,15 @@ describe("Detach for Claude", () => {
     "releases the held inbox when the user's queued turn fails, with no UserPromptSubmit (#58)",
     () =>
       Effect.gen(function* () {
-        const { pushed, fake, regent, verbs, drain, thread, session, wrapper, attachRunning } =
-          yield* attachedMidTurn;
+        const {
+          pushed,
+          fake,
+          thread,
+          session,
+          wrapper,
+          attachRunning,
+          world: { regent, verbs, drain },
+        } = yield* attachedMidTurn;
         // A peer Thread, running headless, whose channel server sends as it.
         const peer = (yield* verbs.human.create({ where: { project: "alpha" }, name: "peer" }))
           .thread;
@@ -1187,7 +1340,11 @@ describe("Detach for Claude", () => {
 
   it.effect("keeps the class of a StopFailure's error, with no reset time (#420)", () =>
     Effect.gen(function* () {
-      const { regent, drain, thread, session } = yield* attachedMidTurn;
+      const {
+        thread,
+        session,
+        world: { regent, drain },
+      } = yield* attachedMidTurn;
       yield* session.fire("StopFailure", { prompt_id: "p2", error: "rate_limit" });
       yield* session.prompt("p3", "Try again.");
       yield* session.fire("StopFailure", { prompt_id: "p3", error: "billing_error" });
@@ -1207,7 +1364,13 @@ describe("Detach for Claude", () => {
     "pauses the account for the fallback period at a StopFailure's usage limit, and types nothing into the TUI at the lift (#425)",
     () =>
       Effect.gen(function* () {
-        const { fake, regent, drain, thread, session, channel } = yield* attachedMidTurn;
+        const {
+          fake,
+          thread,
+          session,
+          channel,
+          world: { regent, drain },
+        } = yield* attachedMidTurn;
         const now = yield* Clock.currentTimeMillis;
         yield* session.fire("StopFailure", { prompt_id: "p2", error: "rate_limit" });
         yield* drain();
@@ -1228,7 +1391,13 @@ describe("Detach for Claude", () => {
   // #494: the Interrupt hook already ended the turn, so the close finds none open and holds nothing.
   it.effect("leaves the Thread idle, holding nothing, when an interrupt ended the turn", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, drain, thread, session, wrapper } = yield* attachedMidTurn;
+      const {
+        fake,
+        thread,
+        session,
+        wrapper,
+        world: { regent, verbs, drain },
+      } = yield* attachedMidTurn;
       yield* session.interrupt("p2");
       yield* session.end("other", "p2");
       expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "idle" } });
@@ -1245,7 +1414,13 @@ describe("Detach for Claude", () => {
 
   it.effect("leaves the Thread idle when the TUI closed between turns", () =>
     Effect.gen(function* () {
-      const { fake, regent, drain, thread, session, wrapper } = yield* attachedMidTurn;
+      const {
+        fake,
+        thread,
+        session,
+        wrapper,
+        world: { regent, drain },
+      } = yield* attachedMidTurn;
       yield* session.stop("p2", "Refactored.");
       yield* session.end("prompt_input_exit");
       expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "idle" } });
@@ -1261,7 +1436,12 @@ describe("Detach for Claude", () => {
       Effect.gen(function* () {
         // Claude writes nothing for an Esc before any output (turn spike 3b), so regent cannot
         // tell it from a TUI closed mid-turn, and treats it as died mid-turn (#1).
-        const { fake, drain, session, wrapper } = yield* attachedMidTurn;
+        const {
+          fake,
+          session,
+          wrapper,
+          world: { drain },
+        } = yield* attachedMidTurn;
         yield* session.end("other", "p2");
         expect(yield* wrapper.exited(0)).toMatchObject({ result: { outcome: "continued" } });
         yield* drain();
@@ -1282,15 +1462,20 @@ describe("Detach of an attached Claude Thread settles what its channel pushed (#
       const setup = yield* setupClaude({ readsTranscripts: true, settle: () => undefined });
       const { thread } = yield* setup.idleThread;
       const tui = yield* setup.attachRunning(thread.id);
-      yield* setup.verbs.human.send({ to: { ref: thread.id }, body });
+      yield* setup.world.verbs.human.send({ to: { ref: thread.id }, body });
       yield* setup.pushed(tui.channel);
       return { ...setup, thread, ...tui };
     });
 
   it.effect("delivers once, headless, a Message no transcript row shows", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, wrapper, session, drain } =
-        yield* pushedTo("Pushed, never shown.");
+      const {
+        fake,
+        thread,
+        wrapper,
+        session,
+        world: { regent, drain },
+      } = yield* pushedTo("Pushed, never shown.");
       // The user typed while it waited; their rows say nothing of it.
       yield* session.queued("p2", "Something of my own.");
 
@@ -1308,8 +1493,14 @@ describe("Detach of an attached Claude Thread settles what its channel pushed (#
     "does not deliver again a Message a transcript row shows, though its hook was lost",
     () =>
       Effect.gen(function* () {
-        const { fake, regent, thread, wrapper, channel, session, drain } =
-          yield* pushedTo("Shown in the TUI.");
+        const {
+          fake,
+          thread,
+          wrapper,
+          channel,
+          session,
+          world: { regent, drain },
+        } = yield* pushedTo("Shown in the TUI.");
         // Claude Code wrote the channel prompt's row, but the TUI closed before its hook reported.
         const push = channel.pushes[0]!;
         yield* session.queued(

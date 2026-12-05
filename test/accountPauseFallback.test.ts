@@ -45,21 +45,21 @@ const failsAtLimit = (daemon: Running, process: FakeProcess, resetsAt?: number) 
       ...(resetsAt === undefined ? {} : { resetsAt }),
     });
     yield* process.handled;
-    yield* daemon.drain();
+    yield* daemon.world.drain();
   });
 
 /** The user gives the idle Thread a job, and its turn fails at the usage limit. */
 const hitsLimit = (daemon: Running, threadId: string, process: FakeProcess, resetsAt?: number) =>
   Effect.gen(function* () {
-    yield* daemon.verbs.human.send({ to: { ref: threadId }, body: "Big job." });
-    yield* daemon.drain();
+    yield* daemon.world.verbs.human.send({ to: { ref: threadId }, body: "Big job." });
+    yield* daemon.world.drain();
     yield* failsAtLimit(daemon, process, resetsAt);
   });
 
 /** How long, from now, the Thread's account stays paused. */
 const pausedFor = (daemon: Running, threadId: string) =>
   Effect.gen(function* () {
-    const paused = (yield* daemon.regent.show(threadId)).paused;
+    const paused = (yield* daemon.world.regent.show(threadId)).paused;
     expect(paused).toBeDefined();
     const until = DateTime.toEpochMillis(DateTime.makeUnsafe(paused!.until));
     return until - (yield* Clock.currentTimeMillis);
@@ -68,8 +68,8 @@ const pausedFor = (daemon: Running, threadId: string) =>
 /** The pause lifts at its timer, and the Thread's continuation starts a turn that fails again. */
 const resumesIntoLimit = (daemon: Running, threadId: string) =>
   Effect.gen(function* () {
-    yield* daemon.drain({ advance: true });
-    expect((yield* daemon.regent.show(threadId)).paused).toBeUndefined();
+    yield* daemon.world.drain({ advance: true });
+    expect((yield* daemon.world.regent.show(threadId)).paused).toBeUndefined();
     const resumed = latestOf(daemon, threadId);
     expect(resumed.prompts.at(-1)).toContain("usage limit");
     yield* failsAtLimit(daemon, resumed);
@@ -84,10 +84,10 @@ describe("a usage limit with no reset time", () => {
         const a = yield* daemon.idleThread;
         yield* hitsLimit(daemon, a.thread.id, a.process);
         expect(yield* pausedFor(daemon, a.thread.id)).toBe(30 * MINUTE);
-        expect((yield* daemon.regent.show(a.thread.id)).paused).toMatchObject({
+        expect((yield* daemon.world.regent.show(a.thread.id)).paused).toMatchObject({
           basis: "fallback",
         });
-        const item = only(yield* daemon.regent.attention);
+        const item = only(yield* daemon.world.regent.attention());
         expect(item).toMatchObject({ kind: "usage-limit", threadId: a.thread.id });
         expect(item.summary).toContain("about");
 
@@ -97,15 +97,17 @@ describe("a usage limit with no reset time", () => {
           lengths.push(yield* pausedFor(daemon, a.thread.id));
         }
         expect(lengths.map((ms) => ms / MINUTE)).toEqual([60, 120, 240, 300, 300]);
-        expect((yield* daemon.regent.attention).map((open) => open.kind)).toEqual(["usage-limit"]);
+        expect((yield* daemon.world.regent.attention()).map((open) => open.kind)).toEqual([
+          "usage-limit",
+        ]);
 
         // The next resume completes its turn: the back-off starts over.
-        yield* daemon.drain({ advance: true });
+        yield* daemon.world.drain({ advance: true });
         const resumed = latestOf(daemon, a.thread.id);
         yield* resumed.startTurn;
         yield* resumed.endTurn("completed", "Done.");
         yield* resumed.handled;
-        yield* daemon.drain();
+        yield* daemon.world.drain();
         yield* hitsLimit(daemon, a.thread.id, latestOf(daemon, a.thread.id));
         expect(yield* pausedFor(daemon, a.thread.id)).toBe(30 * MINUTE);
       }).pipe(Effect.scoped),
@@ -125,8 +127,8 @@ describe("a usage limit with no reset time", () => {
       const daemon = yield* setup();
       const a = yield* daemon.idleThread;
       const b = yield* daemon.idleThread;
-      yield* daemon.verbs.human.send({ to: { ref: b.thread.id }, body: "Also big." });
-      yield* daemon.drain();
+      yield* daemon.world.verbs.human.send({ to: { ref: b.thread.id }, body: "Also big." });
+      yield* daemon.world.drain();
       yield* b.process.startTurn;
       yield* b.process.handled;
       const resetsAt = (yield* Clock.currentTimeMillis) + 2 * 60 * MINUTE;
@@ -135,8 +137,8 @@ describe("a usage limit with no reset time", () => {
       // b's turn was running, and fails with no reset time: the reported reset holds.
       yield* b.process.endTurn("failed", "You've hit your limit.", { class: "usage-limit" });
       yield* b.process.handled;
-      yield* daemon.drain();
-      expect((yield* daemon.regent.show(a.thread.id)).paused).toEqual({
+      yield* daemon.world.drain();
+      expect((yield* daemon.world.regent.show(a.thread.id)).paused).toEqual({
         account: expect.any(String),
         until: iso(resetsAt),
       });
@@ -152,22 +154,24 @@ describe("a usage limit that resets more than 8 days away", () => {
       const b = yield* daemon.idleThread;
       const resetsAt = (yield* Clock.currentTimeMillis) + 9 * DAY;
       yield* hitsLimit(daemon, a.thread.id, a.process, resetsAt);
-      expect((yield* daemon.regent.show(a.thread.id)).paused).toMatchObject({
+      expect((yield* daemon.world.regent.show(a.thread.id)).paused).toMatchObject({
         until: iso(resetsAt),
         basis: "far",
       });
-      const item = only(yield* daemon.regent.attention);
+      const item = only(yield* daemon.world.regent.attention());
       expect(item.summary).toContain("no automatic resume");
-      yield* daemon.verbs.of(a.process).send({ to: { ref: b.thread.id }, body: "From a." });
-      yield* daemon.drain();
+      yield* daemon.world.verbs.of(a.process).send({ to: { ref: b.thread.id }, body: "From a." });
+      yield* daemon.world.drain();
 
       yield* TestClock.adjust("10 days");
-      yield* daemon.drain({ advance: true });
+      yield* daemon.world.drain({ advance: true });
 
       expect(promptsOf(daemon, a.thread.id)).toHaveLength(2);
       expect(promptsOf(daemon, b.thread.id)).toHaveLength(1);
-      expect((yield* daemon.regent.show(b.thread.id)).paused).toBeDefined();
-      expect((yield* daemon.regent.attention).map((open) => open.kind)).toEqual(["usage-limit"]);
+      expect((yield* daemon.world.regent.show(b.thread.id)).paused).toBeDefined();
+      expect((yield* daemon.world.regent.attention()).map((open) => open.kind)).toEqual([
+        "usage-limit",
+      ]);
     }).pipe(Effect.scoped),
   );
 });
@@ -182,27 +186,30 @@ describe("during a pause", () => {
         const b = yield* daemon.idleThread;
         const c = yield* daemon.idleThread;
         yield* hitsLimit(daemon, a.thread.id, a.process, (yield* Clock.currentTimeMillis) + DAY);
-        yield* daemon.verbs.of(c.process).send({ to: { ref: b.thread.id }, body: "From c." });
-        yield* daemon.drain();
+        yield* daemon.world.verbs.of(c.process).send({ to: { ref: b.thread.id }, body: "From c." });
+        yield* daemon.world.drain();
         expect(promptsOf(daemon, b.thread.id)).toHaveLength(1);
 
-        const sent = yield* daemon.verbs.human.send({ to: { ref: b.thread.id }, body: "Try it." });
+        const sent = yield* daemon.world.verbs.human.send({
+          to: { ref: b.thread.id },
+          body: "Try it.",
+        });
         expect(sent.sent.outcome).toBe("woke");
-        yield* daemon.drain();
+        yield* daemon.world.drain();
         const prompts = promptsOf(daemon, b.thread.id);
         expect(prompts).toHaveLength(2);
         expect(prompts[1]).toContain("Try it.");
         expect(prompts[1]).not.toContain("From c.");
         // Still paused for the others.
-        expect((yield* daemon.regent.show(c.thread.id)).paused).toBeDefined();
+        expect((yield* daemon.world.regent.show(c.thread.id)).paused).toBeDefined();
 
         yield* b.process.startTurn;
         yield* b.process.endTurn("completed", "It works.");
         yield* b.process.handled;
-        yield* daemon.drain();
+        yield* daemon.world.drain();
 
-        expect((yield* daemon.regent.show(c.thread.id)).paused).toBeUndefined();
-        expect(yield* daemon.regent.attention).toEqual([]);
+        expect((yield* daemon.world.regent.show(c.thread.id)).paused).toBeUndefined();
+        expect(yield* daemon.world.regent.attention()).toEqual([]);
         expect(promptsOf(daemon, b.thread.id).at(-1)).toContain("From c.");
         const continued = promptsOf(daemon, a.thread.id).at(-1);
         expect(continued).toContain("usage limit");
@@ -214,18 +221,22 @@ describe("during a pause", () => {
     Effect.gen(function* () {
       const daemon = yield* setup({ config: "request_attention_after_seconds = 600\n" });
       const delegated = single(
-        (yield* daemon.verbs.human.delegate({ where: { project: "alpha" }, task: "Stall here." }))
-          .delegated,
+        (yield* daemon.world.verbs.human.delegate({
+          where: { project: "alpha" },
+          task: "Stall here.",
+        })).delegated,
       );
       const child = yield* daemon.fake.started(delegated.thread.id);
       yield* failsAtLimit(daemon, child, (yield* Clock.currentTimeMillis) + DAY);
 
       // The Request's watch runs once it is the threshold old, and every minute after.
       yield* TestClock.adjust("1 hour");
-      yield* daemon.drain();
-      expect((yield* daemon.regent.show(delegated.thread.id)).paused).toBeDefined();
+      yield* daemon.world.drain();
+      expect((yield* daemon.world.regent.show(delegated.thread.id)).paused).toBeDefined();
 
-      expect((yield* daemon.regent.attention).map((item) => item.kind)).toEqual(["usage-limit"]);
+      expect((yield* daemon.world.regent.attention()).map((item) => item.kind)).toEqual([
+        "usage-limit",
+      ]);
     }).pipe(Effect.scoped),
   );
 });

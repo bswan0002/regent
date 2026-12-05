@@ -37,19 +37,21 @@ const piTurn = (
 /** A pi parent that delegates `task` to a Claude reviewer child, whose first turn has started. */
 const claudeChild = (fixture: DelegateFixture, task: string) =>
   Effect.gen(function* () {
-    const lead = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
-      .thread;
-    const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+    const lead = (yield* fixture.world.verbs.human.create({
+      where: { project: "alpha" },
+      name: "lead",
+    })).thread;
+    const leadProcess = yield* fixture.world.wake(fixture.world.pi, lead.id);
     yield* piTurn(leadProcess, "Ready.");
     const result = single(
-      (yield* fixture.verbs.human.delegate({
+      (yield* fixture.world.verbs.human.delegate({
         where: { project: "alpha" },
         task,
         role: "reviewer",
         parent: { ref: lead.id },
       })).delegated,
     );
-    const process = yield* fixture.processOf(fixture.claude, result.thread.id);
+    const process = yield* fixture.world.processOf(fixture.world.claude, result.thread.id);
     expect(process.prompts).toHaveLength(1);
     const hooks = hooksOf(process);
     yield* hooks.prompt("p1", process.prompts[0]!);
@@ -65,7 +67,7 @@ describe("a Claude Thread after compaction", () => {
         const long = `Review the diff.\n${"x".repeat(COMPACT_TASK_CHARS)}TAIL-OF-TASK`;
         const { result, process, hooks } = yield* claudeChild(fixture, long);
         // The child delegates on its own: an open outgoing Request.
-        const link = yield* fixture.linkOf(process);
+        const link = yield* fixture.world.linkOf(process);
         const sub = yield* link.delegate({
           task: "Check the tests.\nAll of them.",
           name: "tester",
@@ -99,7 +101,10 @@ describe("a Claude Thread after compaction", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ roles: { reviewer: REVIEWER_ROLE } });
       const { hooks } = yield* claudeChild(fixture, "Review the diff.");
-      fixture.writeRole("reviewer", REVIEWER_ROLE.replace("Review strictly.", "Review gently."));
+      fixture.world.writeRole(
+        "reviewer",
+        REVIEWER_ROLE.replace("Review strictly.", "Review gently."),
+      );
       expect(yield* hooks.sessionStart("compact")).toContain(
         '<regent-role name="reviewer">\nReview gently. Cite file and line.\n</regent-role>',
       );
@@ -109,13 +114,13 @@ describe("a Claude Thread after compaction", () => {
   it.effect("prints nothing for a Thread with nothing to keep", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const thread = (yield* fixture.verbs.human.create({
+      const thread = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "solo",
         harness: "claude",
         model: "claude-haiku-5-5",
       })).thread;
-      const process = yield* fixture.wake(fixture.claude, thread.id);
+      const process = yield* fixture.world.wake(fixture.world.claude, thread.id);
       expect(yield* hooksOf(process).sessionStart("compact")).toBeUndefined();
       // A session's first start is no compaction.
       expect(yield* hooksOf(process).sessionStart("startup")).toBeUndefined();
@@ -129,8 +134,8 @@ describe("a Claude Thread after compaction", () => {
       yield* process.result({ outcome: "interrupted", promptRefs: [process.promptRefs[0]!] });
       yield* process.handled;
 
-      yield* fixture.verbs.human.send({ to: { ref: result.thread.id }, body: "/compact" });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: result.thread.id }, body: "/compact" });
+      yield* fixture.world.drain();
       expect(process.prompts).toHaveLength(2);
       yield* process.startTurn;
       yield* hooks.prompt("p2", "/compact");
@@ -178,7 +183,7 @@ describe("a Claude Thread with an open batch", () => {
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ roles: { reviewer: REVIEWER_ROLE } });
         const { process, hooks } = yield* claudeChild(fixture, "Review the diff.");
-        const link = yield* fixture.linkOf(process);
+        const link = yield* fixture.world.linkOf(process);
         const sent = yield* link.delegate({
           targets: [
             { task: "Read the parser.\nAll of it.", name: "parser" },
@@ -214,13 +219,13 @@ describe("a pi Thread", () => {
     const fixture = yield* setupAttach();
     const { thread: lead } = yield* fixture.idleThread;
     const result = single(
-      (yield* fixture.verbs.human.delegate({
+      (yield* fixture.world.verbs.human.delegate({
         where: { project: "alpha" },
         task: "Investigate the flaky test.\nReport the cause.",
         parent: { ref: lead.id },
       })).delegated,
     );
-    const child = yield* fixture.processOf(fixture.fake, result.thread.id);
+    const child = yield* fixture.world.processOf(fixture.fake, result.thread.id);
     expect(child.prompts).toHaveLength(1);
     yield* piTurn(child, "Halfway.", "interrupted");
     const attached = yield* fixture.attachRunning(result.thread.id);
@@ -253,7 +258,7 @@ describe("a pi Thread", () => {
       });
       expect(sent.isError).toBe(false);
       const batchId = /batch_id: (\S+)/.exec(sent.text)![1]!;
-      const batch = yield* fixture.regent.query("request.get", { requestId: batchId });
+      const batch = yield* fixture.world.query("request.get", { requestId: batchId });
       if (!("requests" in batch)) throw new Error("expected a batch");
       const [linux, macos] = batch.requests;
       const listed = [
@@ -284,7 +289,7 @@ describe("a pi Thread", () => {
       expect(pi.sent[0]!.content).toContain("[regent: Your session was cleared.");
       expect(pi.sent[0]!.content).toContain(`You are still serving Request ${result.requestId}`);
       expect(pi.sent[0]!.content).toContain("Investigate the flaky test.\nReport the cause.");
-      const request = yield* fixture.regent.query("request.get", { requestId: result.requestId });
+      const request = yield* fixture.world.query("request.get", { requestId: result.requestId });
       expect(request).toMatchObject({ state: "open" });
     }).pipe(Effect.scoped),
   );
@@ -294,21 +299,21 @@ describe("a Codex Thread", () => {
   it.effect("opens its next prompt with the reminder after its driver reports compaction", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const lead = (yield* fixture.verbs.human.create({
+      const lead = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "lead",
       })).thread;
-      const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+      const leadProcess = yield* fixture.world.wake(fixture.world.pi, lead.id);
       yield* piTurn(leadProcess, "Ready.");
       const result = single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Port the parser.",
           overrides: { harness: "codex", model: "gpt-6-luna@low" },
           parent: { ref: lead.id },
         })).delegated,
       );
-      const child = yield* fixture.processOf(fixture.codex, result.thread.id);
+      const child = yield* fixture.world.processOf(fixture.world.codex, result.thread.id);
       expect(child.prompts).toHaveLength(1);
       yield* child.startTurn;
       yield* child.compact;
@@ -316,19 +321,19 @@ describe("a Codex Thread", () => {
       yield* child.endTurn("interrupted", "Cut.");
       yield* child.handled;
 
-      yield* fixture.verbs.human.send({
+      yield* fixture.world.verbs.human.send({
         to: { ref: result.thread.id },
         body: "How far along are you?",
       });
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(child.prompts).toHaveLength(2);
       expect(child.prompts[1]).toMatch(/^<regent-context>\n\[regent: Your context was compacted\./);
       expect(child.prompts[1]).toContain(`You are serving Request ${result.requestId}`);
       expect(child.prompts[1]).toContain("How far along are you?");
       // Only the next prompt carries it.
       yield* piTurn(child, "Half done.");
-      yield* fixture.verbs.human.send({ to: { ref: result.thread.id }, body: "And now?" });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: result.thread.id }, body: "And now?" });
+      yield* fixture.world.drain();
       expect(child.prompts).toHaveLength(3);
       expect(child.prompts[2]).not.toContain("<regent-context>");
     }).pipe(Effect.scoped),
@@ -339,31 +344,33 @@ describe("a re-seeded lost session", () => {
   it.effect("opens with the reminder, the whole task included, after the Thread's record", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const lead = (yield* fixture.verbs.human.create({
+      const lead = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "lead",
       })).thread;
-      const leadProcess = yield* fixture.wake(fixture.pi, lead.id);
+      const leadProcess = yield* fixture.world.wake(fixture.world.pi, lead.id);
       yield* piTurn(leadProcess, "Ready.");
       const result = single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Rename the module.",
           parent: { ref: lead.id },
         })).delegated,
       );
-      const first = yield* fixture.processOf(fixture.pi, result.thread.id);
+      const first = yield* fixture.world.processOf(fixture.world.pi, result.thread.id);
       expect(first.prompts).toHaveLength(1);
       yield* piTurn(first, "Halfway.", "interrupted");
       yield* first.exit(0);
       yield* first.released;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect((yield* fixture.regent.show(result.thread.id)).lease).toBeNull();
-      fixture.pi.loseSession(first.sessionRef);
+      fixture.world.pi.loseSession(first.sessionRef);
 
-      yield* fixture.verbs.human.send({ to: { ref: result.thread.id }, body: "Carry on." });
-      yield* fixture.drain();
-      const processes = fixture.pi.processes.filter((p) => p.spec.threadId === result.thread.id);
+      yield* fixture.world.verbs.human.send({ to: { ref: result.thread.id }, body: "Carry on." });
+      yield* fixture.world.drain();
+      const processes = fixture.world.pi.processes.filter(
+        (p) => p.spec.threadId === result.thread.id,
+      );
       expect(processes).toHaveLength(2);
       const second = processes[1]!;
       expect(second.prompts).toHaveLength(1);
@@ -381,7 +388,10 @@ describe("Detach of a Thread that still serves a Request", () => {
   it.effect("after the user's turn sends exactly one continuation, whose turn then Replies", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { fake, regent, verbs, drain, processOf } = fixture;
+      const {
+        fake,
+        world: { regent, verbs, drain, processOf, query },
+      } = fixture;
       const { thread: lead, process: leadProcess } = yield* fixture.idleThread;
       const result = single(
         (yield* verbs.human.delegate({
@@ -410,7 +420,7 @@ describe("Detach of a Thread that still serves a Request", () => {
       );
       yield* piTurn(resumed, "The cause is a race.");
       expect(resumed.prompts).toHaveLength(1);
-      const request = yield* regent.query("request.get", { requestId: result.requestId });
+      const request = yield* query("request.get", { requestId: result.requestId });
       expect(request).toMatchObject({ state: "replied", outcome: "The cause is a race." });
       yield* drain();
       expect(leadProcess.prompts.length).toBeGreaterThanOrEqual(2);
@@ -421,7 +431,10 @@ describe("Detach of a Thread that still serves a Request", () => {
   it.effect("sends none when the last turn was not the user's", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { fake, verbs, drain, processOf } = fixture;
+      const {
+        fake,
+        world: { verbs, drain, processOf },
+      } = fixture;
       const { thread: lead } = yield* fixture.idleThread;
       const result = single(
         (yield* verbs.human.delegate({

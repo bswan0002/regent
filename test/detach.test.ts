@@ -37,18 +37,21 @@ const withHook = (options: AttachSetupOptions = {}) =>
     });
     // A hook's credential lasts only while it runs.
     const done = yield* Deferred.make<HookOutcome>();
-    fixture.hooks.play(() => Deferred.await(done));
-    const run = yield* fixture.hooks.next.pipe(Effect.forkScoped);
+    fixture.world.hooks.play(() => Deferred.await(done));
+    const run = yield* fixture.world.hooks.next.pipe(Effect.forkScoped);
     const { thread } = yield* fixture.idleThread;
     const hookRun: FakeHookRun = yield* Fiber.join(run);
-    const asHook = fixture.verbs.hook(hookRun.credential);
+    const asHook = fixture.world.verbs.hook(hookRun.credential);
     return { ...fixture, thread, hookRun, asHook };
   });
 
 describe("regent detach", () => {
   it.effect("of a headless Thread succeeds and changes nothing", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* drain();
       const before = yield* regent.show(thread.id);
@@ -65,7 +68,11 @@ describe("regent detach", () => {
 
   it.effect("closes an attached Thread's TUI, and its exit detaches the Thread", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { wrapper } = yield* attachRunning(thread.id);
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
@@ -92,13 +99,19 @@ describe("regent detach", () => {
 
   it.effect("regent list --json shows the attach from its handoff until the detach (#500)", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, layout, wrapperFor, drain, dirs } = yield* setupAttach({
-        holdStops: true,
+      const {
+        idleThread,
+        wrapperFor,
+        world: { regent, verbs, layout, drain, root, stateDir },
+      } = yield* setupAttach({
+        driver: {
+          holdStops: true,
+        },
       });
       const { thread, process } = yield* idleThread;
       const attachOf = () =>
         Effect.gen(function* () {
-          const listed = yield* makeCli(dirs).json(["list", "--all"]);
+          const listed = yield* makeCli({ root, stateDir }).json(["list", "--all"]);
           return listed.threads.find((row: { id: string }) => row.id === thread.id).attach;
         });
       yield* drain();
@@ -135,7 +148,12 @@ describe("regent detach", () => {
 
   it.effect("of a Thread mid-turn closes its TUI, and the turn continues headless", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
       yield* pi.humanTypes;
@@ -158,7 +176,11 @@ describe("regent detach", () => {
 
   it.effect("of an attach still opening closes its TUI as soon as it starts", () =>
     Effect.gen(function* () {
-      const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        wrapperFor,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
@@ -180,8 +202,15 @@ describe("regent detach", () => {
 
   /** A Thread mid-turn, attached: the yield waits for the turn's next tool boundary. */
   const attachMidTurn = Effect.gen(function* () {
-    const fixture = yield* setupAttach({ holdInterrupts: true });
-    const { fake, layout, regent, verbs, drain } = fixture;
+    const fixture = yield* setupAttach({
+      driver: {
+        holdInterrupts: true,
+      },
+    });
+    const {
+      fake,
+      world: { layout, regent, verbs, drain },
+    } = fixture;
     const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
     yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
     yield* drain();
@@ -195,14 +224,19 @@ describe("regent detach", () => {
     });
     // The layout opens before the handoff waits (#501), and its wrapper joins the attach.
     yield* layout.opened(1);
-    yield* fixture.dispatch("thread.attach", { here: true }, thread.id);
+    yield* fixture.world.dispatch("thread.attach", { here: true }, thread.id);
     yield* boundary;
     return { ...fixture, thread, process };
   });
 
   it.effect("of an attach still waiting for a tool boundary leaves the turn running headless", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process, drain } = yield* attachMidTurn;
+      const {
+        fake,
+        thread,
+        process,
+        world: { regent, verbs, drain },
+      } = yield* attachMidTurn;
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "closing",
       });
@@ -224,7 +258,12 @@ describe("regent detach", () => {
 
   it.effect("of an attach whose yield already stopped the turn continues it headless", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, thread, process, drain } = yield* attachMidTurn;
+      const {
+        fake,
+        thread,
+        process,
+        world: { regent, verbs, drain },
+      } = yield* attachMidTurn;
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.interrupted(1);
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
@@ -244,7 +283,12 @@ describe("regent detach", () => {
 describe("a hook's or an agent's regent detach", () => {
   it.effect("keeps a TUI the user opened, and a hook's --force closes it", () =>
     Effect.gen(function* () {
-      const { regent, thread, attachRunning, asHook } = yield* withHook();
+      const {
+        thread,
+        attachRunning,
+        asHook,
+        world: { regent },
+      } = yield* withHook();
       const { wrapper } = yield* attachRunning(thread.id);
 
       expect((yield* asHook.detach({ thread: { ref: thread.id } })).detached).toEqual({
@@ -263,8 +307,13 @@ describe("a hook's or an agent's regent detach", () => {
 
   it.effect("closes a TUI a hook opened, until the user types in it", () =>
     Effect.gen(function* () {
-      const { regent, thread, layout, wrapperFor, loadExtension, asHook, drain } =
-        yield* withHook();
+      const {
+        thread,
+        wrapperFor,
+        loadExtension,
+        asHook,
+        world: { regent, layout, drain },
+      } = yield* withHook();
       yield* asHook.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
       const wrapper = wrapperFor(layout.opens[0]!.request);
@@ -292,7 +341,13 @@ describe("a hook's or an agent's regent detach", () => {
 describe("an agent's regent detach", () => {
   it.effect("reaches its descendants, and is refused for its parent, a stranger, and itself", () =>
     Effect.gen(function* () {
-      const { fake, verbs, processOf, idleThread, parent, child } = yield* setupFamily();
+      const {
+        fake,
+        idleThread,
+        parent,
+        child,
+        world: { verbs, processOf },
+      } = yield* setupFamily();
       const asParent = verbs.of(yield* processOf(fake, parent.id));
       const asChild = verbs.of(yield* processOf(fake, child.id));
       expect((yield* asParent.detach({ thread: { ref: child.id } })).detached).toMatchObject({
@@ -319,7 +374,13 @@ describe("an agent's regent detach", () => {
 
   it.effect("keeps its descendant's TUI that the user opened, and cannot force it", () =>
     Effect.gen(function* () {
-      const { fake, verbs, processOf, regent, attachRunning, parent, child } = yield* setupFamily();
+      const {
+        fake,
+        attachRunning,
+        parent,
+        child,
+        world: { verbs, processOf, regent },
+      } = yield* setupFamily();
       const asParent = verbs.of(yield* processOf(fake, parent.id));
       yield* attachRunning(child.id);
       expect((yield* asParent.detach({ thread: { ref: child.id } })).detached).toMatchObject({
@@ -336,7 +397,12 @@ describe("an agent's regent detach", () => {
 describe("attach --no-focus", () => {
   it.effect("of an attached Thread neither focuses it nor opens it again", () =>
     Effect.gen(function* () {
-      const { thread, layout, verbs, attachRunning, asHook, drain } = yield* withHook();
+      const {
+        thread,
+        attachRunning,
+        asHook,
+        world: { layout, verbs, drain },
+      } = yield* withHook();
       yield* attachRunning(thread.id);
       expect((yield* asHook.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attached",
@@ -364,7 +430,11 @@ describe("attach --no-focus", () => {
 describe("a TUI whose Rex block was closed", () => {
   it.effect("is closed within the watch's interval, and its exit detaches the Thread", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { layout, regent, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { wrapper } = yield* attachRunning(thread.id);
       yield* drain();
@@ -383,7 +453,11 @@ describe("a TUI whose Rex block was closed", () => {
 
   it.effect("is watched on after the close, so a TUI that dies unreported still detaches", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread, here, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        here,
+        world: { layout, regent, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const wrapper = here(thread.id);
       yield* wrapper.ready();
@@ -410,7 +484,11 @@ describe("a TUI whose Rex block was closed", () => {
 
   it.effect("stays attached while its block is open, or while Rex cannot say", () =>
     Effect.gen(function* () {
-      const { layout, regent, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { layout, regent, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
       yield* TestClock.adjust("10 seconds");
@@ -427,10 +505,14 @@ describe("a TUI whose Rex block was closed", () => {
   it.effect("makes `regent attach` say why it cannot focus it, and exit non-zero", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, idleThread, attachRunning } = fixture;
+      const {
+        idleThread,
+        attachRunning,
+        world: { layout },
+      } = fixture;
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
-      const { run } = makeCli(fixture.dirs);
+      const { run } = makeCli(fixture.world);
       const asRex = { rex: layout.layout };
       const open = yield* run(["attach", thread.id], asRex);
       expect(open).toMatchObject({ code: 0, stderr: "" });
@@ -453,7 +535,11 @@ describe("a TUI whose Rex block was closed", () => {
 
   it.effect("gets no attention item when an attach tries to focus it", () =>
     Effect.gen(function* () {
-      const { layout, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
       layout.closedBlocks.add("block:test");
@@ -464,7 +550,7 @@ describe("a TUI whose Rex block was closed", () => {
       // Past the focus's retries, which a failed focus runs before it raises an attention item.
       yield* drain({ advance: true });
       expect(layout.focuses).toEqual(["block:test"]);
-      expect(yield* regent.attention).toEqual([]);
+      expect(yield* regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

@@ -18,9 +18,9 @@ const BETA = `[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-beta"\n`
 /** A pi Thread in `project` with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, project: string, name: string) =>
   Effect.gen(function* () {
-    const thread = yield* fixture.dispatch("thread.create", { project, name });
-    const process = yield* fixture.wake(fixture.pi, thread.id);
-    const link = yield* fixture.linkOf(process);
+    const thread = yield* fixture.world.dispatch("thread.create", { project, name });
+    const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
+    const link = yield* fixture.world.linkOf(process);
     yield* piTurn(process, "Ready.");
     return { thread, process, link };
   });
@@ -43,7 +43,7 @@ describe("the quiet notice to a named parent", () => {
       const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
       expect(reply.isError, reply.text).toBe(false);
       const requestId = requestIdOf(reply.text);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(1);
       const waiting = yield* fixture.regent.show(lead.thread.id);
       expect(waiting).toMatchObject({
@@ -54,11 +54,11 @@ describe("the quiet notice to a named parent", () => {
 
       // The child's Reply wakes the parent, and the notice comes with it.
       const child = yield* fixture.regent.show("beta/general-1");
-      const childProcess = yield* fixture.processOf(fixture.pi, child.id);
-      yield* fixture.drain();
+      const childProcess = yield* fixture.world.processOf(fixture.world.pi, child.id);
+      yield* fixture.world.drain();
       expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "Fixed.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       const prompt = lead.process.prompts[1]!;
       expect(prompt).toContain(NOTICE(requestId));
@@ -78,20 +78,20 @@ describe("the quiet notice to a named parent", () => {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
       const impl = yield* agent(fixture, "alpha", "impl");
-      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Keep going." });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: lead.thread.id }, body: "Keep going." });
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       yield* lead.process.startTurn;
       const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
       expect(reply.isError, reply.text).toBe(false);
       yield* lead.process.endTurn("completed", "Kept going.");
       yield* lead.process.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
 
       // The user's next Message starts a turn, and the notice comes with it.
-      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "What's new?" });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: lead.thread.id }, body: "What's new?" });
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(3);
       expect(lead.process.prompts[2]).toContain(NOTICE(requestIdOf(reply.text)));
       expect(lead.process.prompts[2]).toContain("What's new?");
@@ -112,12 +112,12 @@ describe("the quiet notice to a named parent", () => {
         yield* lead.process.startTurnByHuman;
         yield* lead.process.endTurn("completed", "Done.");
         yield* lead.process.handled;
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(lead.process.steers).toHaveLength(0);
         expect(lead.process.prompts).toHaveLength(1);
 
-        yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "What's new?" });
-        yield* fixture.drain();
+        yield* fixture.world.verbs.human.send({ to: { ref: lead.thread.id }, body: "What's new?" });
+        yield* fixture.world.drain();
         expect(lead.process.prompts).toHaveLength(2);
         expect(lead.process.prompts[1]).toContain(NOTICE(requestIdOf(reply.text)));
       }).pipe(Effect.scoped),
@@ -138,10 +138,10 @@ describe("the quiet notice to a named parent", () => {
       expect(reply.isError, reply.text).toBe(false);
       const batchId = /batch_id: (\S+)/.exec(reply.text)![1]!;
       const [first, second] = [...reply.text.matchAll(/request_id: (\S+)/g)].map((m) => m[1]!);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(1);
-      yield* fixture.verbs.human.send({ to: { ref: lead.thread.id }, body: "Status?" });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.send({ to: { ref: lead.thread.id }, body: "Status?" });
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain(
         `[regent: Thread "impl" in project "alpha" created 2 children under you, in batch ${batchId}. You are their parent, so their Replies come to you, once all 2 have ended, not to "alpha/impl". Nothing is needed from you until then. Their tasks follow.]`,
@@ -157,7 +157,7 @@ describe("the quiet notice to a named parent", () => {
       const impl = yield* agent(fixture, "alpha", "impl");
       const reply = yield* impl.link.delegate({ task: "Go.", parent: "impl" });
       expect(reply.isError, reply.text).toBe(false);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(yield* fixture.regent.show(impl.thread.id)).toMatchObject({ inboxCount: 0 });
     }).pipe(Effect.scoped),
   );
@@ -167,13 +167,13 @@ describe("the quiet notice to a Claude parent", () => {
   it.effect("joins a turn regent did not deliver through the UserPromptSubmit hook", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
-      const leadThread = yield* fixture.dispatch("thread.create", {
+      const leadThread = yield* fixture.world.dispatch("thread.create", {
         project: "beta",
         name: "lead",
         harness: "claude",
         model: "claude-haiku-5-5",
       });
-      const leadProcess = yield* fixture.wake(fixture.claude, leadThread.id);
+      const leadProcess = yield* fixture.world.wake(fixture.world.claude, leadThread.id);
       const hooks = hooksOf(leadProcess);
       expect(yield* hooks.prompt("p1", leadProcess.prompts[0]!)).toBe("");
       yield* hooks.stop("p1", "Ready.");
@@ -182,7 +182,7 @@ describe("the quiet notice to a Claude parent", () => {
       const impl = yield* agent(fixture, "alpha", "impl");
       const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
       expect(reply.isError, reply.text).toBe(false);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(leadProcess.prompts).toHaveLength(1);
 
       // A turn the session started itself, as an attached TUI's typed prompt does.
@@ -209,10 +209,10 @@ describe("the quiet notice to an attached pi parent", () => {
       const lead = yield* fixture.idleThread;
       const { pi } = yield* fixture.attachRunning(lead.thread.id);
       const impl = yield* fixture.idleThread;
-      const link = yield* fixture.linkOf(impl.process);
+      const link = yield* fixture.world.linkOf(impl.process);
       const reply = yield* link.delegate({ task: "Fix the bug.", parent: lead.thread.name });
       expect(reply.isError, reply.text).toBe(false);
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(pi.sent).toHaveLength(0);
 
       yield* pi.humanTypes;
@@ -222,12 +222,12 @@ describe("the quiet notice to an attached pi parent", () => {
         `[regent: Thread "${impl.thread.name}" in project "alpha" created your child "`,
       );
       expect(pi.sent[0]!.content).toContain("Fix the bug.");
-      expect(yield* fixture.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 0 });
+      expect(yield* fixture.world.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 0 });
 
       // No turn follows the user's, and the next turn carries nothing more.
       yield* pi.settles();
-      yield* fixture.drain();
-      expect((yield* fixture.regent.show(lead.thread.id)).turnState).toBe("waiting");
+      yield* fixture.world.drain();
+      expect((yield* fixture.world.regent.show(lead.thread.id)).turnState).toBe("waiting");
       expect(pi.sent).toHaveLength(1);
       yield* pi.humanTypes;
       expect(pi.sent).toHaveLength(1);

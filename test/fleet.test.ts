@@ -31,7 +31,7 @@ const watchFleet = (fixture: DelegateFixture, input: { readonly archived?: boole
   Effect.gen(function* () {
     let state: FleetState = emptyFleet;
     const events = yield* Queue.unbounded<FleetEvent<FleetThread>>();
-    yield* fixture.subscribe("fleet", input).pipe(
+    yield* fixture.world.subscribe("fleet", input).pipe(
       Stream.runForEach((event) => Queue.offer(events, event as FleetEvent<FleetThread>)),
       Effect.forkScoped,
     );
@@ -57,7 +57,7 @@ const listMatches = (
   fleet: Effect.Success<ReturnType<typeof watchFleet>>,
 ) =>
   Effect.gen(function* () {
-    yield* fixture.drain();
+    yield* fixture.world.drain();
     const listed = yield* fixture.regent.list();
     yield* fleet.until(() => Equal.equals(fleet.state().threads, listed));
   });
@@ -68,11 +68,18 @@ describe("the fleet stream", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
-        const { regent, verbs, pi } = fixture;
+        const {
+          regent,
+          world: {
+            verbs,
+            pi,
+            regent: { archive },
+          },
+        } = fixture;
         const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
-        const leadProcess = yield* fixture.wake(pi, lead.id);
-        const link = yield* fixture.linkOf(leadProcess);
+        const leadProcess = yield* fixture.world.wake(pi, lead.id);
+        const link = yield* fixture.world.linkOf(leadProcess);
         const fleet = yield* watchFleet(fixture);
         yield* listMatches(fixture, fleet);
 
@@ -80,7 +87,7 @@ describe("the fleet stream", () => {
         const requestId = field(sent.text, "request_id")!;
         yield* piTurn(leadProcess, "Delegated.");
         const child = yield* regent.show("general-1");
-        const childProcess = yield* fixture.processOf(pi, child.id);
+        const childProcess = yield* fixture.world.processOf(pi, child.id);
         expect(childProcess.prompts).toHaveLength(1);
         // What the stream built matches what `regent list` reads.
         yield* listMatches(fixture, fleet);
@@ -99,7 +106,7 @@ describe("the fleet stream", () => {
         expect(fleet.thread("general-1")?.servedRequest).toBeNull();
         expect(fleet.thread("lead")?.turnState).not.toBe("waiting");
 
-        yield* regent.archive(child.id);
+        yield* archive(child.id);
         yield* listMatches(fixture, fleet);
         expect(fleet.thread("general-1")).toBeUndefined();
       }).pipe(Effect.scoped),
@@ -108,21 +115,27 @@ describe("the fleet stream", () => {
   it.effect("shows archived Threads on request, and the open attention items", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, verbs, pi } = fixture;
+      const {
+        world: {
+          verbs,
+          pi,
+          regent: { archive },
+        },
+      } = fixture;
       const fleet = yield* watchFleet(fixture, { archived: true });
       // The user's own delegate: its Reply opens a message-to-human attention item.
       const started = single(
         (yield* verbs.human.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
       );
-      const childProcess = yield* fixture.processOf(pi, started.thread.id);
+      const childProcess = yield* fixture.world.processOf(pi, started.thread.id);
       expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "hi");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       yield* fleet.until((state) => state.attention.length > 0);
       expect(fleet.state().attention).toHaveLength(1);
       expect(fleet.state().attention[0]).toMatchObject({ kind: "message-to-human" });
 
-      yield* regent.archive(started.thread.id);
+      yield* archive(started.thread.id);
       yield* listMatches(fixture, fleet);
       expect(fleet.thread("general-1")?.archivedAt).not.toBeNull();
       expect(fleet.thread("general-1")).toBeDefined();
@@ -132,17 +145,20 @@ describe("the fleet stream", () => {
   it.effect("regent_threads names each Thread's role, parent, and the Request it serves", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, verbs, pi } = fixture;
+      const {
+        regent,
+        world: { verbs, pi },
+      } = fixture;
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
-      const leadProcess = yield* fixture.wake(pi, lead.id);
-      const link = yield* fixture.linkOf(leadProcess);
+      const leadProcess = yield* fixture.world.wake(pi, lead.id);
+      const link = yield* fixture.world.linkOf(leadProcess);
       const sent = yield* link.delegate({ task: "Check the tests.\nAll of them." });
       const requestId = field(sent.text, "request_id")!;
       const child = yield* regent.show("general-1");
-      const childProcess = yield* fixture.processOf(pi, child.id);
+      const childProcess = yield* fixture.world.processOf(pi, child.id);
       expect(childProcess.prompts).toHaveLength(1);
-      const childLink = yield* fixture.linkOf(childProcess);
+      const childLink = yield* fixture.world.linkOf(childProcess);
       const listed = yield* childLink.threads;
       const line = listed.text.split("\n").find((text) => text.startsWith("- general-1"));
       expect(line).toMatch(

@@ -13,21 +13,21 @@ import { makeCli } from "./cliInProcess.ts";
 import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 
 const argvsOf = (fixture: DelegateFixture, threadId: string, event: string) =>
-  fixture.hooks.runs
+  fixture.world.hooks.runs
     .filter((run) => run.payload.thread?.id === threadId && run.payload.event === event)
     .map((run) => run.argv.join(" "));
 
 /** Drains, then checks that the Thread's hooks have finished, as `regent show` records them. */
 const finished = (fixture: DelegateFixture, threadId: string, count: number) =>
   Effect.gen(function* () {
-    yield* fixture.drain();
+    yield* fixture.world.drain();
     const thread = yield* fixture.regent.show(threadId);
     expect(thread.recentHookRuns.length).toBeGreaterThanOrEqual(count);
     return thread;
   });
 
 const cliOf = (fixture: DelegateFixture) => {
-  const { run } = makeCli(fixture);
+  const { run } = makeCli(fixture.world);
   return (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
 };
 
@@ -41,12 +41,12 @@ describe("Hook layers", () => {
           project: '[hooks]\npost-create = ["project"]',
           roles: { reviewer: '[hooks.post-create]\nfirst = ["role", "1"]\nsecond = ["role", "2"]' },
         });
-        const reviewer = (yield* fixture.verbs.human.create({
+        const reviewer = (yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           name: "rev",
           role: "reviewer",
         })).thread;
-        const plain = (yield* fixture.verbs.human.create({
+        const plain = (yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           name: "plain",
         })).thread;
@@ -69,12 +69,12 @@ describe("Hook layers", () => {
         project: '[hooks]\npre-start = ["project"]',
         roles: { reviewer: '[hooks]\npre-start = ["role"]' },
       });
-      const reviewer = (yield* fixture.verbs.human.create({
+      const reviewer = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "rev",
         role: "reviewer",
       })).thread;
-      const plain = (yield* fixture.verbs.human.create({
+      const plain = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "plain",
       })).thread;
@@ -95,13 +95,13 @@ describe("Hook layers", () => {
             reviewer: '[hooks]\npost-create = ["role-create"]\npost-archive = ["role-archive"]',
           },
         });
-        const reviewer = (yield* fixture.verbs.human.create({
+        const reviewer = (yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           name: "rev",
           role: "reviewer",
         })).thread;
         yield* finished(fixture, reviewer.id, 1);
-        yield* fixture.regent.archive(reviewer.id);
+        yield* fixture.world.regent.archive(reviewer.id);
         yield* finished(fixture, reviewer.id, 2);
         expect(argvsOf(fixture, reviewer.id, "post-create")).toEqual(["project-role-create"]);
         expect(argvsOf(fixture, reviewer.id, "post-archive")).toEqual(["role-archive"]);
@@ -124,20 +124,20 @@ describe("Hook layers", () => {
         roles: { reviewer: 'hooks = "not a table"\nmodel = "pi-model"' },
       });
       // Neither config.toml nor the project file nor the role is disabled.
-      const thread = (yield* fixture.verbs.human.create({
+      const thread = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "t",
         role: "reviewer",
       })).thread;
-      yield* fixture.regent.archive(thread.id);
+      yield* fixture.world.regent.archive(thread.id);
       yield* finished(fixture, thread.id, 2);
       expect(argvsOf(fixture, thread.id, "post-create")).toEqual(["global"]);
       expect(argvsOf(fixture, thread.id, "post-archive")).toEqual(["project-archive"]);
 
-      const list = yield* fixture.query("hook.list", { project: "alpha" });
-      const config = NodePath.join(fixture.configDir, "config.toml");
-      const project = NodePath.join(fixture.configDir, "projects", "alpha.toml");
-      const role = NodePath.join(fixture.configDir, "roles", "reviewer.toml");
+      const list = yield* fixture.world.query("hook.list", { project: "alpha" });
+      const config = NodePath.join(fixture.world.configDir, "config.toml");
+      const project = NodePath.join(fixture.world.configDir, "projects", "alpha.toml");
+      const role = NodePath.join(fixture.world.configDir, "roles", "reviewer.toml");
       expect(list.problems).toEqual([
         { file: config, key: "hooks.post-archive", problem: expect.stringMatching(/argv/) },
         {
@@ -166,9 +166,11 @@ describe("Hook layers", () => {
       const fixture = yield* setupDelegate();
       const file = NodePath.join(NodeFS.realpathSync(fixture.alpha), ".regent.toml");
       NodeFS.writeFileSync(file, '[hooks]\npost-create = ["from-the-repo"]\n');
-      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "t" }))
-        .thread;
-      const list = yield* fixture.query("hook.list", { project: "alpha" });
+      const thread = (yield* fixture.world.verbs.human.create({
+        where: { project: "alpha" },
+        name: "t",
+      })).thread;
+      const list = yield* fixture.world.query("hook.list", { project: "alpha" });
       expect(list.hooks).toEqual([]);
       expect(list.problems).toEqual([
         {
@@ -180,12 +182,14 @@ describe("Hook layers", () => {
         },
       ]);
       // The workspace settings the file also holds are refused with the same reason.
-      const isolated = yield* fixture
+      const isolated = yield* fixture.world
         .dispatch("thread.delegate", { project: "alpha", task: "Go.", isolation: "isolated" })
         .pipe(Effect.flip);
       expect(String(isolated.message)).toContain(`${file}: hooks: a repo's .regent.toml cannot`);
-      yield* fixture.drain();
-      expect(fixture.hooks.runs.filter((run) => run.payload.thread?.id === thread.id)).toEqual([]);
+      yield* fixture.world.drain();
+      expect(
+        fixture.world.hooks.runs.filter((run) => run.payload.thread?.id === thread.id),
+      ).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });
@@ -199,14 +203,14 @@ describe("seeing hooks", () => {
         roles: { reviewer: '[hooks]\npost-request-end = ["say done"]' },
       });
       const cli = cliOf(fixture);
-      const config = NodePath.join(fixture.configDir, "config.toml");
-      const project = NodePath.join(fixture.configDir, "projects", "alpha.toml");
-      const role = NodePath.join(fixture.configDir, "roles", "reviewer.toml");
+      const config = NodePath.join(fixture.world.configDir, "config.toml");
+      const project = NodePath.join(fixture.world.configDir, "projects", "alpha.toml");
+      const role = NodePath.join(fixture.world.configDir, "roles", "reviewer.toml");
       const expected = [
         {
           event: "post-create",
           name: "post-create",
-          argv: [NodePath.join(fixture.configDir, "announce.sh")],
+          argv: [NodePath.join(fixture.world.configDir, "announce.sh")],
           source: config,
           key: "hooks.post-create",
           layer: "global",
@@ -237,7 +241,7 @@ describe("seeing hooks", () => {
       expect(human.stderr).toBe("");
       expect(human.stdout).toContain("Hooks in project alpha:");
       expect(human.stdout).toContain(
-        `post-create\n  hook:post-create  ${NodePath.join(fixture.configDir, "announce.sh")}  global: ${config}, hooks.post-create`,
+        `post-create\n  hook:post-create  ${NodePath.join(fixture.world.configDir, "announce.sh")}  global: ${config}, hooks.post-create`,
       );
       expect(human.stdout).toContain(
         `post-archive\n  hook:tidy  tidy --all  project: ${project}, hooks.post-archive.tidy`,
@@ -247,7 +251,7 @@ describe("seeing hooks", () => {
       );
 
       // Outside every project: global hooks and global roles' only.
-      const global = yield* fixture.query("hook.list", { cwd: fixture.configDir });
+      const global = yield* fixture.world.query("hook.list", { cwd: fixture.world.configDir });
       expect(global.project).toBeNull();
       expect(global.hooks.map((hook) => hook.layer)).toEqual(["global", "role"]);
     }).pipe(Effect.scoped),
@@ -258,14 +262,14 @@ describe("seeing hooks", () => {
       const fixture = yield* setupDelegate({
         config: '[hooks]\npost-create = ["created"]\npost-request-end = ["ended"]',
       });
-      const lead = (yield* fixture.verbs.human.create({
+      const lead = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "lead",
       })).thread;
-      const real = yield* fixture.hooks.next;
+      const real = yield* fixture.world.hooks.next;
       yield* finished(fixture, lead.id, 1);
 
-      const preview = yield* fixture.query("hook.test", {
+      const preview = yield* fixture.world.query("hook.test", {
         project: "alpha",
         event: "post-create",
         ref: "lead",
@@ -278,19 +282,21 @@ describe("seeing hooks", () => {
 
       // post-request-end shows the last Request the Thread served, as its real run did.
       const delegated = single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Say done.",
           name: "kid",
         })).delegated,
       );
-      const child = yield* fixture.processOf(fixture.pi, delegated.thread.id);
+      const child = yield* fixture.world.processOf(fixture.world.pi, delegated.thread.id);
       expect(child.prompts).toHaveLength(1);
       yield* piTurn(child, "done");
-      yield* fixture.drain();
-      const ended = fixture.hooks.runs.filter((run) => run.payload.event === "post-request-end");
+      yield* fixture.world.drain();
+      const ended = fixture.world.hooks.runs.filter(
+        (run) => run.payload.event === "post-request-end",
+      );
       expect(ended).toHaveLength(1);
-      const served = yield* fixture.query("hook.test", {
+      const served = yield* fixture.world.query("hook.test", {
         project: "alpha",
         event: "post-request-end",
         ref: "kid",
@@ -305,14 +311,14 @@ describe("seeing hooks", () => {
       expect(none.code).toBe(1);
       expect(none.stderr).toContain("has served no Request that has ended");
 
-      const runs = fixture.hooks.runs.length;
+      const runs = fixture.world.hooks.runs.length;
       const human = yield* cliOf(fixture)("hooks", "test", "post-create", "lead");
       expect(human.stdout).toContain(
         "post-create for lead would run 1 hook, in this order. Nothing ran.",
       );
       expect(human.stdout).toContain(`  command  created\n  cwd      ${real.cwd}\n  stdin\n    {`);
-      yield* fixture.drain();
-      expect(fixture.hooks.runs).toHaveLength(runs);
+      yield* fixture.world.drain();
+      expect(fixture.world.hooks.runs).toHaveLength(runs);
     }).pipe(Effect.scoped),
   );
 
@@ -321,21 +327,23 @@ describe("seeing hooks", () => {
       const fixture = yield* setupDelegate({
         config: '[hooks.post-create]\nfine = ["fine"]\nbroken = ["broken"]',
       });
-      fixture.hooks.play((run) =>
+      fixture.world.hooks.play((run) =>
         Effect.succeed(
           run.argv[0] === "broken"
             ? { ok: false, detail: "exit code 3: no such file" }
             : { ok: true },
         ),
       );
-      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "t" }))
-        .thread;
+      const thread = (yield* fixture.world.verbs.human.create({
+        where: { project: "alpha" },
+        name: "t",
+      })).thread;
       const shown = yield* finished(fixture, thread.id, 2);
       expect(shown.recentHookRuns).toEqual([
         {
           event: "post-create",
           hook: "broken",
-          source: NodePath.join(fixture.configDir, "config.toml"),
+          source: NodePath.join(fixture.world.configDir, "config.toml"),
           outcome: "failed",
           detail: "exit code 3: no such file",
           finishedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),
@@ -343,7 +351,7 @@ describe("seeing hooks", () => {
         {
           event: "post-create",
           hook: "fine",
-          source: NodePath.join(fixture.configDir, "config.toml"),
+          source: NodePath.join(fixture.world.configDir, "config.toml"),
           outcome: "succeeded",
           detail: null,
           finishedAt: expect.stringMatching(/^\d{4}-\d\d-\d\dT/),

@@ -26,13 +26,13 @@ const BETA = '[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n';
 /** An idle pi Thread with a live process, to speak as. */
 const running = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const { thread } = yield* fixture.verbs.human.create({
+    const { thread } = yield* fixture.world.verbs.human.create({
       where: { project: "alpha" },
       name: name,
     });
-    const process = yield* fixture.wake(fixture.pi, thread.id);
+    const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
     yield* piTurn(process, "Ready.");
-    return { thread, process, verbs: fixture.verbs.of(process) };
+    return { thread, process, verbs: fixture.world.verbs.of(process) };
   });
 
 /** The user's verbs on `client`, recording the name of each command and query they send, in order. */
@@ -68,11 +68,11 @@ describe("The path", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const { verbs } = yield* running(fixture, "lead");
-      const { thread: target } = yield* fixture.verbs.human.create({
+      const { thread: target } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "peer",
       });
-      yield* fixture.dispatch("thread.create", { project: "beta", name: "peer" });
+      yield* fixture.world.dispatch("thread.create", { project: "beta", name: "peer" });
       const { thread, result } = yield* verbs.command(
         MessageSend,
         { body: "From lead." },
@@ -90,11 +90,11 @@ describe("The path", () => {
   it.effect("sends as the user with no sender, to a Thread id in hand with no resolve", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { thread: target } = yield* fixture.verbs.human.create({
+      const { thread: target } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "target",
       });
-      const { verbs, queried } = recordingHuman(fixture.client);
+      const { verbs, queried } = recordingHuman(fixture.world.client);
       const sent = yield* verbs.command(
         MessageSend,
         { body: "From you." },
@@ -117,16 +117,16 @@ describe("The path", () => {
       const fixture = yield* setupAttach({ config: '[hooks.post-create]\nhand = ["hand"]' });
       // A hook's credential lasts only while it runs.
       const done = yield* Deferred.make<HookOutcome>();
-      fixture.hooks.play(() => Deferred.await(done));
-      const run = yield* fixture.hooks.next.pipe(Effect.forkScoped);
+      fixture.world.hooks.play(() => Deferred.await(done));
+      const run = yield* fixture.world.hooks.next.pipe(Effect.forkScoped);
       const { thread } = yield* fixture.idleThread;
-      const asHook = fixture.verbs.hook((yield* Fiber.join(run)).credential);
+      const asHook = fixture.world.verbs.hook((yield* Fiber.join(run)).credential);
       yield* asHook.command(
         MessageSend,
         { body: "From the hook." },
         { to: { reference: { ref: thread.id } } },
       );
-      expect((yield* fixture.regent.show(thread.id)).recentMessages[0]).toMatchObject({
+      expect((yield* fixture.world.regent.show(thread.id)).recentMessages[0]).toMatchObject({
         body: "From the hook.",
         sender: "hook:hand",
       });
@@ -135,7 +135,10 @@ describe("The path", () => {
 
   it.effect("fills a query's Thread id from a reference", () =>
     Effect.gen(function* () {
-      const { layout, verbs, idleThread } = yield* setupAttach();
+      const {
+        idleThread,
+        world: { layout, verbs },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const preview = yield* verbs.human.query(
         AttachDryRun,
@@ -151,10 +154,10 @@ describe("The path", () => {
   it.effect("fails with ThreadNotFound or AmbiguousThread, with the daemon's reason", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
-      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "dev" });
-      yield* fixture.verbs.human.create({ where: { project: "beta" }, name: "dev" });
+      yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "dev" });
+      yield* fixture.world.verbs.human.create({ where: { project: "beta" }, name: "dev" });
       const missing = yield* Effect.flip(
-        fixture.verbs.human.command(
+        fixture.world.verbs.human.command(
           ThreadDetach,
           {},
           { to: { reference: { ref: "nobody", where: { project: "alpha" } } } },
@@ -167,7 +170,7 @@ describe("The path", () => {
         message: 'No live Thread named "nobody" in project "alpha".',
       });
       const ambiguous = yield* Effect.flip(
-        fixture.verbs.human.query(AttachDryRun, {}, { ref: "dev" }),
+        fixture.world.verbs.human.query(AttachDryRun, {}, { ref: "dev" }),
       );
       expect(ambiguous).toMatchObject({
         _tag: "AmbiguousThread",
@@ -218,11 +221,11 @@ describe("The send verb", () => {
   it.effect("sends as the user to a name in the project `where` names", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { thread: target } = yield* fixture.verbs.human.create({
+      const { thread: target } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "target",
       });
-      const { thread, sent } = yield* fixture.verbs.human.send({
+      const { thread, sent } = yield* fixture.world.verbs.human.send({
         to: { ref: "target", where: { project: "alpha" } },
         body: "Hello.",
       });
@@ -239,11 +242,11 @@ describe("The send verb", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const { verbs } = yield* running(fixture, "lead");
-      const { thread: target } = yield* fixture.verbs.human.create({
+      const { thread: target } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "peer",
       });
-      yield* fixture.dispatch("thread.create", { project: "beta", name: "peer" });
+      yield* fixture.world.dispatch("thread.create", { project: "beta", name: "peer" });
       const { thread } = yield* verbs.send({ to: { ref: "peer" }, body: "From lead." });
       expect(thread.id).toBe(target.id);
       expect((yield* fixture.regent.show(target.id)).recentMessages[0]).toMatchObject({
@@ -256,10 +259,13 @@ describe("The send verb", () => {
   it.effect("fails with ThreadNotFound or AmbiguousThread, with the daemon's reason", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
-      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "dev" });
-      yield* fixture.verbs.human.create({ where: { project: "beta" }, name: "dev" });
+      yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "dev" });
+      yield* fixture.world.verbs.human.create({ where: { project: "beta" }, name: "dev" });
       const missing = yield* Effect.flip(
-        fixture.verbs.human.send({ to: { ref: "nobody", where: { project: "alpha" } }, body: "x" }),
+        fixture.world.verbs.human.send({
+          to: { ref: "nobody", where: { project: "alpha" } },
+          body: "x",
+        }),
       );
       expect(missing).toMatchObject({
         _tag: "ThreadNotFound",
@@ -267,7 +273,7 @@ describe("The send verb", () => {
         message: 'No live Thread named "nobody" in project "alpha".',
       });
       const ambiguous = yield* Effect.flip(
-        fixture.verbs.human.send({ to: { ref: "dev" }, body: "x" }),
+        fixture.world.verbs.human.send({ to: { ref: "dev" }, body: "x" }),
       );
       expect(ambiguous).toMatchObject({
         _tag: "AmbiguousThread",
@@ -287,7 +293,7 @@ describe("The send verb", () => {
       expect((yield* fixture.regent.inbox()).map((message) => message.body)).toEqual([
         "A decision, please.",
       ]);
-      const asHuman = yield* Effect.flip(fixture.verbs.human.messageHuman({ body: "x" }));
+      const asHuman = yield* Effect.flip(fixture.world.verbs.human.messageHuman({ body: "x" }));
       expect(asHuman).toMatchObject({ _tag: "WrongSpeaker", speaker: "human" });
       const hook = Verbs.make({ kind: "hook", credential: "c" }, () => Effect.die("not reached"));
       const asHook = yield* Effect.flip(hook.messageHuman({ body: "x" }));
@@ -311,7 +317,7 @@ describe("The delegate verb", () => {
   it.effect("delegates as the user without a parent, once the isolated workspace is made", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
-      const { delegated, parentId } = yield* fixture.verbs.human.delegate({
+      const { delegated, parentId } = yield* fixture.world.verbs.human.delegate({
         where: { project: "alpha" },
         task: "Work in your own checkout.",
         name: "kid",
@@ -372,7 +378,7 @@ describe("The stop verb", () => {
       expect(asLead.stopped.stopped.map((stopped) => stopped.thread)).toEqual(["alpha/kid"]);
       expect(asLead.stopped.cancelled).toHaveLength(1);
 
-      const asHuman = yield* fixture.verbs.human.stop({
+      const asHuman = yield* fixture.world.verbs.human.stop({
         thread: { ref: "lead", where: { project: "alpha" } },
       });
       expect(asHuman.stopped.stopped.map((stopped) => stopped.thread)).toContain("alpha/lead");
@@ -414,7 +420,7 @@ describe("The create verb", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
-        const { thread, sent, attached } = yield* fixture.verbs.human.create({
+        const { thread, sent, attached } = yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           name: "fresh",
           message: "First task.",
@@ -432,15 +438,15 @@ describe("The create verb", () => {
   it.effect("creates as a named Thread, whose permission mode bounds the new one's", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { thread: lead } = yield* fixture.verbs.human.create({
+      const { thread: lead } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "lead",
         permissionMode: "manual",
       });
-      const process = yield* fixture.wake(fixture.pi, lead.id);
+      const process = yield* fixture.world.wake(fixture.world.pi, lead.id);
       yield* piTurn(process, "Ready.");
       const refused = yield* Effect.flip(
-        fixture.verbs.of(process).create({
+        fixture.world.verbs.of(process).create({
           where: { project: "alpha" },
           name: "made",
           permissionMode: "bypassPermissions",
@@ -452,7 +458,10 @@ describe("The create verb", () => {
 
   it.effect("Attaches before sending, so a Thread whose TUI makes its session is born there", () =>
     Effect.gen(function* () {
-      const { client, fake, layout } = yield* setupAttach();
+      const {
+        fake,
+        world: { client, layout },
+      } = yield* setupAttach();
       const { verbs, dispatched } = recordingHuman(client);
       const { thread, sent, attached } = yield* verbs.create({
         where: { project: "alpha" },
@@ -569,7 +578,10 @@ describe("An attach that waits for the headless start", () => {
 describe("The attach and detach verbs", () => {
   it.effect("Attach as the user by name, then detach, and a dry run asks no layout", () =>
     Effect.gen(function* () {
-      const { layout, verbs, idleThread } = yield* setupAttach();
+      const {
+        idleThread,
+        world: { layout, verbs },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const where = { project: "alpha" };
       const preview = yield* verbs.human.attachDryRun({
@@ -623,8 +635,10 @@ describe("The rename and archive verbs", () => {
         expect(archived.outcome).toBe("archived");
 
         const where = { project: "alpha" };
-        yield* fixture.verbs.human.rename({ thread: { ref: "lead", where }, name: "boss" });
-        const asHuman = yield* fixture.verbs.human.archive({ thread: { ref: "boss", where } });
+        yield* fixture.world.verbs.human.rename({ thread: { ref: "lead", where }, name: "boss" });
+        const asHuman = yield* fixture.world.verbs.human.archive({
+          thread: { ref: "boss", where },
+        });
         expect(asHuman.archived.archived.map((view) => view.name)).toEqual(["boss"]);
       }).pipe(Effect.scoped),
   );
@@ -636,14 +650,14 @@ describe("The requests verbs", () => {
       const fixture = yield* setupDelegate();
       const { verbs } = yield* running(fixture, "lead");
       const { delegated } = yield* verbs.delegate({ task: "Work.", name: "kid" });
-      yield* fixture.verbs.human.delegate({
+      yield* fixture.world.verbs.human.delegate({
         where: { project: "alpha" },
         task: "Other.",
         name: "x",
       });
       const own = yield* verbs.listRequests();
       expect(own.requests.map((request) => request.responder)).toEqual(["alpha/kid"]);
-      const all = yield* fixture.verbs.human.listRequests({ all: true });
+      const all = yield* fixture.world.verbs.human.listRequests({ all: true });
       expect(all.requests).toHaveLength(2);
       const requestId = "requestId" in delegated ? delegated.requestId : "";
       expect(yield* verbs.showRequest(requestId)).toMatchObject({ id: requestId });

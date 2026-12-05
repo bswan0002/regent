@@ -32,8 +32,15 @@ const daemonPath = process.env["PATH"];
 describe("Attach", () => {
   it.effect("opens the layout at once, and the TUI once the idle process has exited", () =>
     Effect.gen(function* () {
-      const { fake, layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach({
-        holdStops: true,
+      const {
+        fake,
+        idleThread,
+        wrapperFor,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach({
+        driver: {
+          holdStops: true,
+        },
       });
       const { thread, process } = yield* idleThread;
 
@@ -77,7 +84,11 @@ describe("Attach", () => {
   it.effect("births a Thread with no session yet in the TUI, on a session file regent names", () =>
     Effect.gen(function* () {
       // `regent new --attach`, or a pre-start hook's attach: the Thread has had no Message.
-      const { fake, regent, verbs, attachRunning, drain } = yield* setupAttach();
+      const {
+        fake,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       const { wrapper, pi, tui } = yield* attachRunning(thread.id);
       const session = (yield* regent.show(thread.id)).session.current as string;
@@ -113,7 +124,11 @@ describe("Attach", () => {
 
   it.effect("gives the wrapper the TUI's command line and env with the role's [launch]", () =>
     Effect.gen(function* () {
-      const { fake, layout, verbs, wrapperFor, drain } = yield* setupAttach({
+      const {
+        fake,
+        wrapperFor,
+        world: { layout, verbs, drain },
+      } = yield* setupAttach({
         projectToml: `[roles.launcher.launch]\nargs = ["--thinking", "high"]\nenv = { ROLE_VAR = "yes" }\n`,
       });
       const thread = (yield* verbs.human.create({ where: { project: "alpha" }, role: "launcher" }))
@@ -160,8 +175,14 @@ describe("Attach", () => {
   it.effect("interrupts a mid-turn Thread at its next tool boundary and continues in the TUI", () =>
     Effect.gen(function* () {
       // As pi's abort does, the interrupt resolves once the turn has ended.
-      const { fake, layout, regent, verbs, attachRunning, drain } = yield* setupAttach({
-        holdInterrupts: true,
+      const {
+        fake,
+        attachRunning,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach({
+        driver: {
+          holdInterrupts: true,
+        },
       });
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
@@ -204,7 +225,15 @@ describe("Attach", () => {
     "leaves a delivery sent before the attach to the process that has it, so it runs once (#379)",
     () =>
       Effect.gen(function* () {
-        const { fake, verbs, attachRunning, drain } = yield* setupAttach({ holdStops: true });
+        const {
+          fake,
+          attachRunning,
+          world: { verbs, drain },
+        } = yield* setupAttach({
+          driver: {
+            holdStops: true,
+          },
+        });
         const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
         // The process has the prompt, and the delivery's effect has not returned yet.
         fake.holdNextWrites(1, "after-send");
@@ -234,7 +263,11 @@ describe("Attach", () => {
 
   it.effect("focuses the TUI of an already attached Thread", () =>
     Effect.gen(function* () {
-      const { layout, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { layout, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
       expect(
@@ -250,7 +283,11 @@ describe("Attach", () => {
 
   it.effect("refuses to archive an attached Thread", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, attachRunning } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
       expect(yield* rejected(regent.archive(thread.id))).toMatchObject({
@@ -268,8 +305,12 @@ describe("Attach", () => {
     options: { readonly holdInterrupts?: boolean } = {},
   ) =>
     Effect.gen(function* () {
-      const { fake, layout, regent, verbs, wrapperFor, loadExtension, drain } =
-        yield* setupAttach(options);
+      const {
+        fake,
+        wrapperFor,
+        loadExtension,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach({ driver: options });
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
       yield* drain();
@@ -338,7 +379,11 @@ describe("Attach", () => {
 
   it.effect("gives up an attach whose TUI never starts, and the Thread stays headless", () =>
     Effect.gen(function* () {
-      const { fake, layout, regent, verbs, idleThread, drain } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       // The layout returns at once, and no wrapper ever reports.
       yield* verbs.human.attach({ thread: { ref: thread.id } });
@@ -362,7 +407,12 @@ describe("Attach", () => {
 describe("Messages to an attached pi Thread", () => {
   it.effect("go through the extension, and a turn the user typed counts as theirs", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
 
@@ -393,7 +443,11 @@ describe("Messages to an attached pi Thread", () => {
 
   it.effect("steer into the running turn, and count as steered once pi reads them", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
       yield* pi.humanTypes;
@@ -419,7 +473,11 @@ describe("Messages to an attached pi Thread", () => {
   it.effect("lose no delivery to an adapter that stops reading and falls behind", () =>
     Effect.gen(function* () {
       // Every stream the engine bounds holds 5 events here, so 40 overflow it.
-      const { regent, verbs, idleThread, attachRunning, dirs, drain } = yield* setupAttach({
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, stateDir, drain },
+      } = yield* setupAttach({
         streamBuffer: 5,
       });
       const { thread } = yield* idleThread;
@@ -451,13 +509,13 @@ describe("Messages to an attached pi Thread", () => {
       }
       // Every steer is pushed before the adapter reads again.
       yield* drain();
-      expect(deliveries(dirs.stateDir, thread.id).scheduled).toBe(0);
-      const pushed = deliveries(dirs.stateDir, thread.id).sent;
+      expect(deliveries(stateDir, thread.id).scheduled).toBe(0);
+      const pushed = deliveries(stateDir, thread.id).sent;
       expect(pushed).toBeGreaterThan(5);
       adapter.socket.resume();
       yield* adapter.received(pushed);
       // Nothing more was pushed after the drain, so nothing more can arrive.
-      expect(deliveries(dirs.stateDir, thread.id).sent).toBe(pushed);
+      expect(deliveries(stateDir, thread.id).sent).toBe(pushed);
       expect(adapter.events.filter((event) => event.type !== "deliver")).toEqual([]);
       expect(adapter.events).toHaveLength(pushed);
       const prompts = adapter.events.map((event) => event.prompt ?? "").join("\n");
@@ -467,7 +525,11 @@ describe("Messages to an attached pi Thread", () => {
 
   it.effect("interrupt the running turn through the extension, then deliver", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
       yield* pi.humanTypes;
@@ -487,7 +549,11 @@ describe("Messages to an attached pi Thread", () => {
 
   it.effect("go back to the inbox when pi drops a steer it never read", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
       yield* pi.humanTypes;
@@ -513,12 +579,15 @@ describe("Messages to an attached pi Thread", () => {
   it.effect("input the user types releases what the Thread's child held, and delivers it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({ config: "wake_budget = 1\n" });
-      const { fake, regent, drain } = fixture;
+      const {
+        fake,
+        world: { regent, drain },
+      } = fixture;
       const { thread, process } = yield* fixture.idleThread;
-      const link = yield* fixture.linkOf(process);
+      const link = yield* fixture.world.linkOf(process);
       yield* link.delegate({ task: "Work.", name: "kid" });
       const kid = yield* regent.show("kid");
-      const kidProcess = yield* fixture.processOf(fake, kid.id);
+      const kidProcess = yield* fixture.world.processOf(fake, kid.id);
       yield* drain();
       expect(kidProcess.prompts).toHaveLength(1);
       // The Request spent kid's one wake. It holds the parent's next plain Message.
@@ -540,7 +609,11 @@ describe("Messages to an attached pi Thread", () => {
 describe("the pi extension", () => {
   it.effect("counts a turn whose answer finished before an abort landed as completed", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi } = yield* attachRunning(thread.id);
       yield* pi.humanTypes;
@@ -562,7 +635,11 @@ describe("the pi extension", () => {
     "holds the inbox after the user's Esc even when pi leaves out agent_settled.aborted",
     () =>
       Effect.gen(function* () {
-        const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+        const {
+          idleThread,
+          attachRunning,
+          world: { regent, verbs, drain },
+        } = yield* setupAttach();
         const { thread } = yield* idleThread;
         const { pi } = yield* attachRunning(thread.id);
         yield* pi.humanTypes;
@@ -587,8 +664,12 @@ describe("the pi extension", () => {
 
   it.effect("follows a session switch in the attached TUI", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning, loadExtension, drain } =
-        yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        loadExtension,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread, process } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
       // `/new`: pi shuts the old extension down and loads it again for the new session.
@@ -619,8 +700,12 @@ describe("the pi extension", () => {
     "delivers what waits to an adapter that takes over mid-turn, though a steer is still unread",
     () =>
       Effect.gen(function* () {
-        const { regent, verbs, idleThread, attachRunning, loadExtension, drain } =
-          yield* setupAttach();
+        const {
+          idleThread,
+          attachRunning,
+          loadExtension,
+          world: { regent, verbs, drain },
+        } = yield* setupAttach();
         const { thread, process } = yield* idleThread;
         const { pi, wrapper } = yield* attachRunning(thread.id);
         yield* pi.humanTypes;
@@ -662,7 +747,12 @@ describe("the pi extension", () => {
 describe("Detach", () => {
   it.effect("resumes a Thread whose TUI closed mid-turn headless, with a continuation", () =>
     Effect.gen(function* () {
-      const { fake, regent, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
       yield* pi.humanTypes;
@@ -688,7 +778,12 @@ describe("Detach", () => {
     "leaves a Thread idle after the user stopped its turn, and holds its inbox until they speak",
     () =>
       Effect.gen(function* () {
-        const { fake, regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+        const {
+          fake,
+          idleThread,
+          attachRunning,
+          world: { regent, verbs, drain },
+        } = yield* setupAttach();
         const { thread } = yield* idleThread;
         const { pi, wrapper } = yield* attachRunning(thread.id);
         yield* pi.humanTypes;
@@ -721,7 +816,12 @@ describe("Detach", () => {
 
   it.effect("leaves an idle Thread idle, and delivers what queued while it was attached", () =>
     Effect.gen(function* () {
-      const { fake, layout, verbs, idleThread, wrapperFor, drain } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        wrapperFor,
+        world: { layout, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
@@ -741,7 +841,12 @@ describe("Detach", () => {
 
   it.effect("refuses a second wrapper for the same attach", () =>
     Effect.gen(function* () {
-      const { layout, verbs, idleThread, wrapperFor, here, dispatch } = yield* setupAttach();
+      const {
+        idleThread,
+        wrapperFor,
+        here,
+        world: { layout, verbs, dispatch },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
@@ -764,7 +869,12 @@ describe("Detach", () => {
 
   it.effect("Detaches a Thread whose TUI is gone when its wrapper never reports the exit", () =>
     Effect.gen(function* () {
-      const { fake, layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        wrapperFor,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
@@ -878,17 +988,23 @@ describe("Detach settles what the TUI's adapter was handed (#414)", () => {
       const setup = yield* setupAttach();
       const { thread } = yield* setup.idleThread;
       const { pi, wrapper } = yield* setup.attachRunning(thread.id);
-      yield* setup.verbs.human.send({ to: { ref: thread.id }, body });
+      yield* setup.world.verbs.human.send({ to: { ref: thread.id }, body });
       yield* pi.received(1);
-      yield* setup.drain();
+      yield* setup.world.drain();
       const asked: Array<string> = [];
       return { ...setup, thread, pi, wrapper, asked };
     });
 
   it.effect("delivers once, headless, a Message the TUI was handed and never showed", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, pi, wrapper, settleWith, asked, drain } =
-        yield* handed("Not shown yet.");
+      const {
+        fake,
+        thread,
+        pi,
+        wrapper,
+        asked,
+        world: { regent, settleWith, drain },
+      } = yield* handed("Not shown yet.");
       settleWith((delivery) => {
         asked.push(delivery.text);
         return "unread";
@@ -906,7 +1022,12 @@ describe("Detach settles what the TUI's adapter was handed (#414)", () => {
 
   it.effect("does not deliver again a Message the TUI read, and continues the turn it began", () =>
     Effect.gen(function* () {
-      const { fake, regent, thread, wrapper, settleWith, drain } = yield* handed("Read it.");
+      const {
+        fake,
+        thread,
+        wrapper,
+        world: { regent, settleWith, drain },
+      } = yield* handed("Read it.");
       // pi wrote the delivery's row, but its report of the turn was lost with the TUI.
       settleWith(() => "read");
 
@@ -925,7 +1046,12 @@ describe("Detach settles what the TUI's adapter was handed (#414)", () => {
 
   it.effect("delivers nothing new to the Thread until the verdict, then all in arrival order", () =>
     Effect.gen(function* () {
-      const { fake, verbs, thread, wrapper, settleWith, drain } = yield* handed("First, unread.");
+      const {
+        fake,
+        thread,
+        wrapper,
+        world: { verbs, settleWith, drain },
+      } = yield* handed("First, unread.");
       const asked = yield* Deferred.make<void>();
       const verdict = yield* Deferred.make<void>();
       settleWith(() =>

@@ -18,10 +18,10 @@ const fields = (text: string, key: string) =>
 /** A Thread with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name }))
+    const thread = (yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name }))
       .thread;
-    const process = yield* fixture.wake(fixture.pi, thread.id);
-    const link = yield* fixture.linkOf(process);
+    const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
+    const link = yield* fixture.world.linkOf(process);
     yield* piTurn(process, "Ready.");
     return { thread, process, link };
   });
@@ -33,10 +33,10 @@ const childOf = (fixture: DelegateFixture, parent: Agent, name: string, task: st
     const reply = yield* parent.link.delegate({ task, name });
     expect(reply.isError, reply.text).toBe(false);
     const thread = yield* fixture.regent.show(name);
-    const process = yield* fixture.processOf(fixture.pi, thread.id);
-    yield* fixture.drain();
+    const process = yield* fixture.world.processOf(fixture.world.pi, thread.id);
+    yield* fixture.world.drain();
     expect(process.prompts).toHaveLength(1);
-    const link = yield* fixture.linkOf(process);
+    const link = yield* fixture.world.linkOf(process);
     return { thread, process, link, requestId: fields(reply.text, "request_id")[0]! };
   });
 
@@ -65,7 +65,7 @@ describe("regent_fail", () => {
         // The turn's end finds no served Request: its final message is no Reply.
         yield* worker.process.endTurn("completed", "Sorry, I could not do it.");
         yield* worker.process.handled;
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(yield* fixture.regent.request(worker.requestId)).toEqual(request);
         expect(lead.process.prompts).toHaveLength(2);
         const prompt = lead.process.prompts[1]!;
@@ -73,7 +73,9 @@ describe("regent_fail", () => {
           `[regent: Thread "worker" could not do your Request ${worker.requestId} ("Migrate the database.") and failed it. Why follows.]\n\nThe schema file is missing.`,
         );
 
-        const ended = fixture.hooks.runs.filter((run) => run.payload.event === "post-request-end");
+        const ended = fixture.world.hooks.runs.filter(
+          (run) => run.payload.event === "post-request-end",
+        );
         expect(ended).toHaveLength(1);
         expect(ended[0]!.payload).toMatchObject({
           thread: { id: worker.thread.id },
@@ -91,28 +93,28 @@ describe("regent_fail", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const delegated = single(
-        (yield* fixture.verbs.human.delegate({
+        (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Rotate the keys.",
         })).delegated,
       );
-      const process = yield* fixture.processOf(fixture.pi, delegated.thread.id);
-      yield* fixture.drain();
+      const process = yield* fixture.world.processOf(fixture.world.pi, delegated.thread.id);
+      yield* fixture.world.drain();
       expect(process.prompts).toHaveLength(1);
-      const link = yield* fixture.linkOf(process);
+      const link = yield* fixture.world.linkOf(process);
       yield* process.startTurn;
       const failed = yield* link.fail({ reason: "No access to the vault." });
       expect(failed.isError).toBe(false);
       yield* process.endTurn("completed", "Gave up.");
       yield* process.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
 
       const inbox = yield* fixture.regent.inbox();
       expect(inbox).toHaveLength(1);
       expect(inbox[0]!.body).toBe(
         `Request ${delegated.requestId} ("Rotate the keys.") failed: No access to the vault.`,
       );
-      const told = (yield* fixture.regent.attention()).filter(
+      const told = (yield* fixture.world.regent.attention(true)).filter(
         (item) => item.kind === "message-to-human",
       );
       expect(told).toHaveLength(1);
@@ -136,21 +138,23 @@ describe("regent_fail", () => {
       const processes = yield* Effect.forEach(["a", "b"], (name) =>
         fixture.regent
           .show(name)
-          .pipe(Effect.flatMap((thread) => fixture.processOf(fixture.pi, thread.id))),
+          .pipe(Effect.flatMap((thread) => fixture.world.processOf(fixture.world.pi, thread.id))),
       );
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       const [a, b] = processes as [(typeof processes)[number], (typeof processes)[number]];
       const before = lead.process.prompts.length;
 
       yield* a.startTurn;
-      expect((yield* (yield* fixture.linkOf(a)).fail({ reason: "Can't." })).isError).toBe(false);
+      expect((yield* (yield* fixture.world.linkOf(a)).fail({ reason: "Can't." })).isError).toBe(
+        false,
+      );
       yield* a.endTurn("completed", "Nope.");
       yield* a.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(before);
 
       yield* piTurn(b, "Result B.");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(`could not do your Request ${aId} ("Task a.") and failed it`);

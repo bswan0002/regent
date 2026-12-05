@@ -59,7 +59,10 @@ describe("the attached-run wrapper", () => {
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
       const envFile = NodePath.join(dir, "tui-env.json");
-      const { layout, regent, verbs, idleThread, socketPath, drain } = yield* setupAttach({
+      const {
+        idleThread,
+        world: { layout, regent, verbs, socketPath, drain },
+      } = yield* setupAttach({
         tui: (spec) => ({
           command: process.execPath,
           args: [
@@ -132,7 +135,10 @@ describe("the attached-run wrapper", () => {
           (before) => Effect.sync(() => setPath(() => before)),
         )}`;
         const role = (path: string) => `[roles.general.launch]\nenv = { PATH = "${path}" }\n`;
-        const { layout, verbs, idleThread, configDir, drain } = yield* setupAttach({
+        const {
+          idleThread,
+          world: { layout, verbs, configDir, drain },
+        } = yield* setupAttach({
           tui: (spec) => ({ command: "regent-fake-tui", args: [spec.sessionRef] }),
           projectToml: role("/role/bin"),
         });
@@ -166,9 +172,12 @@ describe("the attached-run wrapper", () => {
   it.effect("sends this terminal's Rex block as the origin, and --rex-block overrides it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, regent, idleThread } = fixture;
+      const {
+        idleThread,
+        world: { layout, regent },
+      } = fixture;
       const { thread } = yield* idleThread;
-      const cli = makeCli(fixture.dirs);
+      const cli = makeCli(fixture.world);
       const shell = { env: { REX_BLOCK: "block:typed-in" } };
       const first = yield* cli.run(["attach", thread.id, "--json"], shell);
       expect(first.stderr).toBe("");
@@ -201,8 +210,8 @@ describe("the attached-run wrapper", () => {
         }),
       });
       const env = {
-        REGENT_STATE_DIR: fixture.dirs.stateDir,
-        REGENT_CONFIG_DIR: fixture.configDir,
+        REGENT_STATE_DIR: fixture.world.stateDir,
+        REGENT_CONFIG_DIR: fixture.world.configDir,
         REX_BLOCK: "",
       };
       // Spawned: with --here the CLI is the wrapper, which runs the TUI as its child and takes
@@ -214,11 +223,11 @@ describe("the attached-run wrapper", () => {
       expect(run.stdout).toMatch(/Created Thread alpha\/here/);
       const [sessionRef, how] = JSON.parse(NodeFS.readFileSync(argvFile, "utf8"));
       expect(how).toBe("new");
-      yield* fixture.drain();
-      const detail = yield* fixture.regent.show("alpha/here");
+      yield* fixture.world.drain();
+      const detail = yield* fixture.world.regent.show("alpha/here");
       expect(detail.mode).toBe("headless");
       expect(detail.session.current).toBe(sessionRef);
-      expect(fixture.layout.opens).toHaveLength(0);
+      expect(fixture.world.layout.opens).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
 
@@ -241,7 +250,10 @@ describe("the attached-run wrapper", () => {
           ],
         }),
       });
-      const { layout, regent, verbs, idleThread } = fixture;
+      const {
+        idleThread,
+        world: { layout, regent, verbs },
+      } = fixture;
       const { thread } = yield* idleThread;
       yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(1);
@@ -260,13 +272,13 @@ describe("the attached-run wrapper", () => {
         NodeFS.existsSync(startedFile),
       );
 
-      const cli = makeCli(fixture.dirs);
+      const cli = makeCli(fixture.world);
       const detached = yield* cli.run(["detach", thread.id, "--json"]);
       expect(detached.stderr).toBe("");
       expect(JSON.parse(detached.stdout)).toMatchObject({ outcome: "closing" });
       expect(yield* Fiber.join(wrapper)).toBe(129);
       expect(NodeFS.readFileSync(hupFile, "utf8")).toBe("hup");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
 
       const again = yield* cli.run(["detach", thread.id]);
@@ -303,7 +315,10 @@ describe("the attached-run wrapper", () => {
             ],
           }),
         });
-        const { layout, regent, verbs, idleThread } = fixture;
+        const {
+          idleThread,
+          world: { layout, regent, verbs },
+        } = fixture;
         const { thread } = yield* idleThread;
         yield* verbs.human.attach({ thread: { ref: thread.id } });
         yield* layout.opened(1);

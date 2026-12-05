@@ -10,8 +10,14 @@ import { rejected } from "./harness.ts";
 describe("an agent's regent rename and archive", () => {
   it.effect("reach its descendants, and are refused for its parent, a stranger, and itself", () =>
     Effect.gen(function* () {
-      const { dispatch, idleThread, regent, parent, child, asParent, asChild } =
-        yield* setupFamily();
+      const {
+        idleThread,
+        parent,
+        child,
+        asParent,
+        asChild,
+        world: { dispatch, regent },
+      } = yield* setupFamily();
       const { thread: stranger } = yield* idleThread;
       for (const [from, target] of [
         [asChild, parent],

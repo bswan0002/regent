@@ -58,13 +58,13 @@ describe("a hook process", () => {
         config: `[hooks.post-create]\nnudge = [${JSON.stringify(process.execPath)}, ${JSON.stringify(script)}]\n`,
         hookRunner: processHookRunner,
       });
-      const target = (yield* fixture.verbs.human.create({
+      const target = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "target",
       })).thread;
-      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
+      yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
       // The hook's process runs inside the hook run's effect, so the drain waits for it to exit.
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(NodeFS.existsSync(out)).toBe(true);
       const results = JSON.parse(NodeFS.readFileSync(out, "utf8")) as ScriptResults;
 
@@ -79,7 +79,7 @@ describe("a hook process", () => {
         sender: "hook:nudge",
         body: "From the hook.",
       });
-      expect(fixture.hooks.runs).toEqual([]);
+      expect(fixture.world.hooks.runs).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });

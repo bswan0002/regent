@@ -32,18 +32,25 @@ type Running = Effect.Success<ReturnType<typeof setupAttach>>;
 const REPEAT = "This Message may be a repeat.";
 
 /** A first daemon that can crash or stop, then hand over to the next on the same directories. */
-const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
+const restartable = (options: Omit<AttachSetupOptions, "root" | "stateDir"> = {}) =>
   Effect.gen(function* () {
     const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
-    const first = yield* setupAttach({ ...options, dirs }).pipe(Scope.provide(scope));
-    const boot = (next: Omit<AttachSetupOptions, "dirs">) =>
-      setupAttach({ ...options, ...next, dirs });
+    const first = yield* setupAttach({
+      ...options,
+      ...dirs,
+    }).pipe(Scope.provide(scope));
+    const boot = (next: Omit<AttachSetupOptions, "root" | "stateDir">) =>
+      setupAttach({
+        ...options,
+        ...next,
+        ...dirs,
+      });
     return {
       first,
       /** The first daemon crashes here. `edit` changes the database the crash left. */
       crash: (
-        next: Omit<AttachSetupOptions, "dirs"> = {},
+        next: Omit<AttachSetupOptions, "root" | "stateDir"> = {},
         edit: (database: NodeSqlite.DatabaseSync) => void = () => {},
       ) =>
         Effect.gen(function* () {
@@ -59,7 +66,7 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
           return yield* boot(next);
         }),
       /** `regent daemon stop`, then a start. */
-      stop: (next: Omit<AttachSetupOptions, "dirs"> = {}) =>
+      stop: (next: Omit<AttachSetupOptions, "root" | "stateDir"> = {}) =>
         Effect.gen(function* () {
           yield* Scope.close(scope, Exit.void);
           return yield* boot(next);
@@ -71,8 +78,8 @@ const restartable = (options: Omit<AttachSetupOptions, "dirs"> = {}) =>
 const sentTo = (daemon: Running, body = "Open a PR.") =>
   Effect.gen(function* () {
     const { thread, process } = yield* daemon.idleThread;
-    yield* daemon.verbs.human.send({ to: { ref: thread.id }, body });
-    yield* daemon.drain();
+    yield* daemon.world.verbs.human.send({ to: { ref: thread.id }, body });
+    yield* daemon.world.drain();
     expect(process.prompts).toEqual(["First task.", body]);
     return { thread, process };
   });
@@ -83,7 +90,7 @@ const dies = (daemon: Running) =>
     const dying = daemon.fake.latest;
     yield* dying.exit(1);
     yield* dying.released;
-    yield* daemon.drain();
+    yield* daemon.world.drain();
   });
 
 /** A script whose reader waits for `release` once it is asked. */
@@ -107,7 +114,7 @@ const heldScript = (verdict: "read" | "unread") =>
 const peekQueue = (daemon: Running, threadId: string) =>
   Effect.gen(function* () {
     const events = yield* Queue.unbounded<PeekEvent>();
-    yield* daemon.regent.peek(threadId).pipe(
+    yield* daemon.world.regent.peek(threadId).pipe(
       Stream.runForEach((event) => Queue.offer(events, event)),
       Effect.forkScoped,
     );
@@ -136,7 +143,7 @@ describe("settling after a process exit", () => {
       expect(daemon.fake.latest.prompts).toHaveLength(1);
       expect(daemon.fake.latest.prompts[0]).toContain("Continue where you left off.");
       expect(daemon.fake.latest.prompts[0]).not.toContain("Open a PR.");
-      const detail = yield* daemon.regent.show(thread.id);
+      const detail = yield* daemon.world.regent.show(thread.id);
       expect(detail.recentMessages.find((m) => m.body === "Open a PR.")).toMatchObject({
         status: "delivered",
       });
@@ -153,13 +160,15 @@ describe("settling after a process exit", () => {
       // Each process dies holding the continuation it was sent, which it read.
       for (let i = 0; i < 3; i++) yield* dies(daemon);
       expect(daemon.fake.processes).toHaveLength(4);
-      expect(yield* daemon.regent.attention).toEqual([]);
+      expect(yield* daemon.world.regent.attention()).toEqual([]);
 
       yield* dies(daemon);
 
       expect(daemon.fake.processes).toHaveLength(4);
-      expect((yield* daemon.regent.attention).map((item) => item.kind)).toEqual(["crash-loop"]);
-      expect((yield* daemon.regent.show(thread.id)).turnState).toBe("cut-off");
+      expect((yield* daemon.world.regent.attention()).map((item) => item.kind)).toEqual([
+        "crash-loop",
+      ]);
+      expect((yield* daemon.world.regent.show(thread.id)).turnState).toBe("cut-off");
     }).pipe(Effect.scoped),
   );
 
@@ -173,15 +182,18 @@ describe("settling after a process exit", () => {
         yield* daemon.fake.latest.exit(1);
         yield* daemon.fake.latest.released;
         yield* held.asked;
-        yield* daemon.drain({ held: 1 });
+        yield* daemon.world.drain({ held: 1 });
 
-        const sent = yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "Second." });
-        yield* daemon.drain({ held: 1 });
+        const sent = yield* daemon.world.verbs.human.send({
+          to: { ref: thread.id },
+          body: "Second.",
+        });
+        yield* daemon.world.drain({ held: 1 });
         expect(sent.sent).toMatchObject({ outcome: "queued" });
         expect(daemon.fake.processes).toHaveLength(1);
 
         yield* held.release;
-        yield* daemon.drain();
+        yield* daemon.world.drain();
 
         expect(daemon.fake.processes).toHaveLength(2);
         expect(daemon.fake.latest.prompts).toHaveLength(1);
@@ -203,20 +215,28 @@ describe("settling after a process exit", () => {
         yield* process.handled;
         // The first steer is sent and its write held; the second waits behind it, scheduled.
         daemon.fake.holdNextWrites(1, "after-send");
-        yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "S1.", mode: "steer" });
+        yield* daemon.world.verbs.human.send({
+          to: { ref: thread.id },
+          body: "S1.",
+          mode: "steer",
+        });
         yield* daemon.fake.writeHeld;
-        yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "S2.", mode: "steer" });
+        yield* daemon.world.verbs.human.send({
+          to: { ref: thread.id },
+          body: "S2.",
+          mode: "steer",
+        });
 
         yield* process.exit(1);
         yield* process.released;
         yield* daemon.fake.releaseWrites;
         yield* held.asked;
-        yield* daemon.drain({ held: 1 });
+        yield* daemon.world.drain({ held: 1 });
         expect(process.steers.map((steer) => steer.text)).toEqual(["S1."]);
         expect(daemon.fake.processes).toHaveLength(1);
 
         yield* held.release;
-        yield* daemon.drain();
+        yield* daemon.world.drain();
         // The cut turn is continued first; both steers follow it, in order.
         const next = daemon.fake.latest;
         expect(next.prompts).toHaveLength(1);
@@ -224,7 +244,7 @@ describe("settling after a process exit", () => {
         yield* next.startTurn;
         yield* next.endTurn("completed", "Done.");
         yield* next.handled;
-        yield* daemon.drain();
+        yield* daemon.world.drain();
         expect(next.prompts[1]).toMatch(/S1\.[\s\S]*S2\./);
       }).pipe(Effect.scoped),
   );
@@ -244,8 +264,8 @@ describe("settling after a process exit", () => {
           verdict: "unknown",
         });
 
-        yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "Then rest." });
-        yield* daemon.drain();
+        yield* daemon.world.verbs.human.send({ to: { ref: thread.id }, body: "Then rest." });
+        yield* daemon.world.drain();
 
         const prompt = daemon.fake.latest.prompts[0]!;
         expect(prompt).toContain("[1] From the human (it may be a repeat:");
@@ -264,12 +284,12 @@ describe("settling after a process exit", () => {
       const { thread, process } = yield* daemon.idleThread;
       yield* process.startTurn;
       yield* process.handled;
-      yield* daemon.verbs.human.send({
+      yield* daemon.world.verbs.human.send({
         to: { ref: thread.id },
         body: "Also this.",
         mode: "steer",
       });
-      yield* daemon.drain();
+      yield* daemon.world.drain();
       expect(process.steers.map((steer) => steer.text)).toEqual(["Also this."]);
       daemon.fake.loseSession(process.sessionRef);
 
@@ -279,7 +299,9 @@ describe("settling after a process exit", () => {
       expect(prompt).toContain("could not be resumed");
       expect(prompt).toContain("Also this.");
       expect(prompt).not.toContain(REPEAT);
-      expect((yield* daemon.regent.attention).map((item) => item.kind)).toEqual(["lost-session"]);
+      expect((yield* daemon.world.regent.attention()).map((item) => item.kind)).toEqual([
+        "lost-session",
+      ]);
     }).pipe(Effect.scoped),
   );
 });
@@ -289,17 +311,17 @@ describe("settling after a daemon restart", () => {
     Effect.gen(function* () {
       const daemons = yield* restartable();
       const { thread } = yield* sentTo(daemons.first);
-      const before = yield* daemons.first.regent.show(thread.id);
+      const before = yield* daemons.first.world.regent.show(thread.id);
 
       const next = yield* daemons.stop({ settle: () => "read" });
 
-      yield* next.drain();
+      yield* next.world.drain();
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toContain("Regent was restarted");
       expect(next.fake.prompts[0]).not.toContain("Open a PR.");
       yield* next.fake.latest.startTurn;
       yield* next.fake.latest.handled;
-      const after = yield* next.regent.show(thread.id);
+      const after = yield* next.world.regent.show(thread.id);
       expect(after.recentTurns.slice(0, 2)).toMatchObject([
         { origin: "continuation", status: "open" },
         { origin: "regent", status: "interrupted" },
@@ -319,12 +341,12 @@ describe("settling after a daemon restart", () => {
 
       const next = yield* daemons.crash({ settle: () => "unread" });
 
-      yield* next.drain();
+      yield* next.world.drain();
       // Unread after an exit, so it waits for the next delivery.
       expect(next.fake.prompts).toHaveLength(0);
-      expect((yield* next.regent.show(thread.id)).inboxCount).toBe(1);
-      yield* next.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
-      yield* next.drain();
+      expect((yield* next.world.regent.show(thread.id)).inboxCount).toBe(1);
+      yield* next.world.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
+      yield* next.world.drain();
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toMatch(/Open a PR\.[\s\S]*Again\./);
     }).pipe(Effect.scoped),
@@ -340,12 +362,12 @@ describe("settling after a daemon restart", () => {
           Effect.fail(new DriverError({ operation: "read the session", detail: "unreachable" })),
       });
 
-      yield* next.drain({ advance: true });
+      yield* next.world.drain({ advance: true });
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toMatch(
         /^\[regent: This Message may be a repeat\.[\s\S]*Open a PR\.$/,
       );
-      expect(yield* next.regent.attention).toEqual([]);
+      expect(yield* next.world.regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
@@ -359,7 +381,7 @@ describe("settling after a daemon restart", () => {
         database.exec("UPDATE deliveries SET sent_text = NULL, sent_at = NULL");
       });
 
-      yield* next.drain();
+      yield* next.world.drain();
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toContain(REPEAT);
       expect(next.fake.prompts[0]).toContain("Open a PR.");
@@ -376,7 +398,7 @@ describe("settling after a daemon restart", () => {
 
       const next = yield* daemons.crash({ settle: () => undefined });
 
-      yield* next.drain();
+      yield* next.world.drain();
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toContain(REPEAT);
       expect(next.fake.prompts[0]).toContain("Open a PR.");
@@ -423,8 +445,8 @@ describe("settling a Codex Thread through its app-server (#416)", () => {
 
       // Out of Codex's queue, so only regent's resend runs it, with the next delivery.
       expect(codexHome.queues.get(sessionRef)).toEqual([]);
-      yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "Then rest." });
-      yield* daemon.drain();
+      yield* daemon.world.verbs.human.send({ to: { ref: thread.id }, body: "Then rest." });
+      yield* daemon.world.drain();
 
       expect(daemon.fake.processes).toHaveLength(2);
       expect(daemon.fake.latest.prompts).toHaveLength(1);
@@ -446,7 +468,9 @@ describe("settling a Codex Thread through its app-server (#416)", () => {
       expect(daemon.fake.latest.prompts[0]).toContain("Continue where you left off.");
       expect(daemon.fake.latest.prompts[0]).not.toContain("Open a PR.");
       expect(
-        (yield* daemon.regent.show(thread.id)).recentMessages.find((m) => m.body === "Open a PR."),
+        (yield* daemon.world.regent.show(thread.id)).recentMessages.find(
+          (m) => m.body === "Open a PR.",
+        ),
       ).toMatchObject({ status: "delivered" });
     }).pipe(Effect.scoped),
   );
@@ -477,15 +501,15 @@ describe("settling a Codex Thread through its app-server (#416)", () => {
       yield* dying.exit(1);
       yield* dying.released;
       // Every attempt fails, and the last gives the unknown verdict.
-      yield* daemon.drain({ advance: true });
-      yield* daemon.verbs.human.send({ to: { ref: thread.id }, body: "Then rest." });
-      yield* daemon.drain();
+      yield* daemon.world.drain({ advance: true });
+      yield* daemon.world.verbs.human.send({ to: { ref: thread.id }, body: "Then rest." });
+      yield* daemon.world.drain();
 
       expect(daemon.fake.processes).toHaveLength(2);
       expect(daemon.fake.latest.prompts).toHaveLength(1);
       expect(daemon.fake.latest.prompts[0]).toContain("[1] From the human (it may be a repeat:");
       expect(daemon.fake.latest.prompts[0]).toContain("Open a PR.");
-      expect(yield* daemon.regent.attention).toEqual([]);
+      expect(yield* daemon.world.regent.attention()).toEqual([]);
     }).pipe(Effect.scoped),
   );
 });
@@ -506,9 +530,11 @@ describe("settling a headless Claude Thread on its transcript (#415)", () => {
       transcriptOf,
       // The registry entry's own reader, on the transcript.
       settle: () => undefined,
-      promptId: (deliveryId) => {
-        sent.push(deliveryId);
-        return claudePromptUuid(deliveryId);
+      driver: {
+        promptId: (deliveryId) => {
+          sent.push(deliveryId);
+          return claudePromptUuid(deliveryId);
+        },
       },
     });
     const { thread, process } = yield* sentTo(daemons.first);
@@ -540,11 +566,11 @@ describe("settling a headless Claude Thread on its transcript (#415)", () => {
 
       const next = yield* daemons.crash();
 
-      yield* next.drain();
+      yield* next.world.drain();
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toContain("Continue where you left off.");
       expect(next.fake.prompts[0]).not.toContain("Open a PR.");
-      const detail = yield* next.regent.show(thread.id);
+      const detail = yield* next.world.regent.show(thread.id);
       expect(detail.recentMessages.find((m) => m.body === "Open a PR.")).toMatchObject({
         status: "delivered",
       });
@@ -558,7 +584,7 @@ describe("settling a headless Claude Thread on its transcript (#415)", () => {
 
       const next = yield* daemons.crash();
 
-      yield* next.drain();
+      yield* next.world.drain();
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toContain("Open a PR.");
       expect(next.fake.prompts[0]).not.toContain(REPEAT);
@@ -578,9 +604,9 @@ describe("settling what an attached TUI was handed, at a detach after a crash (#
       });
       const { first } = daemons;
       const { thread } = yield* first.idleThread;
-      yield* first.verbs.human.attach({ thread: { ref: thread.id } });
-      yield* first.layout.opened(1);
-      const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
+      yield* first.world.verbs.human.attach({ thread: { ref: thread.id } });
+      yield* first.world.layout.opened(1);
+      const wrapper = first.wrapperFor(first.world.layout.opens[0]!.request);
       const tui = yield* wrapper.ready();
       // A pid with another start time: to the next daemon, the TUI is gone.
       yield* wrapper.startedAs(process.pid, "Thu Jan  1 00:00:00 1970");
@@ -588,13 +614,16 @@ describe("settling what an attached TUI was handed, at a detach after a crash (#
       yield* pi.emit("session_start", { reason: "startup" });
       yield* readOutsideDaemon(
         "the pi extension's adapter registers with the daemon over its own socket",
-        first.regent.show(thread.id),
+        first.world.regent.show(thread.id),
         (detail) => detail.attach?.adapter === true,
       );
-      yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Handed to the TUI." });
+      yield* first.world.verbs.human.send({ to: { ref: thread.id }, body: "Handed to the TUI." });
       yield* pi.received(1);
-      yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Scheduled for the TUI." });
-      yield* first.drain();
+      yield* first.world.verbs.human.send({
+        to: { ref: thread.id },
+        body: "Scheduled for the TUI.",
+      });
+      yield* first.world.drain();
 
       // The crash came after the second delivery was scheduled, before its effect pushed it.
       const next = yield* daemons.crash({}, (database) => {
@@ -613,11 +642,11 @@ describe("settling what an attached TUI was handed, at a detach after a crash (#
           .run(message_id);
       });
 
-      yield* next.drain();
+      yield* next.world.drain();
       expect(asked).toEqual(["Handed to the TUI."]);
       expect(next.fake.prompts).toHaveLength(1);
       expect(next.fake.prompts[0]).toMatch(/Handed to the TUI\.[\s\S]*Scheduled for the TUI\./);
-      expect((yield* next.regent.show(thread.id)).mode).toBe("headless");
+      expect((yield* next.world.regent.show(thread.id)).mode).toBe("headless");
     }).pipe(Effect.scoped),
   );
 });

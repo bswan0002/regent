@@ -11,10 +11,12 @@ import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.t
 /** A pi agent with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>
   Effect.gen(function* () {
-    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: name }))
-      .thread;
-    const process = yield* fixture.wake(fixture.pi, thread.id);
-    const link = yield* fixture.linkOf(process);
+    const thread = (yield* fixture.world.verbs.human.create({
+      where: { project: "alpha" },
+      name: name,
+    })).thread;
+    const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
+    const link = yield* fixture.world.linkOf(process);
     yield* piTurn(process, "Ready.");
     return { thread, process, link };
   });
@@ -46,8 +48,8 @@ const batchOfThree = (fixture: DelegateFixture) =>
     const children = yield* Effect.forEach(["a", "b", "c"], (name) =>
       Effect.gen(function* () {
         const thread = yield* fixture.regent.show(name);
-        const process = yield* fixture.processOf(fixture.pi, thread.id);
-        yield* fixture.drain();
+        const process = yield* fixture.world.processOf(fixture.world.pi, thread.id);
+        yield* fixture.world.drain();
         expect(process.prompts).toHaveLength(1);
         yield* process.startTurn;
         yield* process.handled;
@@ -66,7 +68,7 @@ describe("regent_request with a batch id", () => {
       yield* TestClock.adjust("39 seconds");
       yield* a!.endTurn("completed", "Result A.");
       yield* a!.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       yield* piTurn(lead.process, "Noted A.");
       yield* TestClock.adjust("20 seconds");
@@ -101,7 +103,7 @@ describe("regent_request with a batch id", () => {
       expect(view.requests.map((request) => request.batchId)).toEqual([batchId, batchId, batchId]);
 
       // `regent requests` says how long an ended Request ran, and an open one's age.
-      const { run } = makeCli(fixture);
+      const { run } = makeCli(fixture.world);
       const table = yield* run(["requests", batchId], { cwd: fixture.alpha });
       const rows = table.stdout.trimEnd().split("\n").slice(2);
       expect(rows.map((row) => row.split(/\s{2,}/)[4])).toEqual(["ran 39s", "59s", "59s"]);
@@ -116,7 +118,7 @@ describe("regent_request with a batch id", () => {
         yield* child.endTurn("completed", `Result ${index}.`);
         yield* child.handled;
       }
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect((yield* fixture.regent.batch(batchId)).complete).toBe(true);
       const shown = yield* lead.link.request({ request_id: batchId });
       expect(shown.text.split("\n")[0]).toBe(
@@ -136,8 +138,8 @@ describe("regent_request with a batch id", () => {
       });
       // Not even a child serving one of its Requests.
       const child = yield* fixture.regent.show("a");
-      const process = yield* fixture.processOf(fixture.pi, child.id);
-      const childLink = yield* fixture.linkOf(process);
+      const process = yield* fixture.world.processOf(fixture.world.pi, child.id);
+      const childLink = yield* fixture.world.linkOf(process);
       expect((yield* childLink.request({ request_id: batchId })).isError).toBe(true);
     }).pipe(Effect.scoped),
   );
@@ -180,7 +182,7 @@ describe("regent_cancel with a batch id", () => {
         const [a, b, c] = children;
         yield* a!.endTurn("completed", "Result A.");
         yield* a!.handled;
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(lead.process.prompts).toHaveLength(2);
         yield* piTurn(lead.process, "Noted A.");
 
@@ -197,13 +199,13 @@ describe("regent_cancel with a batch id", () => {
             "Result A.",
           ].join("\n"),
         );
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect([b!.interrupts, c!.interrupts]).toEqual([1, 1]);
         yield* b!.endTurn("interrupted", "Half of B.");
         yield* b!.handled;
         yield* c!.endTurn("interrupted", "Half of C.");
         yield* c!.handled;
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(a!.interrupts).toBe(0);
         for (const requestId of requestIds.slice(1)) {
           expect(yield* fixture.regent.request(requestId)).toMatchObject({
@@ -235,7 +237,7 @@ describe("regent_cancel with a batch id", () => {
       const [a, b, c] = children;
       const cancelled = yield* lead.link.cancel({ request_id: requestIds[1] });
       expect(field(cancelled.text, "status")).toBe("cancelled");
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(b!.interrupts).toBe(1);
       expect(a!.interrupts + c!.interrupts).toBe(0);
       expect((yield* fixture.regent.requests()).map((request) => request.id)).toEqual([
@@ -246,7 +248,7 @@ describe("regent_cancel with a batch id", () => {
       // The rest still reply.
       yield* a!.endTurn("completed", "Result A.");
       yield* a!.handled;
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain("Result A.");
     }).pipe(Effect.scoped),
@@ -261,7 +263,7 @@ describe("regent_cancel with a batch id", () => {
         isError: true,
         text: `No batch ${batchId} that you sent. Only a batch's requester may cancel it; regent_request lists yours.`,
       });
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(children.map((child) => child.interrupts)).toEqual([0, 0, 0]);
       expect(yield* fixture.regent.requests()).toHaveLength(3);
     }).pipe(Effect.scoped),
@@ -273,7 +275,7 @@ describe("regent requests", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { batchId, requestIds } = yield* batchOfThree(fixture);
-      const { run } = makeCli(fixture);
+      const { run } = makeCli(fixture.world);
       const cli = (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
 
       const table = yield* cli("requests");

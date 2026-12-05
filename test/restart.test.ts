@@ -102,10 +102,15 @@ const codexAttachedOldDaemon = (next: Versions) =>
     // The root outlives the old daemon's scope.
     const root = yield* tempStateDir;
     const thread = yield* Effect.gen(function* () {
-      const { layout, regent, verbs, idleThread, wrapperFor, drain } = yield* setupAttach({
+      const {
+        idleThread,
+        wrapperFor,
+        world: { layout, regent, verbs, drain },
+      } = yield* setupAttach({
         harness: "codex",
         versions: OLD,
-        dirs: { root, stateDir },
+        root,
+        stateDir,
       });
       const { thread } = yield* idleThread;
       yield* verbs.human.attach({ thread: { ref: thread.id } });

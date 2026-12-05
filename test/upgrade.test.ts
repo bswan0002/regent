@@ -265,7 +265,10 @@ describe("regent upgrade", () => {
         // A daemon on the first build launches a pi TUI for `regent attach --here`. pi's
         // process title hides the extension it loads from `ps`, so only the daemon knows.
         yield* Effect.gen(function* () {
-          const { idleThread, here } = yield* setupAttach({ dirs, daemonRoot: builtRoot(first) });
+          const { idleThread, here } = yield* setupAttach({
+            ...dirs,
+            daemonRoot: builtRoot(first),
+          });
           const { thread } = yield* idleThread;
           const wrapper = here(thread.id);
           yield* wrapper.ready();
@@ -277,7 +280,10 @@ describe("regent upgrade", () => {
         expect(unasked.pruneSkipped).toMatch(/^the daemon could not say which builds/);
         yield* upgrade(request(third, { restart: false }));
         // The daemon restarts onto the third build, and the TUI stays attached.
-        yield* setupAttach({ dirs, daemonRoot: builtRoot(third) });
+        yield* setupAttach({
+          ...dirs,
+          daemonRoot: builtRoot(third),
+        });
 
         const last = yield* upgrade(request(fourth, { restart: false }));
 

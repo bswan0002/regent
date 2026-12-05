@@ -19,21 +19,26 @@ import { rejected } from "./harness.ts";
 const attachedWithHook = Effect.gen(function* () {
   const fixture = yield* setupAttach({ config: '[hooks.post-create]\nhand = ["hand"]' });
   const done = yield* Deferred.make<HookOutcome>();
-  fixture.hooks.play(() => Deferred.await(done));
-  const run = yield* fixture.hooks.next.pipe(Effect.forkScoped);
+  fixture.world.hooks.play(() => Deferred.await(done));
+  const run = yield* fixture.world.hooks.next.pipe(Effect.forkScoped);
   const { thread } = yield* fixture.idleThread;
   const hookRun = yield* Fiber.join(run);
   const { wrapper } = yield* fixture.attachRunning(thread.id);
-  return { ...fixture, thread, wrapper, asHook: fixture.verbs.hook(hookRun.credential) };
+  return { ...fixture, thread, wrapper, asHook: fixture.world.verbs.hook(hookRun.credential) };
 });
 
 describe("the user's regent archive of an attached Thread", () => {
   it.effect("closes its TUI, then archives it once it has detached", () =>
     Effect.gen(function* () {
-      const { regent, idleThread, attachRunning, drain, dirs, alpha } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        alpha,
+        world: { regent, drain, root, stateDir },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { wrapper } = yield* attachRunning(thread.id);
-      const archiving = yield* makeCli(dirs)
+      const archiving = yield* makeCli({ root, stateDir })
         .run(["archive", thread.id], { cwd: alpha })
         .pipe(Effect.forkScoped);
 
@@ -57,7 +62,12 @@ describe("the user's regent archive of an attached Thread", () => {
 
   it.effect("closes a child's TUI, then archives the subtree in one command", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, processOf, idleThread, attachRunning } = yield* setupAttach();
+      const {
+        fake,
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, processOf },
+      } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const kid = single(
         (yield* verbs.human.delegate({
@@ -85,7 +95,11 @@ describe("the user's regent archive of an attached Thread", () => {
 
   it.effect("archives nothing when a TUI does not close in time, and names the Thread", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { wrapper } = yield* attachRunning(thread.id);
       const archiving = yield* verbs.human
@@ -111,8 +125,12 @@ describe("the user's regent archive of an attached Thread", () => {
     "--if-idle leaves live a Thread the human typed in lately, until --force or 30 quiet minutes",
     () =>
       Effect.gen(function* () {
-        const { regent, verbs, idleThread, attachRunning, drain, dirs, alpha } =
-          yield* setupAttach();
+        const {
+          idleThread,
+          attachRunning,
+          alpha,
+          world: { regent, verbs, drain, root, stateDir },
+        } = yield* setupAttach();
         const { thread } = yield* idleThread;
         const { pi, wrapper } = yield* attachRunning(thread.id);
         yield* pi.humanTypes;
@@ -120,7 +138,9 @@ describe("the user's regent archive of an attached Thread", () => {
         yield* drain();
         expect((yield* regent.show(thread.id)).turnState).toBe("idle");
 
-        const cli = yield* makeCli(dirs).run(["archive", "--if-idle", thread.id], { cwd: alpha });
+        const cli = yield* makeCli({ root, stateDir }).run(["archive", "--if-idle", thread.id], {
+          cwd: alpha,
+        });
         expect(cli.code).toBe(2);
         expect(cli.stdout).toBe(
           [
@@ -149,7 +169,11 @@ describe("the user's regent archive of an attached Thread", () => {
 
   it.effect("--if-idle --force closes a TUI the human just typed in", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning, drain } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs, drain },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { pi, wrapper } = yield* attachRunning(thread.id);
       yield* pi.humanTypes;
@@ -167,7 +191,11 @@ describe("the user's regent archive of an attached Thread", () => {
 
   it.effect("--if-idle does not count the attach as work", () =>
     Effect.gen(function* () {
-      const { regent, verbs, idleThread, attachRunning } = yield* setupAttach();
+      const {
+        idleThread,
+        attachRunning,
+        world: { regent, verbs },
+      } = yield* setupAttach();
       const { thread } = yield* idleThread;
       const { wrapper } = yield* attachRunning(thread.id);
       const archiving = yield* verbs.human
@@ -184,7 +212,13 @@ describe("the user's regent archive of an attached Thread", () => {
 describe("an agent's regent archive of an attached descendant", () => {
   it.effect("is refused with the --force hint, and --force closes its TUI and archives it", () =>
     Effect.gen(function* () {
-      const { fake, regent, verbs, processOf, attachRunning, parent, child } = yield* setupFamily();
+      const {
+        fake,
+        attachRunning,
+        parent,
+        child,
+        world: { regent, verbs, processOf },
+      } = yield* setupFamily();
       const asParent = verbs.of(yield* processOf(fake, parent.id));
       const { wrapper } = yield* attachRunning(child.id);
 
@@ -211,7 +245,11 @@ describe("an agent's regent archive of an attached descendant", () => {
 describe("a hook's regent archive of an attached Thread", () => {
   it.effect("with --if-idle and no --force leaves it live and exits busy, every time", () =>
     Effect.gen(function* () {
-      const { regent, thread, asHook } = yield* attachedWithHook;
+      const {
+        thread,
+        asHook,
+        world: { regent },
+      } = yield* attachedWithHook;
       for (const _replay of [1, 2]) {
         const { archived } = yield* asHook.archive({ thread: { ref: thread.id }, ifIdle: true });
         expect(archived.outcome).toBe("busy");
@@ -227,7 +265,12 @@ describe("a hook's regent archive of an attached Thread", () => {
 
   it.effect("with --force closes the TUI the user opened, archives, and replays harmlessly", () =>
     Effect.gen(function* () {
-      const { regent, thread, wrapper, asHook } = yield* attachedWithHook;
+      const {
+        thread,
+        wrapper,
+        asHook,
+        world: { regent },
+      } = yield* attachedWithHook;
       const archiving = yield* asHook
         .archive({ thread: { ref: thread.id }, ifIdle: true, force: true })
         .pipe(Effect.forkScoped);

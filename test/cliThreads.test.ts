@@ -83,9 +83,15 @@ describe("regent exit codes", () => {
 
   it.effect("exit 2 when detach keeps a TUI the user opened, after printing why", () =>
     Effect.gen(function* () {
-      const { attachRunning, child, asParent, dirs, alpha } = yield* setupFamily();
+      const {
+        attachRunning,
+        child,
+        asParent,
+        alpha,
+        world: { root, stateDir },
+      } = yield* setupFamily();
       yield* attachRunning(child.id);
-      const { run } = makeCli(dirs);
+      const { run } = makeCli({ root, stateDir });
       // The parent agent's shell: it may detach its child, but not a TUI the user opened.
       const shell = {
         env: {

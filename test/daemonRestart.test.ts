@@ -32,14 +32,17 @@ type Running = Effect.Success<ReturnType<typeof setupAttach>>;
  * `next()` returns once it runs.
  */
 const restartable = (
-  options: Omit<AttachSetupOptions, "dirs"> = {},
+  options: Omit<AttachSetupOptions, "root" | "stateDir"> = {},
   grace: Duration.Duration = STUCK_GRACE,
 ) =>
   Effect.gen(function* () {
     const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
     const testScope = yield* Effect.scope;
     const firstScope = yield* Scope.fork(testScope, "sequential");
-    const first = yield* setupAttach({ ...options, dirs }).pipe(Scope.provide(firstScope));
+    const first = yield* setupAttach({
+      ...options,
+      ...dirs,
+    }).pipe(Scope.provide(firstScope));
     const log: Array<string> = [];
     let next: Running | undefined;
     const launcher: DaemonLauncher = {
@@ -51,7 +54,10 @@ const restartable = (
       spawn: () =>
         Effect.gen(function* () {
           log.push("spawn");
-          next = yield* setupAttach({ ...options, dirs }).pipe(Scope.provide(testScope));
+          next = yield* setupAttach({
+            ...options,
+            ...dirs,
+          }).pipe(Scope.provide(testScope));
           // No pid: it runs in this process, which must never be signalled.
           return { pid: undefined, code: undefined };
         }).pipe(Effect.orDie),
@@ -75,14 +81,15 @@ describe("regent daemon restart", () => {
     () =>
       Effect.gen(function* () {
         const { first, log, plans, restart, next } = yield* restartable();
-        const thread = (yield* first.verbs.human.create({ where: { project: "alpha" } })).thread;
-        yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Long job." });
-        yield* first.drain();
+        const thread = (yield* first.world.verbs.human.create({ where: { project: "alpha" } }))
+          .thread;
+        yield* first.world.verbs.human.send({ to: { ref: thread.id }, body: "Long job." });
+        yield* first.world.drain();
         expect(first.fake.prompts).toHaveLength(1);
         yield* first.fake.latest.startTurn;
         yield* first.fake.latest.handled;
-        yield* first.drain();
-        expect((yield* first.regent.show(thread.id)).turnState).toBe("working");
+        yield* first.world.drain();
+        expect((yield* first.world.regent.show(thread.id)).turnState).toBe("working");
 
         const outcome = yield* restart;
 
@@ -98,7 +105,7 @@ describe("regent daemon restart", () => {
           },
         ]);
         expect(outcome).toMatchObject({ _tag: "Restarted", to: { pid: process.pid } });
-        yield* next().drain();
+        yield* next().world.drain();
         expect(next().fake.prompts).toHaveLength(1);
         expect(next().fake.prompts[0]).toContain("Regent was restarted");
         expect(next().fake.prompts[0]).toContain("Continue where you left off.");
@@ -114,10 +121,12 @@ describe("regent daemon restart", () => {
       yield* restart;
 
       expect(plans[0]?.attached).toEqual([label(thread)]);
-      expect((yield* next().regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+      expect((yield* next().world.regent.show(thread.id)).attach).toMatchObject({
+        status: "running",
+      });
       yield* readOutsideDaemon(
         "the TUI's pi extension reconnects to the new daemon as the Thread's adapter",
-        next().regent.show(thread.id),
+        next().world.regent.show(thread.id),
         (detail) => detail.attach?.adapter === true,
       );
     }).pipe(Effect.scoped),
@@ -132,17 +141,17 @@ describe("regent daemon restart", () => {
         const { first, restart, next } = yield* restartable({}, Duration.seconds(3));
         const { thread } = yield* first.idleThread;
         const { pi } = yield* first.attachRunning(thread.id);
-        yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Read me." });
-        yield* first.drain();
+        yield* first.world.verbs.human.send({ to: { ref: thread.id }, body: "Read me." });
+        yield* first.world.drain();
         yield* pi.received(1);
-        const pushed = (yield* first.regent.show(thread.id)).recentMessages[0]!;
+        const pushed = (yield* first.world.regent.show(thread.id)).recentMessages[0]!;
         expect(pushed.status).toBe("delivering");
         // Past `regent show`'s 10 most recent Messages (#586).
         for (let index = 0; index < 10; index++) {
-          yield* first.verbs.human.send({ to: { ref: thread.id }, body: `Later ${index}.` });
+          yield* first.world.verbs.human.send({ to: { ref: thread.id }, body: `Later ${index}.` });
         }
-        yield* first.drain();
-        const recent = (yield* first.regent.show(thread.id)).recentMessages;
+        yield* first.world.drain();
+        const recent = (yield* first.world.regent.show(thread.id)).recentMessages;
         expect(recent.map((message) => message.id)).not.toContain(pushed.id);
 
         const outcome = yield* restart;
@@ -153,7 +162,7 @@ describe("regent daemon restart", () => {
           message: pushed.id,
           reason: "no-turn",
         });
-        expect(yield* next().regent.show(thread.id)).toMatchObject({
+        expect(yield* next().world.regent.show(thread.id)).toMatchObject({
           turnState: "working",
           attach: { adapter: true },
         });
@@ -165,12 +174,12 @@ describe("regent daemon restart", () => {
       const { first, restart } = yield* restartable({}, Duration.zero);
       const { thread } = yield* first.idleThread;
       const { pi } = yield* first.attachRunning(thread.id);
-      yield* first.verbs.human.send({ to: { ref: thread.id }, body: "Read me." });
-      yield* first.drain();
+      yield* first.world.verbs.human.send({ to: { ref: thread.id }, body: "Read me." });
+      yield* first.world.drain();
       yield* pi.received(1);
       yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
       yield* pi.settles();
-      yield* first.drain();
+      yield* first.world.drain();
 
       expect(yield* restart).toMatchObject({ _tag: "Restarted", stuck: [] });
     }).pipe(Effect.scoped),
@@ -180,13 +189,13 @@ describe("regent daemon restart", () => {
     Effect.gen(function* () {
       const { first, log, plans, restart } = yield* restartable({ harness: "codex" });
       const { thread } = yield* first.idleThread;
-      yield* first.verbs.human.attach({ thread: { ref: thread.id } });
-      yield* first.layout.opened(1);
-      const wrapper = first.wrapperFor(first.layout.opens[0]!.request);
+      yield* first.world.verbs.human.attach({ thread: { ref: thread.id } });
+      yield* first.world.layout.opened(1);
+      const wrapper = first.wrapperFor(first.world.layout.opens[0]!.request);
       yield* wrapper.ready();
       yield* wrapper.started;
-      yield* first.drain();
-      expect((yield* first.regent.show(thread.id)).attach?.status).toBe("running");
+      yield* first.world.drain();
+      expect((yield* first.world.regent.show(thread.id)).attach?.status).toBe("running");
 
       const refused = yield* Effect.flip(restart);
 
@@ -195,7 +204,9 @@ describe("regent daemon restart", () => {
       );
       expect(log).toEqual([]);
       expect(plans).toEqual([]);
-      expect((yield* first.regent.show(thread.id)).attach).toMatchObject({ status: "running" });
+      expect((yield* first.world.regent.show(thread.id)).attach).toMatchObject({
+        status: "running",
+      });
     }).pipe(Effect.scoped),
   );
 
@@ -216,7 +227,7 @@ describe("regent daemon restart", () => {
       expect(refused.message).toContain("has schema version 9999");
       expect(log).toEqual([]);
       expect(
-        (yield* first.verbs.human.create({ where: { project: "alpha" } })).thread,
+        (yield* first.world.verbs.human.create({ where: { project: "alpha" } })).thread,
       ).toMatchObject({ project: "alpha" });
     }).pipe(Effect.scoped),
   );

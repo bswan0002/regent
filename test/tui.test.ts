@@ -249,12 +249,20 @@ describe("regent tui", () => {
   it.effect("shows a live tree that follows a delegate, its Reply, and an archive", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, verbs, pi, drain } = fixture;
+      const {
+        regent,
+        world: {
+          verbs,
+          pi,
+          drain,
+          regent: { archive },
+        },
+      } = fixture;
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
-      const leadProcess = yield* fixture.wake(pi, lead.id);
-      const link = yield* fixture.linkOf(leadProcess);
-      const tui = yield* renderTui(fixture, { home: null });
+      const leadProcess = yield* fixture.world.wake(pi, lead.id);
+      const link = yield* fixture.world.linkOf(leadProcess);
+      const tui = yield* renderTui(fixture.world, { home: null });
       yield* tui.renders("lead's row", () => tui.row("lead") !== undefined);
       expect(tui.lines()[0]).toMatch(/^ regent · all projects {3}Fleet {2}Inbox\b/);
       expect(tui.frame()).toContain(" ▾ alpha  1");
@@ -264,7 +272,7 @@ describe("regent tui", () => {
       yield* piTurn(leadProcess, "Delegated.");
       yield* drain();
       const child = yield* regent.show("general-1");
-      const childProcess = yield* fixture.processOf(pi, child.id);
+      const childProcess = yield* fixture.world.processOf(pi, child.id);
       expect(childProcess.prompts).toHaveLength(1);
       yield* tui.renders(
         "the child's task under a waiting lead",
@@ -288,7 +296,7 @@ describe("regent tui", () => {
           tui.row("general-1")?.includes("Count the files.") === false,
       );
 
-      yield* regent.archive(child.id);
+      yield* archive(child.id);
       yield* tui.renders("the archived child gone", () => tui.row("general-1") === undefined);
       expect(tui.row("lead")).toMatch(/^▌ [●◐○◌■] lead\s/);
     }).pipe(Effect.scoped),
@@ -297,7 +305,12 @@ describe("regent tui", () => {
   it.effect("moves, collapses, toggles archived, and opens peek on v", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { regent, verbs } = fixture;
+      const {
+        world: {
+          verbs,
+          regent: { archive },
+        },
+      } = fixture;
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
       const started = single(
@@ -308,7 +321,7 @@ describe("regent tui", () => {
           parent: { ref: lead.id },
         })).delegated,
       );
-      const tui = yield* renderTui(fixture);
+      const tui = yield* renderTui(fixture.world);
       yield* tui.renders("scout's row", () => tui.row("scout") !== undefined);
 
       // Down selects the child; `v` opens peek on it, floating over the TUI's tab.
@@ -343,7 +356,7 @@ describe("regent tui", () => {
       yield* tui.renders("lead expanded", () => tui.row("scout") !== undefined);
 
       // Archived Threads are hidden until `a` shows them.
-      yield* regent.archive(started.thread.id);
+      yield* archive(started.thread.id);
       yield* tui.renders("the archived scout gone", () => tui.row("scout") === undefined);
       yield* tui.press("a");
       yield* tui.renders("scout's archived row", () => tui.row("scout") !== undefined);
@@ -356,7 +369,9 @@ describe("regent tui", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
-        const { verbs, pi, drain } = fixture;
+        const {
+          world: { verbs, pi, drain },
+        } = fixture;
         const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
         const ids = new Map<string, string>();
@@ -373,11 +388,11 @@ describe("regent tui", () => {
         }
         yield* drain();
         for (const name of ["kid-1", "kid-2", "kid-3"]) {
-          yield* piTurn(yield* fixture.processOf(pi, ids.get(name)!), "Done.");
+          yield* piTurn(yield* fixture.world.processOf(pi, ids.get(name)!), "Done.");
           yield* drain();
           yield* verbs.human.settle({ thread: { ref: ids.get(name)! } });
         }
-        const tui = yield* renderTui(fixture);
+        const tui = yield* renderTui(fixture.world);
         const foldLine = () => tui.lines().find((line) => /\d+ settled/.test(line));
         yield* tui.renders("the folded line", () => foldLine()?.includes("3 settled") === true);
         expect(tui.row("busy")).toBeDefined();
@@ -427,7 +442,9 @@ describe("regent tui", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
-        const { verbs, drain } = fixture;
+        const {
+          world: { verbs, drain },
+        } = fixture;
         single(
           (yield* verbs.human.delegate({
             where: { project: "alpha" },
@@ -439,7 +456,7 @@ describe("regent tui", () => {
           yield* verbs.human.create({ where: { project: "alpha" }, name });
         }
         yield* drain();
-        const tui = yield* renderTui(fixture);
+        const tui = yield* renderTui(fixture.world);
         yield* tui.renders("c's row", () => tui.row("c") !== undefined);
         const selected = (name: string) => tui.row(name)?.startsWith("▌") === true;
 
@@ -479,7 +496,13 @@ describe("regent tui", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate({ git: true });
-        const { regent, verbs } = fixture;
+        const {
+          regent,
+          world: {
+            verbs,
+            regent: { archive },
+          },
+        } = fixture;
         const started = single(
           (yield* verbs.human.delegate({
             where: { project: "alpha" },
@@ -489,11 +512,11 @@ describe("regent tui", () => {
           })).delegated,
         );
         const settled = yield* regent.settled(started.thread.id);
-        const tui = yield* renderTui(fixture);
+        const tui = yield* renderTui(fixture.world);
         yield* tui.renders("impl's row", () => tui.row("impl") !== undefined);
 
         NodeFS.writeFileSync(NodePath.join(settled.path, "scratch.txt"), "unsaved\n");
-        yield* regent.archive(started.thread.id);
+        yield* archive(started.thread.id);
         // Archived Threads are hidden, but this one waits on the user, so its row stays.
         // Two items: the kept workspace, and the user's failed Request (archiving fails it).
         yield* tui.renders("impl's two items", () => / impl !2\b/.test(tui.row("impl") ?? ""));
@@ -509,7 +532,15 @@ describe("regent tui", () => {
   it.effect("drops an archived Thread from the tree once its kept workspace is removed", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
-      const { regent, verbs, pi, drain } = fixture;
+      const {
+        regent,
+        world: {
+          verbs,
+          pi,
+          drain,
+          regent: { archive },
+        },
+      } = fixture;
       const started = single(
         (yield* verbs.human.delegate({
           where: { project: "alpha" },
@@ -520,16 +551,16 @@ describe("regent tui", () => {
       );
       const settled = yield* regent.settled(started.thread.id);
       yield* drain();
-      yield* piTurn(yield* fixture.processOf(pi, started.thread.id), "Done.");
+      yield* piTurn(yield* fixture.world.processOf(pi, started.thread.id), "Done.");
       yield* drain();
       // Reading the Reply resolves its item, so only the kept workspace will hold impl in sight.
-      const { messages } = yield* fixture.query("human.inbox", {});
-      yield* fixture.dispatch("human.inbox.read", { messageIds: messages.map((m) => m.id) });
-      const tui = yield* renderTui(fixture);
+      const { messages } = yield* fixture.world.query("human.inbox", {});
+      yield* fixture.world.dispatch("human.inbox.read", { messageIds: messages.map((m) => m.id) });
+      const tui = yield* renderTui(fixture.world);
       yield* tui.renders("impl's row", () => tui.row("impl") !== undefined);
 
       NodeFS.writeFileSync(NodePath.join(settled.path, "scratch.txt"), "unsaved\n");
-      yield* regent.archive(started.thread.id);
+      yield* archive(started.thread.id);
       yield* tui.renders("impl's kept workspace item", () =>
         / impl !1\b/.test(tui.row("impl") ?? ""),
       );
@@ -546,14 +577,16 @@ describe("regent tui", () => {
   it.effect("counts the open attention items in the footer and marks their Thread", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { verbs, pi, drain } = fixture;
-      const tui = yield* renderTui(fixture);
+      const {
+        world: { verbs, pi, drain },
+      } = fixture;
+      const tui = yield* renderTui(fixture.world);
       yield* tui.renders("an empty fleet", () => tui.frame().includes("No Threads in alpha yet."));
       const started = single(
         (yield* verbs.human.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
       );
       yield* drain();
-      const childProcess = yield* fixture.processOf(pi, started.thread.id);
+      const childProcess = yield* fixture.world.processOf(pi, started.thread.id);
       expect(childProcess.prompts).toHaveLength(1);
       yield* piTurn(childProcess, "hi");
       // Its Reply to the user opens a message-to-human item.
@@ -944,16 +977,16 @@ describe("regent tui", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
-        const scratch = NodePath.join(fixture.dirs.root, "scratch");
+        const scratch = NodePath.join(fixture.world.root, "scratch");
         NodeFS.mkdirSync(scratch, { recursive: true });
-        const loose = yield* fixture.dispatch("thread.create", {
+        const loose = yield* fixture.world.dispatch("thread.create", {
           cwd: NodeFS.realpathSync(scratch),
           name: "loose",
           harness: "pi",
           model: "openai-codex/scratch-model",
         });
-        yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "ours" });
-        const tui = yield* renderTui(fixture, { home: "alpha" });
+        yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "ours" });
+        const tui = yield* renderTui(fixture.world, { home: "alpha" });
         yield* tui.renders("ours's row", () => tui.row("ours") !== undefined);
         expect(tui.row("loose")).toBeUndefined();
 
@@ -986,7 +1019,7 @@ describe("regent tui", () => {
         );
 
         // Shown alone, as `regent tui --project ~` shows it, it is No project too.
-        const alone = yield* renderTui(fixture, { home: "~" });
+        const alone = yield* renderTui(fixture.world, { home: "~" });
         yield* alone.renders("loose's row", () => alone.row("loose") !== undefined);
         expect(alone.lines()[0]).toMatch(/^ regent · No project {3}Fleet {2}Inbox\b/);
       }).pipe(Effect.scoped),
@@ -995,7 +1028,9 @@ describe("regent tui", () => {
   it.effect("keeps glyph, name, and badges in a narrow pane, and follows live resizes", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { verbs, pi, drain } = fixture;
+      const {
+        world: { verbs, pi, drain },
+      } = fixture;
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
       yield* verbs.human.delegate({
@@ -1012,10 +1047,10 @@ describe("regent tui", () => {
         })).delegated,
       );
       yield* drain();
-      const process = yield* fixture.processOf(pi, started.thread.id);
+      const process = yield* fixture.world.processOf(pi, started.thread.id);
       expect(process.prompts).toHaveLength(1);
       yield* piTurn(process, "hi");
-      const tui = yield* renderTui(fixture, { columns: 40 });
+      const tui = yield* renderTui(fixture.world, { columns: 40 });
       yield* tui.renders(
         "greeter's open item",
         () => tui.row("greeter")?.endsWith(" !1") === true && / i v n /.test(tui.footer()),
@@ -1056,9 +1091,12 @@ describe("regent tui", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
-        const { layout, idleThread, regent, drain } = fixture;
+        const {
+          idleThread,
+          world: { layout, regent, drain },
+        } = fixture;
         const { thread } = yield* idleThread;
-        const tui = yield* renderTui(fixture, { columns: 40 });
+        const tui = yield* renderTui(fixture.world, { columns: 40 });
         yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
 
         yield* tui.press(KEYS.enter);
@@ -1100,9 +1138,12 @@ describe("regent tui", () => {
   it.effect("clears the opening status when the attach is cancelled before its TUI starts", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, idleThread, regent, drain } = fixture;
+      const {
+        idleThread,
+        world: { layout, regent, drain },
+      } = fixture;
       const { thread } = yield* idleThread;
-      const tui = yield* renderTui(fixture);
+      const tui = yield* renderTui(fixture.world);
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
 
       yield* tui.press(KEYS.enter);
@@ -1126,11 +1167,14 @@ describe("regent tui", () => {
   it.effect("clears the opening status when the attach ended before the TUI had its reply", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, idleThread, regent, drain } = fixture;
+      const {
+        idleThread,
+        world: { layout, regent, drain },
+      } = fixture;
       const { thread } = yield* idleThread;
       let release = () => {};
       const reply = new Promise<void>((resolve) => (release = resolve));
-      const tui = yield* renderTui(fixture, { attachReply: reply, openingGraceMs: 50 });
+      const tui = yield* renderTui(fixture.world, { attachReply: reply, openingGraceMs: 50 });
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
 
       yield* tui.press(KEYS.enter);
@@ -1156,9 +1200,12 @@ describe("regent tui", () => {
   it.effect("says why an attach failed: a layout's error, or the daemon's refusal", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, idleThread, regent, drain } = fixture;
+      const {
+        idleThread,
+        world: { layout, regent, drain },
+      } = fixture;
       const { thread } = yield* idleThread;
-      const tui = yield* renderTui(fixture);
+      const tui = yield* renderTui(fixture.world);
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
 
       layout.failWith = "float.sh exited with code 1: no block named block:gone";
@@ -1195,11 +1242,14 @@ describe("regent tui", () => {
   it.effect("opens peek through peek_layout, and says why a peek did not open", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, idleThread, configDir } = fixture;
+      const {
+        idleThread,
+        world: { layout, configDir },
+      } = fixture;
       const { thread } = yield* idleThread;
       const writeConfig = (toml: string) =>
         NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), toml);
-      const tui = yield* renderTui(fixture);
+      const tui = yield* renderTui(fixture.world);
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
 
       // A peek_layout gets the peek request instead; config.toml is read at each peek.
@@ -1237,9 +1287,12 @@ describe("regent tui", () => {
   it.effect("outside Rex, says to run regent peek unless a peek_layout places peek", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, idleThread, configDir } = fixture;
+      const {
+        idleThread,
+        world: { layout, configDir },
+      } = fixture;
       const { thread } = yield* idleThread;
-      const tui = yield* renderTui(fixture, { block: null });
+      const tui = yield* renderTui(fixture.world, { block: null });
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
 
       yield* tui.press("v");
@@ -1258,9 +1311,12 @@ describe("regent tui", () => {
   it.effect("offers no key in the Fleet that stops, archives, sends, approves, or answers", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, idleThread, regent, drain } = fixture;
+      const {
+        idleThread,
+        world: { layout, regent, drain },
+      } = fixture;
       const { thread } = yield* idleThread;
-      const tui = yield* renderTui(fixture);
+      const tui = yield* renderTui(fixture.world);
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
       expect(tui.frame()).toContain("⏎ open  v peek");
       yield* drain();
@@ -1280,9 +1336,12 @@ describe("regent tui", () => {
   it.effect("Attaches a clicked Thread with focus, in the narrow and the wide layout", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, idleThread, drain } = fixture;
+      const {
+        idleThread,
+        world: { layout, drain },
+      } = fixture;
       const { thread } = yield* idleThread;
-      const tui = yield* renderTui(fixture, { columns: 40 });
+      const tui = yield* renderTui(fixture.world, { columns: 40 });
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
       expect(tui.written()).toContain(MOUSE_ON);
 
@@ -1340,9 +1399,12 @@ describe("regent tui", () => {
   it.effect("reads a click whose report is split across stdin chunks", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, idleThread } = fixture;
+      const {
+        idleThread,
+        world: { layout },
+      } = fixture;
       const { thread } = yield* idleThread;
-      const tui = yield* renderTui(fixture, { columns: 40 });
+      const tui = yield* renderTui(fixture.world, { columns: 40 });
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
       const at = tui.rowOf(thread.name);
       for (const chunk of ["\u001B", "[<0;", `4;${at}`, "M"]) yield* tui.press(chunk);
@@ -1356,7 +1418,9 @@ describe("regent tui", () => {
   it.effect("collapses and expands a project when its header is clicked", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { verbs } = fixture;
+      const {
+        world: { verbs },
+      } = fixture;
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
       yield* verbs.human.delegate({
@@ -1365,7 +1429,7 @@ describe("regent tui", () => {
         name: "scout",
         parent: { ref: lead.id },
       });
-      const tui = yield* renderTui(fixture, { columns: 40, all: true });
+      const tui = yield* renderTui(fixture.world, { columns: 40, all: true });
       yield* tui.renders("scout's row", () => tui.row("scout") !== undefined);
       const header = () => tui.screenRow((line) => line.includes("alpha  2"));
       expect(tui.lines()[header() - 1]).toMatch(/^ ▾ alpha {2}2\b/);
@@ -1380,20 +1444,22 @@ describe("regent tui", () => {
         "alpha expanded",
         () => tui.row("lead") !== undefined && tui.row("scout") !== undefined,
       );
-      expect(fixture.layout.opens).toHaveLength(0);
+      expect(fixture.world.layout.opens).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
 
   it.effect("keeps the selection in view in a short pane, and maps clicks to what is shown", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      const { layout, verbs } = fixture;
+      const {
+        world: { layout, verbs },
+      } = fixture;
       // Never-run Threads, each born in its TUI when attached.
       const names = ["t0", "t1", "t2", "t3", "t4", "t5", "t6", "t7"];
       for (const name of names)
         yield* verbs.human.create({ where: { project: "alpha" }, name: name });
       // Header, 8 Threads, blank, footer: 11 lines into 8 rows leaves room for 5 list rows.
-      const tui = yield* renderTui(fixture, { columns: 40, rows: 8 });
+      const tui = yield* renderTui(fixture.world, { columns: 40, rows: 8 });
       yield* tui.renders("t0's row", () => tui.row("t0") !== undefined);
       expect(tui.lines()).toHaveLength(8);
       expect(tui.row("t5")).toBeUndefined();
@@ -1423,7 +1489,7 @@ describe("regent tui", () => {
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       const { thread } = yield* fixture.idleThread;
-      const tui = yield* renderTui(fixture);
+      const tui = yield* renderTui(fixture.world);
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
       for (let width = 30; width <= 140; width++) {
         yield* tui.resize(width);
@@ -1447,7 +1513,7 @@ describe("regent tui", () => {
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
         const { thread } = yield* fixture.idleThread;
-        const tui = yield* renderTui(fixture, { columns: 48, rows: 12 });
+        const tui = yield* renderTui(fixture.world, { columns: 48, rows: 12 });
         yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
         const shown = () => tui.frame().includes("╭─ Keys");
 
@@ -1487,10 +1553,10 @@ describe("regent tui", () => {
           "help closed on ?",
           () => !shown() && tui.row(thread.name) !== undefined,
         );
-        yield* fixture.drain();
+        yield* fixture.world.drain();
         expect(tui.attaches).toEqual([]);
-        expect(fixture.layout.peeks).toEqual([]);
-        expect((yield* fixture.regent.show(thread.id)).settledAt).toBeNull();
+        expect(fixture.world.layout.peeks).toEqual([]);
+        expect((yield* fixture.world.regent.show(thread.id)).settledAt).toBeNull();
 
         // Esc closes help rather than quit; with nothing open, it quits.
         yield* tui.press("?");
@@ -1509,7 +1575,7 @@ describe("regent tui", () => {
       const fixture = yield* setupAttach();
       yield* fixture.idleThread;
       for (const key of ["q", "\u001B", "\u0003"]) {
-        const tui = yield* renderTui(fixture);
+        const tui = yield* renderTui(fixture.world);
         yield* waitOutsideDaemon("the TUI turns mouse reporting on", () =>
           tui.written().includes(MOUSE_ON),
         );

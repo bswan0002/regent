@@ -14,14 +14,14 @@ import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateF
 const delegate = (fixture: DelegateFixture, name: string, parent?: string) =>
   Effect.gen(function* () {
     const result = single(
-      (yield* fixture.verbs.human.delegate({
+      (yield* fixture.world.verbs.human.delegate({
         where: { project: "alpha" },
         task: `Task ${name}.`,
         name,
         ...(parent === undefined ? {} : { parent: { ref: parent } }),
       })).delegated,
     );
-    yield* fixture.drain();
+    yield* fixture.world.drain();
     return result.thread.id;
   });
 
@@ -42,7 +42,7 @@ describe("regent list --descendants-of", () => {
       yield* delegate(fixture, "grandchild", child);
       yield* delegate(fixture, "other");
 
-      const listed = yield* makeCli(fixture).json(["list", "--descendants-of", "alpha/lead"]);
+      const listed = yield* makeCli(fixture.world).json(["list", "--descendants-of", "alpha/lead"]);
       expect(listed.threads.map((thread: { name: string }) => thread.name)).toEqual([
         "child",
         "grandchild",
@@ -58,7 +58,7 @@ describe("regent list --watch", () => {
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
         const lead = yield* delegate(fixture, "lead");
-        const watch = yield* makeCli(fixture).start([
+        const watch = yield* makeCli(fixture.world).start([
           "list",
           "--watch",
           "--json",
@@ -90,7 +90,7 @@ describe("regent list --watch", () => {
         // A Thread outside the list changes nothing in it.
         yield* delegate(fixture, "other");
         // Archiving stops the children first, so the line with neither comes last.
-        yield* fixture.regent.archive(child);
+        yield* fixture.world.regent.archive(child);
         yield* until([]);
 
         const texts = printed.map((line) => line.text);
@@ -102,7 +102,7 @@ describe("regent list --watch", () => {
   it.effect("in text, prints the table again after a blank line", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const watch = yield* makeCli(fixture).start(["list", "--watch", "--project", "alpha"]);
+      const watch = yield* makeCli(fixture.world).start(["list", "--watch", "--project", "alpha"]);
       expect(yield* watch.next).toEqual({ to: "stdout", text: "No Threads in project alpha." });
 
       yield* delegate(fixture, "lead");
@@ -114,14 +114,14 @@ describe("regent list --watch", () => {
   it.effect("leaves a Thread out once it is settled, and counts it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const advisor = (yield* fixture.verbs.human.create({
+      const advisor = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "advisor",
       })).thread;
-      const watch = yield* makeCli(fixture).start(["list", "--watch", "--project", "alpha"]);
+      const watch = yield* makeCli(fixture.world).start(["list", "--watch", "--project", "alpha"]);
       expect((yield* watch.next).text).toMatch(/^NAME +PROJECT.*\nadvisor +alpha +pi /);
 
-      yield* fixture.verbs.human.settle({ thread: { ref: advisor.id } });
+      yield* fixture.world.verbs.human.settle({ thread: { ref: advisor.id } });
       expect(yield* watch.next).toEqual({ to: "stdout", text: "" });
       expect(yield* watch.next).toEqual({ to: "stdout", text: "No Threads in project alpha." });
       expect(yield* watch.next).toEqual({
@@ -138,9 +138,9 @@ describe("regent list --watch", () => {
         const fixture = yield* setupDelegate();
         const lead = yield* delegate(fixture, "lead");
         const child = yield* delegate(fixture, "child", lead);
-        yield* piTurn(yield* fixture.processOf(fixture.pi, child), "Done.");
-        yield* fixture.drain();
-        const watch = yield* makeCli(fixture).start([
+        yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, child), "Done.");
+        yield* fixture.world.drain();
+        const watch = yield* makeCli(fixture.world).start([
           "list",
           "--watch",
           "--json",
@@ -155,10 +155,10 @@ describe("regent list --watch", () => {
           });
         yield* until(["child"]);
 
-        yield* fixture.verbs.human.settle({ thread: { ref: child } });
+        yield* fixture.world.verbs.human.settle({ thread: { ref: child } });
         yield* until([]);
-        yield* fixture.verbs.human.send({ to: { ref: child }, body: "One more thing." });
-        yield* fixture.drain();
+        yield* fixture.world.verbs.human.send({ to: { ref: child }, body: "One more thing." });
+        yield* fixture.world.drain();
         yield* until(["child"]);
       }).pipe(Effect.scoped),
   );
@@ -167,7 +167,7 @@ describe("regent list --watch", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const closed = yield* Deferred.make<void>();
-      const watch = yield* makeCli(fixture).start(["list", "--watch", "--json"], {
+      const watch = yield* makeCli(fixture.world).start(["list", "--watch", "--json"], {
         stdoutClosed: Deferred.await(closed),
       });
       yield* watch.next;

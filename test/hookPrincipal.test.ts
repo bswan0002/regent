@@ -25,10 +25,10 @@ const playAsHook = <E>(
     run: FakeHookRun,
   ) => Effect.Effect<void, E>,
 ) =>
-  fixture.hooks.play((run) =>
+  fixture.world.hooks.play((run) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const client = yield* connect(fixture.socketPath, {
+        const client = yield* connect(fixture.world.socketPath, {
           hook: { credential: run.credential },
         });
         yield* act(client, run);
@@ -64,8 +64,8 @@ describe("a hook's delegate limits", () => {
           replies.push(yield* delegate("deeper", firstId));
         }),
       );
-      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "lead" });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "lead" });
+      yield* fixture.world.drain();
       expect(replies.map(reasonOf)).toEqual([
         undefined,
         expect.stringContaining(
@@ -107,15 +107,17 @@ describe("the ending of a Request a hook opened for the user", () => {
           }
         }),
       );
-      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "trigger" });
+      yield* fixture.world.drain();
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toContain("stopped");
       const replies = yield* fixture.regent.show("replies");
-      const process = yield* fixture.processOf(fixture.pi, replies.id);
+      const process = yield* fixture.world.processOf(fixture.world.pi, replies.id);
       expect(process.prompts).toHaveLength(1);
       yield* piTurn(process, "done");
-      yield* fixture.drain();
-      const ended = fixture.hooks.runs.filter((run) => run.payload.event === "post-request-end");
+      yield* fixture.world.drain();
+      const ended = fixture.world.hooks.runs.filter(
+        (run) => run.payload.event === "post-request-end",
+      );
       expect(ended).toHaveLength(1);
       expect(ended[0]!.payload).toMatchObject({
         thread: { id: replies.id },
@@ -123,13 +125,13 @@ describe("the ending of a Request a hook opened for the user", () => {
       });
       const tellsHuman = (items: ReadonlyArray<{ readonly kind: string }>) =>
         items.filter((item) => item.kind === "message-to-human");
-      expect(tellsHuman(yield* fixture.regent.attention())).toEqual([]);
+      expect(tellsHuman(yield* fixture.world.regent.attention(true))).toEqual([]);
 
       // A failure still reaches the user: archiving the responder fails its Request.
       const fails = yield* fixture.regent.show("fails");
-      yield* fixture.regent.archive(fails.id);
-      yield* fixture.drain();
-      const failed = yield* fixture.regent.attention();
+      yield* fixture.world.regent.archive(fails.id);
+      yield* fixture.world.drain();
+      const failed = yield* fixture.world.regent.attention(true);
       expect(tellsHuman(failed)).toHaveLength(1);
       expect(tellsHuman(failed)[0]).toMatchObject({
         summary: expect.stringContaining("could not finish your Request"),
@@ -138,17 +140,17 @@ describe("the ending of a Request a hook opened for the user", () => {
       // So does a hook's own cancel: the hook is not the requester.
       const stopped = yield* fixture.regent.show("stopped");
       // Through the stop verb as the hook, whose credential the module puts in its `hello`.
-      fixture.hooks.play((run) =>
+      fixture.world.hooks.play((run) =>
         (run.payload.event === "post-create"
-          ? fixture.verbs
+          ? fixture.world.verbs
               .hook(run.credential)
               .stop({ thread: { ref: stopped.id }, reason: "Not needed." })
           : Effect.void
         ).pipe(Effect.scoped, Effect.as(OK), Effect.orDie),
       );
-      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "stopper" });
-      yield* fixture.drain();
-      const cancelled = yield* fixture.regent.attention();
+      yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "stopper" });
+      yield* fixture.world.drain();
+      const cancelled = yield* fixture.world.regent.attention(true);
       expect(tellsHuman(cancelled)).toHaveLength(2);
       expect(tellsHuman(cancelled)[1]).toMatchObject({
         summary: expect.stringContaining("could not finish your Request"),
@@ -190,8 +192,8 @@ describe("a hook's creator and permission cap", () => {
               : undefined,
         replies,
       );
-      yield* fixture.verbs.human.create({ where: { project: "alpha" }, name: "start" });
-      yield* fixture.drain();
+      yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "start" });
+      yield* fixture.world.drain();
       expect(replies.map(reasonOf)).toEqual([undefined, undefined]);
       // narrow's own mode is plan, but its post-create hook follows the chain back to the user.
       expect(yield* fixture.regent.show("wide")).toMatchObject({
@@ -226,15 +228,15 @@ describe("a hook's creator and permission cap", () => {
           }
         }),
       );
-      const agent = (yield* fixture.verbs.human.create({
+      const agent = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "agent",
         permissionMode: "manual",
       })).thread;
-      const process = yield* fixture.wake(fixture.pi, agent.id);
-      const link = yield* fixture.linkOf(process);
+      const process = yield* fixture.world.wake(fixture.world.pi, agent.id);
+      const link = yield* fixture.world.linkOf(process);
       yield* link.send({ to: "human", body: "Look." });
-      yield* fixture.drain();
+      yield* fixture.world.drain();
       expect(replies.map(reasonOf)).toEqual([
         `Permission mode bypassPermissions is broader than manual, hook "tell"'s cap, set by the Thread whose event led to it, so it is refused. Ask for manual or a narrower mode, or leave the mode out to step down to manual.`,
         undefined,
