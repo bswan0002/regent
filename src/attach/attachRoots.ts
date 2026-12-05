@@ -9,13 +9,13 @@ import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import * as Phase from "./phase.ts";
 
-/**
- * The root of each attach whose TUI may run (`Phase.mayRunTui`). Null where a daemon from before
- * #590 launched it.
- */
-export const attachRoots = (sql: SqlClient.SqlClient) =>
+/** Null where a daemon from before #590 launched the TUI. */
+export const attachRoots = (
+  sql: SqlClient.SqlClient,
+): Effect.Effect<ReadonlyArray<string | null>, SqlError> =>
   Phase.make(sql).snapshots.pipe(
     Effect.map((snapshots) => snapshots.filter(Phase.mayRunTui).map((s) => s.attach.root)),
   );

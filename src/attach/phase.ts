@@ -150,10 +150,12 @@ export const opened = (s: AttachSnapshot): boolean =>
 export const mayRunTui = (s: AttachSnapshot): boolean =>
   s.attach.root !== null || s.attach.status === "running" || claimed(s);
 
-/** The status `regent show`, `regent list` and the fleet's runtime view print. */
+/**
+ * The status `regent list` and the fleet's runtime view print. `regent show` prints the row's
+ * status and who asked to close it instead.
+ */
 export type ShownStatus = AttachmentRow["status"] | "closing";
 
-/** The status the runtime view prints: the attach's, or `closing` once its TUI is asked to close. */
 export const shownStatus = (s: AttachSnapshot): ShownStatus =>
   closing(s) ? "closing" : s.attach.status;
 

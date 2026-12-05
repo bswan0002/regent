@@ -163,10 +163,10 @@ const ROWS: ReadonlyArray<Row> = [
     watches: { pid: 43, processStart: "tui-start" },
   },
   {
-    name: "#590: a wrapper claimed it from a recorded root, so upgrade keeps that build",
-    snapshot: snap({ status: "opening", root: "/builds/a" }, wrapperLease),
-    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "mayRunTui"],
-    watches: { pid: 42, processStart: "wrapper-start" },
+    name: "#590: a running TUI from a daemon before #590 recorded no root, yet keeps its build",
+    snapshot: snap({ status: "running" }, handedOffLease),
+    yes: ["claimable", "opened", "watchedAfterRestart", "closesWithBlock", "mayRunTui"],
+    watches: { pid: 0, processStart: "" },
   },
   {
     name: "#590: a recorded root keeps its build even where nothing on the lease claims it",
