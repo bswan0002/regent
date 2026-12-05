@@ -13,6 +13,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { AttachClaimable } from "../src/attach/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { looseCommand } from "./harness.ts";
+import { readOutsideDaemon } from "./realWait.ts";
 
 /** The attach's open timeout (`OPEN_TIMEOUT` in `src/attach/AttachModule.ts`). */
 const OPEN_TIMEOUT = "60 seconds";
@@ -111,8 +112,12 @@ describe("an attach's open timeout", () => {
       const archiving = yield* verbs.human
         .archive({ thread: { ref: thread.id } })
         .pipe(Effect.forkScoped);
-      // The wrapper hears the archive's close before its TUI has started.
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      // The archive closes the attach before its TUI has started.
+      yield* readOutsideDaemon(
+        "the archive reaches the daemon over the socket",
+        regent.show(thread.id),
+        (detail) => detail.attach?.closingBy === "human",
+      );
       const closing = yield* regent.show(thread.id);
       expect(closing.archivedAt).toBeNull();
       expect(closing.attach).toMatchObject({ status: "opening", closingBy: "human" });
@@ -122,6 +127,7 @@ describe("an attach's open timeout", () => {
 
       // The late TUI starts, is closed, and its exit detaches the Thread.
       yield* wrapper.started;
+      yield* wrapper.closed;
       expect((yield* regent.show(thread.id)).archivedAt).toBeNull();
       yield* wrapper.exited(0);
       const { archived, detached } = yield* Fiber.join(archiving);

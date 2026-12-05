@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
-import { ThreadAttach } from "../src/attach/operations.ts";
+import { AttachCancel, ThreadAttach } from "../src/attach/operations.ts";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import { App } from "../src/tui/App.ts";
 import { tuiDaemonCalls } from "../src/tui/daemonCalls.ts";
@@ -1105,7 +1105,7 @@ describe("regent tui", () => {
       const fixture = yield* setupAttach();
       const {
         idleThread,
-        world: { layout, regent, drain },
+        world: { layout, regent, drain, dispatch },
       } = fixture;
       const { thread } = yield* idleThread;
       const tui = yield* renderTui(fixture.world);
@@ -1118,10 +1118,9 @@ describe("regent tui", () => {
       );
       yield* tui.renders("the Thread attaching", () => /[◆◇]/.test(tui.row(thread.name) ?? ""));
 
-      // Its pane closes before the TUI starts.
-      const wrapper = fixture.wrapperFor(layout.opens[0]!.request);
-      yield* wrapper.ready();
-      yield* wrapper.exited(0);
+      // Its pane closes while it waits for the handoff, so its wrapper calls the attach off.
+      const { attachId } = yield* dispatch(ThreadAttach, { here: true }, thread.id);
+      yield* dispatch(AttachCancel, { attachId: attachId! }, thread.id);
       yield* drain();
       expect((yield* regent.show(thread.id)).attach).toBeNull();
       yield* tui.renders("the opening status cleared", () => !tui.text().includes("Opening"));
@@ -1134,7 +1133,7 @@ describe("regent tui", () => {
       const fixture = yield* setupAttach();
       const {
         idleThread,
-        world: { layout, regent, drain },
+        world: { layout, regent, drain, dispatch },
       } = fixture;
       const { thread } = yield* idleThread;
       let release = () => {};
@@ -1144,10 +1143,9 @@ describe("regent tui", () => {
 
       yield* tui.press(KEYS.enter);
       yield* layout.opened(1);
-      // Its pane closes before the TUI starts.
-      const wrapper = fixture.wrapperFor(layout.opens[0]!.request);
-      yield* wrapper.ready();
-      yield* wrapper.exited(0);
+      // Its pane closes while it waits for the handoff, so its wrapper calls the attach off.
+      const { attachId } = yield* dispatch(ThreadAttach, { here: true }, thread.id);
+      yield* dispatch(AttachCancel, { attachId: attachId! }, thread.id);
       yield* drain();
       expect((yield* regent.show(thread.id)).attach).toBeNull();
       yield* tui.renders(

@@ -79,12 +79,11 @@ describe("regent detach", () => {
         outcome: "closing",
       });
       expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("human");
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
-      // Asked again, as a replayed hook would: still closing, and still told to close.
+      yield* wrapper.closed;
+      // Asked again, as a replayed hook would: still closing.
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "closing",
       });
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
 
       yield* wrapper.exited(0);
       yield* drain();
@@ -163,7 +162,7 @@ describe("regent detach", () => {
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "closing",
       });
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       // The wrapper hung up the TUI, which went down mid-turn, and reported its exit.
       yield* wrapper.exited(129);
       yield* drain();
@@ -193,7 +192,7 @@ describe("regent detach", () => {
       const wrapper = wrapperFor(layout.opens[0]!.request);
       yield* wrapper.ready();
       yield* wrapper.started;
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       yield* wrapper.exited(129);
       yield* drain();
       expect((yield* regent.show(thread.id)).mode).toBe("headless");
@@ -301,7 +300,7 @@ describe("a hook's or an agent's regent detach", () => {
       expect(
         (yield* asHook.detach({ thread: { ref: thread.id }, force: true })).detached,
       ).toMatchObject({ outcome: "closing" });
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
     }).pipe(Effect.scoped),
   );
 
@@ -442,7 +441,7 @@ describe("a TUI whose Rex block was closed", () => {
       yield* TestClock.adjust("2 seconds");
       yield* drain();
       expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("human");
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
 
       // The wrapper hung up the TUI, as Rex would have a minute later.
       yield* wrapper.exited(129);

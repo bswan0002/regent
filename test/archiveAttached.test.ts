@@ -56,7 +56,7 @@ describe("the user's regent archive of an attached Thread", () => {
         .run(["archive", thread.id], { cwd: alpha })
         .pipe(Effect.forkScoped);
 
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       const closing = yield* regent.show(thread.id);
       expect(closing.attach?.closingBy).toBe("human");
       expect(closing.archivedAt).toBeNull();
@@ -97,7 +97,7 @@ describe("the user's regent archive of an attached Thread", () => {
         .archive({ thread: { ref: lead.id } })
         .pipe(Effect.forkScoped);
 
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       expect((yield* regent.show(lead.id)).archivedAt).toBeNull();
       yield* wrapper.exited(0);
       const { archived, detached } = yield* Fiber.join(archiving);
@@ -164,7 +164,7 @@ describe("the user's regent archive of an attached Thread", () => {
         .archive({ thread: { ref: lead.id } })
         .pipe(Effect.forkScoped);
 
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       yield* Deferred.await(snapshotRead);
       // A change to the fleet that leaves the archive's wait as it was.
       yield* verbs.human.rename({ thread: { ref: lead.id }, name: "boss" });
@@ -193,7 +193,7 @@ describe("the user's regent archive of an attached Thread", () => {
         .archive({ thread: { ref: thread.id } })
         .pipe(Effect.flip, Effect.forkScoped);
 
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       // The wrapper never reports its TUI's exit.
       yield* TestClock.adjust("30 seconds");
       const error = yield* Fiber.join(archiving);
@@ -248,7 +248,7 @@ describe("the user's regent archive of an attached Thread", () => {
         const archiving = yield* verbs.human
           .archive({ thread: { ref: thread.id }, ifIdle: true })
           .pipe(Effect.forkScoped);
-        expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+        yield* wrapper.closed;
         yield* wrapper.exited(0);
         expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
       }).pipe(Effect.scoped),
@@ -269,7 +269,7 @@ describe("the user's regent archive of an attached Thread", () => {
       const archiving = yield* verbs.human
         .archive({ thread: { ref: thread.id }, ifIdle: true, force: true })
         .pipe(Effect.forkScoped);
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       yield* wrapper.exited(0);
       expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
       expect((yield* regent.show(thread.id)).archivedAt).not.toBeNull();
@@ -288,7 +288,7 @@ describe("the user's regent archive of an attached Thread", () => {
       const archiving = yield* verbs.human
         .archive({ thread: { ref: thread.id }, ifIdle: true })
         .pipe(Effect.forkScoped);
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       yield* wrapper.exited(0);
       expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
       expect((yield* regent.show(thread.id)).archivedAt).not.toBeNull();
@@ -320,7 +320,7 @@ describe("an agent's regent archive of an attached descendant", () => {
       const archiving = yield* asParent
         .archive({ thread: { ref: child.id }, force: true })
         .pipe(Effect.forkScoped);
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       expect((yield* regent.show(child.id)).attach?.closingBy).toBe("agent");
       yield* wrapper.exited(0);
       expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
@@ -361,7 +361,7 @@ describe("a hook's regent archive of an attached Thread", () => {
       const archiving = yield* asHook
         .archive({ thread: { ref: thread.id }, ifIdle: true, force: true })
         .pipe(Effect.forkScoped);
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("hook:hand");
       yield* wrapper.exited(0);
       expect((yield* Fiber.join(archiving)).archived.outcome).toBe("archived");
@@ -459,7 +459,7 @@ describe("an attached descendant under a failed workspace", () => {
       yield* pi.humanTypes;
 
       yield* fail;
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       expect((yield* regent.show(kid.id)).attach?.closingBy).toBe("daemon");
       // The TUI closes mid-turn: an archived Thread gets no continuation.
       yield* wrapper.exited(0);

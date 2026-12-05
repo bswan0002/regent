@@ -782,7 +782,7 @@ describe("the follow-the-parent recipe, end to end", () => {
 
         // The user closes the implementor: post-parent-detach closes the reviewer too.
         yield* leadTui.exited(0);
-        expect(yield* reviewTui.instruction).toEqual({ instruction: "close" });
+        yield* reviewTui.closed;
         yield* reviewTui.exited(129);
         yield* drain();
         expect((yield* regent.show(review.thread.id)).mode).toBe("headless");
