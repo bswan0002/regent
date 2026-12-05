@@ -33,8 +33,8 @@ const CAUSE_RULES: ReadonlyArray<readonly [DueCause, DueRule]> = [
   ["session-lost", "behind-turn"],
   // #635: a turn open at a late settle's verdict is a new process's, and its end delivers.
   ["process-exited", "idle"],
-  ["resumed-after-loss", "no-turn"],
-  ["detached", "no-turn"],
+  ["resumed-after-loss", "past-under-way"],
+  ["detached", "past-under-way"],
 ];
 
 const IDLE: Standing = {
@@ -147,14 +147,14 @@ const ANSWERS: ReadonlyArray<{
     what: "a scheduled delivery starts a new process itself",
   },
   {
-    rule: "no-turn",
+    rule: "past-under-way",
     standing: { underWay: true },
     answer: DELIVER,
     ticket: "#413",
     what: "after a loss or a detach, a delivery scheduled before it still reads as under way, and what waits goes",
   },
   {
-    rule: "no-turn",
+    rule: "past-under-way",
     standing: { turnOpen: true, underWay: true },
     answer: wait("turn-open"),
     ticket: "#635",

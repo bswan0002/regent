@@ -34,8 +34,11 @@ interface Rule {
 
 export const DUE_RULES = {
   idle: { openTurn: "holds", underWay: "holds" },
-  /** A delivery scheduled before a loss or a detach still reads as under way, and does not hold. */
-  "no-turn": { openTurn: "holds", underWay: "ignored" },
+  /**
+   * What waits gets past a delivery under way, not past an open turn. A delivery scheduled before
+   * a loss or a detach still reads as under way, and does not hold; a turn open since does.
+   */
+  "past-under-way": { openTurn: "holds", underWay: "ignored" },
   "turn-holds-one-while-idle": { openTurn: "holds-one-while-idle", underWay: "holds" },
   "one-while-idle": { openTurn: "holds-one-while-idle", underWay: "holds-one-while-idle" },
   /** The process that holds the turn queues the prompt behind it. */
@@ -124,12 +127,12 @@ export const DUE_CAUSES = {
     tickets: ["#413", "#635"],
   },
   "resumed-after-loss": {
-    rule: "no-turn",
+    rule: "past-under-way",
     why: "A crash or exit cut deliveries on their way and no continuation is due: a delivery scheduled before the loss still reads as under way. A turn open at a late settle's verdict is a new process's: its end delivers. The caller chooses which Messages it put back stay waiting.",
     tickets: ["#13", "#413", "#635"],
   },
   detached: {
-    rule: "no-turn",
+    rule: "past-under-way",
     why: "The TUI is gone, so the detach cut its turn, and a delivery the TUI never took is still scheduled. A turn open at a late settle's verdict is a new process's, started by that delivery: its end delivers.",
     tickets: ["#414", "#635"],
   },
