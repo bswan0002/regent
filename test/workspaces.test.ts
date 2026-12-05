@@ -1479,12 +1479,11 @@ describe("a workspace that cannot be made archives as regent archive does (#620)
         const shown = yield* regent.show(id);
         expect(shown.archivedAt).not.toBeNull();
         expect(shown.workspace).toMatchObject({ state: "failed" });
-        // Every Message waiting for it failed, as an archive fails its inbox.
-        const sinceUnarchive = shown.recentMessages.filter(
-          (m) => m.body !== "Work in your own checkout.",
-        );
-        expect(sinceUnarchive.length).toBeGreaterThan(0);
-        for (const message of sinceUnarchive) expect(message.status).toBe("failed");
+        // The user's Message and the child's question, waiting for it, failed as an archive's do.
+        const statusOf = (body: string) =>
+          shown.recentMessages.find((m) => m.body.includes(body))?.status;
+        expect(statusOf("Then add tests.")).toBe("failed");
+        expect(statusOf("Which branch?")).toBe("failed");
         expect(shown.deliveringIds).toEqual([]);
         // Its child went with it, and the child's Request and question ended.
         const kidShown = yield* regent.show(kid.thread.id);

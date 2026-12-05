@@ -132,8 +132,8 @@ import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { closeTui, endWaiting } from "../attach/detach.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import type { RequestedBy } from "../attach/operations.ts";
-import { liveDescendants, refuseUnlessDescendant } from "./tree.ts";
-import { archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
+import { refuseUnlessDescendant } from "./tree.ts";
+import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { attachedAgentBlock } from "../attach/agentAttach.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import { ThreadUnsettled } from "./unsettled.ts";
@@ -1611,13 +1611,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
               );
             }
-            const below = yield* liveDescendants(sql, threadId);
-            const order: Array<ThreadRow> = [];
-            for (const child of below) {
-              const childRow = yield* threadById(child.thread_id);
-              if (childRow !== undefined) order.push(childRow);
-            }
-            order.push(row);
+            const order = yield* archiveOrder(sql, row, threadById);
             if (payload.ifIdle === true) {
               const busy = yield* busyWork(
                 order,

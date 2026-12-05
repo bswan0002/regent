@@ -52,15 +52,19 @@ export const subtreeLocks = (sql: SqlClient.SqlClient, threadId: string) =>
     Effect.map((rows) => [threadId, ...rows.map((thread) => thread.thread_id)]),
   );
 
-/** `root`'s live descendants, each child before its parent, then `root`: the archive's order. */
-export const archiveOrder = Effect.fn("archive.archiveOrder")(function* (
+/**
+ * `root`'s live descendants, each child before its parent, then `root`: the archive's order.
+ * `read` loads each descendant's row, so a caller gets back rows of its own type.
+ */
+export const archiveOrder = Effect.fn("archive.archiveOrder")(function* <R extends ArchiveRow, E>(
   sql: SqlClient.SqlClient,
-  root: ArchiveRow,
+  root: R,
+  read: (threadId: string) => Effect.Effect<R | undefined, E>,
 ) {
-  const order: Array<ArchiveRow> = [];
+  const order: Array<R> = [];
   for (const child of yield* liveDescendants(sql, root.thread_id)) {
-    const rows = yield* sql<ArchiveRow>`SELECT * FROM threads WHERE thread_id = ${child.thread_id}`;
-    if (rows[0] !== undefined) order.push(rows[0]);
+    const row = yield* read(child.thread_id);
+    if (row !== undefined) order.push(row);
   }
   order.push(root);
   return order;

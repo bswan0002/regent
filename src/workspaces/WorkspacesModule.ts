@@ -298,14 +298,16 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             if (row === undefined || row.workspace_state !== "creating") return {};
             if (payload.outcome === "failed") {
               const reason = `Could not create the workspace for ${label(row)}: ${payload.reason}`;
-              const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
-              yield* stage([newEvent(WorkspaceFailed, { threadId, reason }), ...failed.events]);
               // Archived while it was being made: that archive already ended the rest.
-              if (row.archived_at !== null) return { effects: failed.effects };
+              const order = row.archived_at === null ? yield* archiveOrder(sql, row, rowOf) : [];
+              const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
+              // Staged before the cascade, so it finds the Request already failed for its reason.
+              yield* stage([newEvent(WorkspaceFailed, { threadId, reason }), ...failed.events]);
+              if (order.length === 0) return { effects: failed.effects };
               const archived = yield* archiveSubtree(sql, {
                 commandId,
                 now,
-                order: yield* archiveOrder(sql, row),
+                order,
                 root: row,
                 rootReason: `${label(row)} was archived before it replied: its workspace could not be made.`,
               });
