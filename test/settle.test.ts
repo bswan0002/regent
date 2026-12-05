@@ -250,6 +250,67 @@ describe("settling after a process exit", () => {
   );
 
   it.effect(
+    "a verdict after a new process opened a turn delivers nothing until that turn ends (#635)",
+    () =>
+      Effect.gen(function* () {
+        // The harness's record answers once the new process has opened its turn.
+        let beforeVerdict: Effect.Effect<void> = Effect.void;
+        const daemon = yield* setupAttach({
+          settle: () => Effect.suspend(() => beforeVerdict).pipe(Effect.as("unread" as const)),
+        });
+        const { thread, process } = yield* daemon.idleThread;
+        yield* process.startTurn;
+        yield* process.handled;
+        yield* daemon.world.verbs.human.send({
+          to: { ref: thread.id },
+          body: "S1.",
+          mode: "steer",
+        });
+        yield* daemon.world.drain();
+        // The exit expires this approval, so the turn it cuts waits for the user, not a continuation.
+        yield* process.requestApproval({
+          requestId: "toolu_1",
+          tool: "Write",
+          input: { file_path: "/tmp/out.txt", content: "hi" },
+          title: "pi wants to write out.txt",
+        });
+        yield* process.handled;
+        yield* daemon.world.drain();
+        // S2's effect is claimed, and its write waits before its send.
+        daemon.fake.holdNextWrites(1, "before-send");
+        yield* daemon.world.verbs.human.send({
+          to: { ref: thread.id },
+          body: "S2.",
+          mode: "steer",
+        });
+        yield* daemon.fake.writeHeld;
+        yield* daemon.world.verbs.human.send({ to: { ref: thread.id }, body: "Then this." });
+
+        // S2 is claimed, so it outlives the exit: its write finds the lease gone, and its retry
+        // starts a new process, which opens a turn before the verdict on S1.
+        yield* process.exit(1);
+        yield* process.released;
+        beforeVerdict = Effect.gen(function* () {
+          const next = daemon.fake.latest;
+          yield* next.startTurn;
+          yield* next.handled;
+        });
+        yield* daemon.fake.releaseWrites;
+        yield* daemon.world.drain({ advance: true });
+        expect(daemon.fake.processes).toHaveLength(2);
+        const next = daemon.fake.latest;
+        // Nothing reaches the new process behind its running turn.
+        expect(next.prompts).toEqual([expect.stringContaining("S2.")]);
+
+        yield* next.endTurn("completed", "Done.");
+        yield* next.handled;
+        yield* daemon.world.drain();
+        expect(next.prompts).toHaveLength(2);
+        expect(next.prompts[1]).toMatch(/S1\.[\s\S]*Then this\./);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
     "resends an unknown delivery marked as a possible repeat, and the timeline says so",
     () =>
       Effect.gen(function* () {

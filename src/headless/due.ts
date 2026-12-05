@@ -34,11 +34,12 @@ interface Rule {
 
 export const DUE_RULES = {
   idle: { openTurn: "holds", underWay: "holds" },
+  /** A delivery scheduled before a loss or a detach still reads as under way, and does not hold. */
+  "no-turn": { openTurn: "holds", underWay: "ignored" },
   "turn-holds-one-while-idle": { openTurn: "holds-one-while-idle", underWay: "holds" },
   "one-while-idle": { openTurn: "holds-one-while-idle", underWay: "holds-one-while-idle" },
   /** The process that holds the turn queues the prompt behind it. */
   "behind-turn": { openTurn: "ignored", underWay: "holds" },
-  regardless: { openTurn: "ignored", underWay: "ignored" },
 } as const satisfies Record<string, Rule>;
 
 export type DueRule = keyof typeof DUE_RULES;
@@ -112,23 +113,20 @@ export const DUE_CAUSES = {
     why: "A start found the Thread's session lost, and the Thread moved on from it or it was replaced: no process holds a turn. A Thread on hold is never replaced.",
     tickets: ["#14", "#634"],
   },
-  // Keeps today's rule, which never reads the open turn: #635 decides it.
   "process-exited": {
-    rule: "behind-turn",
-    why: "A process exited with nothing to continue: the exit cut its turn. The caller chooses which Messages it put back stay waiting.",
-    tickets: ["#413"],
+    rule: "idle",
+    why: "A process exited with nothing to continue: the exit cut its turn. A turn open at a late settle's verdict is a new process's, started by a delivery the exit left scheduled: its end delivers (#635). The caller chooses which Messages it put back stay waiting.",
+    tickets: ["#413", "#635"],
   },
-  // Keeps today's rule, which never reads the open turn: #635 decides it.
   "resumed-after-loss": {
-    rule: "regardless",
-    why: "A crash or exit cut deliveries on their way and no continuation is due: a delivery scheduled before the loss still reads as under way. The caller chooses which Messages it put back stay waiting.",
-    tickets: ["#13", "#413"],
+    rule: "no-turn",
+    why: "A crash or exit cut deliveries on their way and no continuation is due: a delivery scheduled before the loss still reads as under way. A turn open at a late settle's verdict is a new process's: its end delivers (#635). The caller chooses which Messages it put back stay waiting.",
+    tickets: ["#13", "#413", "#635"],
   },
-  // Keeps today's rule, which never reads the open turn: #635 decides it.
   detached: {
-    rule: "regardless",
-    why: "The TUI is gone, so the detach cut its turn, and a delivery the TUI never took is still scheduled.",
-    tickets: ["#414"],
+    rule: "no-turn",
+    why: "The TUI is gone, so the detach cut its turn, and a delivery the TUI never took is still scheduled. A turn open at a late settle's verdict is a new process's, started by that delivery: its end delivers (#635).",
+    tickets: ["#414", "#635"],
   },
 } as const satisfies Record<string, CauseEntry>;
 
