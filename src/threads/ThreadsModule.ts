@@ -1222,12 +1222,32 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               harness: payload.harness,
               model: payload.model,
               permissionMode: payload.permissionMode,
+              isolation: payload.isolation,
             },
             overridesBy: caller === undefined ? "human" : "agent",
             parent: undefined,
           });
-          yield* stage([newEvent(ThreadCreated, planned.created)]);
-          return { result: planned.result };
+          if (home.project === undefined && payload.isolation === "isolated") {
+            return yield* reject(
+              `${NO_PROVIDER}, so it can only run in this directory. Leave isolation out, or ask for shared.`,
+            );
+          }
+          const isolated =
+            planned.isolation !== "isolated"
+              ? undefined
+              : home.project === undefined
+                ? stillShared(planned, `${NO_PROVIDER}, so the Thread runs in this directory.`)
+                : yield* planIsolated({ project: home.project, caller, planned });
+          yield* stage([newEvent(ThreadCreated, isolated?.created ?? planned.created)]);
+          return {
+            effects: isolated?.effect === undefined ? [] : [isolated.effect],
+            result: {
+              ...(isolated?.result ?? planned.result),
+              ...(isolated?.workspace.note === undefined
+                ? {}
+                : { workspaceNote: isolated.workspace.note }),
+            },
+          };
         }),
       ),
       [THREAD_DELEGATE]: command(ThreadDelegate, ({ threadId, payload, hook }, { now }) =>

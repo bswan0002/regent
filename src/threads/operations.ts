@@ -243,6 +243,14 @@ export const CreateResult = Schema.Struct({
 });
 export type CreateResult = typeof CreateResult.Type;
 
+/** What `thread.create` returns: the new Thread, with a note on its workspace when it has one. */
+const NewThreadResult = Schema.Struct({
+  ...CreateResult.fields,
+  /** For an isolated Thread (#720): what its branch starts from, or why it shares a directory. */
+  workspaceNote: Schema.optionalKey(Schema.String),
+});
+export type NewThreadResult = typeof NewThreadResult.Type;
+
 export const ThreadCreate = commandOperation(THREAD_CREATE, {
   payload: Schema.Struct({
     ...Where,
@@ -252,6 +260,7 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
     permissionMode: Schema.optionalKey(PermissionMode),
     /** The role to start from. Defaults to `general`. */
     role: Schema.optionalKey(Schema.String),
+    isolation: Schema.optionalKey(Isolation),
     /**
      * The agent creating the Thread, from its shell. Its settings cap the new Thread's and its
      * role's `overridable` list limits the fields above. Absent: the user, uncapped.
@@ -263,7 +272,7 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
      */
     attach: Schema.optionalKey(Schema.Boolean),
   }),
-  result: CreateResult,
+  result: NewThreadResult,
 });
 
 /** The workspace a delegate's child works in. */
