@@ -487,12 +487,14 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   /**
    * Work that waits for the live adapter of a running attach: a continuation for the turn the
    * attach cut off, or else the Messages waiting in the inbox. The caller has staged the running
-   * attach and its adapter. `takesOver`: the adapter replaces one that left mid-turn.
+   * attach and its adapter, and says which go-live this is: `attach-started-live`, an attach that
+   * starts with its adapter already registered, or `adapter-live`, an adapter that registers on a
+   * running attach and may take over from one that left mid-turn (#284).
    */
   const onceLive = Effect.fn("AttachModule.onceLive")(function* (
     commandId: string,
     row: Phase.AttachmentRow,
-    takesOver: boolean,
+    cause: "attach-started-live" | "adapter-live",
   ) {
     const continuing = row.cut_turn_id !== null && row.continued === 0;
     if (continuing) {
@@ -507,19 +509,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         return continued.effects;
       }
     }
-    // A TUI regent can't steer gets nothing while its turn runs, as a send to it waits: Claude
-    // Code would take a push into that turn, not run it as the next (#553). The turn's end
-    // delivers what waits. An adapter reconnecting after a daemon restart lands here mid-turn.
-    // A Stop lost while the daemon was down leaves the turn open: recovery reads its end from the
-    // transcript, and that end delivers (`../headless/attachedRecovery.ts`, #560).
-    // Nor does it get one past a delivery under way, unsettled after a restart: the restart's
-    // check settles it and delivers what waits (`../headless/attachedRecovery.ts`, #633).
-    const thread = yield* threadById(row.thread_id);
-    const steers = options.harnesses.get(thread?.harness ?? "")?.steersWhileAttached === true;
-    const waitsForTurnEnd = !steers && (yield* readModel.openTurn(row.thread_id)) !== undefined;
-    const next = waitsForTurnEnd
-      ? { events: [], effects: [] }
-      : yield* inbox.deliver(commandId, row.thread_id, { despiteUnderWay: steers && takesOver });
+    // The inbox decides whether what waits is due (`../headless/due.ts`): a TUI Regent can't
+    // steer gets nothing while its turn runs (#553), and any other adapter queues the prompt
+    // behind the turn. An adapter reconnecting after a daemon restart lands here mid-turn:
+    // recovery reads a Stop lost meanwhile from the transcript, settles what is under way, and
+    // that delivers (`../headless/attachedRecovery.ts`, #560, #633).
+    const next = yield* inbox.deliver(commandId, row.thread_id, { cause });
     yield* stage([...(continuing ? [newEvent(AttachContinued, {})] : []), ...next.events]);
     return next.effects;
   });
@@ -1034,7 +1029,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               ),
               ...layoutFailed,
             ]);
-            const next = yield* inbox.deliver(commandId, threadId, {});
+            const next = yield* inbox.deliver(commandId, threadId, { cause: "attach-called-off" });
             yield* stage(next.events);
             return { effects: next.effects };
           }
@@ -1263,7 +1258,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // The adapter can register before the start is recorded. This is the attach's first
           // go-live, so nothing is under way.
           if (row.adapter === null) return { effects: [watch] };
-          return { effects: [watch, ...(yield* onceLive(commandId, row, false))] };
+          return { effects: [watch, ...(yield* onceLive(commandId, row, "attach-started-live"))] };
         }),
       ),
       [ATTACH_EXITED]: command(AttachExited, ({ commandId, threadId, payload }, { now }) =>
@@ -1323,7 +1318,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (row.status !== "running" || row.adapter !== null) return {};
           // This adapter may take over from one that left mid-turn (a pi session switch), whose
           // steer can still be under way (#284).
-          return { effects: yield* onceLive(commandId, row, true) };
+          return { effects: yield* onceLive(commandId, row, "adapter-live") };
         }),
       ),
       [ADAPTER_GONE]: command(AdapterGone, ({ threadId, payload }) =>
