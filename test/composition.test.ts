@@ -3,8 +3,10 @@
  * order, so tests exercise the daemon shape that ships.
  */
 import { describe, expect, it } from "@effect/vitest";
-// @effect-diagnostics nodeBuiltinImport:off -- The test joins real database and socket paths.
+// @effect-diagnostics nodeBuiltinImport:off -- The test joins real database and socket paths, and reads the source tree.
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as NodeURL from "node:url";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import { composeDaemon, moduleList, productionPorts } from "../src/daemon/composition.ts";
@@ -42,6 +44,33 @@ const build = (factories: ReadonlyArray<ModuleFactory>) =>
     return modules;
   });
 
+const root = NodePath.join(import.meta.dirname, "..");
+
+/** Read from the tree, so a new `operations.ts` counts before the catalogue imports it. */
+const declaredOperations = Effect.promise(async () => {
+  const files = [
+    ...NodeFS.globSync("src/**/operations.ts", { cwd: root }),
+    "src/adapters/adapterEvent.ts",
+  ];
+  const declared = await Promise.all(
+    files.map(async (file) => {
+      const exports: Record<string, unknown> = await import(
+        NodeURL.pathToFileURL(NodePath.join(root, file)).href
+      );
+      return Object.values(exports).filter(isOperation);
+    }),
+  );
+  return declared.flat();
+});
+
+const isOperation = (value: unknown): value is { readonly kind: string; readonly name: string } =>
+  typeof value === "object" &&
+  value !== null &&
+  "kind" in value &&
+  (value.kind === "command" || value.kind === "query" || value.kind === "stream") &&
+  "name" in value &&
+  typeof value.name === "string";
+
 const namesOf = (factories: ReadonlyArray<ModuleFactory>) =>
   build(factories).pipe(Effect.map((modules) => modules.map((module) => module.name)));
 
@@ -69,6 +98,21 @@ describe("the test world", () => {
 });
 
 describe("the command catalogue", () => {
+  it.effect("lists every operation a module declares, and only those", () =>
+    Effect.gen(function* () {
+      const declared = yield* declaredOperations;
+      const listed: ReadonlyArray<unknown> = catalogue.operations;
+      const names = (operations: ReadonlyArray<{ readonly name: string }>) =>
+        operations.map((operation) => operation.name).toSorted();
+
+      expect(names(declared.filter((operation) => !listed.includes(operation)))).toEqual([]);
+      expect(
+        names(catalogue.operations.filter((operation) => !declared.includes(operation))),
+      ).toEqual([]);
+      expect(new Set(names(catalogue.operations)).size).toBe(catalogue.operations.length);
+    }),
+  );
+
   it.effect("declares an operation for every command, query, and stream production serves", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld();
