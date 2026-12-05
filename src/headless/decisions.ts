@@ -9,7 +9,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { RequestedBy } from "../attach/operations.ts";
+import type { AttachmentRow } from "../attach/phase.ts";
 import { eventDefinition } from "../engine/Event.ts";
 import type { NewEffect } from "../engine/Module.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
@@ -403,59 +403,8 @@ export interface ThreadRow {
   readonly layout: string | null;
 }
 
-/** An attach in progress or in place (ticket #9). The row goes when the Thread detaches. */
-export interface AttachmentRow {
-  readonly thread_id: string;
-  readonly attach_id: string;
-  /**
-   * `handoff`: the headless process is being stopped. `opening`: the layout is opening the TUI.
-   * `running`: the attached-run wrapper started the TUI.
-   */
-  readonly status: "handoff" | "opening" | "running";
-  /** The turn attach cut off, which the adapter continues once it connects. */
-  readonly cut_turn_id: string | null;
-  readonly continued: number;
-  /** The Rex block the TUI runs in, once the wrapper reports it. */
-  readonly block: string | null;
-  /** The live adapter's connection id, while one is registered. */
-  readonly adapter: string | null;
-  readonly created_at: number;
-  /**
-   * 1: the TUI joins the running headless process (Codex, ADR-0012). The Thread stays headless
-   * for delivery and its lease, so `attachment` leaves such a row out; `anyAttachment` has it.
-   */
-  readonly shared: number;
-  /**
-   * 1: asked while the Thread's headless start was pending, so it hands off once that start has
-   * made the session (#363). Until then the Thread stays headless, so `attachment` leaves it out.
-   */
-  readonly awaiting_session: number;
-  /** A shared attach's endpoint, once the headless process serves it. */
-  readonly endpoint: string | null;
-  /** A shared attach's wrapper token hash, and its TUI's pid and start time. */
-  readonly token_hash: string | null;
-  readonly pid: number | null;
-  readonly process_start: string | null;
-  readonly requested_by: RequestedBy;
-  /** The Rex block the attach was asked from. */
-  readonly origin: string | null;
-  readonly focus: number;
-  /** 1: `regent attach --here` runs the TUI, so no layout opens. */
-  readonly here: number;
-  /** The hook that asked for the attach, as a JSON principal, so its depth carries on. */
-  readonly hook: string | null;
-  /** Who asked `regent detach` to close the TUI, once one has. */
-  readonly closing_by: RequestedBy | null;
-  /** The hook that asked to close it, as a JSON principal. */
-  readonly closing_hook: string | null;
-  /**
-   * Why the layout failed while the headless process was still being stopped (#501): the
-   * handoff's end fails the attach with it.
-   */
-  readonly layout_failed: string | null;
-  /** 1: the layout ran to its end, so its pane is open (#534). */
-  readonly layout_opened: number;
-}
+/** An attach in progress or in place (ticket #9): the attach phase module owns its row. */
+export type { AttachmentRow };
 
 export const make = (sql: SqlClient.SqlClient) => {
   const readModel = ReadModel.make(sql);

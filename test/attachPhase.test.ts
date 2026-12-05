@@ -1,0 +1,240 @@
+/**
+ * The attach phase module (`src/attach/phase.ts`, #604), a pure table. Each row is a snapshot (an
+ * attach's row, the Thread's lease, the Thread's workspace state), the questions it answers yes
+ * to, and the process the attach watch follows. Every other question answers no. Each row names
+ * the ticket its rule came from. The socket-level attach tests cover the commands that ask.
+ */
+import { describe, expect, it } from "@effect/vitest";
+import * as Phase from "../src/attach/phase.ts";
+
+const QUESTIONS = {
+  waits: Phase.waits,
+  awaitsStart: Phase.awaitsStart,
+  awaitsWorkspace: Phase.awaitsWorkspace,
+  closing: Phase.closing,
+  claimed: Phase.claimed,
+  claimable: Phase.claimable,
+  opened: Phase.opened,
+  watchable: Phase.watchable,
+  closesWithBlock: Phase.closesWithBlock,
+  standsDown: Phase.standsDown,
+} satisfies Record<string, (s: Phase.AttachSnapshot) => boolean>;
+type Question = keyof typeof QUESTIONS;
+
+const ATTACH = "attach-1";
+
+const row = (fields: Partial<Phase.AttachmentRow>): Phase.AttachmentRow => ({
+  thread_id: "thread-1",
+  attach_id: ATTACH,
+  status: "handoff",
+  cut_turn_id: null,
+  continued: 0,
+  block: null,
+  adapter: null,
+  created_at: 0,
+  shared: 0,
+  awaiting_session: 0,
+  endpoint: null,
+  token_hash: null,
+  pid: null,
+  process_start: null,
+  requested_by: "human",
+  origin: null,
+  focus: 1,
+  here: 0,
+  hook: null,
+  closing_by: null,
+  closing_hook: null,
+  layout_failed: null,
+  layout_opened: 0,
+  ...fields,
+});
+
+/** The headless process's lease, with its launch token, as before a handoff. */
+const headlessLease: Phase.PhaseLease = {
+  holder_kind: "headless",
+  generation: "headless-1",
+  pid: 10,
+  process_start: "headless-start",
+  token_hash: "headless-token",
+};
+/** The lease an attach takes at its handoff's end: no process yet (pid 0). */
+const handedOffLease: Phase.PhaseLease = {
+  holder_kind: "attached",
+  generation: ATTACH,
+  pid: 0,
+  process_start: "",
+  token_hash: null,
+};
+/** The lease once a wrapper claims the attach (`attach.wrapper-ready`). */
+const wrapperLease: Phase.PhaseLease = {
+  holder_kind: "attached",
+  generation: ATTACH,
+  pid: 42,
+  process_start: "wrapper-start",
+  token_hash: "wrapper-token",
+};
+/** The lease once the TUI runs (`attach.started`). */
+const tuiLease: Phase.PhaseLease = { ...wrapperLease, pid: 43, process_start: "tui-start" };
+
+interface Row {
+  readonly name: string;
+  readonly snapshot: Phase.AttachSnapshot;
+  readonly yes: ReadonlyArray<Question>;
+  readonly watches?: Phase.WatchedProcess;
+}
+
+const snap = (
+  attach: Partial<Phase.AttachmentRow>,
+  lease: Phase.PhaseLease | undefined,
+  workspaceState: string | null = "ready",
+): Phase.AttachSnapshot => ({ attach: row(attach), lease, workspaceState });
+
+const ROWS: ReadonlyArray<Row> = [
+  {
+    name: "#363: asked while the headless start was pending, it waits for that start's session",
+    snapshot: snap({ awaiting_session: 1 }, headlessLease),
+    yes: ["waits", "awaitsStart"],
+  },
+  {
+    name: "#363: a waiting attach's layout ran, and its pane waits too",
+    snapshot: snap({ awaiting_session: 1, layout_opened: 1 }, headlessLease),
+    yes: ["waits", "awaitsStart", "opened"],
+  },
+  {
+    name: "#581: asked while its workspace is being made, it waits for the workspace",
+    snapshot: snap({ awaiting_session: 1 }, undefined, "creating"),
+    yes: ["waits", "awaitsWorkspace"],
+  },
+  {
+    name: "#581: its workspace made, it waits for the effect that resumes it, as for a start",
+    snapshot: snap({ awaiting_session: 1 }, undefined, "ready"),
+    yes: ["waits", "awaitsStart"],
+  },
+  {
+    name: "#581: a shared attach waits for its workspace too, before its process serves",
+    snapshot: snap({ status: "opening", shared: 1, awaiting_session: 1 }, undefined, "creating"),
+    yes: ["waits", "awaitsWorkspace"],
+  },
+  {
+    name: "#581: closed while it waited for its workspace",
+    snapshot: snap({ awaiting_session: 1, closing_by: "human" }, undefined, "creating"),
+    yes: ["waits", "awaitsWorkspace", "closing"],
+  },
+  {
+    name: "#521: the headless process's launch token claims nothing before the handoff ends",
+    snapshot: snap({}, headlessLease),
+    yes: [],
+  },
+  {
+    name: "#501: a handoff whose layout's wrapper joined stands down when called off",
+    snapshot: snap({ here: 1 }, headlessLease),
+    yes: ["opened", "standsDown"],
+  },
+  {
+    name: "#501: closed during the handoff, it stands down still",
+    snapshot: snap({ here: 1, closing_by: "agent" }, headlessLease),
+    yes: ["opened", "standsDown", "closing"],
+  },
+  {
+    name: "#534: a handoff whose layout ran has its pane open",
+    snapshot: snap({ layout_opened: 1 }, headlessLease),
+    yes: ["opened"],
+  },
+  {
+    name: "#521: handed off and unclaimed, a wrapper may claim it, and the lease holds no process",
+    snapshot: snap({ status: "opening" }, handedOffLease),
+    yes: ["claimable"],
+    watches: { pid: 0, processStart: "" },
+  },
+  {
+    name: "#521: a wrapper claimed it, so the watch follows the wrapper until the TUI runs",
+    snapshot: snap({ status: "opening" }, wrapperLease),
+    yes: ["claimable", "claimed", "opened", "watchable"],
+    watches: { pid: 42, processStart: "wrapper-start" },
+  },
+  {
+    name: "#495: a running TUI closes with its block, and the watch follows the TUI",
+    snapshot: snap({ status: "running", block: "b1" }, tuiLease),
+    yes: ["claimable", "claimed", "opened", "watchable", "closesWithBlock"],
+    watches: { pid: 43, processStart: "tui-start" },
+  },
+  {
+    name: "#495: a TUI already closing does not close again with its block",
+    snapshot: snap({ status: "running", block: "b1", closing_by: "human" }, tuiLease),
+    yes: ["claimable", "claimed", "opened", "watchable", "closing"],
+    watches: { pid: 43, processStart: "tui-start" },
+  },
+  {
+    name: "ADR-0012: a shared attach no process serves yet is not claimable",
+    snapshot: snap({ status: "opening", shared: 1 }, headlessLease),
+    yes: [],
+  },
+  {
+    name: "ADR-0012: a shared attach its process serves is claimable",
+    snapshot: snap({ status: "opening", shared: 1, endpoint: "ws://e" }, headlessLease),
+    yes: ["claimable"],
+  },
+  {
+    // `claimed` and the restart watch disagree here: #646. Each keeps today's answer.
+    name: "#521, #646: a shared attach a wrapper claimed is claimed, yet not watched after a restart",
+    snapshot: snap(
+      {
+        status: "opening",
+        shared: 1,
+        endpoint: "ws://e",
+        token_hash: "wrapper-token",
+        pid: 42,
+        process_start: "wrapper-start",
+      },
+      headlessLease,
+    ),
+    yes: ["claimable", "claimed", "opened"],
+    watches: { pid: 42, processStart: "wrapper-start" },
+  },
+  {
+    name: "ADR-0012: a running shared attach's watch follows the TUI its row records",
+    snapshot: snap(
+      {
+        status: "running",
+        shared: 1,
+        endpoint: "ws://e",
+        token_hash: "wrapper-token",
+        pid: 43,
+        process_start: "tui-start",
+      },
+      headlessLease,
+    ),
+    yes: ["claimable", "claimed", "opened", "watchable", "closesWithBlock"],
+    watches: { pid: 43, processStart: "tui-start" },
+  },
+];
+
+describe("the attach phase", () => {
+  it.each(ROWS)("$name", ({ snapshot, yes, watches }) => {
+    const answers = Object.fromEntries(
+      Object.entries(QUESTIONS).map(([question, ask]) => [question, ask(snapshot)]),
+    );
+    const expected = Object.fromEntries(
+      Object.keys(QUESTIONS).map((question) => [question, yes.includes(question as Question)]),
+    );
+    expect(answers).toEqual(expected);
+    expect(Phase.watchedProcess(snapshot)).toEqual(watches);
+  });
+
+  it("never waits for its workspace and its start at once", () => {
+    for (const { snapshot } of ROWS) {
+      expect(Phase.awaitsStart(snapshot) && Phase.awaitsWorkspace(snapshot)).toBe(false);
+      expect(Phase.waits(snapshot)).toBe(
+        Phase.awaitsStart(snapshot) || Phase.awaitsWorkspace(snapshot),
+      );
+    }
+  });
+
+  it("knows a workspace is being made only while it is created (#581)", () => {
+    expect(Phase.workspaceBeingMade("creating")).toBe(true);
+    for (const state of ["ready", "failed", "removing", "removed", "kept", null]) {
+      expect(Phase.workspaceBeingMade(state)).toBe(false);
+    }
+  });
+});
