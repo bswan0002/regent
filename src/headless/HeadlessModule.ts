@@ -1208,7 +1208,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         return { effects: resumed.effects };
       }
     }
-    // A scheduled delivery starts a new process itself: the inbox waits for it.
     const next = yield* inbox.deliver(commandId, threadId, {
       cause: "process-exited",
       ...(holdBack === undefined ? {} : { holdBack }),

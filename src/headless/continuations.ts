@@ -219,7 +219,6 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       }
       if (!resends) return NOTHING();
     }
-    // A delivery scheduled before the loss still reads as under way: what waits goes regardless.
     const next = yield* inbox.deliver(commandId, threadId, {
       cause: "resumed-after-loss",
       ...(holdBack === undefined ? {} : { holdBack }),

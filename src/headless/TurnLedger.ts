@@ -530,7 +530,6 @@ export const make = (
       yield* stage(yield* inbox.hold(threadId));
       return { effects };
     }
-    // The inbox reads, after these stages, whether another turn is still open.
     const next = yield* inbox.deliver(commandId, threadId, { cause: "turn-ended" });
     yield* stage(next.events);
     return { effects: [...effects, ...next.effects] };
