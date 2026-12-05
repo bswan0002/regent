@@ -443,6 +443,74 @@ describe("a headless pi Thread", () => {
     }).pipe(Effect.scoped),
   );
 
+  /**
+   * A Thread after turn "Start." with "Steer 1." sent and unread, and "Steer 2." scheduled behind
+   * it while the turn ran, then a Message, "Queued.", waiting behind both (#636). The worker is
+   * held in "Steer 1."'s write until `releaseWrites`, so "Steer 2." goes late, as a prompt.
+   */
+  const lateSteerBehindUnread = Effect.gen(function* () {
+    const fixture = yield* inTurn;
+    const { fake, verbs, drain, thread, process } = fixture;
+    fake.holdNextWrites(1, "after-send");
+    yield* verbs.human.send({ to: { ref: thread.id }, body: "Steer 1.", mode: "steer" });
+    yield* fake.writeHeld;
+    yield* verbs.human.send({ to: { ref: thread.id }, body: "Steer 2.", mode: "steer" });
+    yield* process.endTurn("completed");
+    yield* process.handled;
+    yield* drain({ held: 1 });
+    expect(
+      (yield* verbs.human.send({ to: { ref: thread.id }, body: "Queued." })).sent.outcome,
+    ).toBe("queued");
+    expect(process.steers.map((steer) => steer.text)).toEqual(["Steer 1."]);
+    return fixture;
+  });
+
+  /** Pi reads "Steer 1." in a turn of its own; what waits goes at that turn's end. */
+  const steerTurnDelivers = (fixture: Effect.Success<typeof lateSteerBehindUnread>) =>
+    Effect.gen(function* () {
+      const { drain, process } = fixture;
+      yield* process.startTurn;
+      yield* process.readSteer(process.steers[0]!.ref);
+      yield* process.endTurn("completed");
+      yield* process.handled;
+      yield* drain();
+      expect(process.prompts.at(-1)).toBe("Queued.");
+    });
+
+  it.effect("a late steer pi handled leaves what waits behind an unread steer (#636)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* lateSteerBehindUnread;
+      const { fake, regent, drain, thread, process } = fixture;
+      process.handlesPrompts = true;
+      yield* fake.releaseWrites;
+      yield* drain();
+      expect(process.prompts).toEqual(["Start.", "Steer 2."]);
+      const detail = yield* regent.show(thread.id);
+      expect(detail.recentMessages.find((m) => m.body === "Steer 2.")?.status).toBe("delivered");
+      expect(detail.recentMessages.find((m) => m.body === "Queued.")?.status).toBe("pending");
+
+      process.handlesPrompts = false;
+      yield* steerTurnDelivers(fixture);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a late steer that failed leaves what waits behind an unread steer (#636)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* lateSteerBehindUnread;
+      const { fake, regent, drain, thread, process } = fixture;
+      // Exactly "Steer 2."'s five attempts fail.
+      fake.failNextWrites(5, "before-send");
+      yield* fake.releaseWrites;
+      yield* drain({ advance: true });
+      const detail = yield* regent.show(thread.id);
+      expect(detail.recentMessages.find((m) => m.body === "Steer 2.")?.status).toBe("failed");
+      expect(detail.recentMessages.find((m) => m.body === "Queued.")?.status).toBe("pending");
+      expect(process.prompts).toEqual(["Start."]);
+
+      yield* steerTurnDelivers(fixture);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("follows the harness to a new session and keeps the old one", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, drain } = yield* setup();

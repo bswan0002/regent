@@ -16,9 +16,9 @@ import {
 const CAUSE_RULES: ReadonlyArray<readonly [DueCause, DueRule]> = [
   ["turn-ended", "idle"],
   ["interrupt-settled", "idle"],
-  // #636 decides whether a second delivery under way holds these two.
-  ["delivery-handled", "no-turn"],
-  ["delivery-failed", "no-turn"],
+  // #636: a second delivery under way holds these two, as it holds a drop.
+  ["delivery-handled", "idle"],
+  ["delivery-failed", "idle"],
   ["delivery-dropped", "idle"],
   ["delivery-settled", "idle"],
   ["wake-budget-reset", "idle"],
@@ -80,20 +80,6 @@ const ANSWERS: ReadonlyArray<{
     answer: wait("turn-open"),
     ticket: "#560",
     what: "a settle in a TUI that stays waits for a turn started since",
-  },
-  {
-    rule: "no-turn",
-    standing: { underWay: true },
-    answer: DELIVER,
-    ticket: "#283",
-    what: "a handled or failed delivery goes past a second under way (#636 decides it)",
-  },
-  {
-    rule: "no-turn",
-    standing: { turnOpen: true },
-    answer: wait("turn-open"),
-    ticket: "#4",
-    what: "a handled or failed delivery leaves what waits for the turn's end",
   },
   {
     rule: "turn-holds-one-while-idle",
@@ -258,6 +244,13 @@ describe("whether a delivery is due", () => {
   it.each(ANSWERS)("$rule: $what ($ticket)", ({ rule, standing, answer }) => {
     expect(decide(causeOf(rule), { ...IDLE, ...standing })).toEqual(answer);
   });
+
+  it.each(["delivery-handled", "delivery-failed"] as const)(
+    "%s waits behind a second delivery under way, whose end delivers (#636)",
+    (cause) => {
+      expect(decide(cause, { ...IDLE, underWay: true })).toEqual(wait("under-way"));
+    },
+  );
 
   it("asks every rule of an open turn, and of a delivery under way", () => {
     for (const rule of Object.keys(DUE_RULES) as ReadonlyArray<DueRule>) {
