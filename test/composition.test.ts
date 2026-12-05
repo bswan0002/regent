@@ -162,6 +162,7 @@ describe("the command catalogue", () => {
         "project.rename",
         "question.answer",
         "thread.set",
+        "wait.cancel",
         "wake.budget.reset",
         "workspace.remove",
       ]);

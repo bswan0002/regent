@@ -75,6 +75,7 @@ const operations = [
   Workspaces.WorkspaceFind,
   Workspaces.WorkspaceSettled,
   Waits.WaitStart,
+  Waits.WaitCancel,
 ] as const;
 
 type Operations = (typeof operations)[number];

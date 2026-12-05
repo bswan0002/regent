@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import { WaitCancel } from "../waits/operations.ts";
 import { requireHuman } from "./CliHost.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { withDaemon } from "./threads.ts";
+import { shellVerbs } from "./threads.ts";
 
 const cancelCommand = Command.make("cancel", {
   waitId: Argument.String("wait-id").pipe(
@@ -25,9 +25,10 @@ const cancelCommand = Command.make("cancel", {
   Command.withHandler((flags) =>
     Effect.andThen(
       requireHuman("cancel a wait"),
-      withDaemon((daemon) =>
+      Effect.scoped(
         Effect.gen(function* () {
-          const result = yield* daemon.dispatch(WaitCancel, { waitId: flags.waitId });
+          const verbs = yield* shellVerbs;
+          const { result } = yield* verbs.command(WaitCancel, { waitId: flags.waitId });
           if (flags.json) return yield* printJson(result);
           yield* Console.log(
             result.status === "cancelling"

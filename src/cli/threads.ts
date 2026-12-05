@@ -390,7 +390,7 @@ export const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
  * The verbs module as this shell's speaker, or why this shell may not send, checked before the
  * daemon is started. Each verb connects, or starts the daemon, itself.
  */
-const shellVerbs = Effect.gen(function* () {
+export const shellVerbs = Effect.gen(function* () {
   const host = yield* CliHost;
   const identity = shellIdentity(host.env);
   if (identity.kind === "refused") {
