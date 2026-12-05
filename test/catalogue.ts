@@ -1,8 +1,7 @@
 /**
  * The operations clients call, by name: every operation in an `operations.ts` beside a module, and
- * the adapter event report. Tests look an operation up by name here; `composition.test.ts` checks
- * the list against what the modules declare and what the daemon registers. Commands only the
- * daemon's own effects and hooks send are declared beside their handlers and are not listed.
+ * the adapter event report. Commands only the daemon's own effects and hooks send are declared
+ * beside their handlers and are not listed.
  */
 import * as AdapterEvents from "../src/adapters/adapterEvent.ts";
 import * as Approvals from "../src/approvals/operations.ts";

@@ -46,10 +46,7 @@ const build = (factories: ReadonlyArray<ModuleFactory>) =>
 
 const root = NodePath.join(import.meta.dirname, "..");
 
-/**
- * Every operation a module declares for clients: each `operations.ts` under `src`, and the adapter
- * event report, which its adapters share. Read from the tree, so a new file is counted too.
- */
+/** Read from the tree, so a new `operations.ts` counts before the catalogue imports it. */
 const declaredOperations = Effect.promise(async () => {
   const files = [
     ...NodeFS.globSync("src/**/operations.ts", { cwd: root }),
