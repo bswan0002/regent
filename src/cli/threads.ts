@@ -48,6 +48,7 @@ import {
   Fleet,
   RECENT_HUMAN_PROMPT_MS,
   type ListResult,
+  type NewThreadResult,
   type SettleResult,
   RoleList,
   ThreadList,
@@ -355,6 +356,21 @@ const noProjectLine = (thread: ThreadView, subject: "It belongs" | "They belong"
       ]
     : [];
 
+/**
+ * Where `regent new`'s Thread works, as `regent delegate` reports a child's (#720). A Thread with no
+ * project runs where it was made, which its own line says.
+ */
+const workspaceLines = (thread: NewThreadResult) => {
+  const note = thread.workspaceNote === undefined ? "" : ` ${thread.workspaceNote}`;
+  if (thread.project === NO_PROJECT) {
+    return [...noProjectLine(thread), ...(note === "" ? [] : [note.trimStart()])];
+  }
+  const { path, provider, branch } = thread.workspace;
+  return [
+    `Workspace: ${path} (${provider === "shared" ? "shared" : "isolated"}${branch === null ? "" : `, branch ${branch}`}).${note}`,
+  ];
+};
+
 export const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
   const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
   return rows
@@ -482,6 +498,12 @@ const newCommand = Command.make("new", {
     ),
     Flag.optional,
   ),
+  isolation: Flag.Literals("isolation", Isolation.literals).pipe(
+    Flag.withDescription(
+      "shared: the project's directory. isolated: its own workspace, from the project's workspace provider (git-worktree unless configured); outside any project, refused. Defaults to the role's; from an agent's shell, only where the role lets it be overridden.",
+    ),
+    Flag.optional,
+  ),
   attach: Flag.Boolean("attach").pipe(
     Flag.withDescription(
       "Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts headless, and its TUI joins it. From an agent's shell, only while the agent is attached itself; otherwise nothing is created. Off by default.",
@@ -512,6 +534,7 @@ const newCommand = Command.make("new", {
             model: Option.getOrUndefined(flags.model),
             permissionMode: Option.getOrUndefined(flags.permissionMode),
             role: Option.getOrUndefined(flags.role),
+            isolation: Option.getOrUndefined(flags.isolation),
             message,
             attach: flags.attach ? { origin, ...(flags.here ? { here: true } : {}) } : undefined,
           }),
@@ -533,7 +556,7 @@ const newCommand = Command.make("new", {
         yield* Console.log(
           `Created Thread ${qualifiedName(thread)} (${thread.id}) from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
         );
-        for (const line of noProjectLine(thread)) yield* Console.log(line);
+        for (const line of workspaceLines(thread)) yield* Console.log(line);
         if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
         if (attached !== undefined && flags.here) {
           return yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, false));

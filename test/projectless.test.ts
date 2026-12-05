@@ -202,6 +202,38 @@ describe("addressing Threads outside any project", () => {
   );
 });
 
+describe("regent new from a role whose isolation is isolated, outside any project (#720)", () => {
+  it.effect("runs in that directory and says so; asking for isolated is refused", () =>
+    Effect.gen(function* () {
+      const { fixture, outside } = yield* setup({
+        roles: { apart: `isolation = "isolated"\n${HELPER}` },
+      });
+      const scratch = outside("scratch");
+      const made = yield* fixture.world.verbs.human.create({
+        where: { cwd: scratch },
+        role: "apart",
+      });
+      expect(made.thread).toMatchObject({
+        project: "~",
+        cwd: scratch,
+        workspace: { path: scratch, provider: "shared", state: "ready" },
+        workspaceNote:
+          "A Thread outside any project has no workspace provider, so the Thread runs in this directory.",
+      });
+
+      const refused = yield* rejected(
+        fixture.world.verbs.human.create({ where: { cwd: scratch }, isolation: "isolated" }),
+      );
+      expect(refused).toMatchObject({
+        error: {
+          message:
+            "A Thread outside any project has no workspace provider, so it can only run in this directory. Leave isolation out, or ask for shared.",
+        },
+      });
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("a Thread outside any project as parent", () => {
   it.effect("its child has no project and shares its directory; isolated is refused", () =>
     Effect.gen(function* () {

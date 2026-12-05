@@ -26,12 +26,12 @@ Regent never recreates a missing directory: the Thread waits for it, with an [at
 
 ## When a Thread gets its own workspace
 
-A Thread from `regent new` runs in the project's directory. A child gets one of two workspaces:
+A Thread gets one of two workspaces:
 
-- **Shared**. Its parent's workspace, where each sees the other's changes at once.
+- **Shared**. Its parent's workspace, or the project's directory for a Thread from `regent new`, where each sees the other's changes at once.
 - **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's.
 
-`regent delegate --isolation` chooses, and otherwise the child's role does. The built-in `general` role shares.
+`--isolation` on `regent new` or `regent delegate` chooses, and otherwise the Thread's role does. The built-in `general` role shares.
 
 The project's workspace provider decides how an isolated workspace is made. Set it with `workspace_provider` in the project file, or in a repo's `.regent.toml`:
 
@@ -43,7 +43,7 @@ The project's workspace provider decides how an isolated workspace is made. Set 
 
 ## When a workspace is made and removed
 
-An isolated [delegate](../reference/glossary.md#delegate) returns once its workspace exists. If it can't be made, the delegate fails. In a [batch](../reference/glossary.md#batch), only that task fails.
+`regent new` and an isolated [delegate](../reference/glossary.md#delegate) return once the workspace exists. If it can't be made, they fail. In a [batch](../reference/glossary.md#batch), only that task fails.
 
 Archiving a Thread removes its isolated workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an [attention item](./attention-and-inbox.md).
 
