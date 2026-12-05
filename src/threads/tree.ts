@@ -11,13 +11,10 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { CommandRejected } from "../engine/Module.ts";
+import type { ThreadRow } from "./row.ts";
+import { qualifiedName } from "./vocabulary.ts";
 
-export interface TreeThread {
-  readonly thread_id: string;
-  readonly project: string;
-  readonly name: string;
-  readonly parent: string | null;
-}
+export type TreeThread = Pick<ThreadRow, "thread_id" | "project" | "name" | "parent">;
 
 /**
  * The live (not archived) descendants of `root`, depth first with each child before its parent,
@@ -73,7 +70,7 @@ export const ancestorsOf = Effect.fn("tree.ancestorsOf")(function* (
 });
 
 /** A Thread as a refusal names it. */
-export type Named = Pick<TreeThread, "thread_id" | "project" | "name">;
+export type Named = Pick<ThreadRow, "thread_id" | "project" | "name">;
 
 /**
  * Refuses an agent's `verb` of `target` unless `target` is one of the agent's descendants. An agent
@@ -93,10 +90,11 @@ export const refuseUnlessDescendant = Effect.fn("tree.refuseUnlessDescendant")(f
     `;
     if (created.length > 0) return;
   }
-  const asker = `${agent.project}/${agent.name}`;
+  const asker = qualifiedName(agent);
+  const named = qualifiedName(target);
   return yield* new CommandRejected({
     reason: orCreated
-      ? `Thread ${target.project}/${target.name} is not a descendant of ${asker}, nor did ${asker} create it, so ${asker} cannot ${verb} it: an agent may ${verb} only the Threads it created, its own children, and their descendants.`
-      : `Thread ${target.project}/${target.name} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own children and their descendants.`,
+      ? `Thread ${named} is not a descendant of ${asker}, nor did ${asker} create it, so ${asker} cannot ${verb} it: an agent may ${verb} only the Threads it created, its own children, and their descendants.`
+      : `Thread ${named} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own children and their descendants.`,
   });
 });
