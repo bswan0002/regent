@@ -129,7 +129,6 @@ import {
 } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
-import { closeTui, endWaiting } from "../attach/detach.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import * as Phase from "../attach/phase.ts";
 import type { RequestedBy } from "../attach/operations.ts";
@@ -1064,15 +1063,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       const outgoing = (yield* Requests.openOutgoing(sql, id)).length;
       if (outgoing > 0)
         add("outgoing-requests", `waits on ${count(outgoing, "open Request")} it sent`);
-      const attached = yield* sql<{ readonly created_at: number }>`
-        SELECT created_at FROM attachments WHERE thread_id = ${id}
-      `;
-      if (attached[0] !== undefined && attachedIsBusy) add("attached", "is attached");
-      else if (attached[0] !== undefined && humanTypedSince !== undefined) {
+      const attached = (yield* phases.snapshot(id))?.attach;
+      if (attached !== undefined && attachedIsBusy) add("attached", "is attached");
+      else if (attached !== undefined && humanTypedSince !== undefined) {
         // A turn the human started in this TUI, and that was running since `humanTypedSince`.
         const typed = yield* sql`
           SELECT 1 FROM turns
-          WHERE thread_id = ${id} AND origin = 'human' AND started_at >= ${attached[0].created_at}
+          WHERE thread_id = ${id} AND origin = 'human' AND started_at >= ${attached.created_at}
             AND COALESCE(ended_at, started_at) >= ${humanTypedSince}
           LIMIT 1
         `;
@@ -1613,47 +1610,27 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 };
               }
             }
-            const ids = order.map((thread) => thread.thread_id);
-            const attachments = yield* sql<
-              Decisions.AttachmentRow & { readonly workspace_state: string | null }
-            >`
-              SELECT a.*, t.workspace_state FROM attachments a
-              JOIN threads t ON t.thread_id = a.thread_id
-              WHERE ${sql.in("a.thread_id", ids)}
-            `;
-            // An attach waiting for its workspace (#581) has no TUI to close: it ends now.
-            const waiting = closes
-              ? attachments.filter(
-                  (a) => a.awaiting_session === 1 && a.workspace_state === "creating",
-                )
-              : [];
-            yield* stage(
-              waiting.map((a) => ({
-                ...endWaiting(
-                  a,
-                  requestedBy,
-                  hook,
-                  "its Thread was archived before its TUI opened",
-                ),
-                threadId: a.thread_id,
-              })),
-            );
-            const attached = order.flatMap((thread) => {
-              const attachment = attachments.find(
-                (a) => a.thread_id === thread.thread_id && !waiting.includes(a),
-              );
-              return attachment === undefined ? [] : [{ thread, attachment }];
-            });
+            const attaches = (yield* Effect.forEach(order, (thread) =>
+              phases
+                .snapshot(thread.thread_id)
+                .pipe(Effect.map((s) => (s === undefined ? [] : [{ thread, s }]))),
+            )).flat();
+            // Each attach ends as `regent detach` ends it: one waiting for its workspace (#581) ends
+            // now, and any other's TUI is asked to close.
+            const endings = attaches.map((a) => ({
+              ...a,
+              ...Phase.end(
+                a.s,
+                { requestedBy, hook },
+                "its Thread was archived before its TUI opened",
+              ),
+            }));
+            const ofThread = (e: (typeof endings)[number]) =>
+              e.events.map((event) => ({ ...event, threadId: e.thread.thread_id }));
+            if (closes) yield* stage(endings.flatMap(ofThread));
+            const attached = closes ? endings.filter((e) => e.ending === "closing") : endings;
             const [first, ...rest] = attached;
             if (first !== undefined && closes) {
-              yield* stage(
-                attached.flatMap(({ thread, attachment }) =>
-                  closeTui(attachment, requestedBy, hook).map((event) => ({
-                    ...event,
-                    threadId: thread.thread_id,
-                  })),
-                ),
-              );
               const named = ({ thread }: (typeof attached)[number]) => ({
                 id: thread.thread_id,
                 thread: `${thread.project}/${thread.name}`,

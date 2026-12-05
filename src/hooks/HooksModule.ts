@@ -47,7 +47,7 @@ import {
   toItemView,
 } from "../attention/attention.ts";
 import { AttachRunning } from "../attach/AttachModule.ts";
-import { AttachEnded, attachViewOf, principalOf } from "../attach/detach.ts";
+import { AttachEnded, attachViewOf, principalOf } from "../attach/events.ts";
 import { HookAttach } from "../attach/operations.ts";
 import * as Phase from "../attach/phase.ts";
 import * as Config from "../config/Config.ts";

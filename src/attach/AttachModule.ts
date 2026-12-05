@@ -97,7 +97,7 @@ import * as Continuations from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
-import { encodePrincipal } from "./detach.ts";
+import { AttachClosing, AttachEnded, attachEnded, encodePrincipal } from "./events.ts";
 import {
   ADAPTER_DELIVERIES,
   AdapterDeliveries,
@@ -155,15 +155,7 @@ import { refuseUnlessDescendant } from "../threads/tree.ts";
 import { attachedAgentBlock } from "./agentAttach.ts";
 import * as Phase from "./phase.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
-import {
-  AttachAdapter,
-  AttachClosing,
-  AttachEnded,
-  attachEnded,
-  closeTui,
-  endWaiting,
-  detach,
-} from "./detach.ts";
+import { AttachAdapter, detach } from "./detach.ts";
 import {
   decodeLayout,
   type LayoutExecutor,
@@ -1039,14 +1031,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // A running wrapper hears it on `attach.instructions`, one still opening once its TUI
           // starts, and a handoff at its end, so the layout's late `--here` starts no attach of its
           // own. A yield whose wrapper waits stands down if it has not stopped the turn yet (#501).
-          // An attach waiting for its workspace (#581) has no pane yet: it ends now.
-          if (Phase.awaitsWorkspace(s)) {
-            yield* stage([
-              endWaiting(row, requestedBy, hook, "regent detach closed it before its TUI opened"),
-            ]);
-            return { result: result("closing") } satisfies Decision<DetachRequestResult>;
-          }
-          yield* stage(closeTui(row, requestedBy, hook));
+          // The module picks the ending: one waiting for its workspace (#581) ends now.
+          yield* stage(
+            Phase.end(s, { requestedBy, hook }, "regent detach closed it before its TUI opened")
+              .events,
+          );
           return {
             effects: standDown(commandId, s),
             result: result("closing"),

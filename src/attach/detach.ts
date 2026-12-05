@@ -8,87 +8,18 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
-import { type Decision, HookPrincipal, type NewEvent, stage } from "../engine/Module.ts";
+import { type Decision, stage } from "../engine/Module.ts";
 import type { Continuations } from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
 import type { Inbox } from "../headless/inbox.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
-import { DetachResult, EndedAttach, type HookAttach, RequestedBy } from "./operations.ts";
+import { attachEnded } from "./events.ts";
+import type { DetachResult } from "./operations.ts";
 
-// Attach's events that more than the attach module emits. Their projectors are the attach
-// module's.
-/** The attach is over: the Thread is headless again. */
-export const AttachEnded = eventDefinition("attach.ended", {
-  payload: Schema.Struct({ detail: Schema.String, attach: EndedAttach }),
-});
-/** `regent detach`, or an archive (#513), asked the wrapper to close the TUI. */
-export const AttachClosing = eventDefinition("attach.closing", {
-  payload: Schema.Struct({ requestedBy: RequestedBy, hook: Schema.optionalKey(HookPrincipal) }),
-});
-/**
- * Asks the wrapper to close the TUI, for `regent detach` and an archive (#513). An attach already
- * closing is left be, so asking again changes nothing (ADR-0015).
- */
-export const closeTui = (
-  row: { readonly closing_by: RequestedBy | null },
-  requestedBy: RequestedBy,
-  hook: HookPrincipal | undefined,
-): ReadonlyArray<NewEvent> =>
-  row.closing_by !== null
-    ? []
-    : [newEvent(AttachClosing, { requestedBy, ...(hook === undefined ? {} : { hook }) })];
 /** The Thread's live adapter changed: a connection id, or null when none is registered. */
 export const AttachAdapter = eventDefinition("attach.adapter", {
   payload: Schema.Struct({ connection: Schema.NullOr(Schema.String) }),
 });
-
-const PrincipalJson = Schema.fromJsonString(HookPrincipal);
-/** A hook principal as an attachment row stores it. */
-export const encodePrincipal = Schema.encodeSync(PrincipalJson);
-const decodePrincipal = Schema.decodeUnknownSync(PrincipalJson);
-export const principalOf = (stored: string | null): HookPrincipal | undefined =>
-  stored === null ? undefined : decodePrincipal(stored);
-
-/** The attach as a mode hook is told of it. */
-export const attachViewOf = (row: Decisions.AttachmentRow): HookAttach => ({
-  id: row.attach_id,
-  requestedBy: row.requested_by,
-  origin: row.origin,
-  block: row.block,
-});
-
-/** The event that ends `row`'s attach, saying which attach it was and who closed it. */
-export const attachEnded = (row: Decisions.AttachmentRow, detail: string): NewEvent => {
-  const hook = principalOf(row.closing_hook);
-  return newEvent(AttachEnded, {
-    detail,
-    attach: {
-      ...attachViewOf(row),
-      ran: row.status === "running",
-      detachedBy: row.closing_by,
-      ...(hook === undefined ? {} : { hook }),
-    },
-  });
-};
-
-/**
- * Ends an attach still waiting for its Thread's workspace (#581), for a detach or an archive: it
- * has no TUI to close yet. It reads as closed by `requestedBy`, as a closed TUI's end does.
- */
-export const endWaiting = (
-  row: Decisions.AttachmentRow,
-  requestedBy: RequestedBy,
-  hook: HookPrincipal | undefined,
-  detail: string,
-): NewEvent =>
-  attachEnded(
-    {
-      ...row,
-      closing_by: row.closing_by ?? requestedBy,
-      closing_hook: row.closing_hook ?? (hook === undefined ? null : encodePrincipal(hook)),
-    },
-    detail,
-  );
 
 type DetachOutcome = (typeof DetachResult.Type)["outcome"];
 
