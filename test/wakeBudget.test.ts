@@ -209,6 +209,56 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("a reset leaves what it released for the end of a running turn", () =>
+    Effect.gen(function* () {
+      const { b, processB, fromA, fromAWoken, finishTurn, dispatch, drain } = yield* pairWith(1);
+      yield* fromAWoken("one");
+      yield* finishTurn;
+      expect((yield* fromA("two")).text).toMatch(/^Held/);
+      // pi starts a turn of its own.
+      yield* processB.startTurn;
+      yield* processB.handled;
+
+      expect(yield* dispatch("wake.budget.reset", {}, b.id)).toMatchObject({ released: 1 });
+      yield* drain();
+      expect(processB.prompts).toHaveLength(2);
+
+      yield* processB.endTurn("completed");
+      yield* processB.handled;
+      yield* drain();
+      expect(processB.prompts).toHaveLength(3);
+      expect(processB.prompts[2]).toMatch(/two$/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a reset delivers nothing past a delivery still under way", () =>
+    Effect.gen(function* () {
+      const { fake, regent, b, processB, linkA, fromA, dispatch, drain } = yield* pair;
+      // a's steer into a turn pi started is held before its send, past the turn's end.
+      yield* processB.startTurn;
+      yield* processB.handled;
+      fake.holdNextWrites(1, "before-send");
+      expect((yield* linkA.send({ to: "b", body: "steer", mode: "steer" })).text).toMatch(
+        /^Steering/,
+      );
+      yield* fake.writeHeld;
+      expect((yield* fromA("queued")).text).toMatch(/^Queued/);
+      yield* processB.endTurn("completed");
+      yield* processB.handled;
+      yield* drain({ held: 1 });
+      expect(processB.prompts).toHaveLength(1);
+
+      yield* dispatch("wake.budget.reset", {}, b.id);
+      yield* drain({ held: 1 });
+      expect((yield* regent.show(b.id)).recentMessages[0]).toMatchObject({
+        body: "queued",
+        status: "pending",
+      });
+      yield* fake.releaseWrites;
+      yield* drain();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "a budget raised in the config keeps holding Messages until the user releases them",
     () =>

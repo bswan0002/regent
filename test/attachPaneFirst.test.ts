@@ -126,6 +126,32 @@ describe("the attach layout runs at once", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("and closing its pane hands the waiting Message to the turn still running", () =>
+    Effect.gen(function* () {
+      const {
+        thread,
+        process,
+        claimId,
+        world: { verbs, dispatch, drain },
+      } = yield* attachMidTool();
+      const attachId = yield* claimId;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Then report back." });
+      yield* drain({ held: 1 });
+      expect(process.prompts).toHaveLength(1);
+
+      // The attach is called off: the Message goes to the headless process at once, which
+      // queues it behind the turn, and does not wait for the turn's end.
+      yield* dispatch("attach.cancel", { attachId }, thread.id);
+      yield* drain();
+      expect(process.prompts).toHaveLength(2);
+      expect(process.prompts[1]).toMatch(/Then report back\./);
+      yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
+      yield* process.endTurn("completed", "The run passed.");
+      yield* process.handled;
+      yield* drain();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("and closing its pane leaves the running turn watched for silence", () =>
     Effect.gen(function* () {
       const {

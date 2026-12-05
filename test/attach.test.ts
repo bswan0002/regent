@@ -81,6 +81,40 @@ describe("Attach", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("delivers what waits once the TUI starts, when its adapter registered first", () =>
+    Effect.gen(function* () {
+      const {
+        idleThread,
+        wrapperFor,
+        loadExtension,
+        world: { layout, regent, verbs },
+      } = yield* setupAttach();
+      const { thread } = yield* idleThread;
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
+      yield* layout.opened(1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      const tui = yield* wrapper.ready();
+      // A Message sent while the TUI opens waits for it.
+      expect(
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "For the TUI." })).sent.outcome,
+      ).toBe("queued");
+
+      // pi loads regent's extension, whose adapter registers before the wrapper reports the start.
+      const pi = loadExtension(wrapper.env, tui.args[1]!);
+      yield* pi.emit("session_start", { reason: "startup" });
+      yield* readOutsideDaemon(
+        "the pi extension's adapter registers with the daemon over its own socket",
+        regent.show(thread.id),
+        (detail) => detail.attach?.adapter === true,
+      );
+      expect(pi.sent).toEqual([]);
+
+      yield* wrapper.started;
+      yield* pi.received(1);
+      expect(pi.sent[0]).toMatchObject({ content: "For the TUI." });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("births a Thread with no session yet in the TUI, on a session file regent names", () =>
     Effect.gen(function* () {
       // `regent new --attach`, or a pre-start hook's attach: the Thread has had no Message.

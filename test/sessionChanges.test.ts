@@ -176,6 +176,34 @@ describe("a lost session", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("the Thread has moved on from delivers what it carried on the current session", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupMessaging;
+      const { fake, regent, verbs, drain, wake } = fixture;
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" }, name: "worker" }))
+        .thread;
+      const first = yield* wake(thread.id);
+      yield* first.startTurn;
+      yield* first.endTurn("completed", "Done.");
+      yield* first.handled;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Next." });
+      yield* drain();
+      expect(first.prompts).toHaveLength(2);
+
+      // The harness moved to a new session, then found it could not resume the one it began on.
+      yield* first.changeSession("/fake/sessions/switched.jsonl");
+      yield* first.handled;
+      yield* first.failResume("the session it began on is gone");
+      yield* first.released;
+      yield* drain();
+
+      expect(fake.processes).toHaveLength(2);
+      expect(fake.latest.spec.sessionRef).toBe("/fake/sessions/switched.jsonl");
+      expect(fake.latest.prompts).toEqual(["Next."]);
+      expect(yield* regent.attention()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("starts a session with no turns again, under its id, without seeding", () =>
     Effect.gen(function* () {
       const fixture = yield* setupMessaging;
