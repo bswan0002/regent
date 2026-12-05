@@ -31,8 +31,9 @@ While a Thread waits on any of these, its turn ends without a Reply, and a later
 - an open Request it sent: a child it delegated to, or a question it asked
 - a Claude subagent still running
 - a Claude background subagent or task
+- a wait it started with `regent_wait`, still running
 
-A background shell, a Claude Monitor, or a Message it sent itself with `--after` doesn't hold the Reply. So a Thread that ends its turn to wait on CI replies before CI finishes, with whatever it said last.
+A background shell, a Claude Monitor, or a Message it sent itself with `--after` doesn't hold the Reply. To wait on CI without replying early, start a wait and end the turn.
 
 ## A Request always ends
 

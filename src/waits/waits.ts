@@ -6,6 +6,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import { eventDefinition } from "../engine/Event.ts";
 
 /** How a wait ended, as its end records it. */
@@ -52,6 +53,24 @@ export interface WaitRow {
 
 export const waitById = (sql: SqlClient.SqlClient, waitId: string) =>
   sql<WaitRow>`SELECT * FROM waits WHERE wait_id = ${waitId}`.pipe(Effect.map((rows) => rows[0]));
+
+/**
+ * Whether the Thread has a wait pending (#714): its command still runs, or its return Message has
+ * not yet reached the Thread. A pending wait holds the Thread's Reply, as an open outgoing Request
+ * does, so the Reply waits for the turn that reads how the wait ended.
+ */
+export const hasPendingWait = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+): Effect.Effect<boolean, SqlError> =>
+  sql`
+    SELECT 1 FROM waits WHERE thread_id = ${threadId} AND ended_at IS NULL
+    UNION ALL
+    SELECT 1 FROM messages
+    WHERE thread_id = ${threadId} AND sender LIKE ${`${WAIT_SENDER_PREFIX}%`}
+      AND status IN ('pending', 'held', 'delivering')
+    LIMIT 1
+  `.pipe(Effect.map((rows) => rows.length > 0));
 
 export const commandOf = (row: WaitRow): ReadonlyArray<string> =>
   JSON.parse(row.command_json) as ReadonlyArray<string>;
