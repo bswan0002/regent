@@ -42,6 +42,14 @@ export const WaitSpawned = eventDefinition("wait.spawned", {
   payload: Schema.Struct({ waitId: Schema.String, pid: Schema.Number }),
 });
 
+/**
+ * Regent is killing the wait (#731), and how it will end: recorded before the signal, so a daemon
+ * that stops mid-kill finishes the kill, and the command's death the watch hears ends nothing.
+ */
+export const WaitKilling = eventDefinition("wait.killing", {
+  payload: Schema.Struct({ waitId: Schema.String, ending: WaitEnding }),
+});
+
 export const WaitEnded = eventDefinition("wait.ended", {
   payload: Schema.Struct({ waitId: Schema.String, ending: WaitEnding }),
 });
@@ -60,6 +68,8 @@ export interface WaitRow {
   readonly ended_at: number | null;
   readonly ending: string | null;
   readonly exit_code: number | null;
+  /** How Regent's kill of it will end it (#731), as JSON, once a kill has begun. */
+  readonly kill_ending: string | null;
 }
 
 export const waitById = (sql: SqlClient.SqlClient, waitId: string) =>

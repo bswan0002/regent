@@ -280,12 +280,16 @@ describe("a runner that never spawned the wait, as after a daemon restart", () =
 });
 
 /** A daemon on `dirs` with a fresh process runner, whose `stop` closes it as a restart does. */
-const daemonOn = (dirs: { readonly root: string; readonly stateDir: string }) =>
+const daemonOn = (
+  dirs: { readonly root: string; readonly stateDir: string },
+  options?: ProcessWaitRunnerOptions,
+) =>
   Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
-    const fixture = yield* setupDelegate({ ...dirs, waitRunner: makeProcessWaitRunner() }).pipe(
-      Scope.provide(scope),
-    );
+    const fixture = yield* setupDelegate({
+      ...dirs,
+      waitRunner: makeProcessWaitRunner(options),
+    }).pipe(Scope.provide(scope));
     return { ...fixture, stop: Scope.close(scope, Exit.void) };
   });
 
@@ -355,6 +359,56 @@ describe("a real command across a daemon restart", () => {
       const prompt = yield* deliveredEnd(next, a.id, waitId);
       expect(prompt).toContain(`Your wait ${waitId} ended.`);
       expect(prompt).toContain("exited with code 0");
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a real command killed across a daemon restart (#731)", () => {
+  it.effect("is killed to the last process, and ends with the kill's reason", () =>
+    Effect.gen(function* () {
+      const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+      const scratch = yield* tempStateDir;
+      const shellPid = NodePath.join(scratch, "shell.pid");
+      // A grace the daemon never sees out: it stops between the SIGTERM and the SIGKILL.
+      const first = yield* daemonOn(dirs, { killGrace: Duration.minutes(10) });
+      const a = (yield* first.world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
+        .thread;
+      const process = yield* first.world.wake(first.world.pi, a.id);
+      yield* process.startTurn;
+      yield* process.handled;
+      const link = yield* first.world.linkOf(process);
+      // TERM ignored, by the command's shell and so by its sleeps.
+      const command = [
+        "sh",
+        "-c",
+        `trap '' TERM; echo $$ > "$0"; while :; do sleep 1; done`,
+        shellPid,
+      ];
+      const waitId = field((yield* link.wait({ command })).text, "wait_id")!;
+      yield* process.endTurn("completed", "Waiting.");
+      yield* process.handled;
+      yield* first.world.drain();
+      const dir = NodePath.join(dirs.stateDir, "waits", waitId);
+      const wrapper = Number.parseInt(NodeFS.readFileSync(waitFiles(dir).pid, "utf8"), 10);
+      const shell = yield* pidIn(scratch, "shell.pid");
+      // Only while the shell lives does the wrapper's group id stay the wait's.
+      yield* Effect.addFinalizer(() =>
+        Effect.suspend(() => (isAlive(shell) ? killGroup(wrapper) : Effect.void)),
+      );
+
+      yield* (yield* first.world.linkOf(process)).cancel({ request_id: waitId });
+      yield* waitOutsideDaemon("the SIGTERM ends the command's wrapper", () => !isAlive(wrapper));
+      yield* first.stop;
+      expect(isAlive(shell)).toBe(true);
+
+      const next = yield* daemonOn(dirs, { killGrace: Duration.millis(300) });
+      const prompt = yield* deliveredEnd(next, a.id, waitId);
+      expect(prompt).toContain(`Your wait ${waitId} ended.`);
+      expect(prompt).toContain("was cancelled after");
+      yield* waitOutsideDaemon(
+        "the SIGKILL ends the shell that ignored SIGTERM",
+        () => !isAlive(shell),
+      );
     }).pipe(Effect.scoped),
   );
 });
