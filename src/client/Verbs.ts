@@ -894,19 +894,22 @@ export const make = <E = never, R = never>(
         Effect.timeoutOption(Duration.millis(Math.max(0, left))),
       );
       if (Option.isNone(waited)) {
-        // The fleet stream may lag the daemon, so ask it which of the rest are archived now.
-        const archivedMeanwhile = yield* Effect.filter(
-          detached.filter((closing) => !waiting.has(closing.id)),
-          (closing) =>
-            client.query(ThreadResolve, { ref: closing.id }).pipe(
-              Effect.map(isArchived),
-              Effect.orElseSucceed(() => false),
-            ),
+        // The fleet stream may lag the daemon, so ask it which of the TUIs' Threads are archived
+        // now, as a post-detach hook's archive leaves them (#738).
+        const archivedMeanwhile = yield* Effect.filter(detached, (closing) =>
+          client.query(ThreadResolve, { ref: closing.id }).pipe(
+            Effect.map(isArchived),
+            Effect.orElseSucceed(() => false),
+          ),
         );
+        const archivedIds = archivedMeanwhile.map((closing) => closing.id);
+        const still = archived.detaching.filter(
+          (closing) => waiting.has(closing.id) && !archivedIds.includes(closing.id),
+        );
+        // Each was archived, so none is attached: the archive runs again.
+        if (still.length === 0) continue;
         return yield* new StillAttached({
-          threads: archived.detaching
-            .filter((closing) => waiting.has(closing.id))
-            .map((closing) => closing.thread),
+          threads: still.map((closing) => closing.thread),
           archivedMeanwhile: archivedMeanwhile.map((closing) => closing.thread),
         });
       }
