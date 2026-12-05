@@ -31,6 +31,7 @@ import * as ReadModel from "../headless/readModel.ts";
 import * as Requests from "../requests/requests.ts";
 import { archiveCleanup, type WorkspaceRow } from "../workspaces/workspaces.ts";
 import { liveDescendants } from "./tree.ts";
+import { qualifiedName } from "./vocabulary.ts";
 
 /** Staged only by the archive cascade below. */
 export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
@@ -119,7 +120,7 @@ const archiveOne = Effect.fn("archive.archiveOne")(function* (
     id,
     id === root.thread_id
       ? input.rootReason
-      : `${thread.project}/${thread.name} was archived with ${root.project}/${root.name}, above it, before it replied.`,
+      : `${qualifiedName(thread)} was archived with ${qualifiedName(root)}, above it, before it replied.`,
   );
   // Its causes went with it. Messages it sent the user stay until they read them.
   const resolved = yield* resolveAttention(
@@ -177,8 +178,7 @@ export const archiveSubtree = Effect.fn("archive.archiveSubtree")(function* (
 ) {
   const readModel = ReadModel.make(sql);
   const { root } = input;
-  const rootReason =
-    input.rootReason ?? `${root.project}/${root.name} was archived before it replied.`;
+  const rootReason = input.rootReason ?? `${qualifiedName(root)} was archived before it replied.`;
   const effects: Array<NewEffect> = [];
   const failedMessages: Array<FailedMessage> = [];
   for (const thread of input.order) {

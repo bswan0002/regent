@@ -81,7 +81,6 @@ import { SqlError } from "effect/sql/SqlError";
 import { type AttentionKind, listItems, resolveAttention } from "../attention/attention.ts";
 import { pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
-import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import {
   command,
@@ -121,12 +120,7 @@ import * as Requests from "../requests/requests.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import { Checkout, decodeCheckouts, isCheckoutOf, planWorkspace } from "../workspaces/providers.ts";
 import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
-import {
-  keptCause,
-  startEffect,
-  unarchiveWorkspace,
-  type WorkspaceState,
-} from "../workspaces/workspaces.ts";
+import { keptCause, startEffect, unarchiveWorkspace } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
@@ -136,8 +130,16 @@ import { refuseUnlessDescendant } from "./tree.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { attachedAgentBlock } from "../attach/agentAttach.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
-import { isInPlay, isSettled, readThread } from "./row.ts";
-import { ThreadUnsettled } from "./unsettled.ts";
+import {
+  isArchived,
+  isInPlay,
+  isLive,
+  isSettled,
+  readThread,
+  readThreads,
+  type ThreadRow,
+} from "./row.ts";
+import { ThreadUnsettled, unsettle } from "./unsettled.ts";
 import {
   type CreateResult,
   type DelegatedChild,
@@ -190,8 +192,10 @@ import {
   inProject,
   isThreadId,
   nameProblem,
+  nameSeenFrom,
   NO_PROJECT,
   PermissionMode,
+  qualifiedName,
   suggestionSuffix,
   threadLabel,
 } from "./vocabulary.ts";
@@ -263,8 +267,8 @@ const underParentNext = (parent: string, count: number, wake: WakePolicy) =>
  * from it now.
  */
 const parentNotice = (input: {
-  readonly creator: ThreadRow;
-  readonly parent: ThreadRow;
+  readonly creator: Pick<ThreadRow, "project" | "name">;
+  readonly parent: Pick<ThreadRow, "project">;
   readonly batch: { readonly batchId: string; readonly wake: WakePolicy } | undefined;
   readonly children: ReadonlyArray<{
     readonly name: string;
@@ -274,7 +278,7 @@ const parentNotice = (input: {
 }) => {
   const { creator, parent, batch, children } = input;
   const creatorLabel = threadLabel(creator);
-  const creatorAddress = `"${creator.project === parent.project ? creator.name : `${creator.project}/${creator.name}`}"`;
+  const creatorAddress = `"${nameSeenFrom(creator, parent.project)}"`;
   const note = (text: string, follows: string) =>
     `[regent: ${creatorLabel} ${text}, not to ${creatorAddress}. Nothing is needed from you until then. ${follows}]`;
   if (batch === undefined) {
@@ -381,31 +385,28 @@ const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie
 const layoutJson = (layout: ReadonlyArray<string> | undefined) =>
   layout === undefined ? null : JSON.stringify(layout);
 
-interface ThreadRow {
-  readonly thread_id: string;
-  readonly project: string;
-  readonly name: string;
-  readonly harness: HarnessName;
-  readonly model: string | null;
-  readonly permission_mode: PermissionMode;
-  readonly cwd: string;
-  readonly role: string | null;
-  readonly layout: string | null;
-  readonly parent: string | null;
-  readonly creator: string | null;
-  readonly workspace_provider: string | null;
-  readonly workspace_branch: string | null;
-  readonly workspace_state: WorkspaceState | null;
-  readonly workspace_checkouts: string | null;
-  readonly workspace_reason: string | null;
-  readonly session_ref: string | null;
-  /** Absent on a row built before insertion. */
-  readonly session_held?: string | null;
-  readonly created_at: number;
-  readonly archived_at: number | null;
-  /** When it was settled (#511); null while it is in play. Absent on a row built before insertion. */
-  readonly settled_at?: number | null;
-}
+/** The columns a Thread's view reads. A Thread planned before its insert has only these. */
+type ViewedRow = Pick<
+  ThreadRow,
+  | "thread_id"
+  | "project"
+  | "name"
+  | "harness"
+  | "model"
+  | "permission_mode"
+  | "cwd"
+  | "role"
+  | "layout"
+  | "parent"
+  | "creator"
+  | "workspace_provider"
+  | "workspace_branch"
+  | "workspace_state"
+  | "workspace_reason"
+  | "created_at"
+  | "archived_at"
+  | "settled_at"
+>;
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
@@ -454,7 +455,7 @@ const fresh = (settings: Config.DaemonSettings): Runtime => ({
 });
 
 const toView = (
-  row: ThreadRow,
+  row: ViewedRow,
   settings: Config.DaemonSettings,
   runtime: Runtime = fresh(settings),
 ): ThreadView => ({
@@ -489,7 +490,7 @@ const toView = (
   wakeBudget: settings.wakeBudget,
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
   archivedAt: iso(row.archived_at),
-  settledAt: iso(row.settled_at ?? null),
+  settledAt: iso(row.settled_at),
 });
 
 const RECENT_TURNS = 5;
@@ -547,12 +548,15 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     `)[0];
     if (served === undefined) return null;
     const responder = yield* threadById(threadId);
+    // The left join's project and name are null together, for a requester that is no Thread.
+    const requesterThread =
+      served.name === null ? undefined : { project: served.project!, name: served.name };
     const requester =
-      served.name === null
+      requesterThread === undefined
         ? served.requester
-        : served.project === responder?.project
-          ? served.name
-          : `${served.project}/${served.name}`;
+        : responder === undefined
+          ? qualifiedName(requesterThread)
+          : nameSeenFrom(requesterThread, responder.project);
     return {
       id: served.request_id,
       requester,
@@ -618,18 +622,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ...new Set([...messages, ...delayed].map((message) => message.sender)),
     ].filter((sender) => sender !== "human");
     const senders = new Map(
-      (senderIds.length === 0
-        ? []
-        : yield* sql<{
-            readonly thread_id: string;
-            readonly project: string;
-            readonly name: string;
-          }>`
-            SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", senderIds)}
-          `
-      ).map((sender) => [sender.thread_id, `${sender.project}/${sender.name}`] as const),
+      (yield* readThreads(sql, senderIds)).map(
+        (sender) => [sender.thread_id, qualifiedName(sender)] as const,
+      ),
     );
-    const paused = row.archived_at === null ? yield* accounts.pauseView(row.thread_id) : undefined;
+    const paused = isLive(row) ? yield* accounts.pauseView(row.thread_id) : undefined;
     const messageView = (message: ReadModel.MessageRow): MessageView => ({
       id: message.message_id,
       sender: senders.get(message.sender) ?? message.sender,
@@ -726,7 +723,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     sql<ThreadRow>`SELECT * FROM threads WHERE archived_at IS NULL AND project = ${project}`;
 
   const knownProjects = (config: Config.LoadedConfig) =>
-    sql<{ readonly project: string }>`
+    sql<Pick<ThreadRow, "project">>`
       SELECT DISTINCT project FROM threads WHERE project != ${NO_PROJECT}
     `.pipe(
       Effect.map((rows) => [
@@ -806,7 +803,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /** A parent's Home: its project's, or, outside any project, its own directory. */
-  const homeOfParent = (config: Config.LoadedConfig, parent: ThreadRow) =>
+  const homeOfParent = (config: Config.LoadedConfig, parent: Pick<ThreadRow, "project" | "cwd">) =>
     parent.project === NO_PROJECT
       ? Effect.succeed(noProjectHome(parent.cwd))
       : homeForNewThread(config, { project: parent.project });
@@ -841,10 +838,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       if (row !== undefined) return row;
       return yield* reject(
         `No live Thread named "${name}" ${inProject(project)}.${suggestionSuffix(
-          didYouMean(
-            ref,
-            rows.map((candidate) => `${candidate.project}/${candidate.name}`),
-          ),
+          didYouMean(ref, rows.map(qualifiedName)),
         )}`,
       );
     }
@@ -870,18 +864,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const matches = rows.filter((candidate) => candidate.name === ref);
     if (matches.length === 1) return matches[0]!;
     if (matches.length > 1) {
-      return yield* reject(
-        ambiguousNameReason(
-          ref,
-          matches.map((row) => `${row.project}/${row.name}`),
-        ),
-      );
+      return yield* reject(ambiguousNameReason(ref, matches.map(qualifiedName)));
     }
     return yield* reject(
       `No live Thread named "${ref}" anywhere.${suggestionSuffix(
         didYouMean(
           ref,
-          rows.flatMap((candidate) => [candidate.name, `${candidate.project}/${candidate.name}`]),
+          rows.flatMap((candidate) => [candidate.name, qualifiedName(candidate)]),
         ),
       )}`,
     );
@@ -999,8 +988,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         ? {}
         : { workspaceCheckouts: decodeCheckouts(parent.workspace_checkouts) }),
     };
-    const row: ThreadRow = {
-      session_ref: null,
+    const row: ViewedRow = {
       thread_id: created.threadId,
       project: created.project,
       name: created.name,
@@ -1015,7 +1003,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       workspace_provider: "shared",
       workspace_branch: null,
       workspace_state: null,
-      workspace_checkouts: parent?.workspace_checkouts ?? null,
       workspace_reason: null,
       created_at: input.now,
       archived_at: null,
@@ -1023,7 +1010,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     };
     return {
       created,
-      row,
       isolation: role.isolation,
       result: {
         ...toView(row, input.settings),
@@ -1039,7 +1025,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
    * too (#566), whoever asks: an agent run with the human's environment reads as the human.
    */
   const busyWork = Effect.fn("ThreadsModule.busyWork")(function* (
-    threads: ReadonlyArray<ThreadRow>,
+    threads: ReadonlyArray<Pick<ThreadRow, "thread_id" | "project" | "name">>,
     attachedIsBusy: boolean,
     humanTypedSince?: number,
   ) {
@@ -1047,7 +1033,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
     for (const thread of threads) {
       const id = thread.thread_id;
-      const name = `${thread.project}/${thread.name}`;
+      const name = qualifiedName(thread);
       const add = (kind: ArchiveBusy["kind"], what: string) =>
         busy.push({ id, thread: name, kind, reason: `${name} ${what}.` });
       const turnState = yield* readModel.turnState(id);
@@ -1099,9 +1085,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const row = yield* threadById(threadId);
     if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
     if (from !== undefined) yield* refuseUnlessDescendant(sql, yield* callerOf(from), row, verb);
-    if (row.archived_at !== null) {
+    if (isArchived(row)) {
       return yield* reject(
-        `Thread ${row.project}/${row.name} (${row.thread_id}) is archived, so it cannot be ${verb}d.`,
+        `Thread ${qualifiedName(row)} (${row.thread_id}) is archived, so it cannot be ${verb}d.`,
       );
     }
     return row;
@@ -1257,10 +1243,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (threadId !== undefined && parent === undefined) {
             return yield* reject(`No Thread has id ${threadId}, so it cannot be a parent.`);
           }
-          if (parent !== undefined && parent.archived_at !== null) {
-            return yield* reject(
-              `${parent.project}/${parent.name} is archived, so it cannot be a parent.`,
-            );
+          if (isArchived(parent)) {
+            return yield* reject(`${qualifiedName(parent)} is archived, so it cannot be a parent.`);
           }
           // An agent naming another Thread as parent (#226). The parent is the child's requester
           // and its limits apply; the caller is only the creator, which caps the child's mode,
@@ -1289,7 +1273,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const namedParent =
             limited === undefined || limited.thread_id === caller?.thread_id
               ? undefined
-              : `${limited.project}/${limited.name}`;
+              : qualifiedName(limited);
           if (limited !== undefined) {
             const depth = (yield* ancestorsOf(limited.thread_id)).length + 1;
             if (depth > limits.maxDelegateDepth) {
@@ -1361,7 +1345,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           if (limited !== undefined) {
             // A settled child is done for now, so it leaves room (#511).
-            const live = yield* sql<{ readonly name: string }>`
+            const live = yield* sql<Pick<ThreadRow, "name">>`
               SELECT name FROM threads
               WHERE parent = ${limited.thread_id} AND archived_at IS NULL AND settled_at IS NULL
             `;
@@ -1419,7 +1403,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               Inbox.quiet({
                 messageId: `notice:${batchId ?? children[0]!.requestId}`,
                 sender: caller.thread_id,
-                senderName: `${caller.project}/${caller.name}`,
+                senderName: qualifiedName(caller),
                 body: parentNotice({
                   creator: caller,
                   parent: underParent,
@@ -1436,11 +1420,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const elsewhere =
             underParent === undefined
               ? undefined
-              : underParentNext(
-                  `${underParent.project}/${underParent.name}`,
-                  children.length,
-                  wake,
-                );
+              : underParentNext(qualifiedName(underParent), children.length, wake);
           yield* stage(events);
           return {
             effects,
@@ -1473,9 +1453,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (payload.from !== undefined) {
             yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "rename");
           }
-          if (row.archived_at !== null) {
+          if (isArchived(row)) {
             return yield* reject(
-              `Thread ${row.project}/${row.name} (${row.thread_id}) is archived and cannot be renamed.`,
+              `Thread ${qualifiedName(row)} (${row.thread_id}) is archived and cannot be renamed.`,
             );
           }
           const problem = nameProblem(payload.name);
@@ -1512,9 +1492,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           const row = yield* threadById(threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (row.archived_at !== null) {
+          if (isArchived(row)) {
             return yield* reject(
-              `Thread ${row.project}/${row.name} (${row.thread_id}) is archived, so its settings cannot change.`,
+              `Thread ${qualifiedName(row)} (${row.thread_id}) is archived, so its settings cannot change.`,
             );
           }
           const newModel =
@@ -1587,7 +1567,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             // archive is refused, or busy, as before.
             const closes = mayClose && payload.detach === true;
             const empty = { archived: [], failedMessages: [], busy: [] };
-            if (row.archived_at !== null) {
+            if (isArchived(row)) {
               // A hook runs at least once, so its replay finds the work done (ADR-0015), and a
               // post-detach hook may archive a Thread whose TUI this archive closed.
               if (payload.ifIdle === true || payload.retry === true) {
@@ -1596,7 +1576,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 };
               }
               return yield* reject(
-                `Thread ${row.project}/${row.name} (${row.thread_id}) is already archived.`,
+                `Thread ${qualifiedName(row)} (${row.thread_id}) is already archived.`,
               );
             }
             const order = yield* archiveOrder(sql, row, threadById);
@@ -1635,7 +1615,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             if (first !== undefined && closes) {
               const named = ({ thread }: (typeof attached)[number]) => ({
                 id: thread.thread_id,
-                thread: `${thread.project}/${thread.name}`,
+                thread: qualifiedName(thread),
               });
               return {
                 result: {
@@ -1646,14 +1626,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               };
             }
             if (attached.length > 0) {
-              const names = attached.map(({ thread }) => `${thread.project}/${thread.name}`);
+              const names = attached.map(({ thread }) => qualifiedName(thread));
               const force = mayClose
                 ? ""
                 : ` Or archive it with --force, which closes ${names.length === 1 ? "that TUI" : "those TUIs"} first.`;
               return yield* reject(
                 attached.some(({ thread }) => thread.thread_id === threadId)
-                  ? `Thread ${row.project}/${row.name} is attached. Close its TUI, then archive it.${force}`
-                  : `Archiving ${row.project}/${row.name} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.${force}`,
+                  ? `Thread ${qualifiedName(row)} is attached. Close its TUI, then archive it.${force}`
+                  : `Archiving ${qualifiedName(row)} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.${force}`,
               );
             }
             const archived = yield* archiveSubtree(sql, { commandId, now, order, root: row });
@@ -1699,7 +1679,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               };
             }
             return yield* reject(
-              `${row.project}/${row.name} has work outstanding, so it was not settled. ${busy.map((item) => item.reason).join(" ")}`,
+              `${qualifiedName(row)} has work outstanding, so it was not settled. ${busy.map((item) => item.reason).join(" ")}`,
             );
           }
           yield* stage([newEvent(ThreadSettled, {})]);
@@ -1743,8 +1723,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (payload.from !== undefined) {
             yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "unarchive");
           }
-          const named = `${row.project}/${row.name}`;
-          if (row.archived_at === null) {
+          const named = qualifiedName(row);
+          if (isLive(row)) {
             return {
               result: {
                 outcome: "not-archived",
@@ -1761,9 +1741,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             );
           }
           const parent = row.parent === null ? undefined : yield* threadById(row.parent);
-          if (parent !== undefined && parent.archived_at !== null) {
+          if (isArchived(parent)) {
             return yield* reject(
-              `${named}'s parent ${parent.project}/${parent.name} is archived. Unarchive it first (\`regent unarchive ${parent.thread_id}\`).`,
+              `${named}'s parent ${qualifiedName(parent)} is archived. Unarchive it first (\`regent unarchive ${parent.thread_id}\`).`,
             );
           }
           const taken = (yield* liveInProject(row.project)).find((live) => live.name === row.name);
@@ -1813,7 +1793,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           );
           yield* stage([
             newEvent(ThreadUnarchived, {}),
-            ...(row.settled_at === null ? [] : [newEvent(ThreadUnsettled, { cause: "unarchive" })]),
+            // The Thread as this unarchive leaves it: live, and settled if it was.
+            ...unsettle({ archived_at: null, settled_at: row.settled_at }, "unarchive"),
             ...workspace.events,
             ...resolved,
           ]);
@@ -1832,11 +1813,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       [ThreadDeliveryUnsettle.name]: command(ThreadDeliveryUnsettle, ({ threadId, payload }) =>
         Effect.gen(function* () {
           const row = threadId === undefined ? undefined : yield* threadById(threadId);
-          if (
-            row !== undefined &&
-            row.archived_at === null &&
-            row.settled_at === payload.settledAt
-          ) {
+          if (isLive(row) && row.settled_at === payload.settledAt) {
             yield* stage([newEvent(ThreadUnsettled, { cause: "delivery" })]);
           }
           return {};
@@ -1854,7 +1831,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const threadId = event.threadId;
           if (threadId === undefined || threadId === null) return [];
           const row = yield* threadById(threadId);
-          if (row === undefined || row.archived_at !== null || row.settled_at == null) return [];
+          if (!isSettled(row)) return [];
           const messages = yield* sql<{ readonly requested_mode: string | null }>`
             SELECT requested_mode FROM messages
             WHERE ${sql.in("message_id", event.payload.messageIds)}
