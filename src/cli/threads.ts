@@ -962,7 +962,7 @@ const settleCommand = Command.make("settle", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Settle a Thread: mark it done for now, so `regent list` leaves it out. It keeps its name, inbox, Requests, workspace, and any open TUI, and its children stay as they are. A Message that wakes it, your attach, a prompt you type in its TUI, or `regent unsettle` puts it back in play. Refused while it is mid-turn, waits for an approval, has undelivered Messages, or has open Requests either way. Settling a settled Thread changes nothing. Run from an agent's shell, it settles only that agent's own descendants.",
+    "Settle a Thread: mark it done for now, so `regent list` leaves it out. It keeps its name, inbox, Requests, workspace, and any open TUI, and its children stay as they are. A Message that wakes it, your attach, a prompt you type in its TUI, `regent unarchive` once it is archived, or `regent unsettle` puts it back in play. Refused while it is mid-turn, waits for an approval, has undelivered Messages, or has open Requests either way. Settling a settled Thread changes nothing. Run from an agent's shell, it settles only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -1014,7 +1014,7 @@ const unarchiveCommand = Command.make("unarchive", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. Unarchiving a live Thread changes nothing. Run from an agent's shell, it unarchives only that agent's own descendants.",
+    "Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing. Run from an agent's shell, it unarchives only that agent's own descendants.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>

@@ -31,7 +31,7 @@ A **harness session** with turns that the **harness** can no longer resume: its 
 A **Thread** waiting for the user because its session is **lost** but might still be live, so a new session could fork it. Its **Messages** wait in the **inbox** with outcome held. The user's next Message to it tells Regent to replace the session.
 
 **settled** (a Thread):
-A live **Thread** that is done for now: the default views leave it out, but it keeps its name, **inbox**, **Requests**, **workspace**, and any open TUI. A delivery that wakes it, the user's own **attach**, or a prompt the user types in its TUI puts it back in play.
+A live **Thread** that is done for now: the default views leave it out, but it keeps its name, **inbox**, **Requests**, **workspace**, and any open TUI. A delivery that wakes it, the user's own **attach**, unarchive, or a prompt the user types in its TUI puts it back in play.
 _Avoid_: Done, closed, idle, archived
 
 **daemon**:

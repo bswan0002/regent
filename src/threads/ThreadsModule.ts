@@ -37,12 +37,14 @@
  * defaults, and lets its role's default cap too, so a caller cannot widen another project's role.
  *
  * `regent unarchive` (#566) follows t3code's `thread.unarchive` (`Orchestrator.ts:4723`,
- * `:5205-5206`, commit 73c1866), which clears `archivedAt` alone; the next Message resumes the
- * harness session. Deviations: an isolated workspace whose checkouts are gone is made again on
- * unarchive (`workspaces.ts`), where t3code waits for the thread's next turn
- * (`restoreMissingWorktree.ts`), so the unarchive reports a failure; it unarchives one Thread,
- * where t3code also restores the side chats its archive took; and it refuses under an archived
- * parent, which would leave a live child under an archived one.
+ * `:5205-5206`, commit 73c1866); the next Message resumes the harness session. Deviations:
+ * t3code clears `archivedAt` alone, where an unarchive here also unsettles a settled Thread, as
+ * the user's attach does (#637), so it comes back in play and its `post-unsettle` hooks run; an
+ * isolated workspace whose checkouts are gone is made again on unarchive (`workspaces.ts`),
+ * where t3code waits for the thread's next turn (`restoreMissingWorktree.ts`), so the unarchive
+ * reports a failure; it unarchives one Thread, where t3code also restores the side chats its
+ * archive took; and it refuses under an archived parent, which would leave a live child under
+ * an archived one.
  *
  * `regent settle` (#511, `docs/research/settled-vs-archive.md`) marks a live Thread done for now,
  * beside archive: the default views leave it out, and nothing else changes. It follows t3code's
@@ -1944,7 +1946,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             { causeKeys: [keptCause(row.thread_id)] },
             "The Thread was unarchived.",
           );
-          yield* stage([newEvent(ThreadUnarchived, {}), ...workspace.events, ...resolved]);
+          yield* stage([
+            newEvent(ThreadUnarchived, {}),
+            ...(row.settled_at === null ? [] : [newEvent(ThreadUnsettled, { cause: "unarchive" })]),
+            ...workspace.events,
+            ...resolved,
+          ]);
           const after = yield* threadById(row.thread_id);
           return {
             effects: workspace.effects,
