@@ -184,6 +184,35 @@ describe("regent_send before the adapter knows its session", () => {
       }
     }),
   );
+
+  it.effect(
+    "regent_ask, regent_cancel and regent_fail refuse with the same text, and the context reminder answers nothing without a warning",
+    () =>
+      Effect.gen(function* () {
+        const levels: Array<string> = [];
+        const logger = Logger.make(({ logLevel }) => {
+          levels.push(logLevel);
+        });
+        yield* Effect.gen(function* () {
+          const link = AgentLink.make({
+            socketPath: "/nonexistent/regent.sock",
+            threadId: "t-1",
+            token: "token",
+            harness: "pi",
+            session: () => undefined,
+          });
+          const refusal = {
+            isError: true,
+            text: "The adapter does not know its harness session yet.",
+          };
+          expect(yield* link.ask({ question: "Which base?" })).toEqual(refusal);
+          expect(yield* link.cancel({ request_id: "r-1" })).toEqual(refusal);
+          expect(yield* link.fail({ reason: "stuck" })).toEqual(refusal);
+          expect(yield* link.contextReminder("compact")).toBeUndefined();
+        }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
+        expect(levels.filter((level) => level === "Warn" || level === "Error")).toEqual([]);
+      }),
+  );
 });
 
 describe("Messages to human", () => {
