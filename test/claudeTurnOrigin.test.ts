@@ -15,6 +15,17 @@ describe("a Claude turn's origin", () => {
     expect(origin("<task-notification>build done</task-notification>", false, true)).toBe(
       "harness",
     );
+    // A Monitor event, mid-stream, as an attached TUI on Claude Code 2.1.337 sends it (#739).
+    expect(
+      origin(
+        '<task-notification>\n<task-id>bse77f5to</task-id>\n<summary>Monitor event: "tick events"</summary>\n<event>tick-1</event>\n</task-notification>',
+        false,
+        true,
+      ),
+    ).toBe("harness");
+    // A `/loop` wakeup fires with the typed text: only its transcript row, at the turn's end, says
+    // `scheduled` (#739).
+    expect(origin("/loop check the build", false, true)).toBe("human");
     expect(origin("Fix the bug.", true, true)).toBe("regent");
     expect(origin(`${CONTINUATION_TEXT} …`, true, false)).toBe("continuation");
     expect(origin('  <agent-message from="a1">done</agent-message>', false, true)).toBe("subagent");

@@ -677,10 +677,11 @@ describe("turns in an attached Claude TUI", () => {
       }).pipe(Effect.scoped),
   );
 
-  // #526: a typed prompt puts a settled Thread back in play when its turn starts, so it shows
-  // while it works; a delivered one leaves that to its delivery.
+  // #526: a typed prompt puts a settled Thread back in play; a delivered one leaves that to its
+  // delivery. A scheduled wakeup's prompt reads like a typed one when its turn starts, and only the
+  // transcript row tells them apart, at the turn's end, so the typed prompt unsettles then (#739).
   it.effect(
-    "a prompt the user types unsettles a settled Thread once, and a delivered one not",
+    "a prompt the user types unsettles a settled Thread once, and a wakeup or delivered one not",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupClaude({ config: '[hooks]\npost-unsettle = ["unsettled"]' });
@@ -695,15 +696,32 @@ describe("turns in an attached Claude TUI", () => {
         const settle = verbs.human.settle({ thread: { ref: thread.id }, ifIdle: false });
         yield* settle;
 
+        yield* session.prompt("p1w", "/loop check the build", "scheduled");
+        yield* drain();
+        expect((yield* regent.show(thread.id)).settledAt).not.toBeNull();
+        yield* session.stop("p1w", "Still green.");
+        yield* drain();
+        expect((yield* regent.show(thread.id)).settledAt).not.toBeNull();
+        expect(unsettles()).toHaveLength(0);
+
+        // A turn whose row the transcript's read tail lost may be a wakeup: no unsettle.
+        yield* session.fire("UserPromptSubmit", {
+          prompt_id: "p1x",
+          prompt: "/loop check the build",
+        });
+        yield* session.stop("p1x", "Still green.");
+        yield* drain();
+        expect((yield* regent.show(thread.id)).settledAt).not.toBeNull();
+        expect(unsettles()).toHaveLength(0);
+
         yield* session.prompt("p2", "Now add tests.", "human");
         yield* drain();
-        expect(yield* regent.show(thread.id)).toMatchObject({
-          settledAt: null,
-          turnState: "working",
-        });
-        expect(unsettles()).toHaveLength(1);
+        expect(yield* regent.show(thread.id)).toMatchObject({ turnState: "working" });
+        expect((yield* regent.show(thread.id)).settledAt).not.toBeNull();
         yield* session.stop("p2", "Added.");
         yield* drain();
+        expect((yield* regent.show(thread.id)).settledAt).toBeNull();
+        expect(unsettles()).toHaveLength(1);
 
         // Typed while the last turn's Stop hooks ran: no UserPromptSubmit, and the row says human.
         yield* settle;
