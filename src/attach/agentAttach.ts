@@ -7,8 +7,8 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { CommandRejected } from "../engine/Module.ts";
-import * as Decisions from "../headless/decisions.ts";
 import type { Named } from "../threads/tree.ts";
+import * as Phase from "./phase.ts";
 
 /**
  * The Rex block `agent`'s own TUI runs in, or a refusal of its attach of `what` (a Thread's
@@ -20,8 +20,8 @@ export const attachedAgentBlock = Effect.fn("agentAttach.attachedAgentBlock")(fu
   what: string,
   consequence?: string,
 ): Effect.fn.Return<string | null, CommandRejected | SqlError> {
-  const own = yield* Decisions.make(sql).anyAttachment(agent.thread_id);
-  if (own?.status === "running") return own.block;
+  const own = yield* Phase.make(sql).snapshot(agent.thread_id);
+  if (own !== undefined && Phase.tuiStarted(own)) return own.attach.block;
   const state = own === undefined ? "is headless" : "is not attached yet";
   return yield* new CommandRejected({
     reason: `${agent.project}/${agent.name} ${state}, so it cannot attach ${what}: an agent may attach a Thread only while it is attached itself, so a pane opens only where the human is already looking.${consequence === undefined ? "" : ` ${consequence}`}`,

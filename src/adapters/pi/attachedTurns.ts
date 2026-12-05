@@ -11,9 +11,9 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
+import * as Phase from "../../attach/phase.ts";
 import { CommandRejected, command, type Decision, stage, Staging } from "../../engine/Module.ts";
 import type { ResultOf } from "../../engine/Operation.ts";
-import type { Decisions } from "../../headless/decisions.ts";
 import type { Inbox } from "../../headless/inbox.ts";
 import type { TurnLedger, TurnSource, TurnTranslator } from "../../headless/TurnLedger.ts";
 import { ADAPTER_EVENT, type AdapterEventPayload, AdapterEventReport } from "../adapterEvent.ts";
@@ -30,7 +30,6 @@ const ATTACHED_PI: TurnSource = {
 const decideAdapterEvent: (
   input: {
     readonly sql: SqlClient.SqlClient;
-    readonly decisions: Decisions;
     readonly inbox: Inbox;
     readonly ledger: TurnLedger;
   },
@@ -43,7 +42,7 @@ const decideAdapterEvent: (
   CommandRejected | SqlError,
   Staging
 > = Effect.fn("attachedTurns.decide")(function* (
-  { sql, decisions, inbox, ledger },
+  { sql, inbox, ledger },
   commandId,
   threadId,
   payload,
@@ -55,7 +54,7 @@ const decideAdapterEvent: (
       reason: "The adapter's credentials are for another Thread.",
     });
   }
-  if ((yield* decisions.attachment(threadId)) === undefined) return {};
+  if (!(yield* Phase.make(sql).is(threadId, Phase.takenFromHeadless))) return {};
   const record = (event: Parameters<TurnLedger["record"]>[4]) =>
     ledger.record(commandId, threadId, now, ATTACHED_PI, event);
   const { event } = payload;

@@ -35,6 +35,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { cancelApprovals, pendingApprovals } from "../approvals/approvals.ts";
+import * as Phase from "../attach/phase.ts";
 import { resolveAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
@@ -186,7 +187,8 @@ const HOLD_FALLBACK: Record<Hold, string> = {
 };
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
-  const { readModel, threadById, attachment } = Decisions.make(sql);
+  const { readModel, threadById } = Decisions.make(sql);
+  const phases = Phase.make(sql);
   const accounts = Accounts.make(sql, configDir, harnesses);
   const budgetSize = () => WakeBudget.budgetSize(configDir);
 
@@ -214,18 +216,6 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     `;
     return open.length > 0 ? ("directory-missing" as const) : undefined;
   });
-
-  /**
-   * An attach that took the session from headless and has no live adapter yet: a handoff in
-   * progress holds Messages for the TUI. A shared one (Codex) leaves the Thread headless.
-   */
-  const awaitingTui = (threadId: string) =>
-    attachment(threadId).pipe(
-      Effect.map(
-        (attached) =>
-          attached !== undefined && (attached.status !== "running" || attached.adapter === null),
-      ),
-    );
 
   const messagesOf = (deliveryId: string) =>
     sql<ReadModel.MessageRow>`
@@ -323,7 +313,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     }
     const hold = yield* holdOf(threadId);
     if (hold !== undefined && hold !== "usage-limit") return none;
-    if (yield* awaitingTui(threadId)) return none;
+    if (yield* phases.is(threadId, Phase.holdsForTui)) return none;
     const rows = (yield* readModel.inbox(threadId)).filter(
       (row) => deliverable(row) && !heldBack(row) && passesHold(hold, row.sender),
     );
@@ -412,7 +402,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     if (hold !== undefined && ![...input.senders].every((sender) => passesHold(hold, sender))) {
       return waits(HOLD_FALLBACK[hold]);
     }
-    if (yield* awaitingTui(threadId)) {
+    if (yield* phases.is(threadId, Phase.holdsForTui)) {
       return waits(
         "the Thread is being attached, so it gets the Message through its TUI once that is up",
       );
@@ -678,7 +668,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       return { outcome: "queued", events: [queued("queued")], effects: [] };
     const waits =
       (yield* holdOf(threadId)) !== undefined ||
-      (yield* awaitingTui(threadId)) ||
+      (yield* phases.is(threadId, Phase.holdsForTui)) ||
       (yield* readModel.openTurn(threadId)) !== undefined ||
       (yield* readModel.unfinishedDeliveries(threadId)).length > 0;
     if (waits) {
@@ -896,7 +886,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     // A paused account's continuation waits for the pause to lift, as anything else does (#421),
     // and one planned while a gone process's deliveries are unsettled for their verdict (#413).
     if (
-      (yield* awaitingTui(threadId)) ||
+      (yield* phases.is(threadId, Phase.holdsForTui)) ||
       (yield* accounts.pauseOf(threadId)) !== undefined ||
       (yield* readModel.unsettledDeliveries(threadId)).length > 0
     ) {

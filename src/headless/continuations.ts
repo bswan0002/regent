@@ -11,6 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { continuationBlocked } from "../approvals/approvals.ts";
+import * as Phase from "../attach/phase.ts";
 import { type AttentionKind, openAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
 import { type NewEvent, planners } from "../engine/Module.ts";
@@ -61,7 +62,8 @@ const continuationText = (context: {
   ].join("\n");
 
 export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
-  const { readModel, threadById, anyAttachment } = Decisions.make(sql);
+  const { readModel, threadById } = Decisions.make(sql);
+  const phases = Phase.make(sql);
 
   /**
    * A continuation for the cut-off turn, delivered alone so it runs before anything else
@@ -310,7 +312,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       resumes &&
       latest?.status === "failed" &&
       latest.failure_class === "usage-limit" &&
-      (yield* anyAttachment(threadId)) === undefined &&
+      (yield* phases.snapshot(threadId)) === undefined &&
       !(yield* continuationBlocked(sql, threadId)) &&
       // One that waited through the pause goes instead.
       !(yield* readModel.inbox(threadId)).some(
