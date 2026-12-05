@@ -134,11 +134,19 @@ export const makeChannelServer = (
   });
 
   /**
+   * The last delivery handed to Claude Code. It outlives a lost connection to the daemon, so the
+   * reconnect reports it, and the daemon settles what the lost connection dropped (#650).
+   */
+  let handed: string | null = null;
+
+  /**
    * Pushes a delivery to Claude Code. Interrupts never come: an attached TUI cannot be stopped.
-   * The headline goes first, since the transcript shows only the first line (#504).
+   * The headline goes first, since the transcript shows only the first line (#504). A push counts
+   * as handed once given to the stdio transport, whose write fails only when Claude Code is gone.
    */
   const onFrame = (frame: AdapterFrame) => {
     if (frame.type !== "deliver") return;
+    handed = frame.deliveryId;
     const content =
       frame.headline === undefined ? frame.prompt : `${frame.headline}\n\n${frame.prompt}`;
     server
@@ -156,13 +164,15 @@ export const makeChannelServer = (
     // Claude Code reads channel notifications only once it has initialized the server.
     server.oninitialized = () => {
       listening ??= Effect.runFork(
-        link.listen(onFrame).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              log("a newer adapter for the Thread took over");
-            }),
+        link
+          .listen(onFrame, () => handed)
+          .pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                log("a newer adapter for the Thread took over");
+              }),
+            ),
           ),
-        ),
       );
     };
   }

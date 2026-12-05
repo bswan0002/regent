@@ -485,9 +485,14 @@ export interface AgentLink {
   /**
    * Registers as the attached Thread's live adapter and hands each pushed frame to `onFrame`.
    * Runs until interrupted, re-registering with backoff after a lost connection (amendment 4 of
-   * #1). It stops when a newer adapter for the Thread takes over.
+   * #1). It stops when a newer adapter for the Thread takes over. `handed`, if given, names the
+   * last delivery `onFrame` handed the harness: each registration reports it, so a reconnect
+   * settles what the lost connection dropped (#650).
    */
-  readonly listen: (onFrame: (frame: AdapterFrame) => void) => Effect.Effect<void>;
+  readonly listen: (
+    onFrame: (frame: AdapterFrame) => void,
+    handed?: () => string | null,
+  ) => Effect.Effect<void>;
   /** Closes the connection. */
   readonly close: Effect.Effect<void>;
 }
@@ -1044,7 +1049,12 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     Effect.map((result) => (result._tag === "Some" ? result.value?.joined : undefined)),
   );
 
-  const listen = Effect.fn("AgentLink.listen")(function* (onFrame: (frame: AdapterFrame) => void) {
+  const listen = Effect.fn("AgentLink.listen")(function* (
+    onFrame: (frame: AdapterFrame) => void,
+    handed?: () => string | null,
+  ) {
+    // The same across this listen's reconnects, so the daemon knows them for one adapter's.
+    const adapter = SecureRandom.uuidV4Unsafe();
     let backoff = LISTEN_BACKOFF_START_MS;
     while (true) {
       const link = yield* connection;
@@ -1052,8 +1062,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       const from = speaker.credentials();
       if (link.state === "inert") return;
       if (link.state === "connected" && from !== undefined) {
+        const input =
+          handed === undefined ? { from } : { from, pushed: { adapter, last: handed() } };
         // oxlint-disable-next-line regent/sender-through-verbs -- the adapter's transport: the delivery stream sends the credentials read above.
-        const ended = yield* link.daemon.subscribe(AdapterDeliveries, { from }).pipe(
+        const ended = yield* link.daemon.subscribe(AdapterDeliveries, input).pipe(
           Stream.runForEach((frame) => Effect.sync(() => onFrame(frame))),
           Effect.result,
         );

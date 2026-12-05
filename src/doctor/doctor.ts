@@ -275,10 +275,15 @@ const daemonCheck = Effect.fn("doctor.daemonCheck")(function* (host: DoctorHost)
   };
 });
 
+/** The Thread, and each stuck delivery by its id (#650). */
 const describeStuck = (thread: StuckThread) => {
-  const deliveries = thread.deliveryIds.length;
+  const ids = thread.deliveryIds;
+  const deliveries =
+    ids.length === 1
+      ? `delivery ${ids[0]}`
+      : `deliveries ${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`;
   const messages = thread.messages;
-  return `${thread.thread} (${deliveries} ${deliveries === 1 ? "delivery" : "deliveries"}, ${messages} Message${messages === 1 ? "" : "s"}, sent ${thread.sentAt})`;
+  return `${thread.thread} (${deliveries}; ${messages} Message${messages === 1 ? "" : "s"}, sent ${thread.sentAt})`;
 };
 
 const STUCK_FIX =

@@ -26,6 +26,8 @@ const CAUSE_RULES: ReadonlyArray<readonly [DueCause, DueRule]> = [
   ["attach-started-live", "turn-holds-one-while-idle"],
   // #633: a TUI that takes one at a time waits behind a delivery under way.
   ["adapter-live", "one-while-idle"],
+  // #650: what the dropped connection lost is requeued first; what the TUI was handed holds.
+  ["adapter-reconnected", "one-while-idle"],
   ["attach-called-off", "behind-turn"],
   // #634: a Thread on hold is never replaced, so no exception reads before the replacement.
   ["session-lost", "behind-turn"],
