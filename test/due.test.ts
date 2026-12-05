@@ -29,10 +29,10 @@ const CAUSE_RULES: ReadonlyArray<readonly [DueCause, DueRule]> = [
   ["attach-called-off", "behind-turn"],
   // #634: a Thread on hold is never replaced, so no exception reads before the replacement.
   ["session-lost", "behind-turn"],
-  // #635 decides whether an open turn holds these three.
-  ["process-exited", "behind-turn"],
-  ["resumed-after-loss", "regardless"],
-  ["detached", "regardless"],
+  // #635: a turn open at a late settle's verdict is a new process's, and its end delivers.
+  ["process-exited", "idle"],
+  ["resumed-after-loss", "no-turn"],
+  ["detached", "no-turn"],
 ];
 
 const IDLE: Standing = {
@@ -145,11 +145,25 @@ const ANSWERS: ReadonlyArray<{
     what: "a scheduled delivery starts a new process itself",
   },
   {
-    rule: "regardless",
-    standing: { turnOpen: true, underWay: true },
+    rule: "no-turn",
+    standing: { underWay: true },
     answer: DELIVER,
     ticket: "#413",
-    what: "a delivery scheduled before the loss still reads as under way, and what waits goes",
+    what: "after a loss or a detach, a delivery scheduled before it still reads as under way, and what waits goes",
+  },
+  {
+    rule: "no-turn",
+    standing: { turnOpen: true, underWay: true },
+    answer: wait("turn-open"),
+    ticket: "#635",
+    what: "a late settle's verdict waits for the turn a new process opened since",
+  },
+  {
+    rule: "idle",
+    standing: { turnOpen: true },
+    answer: wait("turn-open"),
+    ticket: "#635",
+    what: "an exit's late settle verdict waits for the turn a new process opened since",
   },
   {
     rule: "idle",
@@ -159,14 +173,14 @@ const ANSWERS: ReadonlyArray<{
     what: "an archived Thread takes nothing",
   },
   {
-    rule: "regardless",
+    rule: "idle",
     standing: { unsettled: true },
     answer: wait("unsettled"),
     ticket: "#413",
     what: "a gone process's deliveries' verdict delivers",
   },
   {
-    rule: "regardless",
+    rule: "idle",
     standing: { onHold: true },
     answer: wait("on-hold"),
     ticket: "#14",
@@ -187,35 +201,35 @@ const ANSWERS: ReadonlyArray<{
     what: "a Thread on hold with a delivery under way holds nothing yet",
   },
   {
-    rule: "regardless",
+    rule: "idle",
     standing: { unsettled: true, onHold: true },
     answer: wait("unsettled"),
     ticket: "#413",
     what: "a Thread on hold with a gone process's deliveries unsettled waits for their verdict",
   },
   {
-    rule: "regardless",
+    rule: "idle",
     standing: { hold: "human-stopped" },
     answer: wait("inbox-held"),
     ticket: "#117",
     what: "the user's stop holds the inbox until they speak to the Thread",
   },
   {
-    rule: "regardless",
+    rule: "idle",
     standing: { hold: "directory-missing" },
     answer: wait("inbox-held"),
     ticket: "#242",
     what: "a missing directory holds the inbox",
   },
   {
-    rule: "regardless",
+    rule: "idle",
     standing: { hold: "usage-limit" },
     answer: DELIVER,
     ticket: "#421",
     what: "a paused account delivers, and only the user's Messages pass its hold",
   },
   {
-    rule: "regardless",
+    rule: "idle",
     standing: { attachOpening: true },
     answer: wait("attach-opening"),
     ticket: "#97",
