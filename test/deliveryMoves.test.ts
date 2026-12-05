@@ -1,22 +1,21 @@
 /**
- * Delivery moves that no other socket-level test pinned (#692): the removal experiments of #284,
- * run on each cause of the delivery transition table (`src/headless/deliveryTransitions.ts`),
- * turned nothing red for these. Each test asserts what the Thread received, and what status its
- * Messages reached, through the daemon's interface. So do the branches of what resumes a Thread
- * after a detach's verdict that no other test pinned. Fake pi drivers play every Thread.
+ * Pins the delivery moves and verdict resumes that #284's removal experiments, run for #692,
+ * found no other socket-level test pinned. Each test fails when its move or branch is flipped.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import type { DaemonModuleSet } from "../src/daemon/composition.ts";
 import { CommandRejected, DaemonEngine, type EngineHandle } from "../src/engine/Module.ts";
 import { DELIVERY_SEND } from "../src/headless/reports.ts";
 import { awaitingToolBoundary, setupAttach } from "./attachFixture.ts";
-import { single } from "./delegateFixture.ts";
-import type { FakeProcess } from "./fakeDriver.ts";
+import { piTurn, single } from "./delegateFixture.ts";
+import { crashImage, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
 import { makeWorld } from "./world.ts";
 
@@ -78,7 +77,7 @@ describe("an archive", () => {
         );
         const seen = [yield* Queue.take(events)];
 
-        yield* regent.archive(thread.id);
+        yield* verbs.human.archive({ thread: { ref: thread.id } });
         yield* drain();
         while (seen.at(-1)!.type !== "messages-failed") seen.push(yield* Queue.take(events));
         // Its delivery ended unread: cancelled, never done.
@@ -109,7 +108,7 @@ const refusingSends = () => {
     },
   });
   return {
-    instrument: (modules: DaemonModuleSet): DaemonModuleSet => ({
+    instrument: (modules: DaemonModuleSet) => ({
       ...modules,
       headless: modules.headless.pipe(Effect.updateService(DaemonEngine, refuse)),
     }),
@@ -163,18 +162,6 @@ describe("a delivery an attached TUI's adapter is gone for", () => {
   );
 });
 
-/** Plays one headless pi turn on a prompt it was handed: start, then end with `text`. */
-const piTurn = (
-  process: FakeProcess,
-  text: string,
-  outcome: "completed" | "interrupted" = "completed",
-) =>
-  Effect.gen(function* () {
-    yield* process.startTurn;
-    yield* process.endTurn(outcome, text);
-    yield* process.handled;
-  });
-
 describe("a detach's verdict", () => {
   it.effect(
     "sends a Thread the user left idle mid-Request its continuation, ahead of the Message it puts back (#44)",
@@ -206,9 +193,11 @@ describe("a detach's verdict", () => {
 
         expect(yield* wrapper.exited()).toMatchObject({ result: { outcome: "settling" } });
         yield* drain();
-        const resumed = fake.processes.filter((process) => process.spec.threadId === thread.id);
-        expect(resumed).toHaveLength(2);
-        expect(resumed[1]!.prompts).toEqual([
+        const threadProcesses = fake.processes.filter(
+          (process) => process.spec.threadId === thread.id,
+        );
+        expect(threadProcesses).toHaveLength(2);
+        expect(threadProcesses[1]!.prompts).toEqual([
           expect.stringContaining(`You are still serving Request ${requestId}`),
         ]);
         expect(yield* regent.messages(thread.id)).toContainEqual([
@@ -242,6 +231,7 @@ describe("a detach's verdict", () => {
         yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
         yield* process.interrupted(1);
         yield* process.endTurn("interrupted", "Halfway through.");
+        yield* process.handled;
         yield* process.ackInterrupt;
         const { pi, wrapper } = yield* Fiber.join(attaching);
         // The TUI is handed the handoff's continuation, but the user types before pi runs it.
@@ -261,6 +251,72 @@ describe("a detach's verdict", () => {
           expect.stringMatching(/The TUI the human had open on this session closed/),
         ]);
         expect(yield* regent.messages(thread.id)).toContainEqual([
+          expect.stringMatching(/The human attached to this session/),
+          "woke",
+          "pending",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+  it.effect(
+    "after a crash with the TUI gone, continues the cut turn, though the detach puts back a continuation (#289)",
+    () =>
+      Effect.gen(function* () {
+        const sends = refusingSends();
+        const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+        const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
+        const first = yield* setupAttach({
+          ...dirs,
+          instrument: sends.instrument,
+          driver: { holdInterrupts: true },
+        }).pipe(Scope.provide(scope));
+        const {
+          fake,
+          wrapperFor,
+          loadExtension,
+          world: { layout, regent, verbs, drain },
+        } = first;
+        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Long task." });
+        yield* drain();
+        const process = fake.latest;
+        yield* process.startTurn;
+        yield* process.handled;
+        const boundary = yield* awaitingToolBoundary(regent.peek(thread.id));
+        yield* verbs.human.attach({ thread: { ref: thread.id } });
+        yield* boundary;
+        yield* layout.opened(1);
+        yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
+        yield* process.interrupted(1);
+        yield* process.endTurn("interrupted", "Halfway through.");
+        yield* process.handled;
+        yield* process.ackInterrupt;
+        const wrapper = wrapperFor(layout.opens.at(-1)!.request);
+        const tui = yield* wrapper.ready();
+        // The TUI's pid will not match after the crash, so the restart detaches it.
+        yield* wrapper.startedAs(globalThis.process.pid, "Thu Jan  1 00:00:00 1970");
+        // The handoff's continuation is refused its send, so it stays scheduled for the TUI.
+        sends.refuseNext();
+        const pi = loadExtension(wrapper.env, tui.args[1]!);
+        yield* pi.emit("session_start", { reason: "startup" });
+        yield* readOutsideDaemon(
+          "the pi extension's adapter registers with the daemon over its own socket",
+          regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* drain();
+        expect(pi.sent).toHaveLength(0);
+        yield* pi.humanTypes;
+        yield* drain();
+
+        const image = yield* crashImage(dirs.stateDir);
+        yield* Scope.close(scope, Exit.void);
+        yield* image.restore;
+        const next = yield* setupAttach(dirs);
+        yield* next.world.drain();
+        expect(next.fake.prompts).toEqual([
+          expect.stringMatching(/The TUI the human had open on this session closed/),
+        ]);
+        expect(yield* next.world.regent.messages(thread.id)).toContainEqual([
           expect.stringMatching(/The human attached to this session/),
           "woke",
           "pending",
