@@ -190,15 +190,13 @@ export interface Carried {
   >;
 }
 
-/** Records a later outcome on Messages, when it changes any of them. */
+/** Records a later outcome on the Messages `only` picks, when it picks any. */
 const outcomeChange = (
   messages: Carried["messages"],
   outcome: "queued" | "steered",
   only: (message: Carried["messages"][number]) => boolean,
 ): Array<NewEvent> => {
-  const changed = messages
-    .filter((message) => message.outcome !== outcome && only(message))
-    .map((message) => message.message_id);
+  const changed = messages.filter(only).map((message) => message.message_id);
   return changed.length === 0
     ? []
     : [newEvent(MessageOutcomeChanged, { messageIds: changed, outcome })];
@@ -247,7 +245,7 @@ export const plan = <Cause extends DeliveryCause>(
     case "done":
       return [
         ...(given.steered === true && carried.delivery.kind === "steer"
-          ? outcomeChange(carried.messages, "steered", () => true)
+          ? outcomeChange(carried.messages, "steered", (message) => message.outcome !== "steered")
           : []),
         newEvent(EVENT_OF.done, { deliveryId, messageIds, done: true }),
       ];
@@ -261,17 +259,13 @@ export const plan = <Cause extends DeliveryCause>(
           requeue: back.map((message) => message.message_id),
           ...(given.unclaimedOnly === true ? { unclaimedOnly: true } : {}),
         }),
-        ...(given.queuesAll === true
-          ? back.length === 0
-            ? []
-            : [
-                newEvent(MessageOutcomeChanged, {
-                  messageIds: back.map((message) => message.message_id),
-                  outcome: "queued",
-                }),
-              ]
-          : // A steer that went back to the queue, through no fault of the Messages in it.
-            outcomeChange(back, "queued", (message) => message.outcome === "steer-requested")),
+        // A steer that went back to the queue, through no fault of the Messages in it; for a
+        // stop, every Message it puts back.
+        ...outcomeChange(
+          back,
+          "queued",
+          (message) => given.queuesAll === true || message.outcome === "steer-requested",
+        ),
       ];
     }
     case "scheduled":
@@ -298,12 +292,15 @@ export const joined = (
   }) ?? []),
 ];
 
+/** The one status a delivery is accepted in. */
+const ACCEPTS: DeliveryStatus = "sent";
+
 /**
  * Accepting a sent delivery (`DELIVERY_CONFIRM`, accepted): the harness took it, and it moves no
  * status, so it is no cause. Its event records when, and only while the delivery is sent (#412).
  */
 export const accepted = (carried: Carried): ReadonlyArray<NewEvent> | undefined =>
-  carried.delivery.status === "sent"
+  carried.delivery.status === ACCEPTS
     ? [
         newEvent(EVENT_OF.done, {
           deliveryId: carried.delivery.delivery_id,
@@ -398,7 +395,7 @@ export const make = (sql: SqlClient.SqlClient) => {
   /** A delivery sent and not yet resolved: one an accept, or a late steer, applies to. */
   const sent = Effect.fn("deliveryTransitions.sent")(function* (deliveryId: string) {
     const found = yield* unfinished(deliveryId);
-    return found !== undefined && accepted(found) !== undefined ? found : undefined;
+    return found?.delivery.status === ACCEPTS ? found : undefined;
   });
 
   /** Accepts a sent delivery: its event, or none when it is not sent. */
@@ -419,12 +416,14 @@ export const make = (sql: SqlClient.SqlClient) => {
     const cause = SETTLED_BY[verdict];
     const found = yield* movable(deliveryId, cause);
     if (found === undefined) return undefined;
-    const messageIds = found.messages.map((message) => message.message_id);
+    const carriedIds = found.messages.map((message) => message.message_id);
     const events: Array<NewEvent> = [
-      newEvent(DeliverySettled, { deliveryId, messageIds, verdict }),
+      newEvent(DeliverySettled, { deliveryId, messageIds: carriedIds, verdict }),
       ...(cause === "settled-read" ? [] : (plan(cause, found) ?? [])),
     ];
-    const requeue = new Set(requeued(cause, found.messages, undefined).map((m) => m.message_id));
+    const requeue = new Set(
+      requeued(cause, found.messages, undefined).map((message) => message.message_id),
+    );
     return { delivery: found.delivery, cause, events, messageIds: requeue };
   });
 

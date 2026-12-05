@@ -575,9 +575,7 @@ export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution
   const failedMessages: Array<FailedMessage> = (yield* readModel.inbox(threadId)).map(
     (message) => ({ messageId: message.message_id, sender: message.sender, body: message.body }),
   );
-  const events: Array<NewEvent> = [
-    ...(yield* Transitions.make(sql).move("archive", { threadId })).events,
-  ];
+  const { events } = yield* Transitions.make(sql).move("archive", { threadId });
   if (failedMessages.length > 0) {
     events.push(
       newEvent(MessageFailed, {
