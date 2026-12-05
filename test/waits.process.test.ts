@@ -367,7 +367,8 @@ describe("a real command killed across a daemon restart (#731)", () => {
   it.effect("is killed to the last process, and ends with the kill's reason", () =>
     Effect.gen(function* () {
       const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
-      const shellPid = NodePath.join(yield* tempStateDir, "shell.pid");
+      const scratch = yield* tempStateDir;
+      const shellPid = NodePath.join(scratch, "shell.pid");
       // A grace the daemon never sees out: it stops between the SIGTERM and the SIGKILL.
       const first = yield* daemonOn(dirs, { killGrace: Duration.minutes(10) });
       const a = (yield* first.world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
@@ -389,11 +390,11 @@ describe("a real command killed across a daemon restart (#731)", () => {
       yield* first.world.drain();
       const dir = NodePath.join(dirs.stateDir, "waits", waitId);
       const wrapper = Number.parseInt(NodeFS.readFileSync(waitFiles(dir).pid, "utf8"), 10);
-      yield* Effect.addFinalizer(() => killGroup(wrapper));
-      yield* waitOutsideDaemon("the command writes its shell's pid", () =>
-        NodeFS.existsSync(shellPid),
+      const shell = yield* pidIn(scratch, "shell.pid");
+      // Only while the shell lives does the wrapper's group id stay the wait's.
+      yield* Effect.addFinalizer(() =>
+        Effect.suspend(() => (isAlive(shell) ? killGroup(wrapper) : Effect.void)),
       );
-      const shell = Number.parseInt(NodeFS.readFileSync(shellPid, "utf8"), 10);
 
       yield* (yield* first.world.linkOf(process)).cancel({ request_id: waitId });
       yield* waitOutsideDaemon("the SIGTERM ends the command's wrapper", () => !isAlive(wrapper));

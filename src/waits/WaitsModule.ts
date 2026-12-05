@@ -91,8 +91,7 @@ const WaitKillingCommand = commandOperation(WAIT_KILLING, {
   result: NoResult,
 });
 
-/** The ending a wait's recorded kill intent holds (#731), or undefined before a kill begins. */
-const killEndingOf = (row: WaitRow): typeof WaitEnding.Type | undefined =>
+const killEndingOf = (row: WaitRow) =>
   row.kill_ending === null ? undefined : (JSON.parse(row.kill_ending) as typeof WaitEnding.Type);
 
 /** What `regent_wait` tells the agent to do next. */
@@ -162,10 +161,8 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
 
   /**
    * Ends a wait by killing its whole process group, found by the pid its start captured, then
-   * records how. One step for every end Regent forces: the timeout (#715) and a cancel (#716).
-   * It records the kill's intent before it signals (#731): the command's death the watch hears
-   * then ends nothing, and a daemon that stops mid-kill replays this effect, which kills again,
-   * SIGKILL for what ignored the SIGTERM, and ends the wait as the first kill meant to.
+   * records how: the timeout (#715) and a cancel (#716). The intent is recorded before the signal
+   * (#731), so a daemon that stops mid-kill replays this effect and ends the wait as meant.
    * A wait not yet spawned has nothing to kill, and its spawn finds it ended.
    */
   const endByKilling = Effect.fn("WaitsModule.endByKilling")(function* (
@@ -173,7 +170,8 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
     ending: typeof WaitEnding.Type,
   ) {
     yield* engine.dispatch({
-      commandId: `wait-killing:${row.wait_id}`,
+      // One id per reason: a timeout's and a cancel's differ in payload, so must not share one.
+      commandId: `wait-killing:${ending.kind}:${row.wait_id}`,
       type: WAIT_KILLING,
       threadId: row.thread_id,
       payload: { waitId: row.wait_id, ending },
