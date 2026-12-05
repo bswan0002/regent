@@ -157,11 +157,12 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
    */
   const afterRestart = Effect.fn("attachedRecovery.afterRestart")(function* (
     commandId: string,
-    row: Decisions.AttachmentRow,
+    attach: Phase.AttachSnapshot,
     now: number,
   ) {
-    const s = yield* phases.snapshotById(row.thread_id, row.attach_id);
-    const thread = yield* threadById(row.thread_id);
+    const { threadId, attachId } = Phase.facts(attach);
+    const s = yield* phases.snapshotById(threadId, attachId);
+    const thread = yield* threadById(threadId);
     if (
       s === undefined ||
       !Phase.attachedTuiRuns(s) ||
@@ -170,13 +171,13 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
     ) {
       return [];
     }
-    const open = yield* readModel.openTurn(row.thread_id);
-    const sent = yield* handedSent(row.thread_id, row.attach_id, now);
+    const open = yield* readModel.openTurn(threadId);
+    const sent = yield* handedSent(threadId, attachId, now);
     return open === undefined && sent.length === 0
       ? []
       : [
-          checkEffect(commandId, row.thread_id, {
-            generation: row.attach_id,
+          checkEffect(commandId, threadId, {
+            generation: attachId,
             sentBefore: now,
             rechecks: RESTART_RECHECKS,
           }),
@@ -189,7 +190,8 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
     const generationByThread = new Map(
       (yield* phases.snapshots)
         .filter(Phase.attachedTuiRuns)
-        .map((s) => [s.attach.thread_id, s.attach.attach_id]),
+        .map(Phase.facts)
+        .map((f) => [f.threadId, f.attachId]),
     );
     if (generationByThread.size === 0) return [];
     const sent = yield* sql<{
@@ -257,7 +259,7 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
         return {
           effects: [
             checkEffect(commandId, threadId, {
-              generation: s.attach.attach_id,
+              generation: Phase.facts(s).attachId,
               sentBefore: now - STUCK_AFTER_MS,
             }),
           ],

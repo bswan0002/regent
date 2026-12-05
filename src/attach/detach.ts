@@ -15,6 +15,7 @@ import type { Inbox } from "../headless/inbox.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
 import { attachEnded } from "./events.ts";
 import type { DetachResult } from "./operations.ts";
+import type * as Phase from "./phase.ts";
 
 /** The Thread's live adapter changed: a connection id, or null when none is registered. */
 export const AttachAdapter = eventDefinition("attach.adapter", {
@@ -27,6 +28,7 @@ interface DetachKit {
   readonly decisions: Decisions.Decisions;
   readonly inbox: Inbox;
   readonly continuations: Continuations;
+  readonly phases: Phase.AttachPhases;
 }
 
 type DetachPlan = Extract<Decisions.SettlePlan, { readonly after: "detach" }>;
@@ -41,7 +43,7 @@ export const detach = Effect.fn("detach")(function* (
   kit: DetachKit,
   commandId: string,
   now: number,
-  row: Decisions.AttachmentRow,
+  attach: Phase.AttachSnapshot,
   detail: string,
   options: {
     readonly afterCrash?: boolean;
@@ -50,10 +52,13 @@ export const detach = Effect.fn("detach")(function* (
      * lost while the daemon was down would have ended it so (`../claude/turns.ts`).
      */
     readonly humanStopped?: boolean;
+    /** The turn the handoff cut, when it ends before its row records the cut (`attach.opening`). */
+    readonly cutTurnId?: string | null;
   } = {},
 ) {
   const { inbox } = kit;
   const { readModel } = kit.decisions;
+  const row = attach.attachRow;
   const threadId = row.thread_id;
   // The attach ends first, so the inbox and continuations read the Thread as headless again,
   // where t3code would fold the pending event over its projection in memory (`Engine.ts`).
@@ -82,11 +87,12 @@ export const detach = Effect.fn("detach")(function* (
       : { events: [], messageIds: new Set<string>() };
   const open = yield* readModel.openTurn(threadId);
   const humanStopped = open !== undefined && options.humanStopped === true;
+  const handoffTurnId = options.cutTurnId === undefined ? row.cut_turn_id : options.cutTurnId;
   const plan: DetachPlan = {
     after: "detach",
     generation: row.attach_id,
     ...(open === undefined ? {} : { turnId: open.turn_id }),
-    ...(row.cut_turn_id !== null && row.continued === 0 ? { handoffTurnId: row.cut_turn_id } : {}),
+    ...(handoffTurnId !== null && row.continued === 0 ? { handoffTurnId } : {}),
     ran: row.status === "running",
     humanStopped,
     putBack: [...requeued.messageIds],
@@ -144,7 +150,7 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
 ) {
   const { inbox, continuations } = kit;
   // Attached again before the verdict: the new attach's TUI has the session.
-  if ((yield* kit.decisions.anyAttachment(threadId)) !== undefined) return {};
+  if ((yield* kit.phases.snapshot(threadId)) !== undefined) return {};
   if (plan.humanStopped) {
     yield* stage(yield* inbox.hold(threadId));
     return {
