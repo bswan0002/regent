@@ -3,6 +3,8 @@
  * another process writing, registering, or exiting. Await the daemon's own work with `drain`
  * (harness.ts), never with these. Lint bars polling loops in tests and test/ helpers; only this
  * file suppresses that rule. Each call's `reason` names the outside work it waits for.
+ * `realDeadline` is the one wait here that is not a poll: the drain's deadline (harness.ts), for
+ * daemon work that may never return.
  */
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
@@ -14,20 +16,17 @@ const testClock = Effect.withFiber((fiber) => {
   return Effect.succeed("withLive" in clock ? (clock as TestClock.TestClock) : undefined);
 });
 
-const realPause = Effect.flatMap(testClock, (test) => {
-  // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- under it.live, the clock is real: the poll interval for work outside the daemon (see the header).
-  if (test === undefined) return Effect.sleep("5 millis");
-  // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- the poll interval for work outside the daemon (see the header).
-  return test.withLive(Effect.sleep("5 millis"));
-});
-/** Completes after `ms` of real time, under `it.effect` as under `it.live`: a deadline, not a poll. */
-export const realDeadline = (ms: number): Effect.Effect<void> =>
+/** Sleeps `ms` of real time, under `it.effect` as under `it.live`. */
+const realSleep = (ms: number): Effect.Effect<void> =>
   Effect.flatMap(testClock, (test) => {
-    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- a deadline on real time for work that may never return (see the header).
+    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- under it.live, the clock is real: a poll interval or deadline for work the TestClock does not drive (see the header).
     if (test === undefined) return Effect.sleep(ms);
-    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- a deadline on real time for work that may never return (see the header).
+    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- a poll interval or deadline for work the TestClock does not drive (see the header).
     return test.withLive(Effect.sleep(ms));
   });
+const realPause = realSleep(5);
+/** Completes after `ms` of real time: a deadline, not a poll. */
+export const realDeadline = realSleep;
 const realNow = Effect.flatMap(testClock, (test) =>
   test === undefined ? Clock.currentTimeMillis : test.withLive(Clock.currentTimeMillis),
 );

@@ -54,17 +54,17 @@ export class DrainCeilingReached extends Schema.TaggedError<DrainCeilingReached>
  */
 export class DrainStalled extends Schema.TaggedError<DrainStalled>()("DrainStalled", {
   deadlineMs: Schema.Number,
-  /** How many effects the caller declared held (`DrainOptions.held`). */
+  /** As the caller declared it (`DrainOptions.held`). */
   held: Schema.Number,
-  /** The type of each effect this worker was still running. */
+  /** One type per effect this worker was running. */
   running: Schema.Array(Schema.String),
-  /** The types of the effects running, or pending and due. */
+  /** Every type running on any worker, or pending and due. */
   due: Schema.Array(Schema.String),
 }) {
   override get message(): string {
     return (
       `The drain did not finish within ${this.deadlineMs} ms. Running: ${this.running.join(", ") || "none"}; ` +
-      `held: ${this.held} declared; due: ${this.due.join(", ") || "none"}. A test that holds an ` +
+      `held: ${this.held} declared; running or due anywhere: ${this.due.join(", ") || "none"}. A test that holds an ` +
       `effect on purpose awaits its milestone, then drains with held set to the number it holds.`
     );
   }
@@ -313,8 +313,7 @@ export const make = (engine: Engine, options: WorkerOptions) => {
    * since the last drain. It never claims work itself; the `run` loop does. Effects a running
    * effect's report enqueues are waited for too. An effect enqueued by a command that commits
    * after the drain found the worker idle is not. Run one drain at a time: each resets the count.
-   * With `held`, it waits until only the held claims are running and nothing else is due. With
-   * `deadline`, it fails with `DrainStalled` if the deadline passes first.
+   * With `held`, it waits until only the held claims are running and nothing else is due.
    */
   const drain: (
     options?: DrainOptions,
@@ -364,7 +363,7 @@ export const make = (engine: Engine, options: WorkerOptions) => {
         yield* deadline.wait;
         const running = yield* outbox.runningEffectTypes(workerId).pipe(Effect.orDie);
         const due = yield* outbox.dueEffectTypes(yield* Clock.currentTimeMillis).pipe(Effect.orDie);
-        const held = Math.max(0, options.held ?? 0);
+        const held = options.held ?? 0;
         return yield* new DrainStalled({ deadlineMs: deadline.ms, held, running, due });
       });
       return Effect.raceFirst(untilIdle, stalled);

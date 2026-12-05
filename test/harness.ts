@@ -87,8 +87,6 @@ export interface BootOptions {
   readonly streamBuffer?: number;
 }
 
-const drainDeadline = (ms: number) => ({ ms, wait: realDeadline(ms) });
-
 /**
  * Boots a daemon for the scope. Restart tests boot again on the same directory in a new scope.
  * Its database syncs only at checkpoints (`crash` durability): a crash test takes `crashImage`,
@@ -108,13 +106,15 @@ export const bootDaemon = (
     Effect.map((daemon): TestDaemon => ({
       socketPath: daemon.paths.socket,
       untilStop: daemon.untilStop,
-      drain: (drainOptions = {}) =>
-        daemon.drain({
+      drain: (drainOptions = {}) => {
+        const deadlineMs = drainOptions.deadlineMs ?? DRAIN_DEADLINE_MS;
+        return daemon.drain({
           ...(drainOptions.advance === true ? { advance: TestClock.setTime } : {}),
           ...(drainOptions.maxEffects === undefined ? {} : { maxEffects: drainOptions.maxEffects }),
           ...(drainOptions.held === undefined ? {} : { held: drainOptions.held }),
-          deadline: drainDeadline(drainOptions.deadlineMs ?? DRAIN_DEADLINE_MS),
-        }),
+          deadline: { ms: deadlineMs, wait: realDeadline(deadlineMs) },
+        });
+      },
     })),
   );
 

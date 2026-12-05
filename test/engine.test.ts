@@ -237,12 +237,6 @@ describe("engine drain", () => {
           payload: { key: "held", hang: true },
         });
         yield* probe.hanging(1);
-        yield* client.send({
-          commandId: "c-2",
-          type: "probe.start",
-          threadId: "t-2",
-          payload: { key: "free" },
-        });
 
         // The test holds the effect but declares no hold, so the drain cannot finish.
         const stalled = yield* Effect.flip(drain({ deadlineMs: 200 }));
@@ -255,8 +249,15 @@ describe("engine drain", () => {
         expect(stalled.message).toContain("probe.effect");
         expect(stalled.message).toContain("held: 0");
 
-        yield* drain({ held: 1 });
-        expect(probe.calls.map((call) => call.key)).toEqual(["held", "free"]);
+        // Due work on another Thread, which the held drain waits for.
+        yield* client.send({
+          commandId: "c-2",
+          type: "probe.start",
+          threadId: "t-2",
+          payload: { key: "free", chain: 1 },
+        });
+        expect(yield* drain({ held: 1 })).toBe(2);
+        expect(probe.calls.map((call) => call.key)).toEqual(["held", "free", "free"]);
       }).pipe(Effect.scoped),
   );
 
