@@ -184,7 +184,7 @@ export const detach = Effect.fn("detach")(function* (
     ...(waiting.length === 0
       ? {}
       : {
-          cancelUnsettledEffects: {
+          cancelPendingEffects: {
             effectTypes: [Decisions.HEADLESS_DELIVER_EFFECT, Decisions.HEADLESS_STEER_EFFECT],
             pendingOnly: true,
             reason: "Its Thread's TUI closed, and what the TUI was handed is being settled.",

@@ -485,7 +485,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       cascade,
       decision: {
         effects: cascade.effects,
-        cancelUnsettledEffects: cascade.cancelUnsettledEffects,
+        cancelPendingEffects: cascade.cancelPendingEffects,
       },
     };
   });

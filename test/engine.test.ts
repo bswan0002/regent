@@ -489,7 +489,7 @@ describe("engine retries and cancellation", () => {
   );
 
   it.effect(
-    "cancels a Thread's unsettled effects in the command's transaction, and no other Thread's",
+    "cancels a Thread's pending effects in the command's transaction, and no other Thread's",
     () =>
       Effect.gen(function* () {
         const { probe, client, drain } = yield* bootWithProbe;

@@ -2,7 +2,7 @@
  * The effect outbox: effects a committed command asked for, run by the worker after commit.
  *
  * Ported from t3code `apps/server/src/orchestration-v2/EffectOutbox.ts` (commit 73c1866),
- * MIT, see THIRD_PARTY_NOTICES.md. Kept: in-order claims per Thread, settlement guarded by
+ * MIT, see THIRD_PARTY_NOTICES.md. Kept: in-order claims per Thread, the release of a claim guarded by
  * `claim_owner`, cancellation signals armed at claim, and the process-loss reconcile.
  * Dropped: title-generation slots and restart-continuation exclusions, which regent lacks.
  * Deviation: a timer (an effect enqueued with `delayMs`, not yet tried) does not hold back the
@@ -50,7 +50,7 @@ export interface Outbox {
    * Inside the command's transaction. Spares the effects `commandId` itself enqueued.
    * Returns the ids it cancelled.
    */
-  readonly cancelUnsettled: (input: {
+  readonly cancelPending: (input: {
     readonly commandId: string;
     readonly threadId: string | undefined;
     readonly effectTypes: ReadonlyArray<string> | undefined;
@@ -107,7 +107,7 @@ export interface Outbox {
     input: { readonly error: string; readonly now: number },
   ) => Effect.Effect<boolean, SqlError>;
   /**
-   * After a daemon ended, before per-Thread recovery: cancel every unsettled process-bound
+   * After a daemon ended, before per-Thread recovery: cancel every pending process-bound
    * effect, since its process is gone (t3code `EffectOutbox.ts:556-588`).
    */
   readonly cancelProcessBound: (input: {
@@ -165,7 +165,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
       return created;
     };
 
-    const settle = (effectId: string, workerId: string, set: Statement.Statement<unknown>) =>
+    const release = (effectId: string, workerId: string, set: Statement.Statement<unknown>) =>
       sql<{ readonly effect_id: string }>`
         UPDATE effect_outbox SET ${set}
         WHERE effect_id = ${effectId} AND status = 'running' AND claim_owner = ${workerId}
@@ -201,7 +201,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
       // Deviation from t3code's `cancelUnsettledEffects`: `spareEffectTypes` leaves effects that
       // act for other Threads, such as a Reply's delivery to its requester (#48).
       // Also a deviation: `threadIds` and `pendingOnly` serve a stop or archive cascade (#50).
-      cancelUnsettled: ({
+      cancelPending: ({
         commandId,
         threadId,
         effectTypes,
@@ -287,19 +287,19 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
           SELECT status FROM effect_outbox WHERE effect_id = ${effectId}
         `.pipe(Effect.map((rows) => rows[0]?.status)),
       succeed: (effectId, workerId, now) =>
-        settle(
+        release(
           effectId,
           workerId,
           sql`status = 'succeeded', claim_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = NULL`,
         ),
       retry: (effectId, workerId, { error, availableAt, now }) =>
-        settle(
+        release(
           effectId,
           workerId,
           sql`status = 'pending', available_at = ${availableAt}, claim_owner = NULL, updated_at = ${now}, last_error = ${error}`,
         ),
       again: (effectId, workerId, { availableAt, payloadJson, now }) =>
-        settle(
+        release(
           effectId,
           workerId,
           sql`status = 'pending', attempt_count = 0, available_at = ${availableAt}, claim_owner = NULL, updated_at = ${now}, last_error = NULL${
@@ -307,7 +307,7 @@ export const make: (sql: SqlClient.SqlClient) => Effect.Effect<Outbox> = Effect.
           }`,
         ),
       fail: (effectId, workerId, { error, now }) =>
-        settle(
+        release(
           effectId,
           workerId,
           sql`status = 'failed', claim_owner = NULL, completed_at = ${now}, updated_at = ${now}, last_error = ${error}`,

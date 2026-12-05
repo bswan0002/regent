@@ -4,7 +4,7 @@
  * Follows t3code `apps/server/src/orchestration-v2/EventSink.ts` `commitCommand` and
  * `Orchestrator.ts` receipt handling (commit 73c1866). Per Thread, one command at a time,
  * one transaction reserves the receipt, decides with no side effects while appending and
- * projecting the events the decider stages, enqueues effects, and cancels unsettled effects.
+ * projecting the events the decider stages, enqueues effects, and cancels pending effects.
  * Cancellation signals and worker wake-ups go out only after commit.
  *
  * Deviations from t3code:
@@ -23,7 +23,7 @@
  * - t3code detects a reused command id only when the Thread differs. regent also stores a
  *   hash of the command's type, Thread, and payload, and rejects a reuse whose hash differs
  *   (amendment 14 of #1).
- * - A command that cancels its Thread's unsettled effects spares the effects it enqueues
+ * - A command that cancels its Thread's pending effects spares the effects it enqueues
  *   itself, so one decision can both supersede old work and start new work.
  * - A projector may fail with `CommandRejected`. The transaction rolls back and the rejection
  *   is recorded like a decider's, so a unique index losing a race between two Threads' locks
@@ -391,16 +391,16 @@ export const make: (
             now,
           });
           const cancelled =
-            decision.cancelUnsettledEffects === undefined
+            decision.cancelPendingEffects === undefined
               ? []
-              : yield* outbox.cancelUnsettled({
+              : yield* outbox.cancelPending({
                   commandId: envelope.commandId,
                   threadId: envelope.threadId,
-                  effectTypes: decision.cancelUnsettledEffects.effectTypes,
-                  spareEffectTypes: decision.cancelUnsettledEffects.spareEffectTypes,
-                  threadIds: decision.cancelUnsettledEffects.threadIds,
-                  pendingOnly: decision.cancelUnsettledEffects.pendingOnly,
-                  reason: decision.cancelUnsettledEffects.reason,
+                  effectTypes: decision.cancelPendingEffects.effectTypes,
+                  spareEffectTypes: decision.cancelPendingEffects.spareEffectTypes,
+                  threadIds: decision.cancelPendingEffects.threadIds,
+                  pendingOnly: decision.cancelPendingEffects.pendingOnly,
+                  reason: decision.cancelPendingEffects.reason,
                   now,
                 });
           return {
