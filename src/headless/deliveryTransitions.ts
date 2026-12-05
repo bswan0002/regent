@@ -1,16 +1,37 @@
 /**
- * The one table of allowed delivery transitions (#409, ADR-0017). Every command that moves a
- * delivery between statuses asks it first, keyed by the cause of the move, so no code path moves
- * a delivery out of a status the table does not list for that cause. A refused move is a no-op:
- * the command commits nothing for that delivery.
+ * The one table of delivery transitions (#409, ADR-0017), and the one module that applies a
+ * delivery's move (#691). A caller names why a delivery moves, a cause, and never the status it
+ * reaches. The module checks the cause's `from` and skips a delivery the cause may not move,
+ * builds the event of the status its `to` names, and, when its `requeues` says so, puts the
+ * Messages back in the inbox in their arrival slots, with a steer's outcome back to queued. It is
+ * a planner: it returns events, and its callers stage them, in their own order (#300, #326).
+ *
+ * Each status a delivery can reach has one event, and each of those events' projectors moves a
+ * delivery only from a `from` status of a cause whose `to` is its status. The Messages move only
+ * if the delivery did. A projector that finds the delivery elsewhere changes nothing.
  *
  * Prior art: Cyclops keeps one transition table for its notification attempts
  * (`cyclops-proto/src/notification.rs:175-213`, see `docs/research/prior-art-cyclops.md`,
- * idea 1). t3code has no counterpart: it keeps no delivery record.
+ * idea 1). t3code keeps no delivery record and no table. Its run's status moves inline, and its
+ * guard is a compare-and-set at write time (`EventSink.writeIfRunCurrent`,
+ * `apps/server/src/orchestration-v2/EventSink.ts`), which the projector guards follow. Deviation:
+ * the guard's statuses come from this table, not from each caller.
  */
-import type { DeliveryRow } from "./readModel.ts";
+import * as Effect from "effect/Effect";
+import type * as SqlClient from "effect/sql/SqlClient";
+import { newEvent } from "../engine/Event.ts";
+import { type NewEvent, planners, projector } from "../engine/Module.ts";
+import {
+  DeliveryCancelled,
+  DeliveryFailed,
+  DeliveryScheduled,
+  DeliverySendRecorded,
+  DeliverySent,
+  MessageOutcomeChanged,
+} from "./decisions.ts";
+import * as ReadModel from "./readModel.ts";
 
-export type DeliveryStatus = DeliveryRow["status"];
+export type DeliveryStatus = ReadModel.DeliveryRow["status"];
 
 interface Transition {
   readonly from: ReadonlyArray<DeliveryStatus>;
@@ -82,6 +103,348 @@ export type RequeueCause = {
     : never;
 }[DeliveryCause];
 
+/** A status some cause moves a delivery to. */
+export type ReachedStatus = (typeof DELIVERY_TRANSITIONS)[DeliveryCause]["to"];
+
+const CAUSES = Object.keys(DELIVERY_TRANSITIONS) as ReadonlyArray<DeliveryCause>;
+
 /** Whether `cause` may move a delivery that is now `status`. */
 export const allows = (cause: DeliveryCause, status: DeliveryStatus): boolean =>
   (DELIVERY_TRANSITIONS[cause].from as ReadonlyArray<DeliveryStatus>).includes(status);
+
+/**
+ * The statuses a projector moves a delivery to `status` from: the `from` of every cause whose
+ * `to` is `status`.
+ */
+export const guard = (status: ReachedStatus): ReadonlyArray<DeliveryStatus> => [
+  ...new Set(
+    CAUSES.filter((cause) => DELIVERY_TRANSITIONS[cause].to === status).flatMap(
+      (cause) => DELIVERY_TRANSITIONS[cause].from,
+    ),
+  ),
+];
+
+/** The one event that moves a delivery to each status the table reaches. */
+export const EVENT_OF = {
+  sent: DeliverySendRecorded,
+  done: DeliverySent,
+  failed: DeliveryFailed,
+  cancelled: DeliveryCancelled,
+} as const satisfies Record<ReachedStatus, unknown>;
+
+type To<Cause extends DeliveryCause> = (typeof DELIVERY_TRANSITIONS)[Cause]["to"];
+
+/** What a cause needs beyond the delivery, by the status it reaches. */
+export type Needs<Cause extends DeliveryCause> =
+  To<Cause> extends "sent"
+    ? {
+        /** The exact prompt text the driver writes. */
+        readonly text: string;
+        /** The lease generation of the process it is written to. */
+        readonly generation: string;
+      }
+    : To<Cause> extends "failed"
+      ? { readonly error: string }
+      : To<Cause> extends "cancelled"
+        ? {
+            /** Moves it only while its effect is still unclaimed, checked in the transaction. */
+            readonly unclaimedOnly?: boolean;
+            /** Messages the caller fails, which stay out of the inbox: a stop's withdrawn ones. */
+            readonly fails?: ReadonlySet<string>;
+          }
+        : {
+            /** The harness read a steer into its running turn: its Messages count as steered. */
+            readonly steered?: boolean;
+          };
+
+/** `needs`, which a caller may leave out when every field is optional. */
+type NeedsArgument<Cause extends DeliveryCause> =
+  object extends Needs<Cause> ? [needs?: Needs<Cause>] : [needs: Needs<Cause>];
+
+/** A delivery and the Messages it carries that are still on their way. */
+export interface Carried {
+  readonly delivery: Pick<ReadModel.DeliveryRow, "delivery_id" | "status" | "kind">;
+  readonly messages: ReadonlyArray<
+    Pick<ReadModel.MessageRow, "message_id" | "outcome" | "possible_repeat">
+  >;
+}
+
+/** Records a later outcome on Messages, when it changes any of them. */
+const outcomeChange = (
+  messages: Carried["messages"],
+  outcome: "queued" | "steered",
+  only: (message: Carried["messages"][number]) => boolean,
+): Array<NewEvent> => {
+  const changed = messages
+    .filter((message) => message.outcome !== outcome && only(message))
+    .map((message) => message.message_id);
+  return changed.length === 0
+    ? []
+    : [newEvent(MessageOutcomeChanged, { messageIds: changed, outcome })];
+};
+
+/**
+ * The events of `cause`'s move of `carried`, or undefined when the cause may not move it from
+ * its status. Pure: the table test asks it of every cause.
+ */
+export const plan = <Cause extends DeliveryCause>(
+  cause: Cause,
+  carried: Carried,
+  ...[needs]: NeedsArgument<Cause>
+): ReadonlyArray<NewEvent> | undefined => {
+  if (!allows(cause, carried.delivery.status)) return undefined;
+  const { to, requeues } = DELIVERY_TRANSITIONS[cause] as Transition;
+  const deliveryId = carried.delivery.delivery_id;
+  const messageIds = carried.messages.map((message) => message.message_id);
+  // `needs` is typed by the cause at the call; here it is read by the status it reaches.
+  const given = (needs ?? {}) as Partial<
+    Needs<"send"> & Needs<"retries-exhausted"> & Needs<"stop"> & Needs<"read">
+  >;
+  switch (to) {
+    case "sent":
+      return [
+        newEvent(EVENT_OF.sent, {
+          deliveryId,
+          messageIds,
+          text: given.text ?? "",
+          generation: given.generation ?? "",
+          ...(carried.messages.some((message) => message.possible_repeat === 1)
+            ? { possibleRepeat: true }
+            : {}),
+        }),
+      ];
+    case "done":
+      return [
+        ...(given.steered === true && carried.delivery.kind === "steer"
+          ? outcomeChange(carried.messages, "steered", () => true)
+          : []),
+        newEvent(EVENT_OF.done, { deliveryId, messageIds, done: true }),
+      ];
+    case "failed":
+      return [newEvent(EVENT_OF.failed, { deliveryId, messageIds, error: given.error ?? "" })];
+    case "cancelled": {
+      const back = requeues
+        ? carried.messages.filter((message) => given.fails?.has(message.message_id) !== true)
+        : [];
+      return [
+        newEvent(EVENT_OF.cancelled, {
+          deliveryId,
+          requeue: back.map((message) => message.message_id),
+          ...(given.unclaimedOnly === true ? { unclaimedOnly: true } : {}),
+        }),
+        // A steer that went back to the queue, through no fault of the Messages in it.
+        ...outcomeChange(back, "queued", (message) => message.outcome === "steer-requested"),
+      ];
+    }
+    case "scheduled":
+      return undefined;
+  }
+};
+
+/**
+ * A prompt a harness hook joins to the turn starting now (#227, #231): scheduled and read in one
+ * command. The delivery is new, so no guard applies.
+ */
+export const joined = (
+  deliveryId: string,
+  messages: Carried["messages"],
+): ReadonlyArray<NewEvent> => [
+  newEvent(DeliveryScheduled, {
+    deliveryId,
+    messageIds: messages.map((message) => message.message_id),
+    kind: "prompt",
+  }),
+  ...(plan("read", {
+    delivery: { delivery_id: deliveryId, status: "scheduled", kind: "prompt" },
+    messages,
+  }) ?? []),
+];
+
+/** What a move did: its events, the deliveries it moved, and the Messages it put back. */
+export interface Moved {
+  readonly events: Array<NewEvent>;
+  readonly deliveryIds: ReadonlySet<string>;
+  readonly messageIds: ReadonlySet<string>;
+}
+
+/** The deliveries a move is for: the listed ones, or a Thread's unfinished ones. */
+export type Which = ReadonlyArray<string> | { readonly threadId: string };
+
+export const make = (sql: SqlClient.SqlClient) => {
+  const readModel = ReadModel.make(sql);
+
+  /** A delivery still on its way, and its Messages that are. */
+  const unfinished = Effect.fn("deliveryTransitions.unfinished")(function* (deliveryId: string) {
+    const delivery = (yield* sql<ReadModel.DeliveryRow>`
+      SELECT * FROM deliveries WHERE delivery_id = ${deliveryId}
+    `)[0];
+    if (delivery?.status !== "scheduled" && delivery?.status !== "sent") return undefined;
+    const messages = (yield* sql<ReadModel.MessageRow>`
+      SELECT * FROM messages WHERE delivery_id = ${deliveryId} ORDER BY rowid
+    `).filter((message) => message.status === "delivering");
+    return { delivery, messages };
+  });
+
+  /** An unfinished delivery that `cause` may move from its status now. */
+  const movable = Effect.fn("deliveryTransitions.movable")(function* (
+    deliveryId: string,
+    cause: DeliveryCause,
+  ) {
+    const found = yield* unfinished(deliveryId);
+    return found !== undefined && allows(cause, found.delivery.status) ? found : undefined;
+  });
+
+  /** The Thread's deliveries whose effects have not been claimed, in order. */
+  const unclaimed = (threadId: string) =>
+    sql<{ readonly delivery_id: string }>`
+      SELECT d.delivery_id FROM deliveries d
+      JOIN effect_outbox e ON e.effect_id = 'effect:' || d.delivery_id
+      WHERE d.thread_id = ${threadId} AND e.status = 'pending'
+      ORDER BY d.rowid
+    `.pipe(Effect.map((rows) => rows.map((row) => row.delivery_id)));
+
+  /**
+   * Moves each delivery `which` names for `cause`, skipping any the cause may not move. With
+   * `unclaimedOnly`, a Thread's deliveries are those whose effects are still unclaimed.
+   */
+  const move = Effect.fn("deliveryTransitions.move")(function* <Cause extends DeliveryCause>(
+    cause: Cause,
+    which: Which,
+    ...needs: NeedsArgument<Cause>
+  ) {
+    const given = needs[0] as Needs<"stop"> | undefined;
+    const onlyUnclaimed = given?.unclaimedOnly === true;
+    const deliveryIds =
+      "threadId" in which
+        ? onlyUnclaimed
+          ? yield* unclaimed(which.threadId)
+          : (yield* readModel.unfinishedDeliveries(which.threadId)).map(
+              (delivery) => delivery.delivery_id,
+            )
+        : which;
+    const events: Array<NewEvent> = [];
+    const moved = new Set<string>();
+    const messageIds = new Set<string>();
+    for (const deliveryId of deliveryIds) {
+      const found = yield* unfinished(deliveryId);
+      const planned = found === undefined ? undefined : plan(cause, found, ...needs);
+      if (found === undefined || planned === undefined) continue;
+      moved.add(deliveryId);
+      if (DELIVERY_TRANSITIONS[cause].requeues) {
+        for (const message of found.messages) {
+          if (given?.fails?.has(message.message_id) !== true) messageIds.add(message.message_id);
+        }
+      }
+      events.push(...planned);
+    }
+    return { events, deliveryIds: moved, messageIds } satisfies Moved;
+  });
+
+  return planners({ move, unfinished, movable });
+};
+
+export type DeliveryMoves = ReturnType<typeof make>;
+
+/**
+ * The projectors of the events that move a delivery, each guarded by the table: it moves the
+ * delivery only from a status `guard` allows for the status it reaches, and moves the Messages
+ * only if it moved the delivery.
+ */
+export const projectors = (sql: SqlClient.SqlClient) => [
+  projector(EVENT_OF.sent, (event) => {
+    const p = event.payload;
+    return sql`
+      UPDATE deliveries SET status = 'sent', sent_text = ${p.text},
+        sent_generation = ${p.generation}, sent_at = ${event.occurredAt},
+        updated_at = ${event.occurredAt}
+      WHERE delivery_id = ${p.deliveryId} AND ${sql.in("status", guard("sent"))}
+    `.pipe(Effect.asVoid);
+  }),
+  projector(
+    EVENT_OF.done,
+    Effect.fn("deliveryTransitions.projectDone")(function* (event) {
+      const p = event.payload;
+      if (!p.done) {
+        // Accepted: no status moves, and the time is recorded once.
+        yield* sql`
+          UPDATE deliveries SET accepted_at = ${event.occurredAt}
+          WHERE delivery_id = ${p.deliveryId} AND accepted_at IS NULL
+        `;
+      } else {
+        const moved = yield* sql`
+          UPDATE deliveries SET status = 'done', updated_at = ${event.occurredAt}
+          WHERE delivery_id = ${p.deliveryId} AND ${sql.in("status", guard("done"))}
+          RETURNING delivery_id
+        `;
+        if (moved.length === 0) return;
+      }
+      if (p.messageIds.length > 0) {
+        yield* sql`
+          UPDATE messages SET status = 'delivered', delivered_at = ${event.occurredAt}
+          WHERE ${sql.in("message_id", p.messageIds)}
+        `;
+      }
+    }),
+  ),
+  projector(
+    EVENT_OF.failed,
+    Effect.fn("deliveryTransitions.projectFailed")(function* (event) {
+      const p = event.payload;
+      const moved = yield* sql`
+        UPDATE deliveries SET status = 'failed', updated_at = ${event.occurredAt}
+        WHERE delivery_id = ${p.deliveryId} AND ${sql.in("status", guard("failed"))}
+        RETURNING delivery_id
+      `;
+      if (moved.length === 0 || p.messageIds.length === 0) return;
+      yield* sql`
+        UPDATE messages SET status = 'failed', failure = ${p.error}
+        WHERE ${sql.in("message_id", p.messageIds)}
+      `;
+    }),
+  ),
+  projector(
+    EVENT_OF.cancelled,
+    Effect.fn("deliveryTransitions.projectCancelled")(function* (event) {
+      const p = event.payload;
+      if (p.unclaimedOnly === true) {
+        const pending = yield* sql`
+          SELECT 1 FROM effect_outbox
+          WHERE effect_id = ${`effect:${p.deliveryId}`} AND status = 'pending'
+        `;
+        if (pending.length === 0) return;
+      }
+      const moved = yield* sql`
+        UPDATE deliveries SET status = 'cancelled', updated_at = ${event.occurredAt}
+        WHERE delivery_id = ${p.deliveryId} AND ${sql.in("status", guard("cancelled"))}
+        RETURNING delivery_id
+      `;
+      if (moved.length === 0 || p.requeue.length === 0) return;
+      yield* sql`
+        UPDATE messages SET status = 'pending', delivery_id = NULL
+        WHERE ${sql.in("message_id", p.requeue)}
+      `;
+    }),
+  ),
+];
+
+/**
+ * A turn's start read the delivery that started it, with no delivery event of its own: it moves
+ * to done before the turn's own stage reads it, so the Wake budget is not charged twice (#300).
+ * Its guard is the `read` cause's.
+ */
+export const readAtTurnStart = Effect.fn("deliveryTransitions.readAtTurnStart")(function* (
+  sql: SqlClient.SqlClient,
+  deliveryId: string,
+  at: number,
+) {
+  const moved = yield* sql`
+    UPDATE deliveries SET status = 'done', updated_at = ${at}
+    WHERE delivery_id = ${deliveryId} AND ${sql.in("status", DELIVERY_TRANSITIONS.read.from)}
+    RETURNING delivery_id
+  `;
+  if (moved.length === 0) return;
+  yield* sql`
+    UPDATE messages SET status = 'delivered', delivered_at = ${at}
+    WHERE delivery_id = ${deliveryId} AND status = 'delivering'
+  `;
+});
