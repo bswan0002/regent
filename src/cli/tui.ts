@@ -11,22 +11,15 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
-import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
-import { ThreadAttach } from "../attach/operations.ts";
-import { HumanInbox, HumanInboxRead } from "../attention/operations.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { entryFile } from "../regentFiles.ts";
-import { MessageSend, WakeBudgetReset } from "../headless/operations.ts";
-import { QuestionAnswer, RequestGet } from "../requests/operations.ts";
-import { Fleet, ThreadList, ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
-import { attachFromTui } from "../tui/attach.ts";
+import { Fleet, ThreadList } from "../threads/operations.ts";
+import { tuiDaemonCalls } from "../tui/daemonCalls.ts";
 import { connectionFeed, daemonLink } from "../tui/feed.ts";
-import { inboxFromTui } from "../tui/inboxSource.ts";
 import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
-import { settleFromTui } from "../tui/settle.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
 import { AgentShellRefused, cliConnectOptions, humanOnly, type ShellEnv } from "./shellIdentity.ts";
@@ -125,26 +118,9 @@ export const tuiCommand = Command.make("tui", {
         regent: regentCommand(env, paths.stateDir),
         configDir: defaultConfigDir(env),
       });
-      const attach = attachFromTui({
-        dispatch: (threadId, payload) =>
-          link.current().dispatch(ThreadAttach, payload, { threadId }),
+      const { attach, settle, unsettle, inbox } = tuiDaemonCalls({
+        current: link.current,
         origin: block,
-      });
-      const { settle, unsettle } = settleFromTui({
-        settle: (threadId, payload) => link.current().dispatch(ThreadSettle, payload, { threadId }),
-        unsettle: (threadId) => link.current().dispatch(ThreadUnsettle, {}, { threadId }),
-      });
-      const inbox = inboxFromTui({
-        messages: (all) => link.current().query(HumanInbox, { all }),
-        approval: (approvalId) => link.current().query(ApprovalGet, { approvalId }),
-        request: (requestId) => link.current().query(RequestGet, { requestId }),
-        markRead: (messageIds) => link.current().dispatch(HumanInboxRead, { messageIds }),
-        answerApproval: (threadId, payload) =>
-          link.current().dispatch(ApprovalAnswer, payload, { threadId }),
-        answerQuestion: (threadId, payload) =>
-          link.current().dispatch(QuestionAnswer, payload, { threadId }),
-        send: (threadId, body) => link.current().dispatch(MessageSend, { body }, { threadId }),
-        resetBudget: (threadId) => link.current().dispatch(WakeBudgetReset, {}, { threadId }),
       });
       const { createElement, App, runFullScreen } = yield* Effect.promise(loadApp);
       yield* runFullScreen(
