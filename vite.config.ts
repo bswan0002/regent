@@ -219,6 +219,12 @@ export default defineConfig({
         rules: { "regent/attach-table-in-attach-area": "error" },
       },
       {
+        // The label (#612): the vocabulary module is where a qualified name is written.
+        files: ["src/**"],
+        excludeFiles: ["src/threads/vocabulary.ts"],
+        rules: { "regent/no-hand-written-qualified-name": "error" },
+      },
+      {
         files: ["src/HostProcess.ts"],
         rules: { "regent/no-global-process-runtime": "off" },
       },

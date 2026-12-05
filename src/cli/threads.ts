@@ -75,6 +75,7 @@ import {
   modelLabel,
   NO_PROJECT,
   PermissionMode,
+  qualifiedName,
   scopePhrase,
 } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
@@ -106,7 +107,9 @@ const unexpandHome = (env: ShellEnv, value: string): string => {
   if (home === undefined || home === "") return value;
   if (value === home) return NO_PROJECT;
   const rest = value.startsWith(`${home}/`) ? value.slice(home.length + 1) : "";
-  return rest !== "" && !rest.includes("/") ? `${NO_PROJECT}/${rest}` : value;
+  return rest !== "" && !rest.includes("/")
+    ? qualifiedName({ project: NO_PROJECT, name: rest })
+    : value;
 };
 
 /** Read through `scopeOf` or `threadRef`, which put back the shell's `~`. */
@@ -344,8 +347,6 @@ export const withDaemon = Effect.fn("cli/threads.withDaemon")(function* <A, E, R
   return yield* use(yield* daemonClient);
 }, Effect.scoped);
 
-const qualified = (thread: ThreadView) => `${thread.project}/${thread.name}`;
-
 /** The line that says new Threads have no project (ADR-0016), or none when they have one. */
 const noProjectLine = (thread: ThreadView, subject: "It belongs" | "They belong" = "It belongs") =>
   thread.project === NO_PROJECT
@@ -425,7 +426,7 @@ export const answerRefusal = (env: ShellEnv, error: WrongSpeaker | NoSuchQuestio
       });
 
 const describeSend = (thread: ThreadView, sent: SendResult) => {
-  const name = qualified(thread);
+  const name = qualifiedName(thread);
   const later = `\`regent show ${name}\` or \`regent peek ${name}\` shows what happens to it.`;
   switch (sent.outcome) {
     case "woke":
@@ -530,7 +531,7 @@ const newCommand = Command.make("new", {
           return;
         }
         yield* Console.log(
-          `Created Thread ${qualified(thread)} (${thread.id}) from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
+          `Created Thread ${qualifiedName(thread)} (${thread.id}) from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
         );
         for (const line of noProjectLine(thread)) yield* Console.log(line);
         if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
@@ -734,7 +735,7 @@ const showCommand = Command.make("show", {
         const none = "(none)";
         yield* Console.log(
           [
-            `Thread ${qualified(thread)}${thread.archivedAt !== null ? " (archived)" : thread.settledAt != null ? " (settled)" : ""}`,
+            `Thread ${qualifiedName(thread)}${thread.archivedAt !== null ? " (archived)" : thread.settledAt != null ? " (settled)" : ""}`,
             `  id               ${thread.id}`,
             `  Project          ${thread.project === NO_PROJECT ? "none" : thread.project}`,
             `  Harness          ${thread.harness}`,
@@ -824,7 +825,7 @@ const renameCommand = Command.make("rename", {
           flags.json
             ? printJson(renamed)
             : Console.log(
-                `Renamed ${renamed.project}/${renamed.previousName} to ${qualified(renamed)} (${renamed.id}).`,
+                `Renamed ${qualifiedName({ project: renamed.project, name: renamed.previousName })} to ${qualifiedName(renamed)} (${renamed.id}).`,
               ),
         ),
       ),
@@ -858,13 +859,13 @@ const formatArchived = (
   if (result.outcome === "already-archived") {
     return [
       closedTuis
-        ? `${qualified(target)} (${target.id}) was archived by something else, such as a post-detach hook, once its TUI closed.`
-        : `${qualified(target)} (${target.id}) is already archived. Nothing changed.`,
+        ? `${qualifiedName(target)} (${target.id}) was archived by something else, such as a post-detach hook, once its TUI closed.`
+        : `${qualifiedName(target)} (${target.id}) is already archived. Nothing changed.`,
     ];
   }
   if (result.outcome === "busy") {
     return [
-      `Left ${qualified(target)} (${target.id}) live: it has work outstanding.`,
+      `Left ${qualifiedName(target)} (${target.id}) live: it has work outstanding.`,
       ...result.busy.map((item) => `  ${item.reason}`),
       ...(result.busy.some((item) => item.kind === "in-use")
         ? ["Archive it with --force to close that TUI anyway."]
@@ -875,7 +876,7 @@ const formatArchived = (
   return [
     ...result.archived.map(
       (thread) =>
-        `Archived ${qualified(thread)} (${thread.id}). Read it with \`regent show ${thread.id}\`.`,
+        `Archived ${qualifiedName(thread)} (${thread.id}). Read it with \`regent show ${thread.id}\`.`,
     ),
     ...(failed.length === 0
       ? []
@@ -933,7 +934,7 @@ const archiveCommand = Command.make("archive", {
 
 /** `regent settle`'s text (#511). `target` is the Thread asked for. */
 const formatSettle = (result: SettleResult, target: ThreadView): ReadonlyArray<string> => {
-  const named = `${qualified(target)} (${target.id})`;
+  const named = `${qualifiedName(target)} (${target.id})`;
   if (result.outcome === "already-settled")
     return [`${named} is already settled. Nothing changed.`];
   if (result.outcome === "busy") {
@@ -993,7 +994,7 @@ const unsettleCommand = Command.make("unsettle", {
         asCommand,
         Effect.flatMap(({ thread: target, unsettled: result }) => {
           if (flags.json) return printJson(result);
-          const named = `${qualified(target)} (${target.id})`;
+          const named = `${qualifiedName(target)} (${target.id})`;
           return Console.log(
             result.outcome === "unsettled"
               ? `Unsettled ${named}.`
@@ -1019,7 +1020,7 @@ const unarchiveCommand = Command.make("unarchive", {
         asCommand,
         Effect.flatMap(({ thread: target, unarchived: result, workspaceRestored }) => {
           if (flags.json) return printJson(result);
-          const named = `${qualified(target)} (${target.id})`;
+          const named = `${qualifiedName(target)} (${target.id})`;
           if (result.outcome === "not-archived") {
             return Console.log(`${named} is not archived. Nothing changed.`);
           }
@@ -1106,7 +1107,7 @@ const setCommand = Command.make("set", {
             { threadId: target.id },
           );
           if (flags.json) return yield* printJson(result);
-          const name = qualified(result.thread);
+          const name = qualifiedName(result.thread);
           yield* Console.log(
             result.changed.length === 0
               ? `${name} already has those settings.`
@@ -1309,7 +1310,7 @@ const sendCommand = Command.make("send", {
             asCommand,
             Effect.flatMap(({ thread, sent }) =>
               flags.json
-                ? printJson({ thread: qualified(thread), threadId: thread.id, ...sent })
+                ? printJson({ thread: qualifiedName(thread), threadId: thread.id, ...sent })
                 : Console.log(describeSend(thread, sent)),
             ),
           ),
@@ -1509,7 +1510,7 @@ const budgetCommand = Command.make("budget", {
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
-          const name = qualified(target);
+          const name = qualifiedName(target);
           if (!flags.reset) {
             const budget = {
               thread: name,
@@ -1779,7 +1780,7 @@ export const formatDelegate = (result: FinishedDelegate, to: "human" | "parent")
   const describe = (child: DelegatedChild) => {
     const thread = child.thread;
     return [
-      `Delegated Request ${child.requestId} to ${qualified(thread)} (${thread.id}), from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
+      `Delegated Request ${child.requestId} to ${qualifiedName(thread)} (${thread.id}), from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
       `Workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`}).${child.workspace.note === undefined ? "" : ` ${child.workspace.note}`}`,
     ];
   };

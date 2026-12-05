@@ -11,7 +11,7 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { CommandRejected } from "../engine/Module.ts";
-import type { ThreadRow } from "./row.ts";
+import { readThread, type ThreadRow } from "./row.ts";
 import { qualifiedName } from "./vocabulary.ts";
 
 export type TreeThread = Pick<ThreadRow, "thread_id" | "project" | "name" | "parent">;
@@ -57,7 +57,7 @@ export const ancestorsOf = Effect.fn("tree.ancestorsOf")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
 ) {
-  const rows = yield* sql<{ readonly thread_id: string }>`
+  const rows = yield* sql<Pick<ThreadRow, "thread_id">>`
     WITH RECURSIVE above(thread_id, depth) AS (
       SELECT parent, 1 FROM threads WHERE thread_id = ${threadId} AND parent IS NOT NULL
       UNION
@@ -85,10 +85,7 @@ export const refuseUnlessDescendant = Effect.fn("tree.refuseUnlessDescendant")(f
   if ((yield* ancestorsOf(sql, target.thread_id)).includes(agent.thread_id)) return;
   const orCreated = verb === "attach";
   if (orCreated) {
-    const created = yield* sql`
-      SELECT 1 FROM threads WHERE thread_id = ${target.thread_id} AND creator = ${agent.thread_id}
-    `;
-    if (created.length > 0) return;
+    if ((yield* readThread(sql, target.thread_id))?.creator === agent.thread_id) return;
   }
   const asker = qualifiedName(agent);
   const targetName = qualifiedName(target);

@@ -1,7 +1,8 @@
 /**
  * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
  * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts` and every rule in `rules/` but
- * regent's own `no-ben-in-copy`, `sender-through-verbs` and `attach-table-in-attach-area` are copied verbatim. The rules' tests keep t3code's cases but not
+ * regent's own `no-ben-in-copy`, `sender-through-verbs`, `attach-table-in-attach-area` and
+ * `no-hand-written-qualified-name` are copied verbatim. The rules' tests keep t3code's cases but not
  * its harness (see below).
  *
  * Deviations from t3code, each with its reason:
@@ -10,9 +11,10 @@
  * - It is a folder in the one regent package, not a workspace package with its own package.json,
  *   tsconfig.json, and `test` script. Its dependency (`@oxlint/plugins`) is a root devDependency,
  *   the root `tsconfig.json` typechecks it, and the root `vp test` config runs its tests.
- * - It adds three rules of its own: `no-ben-in-copy` (#140), copy never names Ben;
- *   `sender-through-verbs` (#641), only Verbs attaches an agent's credentials; and
- *   `attach-table-in-attach-area` (#610), only the attach area reads the attach row.
+ * - It adds four rules of its own: `no-ben-in-copy` (#140), copy never names Ben;
+ *   `sender-through-verbs` (#641), only Verbs attaches an agent's credentials;
+ *   `attach-table-in-attach-area` (#610), only the attach area reads the attach row; and
+ *   `no-hand-written-qualified-name` (#619), text names a Thread through the label.
  * - Rule tests run in-process through oxlint's `RuleTester` (`test/ruleTester.ts`, #297). t3code's
  *   `test/utils.ts` spawns oxlint once per case: here that was about 65 s of CI time, and it checked
  *   only the exit code and a regex over oxlint's text output. RuleTester checks each case's error
@@ -42,6 +44,7 @@ import namespaceNodeImports from "./rules/namespace-node-imports.ts";
 import noBenInCopy from "./rules/no-ben-in-copy.ts";
 import noEmDashCopy from "./rules/no-em-dash-copy.ts";
 import noGlobalProcessRuntime from "./rules/no-global-process-runtime.ts";
+import noHandWrittenQualifiedName from "./rules/no-hand-written-qualified-name.ts";
 import noInlineSchemaCompile from "./rules/no-inline-schema-compile.ts";
 import noManualEffectRuntimeInTests from "./rules/no-manual-effect-runtime-in-tests.ts";
 import noPollingLoopInTests from "./rules/no-polling-loop-in-tests.ts";
@@ -64,6 +67,7 @@ export default definePlugin({
     "no-ben-in-copy": noBenInCopy,
     "no-em-dash-copy": noEmDashCopy,
     "no-global-process-runtime": noGlobalProcessRuntime,
+    "no-hand-written-qualified-name": noHandWrittenQualifiedName,
     "no-inline-schema-compile": noInlineSchemaCompile,
     "no-manual-effect-runtime-in-tests": noManualEffectRuntimeInTests,
     "no-polling-loop-in-tests": noPollingLoopInTests,

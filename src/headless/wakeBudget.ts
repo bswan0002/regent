@@ -43,7 +43,7 @@ import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, projector } from "../engine/Module.ts";
-import { readThread } from "../threads/row.ts";
+import { readThread, type ThreadRow } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 
 /**
@@ -108,7 +108,7 @@ export const remaining = Effect.fn("wakeBudget.remaining")(function* (
  * those has the user speaking to it or an ancestor in its parent chain (#48).
  */
 const reachedBy = (sql: SqlClient.SqlClient, threadId: string) =>
-  sql<{ readonly thread_id: string }>`
+  sql<Pick<ThreadRow, "thread_id">>`
     WITH RECURSIVE down(thread_id, depth) AS (
       SELECT ${threadId}, 0
       UNION ALL

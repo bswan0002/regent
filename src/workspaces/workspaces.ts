@@ -172,7 +172,7 @@ export const removable = (row: WorkspaceRow) =>
  */
 export const archiveCleanup = (
   commandId: string,
-  row: WorkspaceRow & { readonly thread_id: string },
+  row: WorkspaceRow & Pick<ThreadRow, "thread_id">,
 ): { readonly events: ReadonlyArray<NewEvent>; readonly effects: ReadonlyArray<NewEffect> } =>
   // One still being made is cleaned up once made: `workspace.created` sees the archive.
   !removable(row) || row.workspace_state === "removing" || row.workspace_state === "creating"
@@ -192,7 +192,7 @@ export const archiveCleanup = (
  */
 export const unarchiveWorkspace = (
   commandId: string,
-  row: WorkspaceRow & { readonly thread_id: string; readonly cwd: string },
+  row: WorkspaceRow & Pick<ThreadRow, "thread_id" | "cwd">,
   checkouts: ReadonlyArray<Checkout>,
   onDisk: (path: string) => boolean,
 ): { readonly events: ReadonlyArray<NewEvent>; readonly effects: ReadonlyArray<NewEffect> } => {

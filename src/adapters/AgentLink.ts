@@ -60,7 +60,7 @@ import {
 } from "../requests/operations.ts";
 import { delegateGuidance } from "../requests/guidance.ts";
 import { ageOf } from "../fleet/age.ts";
-import { modelLabel, scopePhrase } from "../threads/vocabulary.ts";
+import { modelLabel, nameSeenFrom, scopePhrase } from "../threads/vocabulary.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -656,8 +656,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
     const target = sent.success.thread;
-    const label = target.project === scope.value ? target.name : `${target.project}/${target.name}`;
-    return ok(describeOutcome(label, sent.success.sent));
+    return ok(describeOutcome(nameSeenFrom(target, scope.value), sent.success.sent));
   });
 
   const delegate = Effect.fn("AgentLink.delegate")(function* (
@@ -713,7 +712,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     const describeChild = (child: DelegatedChild, indent: string) => {
       const thread = child.thread;
       return [
-        `thread: ${thread.project === scope.value ? thread.name : `${thread.project}/${thread.name}`}`,
+        `thread: ${nameSeenFrom(thread, scope.value)}`,
         `request_id: ${child.requestId}`,
         `role: ${thread.role ?? "none"} (${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
         `workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`})`,

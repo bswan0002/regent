@@ -889,7 +889,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   /** The Thread's ancestors, nearest first. */
   const ancestorsOf = Effect.fn("ThreadsModule.ancestorsOf")(function* (threadId: string) {
-    const rows = yield* sql<{ readonly thread_id: string }>`
+    const rows = yield* sql<Pick<ThreadRow, "thread_id">>`
       WITH RECURSIVE up(thread_id, parent, depth) AS (
         SELECT thread_id, parent, 0 FROM threads WHERE thread_id = ${threadId}
         UNION ALL
@@ -1139,7 +1139,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     // The creator's checkout of each repo: its HEAD is the base. The user's is the project's own.
     const creatorCheckouts =
       caller?.workspace_checkouts == null ? [] : decodeCheckouts(caller.workspace_checkouts);
-    const claimed = yield* sql<{ readonly workspace_branch: string }>`
+    const claimed = yield* sql<{
+      readonly workspace_branch: NonNullable<ThreadRow["workspace_branch"]>;
+    }>`
       SELECT workspace_branch FROM threads
       WHERE workspace_branch IS NOT NULL
         AND (archived_at IS NULL OR workspace_state IN ('creating', 'ready', 'removing', 'kept'))

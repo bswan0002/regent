@@ -26,6 +26,7 @@ import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 import * as Config from "../config/Config.ts";
 import { globalRoleFile, globalRoleNames } from "../roles/Roles.ts";
+import type { ThreadRow } from "../threads/row.ts";
 import { NAME_PATTERN } from "../threads/vocabulary.ts";
 import { repoHooksProblem } from "../workspaces/workspaceConfig.ts";
 
@@ -282,7 +283,7 @@ const resolve = (
  */
 export const threadHooks = (
   config: Config.LoadedConfig,
-  thread: { readonly project: string; readonly role: string | null } | null,
+  thread: Pick<ThreadRow, "project" | "role"> | null,
 ): HookSet => resolve(config, thread?.project, () => (thread?.role == null ? [] : [thread.role]));
 
 /** Every hook a project's Threads can run, each role's included, or only global ones. */

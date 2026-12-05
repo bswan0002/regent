@@ -374,9 +374,6 @@ export const HEADLESS_RELEASE_EFFECT = "headless.release";
 /** The sender of a continuation: regent itself, neither the user nor a Thread. */
 export const REGENT_SENDER = "regent";
 
-/** The Thread row (#612), aliased here until the areas that import it import `threads/row.ts`. */
-export type ThreadRow = Row.ThreadRow;
-
 export const make = (sql: SqlClient.SqlClient) => {
   const readModel = ReadModel.make(sql);
 

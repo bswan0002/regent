@@ -27,6 +27,7 @@ import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import type { ThreadRow } from "../threads/row.ts";
 import { type HarnessRegistry, unknownHarness } from "../harness/HarnessRegistry.ts";
 import {
   launchTableEnv,
@@ -556,10 +557,7 @@ export interface RoleSource {
 }
 
 /** The Thread fields that name its role. */
-interface ThreadRole {
-  readonly project: string;
-  readonly role: string | null;
-}
+type ThreadRole = Pick<ThreadRow, "project" | "role">;
 
 /** Trimmed instructions, or undefined for none. */
 const instructionsOf = (value: unknown): string | undefined => {
@@ -591,7 +589,7 @@ const roleNow = (source: RoleSource, thread: ThreadRole) => {
 export const threadLaunchSettings = (
   source: RoleSource,
   /** `launch`: the role's `[launch]` table the Thread was created with, as JSON. */
-  thread: ThreadRole & { readonly launch: string | null },
+  thread: ThreadRole & Pick<ThreadRow, "launch">,
 ): RoleLaunchSettings => {
   const stored = roleLaunchSettings(thread.launch);
   const now = roleNow(source, thread);
@@ -610,7 +608,7 @@ const roleBlock = (role: string, instructions: string): string =>
 export const threadRoleBlock = (
   source: RoleSource,
   /** `role_instructions`: the instructions the Thread was created with. */
-  thread: ThreadRole & { readonly role_instructions: string | null },
+  thread: ThreadRole & Pick<ThreadRow, "role_instructions">,
 ): string | undefined => {
   if (thread.role === null) return undefined;
   const now = roleNow(source, thread);

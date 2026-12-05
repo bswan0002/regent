@@ -457,7 +457,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     const byHuman = (change === "attach" ? attach.requestedBy : attach.detachedBy) === "human";
     const how = { data: { attach }, hook, byHuman };
     const own = yield* hooksFor(`post-${change}`, threadId, stored, cause, how);
-    const children = yield* sql<{ readonly thread_id: string }>`
+    const children = yield* sql<Pick<Row.ThreadRow, "thread_id">>`
       SELECT thread_id FROM threads
       WHERE parent = ${threadId} AND archived_at IS NULL
       ORDER BY created_at, thread_id
