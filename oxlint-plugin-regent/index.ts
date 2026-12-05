@@ -1,7 +1,7 @@
 /**
  * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
  * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts` and every rule in `rules/` but
- * regent's own `no-ben-in-copy` are copied verbatim. The rules' tests keep t3code's cases but not
+ * regent's own `no-ben-in-copy` and `sender-through-verbs` are copied verbatim. The rules' tests keep t3code's cases but not
  * its harness (see below).
  *
  * Deviations from t3code, each with its reason:

@@ -41,8 +41,11 @@ const CLIENT_CALLS = new Set(["dispatch", "dispatchReply", "query", "subscribe"]
 /** A receiver named `verbs`, or ending in `Verbs`, is Verbs' path, which attaches the sender. */
 const VERBS_RECEIVER = /(?:^v|V)erbs$/u;
 
-/** An agent's credentials (`src/adapters/agentIdentity.ts`), as an object's keys. */
-const CREDENTIAL_KEYS = ["session", "threadId", "token"];
+/**
+ * An agent's credentials' keys (`src/adapters/agentIdentity.ts`). An object that holds all three
+ * holds credentials, whatever else it holds. `test/senderOperations.test.ts` checks them too.
+ */
+export const CREDENTIAL_KEYS: ReadonlyArray<string> = ["session", "threadId", "token"];
 
 const BUILT =
   "This builds an agent's credentials outside src/client. Give Verbs the speaker's parts with `Verbs.agentSpeaker`, which builds them at each call, and send on Verbs.";
@@ -66,9 +69,21 @@ const isSchemaFields = (node: ESTree.ObjectExpression) => {
   );
 };
 
-// regent-specific, not from t3code (#641). The lint config runs it on src/ outside src/client and
-// the daemon's side. Without types it knows an operation by the name it is exported under, and
-// credentials by their shape.
+/** An identifier's name, or a non-computed member's property name. */
+const nameOf = (node: ESTree.Node): string | undefined => {
+  if (node.type === "Identifier") return node.name;
+  if (node.type === "MemberExpression" && !node.computed) {
+    return Option.getOrUndefined(getPropertyName(node.property));
+  }
+  return undefined;
+};
+
+// regent's own (#641). Like t3code's `no-rpc-permission-bypass` (left out of this plugin, see
+// index.ts), it keeps a client's raw access inside one boundary, which the lint config draws: it
+// runs on src/ outside src/client and the daemon's side. Deviation: t3code refuses the raw client
+// outright; regent's plain client is right for an operation without a sender, so the rule names the
+// operations that carry one. Without types it knows them by the names they are exported under,
+// and credentials by their keys.
 export default defineRule({
   meta: {
     type: "problem",
@@ -93,14 +108,6 @@ export default defineRule({
       return Option.none();
     };
 
-    const receiverName = (node: ESTree.Node): string | undefined => {
-      if (node.type === "Identifier") return node.name;
-      if (node.type === "MemberExpression" && !node.computed) {
-        return Option.getOrUndefined(getPropertyName(node.property));
-      }
-      return undefined;
-    };
-
     return {
       before: () => {
         imported.clear();
@@ -111,16 +118,16 @@ export default defineRule({
       },
       ObjectExpression(node) {
         if (isSchemaFields(node)) return;
-        const keys: Array<string> = [];
+        const keys = new Set<string>();
         let session: ESTree.Node | undefined;
         for (const property of node.properties) {
-          if (property.type !== "Property" || property.computed) return;
+          if (property.type !== "Property" || property.computed) continue;
           const key = getPropertyName(property.key);
-          if (Option.isNone(key)) return;
-          keys.push(key.value);
+          if (Option.isNone(key)) continue;
+          keys.add(key.value);
           if (key.value === "session") session = property.value;
         }
-        if (keys.sort().join() !== CREDENTIAL_KEYS.join()) return;
+        if (!CREDENTIAL_KEYS.every((key) => keys.has(key))) return;
         // A speaker's parts: the session is read at each call, so the credentials are not built.
         if (session !== undefined && isFunction(session)) return;
         context.report({ node, message: BUILT });
@@ -128,12 +135,7 @@ export default defineRule({
       CallExpression(node) {
         const callee = unwrapExpression(node.callee);
         if (Option.isNone(callee)) return;
-        const name =
-          callee.value.type === "Identifier"
-            ? callee.value.name
-            : callee.value.type === "MemberExpression" && !callee.value.computed
-              ? Option.getOrUndefined(getPropertyName(callee.value.property))
-              : undefined;
+        const name = nameOf(callee.value);
         if (name === "credentials") {
           context.report({ node, message: READ });
           return;
@@ -141,7 +143,7 @@ export default defineRule({
         if (name === undefined || !CLIENT_CALLS.has(name)) return;
         if (callee.value.type !== "MemberExpression") return;
         const receiver = unwrapExpression(callee.value.object);
-        if (Option.isSome(receiver) && VERBS_RECEIVER.test(receiverName(receiver.value) ?? "")) {
+        if (Option.isSome(receiver) && VERBS_RECEIVER.test(nameOf(receiver.value) ?? "")) {
           return;
         }
         const operation = operationOf(node.arguments[0]);

@@ -554,6 +554,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       client: "adapter",
       ...(options.protocol === undefined ? {} : { protocol: options.protocol }),
       ...(options.build === undefined ? {} : { build: options.build }),
+      // oxlint-disable-next-line regent/sender-through-verbs -- the adapter's transport: its connection's hello proves the Thread the report and the stream speak for.
       adapter: {
         threadId: options.threadId,
         token: options.token,
@@ -600,11 +601,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return { ok: false as const, text: result.failure.message };
   });
 
-  /**
-   * Verbs builds the agent's credentials from these parts and binds them to what a tool sends
-   * (#624, #641). The event report and the delivery stream read them from the speaker only as the
-   * adapter's transport.
-   */
+  /** Verbs builds the agent's credentials and binds them to what a tool sends (#624, #641). */
   const speaker = Verbs.agentSpeaker(options);
 
   const verbs = Verbs.make(speaker, () => connected);

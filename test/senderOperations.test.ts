@@ -4,20 +4,22 @@
  * catalogue: every exported operation whose payload or input has `from` for an agent's
  * credentials, in any module that declares operations.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the source tree to find every module that declares operations.
 import { describe, expect, it } from "@effect/vitest";
 import type * as SchemaAST from "effect/SchemaAST";
-import { SENDER_OPERATIONS } from "../oxlint-plugin-regent/rules/sender-through-verbs.ts";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import {
+  CREDENTIAL_KEYS,
+  SENDER_OPERATIONS,
+} from "../oxlint-plugin-regent/rules/sender-through-verbs.ts";
 import { AgentCredentials } from "../src/adapters/agentIdentity.ts";
 
-const sources = import.meta.glob<string>("../src/**/*.ts", {
-  query: "?raw",
-  import: "default",
-  eager: true,
-});
+const SRC = NodePath.join(import.meta.dirname, "../src");
 const DECLARES = /\b(?:command|query|stream)Operation\(/u;
-const modules = Object.entries(sources)
-  .filter(([, source]) => DECLARES.test(source))
-  .map(([path]) => path);
+const modules = NodeFS.globSync("**/*.ts", { cwd: SRC })
+  .map((file) => NodePath.join(SRC, file))
+  .filter((path) => DECLARES.test(NodeFS.readFileSync(path, "utf8")));
 
 const keysOf = (ast: SchemaAST.AST) =>
   ast._tag === "Objects"
@@ -53,6 +55,10 @@ const isOperation = (value: unknown): value is AnyOperation =>
   typeof value.name === "string";
 
 describe("the lint rule's operations that carry the sender", () => {
+  it("know an agent's credentials by the schema's keys", () => {
+    expect([...CREDENTIAL_KEYS].sort().join()).toBe(CREDENTIALS);
+  });
+
   it("are every exported operation with an agent's credentials as `from`, and no other", async () => {
     const found = new Set<string>();
     for (const path of modules) {
@@ -63,6 +69,7 @@ describe("the lint rule's operations that carry the sender", () => {
         if (schema !== undefined && carriesSender(schema.ast)) found.add(name);
       }
     }
+    expect(modules.length).toBeGreaterThan(5);
     expect(found).toContain("MessageSend");
     expect([...SENDER_OPERATIONS].sort()).toEqual([...found].sort());
   });

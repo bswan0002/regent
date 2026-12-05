@@ -48,10 +48,9 @@ ruleTester.run("sender-through-verbs", rule, {
     `,
     },
     {
-      name: "allows other objects with some of the credentials' keys",
+      name: "allows objects with only some of the credentials' keys",
       code: `
-      const hello = { threadId, token, session, harness: "claude" };
-      const identity = { kind: "agent", threadId, token, session };
+      const payload = { token, session, model };
       const proof = { ...current, session };
     `,
     },
@@ -70,6 +69,14 @@ ruleTester.run("sender-through-verbs", rule, {
       return { kind: "agent", from: { session, threadId, token } };
     `,
       errors: [{ message: BUILT }],
+    },
+    {
+      name: "reports credentials held with other keys",
+      code: `
+      const identity = { kind: "agent", threadId, token, session };
+      const hello = { ...options, threadId: id, token, session, harness: "claude" };
+    `,
+      errors: [{ message: BUILT }, { message: BUILT }],
     },
     {
       name: "reports a speaker's credentials read",

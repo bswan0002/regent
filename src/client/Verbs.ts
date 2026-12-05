@@ -112,6 +112,8 @@ export type Speaker =
       readonly credentials: () => AgentCredentials | undefined;
     };
 
+export type AgentSpeaker = Extract<Speaker, { readonly kind: "agent" }>;
+
 /**
  * An agent's speaker from what its adapter or shell holds. The credentials are built here, at each
  * call, so no client builds them (#641); the adapter's transport reads them from the speaker.
@@ -121,7 +123,7 @@ export const agentSpeaker = (agent: {
   readonly token: string;
   /** The harness session now, undefined until the adapter learns it. */
   readonly session: () => string | undefined;
-}): Extract<Speaker, { readonly kind: "agent" }> => ({
+}): AgentSpeaker => ({
   kind: "agent",
   threadId: agent.threadId,
   credentials: () => {

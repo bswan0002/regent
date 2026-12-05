@@ -2,6 +2,12 @@ import { describe, expect, it } from "vite-plus/test";
 import { cliConnectOptions, shellIdentity } from "../src/cli/shellIdentity.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 
+/** The credentials an agent's shell sends as, which Verbs builds from its speaker. */
+const credentialsOf = (env: Parameters<typeof shellIdentity>[0]) => {
+  const identity = shellIdentity(env);
+  return identity.kind === "agent" ? identity.speaker.credentials() : identity;
+};
+
 describe("the CLI in an agent's shell", () => {
   it("is human only with neither REGENT_THREAD nor REGENT_TOKEN set", () => {
     expect(shellIdentity({ CLAUDE_CODE_SESSION_ID: "s" })).toEqual({ kind: "human" });
@@ -9,30 +15,30 @@ describe("the CLI in an agent's shell", () => {
 
   it("sends as the Thread from a Claude shell, with its session", () => {
     expect(
-      shellIdentity({ REGENT_THREAD: "t", REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" }),
-    ).toEqual({ kind: "agent", threadId: "t", token: "k", session: "s" });
+      credentialsOf({ REGENT_THREAD: "t", REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" }),
+    ).toEqual({ threadId: "t", token: "k", session: "s" });
   });
 
   it("sends as the Thread from a pi shell, with its session file (#234)", () => {
     expect(
-      shellIdentity({
+      credentialsOf({
         REGENT_THREAD: "t",
         REGENT_TOKEN: "k",
         PI_SESSION_FILE: "/s.jsonl",
         PI_SESSION_ID: "p",
       }),
-    ).toEqual({ kind: "agent", threadId: "t", token: "k", session: "/s.jsonl" });
+    ).toEqual({ threadId: "t", token: "k", session: "/s.jsonl" });
   });
 
   it("sends as the Thread from a Codex shell, with its Codex thread (#234)", () => {
     expect(
-      shellIdentity({
+      credentialsOf({
         REGENT_THREAD: "t",
         REGENT_TOKEN: "k",
         CODEX_THREAD_ID: "c",
         CODEX_SESSION_ID: "c",
       }),
-    ).toEqual({ kind: "agent", threadId: "t", token: "k", session: "c" });
+    ).toEqual({ threadId: "t", token: "k", session: "c" });
   });
 
   it("refuses, never falling back to human, when it cannot prove its Thread", () => {
