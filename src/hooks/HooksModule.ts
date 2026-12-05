@@ -49,8 +49,8 @@ import {
 import { AttachRunning } from "../attach/AttachModule.ts";
 import { AttachEnded, attachViewOf, principalOf } from "../attach/detach.ts";
 import { HookAttach } from "../attach/operations.ts";
+import * as Phase from "../attach/phase.ts";
 import * as Config from "../config/Config.ts";
-import * as Decisions from "../headless/decisions.ts";
 import {
   type Command,
   command,
@@ -175,7 +175,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   const engine = yield* DaemonEngine;
   const socketPath = yield* DaemonSocketPath;
   const hookRuns = yield* HookRuns;
-  const decisions = Decisions.make(sql);
+  const phases = Phase.make(sql);
 
   /** A query of another module's; its only failure a client sees is a rejection. */
   const ask = (name: string, input: unknown) =>
@@ -372,7 +372,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           reason: `${label} has no parent, so ${event} never runs for it.`,
         });
       }
-      const row = yield* decisions.anyAttachment(whose);
+      const row = (yield* phases.snapshot(whose))?.attach;
       if (row === undefined) {
         const who = mode.ofParent ? `${label}'s parent` : label;
         return yield* new CommandRejected({
@@ -544,7 +544,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         AttachRunning,
         Effect.fn("HooksModule.attachRunning")(function* (event, cause) {
           if (event.threadId === undefined) return [];
-          const row = yield* decisions.anyAttachment(event.threadId);
+          const row = (yield* phases.snapshot(event.threadId))?.attach;
           if (row === undefined) return [];
           return yield* modeChanged(
             "attach",

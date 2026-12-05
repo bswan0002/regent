@@ -161,6 +161,7 @@ import { realDirectory } from "../config/Config.ts";
 import type { EvidenceSpec, HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { AttachAdapter, attachEnded, detach, resumeDetached } from "../attach/detach.ts";
+import * as Phase from "../attach/phase.ts";
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import { threadEnv } from "./launchEnv.ts";
 import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
@@ -744,6 +745,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
   const decisions = Decisions.make(sql);
+  const phases = Phase.make(sql);
   const { readModel, threadById } = decisions;
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   const continuations = Continuations.make(sql, inbox);
@@ -1002,7 +1004,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     if (thread.archived_at !== null) {
       return yield* reject(`Thread ${describe(thread)} is archived.`);
     }
-    if ((yield* decisions.attachment(threadId)) !== undefined) {
+    if (yield* phases.is(threadId, Phase.takenFromHeadless)) {
       return yield* reject(`Thread ${describe(thread)} is attached, or being attached.`);
     }
     const held = yield* readModel.lease(threadId);
@@ -1186,8 +1188,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     }
     // The TUI stays: what waits goes out through its adapter, unless a turn has started since.
     if (plan.after === "attached") {
-      const row = yield* decisions.attachment(threadId);
-      if (row?.attach_id !== plan.generation) return {};
+      const s = yield* phases.snapshotById(threadId, plan.generation);
+      if (s === undefined || !Phase.takenFromHeadless(s)) return {};
       if ((yield* readModel.openTurn(threadId)) !== undefined) return {};
       const next = yield* inbox.deliver(commandId, threadId);
       yield* stage(next.events);
@@ -1343,7 +1345,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               ? undefined
               : threadRoleBlock(options, thread);
           const prompt = role === undefined ? seeded : `${role}\n\n${seeded}`;
-          if ((yield* decisions.attachment(threadId)) !== undefined) {
+          if (yield* phases.is(threadId, Phase.takenFromHeadless)) {
             // Attached: through the TUI's adapter, the send recorded for the TUI's lease just
             // before the push. If it has no adapter, the Messages go back to the inbox, and the
             // next adapter's registration delivers them.
@@ -2582,7 +2584,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         processBound: true,
         execute: Effect.fn("HeadlessModule.executeInterrupt")(function* ({ threadId, payload }) {
           if (threadId === undefined) return;
-          if ((yield* decisions.attachment(threadId)) !== undefined) {
+          if (yield* phases.is(threadId, Phase.takenFromHeadless)) {
             // Attached pi: the adapter aborts the turn, and the turn's end delivers the inbox.
             const running = (yield* readModel.openTurn(threadId)) !== undefined;
             const pushed = running && (yield* adapters.push(threadId, { type: "interrupt" }));

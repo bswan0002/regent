@@ -107,6 +107,30 @@ export const awaitsWorkspace = (s: AttachSnapshot): boolean =>
 export const awaitsStart = (s: AttachSnapshot): boolean =>
   waits(s) && !workspaceBeingMade(s.workspaceState);
 
+/**
+ * Whether the attach has taken the session from headless: from its handoff's start, deliveries
+ * and interrupts go to the TUI, and no headless process may start. A shared attach (Codex,
+ * ADR-0012) leaves the Thread headless, and so does one that waits (#363, #581).
+ */
+export const takenFromHeadless = (s: AttachSnapshot): boolean => s.attach.shared === 0 && !waits(s);
+
+/**
+ * Whether the inbox holds Messages for a TUI with no live adapter yet: the attach took the session,
+ * and its TUI has not started or its adapter has not registered. The adapter's registration
+ * delivers them.
+ */
+export const holdsForTui = (s: AttachSnapshot): boolean =>
+  takenFromHeadless(s) && (s.attach.status !== "running" || s.attach.adapter === null);
+
+/** Whether the attach's TUI has started (`attach.started`), shared or not. */
+export const tuiRuns = (s: AttachSnapshot): boolean => s.attach.status === "running";
+
+/**
+ * Whether a TUI that took the session runs, so what it was handed is checked against its
+ * transcript (#560, #633).
+ */
+export const attachedTuiRuns = (s: AttachSnapshot): boolean => takenFromHeadless(s) && tuiRuns(s);
+
 /** Whether the TUI has been asked to close: by `regent detach`, or by a closed block (#495). */
 export const closing = (s: AttachSnapshot): boolean => s.attach.closing_by !== null;
 
@@ -187,8 +211,7 @@ export const watchedProcess = (s: AttachSnapshot): WatchedProcess | undefined =>
  * Whether a closed Rex block closes the TUI (#495): one that runs, and has not been asked to
  * close already.
  */
-export const closesWithBlock = (s: AttachSnapshot): boolean =>
-  s.attach.status === "running" && !closing(s);
+export const closesWithBlock = (s: AttachSnapshot): boolean => tuiRuns(s) && !closing(s);
 
 /**
  * Whether a yield that has not stopped the turn yet stands down when the attach is called off
@@ -235,6 +258,11 @@ export interface AttachPhases {
     threadId: string,
     attachId: string,
   ) => Effect.Effect<AttachSnapshot | undefined, SqlError>;
+  /** Whether the Thread has an attach and `question` holds for it. */
+  readonly is: (
+    threadId: string,
+    question: (s: AttachSnapshot) => boolean,
+  ) => Effect.Effect<boolean, SqlError>;
   /** Every attach. A row exists only while an attach is in progress, so these are few. */
   readonly snapshots: Effect.Effect<ReadonlyArray<AttachSnapshot>, SqlError>;
   /** Whether the Thread's workspace is being made, so an attach asked now would wait for it. */
@@ -262,6 +290,9 @@ export const make = (sql: SqlClient.SqlClient): AttachPhases => {
   const snapshotById = (threadId: string, attachId: string) =>
     snapshot(threadId).pipe(Effect.map((s) => (s?.attach.attach_id === attachId ? s : undefined)));
 
+  const is = (threadId: string, question: (s: AttachSnapshot) => boolean) =>
+    snapshot(threadId).pipe(Effect.map((s) => s !== undefined && question(s)));
+
   const snapshots = select(sql`1 = 1`).pipe(Effect.map((rows) => rows.map(snapshotOf)));
 
   const workspaceMaking = (threadId: string) =>
@@ -275,5 +306,5 @@ export const make = (sql: SqlClient.SqlClient): AttachPhases => {
       WHERE t.project = ${project} ORDER BY t.name
     `.pipe(Effect.map((rows) => rows.map((row) => row.name)));
 
-  return { snapshot, snapshotById, snapshots, workspaceMaking, attachedIn };
+  return { snapshot, snapshotById, is, snapshots, workspaceMaking, attachedIn };
 };

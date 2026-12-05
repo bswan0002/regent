@@ -36,6 +36,7 @@ import {
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import type { TranscriptSpec } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
+import * as Phase from "../attach/phase.ts";
 import * as Decisions from "./decisions.ts";
 import { settleEffect, type ThreadRow } from "./decisions.ts";
 import {
@@ -110,6 +111,7 @@ export interface AttachedRecoveryOptions {
 export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
   const { sql, decisions, ledger, harnesses } = options;
   const { readModel, threadById } = decisions;
+  const phases = Phase.make(sql);
 
   /** The check of the Thread's TUI, as an effect of `commandId`. */
   const checkEffect = (
@@ -158,8 +160,14 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
     row: Decisions.AttachmentRow,
     now: number,
   ) {
+    const s = yield* phases.snapshotById(row.thread_id, row.attach_id);
     const thread = yield* threadById(row.thread_id);
-    if (row.status !== "running" || thread === undefined || !holdsOneWhileIdle(thread.harness)) {
+    if (
+      s === undefined ||
+      !Phase.attachedTuiRuns(s) ||
+      thread === undefined ||
+      !holdsOneWhileIdle(thread.harness)
+    ) {
       return [];
     }
     const open = yield* readModel.openTurn(row.thread_id);
@@ -178,7 +186,14 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
   /** Attached Threads whose deliveries are stuck now (`DeliveriesStuck`). */
   const stuck = Effect.fn("attachedRecovery.stuck")(function* (now: number) {
     const before = now - STUCK_AFTER_MS;
-    const rows = yield* sql<{
+    // The TUI each attach that took its session runs, by Thread.
+    const running = new Map(
+      (yield* phases.snapshots)
+        .filter(Phase.attachedTuiRuns)
+        .map((s) => [s.attach.thread_id, s.attach.attach_id]),
+    );
+    if (running.size === 0) return [];
+    const sent = yield* sql<{
       readonly thread_id: string;
       readonly project: string;
       readonly name: string;
@@ -186,21 +201,25 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
       readonly delivery_id: string;
       readonly sent_at: number;
       readonly messages: number;
+      readonly sent_generation: string | null;
     }>`
       SELECT d.thread_id, t.project, t.name, t.harness, d.delivery_id, d.sent_at,
+        d.sent_generation,
         (SELECT COUNT(*) FROM messages m WHERE m.delivery_id = d.delivery_id) AS messages
       FROM deliveries d
       JOIN threads t ON t.thread_id = d.thread_id AND t.archived_at IS NULL
-      JOIN attachments a ON a.thread_id = d.thread_id AND a.status = 'running'
-        AND a.shared = 0 AND a.awaiting_session = 0
-      WHERE d.status = 'sent' AND d.sent_at IS NOT NULL AND d.sent_at <= ${before}
-        AND (d.sent_generation IS NULL OR d.sent_generation = a.attach_id)
+      WHERE ${sql.in("d.thread_id", [...running.keys()])}
+        AND d.status = 'sent' AND d.sent_at IS NOT NULL AND d.sent_at <= ${before}
         AND NOT EXISTS (
           SELECT 1 FROM turns u WHERE u.thread_id = d.thread_id
             AND (u.status = 'open' OR u.ended_at > ${before})
         )
       ORDER BY d.thread_id, d.rowid
     `;
+    // One sent before regent recorded generations may have been handed to it too.
+    const rows = sent.filter(
+      (row) => row.sent_generation === null || row.sent_generation === running.get(row.thread_id),
+    );
     const byThread = new Map<string, StuckThread>();
     for (const row of rows) {
       if (!holdsOneWhileIdle(row.harness)) continue;
@@ -233,12 +252,14 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
           return yield* new CommandRejected({ reason: "Name the Thread to settle." });
         }
         const found = (yield* stuck(now)).find((thread) => thread.threadId === threadId);
-        const row = yield* decisions.attachment(threadId);
-        if (found === undefined || row === undefined) return { result: { settling: [] } };
+        const s = yield* phases.snapshot(threadId);
+        if (found === undefined || s === undefined || !Phase.takenFromHeadless(s)) {
+          return { result: { settling: [] } };
+        }
         return {
           effects: [
             checkEffect(commandId, threadId, {
-              generation: row.attach_id,
+              generation: s.attach.attach_id,
               sentBefore: now - STUCK_AFTER_MS,
             }),
           ],
@@ -251,8 +272,8 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
     [ATTACHED_CHECKED]: command(AttachedChecked, ({ commandId, threadId, payload }, { now }) =>
       Effect.gen(function* () {
         if (threadId === undefined) return {};
-        const row = yield* decisions.attachment(threadId);
-        if (row?.attach_id !== payload.generation || row.status !== "running") return {};
+        const s = yield* phases.snapshotById(threadId, payload.generation);
+        if (s === undefined || !Phase.attachedTuiRuns(s)) return {};
         const effects: Array<NewEffect> = [];
         const open = yield* readModel.openTurn(threadId);
         const { ended } = payload;

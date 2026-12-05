@@ -35,6 +35,7 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { cancelApprovals, pendingApprovals } from "../approvals/approvals.ts";
+import * as Phase from "../attach/phase.ts";
 import { resolveAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
@@ -186,7 +187,8 @@ const HOLD_FALLBACK: Record<Hold, string> = {
 };
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
-  const { readModel, threadById, attachment } = Decisions.make(sql);
+  const { readModel, threadById } = Decisions.make(sql);
+  const phases = Phase.make(sql);
   const accounts = Accounts.make(sql, configDir, harnesses);
   const budgetSize = () => WakeBudget.budgetSize(configDir);
 
@@ -215,17 +217,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     return open.length > 0 ? ("directory-missing" as const) : undefined;
   });
 
-  /**
-   * An attach that took the session from headless and has no live adapter yet: a handoff in
-   * progress holds Messages for the TUI. A shared one (Codex) leaves the Thread headless.
-   */
-  const awaitingTui = (threadId: string) =>
-    attachment(threadId).pipe(
-      Effect.map(
-        (attached) =>
-          attached !== undefined && (attached.status !== "running" || attached.adapter === null),
-      ),
-    );
+  /** A handoff in progress, or a TUI with no live adapter yet, holds Messages for the TUI. */
+  const awaitingTui = (threadId: string) => phases.is(threadId, Phase.holdsForTui);
 
   const messagesOf = (deliveryId: string) =>
     sql<ReadModel.MessageRow>`
