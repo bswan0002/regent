@@ -1,19 +1,14 @@
 /**
- * The Thread row (#612): one type with every column of `threads`, the two reads of it by id, and
- * the four questions about a Thread's state. A leaf: it imports nothing at runtime from the
- * Threads, headless, attach, requests or workspaces modules, so any of them can import it.
- *
- * A reader that needs fewer columns takes a `Pick` of the row. A statement that filters or joins
- * Threads stays explicit SQL in its decider (ADR-0008), and tests the columns as the predicates
- * below do. How a Thread is named in text is the vocabulary module's (`./vocabulary.ts`).
+ * The Thread row (#612). A leaf, so any module can import it. A statement that filters or joins
+ * Threads stays explicit SQL in its decider (ADR-0008), and tests the columns as the predicates do.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { WorkspaceState } from "../workspaces/workspaces.ts";
 import type { PermissionMode } from "./vocabulary.ts";
 
-/** A row of `threads`, every column as the table holds it. */
 export interface ThreadRow {
   readonly thread_id: string;
   readonly project: string;
@@ -55,52 +50,52 @@ export interface ThreadRow {
   readonly workspace_reason: string | null;
 }
 
-/** The Thread with this id, whole, or undefined when no Thread has it. */
-export const readThread = (sql: SqlClient.SqlClient, threadId: string) =>
+export const readThread = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+): Effect.Effect<ThreadRow | undefined, SqlError> =>
   sql<ThreadRow>`SELECT * FROM threads WHERE thread_id = ${threadId}`.pipe(
-    Effect.map((rows): ThreadRow | undefined => rows[0]),
+    Effect.map((rows) => rows[0]),
   );
 
-/** The Threads with these ids, whole, in one query. An id no Thread has is left out. */
-export const readThreads = (sql: SqlClient.SqlClient, threadIds: ReadonlyArray<string>) =>
+/** In one query. An id no Thread has is left out. */
+export const readThreads = (
+  sql: SqlClient.SqlClient,
+  threadIds: ReadonlyArray<string>,
+): Effect.Effect<ReadonlyArray<ThreadRow>, SqlError> =>
   threadIds.length === 0
     ? Effect.succeed<ReadonlyArray<ThreadRow>>([])
     : sql<ThreadRow>`SELECT * FROM threads WHERE ${sql.in("thread_id", threadIds)}`;
 
-type Archivable = Pick<ThreadRow, "archived_at">;
-type Settleable = Pick<ThreadRow, "archived_at" | "settled_at">;
+type ArchivedColumn = Pick<ThreadRow, "archived_at">;
+type TimeColumns = Pick<ThreadRow, "archived_at" | "settled_at">;
 
 /*
- * Each predicate's column test, the reference for SQL that filters or joins Threads:
- *
- *   live      the row exists, and archived_at IS NULL
- *   archived  the row exists, and archived_at IS NOT NULL
+ * Each predicate's column test, the reference for SQL. A missing Thread is none of the four.
+ *   live      archived_at IS NULL
+ *   archived  archived_at IS NOT NULL
  *   settled   archived_at IS NULL AND settled_at IS NOT NULL
  *   in play   archived_at IS NULL AND settled_at IS NULL
- *
- * A missing Thread answers no to all four. An archived Thread keeps its settled time, and is
- * neither settled nor in play. Each narrows its argument to a row with those columns.
  */
 
-/** A Thread that is not archived. "Unknown or archived" is `!isLive`. */
-export const isLive = <T extends Archivable>(
+/** "Unknown or archived" is `!isLive`. */
+export const isLive = <T extends ArchivedColumn>(
   thread: T | undefined,
 ): thread is T & { readonly archived_at: null } =>
   thread !== undefined && thread.archived_at === null;
 
-export const isArchived = <T extends Archivable>(
+export const isArchived = <T extends ArchivedColumn>(
   thread: T | undefined,
 ): thread is T & { readonly archived_at: number } =>
   thread !== undefined && thread.archived_at !== null;
 
-/** A live Thread that is done for now (#511). */
-export const isSettled = <T extends Settleable>(
+/** An archived Thread keeps its settled time, and is not settled. */
+export const isSettled = <T extends TimeColumns>(
   thread: T | undefined,
 ): thread is T & { readonly archived_at: null; readonly settled_at: number } =>
   isLive(thread) && thread.settled_at !== null;
 
-/** A live Thread that is not settled: the default views show it. */
-export const isInPlay = <T extends Settleable>(
+export const isInPlay = <T extends TimeColumns>(
   thread: T | undefined,
 ): thread is T & { readonly archived_at: null; readonly settled_at: null } =>
   isLive(thread) && thread.settled_at === null;

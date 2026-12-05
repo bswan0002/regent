@@ -9,7 +9,7 @@ One agent's durable record, owned by the **daemon** and independent of any runni
 _Avoid_: Agent (for the record), session, conversation
 
 **Thread name**:
-The human-facing handle of a **Thread**, unique within its **project** (or among Threads outside any project) and renameable. Agents and the user address Threads by name. A Thread's _qualified name_ is `project/name`, or `~/name` for one outside any project.
+The human-facing handle of a **Thread**, unique among the **live** Threads of its **project** (or of those outside any project) and renameable. Agents and the user address Threads by name. A Thread's _qualified name_ is `project/name`, or `~/name` for one outside any project.
 _Avoid_: Alias, handle, title
 
 **role**:
@@ -39,7 +39,7 @@ A **live** **Thread** that is not **settled**: the default views show it.
 _Avoid_: Active, unsettled (unsettle is the act that puts a Thread back in play)
 
 **archived** (a Thread):
-A **Thread** that has been put away: its process is stopped, its **inbox** is failed, the **Requests** it left open are ended, and its **Thread name** is free for another Thread. Its record stays readable by id, and unarchive makes it **live** again.
+A **Thread** that has been put away: its process is stopped, the Messages waiting in its **inbox** fail, the **Requests** it was to answer fail, the questions it asked are cancelled, and its **Thread name** is free for another Thread. Its record stays readable by id, and unarchive makes it **live** again.
 _Avoid_: Deleted, closed, settled
 
 **settled** (a Thread):

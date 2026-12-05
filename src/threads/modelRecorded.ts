@@ -6,6 +6,7 @@
  */
 import * as Schema from "effect/Schema";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
+import type { NewEvent } from "../engine/Module.ts";
 import { isLive, type ThreadRow } from "./row.ts";
 
 export const ThreadModelRecorded = eventDefinition("thread.model-recorded", {
@@ -16,7 +17,7 @@ export const ThreadModelRecorded = eventDefinition("thread.model-recorded", {
 export const recordModel = (
   thread: Pick<ThreadRow, "model" | "archived_at"> | undefined,
   model: string | undefined,
-) =>
+): Array<NewEvent> =>
   !isLive(thread) || thread.model !== null || !model
     ? []
     : [newEvent(ThreadModelRecorded, { model })];
