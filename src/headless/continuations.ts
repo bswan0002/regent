@@ -20,7 +20,7 @@ import { isLive, readThread, type ThreadRow } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import * as Decisions from "./decisions.ts";
 import { ContinuationCounted, REGENT_SENDER, type ResumeCause } from "./decisions.ts";
-import { type ContinueOptions, type DeliverIntent, deliverable, type Inbox } from "./inbox.ts";
+import { type ContinueOptions, deliverable, type HoldsBack, type Inbox } from "./inbox.ts";
 import type { TurnRow } from "./readModel.ts";
 import { isKnownReset } from "./turnFailure.ts";
 
@@ -76,7 +76,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     threadId: string,
     turnId: string,
     why: string,
-    options: ContinueOptions & Pick<DeliverIntent, "holdBack"> = {},
+    options: ContinueOptions & HoldsBack = {},
   ) {
     const { holdBack, ...continueOptions } = options;
     const latest = (yield* readModel.recentTurns(threadId, 1))[0];
