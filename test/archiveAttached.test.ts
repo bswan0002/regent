@@ -206,6 +206,65 @@ describe("the user's regent archive of an attached Thread", () => {
     }).pipe(Effect.scoped),
   );
 
+  // #738: the example hook archive-when-closed.sh archives a child whose TUI closed, while the
+  // archive still waits for its sibling's.
+  it.effect(
+    "names what a post-detach hook archived meanwhile when another TUI does not close",
+    () =>
+      Effect.gen(function* () {
+        const {
+          fake,
+          idleThread,
+          attachRunning,
+          world: { regent, verbs, hooks, processOf, drain },
+        } = yield* setupAttach({ config: '[hooks]\npost-detach = ["archive-when-closed"]' });
+        const { thread: lead } = yield* idleThread;
+        const kids = [];
+        for (const name of ["closes", "stays"]) {
+          const kid = single(
+            (yield* verbs.human.delegate({
+              where: { project: "alpha" },
+              task: "Investigate.",
+              name,
+              parent: { ref: lead.id },
+            })).delegated,
+          ).thread;
+          yield* piTurn(yield* processOf(fake, kid.id), "Found it.");
+          kids.push({ kid, wrapper: (yield* attachRunning(kid.id)).wrapper });
+        }
+        const [closes, stays] = kids as [(typeof kids)[0], (typeof kids)[0]];
+        const hookArchived = yield* Deferred.make<string>();
+        hooks.play((run) =>
+          verbs
+            .hook(run.credential)
+            .archive({ thread: { ref: run.payload.thread!.id }, ifIdle: true })
+            .pipe(
+              Effect.flatMap(({ archived }) => Deferred.succeed(hookArchived, archived.outcome)),
+              Effect.orDie,
+              Effect.scoped,
+              Effect.as<HookOutcome>({ ok: true }),
+            ),
+        );
+        const archiving = yield* verbs.human
+          .archive({ thread: { ref: lead.id } })
+          .pipe(Effect.flip, Effect.forkScoped);
+
+        yield* closes.wrapper.closed;
+        yield* stays.wrapper.closed;
+        yield* closes.wrapper.exited(0);
+        expect(yield* Deferred.await(hookArchived)).toBe("archived");
+        yield* drain();
+        // The other wrapper never reports its TUI's exit.
+        yield* TestClock.adjust("30 seconds");
+        const error = yield* Fiber.join(archiving);
+        expect(error.message).toBe(
+          "alpha/stays is still attached: its TUI did not close within 30 seconds, so this archive archived nothing. Close it, then archive again. Meanwhile, another command or a hook archived alpha/closes.",
+        );
+        expect((yield* regent.show(closes.kid.id)).archivedAt).not.toBeNull();
+        expect((yield* regent.show(lead.id)).archivedAt).toBeNull();
+      }).pipe(Effect.scoped),
+  );
+
   // #566: an agent run with the human's environment archives as the human, so the guard is
   // whether the human typed in the TUI lately, not who asks.
   it.effect(

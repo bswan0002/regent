@@ -33,7 +33,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { AgentCredentials } from "../adapters/agentIdentity.ts";
-import { isLive } from "../fleet/scope.ts";
+import { isArchived, isLive } from "../fleet/scope.ts";
 import {
   AttachDryRun,
   type AttachResult,
@@ -291,15 +291,23 @@ export interface ArchiveInput {
 /** How long an archive waits for the TUIs it closed to exit: the wrapper kills one after 10s. */
 const ARCHIVE_DETACH_TIMEOUT = Duration.seconds(30);
 
-/** The TUIs an archive closed did not exit in time, so nothing was archived. */
+/**
+ * The TUIs an archive closed did not exit in time, so the archive archived nothing. Another
+ * command, such as a `post-detach` hook's archive, may have archived some it closed (#738).
+ */
 class StillAttached extends Schema.TaggedError<StillAttached>()("StillAttached", {
   /** `project/name` of each Thread still attached. */
   threads: Schema.Array(Schema.String),
+  /** `project/name` of each Thread whose TUI the archive closed that is archived now. */
+  archivedMeanwhile: Schema.Array(Schema.String),
 }) {
   override get message(): string {
     const names = this.threads.join(", ");
     const one = this.threads.length === 1;
-    return `${names} ${one ? "is" : "are"} still attached: ${one ? "its TUI" : "their TUIs"} did not close within ${Duration.toSeconds(ARCHIVE_DETACH_TIMEOUT)} seconds, so nothing was archived. Close ${one ? "it" : "them"}, then archive again.`;
+    const still = `${names} ${one ? "is" : "are"} still attached: ${one ? "its TUI" : "their TUIs"} did not close within ${Duration.toSeconds(ARCHIVE_DETACH_TIMEOUT)} seconds`;
+    const close = `Close ${one ? "it" : "them"}, then archive again.`;
+    if (this.archivedMeanwhile.length === 0) return `${still}, so nothing was archived. ${close}`;
+    return `${still}, so this archive archived nothing. ${close} Meanwhile, another command or a hook archived ${this.archivedMeanwhile.join(", ")}.`;
   }
 }
 
@@ -886,10 +894,20 @@ export const make = <E = never, R = never>(
         Effect.timeoutOption(Duration.millis(Math.max(0, left))),
       );
       if (Option.isNone(waited)) {
+        // The fleet stream may lag the daemon, so ask it which of the rest are archived now.
+        const archivedMeanwhile = yield* Effect.filter(
+          detached.filter((closing) => !waiting.has(closing.id)),
+          (closing) =>
+            client.query(ThreadResolve, { ref: closing.id }).pipe(
+              Effect.map(isArchived),
+              Effect.orElseSucceed(() => false),
+            ),
+        );
         return yield* new StillAttached({
           threads: archived.detaching
             .filter((closing) => waiting.has(closing.id))
             .map((closing) => closing.thread),
+          archivedMeanwhile: archivedMeanwhile.map((closing) => closing.thread),
         });
       }
     }
