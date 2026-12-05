@@ -1178,8 +1178,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     if (plan.after === "attached") {
       const s = yield* phases.snapshotById(threadId, plan.generation);
       if (s === undefined || !Phase.takenFromHeadless(s)) return {};
-      if ((yield* readModel.openTurn(threadId)) !== undefined) return {};
-      const next = yield* inbox.deliver(commandId, threadId);
+      const next = yield* inbox.deliver(commandId, threadId, { cause: "delivery-settled" });
       yield* stage(next.events);
       return { effects: next.effects };
     }
@@ -1524,8 +1523,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [DELIVERY_CONFIRM]: command(DeliveryConfirm, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const found = yield* inbox.unfinished(payload.deliveryId);
-          const idle =
-            threadId !== undefined && (yield* readModel.openTurn(threadId)) === undefined;
           const delivery = found?.delivery;
           const delivering = found?.messages ?? [];
           const messageIds = delivering.map((message) => message.message_id);
@@ -1562,8 +1559,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
           // Staged first, so the delivery's Wake budget counts a late steer's wake (#300).
           yield* stage(events);
-          if (threadId === undefined || payload.disposition !== "handled" || !idle) return {};
-          const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
+          if (threadId === undefined || payload.disposition !== "handled") return {};
+          const next = yield* inbox.deliver(commandId, threadId, { cause: "delivery-handled" });
           yield* stage(next.events);
           return { effects: next.effects };
         }),
@@ -1659,11 +1656,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             summary: `Regent could not deliver ${messageIds.length} Message(s) to ${thread === undefined ? threadId : qualifiedName(thread)} after ${MAX_EFFECT_ATTEMPTS} attempts: ${payload.error}`,
             hint: "The Messages failed and were not delivered. Check `regent show` and the daemon log, fix the cause, then send again. This clears when a delivery reaches the Thread.",
           });
-          const idle = (yield* readModel.openTurn(threadId)) === undefined;
           yield* stage([failed, ...raised.events]);
           // Messages that queued behind the failed delivery get their own attempt.
-          if (!idle) return {};
-          const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
+          const next = yield* inbox.deliver(commandId, threadId, { cause: "delivery-failed" });
           yield* stage(next.events);
           return { effects: next.effects };
         }),
@@ -1712,11 +1707,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const requeued = yield* inbox.requeue("input-dropped", [payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
-          const idle =
-            threadId !== undefined && (yield* readModel.openTurn(threadId)) === undefined;
           yield* stage(requeued.events);
-          if (threadId === undefined || !idle) return {};
-          const next = yield* inbox.deliver(commandId, threadId);
+          if (threadId === undefined) return {};
+          const next = yield* inbox.deliver(commandId, threadId, { cause: "delivery-dropped" });
           yield* stage(next.events);
           return { effects: next.effects };
         }),
@@ -1866,11 +1859,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             return yield* reject(`Thread ${qualifiedName(thread)} is archived.`);
           }
           const reset = yield* inbox.resetBudget(threadId, "You reset the Wake budget.");
-          const idle = (yield* readModel.openTurn(threadId)) === undefined;
           yield* stage(reset.events);
-          const next = idle
-            ? yield* inbox.deliver(commandId, threadId)
-            : { events: [], effects: [] };
+          const next = yield* inbox.deliver(commandId, threadId, { cause: "wake-budget-reset" });
           yield* stage(next.events);
           return {
             effects: [...reset.effects, ...next.effects],

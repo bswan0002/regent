@@ -16,8 +16,9 @@
  * turn in one place (`ThreadManagementService.ts:905-953`), and `planDelegatedCompletionDelivery`
  * is the one planner every caller asks to deliver a child's completion (`Orchestrator.ts`).
  * regent follows both: a send and a Request's ending route through the same `route`.
- * A caller stages its events before it asks the inbox to deliver, and passes only what it wants
- * (`DeliverIntent`): the inbox reads the rest from the tables (ADR-0008). The new Message a send
+ * A caller stages its events before it asks the inbox to deliver, and reports what changed as a
+ * cause (`DeliverReport`): the inbox reads the rest from the tables, the open turn included, and
+ * decides whether a delivery is due (`./due.ts`, ADR-0008). The new Message a send
  * or `compose` routes (`extra`) is the exception: its event records the outcome the routing
  * decides, so the caller stages it after.
  *
@@ -62,6 +63,7 @@ import {
 } from "./decisions.ts";
 import * as Accounts from "./accounts.ts";
 import * as Decisions from "./decisions.ts";
+import * as Due from "./due.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import { formatHeadline, formatPrompt } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
@@ -134,7 +136,8 @@ export interface Reset extends Planned {
 
 /**
  * What a caller wants of a delivery (#283). Each states the caller's wish, which the tables
- * cannot show; nothing stands in for what the command committed.
+ * cannot show; nothing stands in for what the command committed. The flag form, which a caller
+ * that reports a cause (`DeliverReport`) no longer uses; it goes once every caller does (#632).
  */
 export interface DeliverIntent {
   /**
@@ -145,6 +148,15 @@ export interface DeliverIntent {
   /** Deliver what waits even while a scheduled delivery is still under way. */
   readonly despiteUnderWay?: boolean;
 }
+
+/**
+ * What changed for the Thread (`./due.ts`, #627), which the caller staged before it reports. The
+ * inbox reads the open turn and what is under way itself. Two causes carry the Messages the
+ * command put back that stay waiting: the crash-loop guard's choice.
+ */
+export type DeliverReport =
+  | { readonly cause: Exclude<Due.DueCause, Due.HoldsBackCause> }
+  | { readonly cause: Due.HoldsBackCause; readonly holdBack?: ReadonlySet<string> };
 
 /** How `continueWith` queues a continuation. */
 export interface ContinueOptions {
@@ -165,15 +177,16 @@ export interface Unfinished {
   readonly messages: ReadonlyArray<ReadModel.MessageRow>;
 }
 
-/**
- * A recorded hold, or one derived and never recorded: a missing directory outside any project
- * (#242), or a paused account (#421).
- */
-type Hold = InboxHoldReason | "directory-missing" | "usage-limit";
+type Hold = Due.Hold;
 
-/** Whether a Message from `sender` goes out despite the hold: the user's get through a pause (#425). */
-const passesHold = (hold: Hold | undefined, sender: string) =>
-  hold === undefined || (hold === "usage-limit" && sender === "human");
+/** Which Messages a delivery of what waits takes. */
+interface Picking {
+  /** The new Message a send or `compose` routes, which its caller stages after. */
+  readonly extra?: WakeBudget.Candidate;
+  /** Messages the command put back that stay waiting (`DeliverIntent.holdBack`). */
+  readonly holdBack?: ReadonlySet<string>;
+}
+const { passesHold } = Due;
 
 const UNTIL_HUMAN = "Messages wait until the human next speaks to it";
 
@@ -284,6 +297,39 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     outcomeChange(messages, "queued", (message) => message.outcome === "steer-requested");
 
   /**
+   * Whether the Thread's session, in its TUI, takes one delivery at a time, and only while idle: a
+   * TUI Regent can't steer, as Claude Code would take a push into its running turn, not run it as
+   * the next (#553). A send's routing and `Due.decide` ask it; attached recovery and the attach
+   * module still read the harness fact until #631.
+   */
+  const holdsOneWhileIdle = (thread: { readonly harness: string }): boolean =>
+    harnesses.get(thread.harness)?.steersWhileAttached !== true;
+
+  /** The Thread as it stands now, after its caller staged, for `Due.decide`. */
+  const standing = Effect.fn("inbox.standing")(function* (threadId: string) {
+    const thread = yield* threadById(threadId);
+    return {
+      live: isLive(thread),
+      onHold: (thread?.session_held ?? null) !== null,
+      unsettled: (yield* readModel.unsettledDeliveries(threadId)).length > 0,
+      hold: yield* holdOf(threadId),
+      attachOpening: yield* phases.is(threadId, Phase.holdsForTui),
+      turnOpen: (yield* readModel.openTurn(threadId)) !== undefined,
+      underWay: (yield* readModel.unfinishedDeliveries(threadId)).length > 0,
+      oneWhileIdle: thread !== undefined && holdsOneWhileIdle(thread),
+    } satisfies Due.Standing;
+  });
+
+  /** A Thread on hold holds what waits, with the outcome held (#14). */
+  const heldOnHold = Effect.fn("inbox.heldOnHold")(function* (threadId: string, options: Picking) {
+    const waiting = (yield* readModel.inbox(threadId))
+      .filter((row) => deliverable(row) && options.holdBack?.has(row.message_id) !== true)
+      .map((row) => row.message_id);
+    if (options.extra !== undefined) waiting.push(options.extra.message_id);
+    return { events: [], effects: [], held: waiting as ReadonlyArray<string> };
+  });
+
+  /**
    * Delivers what waited: one prompt of every pending Message, `extra` included. Not while a lost
    * session that may be live holds the Thread (#14), the user's stop holds its inbox, or an attach
    * waits for its TUI. A paused account delivers only the user's. The prompt is one wake, which the budget pays for when it carries
@@ -292,28 +338,32 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   const deliverNow = Effect.fn("inbox.deliverNow")(function* (
     commandId: string,
     threadId: string,
-    options: {
-      /** The new Message a send or `compose` routes, which its caller stages after. */
-      readonly extra?: WakeBudget.Candidate;
-      readonly holdBack?: ReadonlySet<string>;
-    },
+    options: Picking,
   ) {
     const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
-    const heldBack = (row: ReadModel.InboxRow) => options.holdBack?.has(row.message_id) === true;
     const thread = yield* threadById(threadId);
     if (!isLive(thread)) return none;
     // Held while a gone process's deliveries are unsettled: their verdict delivers (#413).
     if ((yield* readModel.unsettledDeliveries(threadId)).length > 0) return none;
-    if (thread.session_held !== null) {
-      const waiting = (yield* readModel.inbox(threadId))
-        .filter((row) => deliverable(row) && !heldBack(row))
-        .map((row) => row.message_id);
-      if (options.extra !== undefined) waiting.push(options.extra.message_id);
-      return { events: [], effects: [], held: waiting };
-    }
+    if (thread.session_held !== null) return yield* heldOnHold(threadId, options);
     const hold = yield* holdOf(threadId);
     if (hold !== undefined && hold !== "usage-limit") return none;
     if (yield* phases.is(threadId, Phase.holdsForTui)) return none;
+    return yield* pick(commandId, threadId, hold, options);
+  });
+
+  /**
+   * The prompt of what waits, once nothing holds it: every deliverable Message a paused account's
+   * hold lets pass, `extra` included, as far as the Wake budget pays.
+   */
+  const pick = Effect.fn("inbox.pick")(function* (
+    commandId: string,
+    threadId: string,
+    hold: Hold | undefined,
+    options: Picking,
+  ) {
+    const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
+    const heldBack = (row: ReadModel.InboxRow) => options.holdBack?.has(row.message_id) === true;
     const rows = (yield* readModel.inbox(threadId)).filter(
       (row) => deliverable(row) && !heldBack(row) && passesHold(hold, row.sender),
     );
@@ -341,15 +391,25 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * Delivers what waited in the Thread's inbox, once nothing else is under way, unless the caller
-   * delivers `despiteUnderWay`. Returns the deliveries, and the Messages the Wake budget held.
+   * Delivers what waited in the Thread's inbox, if it is due now for the reported cause
+   * (`Due.decide`), from the Thread as it stands after its caller staged. In the flag form, once
+   * nothing else is under way, unless the caller delivers `despiteUnderWay`; that caller checked
+   * the open turn itself. Returns the deliveries, and the Messages the Wake budget held.
    */
   const deliver = Effect.fn("inbox.deliver")(function* (
     commandId: string,
     threadId: string,
-    intent: DeliverIntent = {},
+    intent: DeliverIntent | DeliverReport = {},
   ) {
     const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
+    if ("cause" in intent) {
+      const holdBack = "holdBack" in intent ? intent.holdBack : undefined;
+      const options = holdBack === undefined ? {} : { holdBack };
+      const now = yield* standing(threadId);
+      const answer = Due.decide(intent.cause, now);
+      if (answer.deliver) return yield* pick(commandId, threadId, now.hold, options);
+      return answer.why === "on-hold" ? yield* heldOnHold(threadId, options) : none;
+    }
     if (
       intent.despiteUnderWay !== true &&
       (yield* readModel.unfinishedDeliveries(threadId)).length > 0
@@ -428,8 +488,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const holder = (yield* readModel.lease(threadId))?.holder_kind;
     // Some harnesses steer and stop turns while attached (pi through its adapter: #1, 71-72).
     const reachable =
-      holder === "headless" ||
-      (holder === "attached" && harnesses.get(thread.harness)?.steersWhileAttached === true);
+      holder === "headless" || (holder === "attached" && !holdsOneWhileIdle(thread));
     if (!reachable) {
       return waits(
         holder === "attached"
@@ -815,10 +874,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const message = yield* readModel.message(messageId);
     if (message === undefined || message.status === "failed") return NOTHING();
     const events = outcomeChange([message], idle ? "queued" : "interrupted");
-    if (message.status !== "pending" || (yield* readModel.openTurn(threadId)) !== undefined) {
-      return { events, effects: [] };
-    }
-    const next = yield* deliver(commandId, threadId);
+    if (message.status !== "pending") return { events, effects: [] };
+    const next = yield* deliver(commandId, threadId, { cause: "interrupt-settled" });
     return { events: [...events, ...next.events], effects: next.effects } satisfies Planned;
   });
 
@@ -992,6 +1049,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     compose,
     offer,
     deliver,
+    holdsOneWhileIdle,
     requeue,
     holdScheduled,
     read,
