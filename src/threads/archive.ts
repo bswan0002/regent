@@ -9,9 +9,11 @@
  * own between the Threads, and returns `cancel` as its decision's `cancelPendingEffects`.
  *
  * What stays with `thread.archive`: refusing an archived Thread, `--if-idle`, and closing or
- * refusing attached TUIs (#513). A failed workspace cannot be refused, so it archives the subtree
- * whatever is attached: an attach still waiting for the workspace ends on `workspace.failed`
- * (#581), and a TUI open on a descendant stays open until closed, its Thread archived.
+ * refusing attached TUIs and waiting for them to close (#513). A failed workspace can neither
+ * refuse nor wait, so it archives the subtree whatever is attached: an attach still waiting for
+ * the workspace ends on `workspace.failed` (#581), and `endDescendantAttaches` asks each attached
+ * descendant's TUI to close, as the Daemon (#651). Its detach finds the Thread archived, so
+ * nothing goes back to headless (`../attach/detach.ts`).
  *
  * This follows ADR-0008's "only deciders stage": the cascade is a function that decides for its
  * command, as Detach and the stop cascade are, so the failure archives in the transaction that
@@ -20,6 +22,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import * as Phase from "../attach/phase.ts";
 import { resolveAttention } from "../attention/attention.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type NewEffect, stage } from "../engine/Module.ts";
@@ -61,6 +64,30 @@ export const archiveOrder = Effect.fn("archive.archiveOrder")(function* <R exten
   }
   order.push(root);
   return order;
+});
+
+/**
+ * Ends the attach of each descendant in `order`, as the Daemon (#651). The effects that carry a
+ * closing attach to its end outlive the archive. The root's attach waits for the failed workspace,
+ * and `workspace.failed` ends it (#581).
+ */
+export const endDescendantAttaches = Effect.fn("archive.endDescendantAttaches")(function* (
+  sql: SqlClient.SqlClient,
+  order: ReadonlyArray<ArchiveRow>,
+  root: ArchiveRow,
+) {
+  const phases = Phase.make(sql);
+  for (const thread of order) {
+    if (thread.thread_id === root.thread_id) continue;
+    const s = yield* phases.snapshot(thread.thread_id);
+    if (s === undefined) continue;
+    const { events } = Phase.end(
+      s,
+      { requestedBy: "daemon" },
+      "its Thread was archived before its TUI opened",
+    );
+    yield* stage(events.map((event) => ({ ...event, threadId: thread.thread_id })));
+  }
 });
 
 /**

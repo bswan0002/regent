@@ -2601,6 +2601,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // Thread stays headless.
       [HEADLESS_YIELD_EFFECT]: effect(YieldPayload, {
         processBound: true,
+        outlives: {
+          archive:
+            "A failed workspace's archive asks a descendant's TUI to close, and the handoff's end ends the attach (#651).",
+        },
         execute: Effect.fn("HeadlessModule.executeYield")(function* ({ threadId, payload }) {
           if (threadId === undefined) return;
           const signal = yieldSignal(payload.attachId);

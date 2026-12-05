@@ -184,6 +184,11 @@ describe("the effect types an attach or an archive spares", () => {
         "workspace.restore",
       ]);
       expect(outliving.archive.toSorted()).toEqual([
+        "attach.after-start",
+        "attach.open",
+        "attach.open-timeout",
+        "attach.watch",
+        "headless.yield",
         "hook.run",
         "request.send",
         "workspace.create",

@@ -24,9 +24,13 @@ export const ATTACH_HURRY = "attach.hurry";
 export const ATTACH_CANCEL = "attach.cancel";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
-/** Who asked for an attach: the user, an agent attaching its own descendant, or a hook by name. */
+/**
+ * Who asked for an attach, or for its end: the user, an agent acting on its own descendant, a hook
+ * by name, or the Daemon, which closes a TUI only when a workspace that could not be made archives
+ * the Thread under it (#651).
+ */
 export const RequestedBy = Schema.Union([
-  Schema.Literals(["human", "agent"]),
+  Schema.Literals(["human", "agent", "daemon"]),
   Schema.TemplateLiteral(["hook:", Schema.String]),
 ]);
 export type RequestedBy = typeof RequestedBy.Type;
@@ -41,7 +45,7 @@ const attachViewFields = {
 /** The attach a mode hook is told of: the Thread's own, or its parent's. */
 export const HookAttach = Schema.Struct({
   ...attachViewFields,
-  /** After a detach: who ran `regent detach`, or null when the TUI closed by itself. */
+  /** After a detach: who asked to close the TUI (#651), or null when it closed by itself. */
   detachedBy: Schema.optionalKey(Schema.NullOr(RequestedBy)),
 });
 export type HookAttach = typeof HookAttach.Type;
@@ -51,7 +55,7 @@ export const EndedAttach = Schema.Struct({
   ...attachViewFields,
   /** Its TUI ran: an attach that never got one changed no mode a hook follows. */
   ran: Schema.Boolean,
-  /** Who asked `regent detach` to close it, or null when its TUI ended by itself. */
+  /** Who asked to close it (#651), or null when its TUI ended by itself. */
   detachedBy: Schema.NullOr(RequestedBy),
   /** The hook that asked to close it, whose causation depth the detach carries. */
   hook: Schema.optionalKey(HookPrincipal),

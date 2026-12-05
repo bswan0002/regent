@@ -179,6 +179,12 @@ const ATTACH_OPEN_TIMEOUT_EFFECT = "attach.open-timeout";
 const ATTACH_WATCH_EFFECT = "attach.watch";
 /** At daemon start, watches every claimed attach, including one an older build left unwatched. */
 const ATTACH_WATCH_ALL = "attach.watch-all";
+/**
+ * Why an effect that carries an attach to its end outlives an archive: a failed workspace's archive
+ * cannot wait for a TUI to close, so it asks a descendant's to close as it archives (#651).
+ */
+const ENDS_CLOSED_ATTACH =
+  "A failed workspace's archive asks a descendant's TUI to close, and this carries the attach to its end (#651).";
 /** The watch found a running attach's Rex block closed while its TUI runs on (#493). */
 const ATTACH_BLOCK_CLOSED = "attach.block-closed";
 /** The open effect's report that the layout succeeded, which records `AttachLayoutOpened`. */
@@ -1471,7 +1477,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       // Replay-safe: the command it asks for checks the attach is still waiting.
       [ATTACH_AFTER_START_EFFECT]: effect(AttachIdPayload, {
         processBound: false,
-        outlives: { attach: "It is what asked for the handoff, and is still running." },
+        outlives: {
+          attach: "It is what asked for the handoff, and is still running.",
+          archive: ENDS_CLOSED_ATTACH,
+        },
         execute: ({ threadId, payload }) =>
           Effect.succeed(
             threadId === undefined
@@ -1483,6 +1492,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       // before the yield (#501), so the wrapper it starts waits for the handoff.
       [ATTACH_OPEN_EFFECT]: effect(AttachIdPayload, {
         processBound: false,
+        outlives: { archive: ENDS_CLOSED_ATTACH },
         execute: Effect.fn("AttachModule.executeOpen")(function* ({ threadId, payload }) {
           if (threadId === undefined) return;
           const s = yield* snapshotById(threadId, payload.attachId);
@@ -1538,6 +1548,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       // read and the abort, so the abort decides that (#521).
       [ATTACH_OPEN_TIMEOUT_EFFECT]: effect(AttachIdPayload, {
         processBound: false,
+        outlives: { archive: ENDS_CLOSED_ATTACH },
         execute: Effect.fn("AttachModule.executeOpenTimeout")(function* ({ threadId, payload }) {
           if (threadId === undefined) return;
           const row = yield* attachmentById(threadId, payload.attachId);
@@ -1565,6 +1576,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       // report, which carries the exit code, time to arrive first.
       [ATTACH_WATCH_EFFECT]: effect(WatchPayload, {
         processBound: false,
+        outlives: { archive: ENDS_CLOSED_ATTACH },
         execute: Effect.fn("AttachModule.executeWatch")(
           function* ({ threadId, payload }) {
             if (threadId === undefined) return;

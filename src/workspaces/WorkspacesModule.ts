@@ -40,7 +40,12 @@ import {
 import { isEvent, newEvent } from "../engine/Event.ts";
 import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
 import { isThreadId } from "../threads/vocabulary.ts";
-import { archiveOrder, archiveSubtree, subtreeLocks } from "../threads/archive.ts";
+import {
+  archiveOrder,
+  archiveSubtree,
+  endDescendantAttaches,
+  subtreeLocks,
+} from "../threads/archive.ts";
 import {
   anyOnDisk,
   Checkout,
@@ -309,6 +314,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
               // Staged before the cascade, so it finds the Request already failed for its reason.
               yield* stage([newEvent(WorkspaceFailed, { threadId, reason }), ...failed.events]);
               if (order.length === 0) return { effects: failed.effects };
+              // Unlike `regent archive` (#513), it cannot wait for a TUI to close (#651).
+              yield* endDescendantAttaches(sql, order, row);
               const archived = yield* archiveSubtree(sql, {
                 commandId,
                 now,

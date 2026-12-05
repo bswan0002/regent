@@ -4,16 +4,26 @@
  * unless it passes --force, as its detach is (ADR-0015). The fake layout records each open, and
  * `here` plays the wrapper's close and exit.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- The failed workspace's tests make a git repo.
+import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
-import { setupAttach, setupFamily } from "./attachFixture.ts";
+import {
+  type AttachSetupOptions,
+  awaitingToolBoundary,
+  setupAttach,
+  setupFamily,
+} from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
-import { piTurn, single } from "./delegateFixture.ts";
-import { rejected } from "./harness.ts";
+import { initRepo, piTurn, single } from "./delegateFixture.ts";
+import { rejected, tempStateDir } from "./harness.ts";
+import { heldWorkspace } from "./heldWorkspace.ts";
 
 /** An attached Thread whose `post-create` hook stays running, so the test can act as that hook. */
 const attachedWithHook = Effect.gen(function* () {
@@ -285,6 +295,153 @@ describe("a hook's regent archive of an attached Thread", () => {
       });
       expect(replay.archived.outcome).toBe("already-archived");
       expect(replay.detached).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+/** The attach's open timeout (`OPEN_TIMEOUT` in `src/attach/AttachModule.ts`). */
+const OPEN_TIMEOUT = "60 seconds";
+
+/**
+ * A Thread whose restore after `regent unarchive` is held, then fails (#620), with a child, idle
+ * headless, that it took while the restore was held. `fail` lets the restore fail.
+ */
+const failingRestoreWithChild = (options: AttachSetupOptions = {}) =>
+  Effect.gen(function* () {
+    const root = yield* tempStateDir;
+    initRepo(NodePath.join(root, "alpha"));
+    const held = yield* heldWorkspace;
+    const fixture = yield* setupAttach({ ...options, root, projectKeys: held.projectToml });
+    const { fake } = fixture;
+    const { regent, verbs, subscribe } = fixture.world;
+    const lead = single(
+      (yield* verbs.human.delegate({
+        where: { project: "alpha" },
+        task: "Fix the parser.",
+        name: "lead",
+        isolation: "isolated",
+      })).delegated,
+    ).thread;
+    yield* piTurn(yield* fake.started(lead.id), "Fixed.");
+    yield* regent.archive(lead.id);
+    const settled = yield* subscribe("workspace.settled", { threadId: lead.id }).pipe(
+      Stream.runHead,
+      Effect.map(Option.getOrThrow),
+    );
+    expect(settled.state).toBe("removed");
+
+    held.holdAndFail();
+    const unarchiving = yield* verbs.human
+      .unarchive({ thread: { ref: lead.id } })
+      .pipe(Effect.flip, Effect.forkScoped);
+    yield* held.started;
+    const kid = single(
+      (yield* verbs.human.delegate({
+        where: { project: "alpha" },
+        task: "Look around.",
+        name: "kid",
+        parent: { ref: lead.id },
+      })).delegated,
+    ).thread;
+    // Its Request's send waits behind the restore, on the parent's queue; a Message wakes it.
+    yield* verbs.human.send({ to: { ref: kid.id }, body: "Start." });
+    yield* piTurn(yield* fake.started(kid.id), "Looked.");
+    const processes = fake.processes.filter((p) => p.spec.threadId === kid.id).length;
+    return {
+      ...fixture,
+      kid,
+      fail: Effect.gen(function* () {
+        held.release();
+        expect((yield* Fiber.join(unarchiving))._tag).toBe("WorkspaceFailed");
+      }),
+      /** The child's attach ended, and nothing ran it headless again. */
+      endedArchived: Effect.gen(function* () {
+        const after = yield* regent.show(kid.id);
+        expect(after.archivedAt).not.toBeNull();
+        expect(after.attach).toBeNull();
+        expect(
+          after.recentMessages.filter((m) => m.sender === "regent" || m.status !== "delivered"),
+        ).toEqual([]);
+        expect(fake.processes.filter((p) => p.spec.threadId === kid.id)).toHaveLength(processes);
+      }),
+    };
+  });
+
+// #651: the archive cannot wait for a TUI, so it closes each attached descendant's as the Daemon.
+describe("an attached descendant under a failed workspace", () => {
+  it.effect("has its TUI closed, and nothing restarts it headless", () =>
+    Effect.gen(function* () {
+      const {
+        kid,
+        fail,
+        endedArchived,
+        attachRunning,
+        world: { regent, drain },
+      } = yield* failingRestoreWithChild();
+      const { wrapper, pi } = yield* attachRunning(kid.id);
+      yield* pi.humanTypes;
+
+      yield* fail;
+      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      expect((yield* regent.show(kid.id)).attach?.closingBy).toBe("daemon");
+      // The TUI closes mid-turn: an archived Thread gets no continuation.
+      yield* wrapper.exited(0);
+      yield* drain();
+      yield* endedArchived;
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends at its open timeout when its pane opened and no wrapper claimed it", () =>
+    Effect.gen(function* () {
+      const {
+        kid,
+        fail,
+        endedArchived,
+        world: { regent, verbs, layout, drain },
+      } = yield* failingRestoreWithChild();
+      yield* verbs.human.attach({ thread: { ref: kid.id } });
+      yield* layout.opened(1);
+      // The restore holds its effect.
+      yield* drain({ held: 1 });
+      expect((yield* regent.show(kid.id)).attach?.status).toBe("opening");
+
+      yield* fail;
+      expect((yield* regent.show(kid.id)).attach?.closingBy).toBe("daemon");
+      yield* TestClock.adjust(OPEN_TIMEOUT);
+      yield* drain({ advance: true });
+      yield* endedArchived;
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends at its handoff when its yield waited for the turn's tool boundary", () =>
+    Effect.gen(function* () {
+      const {
+        fake,
+        kid,
+        fail,
+        endedArchived,
+        world: { regent, verbs, layout, drain },
+      } = yield* failingRestoreWithChild({ driver: { holdInterrupts: true } });
+      yield* verbs.human.send({ to: { ref: kid.id }, body: "Keep going." });
+      // The restore holds its effect.
+      yield* drain({ held: 1 });
+      const process = fake.processes.findLast((p) => p.spec.threadId === kid.id)!;
+      yield* process.startTurn;
+      yield* process.handled;
+      const boundary = yield* awaitingToolBoundary(regent.peek(kid.id));
+      yield* verbs.human.attach({ thread: { ref: kid.id } });
+      yield* boundary;
+      yield* layout.opened(1);
+      expect((yield* regent.show(kid.id)).attach?.status).toBe("handoff");
+
+      yield* fail;
+      expect((yield* regent.show(kid.id)).attach?.closingBy).toBe("daemon");
+      yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
+      yield* process.interrupted(1);
+      yield* process.endTurn("interrupted", "Halfway through.");
+      yield* process.ackInterrupt;
+      yield* drain({ advance: true });
+      yield* endedArchived;
     }).pipe(Effect.scoped),
   );
 });
