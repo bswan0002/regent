@@ -66,9 +66,9 @@ export interface TurnSource {
   readonly settlesApprovals: boolean;
   /**
    * A prompt the user typed reads the same as one the harness started itself (an attached Claude
-   * TUI's scheduled wakeup or Monitor event, amendment 7 of #1), so a turn read as the user's counts
-   * as the user speaking only when it ends, and the source's `typedBy` confirms it (#10). Otherwise
-   * the user speaks when their turn starts.
+   * TUI's scheduled wakeup, amendment 7 of #1), so a turn read as the user's counts as the user
+   * speaking only when it ends, and the source's `typedBy` confirms it (#10). Only then does it put
+   * a settled Thread back in play (#739). Otherwise the user speaks when their turn starts.
    */
   readonly confirmsHumanAtEnd: boolean;
   /**
@@ -233,7 +233,8 @@ export const make = (
 
   /**
    * Turns ending that the source read as the user's (`confirmsHumanAtEnd`): one its `typedBy` says
-   * someone else typed becomes the harness's; any other counts as the user speaking, once.
+   * someone else typed becomes the harness's; any other counts as the user speaking, once, and puts
+   * a settled Thread back in play.
    */
   const confirmHuman = Effect.fn("TurnLedger.confirmHuman")(function* (
     threadId: string,
@@ -257,7 +258,7 @@ export const make = (
     if (!confirmed) return { ...NO_HUMAN, events, corrected };
     const spoke = yield* humanSpoke(threadId);
     return {
-      events: [...events, ...spoke.events],
+      events: [...events, ...spoke.events, ...unsettle(yield* threadById(threadId), "prompt")],
       effects: spoke.effects,
       corrected,
     } satisfies HumanConfirmed;
@@ -320,6 +321,8 @@ export const make = (
       readonly deliveryId: string | undefined;
       readonly promptId: string | undefined;
       readonly startedAt?: number;
+      /** A human origin is not yet the user's: `confirmHuman` unsettles at the turn's end. */
+      readonly confirmsHumanAtEnd?: boolean;
     },
   ) {
     return [
@@ -331,10 +334,13 @@ export const make = (
         ...(turn.startedAt === undefined ? {} : { startedAt: turn.startedAt }),
       }),
       ...(yield* Requests.responderStarted(sql, threadId)),
-      // The user's prompt puts a settled Thread back in play (#526) when its turn starts, before a
-      // `confirmsHumanAtEnd` source confirms it, so the Thread shows while it works. A delivery's
-      // turn is not the user's: the delivery unsettles it (`ThreadsModule`).
-      ...(turn.origin === "human" ? unsettle(yield* threadById(threadId), "prompt") : []),
+      // The user's prompt puts a settled Thread back in play (#526) when its turn starts, so the
+      // Thread shows while it works. A `confirmsHumanAtEnd` source's may be a scheduled wakeup, so
+      // it waits for the turn's end (#739). A delivery's turn is not the user's: the delivery
+      // unsettles it (`ThreadsModule`).
+      ...(turn.origin === "human" && turn.confirmsHumanAtEnd !== true
+        ? unsettle(yield* threadById(threadId), "prompt")
+        : []),
     ];
   });
 
@@ -366,6 +372,7 @@ export const make = (
             origin,
             deliveryId,
             promptId: input.promptId,
+            confirmsHumanAtEnd: source.confirmsHumanAtEnd,
           })),
         ],
         effects: cut.effects,
@@ -456,6 +463,7 @@ export const make = (
           origin: started.origin,
           deliveryId: yield* unfinishedDelivery(deliveryId),
           promptId: started.promptId,
+          confirmsHumanAtEnd: source.confirmsHumanAtEnd,
         })),
       );
       ending = {

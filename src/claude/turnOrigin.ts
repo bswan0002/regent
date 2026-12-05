@@ -17,11 +17,15 @@
  * regent reads hooks, which see the prompt text but not its source, so it matches the text
  * against what it delivered (turn spike, candidate decision 4).
  *
- * Limit: in an attached TUI, a scheduled wakeup's or Monitor event's prompt has no marker, so it
- * reads as the user here. The transcript row's `turnOrigin` settles it when the turn ends
- * (`transcript.ts`; the Turn ledger's `confirmsHumanAtEnd`): only then does a turn reset the wake
- * budget, and one that was not the user's becomes `harness`. A turn with no `UserPromptSubmit` takes
- * its origin from that row alone (`unstartedTurnOrigin`).
+ * Limit: in an attached TUI, a scheduled wakeup's prompt has no marker, so it reads as the user
+ * here. On Claude Code 2.1.337 (#739) a `/loop` wakeup fires `UserPromptSubmit` with the typed
+ * `/loop` text and the same fields as a typed prompt, and its `scheduled_task_fire` row and the
+ * prompt row (`turnOrigin: "scheduled"`) reach the transcript only after the hook runs. A Monitor
+ * event's prompt is a `<task-notification>`, so it is marked. The transcript row's `turnOrigin`
+ * settles it when the turn ends (`transcript.ts`; the Turn ledger's `confirmsHumanAtEnd`): only
+ * then does a turn reset the wake budget and put a settled Thread back in play, and one that was
+ * not the user's becomes `harness`. A turn with no `UserPromptSubmit` takes its origin from that row
+ * alone (`unstartedTurnOrigin`).
  */
 export type TurnOrigin = "human" | "regent" | "continuation" | "subagent" | "harness";
 

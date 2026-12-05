@@ -43,7 +43,7 @@ A **Thread** that has been put away: its process is stopped, the Messages waitin
 _Avoid_: Deleted, closed, settled
 
 **settled** (a Thread):
-A live **Thread** that is done for now: the default views leave it out, but it keeps its name, **inbox**, **Requests**, **workspace**, and any open TUI. A delivery that wakes it, the user's own **attach**, unarchive, or a prompt the user types in its TUI puts it back in play.
+A live **Thread** that is done for now: the default views leave it out, but it keeps its name, **inbox**, **Requests**, **workspace**, and any open TUI. A delivery that wakes it, the user's own **attach**, unarchive, or a prompt the user types in its TUI puts it back in play. In an attached Claude TUI, the typed prompt does so when its turn ends: until the transcript says otherwise, a scheduled wakeup's prompt reads as typed.
 _Avoid_: Done, closed, idle, archived
 
 **fleet**:
