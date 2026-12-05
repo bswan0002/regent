@@ -196,6 +196,7 @@ export const make = (
   continuations: Continuations,
 ) => {
   const { readModel, threadById } = Decisions.make(sql);
+  const moves = Transitions.make(sql);
   const failureAttention = FailureAttention.make(sql, accounts);
 
   /** A delivery's Messages still on their way, if it is unfinished. */
@@ -526,7 +527,7 @@ export const make = (
       effects.push(...expired.effects);
     }
     // Dropped unread, and the harness holds nothing: back to the inbox.
-    yield* stage((yield* inbox.requeue("input-dropped", input.dropped)).events);
+    yield* stage((yield* moves.move("input-dropped", input.dropped)).events);
     // The user's stop holds the inbox until they next speak (amendment 11 of #1).
     if (input.humanStopped) {
       yield* stage(yield* inbox.hold(threadId));

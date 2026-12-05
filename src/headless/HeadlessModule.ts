@@ -747,6 +747,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const phases = Phase.make(sql);
   const { readModel, threadById } = decisions;
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
+  const moves = Transitions.make(sql);
   const continuations = Continuations.make(sql, inbox);
   const accounts = Accounts.make(sql, options.configDir, options.harnesses);
   const { adapters } = options;
@@ -1101,7 +1102,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     // session, which is replaced, then delivered (#14). A replacement session cannot be lost, so
     // this cannot loop.
     if (payload.resumeFailed !== undefined) {
-      const back = yield* inbox.requeue(
+      const back = yield* moves.move(
         "session-lost",
         sent.map((delivery) => delivery.delivery_id),
       );
@@ -1130,7 +1131,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     // What the process was sent is settled on the harness's record, and the verdict resumes the
     // Thread (ADR-0017). A delivery scheduled behind it waits too, so it keeps its order and
     // writes nothing the settle would read.
-    const waiting = yield* inbox.holdScheduled(threadId);
+    const waiting = (yield* moves.move("settling", { threadId }, { unclaimedOnly: true })).events;
     yield* stage(waiting);
     return {
       effects: [...effects, settleEffect(commandId, plan)],
@@ -1562,7 +1563,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             const messageIds = found.messages.map((message) => message.message_id);
             events.push(newEvent(DeliverySettled, { deliveryId, messageIds, verdict }));
             if (cause !== "settled-read") {
-              const back = yield* inbox.requeue(cause, [deliveryId]);
+              const back = yield* moves.move(cause, [deliveryId]);
               events.push(...back.events);
               for (const id of back.messageIds) requeued.add(id);
               continue;
@@ -1621,7 +1622,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // refuses every prompt cannot loop. The user sees why until a delivery reaches the Thread.
       [DELIVERY_REFUSED]: command(DeliveryRefused, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
-          const requeued = yield* inbox.requeue("refused", [payload.deliveryId]);
+          const requeued = yield* moves.move("refused", [payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
           yield* stage(requeued.events);
           if (threadId === undefined) return {};
@@ -1640,7 +1641,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // The harness read a steer into its running turn: its Messages are delivered.
       [Reports.STEER_READ]: command(SteerRead, ({ payload }) =>
         Effect.gen(function* () {
-          yield* stage(yield* inbox.read(payload.deliveryId));
+          yield* stage((yield* moves.move("read", [payload.deliveryId], { steered: true })).events);
           return {};
         }),
       ),
@@ -1658,7 +1659,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // arrival slots, and go out with the next delivery.
       [Reports.INPUT_DROPPED]: command(InputDropped, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
-          const requeued = yield* inbox.requeue("input-dropped", [payload.deliveryId]);
+          const requeued = yield* moves.move("input-dropped", [payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
           yield* stage(requeued.events);
           if (threadId === undefined) return {};
@@ -1741,7 +1742,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [SESSION_LOST]: command(SessionLost, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const requeued = yield* inbox.requeue("session-lost", [payload.deliveryId]);
+          const requeued = yield* moves.move("session-lost", [payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
           yield* stage(requeued.events);
           return yield* decideLost(commandId, threadId, now, {
@@ -1757,7 +1758,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [DIRECTORY_MISSING]: command(DirectoryMissing, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const requeued = yield* inbox.requeue("directory-missing", [payload.deliveryId]);
+          const requeued = yield* moves.move("directory-missing", [payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
           yield* stage(requeued.events);
           const thread = yield* threadById(threadId);
@@ -1952,7 +1953,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (restart?.outcome === "ended") events.push(...restart.events);
           if (restart?.outcome === "stays") {
             const { attached } = restart;
-            events.push(...(yield* inbox.requeue("recovery", { threadId })).events);
+            events.push(...(yield* moves.move("recovery", { threadId })).events);
             if (Phase.adapterRegistered(attached)) {
               events.push(newEvent(AttachAdapter, { connection: null }));
             }
@@ -1971,7 +1972,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (restart?.outcome === "detaches") {
             yield* stage([...events, ...orphaned.events]);
             const detached = yield* detach(
-              { decisions, inbox, continuations, phases },
+              { decisions, inbox, moves, continuations, phases },
               commandId,
               now,
               restart.attached,
@@ -2002,7 +2003,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
           const open = yield* readModel.openTurn(threadId);
           events.push(...(yield* cutOpenTurn(readModel, threadId, "the previous daemon ended")));
-          const requeued = yield* inbox.requeue("recovery", { threadId });
+          const requeued = yield* moves.move("recovery", { threadId });
           events.push(...requeued.events);
           // Staged before resuming reads them: the ended attach no longer waits for its TUI, and
           // an expired approval blocks continuation.
@@ -2154,15 +2155,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             `;
         }),
       ),
-      projector(DeliverySendRecorded, (event) => {
-        const p = event.payload;
-        return sql`
-            UPDATE deliveries SET status = 'sent', sent_text = ${p.text},
-              sent_generation = ${p.generation}, sent_at = ${event.occurredAt},
-              updated_at = ${event.occurredAt}
-            WHERE delivery_id = ${p.deliveryId} AND status = 'scheduled'
-          `.pipe(Effect.asVoid);
-      }),
+      // The events that move a delivery, guarded by the transition table.
+      ...Transitions.projectors(sql),
       projector(DeliverySettled, (event) => {
         const p = event.payload;
         return p.verdict !== "unknown" || p.messageIds.length === 0
@@ -2171,66 +2165,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               UPDATE messages SET possible_repeat = 1 WHERE ${sql.in("message_id", p.messageIds)}
             `.pipe(Effect.asVoid);
       }),
-      projector(
-        DeliverySent,
-        Effect.fn("HeadlessModule.projectDeliverySent")(function* (event) {
-          const p = event.payload;
-          yield* p.done
-            ? sql`
-                UPDATE deliveries SET status = 'done', updated_at = ${event.occurredAt}
-                WHERE delivery_id = ${p.deliveryId} AND status IN ('scheduled', 'sent')
-              `
-            : sql`
-                UPDATE deliveries SET accepted_at = ${event.occurredAt}
-                WHERE delivery_id = ${p.deliveryId} AND accepted_at IS NULL
-              `;
-          if (p.messageIds.length > 0) {
-            yield* sql`
-                UPDATE messages SET status = 'delivered', delivered_at = ${event.occurredAt}
-                WHERE ${sql.in("message_id", p.messageIds)}
-              `;
-          }
-        }),
-      ),
-      projector(
-        DeliveryFailed,
-        Effect.fn("HeadlessModule.projectDeliveryFailed")(function* (event) {
-          const p = event.payload;
-          yield* sql`
-              UPDATE deliveries SET status = 'failed', updated_at = ${event.occurredAt}
-              WHERE delivery_id = ${p.deliveryId}
-            `;
-          if (p.messageIds.length > 0) {
-            yield* sql`
-                UPDATE messages SET status = 'failed', failure = ${p.error}
-                WHERE ${sql.in("message_id", p.messageIds)}
-              `;
-          }
-        }),
-      ),
-      projector(
-        DeliveryCancelled,
-        Effect.fn("HeadlessModule.projectDeliveryCancelled")(function* (event) {
-          const p = event.payload;
-          if (p.unclaimedOnly === true) {
-            const pending = yield* sql`
-              SELECT 1 FROM effect_outbox
-              WHERE effect_id = ${`effect:${p.deliveryId}`} AND status = 'pending'
-            `;
-            if (pending.length === 0) return;
-          }
-          yield* sql`
-              UPDATE deliveries SET status = 'cancelled', updated_at = ${event.occurredAt}
-              WHERE delivery_id = ${p.deliveryId}
-            `;
-          if (p.requeue.length > 0) {
-            yield* sql`
-                UPDATE messages SET status = 'pending', delivery_id = NULL
-                WHERE ${sql.in("message_id", p.requeue)}
-              `;
-          }
-        }),
-      ),
       projector(MessageOutcomeChanged, (event) => {
         const p = event.payload;
         return sql`
@@ -2362,14 +2296,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               WHERE thread_id = ${event.threadId!}
                 AND (session_seed IS NOT NULL OR pending_note IS NOT NULL)
             `;
-          yield* sql`
-              UPDATE deliveries SET status = 'done', updated_at = ${event.occurredAt}
-              WHERE delivery_id = ${p.deliveryId}
-            `;
-          yield* sql`
-              UPDATE messages SET status = 'delivered', delivered_at = ${event.occurredAt}
-              WHERE delivery_id = ${p.deliveryId} AND status = 'delivering'
-            `;
+          yield* Transitions.readAtTurnStart(sql, p.deliveryId, event.occurredAt);
         }),
       ),
       projector(TurnOriginCorrected, (event) =>

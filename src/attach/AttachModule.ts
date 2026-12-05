@@ -95,6 +95,7 @@ import type { HarnessAttach } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Continuations from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
+import * as Transitions from "../headless/deliveryTransitions.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { AttachClosing, AttachEnded, attachEnded, encodePrincipal } from "./events.ts";
@@ -418,7 +419,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const { readModel, threadById } = decisions;
   // Every attach, shared or waiting too: this module runs them all.
   const phases = Phase.make(sql);
-  const kit = { decisions, inbox, continuations, phases };
+  const moves = Transitions.make(sql);
+  const kit = { decisions, inbox, moves, continuations, phases };
   const { snapshotById } = phases;
   /**
    * `regent attach <id> --here` as a layout runs it. A layout starts it from a Rex block, whose
@@ -620,7 +622,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     attachId: string,
     begin: ReadonlyArray<NewEvent>,
   ) {
-    const requeue = (yield* inbox.requeue("attach", { threadId })).events;
+    const requeue = (yield* moves.move("attach", { threadId })).events;
     const superseded = yield* supersedeApprovals(sql, threadId);
     yield* stage([...begin, ...superseded, ...requeue]);
     return {
@@ -1327,7 +1329,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const lost =
             payload.lost === undefined
               ? undefined
-              : yield* inbox.requeue("input-dropped", payload.lost);
+              : yield* moves.move("input-dropped", payload.lost);
           if (lost !== undefined) yield* stage(lost.events);
           const settled = lost !== undefined && lost.deliveryIds.size > 0;
           if (row.adapter !== null && !settled) return {};

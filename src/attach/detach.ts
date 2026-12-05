@@ -11,6 +11,7 @@ import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type Decision, stage } from "../engine/Module.ts";
 import type { Continuations } from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
+import type { DeliveryMoves } from "../headless/deliveryTransitions.ts";
 import type { Inbox } from "../headless/inbox.ts";
 import * as Resume from "../headless/resume.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
@@ -42,7 +43,7 @@ type DetachPlan = Extract<Decisions.SettlePlan, { readonly after: "detach" }>;
  * `afterCrash`: deliveries scheduled for the TUI lost their effects.
  */
 export const detach = Effect.fn("detach")(function* (
-  kit: DetachKit,
+  kit: DetachKit & { readonly moves: DeliveryMoves },
   commandId: string,
   now: number,
   attach: Phase.AttachSnapshot,
@@ -58,7 +59,7 @@ export const detach = Effect.fn("detach")(function* (
     readonly cutTurnId?: string | null;
   } = {},
 ) {
-  const { inbox } = kit;
+  const { moves } = kit;
   const { readModel } = kit.decisions;
   const row = attach.attachRow;
   const threadId = row.thread_id;
@@ -85,7 +86,7 @@ export const detach = Effect.fn("detach")(function* (
   }
   const requeued =
     options.afterCrash === true
-      ? yield* inbox.requeue("recovery", { threadId })
+      ? yield* moves.move("recovery", { threadId })
       : { events: [], messageIds: new Set<string>() };
   const open = yield* readModel.openTurn(threadId);
   const humanStopped = open !== undefined && options.humanStopped === true;
@@ -113,7 +114,7 @@ export const detach = Effect.fn("detach")(function* (
     return yield* resumeDetached(kit, commandId, now, threadId, plan);
   }
   // A delivery scheduled behind them waits for the verdict too, so it keeps its order.
-  const waiting = yield* inbox.holdScheduled(threadId);
+  const waiting = (yield* moves.move("settling", { threadId }, { unclaimedOnly: true })).events;
   yield* stage(waiting);
   return {
     effects: [Decisions.settleEffect(commandId, plan)],

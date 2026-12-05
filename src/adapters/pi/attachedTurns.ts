@@ -14,6 +14,7 @@ import type { SqlError } from "effect/sql/SqlError";
 import * as Phase from "../../attach/phase.ts";
 import { CommandRejected, command, type Decision, stage, Staging } from "../../engine/Module.ts";
 import type { ResultOf } from "../../engine/Operation.ts";
+import * as Transitions from "../../headless/deliveryTransitions.ts";
 import type { Inbox } from "../../headless/inbox.ts";
 import type { TurnLedger, TurnSource, TurnTranslator } from "../../headless/TurnLedger.ts";
 import { ADAPTER_EVENT, type AdapterEventPayload, AdapterEventReport } from "../adapterEvent.ts";
@@ -80,7 +81,9 @@ const decideAdapterEvent: (
         dropped: event.dropped,
       });
     case "delivery-read":
-      yield* stage(yield* inbox.read(event.deliveryId));
+      yield* stage(
+        (yield* Transitions.make(sql).move("read", [event.deliveryId], { steered: true })).events,
+      );
       return {};
     case "turn-starting": {
       const joined = yield* inbox.joinPrompt(commandId, threadId);
