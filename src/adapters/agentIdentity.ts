@@ -21,7 +21,8 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { CommandRejected } from "../engine/Module.ts";
 import { hashToken } from "../headless/launchToken.ts";
-import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import * as Row from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 
 export const AgentCredentials = Schema.Struct({
   threadId: Schema.String,
@@ -31,12 +32,7 @@ export const AgentCredentials = Schema.Struct({
 });
 export type AgentCredentials = typeof AgentCredentials.Type;
 
-export interface AgentThread {
-  readonly thread_id: string;
-  readonly project: string;
-  readonly name: string;
-  readonly harness: HarnessName;
-}
+export type AgentThread = Pick<Row.ThreadRow, "thread_id" | "project" | "name" | "harness">;
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
@@ -53,16 +49,8 @@ export const authenticateAgent = Effect.fn("agentIdentity.authenticateAgent")(fu
   sql: SqlClient.SqlClient,
   credentials: AgentCredentials,
 ) {
-  const thread = (yield* sql<
-    AgentThread & {
-      readonly session_ref: string | null;
-      readonly archived_at: number | null;
-    }
-  >`
-    SELECT thread_id, project, name, harness, session_ref, archived_at
-    FROM threads WHERE thread_id = ${credentials.threadId}
-  `)[0];
-  if (thread === undefined || thread.archived_at !== null) {
+  const thread = yield* Row.readThread(sql, credentials.threadId);
+  if (!Row.isLive(thread)) {
     return yield* reject(`Thread ${credentials.threadId} is unknown or archived.`);
   }
   if (!(yield* holdsLeaseToken(sql, credentials.threadId, credentials.token))) {
@@ -77,7 +65,7 @@ export const authenticateAgent = Effect.fn("agentIdentity.authenticateAgent")(fu
     `;
     if (superseded.length === 0) {
       return yield* reject(
-        `Session ${credentials.session} is not Thread ${thread.project}/${thread.name}'s session. A harness started from inside an agent's shell cannot act for that agent's Thread.`,
+        `Session ${credentials.session} is not Thread ${qualifiedName(thread)}'s session. A harness started from inside an agent's shell cannot act for that agent's Thread.`,
       );
     }
   }

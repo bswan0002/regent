@@ -33,11 +33,14 @@ import {
   AttentionOpened,
   AttentionResolved,
   combine,
+  type JoinedThread,
   openAttention,
   listItems,
   resolveAttention,
 } from "./attention.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
+import type { ThreadRow } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import {
   ATTENTION_LIST,
   AttentionList,
@@ -74,15 +77,13 @@ const AttentionDaemonStarted = commandOperation(ATTENTION_DAEMON_STARTED, {
   result: NoResult,
 });
 
-interface HumanMessageRow {
+type HumanMessageRow = {
   readonly message_id: string;
   readonly sender_thread_id: string;
   readonly body: string;
   readonly created_at: number;
   readonly read_at: number | null;
-  readonly project: string | null;
-  readonly name: string | null;
-}
+} & JoinedThread;
 
 const iso = (millis: number | null) =>
   millis === null ? null : DateTime.formatIso(DateTime.makeUnsafe(millis));
@@ -100,11 +101,7 @@ export const humanReceives = Effect.fn("AttentionModule.humanReceives")(function
   now: number,
   input: {
     readonly messageId: string;
-    readonly sender: {
-      readonly thread_id: string;
-      readonly project: string;
-      readonly name: string;
-    };
+    readonly sender: Pick<ThreadRow, "thread_id" | "project" | "name">;
     readonly body: string;
     /** What the item says the Thread sent. Defaults to "sent you a Message". */
     readonly what?: string;
@@ -116,8 +113,8 @@ export const humanReceives = Effect.fn("AttentionModule.humanReceives")(function
     kind: "message-to-human",
     threadId: sender.thread_id,
     causeKey: humanMessageCause(messageId),
-    summary: `${sender.project}/${sender.name} ${input.what ?? "sent you a Message"}: ${preview}`,
-    hint: `Read it with \`regent inbox\`, or answer with \`regent send ${sender.project}/${sender.name} "..."\`.`,
+    summary: `${qualifiedName(sender)} ${input.what ?? "sent you a Message"}: ${preview}`,
+    hint: `Read it with \`regent inbox\`, or answer with \`regent send ${qualifiedName(sender)} "..."\`.`,
   });
   return combine(
     {
@@ -181,7 +178,7 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
       Effect.map((rows) => ({
         messages: rows.map((row) => ({
           id: row.message_id,
-          from: row.project === null ? row.sender_thread_id : `${row.project}/${row.name}`,
+          from: row.project === null ? row.sender_thread_id : qualifiedName(row),
           fromThreadId: row.sender_thread_id,
           body: row.body,
           createdAt: iso(row.created_at)!,

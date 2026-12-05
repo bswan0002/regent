@@ -17,6 +17,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 
 /**
  * The kinds raised so far.
@@ -215,21 +216,24 @@ export const toItemView = (row: AttentionRow, thread: string | null): AttentionI
   resolution: row.resolution,
 });
 
+/** A Thread's project and name through a left join: both null where it finds no Thread. */
+export type JoinedThread =
+  | { readonly project: string; readonly name: string }
+  | { readonly project: null; readonly name: null };
+
 /**
  * Every open item, or with `all` every item, oldest first: what `regent attention` lists and the
  * fleet's footer counts.
  */
 export const listItems = (sql: SqlClient.SqlClient, all = false) =>
-  sql<AttentionRow & { readonly project: string | null; readonly name: string | null }>`
+  sql<AttentionRow & JoinedThread>`
     SELECT a.*, t.project, t.name FROM attention_items a
     LEFT JOIN threads t ON t.thread_id = a.thread_id
     WHERE ${all ? 1 : 0} = 1 OR a.resolved_at IS NULL
     ORDER BY a.created_at, a.rowid
   `.pipe(
     Effect.map((rows) =>
-      rows.map((row) =>
-        toItemView(row, row.project === null ? null : `${row.project}/${row.name}`),
-      ),
+      rows.map((row) => toItemView(row, row.project === null ? null : qualifiedName(row))),
     ),
   );
 
@@ -248,16 +252,6 @@ export interface AttentionContribution {
 }
 
 const NONE: AttentionContribution = { events: [] };
-
-/** `project/name` for a Thread id, or null when there is none. */
-export const threadLabel = (sql: SqlClient.SqlClient, threadId: string | null) =>
-  threadId === null
-    ? Effect.succeed(null)
-    : sql<{ readonly project: string; readonly name: string }>`
-        SELECT project, name FROM threads WHERE thread_id = ${threadId}
-      `.pipe(
-        Effect.map((rows) => (rows[0] === undefined ? null : `${rows[0].project}/${rows[0].name}`)),
-      );
 
 /** An item's id: deterministic in its command, and ending in its cause key. */
 const itemIdOf = (commandId: string, causeKey: string) => `attention:${commandId}:${causeKey}`;

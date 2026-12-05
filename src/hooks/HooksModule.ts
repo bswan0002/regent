@@ -42,9 +42,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   AttentionOpened,
   type AttentionRow,
+  type JoinedThread,
   openAttention,
   resolveAttention,
-  threadLabel,
   toItemView,
 } from "../attention/attention.ts";
 import { AttachRunning } from "../attach/AttachModule.ts";
@@ -73,7 +73,8 @@ import { RequestEnded } from "../requests/requests.ts";
 import { ThreadArchived } from "../threads/archive.ts";
 import { ThreadCreated, ThreadSettled } from "../threads/ThreadsModule.ts";
 import { ThreadUnsettled } from "../threads/unsettled.ts";
-import { PermissionMode } from "../threads/vocabulary.ts";
+import * as Row from "../threads/row.ts";
+import { PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
 import { WorkspaceReady } from "../workspaces/workspaces.ts";
 import { allHooks, threadHooks } from "./hookConfig.ts";
 import { HookFinished } from "./hookHistory.ts";
@@ -187,23 +188,21 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   /** The project and role a Thread's hooks come from, or null for an event about no Thread. */
   const hookScopeOf = Effect.fn("HooksModule.hookScopeOf")(function* (threadId: string | null) {
     if (threadId === null) return null;
-    const rows = yield* sql<{ readonly project: string; readonly role: string | null }>`
-      SELECT project, role FROM threads WHERE thread_id = ${threadId}
-    `;
-    return rows[0] ?? null;
+    const thread = yield* Row.readThread(sql, threadId);
+    return thread === undefined ? null : { project: thread.project, role: thread.role };
   });
 
   /** A Thread's permission mode; none for an event about no Thread, which no agent caused. */
   const modeOf = Effect.fn("HooksModule.modeOf")(function* (threadId: string | null) {
     if (threadId === null) return undefined;
-    const rows = yield* sql<{ readonly permission_mode: PermissionMode }>`
-      SELECT permission_mode FROM threads WHERE thread_id = ${threadId}
-    `;
-    return rows[0]?.permission_mode;
+    return (yield* Row.readThread(sql, threadId))?.permission_mode;
   });
 
-  const labelOf = (threadId: string | null) =>
-    threadLabel(sql, threadId).pipe(Effect.map((label) => label ?? threadId ?? "regent"));
+  const labelOf = Effect.fn("HooksModule.labelOf")(function* (threadId: string | null) {
+    if (threadId === null) return "regent";
+    const thread = yield* Row.readThread(sql, threadId);
+    return thread === undefined ? threadId : qualifiedName(thread);
+  });
 
   /** The effects that run `event`'s hooks for a Thread, or stop the chain past the depth cap. */
   const hooksFor = Effect.fn("HooksModule.hooksFor")(function* (
@@ -364,9 +363,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     if (mode !== undefined) {
       // The attach as it is now: the Thread's own, or its parent's.
       const whose = mode.ofParent
-        ? ((yield* sql<{ readonly parent: string | null }>`
-            SELECT parent FROM threads WHERE thread_id = ${threadId}
-          `)[0]?.parent ?? null)
+        ? ((yield* Row.readThread(sql, threadId))?.parent ?? null)
         : threadId;
       if (whose === null) {
         return yield* new CommandRejected({
@@ -499,15 +496,10 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         WorkspaceReady,
         Effect.fn("HooksModule.workspaceReady")(function* (event, cause) {
           const threadId = event.payload.threadId;
-          const rows = yield* sql<{
-            readonly archived_at: number | null;
-            readonly creator: string | null;
-          }>`
-          SELECT archived_at, creator FROM threads WHERE thread_id = ${threadId}
-        `;
-          if (rows[0] === undefined || rows[0].archived_at !== null) return [];
+          const thread = yield* Row.readThread(sql, threadId);
+          if (!Row.isLive(thread)) return [];
           return yield* hooksFor("pre-start", threadId, event, cause, {
-            byHuman: rows[0].creator === "human",
+            byHuman: thread.creator === "human",
           });
         }),
       ),
@@ -568,8 +560,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         AttentionOpened,
         Effect.fn("HooksModule.attentionOpened")(function* (event, cause) {
           const { itemId, requestId } = event.payload;
-          const rows = yield* sql<AttentionRow & { readonly label: string | null }>`
-          SELECT a.*, t.project || '/' || t.name AS label FROM attention_items a
+          const rows = yield* sql<AttentionRow & JoinedThread>`
+          SELECT a.*, t.project, t.name FROM attention_items a
           LEFT JOIN threads t ON t.thread_id = a.thread_id
           WHERE a.item_id = ${itemId}
         `;
@@ -580,7 +572,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           const aboutHooks = row.kind === "hook-failed" || row.kind === "hook-chain";
           return yield* hooksFor("post-attention", row.thread_id, event, cause, {
             data: {
-              attention: toItemView(row, row.label),
+              attention: toItemView(row, row.project === null ? null : qualifiedName(row)),
               ...(requestId === undefined ? {} : { requestId }),
             },
             maxDepth: aboutHooks ? MAX_HOOK_DEPTH : Infinity,
@@ -601,7 +593,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         Effect.gen(function* () {
           const { event, ...where } = input;
           const thread = (yield* ask(THREAD_RESOLVE, where)) as ThreadView;
-          const label = `${thread.project}/${thread.name}`;
+          const label = qualifiedName(thread);
           const data = yield* testData(event, thread.id, label);
           const set = threadHooks(Config.load(options.configDir), thread);
           const hooks: Array<HookPreview> = [];

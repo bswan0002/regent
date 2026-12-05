@@ -32,7 +32,9 @@ import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, projector } from "../engine/Module.ts";
 import type { ApprovalAnswer } from "../headless/Driver.ts";
 import { ApprovalRequest } from "../headless/reports.ts";
-import { combine, openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
+import { combine, openAttention, resolveAttention } from "../attention/attention.ts";
+import * as Row from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 
 /** A tool call waits for the user: the request its process reported, as the approval `approvalId`. */
 export const ApprovalOpened = eventDefinition("approval.opened", {
@@ -242,7 +244,8 @@ export const expireRows = Effect.fn("approvals.expireRows")(function* (
 ) {
   if (rows.length === 0) return { events: [], effects: [] } satisfies ApprovalContribution;
   const threadId = rows[0]!.thread_id;
-  const label = (yield* threadLabel(sql, threadId)) ?? threadId;
+  const thread = yield* Row.readThread(sql, threadId);
+  const label = thread === undefined ? threadId : qualifiedName(thread);
   const calls = rows.map(describeRow);
   const resolved = yield* resolveAttention(
     sql,
