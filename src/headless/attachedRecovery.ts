@@ -38,6 +38,7 @@ import type { TranscriptSpec } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Phase from "../attach/phase.ts";
 import * as Decisions from "./decisions.ts";
+import type { Inbox } from "./inbox.ts";
 import { settleEffect } from "./decisions.ts";
 import { isLive, type ThreadRow } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
@@ -106,12 +107,13 @@ export interface AttachedRecoveryOptions {
   readonly decisions: Decisions.Decisions;
   readonly ledger: TurnLedger;
   readonly harnesses: HarnessRegistry;
+  readonly inbox: Pick<Inbox, "holdsOneWhileIdle">;
   /** Where the Thread's harness keeps its transcript, with the env its launches get. */
   readonly transcriptSpec: (thread: ThreadRow) => Effect.Effect<TranscriptSpec | undefined>;
 }
 
 export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
-  const { sql, decisions, ledger, harnesses } = options;
+  const { sql, decisions, ledger, harnesses, inbox } = options;
   const { readModel, threadById } = decisions;
   const phases = Phase.make(sql);
 
@@ -126,14 +128,6 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
     threadId,
     payload,
   });
-
-  /**
-   * Whether the Thread's TUI holds at most one delivery, and only while idle, so a delivery still
-   * sent with no turn open is one no turn took: a TUI regent can't steer, which waits for each
-   * turn's end (#553). One regent steers (pi) may hold a steer for the running turn.
-   */
-  const holdsOneWhileIdle = (harness: string) =>
-    harnesses.get(harness)?.steersWhileAttached !== true;
 
   /**
    * Deliveries the TUI of lease `generation` was handed by `sentBefore` that are still sent. One
@@ -169,7 +163,10 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
       s === undefined ||
       !Phase.attachedTuiRuns(s) ||
       thread === undefined ||
-      !holdsOneWhileIdle(thread.harness)
+      // Only a TUI that holds at most one delivery, and only while idle, has a delivery still
+      // sent with no turn open that no turn took (#553). One Regent steers (pi) may hold a steer
+      // for the running turn.
+      !inbox.holdsOneWhileIdle(thread)
     ) {
       return [];
     }
@@ -222,7 +219,7 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
     );
     const byThread = new Map<string, StuckThread>();
     for (const row of rows) {
-      if (!holdsOneWhileIdle(row.harness)) continue;
+      if (!inbox.holdsOneWhileIdle(row)) continue;
       const found = byThread.get(row.thread_id);
       byThread.set(
         row.thread_id,

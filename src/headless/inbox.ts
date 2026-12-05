@@ -299,8 +299,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * Whether the Thread's session, in its TUI, takes one delivery at a time, and only while idle: a
    * TUI Regent can't steer, as Claude Code would take a push into its running turn, not run it as
-   * the next (#553). A send's routing and `Due.decide` ask it; attached recovery and the attach
-   * module still read the harness fact until #631.
+   * the next (#553). Nothing outside the inbox reads the harness fact behind it.
    */
   const holdsOneWhileIdle = (thread: { readonly harness: string }): boolean =>
     harnesses.get(thread.harness)?.steersWhileAttached !== true;

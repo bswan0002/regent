@@ -211,7 +211,7 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
   }
   const held = (yield* inbox.holdOf(threadId)) !== undefined;
   // A delivery the TUI never took is still scheduled, and what waited does not wait for it.
-  const next = yield* inbox.deliver(commandId, threadId, { despiteUnderWay: true });
+  const next = yield* inbox.deliver(commandId, threadId, { cause: "detached" });
   yield* stage(next.events);
   return {
     effects: next.effects,

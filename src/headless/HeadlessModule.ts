@@ -795,6 +795,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     decisions,
     ledger,
     harnesses: options.harnesses,
+    inbox,
     transcriptSpec: (thread) =>
       thread.session_ref === null
         ? Effect.undefined
