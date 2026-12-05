@@ -5,11 +5,11 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   descendantsOf,
-  everyProject,
   isArchived as viewIsArchived,
   isInPlay as viewIsInPlay,
   isLive as viewIsLive,
   isSettled as viewIsSettled,
+  projectWhere,
   type Scope,
   scopeFleet,
   type ScopedThread,
@@ -95,7 +95,6 @@ describe("the four states", () => {
   });
 });
 
-/** A Thread with what the scope reads. */
 const thread = (
   id: string,
   fields: {
@@ -118,7 +117,7 @@ const threads = [
   thread("lead"),
   thread("worker", { parent: "lead" }),
   thread("reviewer", { parent: "worker" }),
-  thread("done", { parent: "lead", settled: true }),
+  thread("quiet", { parent: "lead", settled: true }),
   thread("old", { archived: true }),
   thread("alphabet-lead", { project: "alphabet" }),
   thread("cross", { project: "beta", parent: "lead" }),
@@ -128,11 +127,13 @@ const threads = [
 
 const attention = [
   item("for-worker", "worker"),
-  item("for-done", "done"),
+  item("for-quiet", "quiet"),
   item("for-old", "old"),
   item("for-alphabet", "alphabet-lead"),
   item("for-cross", "cross"),
   item("no-thread", null),
+  // The fleet does not hold its Thread.
+  item("for-absent", "absent"),
 ];
 
 const fleet = { threads, attention };
@@ -149,24 +150,24 @@ describe("the scope", () => {
   }> = [
     {
       name: "every project, settled shown",
-      scope: { where: everyProject, settled: true },
+      scope: { where: projectWhere(null), settled: true },
       threads: ids(threads),
       attention: ids(attention),
       settledHidden: 0,
     },
     {
       name: "every project, settled left out and counted",
-      scope: { where: everyProject, settled: false },
-      threads: ids(threads).filter((id) => id !== "done"),
-      attention: ids(attention).filter((id) => id !== "for-done"),
+      scope: { where: projectWhere(null), settled: false },
+      threads: ids(threads).filter((id) => id !== "quiet"),
+      attention: ids(attention).filter((id) => id !== "for-quiet"),
       settledHidden: 1,
     },
     {
       // "alpha" is a prefix of "alphabet": neither its Threads nor its items are borrowed.
       name: "one project whose name is a prefix of another's",
       scope: { where: { kind: "project", project: "alpha" }, settled: true },
-      threads: ["lead", "worker", "reviewer", "done", "old"],
-      attention: ["for-worker", "for-done", "for-old"],
+      threads: ["lead", "worker", "reviewer", "quiet", "old"],
+      attention: ["for-worker", "for-quiet", "for-old"],
       settledHidden: 0,
     },
     {

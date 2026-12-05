@@ -40,7 +40,6 @@ export const isInPlay = <T extends Times>(
 ): thread is T & { readonly archivedAt: null; readonly settledAt?: null } =>
   isLive(thread) && thread.settledAt == null;
 
-/** What the walk and the scope read of a Thread's view. */
 export type ScopedThread = Pick<ThreadView, "id" | "project" | "parent"> & Times;
 
 /** The Threads of `threads` below `ancestor`, at any depth, in `threads`' order, itself left out. */
@@ -71,37 +70,35 @@ export interface Scope {
   readonly settled: boolean;
 }
 
-export const everyProject: Where = { kind: "every-project" };
-
-/** One project's Threads, or with null every project's. */
+/** One project, or with null every project. */
 export const projectWhere = (project: string | null): Where =>
-  project === null ? everyProject : { kind: "project", project };
+  project === null ? { kind: "every-project" } : { kind: "project", project };
 
 export interface Scoped<T, I> {
-  /** The Threads in scope, in fleet order. */
+  /** In fleet order. */
   readonly threads: ReadonlyArray<T>;
-  /** The open items whose Thread is among `threads`. */
+  /**
+   * The items whose Thread is among `threads`. For every project, also those whose Thread the
+   * fleet does not hold, as before #686.
+   */
   readonly attention: ReadonlyArray<I>;
   /** How many settled Threads in `where` were left out because `settled` is off. */
   readonly settledHidden: number;
 }
 
-/**
- * The part of the fleet a scope shows. An item follows its Thread by id. An item that concerns no
- * Thread of the fleet is in scope only for every project.
- */
+/** An item follows its Thread by id, not by its printed name's project. */
 export const scopeFleet = <T extends ScopedThread, I extends Pick<AttentionItemView, "threadId">>(
   fleet: { readonly threads: ReadonlyArray<T>; readonly attention: ReadonlyArray<I> },
   scope: Scope,
 ): Scoped<T, I> => {
   const { where } = scope;
-  const there =
+  const inWhere =
     where.kind === "every-project"
       ? fleet.threads
       : where.kind === "project"
         ? fleet.threads.filter((thread) => thread.project === where.project)
         : descendantsOf(fleet.threads, where.of);
-  const threads = scope.settled ? there : there.filter((thread) => !isSettled(thread));
+  const threads = scope.settled ? inWhere : inWhere.filter((thread) => !isSettled(thread));
   const kept = new Set(threads.map((thread) => thread.id));
   const known = new Set(fleet.threads.map((thread) => thread.id));
   const attention = fleet.attention.filter((item) =>
@@ -109,5 +106,5 @@ export const scopeFleet = <T extends ScopedThread, I extends Pick<AttentionItemV
       ? kept.has(item.threadId)
       : where.kind === "every-project",
   );
-  return { threads, attention, settledHidden: there.length - threads.length };
+  return { threads, attention, settledHidden: inWhere.length - threads.length };
 };
