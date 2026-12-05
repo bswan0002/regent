@@ -46,6 +46,10 @@ _Avoid_: Deleted, closed, settled
 A live **Thread** that is done for now: the default views leave it out, but it keeps its name, **inbox**, **Requests**, **workspace**, and any open TUI. A delivery that wakes it, the user's own **attach**, unarchive, or a prompt the user types in its TUI puts it back in play.
 _Avoid_: Done, closed, idle, archived
 
+**fleet**:
+Every **live** **Thread**, every **archived** one that still holds an open **attention item**, and every open attention item: what `regent list`, `regent tui`, `regent_threads` and the Claude band read. A client shows a _scope_ of it: every project, one project, or one Thread's descendants.
+_Avoid_: Roster, swarm
+
 **daemon**:
 The long-running Regent process that owns every **Thread** and drives **headless** ones.
 

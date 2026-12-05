@@ -1,9 +1,8 @@
 /**
- * What text and a guard are told about a Thread, given its project, its name and its two time
- * columns (#612): the three label forms, and the four predicates of the Thread row module.
+ * What text is told about a Thread, given its project and its name (#612): the three label forms.
+ * The row's four predicates share their cases with the view's, in `fleetScope.test.ts`.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { isArchived, isInPlay, isLive, isSettled } from "../src/threads/row.ts";
 import { nameSeenFrom, qualifiedName, threadLabel } from "../src/threads/vocabulary.ts";
 
 describe("the label", () => {
@@ -33,58 +32,4 @@ describe("the label", () => {
       expect(threadLabel(thread)).toBe(note);
     },
   );
-});
-
-describe("the predicates", () => {
-  const cases = [
-    {
-      row: "a missing row",
-      thread: undefined,
-      live: false,
-      archived: false,
-      settled: false,
-      inPlay: false,
-    },
-    {
-      row: "an in-play row",
-      thread: { archived_at: null, settled_at: null },
-      live: true,
-      archived: false,
-      settled: false,
-      inPlay: true,
-    },
-    {
-      row: "a settled row",
-      thread: { archived_at: null, settled_at: 1 },
-      live: true,
-      archived: false,
-      settled: true,
-      inPlay: false,
-    },
-    {
-      row: "an archived row",
-      thread: { archived_at: 2, settled_at: null },
-      live: false,
-      archived: true,
-      settled: false,
-      inPlay: false,
-    },
-    {
-      row: "an archived row that still has a settled time",
-      thread: { archived_at: 2, settled_at: 1 },
-      live: false,
-      archived: true,
-      settled: false,
-      inPlay: false,
-    },
-  ];
-
-  it.each(cases)("answers for $row", ({ thread, live, archived, settled, inPlay }) => {
-    expect({
-      live: isLive(thread),
-      archived: isArchived(thread),
-      settled: isSettled(thread),
-      inPlay: isInPlay(thread),
-    }).toEqual({ live, archived, settled, inPlay });
-  });
 });
