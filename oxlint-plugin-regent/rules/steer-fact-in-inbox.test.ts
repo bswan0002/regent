@@ -1,7 +1,7 @@
 import { ruleTester } from "../test/ruleTester.ts";
 import rule from "./steer-fact-in-inbox.ts";
 
-const MESSAGE = /^This reads the harness fact `steersWhileAttached` outside the inbox \(#627\)\./;
+const MESSAGE = /^This reads the harness fact `steersWhileAttached` outside the inbox \(#632\)\./;
 
 ruleTester.run("steer-fact-in-inbox", rule, {
   valid: [
@@ -34,6 +34,7 @@ ruleTester.run("steer-fact-in-inbox", rule, {
       code: `
       const note = "steersWhileAttached is the inbox's to read";
       const resumes = harness.resumesSession;
+      const byKey = facts[steersWhileAttached];
     `,
     },
   ],
@@ -56,7 +57,7 @@ ruleTester.run("steer-fact-in-inbox", rule, {
       errors: [{ message: MESSAGE }, { message: MESSAGE }],
     },
     {
-      name: "reports an in test",
+      name: "reports an `in` check",
       code: `
       const declares = "steersWhileAttached" in harness;
     `,

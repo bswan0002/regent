@@ -21,8 +21,7 @@
  * with, for two causes, the Messages its command put back that stay waiting. The inbox reads the
  * rest for itself from the Thread as it stands after that stage: its holds, an attach still
  * opening, the open turn, the deliveries under way, and whether its TUI takes one delivery only
- * while idle. Every caller asks after its stage; none reads the open turn or what is under way on
- * the inbox's behalf. A send or `compose` also hands over the new Message it routes (`extra`),
+ * while idle, so no caller reads the open turn or what is under way on its behalf. A send or `compose` also hands over the new Message it routes (`extra`),
  * which is not in the tables yet: its event records the outcome the routing decides, so its
  * caller stages it after.
  *
@@ -139,13 +138,21 @@ export interface Reset extends Planned {
 }
 
 /**
+ * Messages this command put back in the inbox that stay there for now: the crash-loop guard's
+ * choice, so a harness that dies on every prompt is not handed the same prompt again at once.
+ */
+export interface HoldsBack {
+  readonly holdBack?: ReadonlySet<string>;
+}
+
+/**
  * What changed for the Thread (`./due.ts`, #627), which the caller staged before it reports. The
  * inbox reads the open turn and what is under way itself. Two causes carry the Messages the
  * command put back that stay waiting: the crash-loop guard's choice.
  */
 export type DeliverReport =
   | { readonly cause: Exclude<Due.DueCause, Due.HoldsBackCause> }
-  | { readonly cause: Due.HoldsBackCause; readonly holdBack?: ReadonlySet<string> };
+  | ({ readonly cause: Due.HoldsBackCause } & HoldsBack);
 
 /** How `continueWith` queues a continuation. */
 export interface ContinueOptions {
@@ -169,11 +176,9 @@ export interface Unfinished {
 type Hold = Due.Hold;
 
 /** Which Messages a delivery of what waits takes. */
-interface Picking {
+interface Picking extends HoldsBack {
   /** The new Message a send or `compose` routes, which its caller stages after. */
   readonly extra?: WakeBudget.Candidate;
-  /** Messages the command put back that stay waiting (`DeliverReport`'s `holdBack`). */
-  readonly holdBack?: ReadonlySet<string>;
 }
 const { passesHold } = Due;
 

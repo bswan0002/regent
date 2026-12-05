@@ -219,9 +219,9 @@ export default defineConfig({
         rules: { "regent/attach-table-in-attach-area": "error" },
       },
       {
-        // The one-while-idle rule is the inbox's (#627): the harness registry's entries set the fact.
+        // The one-while-idle rule is the inbox's (#627). The harness entries set the fact, which is no read.
         files: ["src/**"],
-        excludeFiles: ["src/headless/inbox.ts", "src/*/harness.ts"],
+        excludeFiles: ["src/headless/inbox.ts"],
         rules: { "regent/steer-fact-in-inbox": "error" },
       },
       {

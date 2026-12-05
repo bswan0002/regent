@@ -2,8 +2,8 @@
  * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
  * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts` and every rule in `rules/` but
  * regent's own `no-ben-in-copy`, `sender-through-verbs`, `attach-table-in-attach-area`,
- * `no-hand-written-qualified-name` and `steer-fact-in-inbox` are copied verbatim. The rules' tests keep t3code's cases but not
- * its harness (see below).
+ * `no-hand-written-qualified-name` and `steer-fact-in-inbox` are copied verbatim. The rules'
+ * tests keep t3code's cases but not its harness (see below).
  *
  * Deviations from t3code, each with its reason:
  * - The plugin is named `regent`, so its rules are `regent/<rule>`. The ticket (#23) asks for a
