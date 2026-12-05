@@ -9,12 +9,18 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Scope from "effect/Scope";
+import * as Exit from "effect/Exit";
 import * as TestClock from "effect/testing/TestClock";
+import { MAX_EFFECT_ATTEMPTS } from "../src/engine/Worker.ts";
 import { agentTools } from "../src/adapters/AgentLink.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
 import { CODEX_HARNESS } from "../src/codex/harness.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
+import type { WaitRunner } from "../src/waits/WaitRunner.ts";
 import { field, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { makeFakeWaitRunner } from "./fakeWaitRunner.ts";
+import { tempStateDir } from "./harness.ts";
 
 describe("the regent_wait tool", () => {
   it("is in the one agent tool catalog every harness registers, with the same inputs", () => {
@@ -385,6 +391,155 @@ describe("a pending wait holds its Thread's Reply", () => {
   );
 });
 
+/** A daemon on `dirs` with `runner`, whose `stop` closes it as a restart does. */
+const daemonOn = (dirs: { readonly root: string; readonly stateDir: string }, runner: WaitRunner) =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const fixture = yield* setupDelegate({ ...dirs, waitRunner: runner }).pipe(
+      Scope.provide(scope),
+    );
+    return { ...fixture, stop: Scope.close(scope, Exit.void) };
+  });
+
+describe("a wait across a daemon restart", () => {
+  it.effect("is watched again, and its end wakes its Thread, without starting it again", () =>
+    Effect.gen(function* () {
+      const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+      const fake = makeFakeWaitRunner();
+      const first = yield* daemonOn(dirs, fake.runner);
+      const a = (yield* first.world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
+        .thread;
+      const process = yield* first.world.wake(first.world.pi, a.id);
+      yield* process.startTurn;
+      yield* process.handled;
+      const link = yield* first.world.linkOf(process);
+      const waitId = field(
+        (yield* link.wait({ command: ["gh", "run", "watch"] })).text,
+        "wait_id",
+      )!;
+      yield* process.endTurn("completed", "Waiting on CI.");
+      yield* process.handled;
+      yield* first.world.drain();
+      yield* first.stop;
+
+      const next = yield* daemonOn(dirs, fake.runner);
+      yield* next.world.drain();
+      yield* fake.end(waitId, { code: 0, tail: "all green" });
+      yield* next.world.drain();
+
+      expect(fake.runs).toHaveLength(1);
+      const woken = next.world.pi.processes.findLast((p) => p.spec.threadId === a.id)!;
+      expect(woken.prompts.at(-1)).toContain(
+        `Your wait ${waitId} ended. \`gh run watch\` exited with code 0`,
+      );
+      expect(woken.prompts.at(-1)).toContain("all green");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("whose spawn is replayed finds the command's pid, and never starts it twice", () =>
+    Effect.gen(function* () {
+      const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+      const fake = makeFakeWaitRunner();
+      // The daemon stops after the command starts and before it records the pid.
+      const stopsMidSpawn: WaitRunner = {
+        ...fake.runner,
+        start: (spawn) => fake.runner.start(spawn).pipe(Effect.andThen(Effect.never)),
+      };
+      const first = yield* daemonOn(dirs, stopsMidSpawn);
+      const a = (yield* first.world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
+        .thread;
+      const process = yield* first.world.wake(first.world.pi, a.id);
+      yield* process.startTurn;
+      yield* process.handled;
+      const link = yield* first.world.linkOf(process);
+      const waitId = field((yield* link.wait({ command: ["make"] })).text, "wait_id")!;
+      yield* fake.next;
+      yield* first.stop;
+
+      const next = yield* daemonOn(dirs, fake.runner);
+      yield* next.world.drain();
+      yield* fake.end(waitId, { code: 0 });
+      yield* next.world.drain();
+
+      expect(fake.runs).toHaveLength(1);
+      // The restart cut a's turn off; the wait's end goes after the turn that continues it.
+      const resumed = next.world.pi.processes.findLast((p) => p.spec.threadId === a.id)!;
+      yield* piTurn(resumed, "Carried on.");
+      yield* next.world.drain();
+      expect(resumed.prompts.at(-1)).toContain(
+        `Your wait ${waitId} ended. \`make\` exited with code 0`,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("still times out, by the timer the first daemon set (#717, #715)", () =>
+    Effect.gen(function* () {
+      const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+      const fake = makeFakeWaitRunner();
+      const first = yield* daemonOn(dirs, fake.runner);
+      const a = (yield* first.world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
+        .thread;
+      const process = yield* first.world.wake(first.world.pi, a.id);
+      yield* process.startTurn;
+      yield* process.handled;
+      const link = yield* first.world.linkOf(process);
+      const waitId = field(
+        (yield* link.wait({ command: ["gh", "run", "watch"], timeout: "10m" })).text,
+        "wait_id",
+      )!;
+      yield* process.endTurn("completed", "Waiting on CI.");
+      yield* process.handled;
+      yield* first.world.drain();
+      yield* first.stop;
+
+      const next = yield* daemonOn(dirs, fake.runner);
+      yield* next.world.drain({ advance: true });
+
+      expect(fake.kills.map((kill) => [kill.waitId, kill.pid])).toEqual([
+        [waitId, fake.runs[0]!.pid],
+      ]);
+      const woken = next.world.pi.processes.findLast((p) => p.spec.threadId === a.id)!;
+      expect(woken.prompts.at(-1)).toContain(
+        `Your wait ${waitId} ended. \`gh run watch\` timed out after 10m 0s`,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("that never recorded a process ends as lost, and wakes its Thread", () =>
+    Effect.gen(function* () {
+      const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+      const fake = makeFakeWaitRunner();
+      // Every spawn fails until the outbox gives it up.
+      const broken: WaitRunner = { ...fake.runner, start: () => Effect.die("no fork") };
+      const first = yield* daemonOn(dirs, broken);
+      const a = (yield* first.world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
+        .thread;
+      const process = yield* first.world.wake(first.world.pi, a.id);
+      yield* process.startTurn;
+      yield* process.handled;
+      const link = yield* first.world.linkOf(process);
+      const waitId = field((yield* link.wait({ command: ["make"] })).text, "wait_id")!;
+      yield* process.endTurn("completed", "Waiting on the build.");
+      yield* process.handled;
+      // Through the spawn's retries until the outbox gives it up, well before the wait's timeout.
+      for (let attempt = 0; attempt < MAX_EFFECT_ATTEMPTS; attempt++) {
+        yield* TestClock.adjust(Duration.minutes(1));
+        yield* first.world.drain();
+      }
+      yield* first.stop;
+
+      const next = yield* daemonOn(dirs, fake.runner);
+      yield* next.world.drain();
+
+      expect(fake.runs).toEqual([]);
+      const woken = next.world.pi.processes.findLast((p) => p.spec.threadId === a.id)!;
+      expect(woken.prompts.at(-1)).toContain(
+        `Your wait ${waitId} ended. \`make\` was lost after 5m 0s. Regent lost it before it recorded its process.`,
+      );
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("a wait's timeout (#715)", () => {
   /** The prompt that last woke Thread `a`, in whichever process took the wake. */
   const lastPrompt = (
@@ -456,6 +611,29 @@ describe("a wait's timeout (#715)", () => {
         state: "replied",
         outcome: "CI never finished; leaving the PR open.",
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends as lost, killing nothing, when its command never started", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        waitRunner: { ...makeFakeWaitRunner().runner, start: () => Effect.die("no fork") },
+      });
+      const { world } = fixture;
+      const a = (yield* world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
+        .thread;
+      const process = yield* world.wake(world.pi, a.id);
+      yield* process.startTurn;
+      yield* process.handled;
+      const link = yield* world.linkOf(process);
+      const waitId = field((yield* link.wait({ command: ["make"] })).text, "wait_id")!;
+      yield* process.endTurn("completed", "Building.");
+      yield* process.handled;
+      yield* world.drain({ advance: true });
+
+      expect(lastPrompt(world, a.id)).toContain(
+        `Your wait ${waitId} ended. \`make\` was lost after 2h 0m. Regent never started its command.`,
+      );
     }).pipe(Effect.scoped),
   );
 

@@ -11,10 +11,13 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import {
   makeProcessWaitRunner,
   type ProcessWaitRunnerOptions,
   type WaitEnd,
+  type WaitHandle,
   waitFiles,
 } from "../src/waits/WaitRunner.ts";
 import { field, setupDelegate } from "./delegateFixture.ts";
@@ -48,6 +51,38 @@ const groupOf = (pid: number) =>
     }).trim(),
     10,
   );
+
+/** Whether `pid` is a live process, as the runner asks. */
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** A command that runs until the file `go` exists, then says so and exits 0. */
+const untilGo = (go: string) => [
+  "sh",
+  "-c",
+  'while [ ! -e "$0" ]; do sleep 0.05; done; echo finished',
+  go,
+];
+
+/** Watches a wait with a runner that never spawned it, as a restarted daemon does. */
+const watchAfresh = (wait: WaitHandle) =>
+  Effect.gen(function* () {
+    const ended = yield* Deferred.make<WaitEnd>();
+    yield* makeProcessWaitRunner()
+      .watch(wait, (end) => Deferred.succeed(ended, end).pipe(Effect.asVoid))
+      .pipe(Effect.forkScoped);
+    return ended;
+  });
+
+/** Kills the wait's group at cleanup, unless its wrapper recorded an end and its pid may be reused. */
+const killUnlessEnded = (pid: number, dir: string) =>
+  Effect.suspend(() => (NodeFS.existsSync(waitFiles(dir).status) ? Effect.void : killGroup(pid)));
 
 const killGroup = (pid: number) =>
   Effect.sync(() => {
@@ -136,6 +171,19 @@ describe("the wait process runner", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("finds an earlier start's pid after its working directory is gone", () =>
+    Effect.gen(function* () {
+      const scratch = yield* tempStateDir;
+      const cwd = NodePath.join(scratch, "workspace");
+      NodeFS.mkdirSync(cwd);
+      const dir = NodePath.join(scratch, "waits", "wait-1");
+      const spawn = { waitId: "wait-1", argv: ["true"], cwd, env: PATH_ONLY, dir };
+      const { pid } = yield* makeProcessWaitRunner().start(spawn);
+      NodeFS.rmSync(cwd, { recursive: true });
+      expect((yield* makeProcessWaitRunner().start(spawn)).pid).toBe(pid);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("fails to start a command whose working directory is missing", () =>
     Effect.gen(function* () {
       const scratch = yield* tempStateDir;
@@ -153,15 +201,163 @@ describe("the wait process runner", () => {
   );
 });
 
-/** Whether a pid names a live process. */
-const isAlive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
+describe("a runner that never spawned the wait, as after a daemon restart", () => {
+  it.effect("reads the exit status of a command that ended unwatched", () =>
+    Effect.gen(function* () {
+      const scratch = yield* tempStateDir;
+      const dir = NodePath.join(scratch, "waits", "wait-1");
+      const { pid } = yield* makeProcessWaitRunner().start({
+        waitId: "wait-1",
+        argv: ["sh", "-c", "echo bye; exit 4"],
+        cwd: scratch,
+        env: PATH_ONLY,
+        dir,
+      });
+      yield* waitOutsideDaemon(
+        "the command exits and its wrapper records the status",
+        () => NodeFS.existsSync(waitFiles(dir).status) && !isAlive(pid),
+      );
+      const end = yield* Deferred.await(yield* watchAfresh({ waitId: "wait-1", pid, dir }));
+      expect(end).toEqual({ ending: { kind: "exited", code: 4 }, tail: "bye" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("watches a live pid until the command ends", () =>
+    Effect.gen(function* () {
+      const scratch = yield* tempStateDir;
+      const go = NodePath.join(scratch, "go");
+      const dir = NodePath.join(scratch, "waits", "wait-1");
+      const { pid } = yield* makeProcessWaitRunner().start({
+        waitId: "wait-1",
+        argv: untilGo(go),
+        cwd: scratch,
+        env: PATH_ONLY,
+        dir,
+      });
+      yield* Effect.addFinalizer(() => killUnlessEnded(pid, dir));
+      const ended = yield* watchAfresh({ waitId: "wait-1", pid, dir });
+      expect(yield* Deferred.isDone(ended)).toBe(false);
+
+      NodeFS.writeFileSync(go, "");
+      const end = yield* Deferred.await(ended);
+      expect(end).toEqual({ ending: { kind: "exited", code: 0 }, tail: "finished" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("ends as lost a wait whose pid is gone without a status", () =>
+    Effect.gen(function* () {
+      const scratch = yield* tempStateDir;
+      const dir = NodePath.join(scratch, "waits", "wait-1");
+      const { pid } = yield* makeProcessWaitRunner().start({
+        waitId: "wait-1",
+        argv: ["sleep", "30"],
+        cwd: scratch,
+        env: PATH_ONLY,
+        dir,
+      });
+      yield* killGroup(pid);
+      yield* waitOutsideDaemon("the killed command's pid is reaped", () => !isAlive(pid));
+      const end = yield* Deferred.await(yield* watchAfresh({ waitId: "wait-1", pid, dir }));
+      expect(end.ending).toEqual({
+        kind: "lost",
+        detail: "It ended without recording an exit status.",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not wait on a pid another process has taken since", () =>
+    Effect.gen(function* () {
+      const scratch = yield* tempStateDir;
+      const dir = NodePath.join(scratch, "waits", "wait-1");
+      NodeFS.mkdirSync(dir, { recursive: true });
+      // This test's own process stands in for whatever took the wait's pid.
+      const end = yield* Deferred.await(
+        yield* watchAfresh({ waitId: "wait-1", pid: process.pid, dir }),
+      );
+      expect(end.ending.kind).toBe("lost");
+    }).pipe(Effect.scoped),
+  );
+});
+
+/** A daemon on `dirs` with a fresh process runner, whose `stop` closes it as a restart does. */
+const daemonOn = (dirs: { readonly root: string; readonly stateDir: string }) =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
+    const fixture = yield* setupDelegate({ ...dirs, waitRunner: makeProcessWaitRunner() }).pipe(
+      Scope.provide(scope),
+    );
+    return { ...fixture, stop: Scope.close(scope, Exit.void) };
+  });
+
+/** A first daemon whose Thread `a` starts a wait on `untilGo`, then stops with it running. */
+const waitThenStop = Effect.gen(function* () {
+  const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+  const go = NodePath.join(yield* tempStateDir, "go");
+  const first = yield* daemonOn(dirs);
+  const a = (yield* first.world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
+    .thread;
+  const process = yield* first.world.wake(first.world.pi, a.id);
+  yield* process.startTurn;
+  yield* process.handled;
+  const link = yield* first.world.linkOf(process);
+  const waitId = field((yield* link.wait({ command: untilGo(go) })).text, "wait_id")!;
+  yield* process.endTurn("completed", "Waiting on CI.");
+  yield* process.handled;
+  yield* first.world.drain();
+  const dir = NodePath.join(dirs.stateDir, "waits", waitId);
+  const pid = Number.parseInt(NodeFS.readFileSync(waitFiles(dir).pid, "utf8"), 10);
+  yield* Effect.addFinalizer(() => killUnlessEnded(pid, dir));
+  yield* first.stop;
+  expect(isAlive(pid)).toBe(true);
+  return { dirs, go, a, waitId, pid };
+});
+
+/** Waits for the wait's end to reach `a`, and returns the prompt that delivered it. */
+const deliveredEnd = (
+  next: Effect.Success<ReturnType<typeof daemonOn>>,
+  threadId: string,
+  waitId: string,
+) =>
+  Effect.gen(function* () {
+    yield* readOutsideDaemon(
+      "the restarted daemon's watch records the wait's end",
+      next.regent.show(threadId),
+      (shown) => shown.recentMessages.some((message) => message.id === `wait:${waitId}`),
+    );
+    yield* next.world.drain();
+    return next.world.pi.processes.findLast((p) => p.spec.threadId === threadId)!.prompts.at(-1);
+  });
+
+describe("a real command across a daemon restart", () => {
+  it.effect("that outlives the daemon reports when it ends, without running again", () =>
+    Effect.gen(function* () {
+      const { dirs, go, a, waitId } = yield* waitThenStop;
+      const next = yield* daemonOn(dirs);
+      yield* next.world.drain();
+      NodeFS.writeFileSync(go, "");
+
+      const prompt = yield* deliveredEnd(next, a.id, waitId);
+      expect(prompt).toContain(`Your wait ${waitId} ended.`);
+      expect(prompt).toContain("exited with code 0");
+      expect(prompt).toContain("The end of its output:\nfinished");
+      const log = waitFiles(NodePath.join(dirs.stateDir, "waits", waitId)).log;
+      expect(NodeFS.readFileSync(log, "utf8")).toBe("finished\n");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("that ended while the daemon was down reports its exit status once it is back", () =>
+    Effect.gen(function* () {
+      const { dirs, go, a, waitId, pid } = yield* waitThenStop;
+      NodeFS.writeFileSync(go, "");
+      yield* waitOutsideDaemon("the command exits with no daemon watching", () => !isAlive(pid));
+
+      const next = yield* daemonOn(dirs);
+      const prompt = yield* deliveredEnd(next, a.id, waitId);
+      expect(prompt).toContain(`Your wait ${waitId} ended.`);
+      expect(prompt).toContain("exited with code 0");
+    }).pipe(Effect.scoped),
+  );
+});
 
 /** The pid a test command wrote to `file` in its working directory, once it has. */
 const pidIn = (scratch: string, file: string) =>

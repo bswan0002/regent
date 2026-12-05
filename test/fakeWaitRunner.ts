@@ -76,7 +76,15 @@ export const makeFakeWaitRunner = (): FakeWaitRunner => {
             watchers.set(wait.waitId, Deferred.makeUnsafe<Watcher>());
             yield* Deferred.succeed(watcherOf(wait.waitId), { report, done });
           }
-          yield* Deferred.await(done);
+          const watcherSlot = watcherOf(wait.waitId);
+          // A daemon that stops takes its watch along: an end played after waits for the next.
+          yield* Deferred.await(done).pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                if (watchers.get(wait.waitId) === watcherSlot) watchers.delete(wait.waitId);
+              }),
+            ),
+          );
         }),
       kill: (wait) =>
         Effect.gen(function* () {
