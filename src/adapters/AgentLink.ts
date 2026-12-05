@@ -600,6 +600,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return { ok: false as const, text: result.failure.message };
   });
 
+  /**
+   * The agent's credentials, for Verbs to bind (#624): every tool speaks through `verbs`. Only the
+   * event report and the delivery stream read them here, as the adapter's transport.
+   */
   const credentials = () => {
     const session = options.session();
     return session === undefined
@@ -826,21 +830,19 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (typeof question !== "string" || question.trim() === "") {
       return failed("regent_ask needs a `question` string.");
     }
-    const from = credentials();
-    if (from === undefined) return failed("The adapter does not know its harness session yet.");
     const clientRequestId = args["client_request_id"];
-    const sent = yield* call((daemon) =>
-      daemon.dispatch(
+    const sent = yield* verbs
+      .command(
         QuestionAsk,
-        { question, from },
+        { question },
         {
+          to: { own: "ask a question" },
           commandId: `agent:${options.threadId}:ask:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
-          threadId: options.threadId,
         },
-      ),
-    );
-    if (!sent.ok) return failed(sent.text);
-    const result = sent.value;
+      )
+      .pipe(Effect.result);
+    if (sent._tag === "Failure") return yield* failure(sent.failure);
+    const result = sent.success.result;
     return ok(
       [
         "status: asked",
@@ -877,14 +879,17 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const contextReminder = Effect.fn("AgentLink.contextReminder")(function* (
     kind: HarnessReminderKind,
   ) {
-    const from = credentials();
-    if (from === undefined) return undefined;
-    const got = yield* call((daemon) => daemon.query(RequestContext, { from, kind }));
-    if (!got.ok) {
-      yield* Effect.logWarning("Regent could not fetch the context reminder", { reason: got.text });
+    const got = yield* verbs.query(RequestContext, { kind }).pipe(Effect.result);
+    if (got._tag === "Failure") {
+      // Until the adapter knows its session there is nothing to fetch, and nothing went wrong.
+      if (got.failure._tag === "SessionUnknown") return undefined;
+      yield* dropIfLost(got.failure);
+      yield* Effect.logWarning("Regent could not fetch the context reminder", {
+        reason: got.failure.message,
+      });
       return undefined;
     }
-    return got.value.text ?? undefined;
+    return got.success.result.text ?? undefined;
   });
 
   const nonEmpty = (value: unknown) =>
@@ -917,21 +922,19 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (requestId === undefined) {
       return failed("regent_cancel needs a `request_id` string: a Request or a batch id.");
     }
-    const from = credentials();
-    if (from === undefined) return failed("The adapter does not know its harness session yet.");
     const reason = nonEmpty(args["reason"]);
-    const sent = yield* call((daemon) =>
-      daemon.dispatch(
+    const sent = yield* verbs
+      .command(
         RequestCancel,
-        { requestId, from, ...(reason === undefined ? {} : { reason }) },
+        { requestId, ...(reason === undefined ? {} : { reason }) },
         {
+          to: { own: "cancel a Request" },
           commandId: `agent:${options.threadId}:cancel:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
-          threadId: options.threadId,
         },
-      ),
-    );
-    if (!sent.ok) return failed(sent.text);
-    const result = sent.value;
+      )
+      .pipe(Effect.result);
+    if (sent._tag === "Failure") return yield* failure(sent.failure);
+    const result = sent.success.result;
     if ("requests" in result) return ok(describeBatchCancel(result));
     return ok(
       [
@@ -968,20 +971,20 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const fail = Effect.fn("AgentLink.fail")(function* (args: Readonly<Record<string, unknown>>) {
     // The daemon refuses an empty reason, with what the agent should do.
     const reason = typeof args["reason"] === "string" ? args["reason"] : "";
-    const from = credentials();
-    if (from === undefined) return failed("The adapter does not know its harness session yet.");
-    const sent = yield* call((daemon) =>
-      daemon.dispatch(
+    const sent = yield* verbs
+      .command(
         RequestFail,
-        { reason, from },
+        { reason },
         {
+          to: { own: "fail a Request" },
           commandId: `agent:${options.threadId}:fail:${SecureRandom.uuidV4Unsafe()}`,
-          threadId: options.threadId,
         },
-      ),
+      )
+      .pipe(Effect.result);
+    if (sent._tag === "Failure") return yield* failure(sent.failure);
+    return ok(
+      `Request ${sent.success.result.requestId} failed. Your final message will not be sent.`,
     );
-    if (!sent.ok) return failed(sent.text);
-    return ok(`Request ${sent.value.requestId} failed. Your final message will not be sent.`);
   });
 
   const threads = Effect.gen(function* () {
