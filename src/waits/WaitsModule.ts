@@ -31,6 +31,7 @@ import {
   stage,
 } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
+import type { EffectStatus } from "../engine/Outbox.ts";
 import { hookEnv } from "../env.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Inbox from "../headless/inbox.ts";
@@ -178,7 +179,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
    * whose spawn is still in the outbox is left to the spawn's replay. One with neither ends lost.
    */
   const recover = Effect.gen(function* () {
-    const rows = yield* sql<WaitRow & { readonly spawn_status: string | null }>`
+    const rows = yield* sql<WaitRow & { readonly spawn_status: EffectStatus | null }>`
       SELECT waits.*, effect_outbox.status AS spawn_status
       FROM waits
       LEFT JOIN effect_outbox ON effect_outbox.effect_id = ${SPAWN_PREFIX} || waits.wait_id

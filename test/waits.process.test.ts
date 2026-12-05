@@ -12,7 +12,12 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
-import { makeProcessWaitRunner, type WaitEnd, waitFiles } from "../src/waits/WaitRunner.ts";
+import {
+  makeProcessWaitRunner,
+  type WaitEnd,
+  type WaitHandle,
+  waitFiles,
+} from "../src/waits/WaitRunner.ts";
 import { field, setupDelegate } from "./delegateFixture.ts";
 import { tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
@@ -64,11 +69,7 @@ const untilGo = (go: string) => [
 ];
 
 /** Watches a wait with a runner that never spawned it, as a restarted daemon does. */
-const watchAfresh = (wait: {
-  readonly waitId: string;
-  readonly pid: number;
-  readonly dir: string;
-}) =>
+const watchAfresh = (wait: WaitHandle) =>
   Effect.gen(function* () {
     const ended = yield* Deferred.make<WaitEnd>();
     yield* makeProcessWaitRunner()
@@ -76,6 +77,10 @@ const watchAfresh = (wait: {
       .pipe(Effect.forkScoped);
     return ended;
   });
+
+/** Kills the wait's group at cleanup, unless its wrapper recorded an end and its pid may be reused. */
+const killUnlessEnded = (pid: number, dir: string) =>
+  Effect.suspend(() => (NodeFS.existsSync(waitFiles(dir).status) ? Effect.void : killGroup(pid)));
 
 const killGroup = (pid: number) =>
   Effect.sync(() => {
@@ -164,6 +169,19 @@ describe("the wait process runner", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("finds an earlier start's pid after its working directory is gone", () =>
+    Effect.gen(function* () {
+      const scratch = yield* tempStateDir;
+      const cwd = NodePath.join(scratch, "workspace");
+      NodeFS.mkdirSync(cwd);
+      const dir = NodePath.join(scratch, "waits", "wait-1");
+      const spawn = { waitId: "wait-1", argv: ["true"], cwd, env: PATH_ONLY, dir };
+      const { pid } = yield* makeProcessWaitRunner().start(spawn);
+      NodeFS.rmSync(cwd, { recursive: true });
+      expect((yield* makeProcessWaitRunner().start(spawn)).pid).toBe(pid);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("fails to start a command whose working directory is missing", () =>
     Effect.gen(function* () {
       const scratch = yield* tempStateDir;
@@ -214,7 +232,7 @@ describe("a runner that never spawned the wait, as after a daemon restart", () =
         env: PATH_ONLY,
         dir,
       });
-      yield* Effect.addFinalizer(() => killGroup(pid));
+      yield* Effect.addFinalizer(() => killUnlessEnded(pid, dir));
       const ended = yield* watchAfresh({ waitId: "wait-1", pid, dir });
       expect(yield* Deferred.isDone(ended)).toBe(false);
 
@@ -284,9 +302,9 @@ const waitThenStop = Effect.gen(function* () {
   yield* process.endTurn("completed", "Waiting on CI.");
   yield* process.handled;
   yield* first.world.drain();
-  const pidFile = waitFiles(NodePath.join(dirs.stateDir, "waits", waitId)).pid;
-  const pid = Number.parseInt(NodeFS.readFileSync(pidFile, "utf8"), 10);
-  yield* Effect.addFinalizer(() => killGroup(pid));
+  const dir = NodePath.join(dirs.stateDir, "waits", waitId);
+  const pid = Number.parseInt(NodeFS.readFileSync(waitFiles(dir).pid, "utf8"), 10);
+  yield* Effect.addFinalizer(() => killUnlessEnded(pid, dir));
   yield* first.stop;
   expect(isAlive(pid)).toBe(true);
   return { dirs, go, a, waitId, pid };
