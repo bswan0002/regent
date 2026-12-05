@@ -2,7 +2,8 @@
  * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
  * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts` and every rule in `rules/` but
  * regent's own `no-ben-in-copy`, `sender-through-verbs`, `attach-table-in-attach-area`,
- * `no-hand-written-qualified-name` and `steer-fact-in-inbox` are copied verbatim. The rules'
+ * `no-hand-written-qualified-name`, `no-hand-written-thread-state` and `steer-fact-in-inbox` are
+ * copied verbatim. The rules'
  * tests keep t3code's cases but not its harness (see below).
  *
  * Deviations from t3code, each with its reason:
@@ -11,10 +12,11 @@
  * - It is a folder in the one regent package, not a workspace package with its own package.json,
  *   tsconfig.json, and `test` script. Its dependency (`@oxlint/plugins`) is a root devDependency,
  *   the root `tsconfig.json` typechecks it, and the root `vp test` config runs its tests.
- * - It adds five rules of its own: `no-ben-in-copy` (#140), copy never names Ben;
+ * - It adds six rules of its own: `no-ben-in-copy` (#140), copy never names Ben;
  *   `sender-through-verbs` (#641), only Verbs attaches an agent's credentials;
  *   `attach-table-in-attach-area` (#610), only the attach area reads the attach row;
- *   `no-hand-written-qualified-name` (#619), text names a Thread through the label; and
+ *   `no-hand-written-qualified-name` (#619), text names a Thread through the label;
+ *   `no-hand-written-thread-state` (#690), a Thread's state is asked of its predicates; and
  *   `steer-fact-in-inbox` (#632), only the inbox reads the harness fact behind the
  *   one-while-idle rule.
  * - Rule tests run in-process through oxlint's `RuleTester` (`test/ruleTester.ts`, #297). t3code's
@@ -47,6 +49,7 @@ import noBenInCopy from "./rules/no-ben-in-copy.ts";
 import noEmDashCopy from "./rules/no-em-dash-copy.ts";
 import noGlobalProcessRuntime from "./rules/no-global-process-runtime.ts";
 import noHandWrittenQualifiedName from "./rules/no-hand-written-qualified-name.ts";
+import noHandWrittenThreadState from "./rules/no-hand-written-thread-state.ts";
 import noInlineSchemaCompile from "./rules/no-inline-schema-compile.ts";
 import noManualEffectRuntimeInTests from "./rules/no-manual-effect-runtime-in-tests.ts";
 import noPollingLoopInTests from "./rules/no-polling-loop-in-tests.ts";
@@ -71,6 +74,7 @@ export default definePlugin({
     "no-em-dash-copy": noEmDashCopy,
     "no-global-process-runtime": noGlobalProcessRuntime,
     "no-hand-written-qualified-name": noHandWrittenQualifiedName,
+    "no-hand-written-thread-state": noHandWrittenThreadState,
     "no-inline-schema-compile": noInlineSchemaCompile,
     "no-manual-effect-runtime-in-tests": noManualEffectRuntimeInTests,
     "no-polling-loop-in-tests": noPollingLoopInTests,

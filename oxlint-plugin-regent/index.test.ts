@@ -58,7 +58,16 @@ it.layer(NodeServices.layer)("oxlint-plugin-regent", (it) => {
           rules: Object.fromEntries(ruleNames.map((name) => [`regent/${name}`, "error"])),
         }),
       );
-      yield* fs.writeFileString(fixturePath, `export const label = "Refresh failed — retry";\n`);
+      // The second statement's directive names a rule as `regent/<rule>`, which suppresses it.
+      yield* fs.writeFileString(
+        fixturePath,
+        [
+          `export const label = "Refresh failed — retry";`,
+          `// oxlint-disable-next-line regent/no-hand-written-thread-state -- printed when present.`,
+          `export const settled = (view: { settledAt: string | null }) => view.settledAt == null ? [] : [view.settledAt];`,
+          ``,
+        ].join("\n"),
+      );
 
       // Through the current Node binary: oxlint's bin is an extensionless shebang script.
       const child = yield* spawner.spawn(

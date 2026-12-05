@@ -185,6 +185,8 @@ export const register: Register = (on) => {
               const threads = parseLine(line);
               if (threads === undefined) continue;
               printed = true;
+              // regent's "in play" (`isInPlay`, src/fleet/scope.ts), restated: a mod runs outside
+              // regent's module graph and cannot import it.
               show(
                 threads.filter((thread) => thread.archivedAt === null && thread.settledAt == null),
               );
