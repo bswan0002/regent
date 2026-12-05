@@ -170,8 +170,19 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
   };
 };
 
-/** A report's reply as the daemon gave it: its result, or the error frame of a refusal. */
-export type ReportReply = DaemonClient.Reply<unknown> | Rejection;
+/** A report's reply, the error frame of a refusal, or how the call failed short of a reply. */
+export type ReportReply =
+  | DaemonClient.Reply<unknown>
+  | Rejection
+  | { readonly failed: DaemonClient.CallError };
+
+/** A reply or refusal; a report that failed short of either fails the test loudly. */
+const answered = (reply: ReportReply | undefined) =>
+  reply === undefined
+    ? Effect.die(new Error("The wrapper made no such report."))
+    : "failed" in reply
+      ? Effect.die(new Error(`The wrapper's report failed: ${reply.failed.message}`))
+      : Effect.succeed(reply);
 
 /**
  * A fake TUI for the real wrapper's `runTui`: the test starts it as the pid it picks, and ends
@@ -181,32 +192,22 @@ export const makeFakeTui = () => {
   const spawned = Deferred.makeUnsafe<{ readonly pid: number; readonly processStart: string }>();
   const exit = Deferred.makeUnsafe<TuiExit>();
   const closed = Deferred.makeUnsafe<void>();
-  let closes = 0;
   return {
     run: (): Effect.Effect<RunningTui> =>
       Deferred.await(spawned).pipe(
         Effect.map((started) => ({
           ...started,
           exited: Deferred.await(exit),
-          close: Effect.sync(() => {
-            closes++;
-            Deferred.doneUnsafe(closed, Effect.void);
-          }),
+          close: Deferred.succeed(closed, undefined).pipe(Effect.asVoid),
         })),
       ),
-    /** The TUI starts as `pid`, whose process start is `processStart`. */
     start: (pid: number, processStart: string) =>
       Deferred.succeed(spawned, { pid, processStart }).pipe(Effect.asVoid),
     get started() {
       return Deferred.isDoneUnsafe(spawned);
     },
-    /** The TUI exits. */
     exit: (tuiExit: TuiExit) => Deferred.succeed(exit, tuiExit).pipe(Effect.asVoid),
-    /** Resolves once the wrapper has closed the TUI. */
     closed: Deferred.await(closed),
-    get closes() {
-      return closes;
-    },
   };
 };
 
@@ -226,9 +227,10 @@ export const recordingConnection = (
     dispatch: (operation, payload, options) =>
       client.dispatchReply(operation, payload, options).pipe(
         Effect.tapError((error) =>
-          error._tag === "CallFailed"
-            ? record(operation.name, { error: error.error })
-            : Effect.void,
+          record(
+            operation.name,
+            error._tag === "CallFailed" ? { error: error.error } : { failed: error },
+          ),
         ),
         Effect.tap((reply) => record(operation.name, reply)),
         Effect.map((reply) => reply.result),
@@ -248,7 +250,6 @@ export const recordingConnection = (
   const connection: TuiConnection = { socket: socketPath, report: connect, listen: connect };
   return {
     connection,
-    /** The replies to the reports of `name`, in order. */
     replies: (name: string) => replies.get(name) ?? [],
     /** Resolves to the reply to the first report of `name`, once it has one. */
     first: (name: string) =>
@@ -364,10 +365,12 @@ export const setupAttach = ({
           );
         });
       /** Starts the fake TUI as `pid`, and resolves to the wrapper's start report's reply. */
-      const start = (pid: number, start: string) =>
+      const start = (pid: number, processStart: string) =>
         Effect.suspend(() => {
           if (running === undefined) throw new Error("The wrapper has not claimed the attach yet.");
-          return tui.start(pid, start).pipe(Effect.andThen(reports.first(AttachStarted.name)));
+          return tui
+            .start(pid, processStart)
+            .pipe(Effect.andThen(reports.first(AttachStarted.name)), Effect.flatMap(answered));
         });
       return {
         /** Claims the attach: the launch, or the result when it is attached elsewhere. */
@@ -394,7 +397,7 @@ export const setupAttach = ({
             }
             return tui.exit({ code, signal: null }).pipe(
               Effect.andThen(Fiber.join(running)),
-              Effect.map(() => reports.replies(AttachExited.name).at(-1)!),
+              Effect.flatMap(() => answered(reports.replies(AttachExited.name).at(-1))),
             );
           }),
         /** Resolves once the wrapper has closed the TUI, as it does on `regent detach`. */

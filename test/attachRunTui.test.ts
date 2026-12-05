@@ -1,8 +1,6 @@
 /**
  * The real wrapper's `runTui` around a fake TUI, at socket level (#735): what `regent attach
- * --here` does once it has claimed the attach. A refused start report closes the TUI (#521), the
- * exit report is retried on its idempotent command id until it lands, and `regent detach`'s close
- * reaches the TUI through `listenForClose`.
+ * --here` does once it has claimed the attach.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -11,10 +9,10 @@ import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { AttachExited, AttachStarted } from "../src/attach/operations.ts";
 import { claimHere, runTui } from "../src/attach/wrapper.ts";
-import { ConnectionLost } from "../src/client/Connection.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import { makeFakeTui, recordingConnection, setupAttach } from "./attachFixture.ts";
 import { looseCommand } from "./harness.ts";
+import { socketProxy } from "./socketProxy.ts";
 
 describe("the wrapper's run of its TUI", () => {
   it.effect("closes the TUI when the daemon refuses its start, as the attach is over", () =>
@@ -54,25 +52,27 @@ describe("the wrapper's run of its TUI", () => {
       const { thread } = yield* idleThread;
       const claimed = yield* claimHere(client, thread.id, { block: "block:test" });
       if (claimed._tag !== "Claimed") throw new Error(`Not claimed: ${claimed._tag}`);
+      const proxy = yield* socketProxy(socketPath);
       const lost = yield* Deferred.make<void>();
       const commandIds: Array<string | undefined> = [];
-      // The first exit report reaches the daemon, and its connection closes before the reply.
-      const reports = recordingConnection(socketPath, (daemon) => ({
+      // The first exit report reaches the daemon, and its connection closes under the reply.
+      const reports = recordingConnection(proxy.path, (daemon) => ({
         ...daemon,
-        dispatchReply: (operation, payload, options) => {
-          if (operation.name !== AttachExited.name) {
-            return daemon.dispatchReply(operation, payload, options);
-          }
-          commandIds.push(options?.commandId);
-          return commandIds.length > 1
-            ? daemon.dispatchReply(operation, payload, options)
-            : daemon
-                .dispatchReply(operation, payload, options)
-                .pipe(
-                  Effect.andThen(Deferred.succeed(lost, undefined)),
-                  Effect.andThen(Effect.fail(new ConnectionLost({ socketPath }))),
-                );
-        },
+        dispatchReply: (operation, payload, options) =>
+          Effect.suspend(() => {
+            if (operation.name !== AttachExited.name) {
+              return daemon.dispatchReply(operation, payload, options);
+            }
+            commandIds.push(options?.commandId);
+            if (commandIds.length === 1) proxy.cutAtNext({ forward: false });
+            return daemon
+              .dispatchReply(operation, payload, options)
+              .pipe(
+                Effect.tapError((error) =>
+                  error._tag === "ConnectionLost" ? Deferred.succeed(lost, undefined) : Effect.void,
+                ),
+              );
+          }),
       }));
       const tui = makeFakeTui();
       const running = yield* runTui(claimed, reports.connection, tui.run).pipe(Effect.forkScoped);
@@ -81,12 +81,14 @@ describe("the wrapper's run of its TUI", () => {
 
       yield* tui.exit({ code: 0, signal: null });
       yield* Deferred.await(lost);
+      proxy.release();
       // The wrapper waits a second on its own clock, then reports again on a new connection.
       yield* TestClock.adjust("1 second");
       expect(yield* Fiber.join(running)).toEqual({ code: 0, signal: null });
       expect(commandIds).toHaveLength(2);
       expect(commandIds[1]).toBe(commandIds[0]);
       expect(reports.replies(AttachExited.name)).toEqual([
+        { failed: expect.objectContaining({ _tag: "ConnectionLost" }) },
         expect.objectContaining({ replayed: true }),
       ]);
       yield* drain();

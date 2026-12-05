@@ -318,15 +318,14 @@ export const claimHere = (
 /** A TUI the wrapper started. */
 export interface RunningTui {
   readonly pid: number;
-  /** Its process start (`processIdentity.ts`), which the lease holds with its pid. */
+  /** The lease holds it with the pid (`processIdentity.ts`). */
   readonly processStart: string;
-  /** Resolves on its exit. */
   readonly exited: Effect.Effect<TuiExit>;
   /** Hangs the TUI up, as closing its Rex block would, and kills it if it outlasts the grace. */
   readonly close: Effect.Effect<void>;
 }
 
-/** Starts the TUI with regent's launch env: `runChild`, or a test's fake. */
+/** `runChild`, or a test's fake TUI. */
 export type TuiRunner = (
   launch: WrapperLaunch,
   env: Record<string, string>,
@@ -371,7 +370,7 @@ const runChild: TuiRunner = (launch, env) =>
     );
     // The TUI is the terminal's: signals other than SIGTERM reach it through the tty. runMain
     // listens for SIGTERM throughout, so one that arrives before this line is handled after it;
-    // this runs, rather than runMain exiting first, because `runTui` is uninterruptible (#209).
+    // this runs, rather than runMain exiting first, because `attachHere` is uninterruptible (#209).
     process.on("SIGTERM", () => child.kill("SIGTERM"));
   });
 
@@ -439,9 +438,7 @@ const listenForClose = (connection: TuiConnection, claimed: Claimed, tui: Runnin
   );
 
 /**
- * Runs the claimed attach's TUI to its exit, reporting its start and its exit. `runTuiChild`
- * starts the TUI and `connection` reaches the daemon: the CLI's are `runChild` and the daemon's
- * socket; a test gives a fake TUI and its own daemon.
+ * Runs the claimed attach's TUI to its exit, reporting its start and its exit.
  *
  * Call it uninterruptibly, as `attachHere` does: `NodeRuntime.runMain` interrupts the CLI on
  * SIGTERM or SIGINT, which would end the wrapper before its TUI and leave the Thread attached

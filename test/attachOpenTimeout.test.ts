@@ -8,12 +8,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { AttachClaimable } from "../src/attach/operations.ts";
+import { AttachClaimable, AttachInstructions } from "../src/attach/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { looseCommand } from "./harness.ts";
-import { readOutsideDaemon } from "./realWait.ts";
 
 /** The attach's open timeout (`OPEN_TIMEOUT` in `src/attach/AttachModule.ts`). */
 const OPEN_TIMEOUT = "60 seconds";
@@ -104,7 +104,7 @@ describe("an attach's open timeout", () => {
       const {
         thread,
         wrapper,
-        world: { regent, verbs, drain },
+        world: { regent, verbs, drain, subscribe },
       } = yield* claimedNotStarted;
       yield* TestClock.adjust(OPEN_TIMEOUT);
       yield* drain();
@@ -112,12 +112,14 @@ describe("an attach's open timeout", () => {
       const archiving = yield* verbs.human
         .archive({ thread: { ref: thread.id } })
         .pipe(Effect.forkScoped);
-      // The archive closes the attach before its TUI has started.
-      yield* readOutsideDaemon(
-        "the archive reaches the daemon over the socket",
-        regent.show(thread.id),
-        (detail) => detail.attach?.closingBy === "human",
-      );
+      // The archive closes the attach before its TUI has started, and says so to its wrapper.
+      expect(
+        yield* subscribe(AttachInstructions, {
+          threadId: thread.id,
+          attachId: wrapper.attachId,
+          token: wrapper.env.REGENT_TOKEN,
+        }).pipe(Stream.runHead),
+      ).toEqual(Option.some({ instruction: "close" }));
       const closing = yield* regent.show(thread.id);
       expect(closing.archivedAt).toBeNull();
       expect(closing.attach).toMatchObject({ status: "opening", closingBy: "human" });

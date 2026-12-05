@@ -210,6 +210,19 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
     };
   });
 
+/**
+ * The layout's pane closes while its `regent attach --here` waits for the handoff, so the wrapper
+ * calls the attach off before any TUI starts (`waitInPane`).
+ */
+const paneClosesInHandoff = (
+  dispatch: Effect.Success<ReturnType<typeof makeWorld>>["dispatch"],
+  threadId: string,
+) =>
+  Effect.gen(function* () {
+    const { attachId } = yield* dispatch(ThreadAttach, { here: true }, threadId);
+    yield* dispatch(AttachCancel, { attachId: attachId! }, threadId);
+  });
+
 describe("regent tui", () => {
   it.effect("shows a live tree that follows a delegate, its Reply, and an archive", () =>
     Effect.gen(function* () {
@@ -1118,9 +1131,7 @@ describe("regent tui", () => {
       );
       yield* tui.renders("the Thread attaching", () => /[◆◇]/.test(tui.row(thread.name) ?? ""));
 
-      // Its pane closes while it waits for the handoff, so its wrapper calls the attach off.
-      const { attachId } = yield* dispatch(ThreadAttach, { here: true }, thread.id);
-      yield* dispatch(AttachCancel, { attachId: attachId! }, thread.id);
+      yield* paneClosesInHandoff(dispatch, thread.id);
       yield* drain();
       expect((yield* regent.show(thread.id)).attach).toBeNull();
       yield* tui.renders("the opening status cleared", () => !tui.text().includes("Opening"));
@@ -1143,9 +1154,7 @@ describe("regent tui", () => {
 
       yield* tui.press(KEYS.enter);
       yield* layout.opened(1);
-      // Its pane closes while it waits for the handoff, so its wrapper calls the attach off.
-      const { attachId } = yield* dispatch(ThreadAttach, { here: true }, thread.id);
-      yield* dispatch(AttachCancel, { attachId: attachId! }, thread.id);
+      yield* paneClosesInHandoff(dispatch, thread.id);
       yield* drain();
       expect((yield* regent.show(thread.id)).attach).toBeNull();
       yield* tui.renders(
