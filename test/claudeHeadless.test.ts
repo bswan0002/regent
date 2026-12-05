@@ -847,6 +847,159 @@ describe("Delivery modes for a headless Claude Thread", () => {
 });
 
 /**
+ * When what waits is delivered behind a late steer, which Claude runs as its next prompt: the
+ * steer's delivery is under way until that turn starts (#628).
+ */
+describe("what waits behind a headless Claude's late steer", () => {
+  const messageOf = (detail: ThreadDetail, body: string) =>
+    detail.recentMessages.find((message) => message.body === body);
+
+  /**
+   * A Thread in turn p1, with `steers` steers Claude has not read ("Steer 1.", ...), and then a
+   * Message queued behind them. A steer takes its sender's earlier waiting Messages with it, so
+   * the queued one comes last.
+   */
+  const lateSteersAhead = (steers = 1, fakeOptions: FakeDriverOptions = {}) =>
+    Effect.gen(function* () {
+      const fixture = yield* setupWith(undefined, fakeOptions);
+      const woke = yield* woken(fixture);
+      const { thread, process, hooks } = woke;
+      yield* hooks.prompt("p1", "Say hello.");
+      for (let n = 1; n <= steers; n++) {
+        yield* fixture.verbs.human.send({
+          to: { ref: thread.id },
+          body: `Steer ${n}.`,
+          mode: "steer",
+        });
+        yield* fixture.drain();
+      }
+      expect(process.steers).toHaveLength(steers);
+      expect(
+        (yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Queued." })).sent.outcome,
+      ).toBe("queued");
+      return { ...fixture, ...woke };
+    });
+
+  it.effect("waits through the turn's end and its result, and goes at the steer's turn end", () =>
+    Effect.gen(function* () {
+      const { regent, drain, thread, process, hooks } = yield* lateSteersAhead();
+      // The turn ends before Claude reads the steer: a turn's end does not deliver past it.
+      yield* hooks.stop("p1", "Hello.");
+      yield* drain();
+      expect(process.prompts).toHaveLength(1);
+
+      // Claude runs the steer as its next turn, and only then reports the first turn's result.
+      yield* hooks.prompt("p2", "Steer 1.");
+      yield* drain();
+      yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
+      yield* process.handled;
+      yield* drain();
+      // The result's check does not deliver while the steer's turn runs.
+      expect(process.prompts).toHaveLength(1);
+      expect(messageOf(yield* regent.show(thread.id), "Queued.")?.status).toBe("pending");
+
+      yield* hooks.stop("p2", "Steered.");
+      yield* drain();
+      expect(process.prompts).toEqual(["Say hello.", "Queued."]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("goes at the turn's result when it shows the turn read the steer", () =>
+    Effect.gen(function* () {
+      const { regent, drain, thread, process, hooks } = yield* lateSteersAhead();
+      yield* hooks.stop("p1", "Hello.");
+      yield* drain();
+      expect(process.prompts).toHaveLength(1);
+
+      // The result lists the steer: the turn read it, so nothing is under way any more.
+      yield* process.result({
+        outcome: "completed",
+        promptRefs: [process.promptRefs[0]!, process.steers[0]!.ref],
+      });
+      yield* process.handled;
+      yield* drain();
+      expect(messageOf(yield* regent.show(thread.id), "Steer 1.")?.status).toBe("delivered");
+      expect(process.prompts).toEqual(["Say hello.", "Queued."]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("waits at the turn's result when it read one steer and another is under way", () =>
+    Effect.gen(function* () {
+      const { drain, process, hooks } = yield* lateSteersAhead(2);
+      yield* hooks.stop("p1", "Hello.");
+      yield* drain();
+      // The turn read the first steer; Claude runs the second as its next prompt.
+      yield* process.result({
+        outcome: "completed",
+        promptRefs: [process.promptRefs[0]!, process.steers[0]!.ref],
+      });
+      yield* process.handled;
+      yield* drain();
+      expect(process.prompts).toHaveLength(1);
+
+      yield* hooks.prompt("p2", "Steer 2.");
+      yield* hooks.stop("p2", "Steered.");
+      yield* drain();
+      expect(process.prompts).toEqual(["Say hello.", "Queued."]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a steer dropped unread after the turn waits behind another still under way", () =>
+    Effect.gen(function* () {
+      const { regent, drain, thread, process, hooks } = yield* lateSteersAhead(2);
+      yield* hooks.stop("p1", "Hello.");
+      yield* process.result({ outcome: "completed", promptRefs: [process.promptRefs[0]!] });
+      yield* process.handled;
+      yield* drain();
+
+      yield* process.dropInput(process.steers[1]!.ref);
+      yield* process.handled;
+      yield* drain();
+      expect(messageOf(yield* regent.show(thread.id), "Steer 2.")?.status).toBe("pending");
+      expect(process.prompts).toHaveLength(1);
+
+      // The first steer's turn ends, and what waited goes then, in arrival order.
+      yield* hooks.prompt("p2", "Steer 1.");
+      yield* hooks.stop("p2", "Steered.");
+      yield* drain();
+      expect(process.prompts).toHaveLength(2);
+      expect(process.prompts[1]).toMatch(/Steer 2\.[\s\S]*Queued\./);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("an interrupt answered after the turn ended waits behind the steer", () =>
+    Effect.gen(function* () {
+      const { verbs, drain, thread, process, hooks } = yield* lateSteersAhead(1, {
+        holdInterrupts: true,
+      });
+      expect(
+        (yield* verbs.human.send({
+          to: { ref: thread.id },
+          body: "Stop.",
+          mode: "interrupt",
+        })).sent.outcome,
+      ).toBe("interrupt-requested");
+      yield* process.interrupted(1);
+      // The turn ends by itself before Claude answers the interrupt.
+      yield* hooks.stop("p1", "Hello.");
+      yield* drain({ held: 1 });
+      yield* process.ackInterrupt;
+      yield* drain();
+      expect(process.prompts).toHaveLength(1);
+
+      yield* hooks.prompt("p2", "Steer 1.");
+      yield* hooks.stop("p2", "Steered.");
+      yield* drain();
+      expect(process.prompts).toHaveLength(2);
+      expect(process.prompts[1]).toMatch(/Queued\.[\s\S]*Stop\./);
+      // Its stop would wait for an answer to an interrupt that this fake holds.
+      yield* process.exit(0);
+      yield* process.released;
+    }).pipe(Effect.scoped),
+  );
+});
+
+/**
  * The real Claude driver over a fake Agent SDK (`fakeClaudeQuery.ts`), so the Supervisor sees
  * the driver's own account of when a turn runs.
  */

@@ -87,6 +87,27 @@ const setup = (
   wrapEngine?: (engine: EngineHandle) => EngineHandle,
 ) => boot({ driver, probes, ...(wrapEngine === undefined ? {} : { wrapEngine }) });
 
+/** A Thread whose process is in the turn the user's first Message, "Start.", started. */
+const inTurn = Effect.gen(function* () {
+  const fixture = yield* setup();
+  const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+  yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Start." });
+  yield* fixture.drain();
+  const process = fixture.fake.latest;
+  yield* process.startTurn;
+  yield* process.handled;
+  return { ...fixture, thread, process };
+});
+
+/** A Thread whose process is idle after that turn. */
+const afterTurn = Effect.gen(function* () {
+  const fixture = yield* inTurn;
+  yield* fixture.process.endTurn("completed");
+  yield* fixture.process.handled;
+  yield* fixture.drain();
+  return fixture;
+});
+
 describe("a headless pi Thread", () => {
   it.effect("is created with a first Message and runs its first turn headless", () =>
     Effect.gen(function* () {
@@ -350,6 +371,75 @@ describe("a headless pi Thread", () => {
       expect(fake.prompts).toEqual(["Behind it."]);
       const detail = yield* regent.show(thread.id);
       expect(detail.recentMessages[1]).toMatchObject({ body: "Doomed.", status: "failed" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "leaves Messages queued behind a delivery that failed mid-turn for the turn's end",
+    () =>
+      Effect.gen(function* () {
+        const { fake, verbs, drain, thread, process } = yield* inTurn;
+        // Exactly the steer's five attempts fail.
+        fake.failNextWrites(5, "before-send");
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Doomed.", mode: "steer" });
+        expect(
+          (yield* verbs.human.send({ to: { ref: thread.id }, body: "Behind it." })).sent.outcome,
+        ).toBe("queued");
+        yield* drain({ advance: true });
+        expect(process.steers).toEqual([]);
+        expect(process.prompts).toEqual(["Start."]);
+
+        yield* process.endTurn("completed");
+        yield* process.handled;
+        yield* drain();
+        expect(process.prompts).toEqual(["Start.", "Behind it."]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves what waits for the end of a turn that opened before pi handled a prompt", () =>
+    Effect.gen(function* () {
+      const { fake, verbs, drain, thread, process } = yield* afterTurn;
+
+      // An extension consumes the prompt, and pi answers only after a turn of its own opened.
+      process.handlesPrompts = true;
+      fake.holdNextWrites(1, "after-send");
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "Handled." });
+      yield* fake.writeHeld;
+      yield* process.startTurn;
+      yield* process.handled;
+      expect(
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Behind it." })).sent.outcome,
+      ).toBe("queued");
+      yield* fake.releaseWrites;
+      yield* drain();
+      expect(process.prompts).toEqual(["Start.", "Handled."]);
+
+      process.handlesPrompts = false;
+      yield* process.endTurn("completed");
+      yield* process.handled;
+      yield* drain();
+      expect(process.prompts).toEqual(["Start.", "Handled.", "Behind it."]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("delivers a prompt pi dropped unread while idle again at once, with what waited", () =>
+    Effect.gen(function* () {
+      const { verbs, drain, thread, process } = yield* afterTurn;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First." });
+      yield* drain();
+      expect(process.prompts).toEqual(["Start.", "First."]);
+      // A prompt is on its way, so the next Message waits for it.
+      expect(
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "Second." })).sent.outcome,
+      ).toBe("queued");
+      yield* drain();
+      expect(process.prompts).toHaveLength(2);
+
+      yield* process.dropInput(process.promptRefs.at(-1)!);
+      yield* process.handled;
+      yield* drain();
+      expect(process.prompts).toHaveLength(3);
+      expect(process.prompts[2]).toMatch(/First\.[\s\S]*Second\./);
     }).pipe(Effect.scoped),
   );
 

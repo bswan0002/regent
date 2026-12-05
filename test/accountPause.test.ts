@@ -108,6 +108,54 @@ describe("a paused account", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("leaves what waited for the end of a turn that runs when the pause lifts", () =>
+    Effect.gen(function* () {
+      const daemon = yield* setup();
+      const a = yield* daemon.idleThread;
+      const b = yield* daemon.idleThread;
+      yield* hitsLimit(daemon, a.thread.id, a.process);
+      yield* daemon.world.verbs.of(a.process).send({ to: { ref: b.thread.id }, body: "From a." });
+      // b's harness starts a turn of its own, which runs through the reset.
+      yield* b.process.startTurn;
+      yield* b.process.handled;
+
+      yield* daemon.world.drain({ advance: true });
+      expect((yield* daemon.world.regent.show(b.thread.id)).paused).toBeUndefined();
+      expect(promptsOf(daemon, b.thread.id)).toHaveLength(1);
+
+      yield* b.process.endTurn("completed");
+      yield* b.process.handled;
+      yield* daemon.world.drain();
+      expect(promptsOf(daemon, b.thread.id).at(-1)).toContain("From a.");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "leaves what waited behind the user's prompt still on its way when the pause lifts",
+    () =>
+      Effect.gen(function* () {
+        const daemon = yield* setup();
+        const a = yield* daemon.idleThread;
+        const b = yield* daemon.idleThread;
+        yield* hitsLimit(daemon, a.thread.id, a.process);
+        yield* daemon.world.verbs.of(a.process).send({ to: { ref: b.thread.id }, body: "From a." });
+        // The user's Message gets past the pause; b has it, and starts no turn before the reset.
+        yield* daemon.world.verbs.human.send({ to: { ref: b.thread.id }, body: "From the user." });
+        yield* daemon.world.drain();
+        expect(promptsOf(daemon, b.thread.id)).toEqual(["First task.", "From the user."]);
+
+        yield* daemon.world.drain({ advance: true });
+        expect((yield* daemon.world.regent.show(b.thread.id)).paused).toBeUndefined();
+        expect(promptsOf(daemon, b.thread.id)).toHaveLength(2);
+
+        yield* b.process.startTurn;
+        yield* b.process.endTurn("completed");
+        yield* b.process.handled;
+        yield* daemon.world.drain();
+        expect(promptsOf(daemon, b.thread.id).at(-1)).toContain("From a.");
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves Threads on another provider or agent directory alone", () =>
     Effect.gen(function* () {
       const daemon = yield* setup();

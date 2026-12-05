@@ -214,6 +214,47 @@ describe("Attach for Claude", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("holds what waits from an adapter live at the start, while the user's turn runs", () =>
+    Effect.gen(function* () {
+      const {
+        transcripts,
+        idleThread,
+        startAdapter,
+        wrapperFor,
+        world: { regent, verbs, layout, drain },
+      } = yield* setupClaude();
+      const { thread } = yield* idleThread;
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
+      yield* layout.opened(1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      const sessionId = (yield* regent.show(thread.id)).session.current as string;
+      const env = { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId };
+      // The channel server registers, and the user types, before the wrapper reports the start.
+      const channel = yield* startAdapter(thread.id, env);
+      const session = claudeSession({ env, sessionId, dir: transcripts });
+      yield* session.prompt("p2", "Look at the logs first.");
+      yield* drain();
+      expect(
+        (yield* verbs.human.send({ to: { ref: thread.id }, body: "For the TUI." })).sent.outcome,
+      ).toBe("queued");
+
+      // Claude Code would take a push into the user's turn: what waits goes at its end (#553).
+      yield* wrapper.started;
+      yield* drain();
+      expect((yield* regent.show(thread.id)).turnState).toBe("working");
+      expect(channel.pushes).toEqual([]);
+
+      yield* session.stop("p2", "The logs are clean.");
+      yield* drain();
+      yield* waitOutsideDaemon(
+        "the channel server pushes what waited once the user's turn ends",
+        () => channel.pushes.length === 1,
+      );
+      expect(channel.pushes[0]!.content).toContain("For the TUI.");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("never raises turn-silent for a turn in the TUI, which no driver reports (#385)", () =>
     Effect.gen(function* () {
       const {

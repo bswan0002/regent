@@ -22,6 +22,7 @@ import { failingSends } from "./failingSends.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import type { AttentionItemView } from "../src/attention/attention.ts";
 import { ATTACHED_CHECK_EFFECT } from "../src/headless/attachedRecovery.ts";
+import { SETTLE_EFFECT } from "../src/headless/decisions.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import { statePaths } from "../src/paths.ts";
 
@@ -1007,6 +1008,92 @@ describe("an attached Claude TUI across a daemon crash", () => {
         expect(yield* message("Check the build.")).toMatchObject({ status: "delivered" });
         expect(yield* message("Then the docs.")).toMatchObject({ status: "delivered" });
         expect(channel.pushes).toHaveLength(2);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "holds what the restart's check settles while the user's turn in the TUI runs, until it ends",
+    () =>
+      Effect.gen(function* () {
+        const { daemons, thread, tui, env } = yield* attachedClaude(true, {
+          // The verdict comes from the transcript the test writes.
+          settle: () => undefined,
+        });
+        const channel = yield* startChannel(env);
+        yield* readOutsideDaemon(
+          "the channel server registers as the Thread's adapter",
+          daemons.first.world.regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* tui.stop("p2", "Refactored.");
+        yield* daemons.first.world.drain();
+        // A reaches the idle TUI, which starts no turn before the restart.
+        yield* daemons.first.world.verbs.human.send({
+          to: { ref: thread.id },
+          body: "Check the build.",
+        });
+        yield* daemons.first.world.drain();
+        yield* waitOutsideDaemon(
+          "the channel server pushes A to Claude Code",
+          () => channel.pushes.length === 1,
+        );
+
+        // The settle the restart's check asks for reads the record only once the user has typed
+        // in the TUI.
+        const settling = yield* Deferred.make<void>();
+        const typed = yield* Deferred.make<void>();
+        const next = yield* daemons.stop({
+          instrument: (modules) => ({
+            ...modules,
+            headless: modules.headless.pipe(
+              Effect.map((module) => {
+                const settle = module.effects![SETTLE_EFFECT]!;
+                return {
+                  ...module,
+                  effects: {
+                    ...module.effects,
+                    [SETTLE_EFFECT]: {
+                      ...settle,
+                      execute: (claimed) =>
+                        Deferred.succeed(settling, undefined).pipe(
+                          Effect.andThen(Deferred.await(typed)),
+                          // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A Module's executor may fail with anything, as the worker runs it.
+                          Effect.andThen(settle.execute(claimed)),
+                        ),
+                    },
+                  },
+                };
+              }),
+            ),
+          }),
+        });
+        yield* Deferred.await(settling);
+        yield* tui.prompt("p3", "Look at the logs first.");
+        yield* readOutsideDaemon(
+          "the channel server reconnects, after its real-time backoff",
+          next.world.regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* next.world.drain({ held: 1 });
+        expect((yield* next.world.regent.show(thread.id)).turnState).toBe("working");
+
+        // A's verdict puts it back, and it waits for the user's turn to end.
+        yield* Deferred.succeed(typed, undefined);
+        yield* next.world.drain();
+        expect(
+          (yield* next.world.regent.show(thread.id)).recentMessages.find(
+            (message) => message.body === "Check the build.",
+          ),
+        ).toMatchObject({ status: "pending" });
+        expect(channel.pushes).toHaveLength(1);
+
+        yield* tui.stop("p3", "The logs are clean.");
+        yield* next.world.drain();
+        yield* waitOutsideDaemon(
+          "the channel server pushes A again once the user's turn ends",
+          () => channel.pushes.length === 2,
+        );
+        expect(channel.pushes[1]!.content).toMatch(/Check the build\./);
       }).pipe(Effect.scoped),
   );
 
