@@ -22,7 +22,7 @@ interface LegendEntry {
 /** Every glyph the TUI draws, and what it means. */
 const LEGEND: ReadonlyArray<LegendEntry> = [
   { glyph: "●", role: "ok", text: "working" },
-  { glyph: "◐", role: "info", text: "waiting on a Reply" },
+  { glyph: "◐", role: "info", text: "waiting on a Reply or a wait" },
   { glyph: "○", role: "muted", text: "idle" },
   { glyph: "◌", role: "warn", text: "cut off" },
   { glyph: "■", role: "err", text: "needs approval" },
