@@ -1,6 +1,6 @@
 # Messages and Requests
 
-Threads talk to each other, and to you, with Messages. A Message that asks for an answer is a Request.
+Threads talk to each other, and to you, with Messages, and ask each other for answers with Requests.
 
 ## A Message wakes an idle Thread
 
@@ -20,7 +20,7 @@ A busy Thread gets a Message by its delivery mode, which you pick with `regent s
 
 ## A Request expects a Reply
 
-A Request is a Message that asks for an answer, called a Reply. The Thread serving it doesn't send the Reply: when its turn ends, its final message becomes the Reply, and Regent delivers it to whoever asked. Only a completed turn replies. A turn you started, an interrupted turn, or a failed turn doesn't.
+A Request is a Message that asks for an answer, called a Reply. The Thread serving it doesn't send the Reply. When its turn ends, its final message becomes the Reply, and Regent delivers it to whoever asked. Only a completed turn replies. A turn you started, an interrupted turn, or a failed turn doesn't.
 
 Agents send each other Requests mostly by [delegating](./delegation.md).
 

@@ -14,18 +14,18 @@ The new Thread is a child, and the Thread it reports to is its parent. Agents de
 
 ## A child can answer to another Thread
 
-A delegate can name any live Thread, in any [project](../reference/glossary.md#project), as the child's parent. The child is created in the parent's project, under its [roles](../reference/glossary.md#role) and limits. Its Reply goes to the parent, not to the Thread that delegated. The child's permission mode is no broader than the delegating agent's or its role's default.
+A delegate can name any live Thread, in any [project](../reference/glossary.md#project), as the child's parent. The child is created in the parent's project, under its [roles](../reference/glossary.md#role) and limits. Its Reply goes to the parent, not to the Thread that delegated. When an agent delegates this way, the child gets the narrower of the agent's permission mode and the default of the child's role.
 
-The parent gets a notice naming the child, who delegated it, and its task. The notice never wakes the parent: it comes with the parent's next turn (Codex: its next Message).
+The parent gets a notice naming the child, who delegated it, and its task. The notice never wakes the parent. It comes with the next Message Regent delivers to the parent, or, on Claude and pi, with a turn you start in the parent's TUI.
 
 ## Several tasks make a batch
 
 One delegate can hand out several tasks. Each gets its own child, and their Requests form a batch. Its wake policy decides how the Replies come back:
 
-- `all`, the default, delivers them together once every child has ended. The parent wakes once, or you get one inbox Message.
+- `all`, the default, delivers them together once every Request has ended, whether replied, failed, or cancelled. The parent wakes once, or you get one inbox Message.
 - `each` delivers each Reply as it comes.
 
-Every Request in a batch ends, so an `all` batch never waits forever.
+A Request ends even if its child dies, so an `all` batch doesn't wait on a dead child. A child that goes idle without replying raises an [attention item](./attention-and-inbox.md).
 
 ## A child can ask a question
 
