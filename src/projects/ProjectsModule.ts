@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Phase from "../attach/phase.ts";
 import * as Config from "../config/Config.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import {
@@ -55,6 +56,7 @@ export const makeProjectsModule: (options: ProjectsModuleOptions) => ModuleFacto
   "ProjectsModule.makeProjectsModule",
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
+  const phases = Phase.make(sql);
   const fileOf = (name: string) => NodePath.join(options.configDir, "projects", `${name}.toml`);
   const threadsIn = (project: string) =>
     sql<ThreadRow>`
@@ -100,14 +102,11 @@ export const makeProjectsModule: (options: ProjectsModuleOptions) => ModuleFacto
           const declaring = fromDeclared ? fromFile : toFile;
           const before = rexSessionOf(declaring, from);
           const after = rexSessionOf(declaring, to);
-          const attached = yield* sql<{ readonly name: string }>`
-            SELECT t.name FROM attachments a JOIN threads t ON t.thread_id = a.thread_id
-            WHERE t.project = ${from} ORDER BY t.name
-          `;
+          const attached = yield* phases.attachedIn(from);
           if (attached.length > 0 && before !== after) {
             const one = attached.length === 1;
             return yield* reject(
-              `${attached.map((row) => `${from}/${row.name}`).join(", ")} ${one ? "is" : "are"} attached in Rex session ${before}, which would become ${after}. Detach ${one ? "it" : "them"} first, or set rex_session = "${before}" in ${declaring}.`,
+              `${attached.map((name) => `${from}/${name}`).join(", ")} ${one ? "is" : "are"} attached in Rex session ${before}, which would become ${after}. Detach ${one ? "it" : "them"} first, or set rex_session = "${before}" in ${declaring}.`,
             );
           }
           yield* stage([newEvent(ProjectRenamed, { from, to })]);

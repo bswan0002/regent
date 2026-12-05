@@ -16,6 +16,7 @@ const QUESTIONS = {
   watchedAfterRestart: Phase.watchedAfterRestart,
   closesWithBlock: Phase.closesWithBlock,
   standsDown: Phase.standsDown,
+  mayRunTui: Phase.mayRunTui,
 } satisfies Record<string, (s: Phase.AttachSnapshot) => boolean>;
 type Question = keyof typeof QUESTIONS;
 
@@ -45,6 +46,7 @@ const row = (fields: Partial<Phase.AttachmentRow>): Phase.AttachmentRow => ({
   closing_hook: null,
   layout_failed: null,
   layout_opened: 0,
+  root: null,
   ...fields,
 });
 
@@ -145,20 +147,32 @@ const ROWS: ReadonlyArray<Row> = [
   {
     name: "#521: a wrapper claimed it, so the watch follows the wrapper until the TUI runs",
     snapshot: snap({ status: "opening" }, wrapperLease),
-    yes: ["claimable", "claimed", "opened", "watchedAfterRestart"],
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "mayRunTui"],
     watches: { pid: 42, processStart: "wrapper-start" },
   },
   {
     name: "#495: a running TUI closes with its block, and the watch follows the TUI",
     snapshot: snap({ status: "running", block: "b1" }, tuiLease),
-    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "closesWithBlock"],
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "closesWithBlock", "mayRunTui"],
     watches: { pid: 43, processStart: "tui-start" },
   },
   {
     name: "#495: a TUI already closing does not close again with its block",
     snapshot: snap({ status: "running", block: "b1", closing_by: "human" }, tuiLease),
-    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "closing"],
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "closing", "mayRunTui"],
     watches: { pid: 43, processStart: "tui-start" },
+  },
+  {
+    name: "#590: a wrapper claimed it from a recorded root, so upgrade keeps that build",
+    snapshot: snap({ status: "opening", root: "/builds/a" }, wrapperLease),
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "mayRunTui"],
+    watches: { pid: 42, processStart: "wrapper-start" },
+  },
+  {
+    name: "#590: a recorded root keeps its build even where nothing on the lease claims it",
+    snapshot: snap({ status: "opening", root: "/builds/a" }, handedOffLease),
+    yes: ["claimable", "mayRunTui"],
+    watches: { pid: 0, processStart: "" },
   },
   {
     name: "ADR-0012: a shared attach no process serves yet is not claimable",
@@ -184,7 +198,7 @@ const ROWS: ReadonlyArray<Row> = [
       },
       headlessLease,
     ),
-    yes: ["claimable", "claimed", "opened"],
+    yes: ["claimable", "claimed", "opened", "mayRunTui"],
     watches: { pid: 42, processStart: "wrapper-start" },
   },
   {
@@ -200,7 +214,7 @@ const ROWS: ReadonlyArray<Row> = [
       },
       headlessLease,
     ),
-    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "closesWithBlock"],
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "closesWithBlock", "mayRunTui"],
     watches: { pid: 43, processStart: "tui-start" },
   },
 ];
@@ -223,6 +237,13 @@ describe("the attach phase", () => {
       expect(Phase.waits(snapshot)).toBe(
         Phase.awaitsStart(snapshot) || Phase.awaitsWorkspace(snapshot),
       );
+    }
+  });
+
+  it("shows its status, or closing once its TUI is asked to close (#495)", () => {
+    for (const status of ["handoff", "opening", "running"] as const) {
+      expect(Phase.shownStatus(snap({ status }, undefined))).toBe(status);
+      expect(Phase.shownStatus(snap({ status, closing_by: "human" }, undefined))).toBe("closing");
     }
   });
 
