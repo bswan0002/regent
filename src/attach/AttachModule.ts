@@ -487,9 +487,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   /**
    * Work that waits for the live adapter of a running attach: a continuation for the turn the
    * attach cut off, or else the Messages waiting in the inbox. The caller has staged the running
-   * attach and its adapter, and says which go-live this is: `attach-started-live`, an attach that
-   * starts with its adapter already registered, or `adapter-live`, an adapter that registers on a
-   * running attach and may take over from one that left mid-turn (#284).
+   * attach and its adapter.
    */
   const onceLive = Effect.fn("AttachModule.onceLive")(function* (
     commandId: string,
@@ -509,11 +507,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         return continued.effects;
       }
     }
-    // The inbox decides whether what waits is due (`../headless/due.ts`): a TUI Regent can't
-    // steer gets nothing while its turn runs (#553), and any other adapter queues the prompt
-    // behind the turn. An adapter reconnecting after a daemon restart lands here mid-turn:
-    // recovery reads a Stop lost meanwhile from the transcript, settles what is under way, and
-    // that delivers (`../headless/attachedRecovery.ts`, #560, #633).
+    // An adapter reconnecting after a daemon restart lands here mid-turn: recovery's check
+    // delivers once the turn and what is under way settle (`../headless/attachedRecovery.ts`).
     const next = yield* inbox.deliver(commandId, row.thread_id, { cause });
     yield* stage([...(continuing ? [newEvent(AttachContinued, {})] : []), ...next.events]);
     return next.effects;

@@ -107,7 +107,6 @@ export interface AttachedRecoveryOptions {
   readonly decisions: Decisions.Decisions;
   readonly ledger: TurnLedger;
   readonly harnesses: HarnessRegistry;
-  /** Answers whether a Thread's TUI takes one delivery at a time, and only while idle (#553). */
   readonly inbox: Pick<Inbox, "holdsOneWhileIdle">;
   /** Where the Thread's harness keeps its transcript, with the env its launches get. */
   readonly transcriptSpec: (thread: ThreadRow) => Effect.Effect<TranscriptSpec | undefined>;
