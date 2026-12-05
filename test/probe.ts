@@ -41,7 +41,7 @@ const StartPayload = Schema.Struct({
   poison: Schema.optionalKey(Schema.Boolean),
   /** The effect never finishes its first attempt. */
   hang: Schema.optionalKey(Schema.Boolean),
-  /** The command also cancels the Thread's unsettled effects. */
+  /** The command also cancels the Thread's pending effects. */
   cancelOthers: Schema.optionalKey(Schema.Boolean),
   /** The effect is a timer: it runs no sooner than this. */
   delayMs: Schema.optionalKey(Schema.Number),
@@ -190,7 +190,7 @@ export const makeProbe = () => {
                     },
                   ],
                   ...(payload.cancelOthers === true
-                    ? { cancelUnsettledEffects: { reason: "Superseded." } }
+                    ? { cancelPendingEffects: { reason: "Superseded." } }
                     : {}),
                   result: { started: payload.key },
                 }),
@@ -239,7 +239,7 @@ export const makeProbe = () => {
         ),
         "probe.cancel": command(Schema.Struct({}), () =>
           stage([newEvent(ProbeCancelled, {})]).pipe(
-            Effect.as({ cancelUnsettledEffects: { reason: "Probe cancelled." } }),
+            Effect.as({ cancelPendingEffects: { reason: "Probe cancelled." } }),
           ),
         ),
       },

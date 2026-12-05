@@ -5,7 +5,7 @@
  * t3code has no counterpart for unique names or name resolution (prior-art comment on #1,
  * section 5), so those follow #1's "Thread record". Archive follows t3code's order
  * (`apps/server/src/orchestration-v2/Orchestrator.ts:4704-4747`, commit 73c1866): refuse an already archived Thread, cancel
- * its unsettled effects in the same transaction, and refuse later commands on it. The archive
+ * its pending effects in the same transaction, and refuse later commands on it. The archive
  * decider also calls headless's `archiveContribution` to cancel deliveries, fail the inbox, and
  * stop the process (ticket #4), so this module depends on headless openly (ticket #27). It refuses
  * an attached Thread, or one being attached (#9). It fails the open Requests the Thread was to
@@ -1776,7 +1776,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             return {
               effects,
               // Its Replies and failures still reach their requesters.
-              cancelUnsettledEffects: {
+              cancelPendingEffects: {
                 reason: "Thread archived.",
                 threadIds: ids,
                 // A workspace being made finishes, so its cleanup sees all of it (#53), and so

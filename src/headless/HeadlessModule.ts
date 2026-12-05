@@ -15,7 +15,7 @@
  *   recorded on the Message and shown by `show` and `peek`.
  * - Effect ids derive from the command, and a deliver effect that finds its delivery already
  *   handled does nothing, so a re-run never prompts twice.
- * - Archive cancels the Thread's unsettled effects (amendment 2) and stops its process.
+ * - Archive cancels the Thread's pending effects (amendment 2) and stops its process.
  *   `thread.archive`'s decider calls `archiveContribution` and commits its events and effects
  *   in the archive's own transaction, as t3code's `dispatchThreadMutation` calls per-concern
  *   helpers (`Orchestrator.ts:5904-6075`).
@@ -45,7 +45,7 @@
  * (`O2/Orchestrator.ts:3653-3790`, `O2/EffectWorker.ts:399-480`). Deviations:
  * - t3code re-dispatches a declined steer as a new queued run with a derived command id; regent
  *   puts its Messages back in the inbox, where they go out with the next delivery.
- * - An interrupt-mode send does not cancel the Thread's unsettled effects (amendment 2). The
+ * - An interrupt-mode send does not cancel the Thread's pending effects (amendment 2). The
  *   worker runs a Thread's effects in order, so a steer or delivery ahead of the interrupt
  *   runs first, and the interrupt's `clear_queue` (pi) or the turn's end (Claude) settles it.
  *   Cancelling a running deliver effect could requeue Messages the harness already accepted.
@@ -1142,7 +1142,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ...(waiting.length === 0
         ? {}
         : {
-            cancelUnsettledEffects: {
+            cancelPendingEffects: {
               effectTypes: [HEADLESS_DELIVER_EFFECT, HEADLESS_STEER_EFFECT],
               pendingOnly: true,
               reason: "Its Thread's process exited, and what it was sent is being settled.",

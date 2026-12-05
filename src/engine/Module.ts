@@ -119,7 +119,7 @@ export interface Decision<Result = never> {
    * Cancels the target Thread's pending and running effects in the same transaction
    * (t3code `cancelUnsettledEffects`). Omit `effectTypes` to cancel every type.
    */
-  readonly cancelUnsettledEffects?: {
+  readonly cancelPendingEffects?: {
     readonly effectTypes?: ReadonlyArray<string>;
     /** The Threads whose effects to cancel, when not only the command's (a cascade, #50). */
     readonly threadIds?: ReadonlyArray<string>;

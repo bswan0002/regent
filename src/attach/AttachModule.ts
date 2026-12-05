@@ -6,7 +6,7 @@
  * 1. `thread.attach` refuses an agent's attach of a Thread that is not its descendant, or while the
  *    agent is not attached itself (#160), and any attach of an archived Thread. It focuses the block
  *    of one already attached, and
- *    otherwise records the attach, cancels the Thread's unsettled effects (amendment 2), and
+ *    otherwise records the attach, cancels the Thread's pending effects (amendment 2), and
  *    asks the headless module to yield: interrupt a running turn at its next tool boundary, then
  *    stop the process and wait for its exit. A Thread whose TUI cannot make its session, and
  *    whose headless start is pending, is attached once that start has made one
@@ -678,7 +678,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       // A pre-start hook that asked for this attach finishes first (`HooksModule`), the
       // after-start effect that asked for this handoff is still running, and a Request's stall
       // watch and a delayed Message's timer (#388) outlast the handoff.
-      cancelUnsettledEffects: {
+      cancelPendingEffects: {
         reason: "The Thread is being attached.",
         spareEffectTypes: [
           HOOK_RUN_EFFECT,

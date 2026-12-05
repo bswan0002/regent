@@ -51,8 +51,8 @@ export interface StoppedThread {
 
 export interface StopCascade {
   readonly effects: ReadonlyArray<NewEffect>;
-  /** For the decision's `cancelUnsettledEffects`. */
-  readonly cancelUnsettledEffects: {
+  /** For the decision's `cancelPendingEffects`. */
+  readonly cancelPendingEffects: {
     readonly threadIds: ReadonlyArray<string>;
     readonly effectTypes: ReadonlyArray<string>;
     readonly pendingOnly: true;
@@ -171,7 +171,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
 
   return {
     effects,
-    cancelUnsettledEffects: {
+    cancelPendingEffects: {
       threadIds: order.map(({ thread }) => thread.thread_id),
       effectTypes: STOP_CANCELS_EFFECTS,
       pendingOnly: true,
