@@ -33,7 +33,7 @@ import {
   AttentionOpened,
   AttentionResolved,
   combine,
-  type JoinedThread,
+  type JoinedThreadName,
   openAttention,
   listItems,
   resolveAttention,
@@ -83,7 +83,7 @@ type HumanMessageRow = {
   readonly body: string;
   readonly created_at: number;
   readonly read_at: number | null;
-} & JoinedThread;
+} & JoinedThreadName;
 
 const iso = (millis: number | null) =>
   millis === null ? null : DateTime.formatIso(DateTime.makeUnsafe(millis));

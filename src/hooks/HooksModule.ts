@@ -42,7 +42,8 @@ import * as SqlClient from "effect/sql/SqlClient";
 import {
   AttentionOpened,
   type AttentionRow,
-  type JoinedThread,
+  joinedItemView,
+  type JoinedThreadName,
   openAttention,
   resolveAttention,
   toItemView,
@@ -396,8 +397,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     const archived =
       run.event === "pre-start" &&
       built._tag === "Success" &&
-      (built.success.payload.thread as { readonly archivedAt?: unknown } | null)?.archivedAt !=
-        null;
+      run.threadId !== null &&
+      Row.isArchived(yield* Row.readThread(sql, run.threadId));
     const outcome = archived
       ? { ok: true as const }
       : built._tag === "Failure"
@@ -560,7 +561,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         AttentionOpened,
         Effect.fn("HooksModule.attentionOpened")(function* (event, cause) {
           const { itemId, requestId } = event.payload;
-          const rows = yield* sql<AttentionRow & JoinedThread>`
+          const rows = yield* sql<AttentionRow & JoinedThreadName>`
           SELECT a.*, t.project, t.name FROM attention_items a
           LEFT JOIN threads t ON t.thread_id = a.thread_id
           WHERE a.item_id = ${itemId}
@@ -572,7 +573,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
           const aboutHooks = row.kind === "hook-failed" || row.kind === "hook-chain";
           return yield* hooksFor("post-attention", row.thread_id, event, cause, {
             data: {
-              attention: toItemView(row, row.project === null ? null : qualifiedName(row)),
+              attention: joinedItemView(row),
               ...(requestId === undefined ? {} : { requestId }),
             },
             maxDepth: aboutHooks ? MAX_HOOK_DEPTH : Infinity,

@@ -217,25 +217,25 @@ export const toItemView = (row: AttentionRow, thread: string | null): AttentionI
 });
 
 /** A Thread's project and name through a left join: both null where it finds no Thread. */
-export type JoinedThread =
+export type JoinedThreadName =
   | { readonly project: string; readonly name: string }
   | { readonly project: null; readonly name: null };
+
+/** An item as a left join to its Thread found it: no Thread name where it found none. */
+export const joinedItemView = (row: AttentionRow & JoinedThreadName): AttentionItemView =>
+  toItemView(row, row.project === null ? null : qualifiedName(row));
 
 /**
  * Every open item, or with `all` every item, oldest first: what `regent attention` lists and the
  * fleet's footer counts.
  */
 export const listItems = (sql: SqlClient.SqlClient, all = false) =>
-  sql<AttentionRow & JoinedThread>`
+  sql<AttentionRow & JoinedThreadName>`
     SELECT a.*, t.project, t.name FROM attention_items a
     LEFT JOIN threads t ON t.thread_id = a.thread_id
     WHERE ${all ? 1 : 0} = 1 OR a.resolved_at IS NULL
     ORDER BY a.created_at, a.rowid
-  `.pipe(
-    Effect.map((rows) =>
-      rows.map((row) => toItemView(row, row.project === null ? null : qualifiedName(row))),
-    ),
-  );
+  `.pipe(Effect.map((rows) => rows.map(joinedItemView)));
 
 export interface OpenAttention {
   readonly kind: AttentionKind;
