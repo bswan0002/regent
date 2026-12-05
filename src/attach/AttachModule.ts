@@ -348,8 +348,19 @@ const AttachStartSettled = commandOperation(ATTACH_START_SETTLED, {
   payload: AttachIdPayload,
   result: Schema.NullOr(DetachResult),
 });
+const AdapterLivePayload = Schema.Struct({
+  ...AdapterPayload.fields,
+  /**
+   * The adapter reconnected without a daemon restart, and these deliveries its dropped connection
+   * was given never reached its harness (`AdapterHub`, #650).
+   */
+  lost: Schema.optionalKey(Schema.Array(Schema.String)),
+});
 /** The adapter of an attached Thread registered, or went away. */
-const AdapterLive = commandOperation(ADAPTER_LIVE, { payload: AdapterPayload, result: NoResult });
+const AdapterLive = commandOperation(ADAPTER_LIVE, {
+  payload: AdapterLivePayload,
+  result: NoResult,
+});
 const AdapterGone = commandOperation(ADAPTER_GONE, { payload: AdapterPayload, result: NoResult });
 
 /**
@@ -492,7 +503,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const onceLive = Effect.fn("AttachModule.onceLive")(function* (
     commandId: string,
     row: Phase.AttachmentRow,
-    cause: "attach-started-live" | "adapter-live",
+    cause: "attach-started-live" | "adapter-live" | "adapter-reconnected",
   ) {
     const continuing = row.cut_turn_id !== null && row.continued === 0;
     if (continuing) {
@@ -1310,10 +1321,25 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined) return {};
           yield* stage([newEvent(AttachAdapter, { connection: payload.connection })]);
-          if (row.status !== "running" || row.adapter !== null) return {};
+          if (row.status !== "running") return {};
+          // What the adapter's dropped connection lost goes back to the inbox, ahead of what
+          // arrived since, and out again through this connection (#650).
+          const lost =
+            payload.lost === undefined
+              ? undefined
+              : yield* inbox.requeue("input-dropped", payload.lost);
+          if (lost !== undefined) yield* stage(lost.events);
+          const settled = lost !== undefined && lost.deliveryIds.size > 0;
+          if (row.adapter !== null && !settled) return {};
           // This adapter may take over from one that left mid-turn (a pi session switch), whose
           // steer can still be under way (#284).
-          return { effects: yield* onceLive(commandId, row, "adapter-live") };
+          return {
+            effects: yield* onceLive(
+              commandId,
+              row,
+              payload.lost === undefined ? "adapter-live" : "adapter-reconnected",
+            ),
+          };
         }),
       ),
       [ADAPTER_GONE]: command(AdapterGone, ({ threadId, payload }) =>
@@ -1759,24 +1785,27 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       // The adapter of an attached Thread's TUI registers here, and gets its deliveries.
       [ADAPTER_DELIVERIES]: stream(
         AdapterDeliveries,
-        ({ from }) =>
+        (input) =>
           Effect.gen(function* () {
-            const thread = yield* authenticateAgent(sql, from);
+            const thread = yield* authenticateAgent(sql, input.from);
             const row = (yield* phases.snapshot(thread.thread_id))?.attachRow;
             if (row === undefined) {
               return yield* reject(
                 `${qualifiedName(thread)} is not attached, so its adapter gets no deliveries.`,
               );
             }
-            const frames = yield* options.adapters.register(thread.thread_id);
+            const { frames, lost } = yield* options.adapters.register(
+              thread.thread_id,
+              input.pushed,
+            );
             const connection = SecureRandom.uuidV4Unsafe();
-            const report = (type: string) =>
+            const report = (type: string, reported: { readonly lost?: ReadonlyArray<string> }) =>
               engine
                 .dispatch({
                   commandId: `${type}:${connection}`,
                   type,
                   threadId: thread.thread_id,
-                  payload: { attachId: row.attach_id, connection },
+                  payload: { attachId: row.attach_id, connection, ...reported },
                 })
                 .pipe(
                   Effect.catchCause((cause) =>
@@ -1786,8 +1815,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                     }),
                   ),
                 );
-            yield* Effect.addFinalizer(() => report(ADAPTER_GONE));
-            yield* report(ADAPTER_LIVE);
+            yield* Effect.addFinalizer(() => report(ADAPTER_GONE, {}));
+            yield* report(ADAPTER_LIVE, lost === undefined ? {} : { lost });
             return frames;
           }),
         // The hub's unbounded queue waits for the reader instead of dropping: a delivery dropped

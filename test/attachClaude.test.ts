@@ -16,6 +16,7 @@ import { type ChannelPush, channelPrompt, claudeSession, startChannel } from "./
 import { failingSends } from "./failingSends.ts";
 import { rejected, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
+import { socketProxy } from "./socketProxy.ts";
 import { deliveriesCheck } from "../src/doctor/doctor.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 
@@ -1216,7 +1217,7 @@ describe("regent doctor, for a delivery an attached Claude TUI was handed and no
         id: "deliveries",
         status: "fail",
         summary: expect.stringMatching(
-          /^Each of alpha\/.+ \(1 delivery, 1 Message, sent .+\) holds/,
+          /^Each of alpha\/.+ \(delivery \S+; 1 Message, sent .+\) holds/,
         ),
         fix: expect.stringMatching(/^regent doctor --fix/),
       });
@@ -1237,6 +1238,134 @@ describe("regent doctor, for a delivery an attached Claude TUI was handed and no
       expect(yield* status("Then the docs.")).toBe("delivered");
       expect((yield* regent.show(thread.id)).attach).toMatchObject({ status: "running" });
       expect((yield* deliveriesCheck(socketPath, false))[0]).toMatchObject({ status: "ok" });
+    }).pipe(Effect.scoped),
+  );
+});
+
+// #650: an adapter that reconnected without a restart left what waited behind a delivery its
+// dropped connection may have lost, until `regent doctor --fix`.
+describe("A Claude channel server that reconnects without a daemon restart", () => {
+  /**
+   * An attached Thread whose idle TUI's channel server reaches the daemon through a proxy that
+   * can cut its connection. Its hooks reach the daemon directly.
+   */
+  const attachedThroughProxy = Effect.gen(function* () {
+    const fixture = yield* setupClaude();
+    const {
+      idleThread,
+      runWrapper,
+      startAdapter,
+      transcripts,
+      world: { regent, verbs, layout, socketPath },
+    } = fixture;
+    const { thread } = yield* idleThread;
+    const before = layout.opens.length;
+    yield* verbs.human.attach({ thread: { ref: thread.id } });
+    yield* layout.opened(before + 1);
+    const { wrapper } = yield* runWrapper;
+    const sessionId = (yield* regent.show(thread.id)).session.current as string;
+    const env = { ...wrapper.env, CLAUDE_CODE_SESSION_ID: sessionId };
+    const proxy = yield* socketProxy(socketPath);
+    const channel = yield* startAdapter(thread.id, { ...env, REGENT_SOCKET: proxy.path });
+    const session = claudeSession({ env, sessionId, dir: transcripts });
+    const message = (body: string) =>
+      regent
+        .show(thread.id)
+        .pipe(
+          Effect.map(
+            (detail) => detail.recentMessages.find((candidate) => candidate.body === body)?.status,
+          ),
+        );
+
+    /**
+     * Sends A, whose frame the connection is cut at, and then B, once the daemon has seen the
+     * adapter go; then lets the channel server reconnect.
+     */
+    const cutAtA = (forward: boolean) =>
+      Effect.gen(function* () {
+        proxy.cutAtNext({ forward });
+        yield* verbs.human.send({ to: { ref: thread.id }, body: "Check the build." });
+        yield* fixture.world.drain();
+        yield* waitOutsideDaemon("the proxy cuts the channel server's connection at A", proxy.cut);
+        if (forward) {
+          yield* waitOutsideDaemon(
+            "the channel server pushes A to Claude Code",
+            () => channel.pushes.length === 1,
+          );
+        }
+        yield* readOutsideDaemon(
+          "the daemon sees the channel server's connection close",
+          regent.show(thread.id),
+          (detail) => detail.attach?.adapter === false,
+        );
+        expect(yield* message("Check the build.")).toBe("delivering");
+        const queued = yield* verbs.human.send({ to: { ref: thread.id }, body: "Then the docs." });
+        expect(queued.sent).toMatchObject({ outcome: "queued" });
+        yield* fixture.world.drain();
+        // Nothing reaches Claude Code while the channel server is away, A's push aside.
+        expect(channel.pushes).toHaveLength(forward ? 1 : 0);
+        proxy.release();
+        yield* readOutsideDaemon(
+          "the channel server reconnects, after its real-time backoff",
+          regent.show(thread.id),
+          (detail) => detail.attach?.adapter === true,
+        );
+        yield* fixture.world.drain();
+      });
+
+    return { ...fixture, thread, channel, session, message, cutAtA };
+  });
+
+  it.effect("sends A again, then B, when the dropped connection lost A", () =>
+    Effect.gen(function* () {
+      const {
+        channel,
+        session,
+        message,
+        cutAtA,
+        world: { drain },
+      } = yield* attachedThroughProxy;
+      yield* cutAtA(false);
+      yield* waitOutsideDaemon(
+        "the channel server pushes A again, and B, to Claude Code",
+        () => channel.pushes.length === 1,
+      );
+      expect(channel.pushes[0]!.content).toMatch(/Check the build\.[\s\S]*Then the docs\./);
+      yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
+      yield* drain();
+      expect(yield* message("Check the build.")).toBe("delivered");
+      expect(yield* message("Then the docs.")).toBe("delivered");
+      expect(channel.pushes).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds B behind A, and sends nothing again, when Claude Code got A", () =>
+    Effect.gen(function* () {
+      const {
+        channel,
+        session,
+        message,
+        cutAtA,
+        world: { drain },
+      } = yield* attachedThroughProxy;
+      yield* cutAtA(true);
+      expect(channel.pushes).toHaveLength(1);
+      expect(channel.pushes[0]!.content).toContain("Check the build.");
+      expect(yield* message("Then the docs.")).toBe("pending");
+
+      // Claude Code's turn takes A, and its end sends B.
+      yield* session.prompt("p2", channelPrompt(channel.pushes[0]!), "peer");
+      yield* drain();
+      expect(yield* message("Check the build.")).toBe("delivered");
+      expect(channel.pushes).toHaveLength(1);
+      yield* session.stop("p2", "The build is green.");
+      yield* drain();
+      yield* waitOutsideDaemon(
+        "the channel server pushes B to Claude Code",
+        () => channel.pushes.length === 2,
+      );
+      expect(channel.pushes[1]!.content).toContain("Then the docs.");
+      expect(channel.pushes[1]!.content).not.toContain("Check the build.");
     }).pipe(Effect.scoped),
   );
 });

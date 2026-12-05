@@ -103,6 +103,11 @@ export const DUE_CAUSES = {
     why: "An adapter registered on a running attach: the first go-live, a reconnect after a restart, or a takeover after a pi session switch, whose steer can still be under way. A TUI that takes one at a time gets nothing while its turn runs, nor past a delivery the restart's check has yet to settle.",
     tickets: ["#284", "#553", "#633"],
   },
+  "adapter-reconnected": {
+    rule: "one-while-idle",
+    why: "An adapter reconnected without a restart and said which delivery it last handed its TUI: what its dropped connection lost went back to the inbox first, to go again ahead of what waits. A TUI that takes one at a time gets nothing while its turn runs, nor past a delivery it was handed and no turn has taken yet.",
+    tickets: ["#650"],
+  },
   "attach-called-off": {
     rule: "behind-turn",
     why: "An attach was called off before its headless turn stopped: the Thread never left headless, and its process queues the prompt behind the turn that still runs.",

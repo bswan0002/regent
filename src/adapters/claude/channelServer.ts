@@ -134,11 +134,21 @@ export const makeChannelServer = (
   });
 
   /**
+   * The last delivery handed to Claude Code. It outlives a lost connection to the daemon, so the
+   * reconnect reports it, and the daemon settles what the lost connection dropped (#650).
+   */
+  let handed: string | null = null;
+
+  /**
    * Pushes a delivery to Claude Code. Interrupts never come: an attached TUI cannot be stopped.
-   * The headline goes first, since the transcript shows only the first line (#504).
+   * The headline goes first, since the transcript shows only the first line (#504). A push counts
+   * as handed from when it goes to the stdio transport, so a reconnect during the write does not
+   * call it lost and push it twice; a write that fails takes it back.
    */
   const onFrame = (frame: AdapterFrame) => {
     if (frame.type !== "deliver") return;
+    const before = handed;
+    handed = frame.deliveryId;
     const content =
       frame.headline === undefined ? frame.prompt : `${frame.headline}\n\n${frame.prompt}`;
     server
@@ -147,7 +157,10 @@ export const makeChannelServer = (
         // Meta keys may hold letters, digits, and underscores only.
         params: { content, meta: { delivery_id: frame.deliveryId } },
       })
-      .catch((error: unknown) => log(`a delivery was not pushed: ${String(error)}`));
+      .catch((error: unknown) => {
+        if (handed === frame.deliveryId) handed = before;
+        log(`a delivery was not pushed: ${String(error)}`);
+      });
   };
 
   const attached = link !== undefined && (env.REGENT_HEADLESS ?? "") === "";
@@ -156,13 +169,15 @@ export const makeChannelServer = (
     // Claude Code reads channel notifications only once it has initialized the server.
     server.oninitialized = () => {
       listening ??= Effect.runFork(
-        link.listen(onFrame).pipe(
-          Effect.andThen(
-            Effect.sync(() => {
-              log("a newer adapter for the Thread took over");
-            }),
+        link
+          .listen(onFrame, () => handed)
+          .pipe(
+            Effect.andThen(
+              Effect.sync(() => {
+                log("a newer adapter for the Thread took over");
+              }),
+            ),
           ),
-        ),
       );
     };
   }

@@ -1,6 +1,6 @@
 /** The attach module's operations that clients call (`engine/Operation.ts`). */
 import * as Schema from "effect/Schema";
-import { AdapterFrame } from "../adapters/AdapterHub.ts";
+import { AdapterFrame, Pushed } from "../adapters/AdapterHub.ts";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { HookPrincipal } from "../engine/Module.ts";
 import {
@@ -324,9 +324,14 @@ export const AttachExited = commandOperation(ATTACH_EXITED, {
 
 /**
  * An attached Thread's adapter registers here and gets its deliveries, every one: a reader that
- * falls behind gets them late, never a `dropped` marker in their place (#107).
+ * falls behind gets them late, never a `dropped` marker in their place (#107). An adapter that
+ * takes one delivery at a time says which it handed on last (`pushed`), so its reconnect settles
+ * what the dropped connection lost (#650).
  */
 export const AdapterDeliveries = streamOperation(ADAPTER_DELIVERIES, {
-  input: Schema.Struct({ from: AgentCredentials }),
+  input: Schema.Struct({
+    from: AgentCredentials,
+    pushed: Schema.optionalKey(Pushed),
+  }),
   event: AdapterFrame,
 });
