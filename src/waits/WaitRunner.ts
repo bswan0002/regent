@@ -11,7 +11,6 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { WaitEnding as WaitEndingSchema } from "./waits.ts";
@@ -71,8 +70,18 @@ export interface WaitRunner {
 const TAIL_LINES = 20;
 /** The most of the log's end read for the tail. */
 const TAIL_BYTES = 16_384;
-/** How often a pid this process did not spawn is checked, after a replay. */
-const PID_POLL = Duration.seconds(1);
+/** How often a pid this process did not spawn is checked, after a restart or a replay. */
+const PID_POLL_MS = 1_000;
+
+/**
+ * A pause on the wall clock, not the daemon's `Clock`: the process it waits on runs in real time,
+ * and a test's TestClock, which nothing advances for a forked watch, must not hold it still.
+ */
+const pidPollPause = Effect.callback<void>((resume) => {
+  // @effect-diagnostics-next-line globalTimersInEffect:off -- Wall-clock on purpose, as the doc above says.
+  const timer = setTimeout(() => resume(Effect.void), PID_POLL_MS);
+  return Effect.sync(() => clearTimeout(timer));
+});
 
 /**
  * Runs as `sh -c WRAPPER regent-wait <status file> <command> <args…>`. `env` runs the command as
@@ -123,6 +132,29 @@ const alive = (pid: number) => {
     return true;
   } catch (error) {
     return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+/**
+ * Whether the live process `pid` is still this wait's wrapper, whose argv names the wait's status
+ * file. A daemon that was down while the command ended may find its pid reused by another
+ * process (#717): that process is no wait's, so the watch must not wait on it. This checks the
+ * recorded pid; it never looks a process up by name (AGENTS.md).
+ */
+const runsWait = (pid: number, statusPath: string) => {
+  try {
+    const args = NodeChildProcess.execFileSync(
+      "/bin/ps",
+      ["-ww", "-o", "args=", "-p", String(pid)],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    );
+    return args.includes(statusPath);
+  } catch {
+    // `ps` exits 1 when the pid is gone; any other failure keeps the pid's own word.
+    return alive(pid);
   }
 };
 
@@ -203,7 +235,10 @@ export const makeProcessWaitRunner = (): WaitRunner => {
     const child = children.get(wait.waitId);
     if (child === undefined) {
       return Effect.gen(function* () {
-        while (alive(wait.pid)) yield* Effect.sleep(PID_POLL);
+        // A pid another process has taken since is as gone as the wait's own.
+        if (alive(wait.pid) && runsWait(wait.pid, waitFiles(wait.dir).status)) {
+          while (alive(wait.pid)) yield* pidPollPause;
+        }
         return { signal: null as NodeJS.Signals | null };
       });
     }
