@@ -147,3 +147,113 @@ describe("a wait", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+describe("a wait's timeout (#715)", () => {
+  /** The prompt that last woke Thread `a`, in whichever process took the wake. */
+  const lastPrompt = (
+    world: {
+      readonly pi: {
+        readonly processes: ReadonlyArray<{
+          readonly spec: { readonly threadId: string };
+          readonly prompts: ReadonlyArray<string>;
+        }>;
+      };
+    },
+    threadId: string,
+  ) => world.pi.processes.findLast((p) => p.spec.threadId === threadId)!.prompts.at(-1);
+
+  it.effect(
+    "kills the command's process group after 2 hours, and wakes the Thread with how it ended",
+    () =>
+      Effect.gen(function* () {
+        const { world, a, process, link } = yield* agentInTurn();
+        const started = yield* link.wait({ command: ["gh", "pr", "checks", "12", "--watch"] });
+        const waitId = field(started.text, "wait_id")!;
+        yield* process.endTurn("completed", "Waiting on CI.");
+        yield* process.handled;
+        yield* world.drain();
+        const { pid } = world.waits.runs[0]!;
+
+        yield* TestClock.adjust(Duration.minutes(119));
+        yield* world.drain();
+        expect(world.waits.kills).toEqual([]);
+
+        world.waits.output(waitId, "pending checks: 3\nstill waiting");
+        yield* world.drain({ advance: true });
+        // Only the group of the pid its start captured.
+        expect(world.waits.kills).toEqual([
+          { waitId, pid, dir: NodePath.join(world.stateDir, "waits", waitId) },
+        ]);
+        // The watch heard the command die, but the end is the timeout's.
+        expect(lastPrompt(world, a.id)).toBe(
+          [
+            `[regent: Your wait ${waitId} ended. \`gh pr checks 12 --watch\` timed out after 2h 0m, so Regent killed it and every process it started.]`,
+            "The end of its output:\npending checks: 3\nstill waiting",
+            `Its full output is in ${field(started.text, "log")}.`,
+          ].join("\n\n"),
+        );
+        expect((yield* world.regent.show(a.id)).recentMessages[0]).toMatchObject({
+          id: `wait:${waitId}`,
+          outcome: "woke",
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes its length from the tool's timeout input", () =>
+    Effect.gen(function* () {
+      const { world, a, process, link } = yield* agentInTurn();
+      const waitId = field(
+        (yield* link.wait({ command: ["make"], timeout: "1h30m" })).text,
+        "wait_id",
+      )!;
+      yield* process.endTurn("completed", "Building.");
+      yield* process.handled;
+      yield* world.drain();
+
+      yield* TestClock.adjust(Duration.minutes(89));
+      yield* world.drain();
+      expect(world.waits.kills).toEqual([]);
+      yield* world.drain({ advance: true });
+      expect(world.waits.kills.map((kill) => kill.waitId)).toEqual([waitId]);
+      expect(lastPrompt(world, a.id)).toContain(
+        "`make` timed out after 1h 30m, so Regent killed it",
+      );
+      expect(lastPrompt(world, a.id)).toContain("It wrote no output.");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a timeout that is not a duration, and starts nothing", () =>
+    Effect.gen(function* () {
+      const { world, link } = yield* agentInTurn();
+      for (const timeout of ["soon", "0s", "2 hours", "-1h", 30, ""]) {
+        const refused = yield* link.wait({ command: ["true"], timeout });
+        expect(refused.isError, JSON.stringify(timeout)).toBe(true);
+        expect(refused.text).toContain("timeout must be a duration such as 30s, 10m, 2h or 1h30m");
+      }
+      yield* world.drain();
+      expect(world.waits.runs).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("kills nothing for a wait whose command already ended", () =>
+    Effect.gen(function* () {
+      const { world, a, process, link } = yield* agentInTurn();
+      const waitId = field(
+        (yield* link.wait({ command: ["true"], timeout: "5m" })).text,
+        "wait_id",
+      )!;
+      yield* process.endTurn("completed", "Waiting.");
+      yield* process.handled;
+      yield* world.drain();
+      yield* world.waits.end(waitId, { code: 0 });
+      yield* world.drain({ advance: true });
+
+      expect(world.waits.kills).toEqual([]);
+      expect(lastPrompt(world, a.id)).toContain("`true` exited with code 0");
+      const fromWait = (yield* world.regent.show(a.id)).recentMessages.filter(
+        (message) => message.id === `wait:${waitId}`,
+      );
+      expect(fromWait).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+});

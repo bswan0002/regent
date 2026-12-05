@@ -35,7 +35,7 @@ import { hookEnv } from "../env.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { isLive, readThread } from "../threads/row.ts";
-import { WAIT_START, WaitStart } from "./operations.ts";
+import { DEFAULT_WAIT_TIMEOUT_MS, WAIT_START, WaitStart } from "./operations.ts";
 import { type WaitEnd, type WaitRunner, waitFiles } from "./WaitRunner.ts";
 import {
   commandOf,
@@ -50,6 +50,8 @@ import {
 } from "./waits.ts";
 
 const WAIT_SPAWN_EFFECT = "wait.spawn";
+/** A wait's timeout (#715): a durable outbox timer, so it survives a daemon restart. */
+const WAIT_TIMEOUT_EFFECT = "wait.timeout";
 const WAIT_SPAWNED = "wait.spawned";
 const WAIT_END = "wait.end";
 
@@ -90,9 +92,14 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   /** The waits this daemon watches now, so a replayed spawn does not watch one twice. */
   const watching = new Set<string>();
+  /**
+   * The waits Regent is killing now (`endByKilling`). Their watch hears the command die before
+   * the killer records why, so it leaves the end to the killer.
+   */
+  const killing = new Set<string>();
 
-  /** Records the end, retrying until it commits: the watch is the only one who knows it. */
-  const report = (row: WaitRow) => (end: WaitEnd) =>
+  /** Records the end, retrying until it commits. */
+  const record = (row: WaitRow, end: WaitEnd) =>
     engine
       .dispatch({
         commandId: `wait-end:${row.wait_id}`,
@@ -119,6 +126,29 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
         ),
         Effect.asVoid,
       );
+
+  /** The watch's report of the command's end: the watch is the only one who knows it. */
+  const report = (row: WaitRow) => (end: WaitEnd) =>
+    Effect.suspend(() => (killing.has(row.wait_id) ? Effect.void : record(row, end)));
+
+  /**
+   * Ends a wait by killing its whole process group, found by the pid its start captured, then
+   * records `ending`. One step for every end Regent forces: the timeout (#715) and cancel (#716).
+   * A wait not yet spawned has nothing to kill, and its spawn finds it ended.
+   */
+  const endByKilling = Effect.fn("WaitsModule.endByKilling")(function* (
+    row: WaitRow,
+    ending: typeof WaitEnding.Type,
+  ) {
+    killing.add(row.wait_id);
+    yield* Effect.gen(function* () {
+      const { tail } =
+        row.pid === null
+          ? { tail: "" }
+          : yield* options.runner.kill({ waitId: row.wait_id, pid: row.pid, dir: row.dir });
+      yield* record(row, { ending, tail });
+    }).pipe(Effect.ensuring(Effect.sync(() => killing.delete(row.wait_id))));
+  });
 
   /** Watches the wait's command in the daemon's scope, once per daemon. */
   const watch = (row: WaitRow, pid: number) =>
@@ -170,6 +200,12 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
     return undefined;
   });
 
+  const timeout = Effect.fn("WaitsModule.timeout")(function* (waitId: string, timeoutMs: number) {
+    const row = yield* waitById(sql, waitId);
+    if (row === undefined || row.ended_at !== null) return;
+    yield* endByKilling(row, { kind: "timed-out", timeoutMs });
+  });
+
   return {
     name: "waits",
     commands: {
@@ -192,6 +228,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
           const thread = yield* readThread(sql, threadId);
           if (!isLive(thread)) return yield* reject("The Thread is archived.");
           const waitId = `wait-${SecureRandom.uuidV4Unsafe()}`;
+          const timeoutMs = payload.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
           const dir = NodePath.join(stateDir, "waits", waitId);
           const files = waitFiles(dir);
           yield* stage([
@@ -211,6 +248,13 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
                 type: WAIT_SPAWN_EFFECT,
                 threadId: queueOf(threadId),
                 payload: { waitId },
+              },
+              {
+                id: `wait-timeout:${waitId}`,
+                type: WAIT_TIMEOUT_EFFECT,
+                threadId: queueOf(threadId),
+                payload: { waitId, timeoutMs },
+                delayMs: timeoutMs,
               },
             ],
             result: { waitId, logPath: files.log, next: START_NEXT },
@@ -289,6 +333,14 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
         processBound: false,
         execute: ({ payload }) => spawn(payload.waitId),
       }),
+      // Replay-safe: an ended wait is left be, and a kill of a group already gone is a no-op.
+      [WAIT_TIMEOUT_EFFECT]: effect(
+        Schema.Struct({ waitId: Schema.String, timeoutMs: Schema.Number }),
+        {
+          processBound: false,
+          execute: ({ payload }) => timeout(payload.waitId, payload.timeoutMs),
+        },
+      ),
     },
   };
 });

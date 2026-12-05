@@ -12,6 +12,8 @@ import { eventDefinition } from "../engine/Event.ts";
 export const WaitEnding = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("exited"), code: Schema.Number }),
   Schema.Struct({ kind: Schema.Literal("lost"), detail: Schema.String }),
+  /** It ran past its timeout, so Regent killed its process group (#715). */
+  Schema.Struct({ kind: Schema.Literal("timed-out"), timeoutMs: Schema.Number }),
 ]);
 
 export const WaitStarted = eventDefinition("wait.started", {
@@ -87,14 +89,17 @@ export const endingText = (end: {
   readonly tail: string;
   readonly logPath: string;
 }): string => {
+  const ran = durationText(end.durationMs);
   const how =
     end.ending.kind === "exited"
-      ? `exited with code ${end.ending.code}`
-      : `was lost: ${end.ending.detail}`;
+      ? `exited with code ${end.ending.code} after ${ran}`
+      : end.ending.kind === "timed-out"
+        ? `timed out after ${ran}, so Regent killed it and every process it started`
+        : `was lost after ${ran}. ${end.ending.detail.replace(/\.$/u, "")}`;
   const tail =
     end.tail.trim() === "" ? "It wrote no output." : `The end of its output:\n${end.tail}`;
   return [
-    `[regent: Your wait ${end.waitId} ended. \`${commandLine(end.command)}\` ${how} after ${durationText(end.durationMs)}.]`,
+    `[regent: Your wait ${end.waitId} ended. \`${commandLine(end.command)}\` ${how}.]`,
     tail,
     `Its full output is in ${end.logPath}.`,
   ].join("\n\n");

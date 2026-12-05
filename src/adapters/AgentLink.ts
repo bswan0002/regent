@@ -281,6 +281,11 @@ const WAIT_INPUT_SCHEMA = {
       description:
         'The command as an argv array, such as ["gh", "pr", "checks", "12", "--watch"]. For a pipeline or redirect, pass ["sh", "-c", "..."].',
     },
+    timeout: {
+      type: "string",
+      description:
+        "Optional. How long it may run, such as 30m, 2h or 1h30m; the default is 2h. When it runs longer, Regent kills it and every process it started, and wakes you.",
+    },
   },
   required: ["command"],
 } as const;
@@ -410,7 +415,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: WAIT_TOOL,
     label: "Regent wait",
     description:
-      "Hand Regent a command to run until it exits, such as a CI watch or a long build, instead of running it in the foreground. Returns a wait id at once. Regent runs it in your workspace with its output to a log; end your turn, and a Message wakes you when it exits, with its exit status, how long it ran, the end of its output, and the log's path.",
+      "Hand Regent a command to run until it exits, such as a CI watch or a long build, instead of running it in the foreground. Returns a wait id at once. Regent runs it in your workspace with its output to a log; end your turn, and a Message wakes you when it exits, with its exit status, how long it ran, the end of its output, and the log's path. It times out after 2h, or after `timeout`.",
     promptSnippet: "Run a long command in the background; its end wakes you",
     inputSchema: WAIT_INPUT_SCHEMA,
     readOnly: false,
@@ -1019,10 +1024,15 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         'regent_wait needs `command` as an array of strings, such as ["gh", "pr", "checks", "12", "--watch"].',
       );
     }
+    const timeout = args["timeout"];
+    const timeoutMs = typeof timeout === "string" ? parseAfter(timeout) : undefined;
+    if (timeout !== undefined && timeoutMs === undefined) {
+      return failed("timeout must be a duration such as 30s, 10m, 2h or 1h30m.");
+    }
     const sent = yield* verbs
       .command(
         WaitStart,
-        { command: argv },
+        { command: argv, ...(timeoutMs === undefined ? {} : { timeoutMs }) },
         {
           to: { own: "start a wait" },
           commandId: `agent:${options.threadId}:wait:${SecureRandom.uuidV4Unsafe()}`,

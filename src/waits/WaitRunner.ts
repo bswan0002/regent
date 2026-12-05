@@ -65,6 +65,13 @@ export interface WaitRunner {
     wait: WaitHandle,
     report: (end: WaitEnd) => Effect.Effect<void>,
   ) => Effect.Effect<void>;
+  /**
+   * Kills the wait's whole process group, found by the pid its start captured: SIGTERM, then
+   * SIGKILL if any of it is left after a grace period. Returns once the group is gone (or the
+   * SIGKILL is sent), with the last lines of its log. Ending a wait this way is #715's timeout
+   * and #716's cancel.
+   */
+  readonly kill: (wait: WaitHandle) => Effect.Effect<{ readonly tail: string }>;
 }
 
 /** How many lines of the log a wait's end carries. */
@@ -73,6 +80,10 @@ const TAIL_LINES = 20;
 const TAIL_BYTES = 16_384;
 /** How often a pid this process did not spawn is checked, after a replay. */
 const PID_POLL = Duration.seconds(1);
+/** How long a killed wait's process group has to exit after SIGTERM, before SIGKILL. */
+const KILL_GRACE = Duration.seconds(5);
+/** How often a killed process group is checked for its end. */
+const KILL_POLL = Duration.millis(50);
 
 /**
  * Runs as `sh -c WRAPPER regent-wait <status file> <command> <args…>`. `env` runs the command as
@@ -126,8 +137,27 @@ const alive = (pid: number) => {
   }
 };
 
+/**
+ * Signals the process group the pid leads. True when the signal was delivered, false when no
+ * process is left in the group. Only ever the captured pid's group (AGENTS.md).
+ */
+const signalGroup = (pid: number, signal: NodeJS.Signals | 0): boolean => {
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+export interface ProcessWaitRunnerOptions {
+  /** How long a killed group has after SIGTERM, before SIGKILL. */
+  readonly killGrace?: Duration.Input;
+}
+
 /** The process runner. Its children are kept so a watch of one it spawned hears its exit. */
-export const makeProcessWaitRunner = (): WaitRunner => {
+export const makeProcessWaitRunner = (options: ProcessWaitRunnerOptions = {}): WaitRunner => {
+  const killGrace = Duration.toMillis(Duration.fromInputUnsafe(options.killGrace ?? KILL_GRACE));
   const children = new Map<string, NodeChildProcess.ChildProcess>();
 
   const start: WaitRunner["start"] = (spawn) =>
@@ -234,5 +264,17 @@ export const makeProcessWaitRunner = (): WaitRunner => {
     yield* report({ ending, tail: readTail(files.log) });
   });
 
-  return { start, watch };
+  const kill: WaitRunner["kill"] = Effect.fn("WaitRunner.kill")(function* (wait) {
+    // A pid of 1 or less would signal far more than the wait: never.
+    if (wait.pid > 1 && signalGroup(wait.pid, "SIGTERM")) {
+      const polls = Math.ceil(killGrace / Duration.toMillis(KILL_POLL));
+      for (let poll = 0; poll < polls && signalGroup(wait.pid, 0); poll++) {
+        yield* Effect.sleep(KILL_POLL);
+      }
+      signalGroup(wait.pid, "SIGKILL");
+    }
+    return { tail: readTail(waitFiles(wait.dir).log) };
+  });
+
+  return { start, watch, kill };
 };
