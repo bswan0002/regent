@@ -15,12 +15,14 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
+import { openAttention, resolveAttention } from "../attention/attention.ts";
 import { command, CommandRejected, type ModuleFactory, stage } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import type { AdapterIdentity, Hello } from "../protocol.ts";
 import { authenticateAgent, holdsLeaseToken } from "./agentIdentity.ts";
 import { recordModel } from "../threads/modelRecorded.ts";
+import { readThread } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 
 const ADAPTER_CONNECTED = "adapter.connected";
 const ADAPTER_MISMATCH = "adapter.mismatch";
@@ -93,10 +95,7 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
             token: payload.token,
             session: payload.session,
           });
-          const thread = (yield* sql<{
-            readonly model: string | null;
-            readonly archived_at: number | null;
-          }>`SELECT model, archived_at FROM threads WHERE thread_id = ${threadId}`)[0];
+          const thread = yield* readThread(sql, threadId);
           yield* stage([
             ...(yield* resolveAttention(
               sql,
@@ -117,7 +116,8 @@ export const makeAdapterModule: ModuleFactory = Effect.gen(function* () {
               reason: "The adapter's token does not belong to the Thread's lease holder.",
             });
           }
-          const label = (yield* threadLabel(sql, threadId)) ?? threadId;
+          const thread = yield* readThread(sql, threadId);
+          const label = thread === undefined ? threadId : qualifiedName(thread);
           const raised = yield* openAttention(sql, commandId, now, {
             kind: "adapter-mismatch",
             threadId,

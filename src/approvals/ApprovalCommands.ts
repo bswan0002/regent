@@ -26,7 +26,7 @@ import {
   type QueryHandler,
   stage,
 } from "../engine/Module.ts";
-import { openAttention, resolveAttention, threadLabel } from "../attention/attention.ts";
+import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Reports from "../headless/reports.ts";
 import type * as Supervisor from "../headless/Supervisor.ts";
 import {
@@ -46,6 +46,8 @@ import {
 import { newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { APPROVAL_ANSWER, APPROVAL_GET, ApprovalAnswer, ApprovalGet } from "./operations.ts";
+import * as Row from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 
 /** The deliver effect reports whether the answer reached the process that asked. */
 const APPROVAL_SETTLE = "approval.settle";
@@ -100,10 +102,8 @@ export const makeApprovalCommands = (deps: {
             if (existing !== undefined) {
               return { result: { approvalId: existing.approval_id } };
             }
-            const thread = yield* sql<{ readonly archived_at: number | null }>`
-              SELECT archived_at FROM threads WHERE thread_id = ${threadId}
-            `;
-            if (thread[0] === undefined || thread[0].archived_at !== null) {
+            const thread = yield* Row.readThread(sql, threadId);
+            if (!Row.isLive(thread)) {
               return yield* reject("The Thread is unknown or archived.");
             }
             const lease = yield* sql<{ readonly generation: string }>`
@@ -113,7 +113,7 @@ export const makeApprovalCommands = (deps: {
               return yield* reject("Only the Thread's lease holder can ask for an approval.");
             }
             const approvalId = yield* newApprovalId(sql);
-            const label = (yield* threadLabel(sql, threadId)) ?? threadId;
+            const label = qualifiedName(thread);
             const call = describeCall(payload.tool, payload.input, payload.title ?? null);
             const raised = yield* openAttention(sql, commandId, now, {
               kind: "approval-pending",
@@ -166,7 +166,8 @@ export const makeApprovalCommands = (deps: {
           if (row.status !== "pending") {
             return yield* reject(`Approval ${approvalId} is ${STATUS_TEXT[row.status]}.`);
           }
-          const label = (yield* threadLabel(sql, row.thread_id)) ?? row.thread_id;
+          const thread = yield* Row.readThread(sql, row.thread_id);
+          const label = thread === undefined ? row.thread_id : qualifiedName(thread);
           const resolved = yield* resolveAttention(
             sql,
             { causeKeys: [pendingCause(approvalId)] },
