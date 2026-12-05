@@ -39,6 +39,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { connectOrStart } from "../client/ensureDaemon.ts";
+import * as Verbs from "../client/Verbs.ts";
 import { paneEnv } from "../env.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
 import { newToken } from "../headless/launchToken.ts";
@@ -115,13 +116,18 @@ export interface ClaimOptions {
   readonly block?: string | undefined;
 }
 
-/** Asks for the attach `--here`: it claims the Thread's pending attach, or starts its own. */
+/**
+ * Asks for the attach `--here`: it claims the Thread's pending attach, or starts its own. It goes
+ * on Verbs as the user, since `--here` is refused in any other shell (`cli/threads.ts`).
+ */
 const askHere = (daemon: DaemonClient.DaemonClient, threadId: string, origin: string | undefined) =>
-  daemon.dispatch(
-    ThreadAttach,
-    { here: true, ...(origin === undefined ? {} : { origin }) },
-    { threadId },
-  );
+  Verbs.make({ kind: "human" }, () => Effect.succeed(daemon))
+    .command(
+      ThreadAttach,
+      { here: true, ...(origin === undefined ? {} : { origin }) },
+      { to: { threadId } },
+    )
+    .pipe(Effect.map(({ result }) => result));
 
 /** Waits until the attach is ready for its TUI: the headless process has handed it off. */
 const awaitClaimable = (daemon: DaemonClient.DaemonClient, threadId: string, attachId: string) =>

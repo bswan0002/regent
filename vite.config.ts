@@ -207,6 +207,12 @@ export default defineConfig({
         rules: { "regent/no-em-dash-copy": "error", "regent/no-ben-in-copy": "error" },
       },
       {
+        // A client's code: Verbs (src/client) attaches the sender, and the daemon's side receives it.
+        files: ["src/**"],
+        excludeFiles: ["src/client/**", "src/daemon/**", "src/engine/**", "src/**/*Module.ts"],
+        rules: { "regent/sender-through-verbs": "error" },
+      },
+      {
         files: ["src/HostProcess.ts"],
         rules: { "regent/no-global-process-runtime": "off" },
       },

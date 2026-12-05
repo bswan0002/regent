@@ -1,7 +1,7 @@
 /**
  * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
  * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts` and every rule in `rules/` but
- * regent's own `no-ben-in-copy` are copied verbatim. The rules' tests keep t3code's cases but not
+ * regent's own `no-ben-in-copy` and `sender-through-verbs` are copied verbatim. The rules' tests keep t3code's cases but not
  * its harness (see below).
  *
  * Deviations from t3code, each with its reason:
@@ -10,7 +10,8 @@
  * - It is a folder in the one regent package, not a workspace package with its own package.json,
  *   tsconfig.json, and `test` script. Its dependency (`@oxlint/plugins`) is a root devDependency,
  *   the root `tsconfig.json` typechecks it, and the root `vp test` config runs its tests.
- * - It adds one rule of its own, `no-ben-in-copy` (#140): copy never names Ben.
+ * - It adds two rules of its own: `no-ben-in-copy` (#140), copy never names Ben; and
+ *   `sender-through-verbs` (#641), only Verbs attaches an agent's credentials.
  * - Rule tests run in-process through oxlint's `RuleTester` (`test/ruleTester.ts`, #297). t3code's
  *   `test/utils.ts` spawns oxlint once per case: here that was about 65 s of CI time, and it checked
  *   only the exit code and a regex over oxlint's text output. RuleTester checks each case's error
@@ -49,6 +50,7 @@ import noWallClockInTests from "./rules/no-wall-clock-in-tests.ts";
 import preferCatchTags from "./rules/prefer-catch-tags.ts";
 import preferEffectFn from "./rules/prefer-effect-fn.ts";
 import requireSuppressionReason from "./rules/require-suppression-reason.ts";
+import senderThroughVerbs from "./rules/sender-through-verbs.ts";
 
 export default definePlugin({
   meta: {
@@ -69,5 +71,6 @@ export default definePlugin({
     "prefer-catch-tags": preferCatchTags,
     "prefer-effect-fn": preferEffectFn,
     "require-suppression-reason": requireSuppressionReason,
+    "sender-through-verbs": senderThroughVerbs,
   },
 });

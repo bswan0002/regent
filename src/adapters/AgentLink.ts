@@ -554,6 +554,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       client: "adapter",
       ...(options.protocol === undefined ? {} : { protocol: options.protocol }),
       ...(options.build === undefined ? {} : { build: options.build }),
+      // oxlint-disable-next-line regent/sender-through-verbs -- the adapter's transport: its connection's hello proves the Thread the report and the stream speak for.
       adapter: {
         threadId: options.threadId,
         token: options.token,
@@ -600,21 +601,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return { ok: false as const, text: result.failure.message };
   });
 
-  /**
-   * Verbs binds these to what a tool sends for the agent (#624). The event report and the delivery
-   * stream read them here only as the adapter's transport.
-   */
-  const credentials = () => {
-    const session = options.session();
-    return session === undefined
-      ? undefined
-      : { threadId: options.threadId, token: options.token, session };
-  };
+  /** Verbs builds the agent's credentials and binds them to what a tool sends (#624, #641). */
+  const speaker = Verbs.agentSpeaker(options);
 
-  const verbs = Verbs.make(
-    { kind: "agent", threadId: options.threadId, credentials },
-    () => connected,
-  );
+  const verbs = Verbs.make(speaker, () => connected);
 
   /** A lost connection is dropped, to reopen next time. */
   const dropIfLost = (error: { readonly _tag: string }) =>
@@ -1024,10 +1014,12 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   });
 
   const report = Effect.fn("AgentLink.report")(function* (event: AdapterEvent, session?: string) {
-    const current = credentials();
+    // oxlint-disable-next-line regent/sender-through-verbs -- the adapter's transport: its event report proves the Thread itself, not as a tool's command.
+    const current = speaker.credentials();
     const from = current === undefined || session === undefined ? current : { ...current, session };
     if (from === undefined) return undefined;
     const sent = yield* call((daemon) =>
+      // oxlint-disable-next-line regent/sender-through-verbs -- the adapter's transport: the event report sends the credentials read above.
       daemon.dispatch(
         AdapterEventReport,
         { from, event },
@@ -1057,9 +1049,11 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     let backoff = LISTEN_BACKOFF_START_MS;
     while (true) {
       const link = yield* connection;
-      const from = credentials();
+      // oxlint-disable-next-line regent/sender-through-verbs -- the adapter's transport: the delivery stream is the adapter's own, not a tool's.
+      const from = speaker.credentials();
       if (link.state === "inert") return;
       if (link.state === "connected" && from !== undefined) {
+        // oxlint-disable-next-line regent/sender-through-verbs -- the adapter's transport: the delivery stream sends the credentials read above.
         const ended = yield* link.daemon.subscribe(AdapterDeliveries, { from }).pipe(
           Stream.runForEach((frame) => Effect.sync(() => onFrame(frame))),
           Effect.result,

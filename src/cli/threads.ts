@@ -376,11 +376,8 @@ const shellVerbs = Effect.gen(function* () {
   if (identity.kind === "refused") {
     return yield* new AgentShellRefused({ reason: identity.reason });
   }
-  return Verbs.make(
-    identity.kind === "agent"
-      ? { kind: "agent", threadId: identity.from.threadId, credentials: () => identity.from }
-      : identity,
-    (hello) => connectOrStart(host.paths, { client: "cli", ...hello }, host.launcher),
+  return Verbs.make(identity.kind === "agent" ? identity.speaker : identity, (hello) =>
+    connectOrStart(host.paths, { client: "cli", ...hello }, host.launcher),
   );
 });
 

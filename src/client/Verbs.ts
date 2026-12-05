@@ -9,6 +9,9 @@
  * Thread a reference resolved to. The type checker refuses an operation whose payload or input
  * has no `from` for an agent's credentials, so the path needs no run-time list of them; an
  * operation without one is attributed by its connection alone and goes on the plain client. The
+ * other half is the lint rule `regent/sender-through-verbs` (#641): outside this module, no client
+ * builds or reads an agent's credentials, or sends an operation that carries them on the plain
+ * client, but the adapter's own transport. The
  * one-call verbs (send, stop, rename, settle, unsettle, attach and its dry run, detach, message
  * the human, show a Request, list Requests) are each one call over the path; the composed verbs
  * (answer, delegate, archive, unarchive, create) use its sender and resolution. Each returns a
@@ -108,6 +111,28 @@ export type Speaker =
       readonly threadId: string;
       readonly credentials: () => AgentCredentials | undefined;
     };
+
+export type AgentSpeaker = Extract<Speaker, { readonly kind: "agent" }>;
+
+/**
+ * An agent's speaker from what its adapter or shell holds. The credentials are built here, at each
+ * call, so no client builds them (#641); the adapter's transport reads them from the speaker.
+ */
+export const agentSpeaker = (agent: {
+  readonly threadId: string;
+  readonly token: string;
+  /** The harness session now, undefined until the adapter learns it. */
+  readonly session: () => string | undefined;
+}): AgentSpeaker => ({
+  kind: "agent",
+  threadId: agent.threadId,
+  credentials: () => {
+    const session = agent.session();
+    return session === undefined
+      ? undefined
+      : { threadId: agent.threadId, token: agent.token, session };
+  },
+});
 
 /** What a speaker's connection says in its `hello`: a hook's credential, or nothing. */
 export interface Hello {
