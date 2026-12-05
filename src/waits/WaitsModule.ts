@@ -36,17 +36,27 @@ import { hookEnv } from "../env.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { isLive, readThread } from "../threads/row.ts";
-import { DEFAULT_WAIT_TIMEOUT_MS, WAIT_START, WaitStart } from "./operations.ts";
+import {
+  DEFAULT_WAIT_TIMEOUT_MS,
+  WAIT_CANCEL,
+  WAIT_START,
+  WaitCancel,
+  WaitStart,
+} from "./operations.ts";
 import { type WaitEnd, type WaitRunner, waitFiles } from "./WaitRunner.ts";
 import {
+  cancelWaitEffect,
   commandOf,
   endingText,
+  WAIT_CANCEL_EFFECT,
+  WAIT_ID_PREFIX,
   WaitEnded,
   WaitEnding,
   type WaitRow,
   WaitSpawned,
   WaitStarted,
   waitById,
+  waitQueueOf,
   waitSenderOf,
 } from "./waits.ts";
 
@@ -75,9 +85,6 @@ const START_NEXT =
 const REPORT_RETRY = Duration.seconds(5);
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
-
-/** One queue per Thread for its spawns, apart from its own effects. */
-const queueOf = (threadId: string) => `waits:${threadId}`;
 
 export interface WaitsModuleOptions {
   readonly configDir: string;
@@ -139,7 +146,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
 
   /**
    * Ends a wait by killing its whole process group, found by the pid its start captured, then
-   * records `ending`. One step for every end Regent forces: the timeout (#715) and cancel (#716).
+   * records `ending`. One step for every end Regent forces: the timeout (#715) and a cancel (#716).
    * A wait not yet spawned has nothing to kill, and its spawn finds it ended.
    */
   const endByKilling = Effect.fn("WaitsModule.endByKilling")(function* (
@@ -177,6 +184,8 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
     const row = yield* waitById(sql, waitId);
     if (row === undefined || row.ended_at !== null) return;
     if (row.pid !== null) return yield* watch(row, row.pid);
+    // Archived before its command started: the archive's cancel, queued behind, ends it unstarted.
+    if (!isLive(yield* readThread(sql, row.thread_id))) return;
     const started = yield* options.runner
       .start({
         waitId,
@@ -221,6 +230,12 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
       );
     }
     yield* endByKilling(row, { kind: "timed-out", timeoutMs });
+  });
+
+  const cancel = Effect.fn("WaitsModule.cancel")(function* (waitId: string, why: string) {
+    const row = yield* waitById(sql, waitId);
+    if (row === undefined || row.ended_at !== null) return;
+    yield* endByKilling(row, { kind: "cancelled", why });
   });
 
   /**
@@ -268,7 +283,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
           }
           const thread = yield* readThread(sql, threadId);
           if (!isLive(thread)) return yield* reject("The Thread is archived.");
-          const waitId = `wait-${SecureRandom.uuidV4Unsafe()}`;
+          const waitId = `${WAIT_ID_PREFIX}${SecureRandom.uuidV4Unsafe()}`;
           const timeoutMs = payload.timeoutMs ?? DEFAULT_WAIT_TIMEOUT_MS;
           const dir = NodePath.join(stateDir, "waits", waitId);
           const files = waitFiles(dir);
@@ -287,18 +302,42 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
               {
                 id: spawnEffectId(waitId),
                 type: WAIT_SPAWN_EFFECT,
-                threadId: queueOf(threadId),
+                threadId: waitQueueOf(threadId),
                 payload: { waitId },
               },
               {
                 id: `wait-timeout:${waitId}`,
                 type: WAIT_TIMEOUT_EFFECT,
-                threadId: queueOf(threadId),
+                threadId: waitQueueOf(threadId),
                 payload: { waitId, timeoutMs },
                 delayMs: timeoutMs,
               },
             ],
             result: { waitId, logPath: files.log, next: START_NEXT },
+          };
+        }),
+      ),
+      [WAIT_CANCEL]: command(WaitCancel, ({ payload }) =>
+        Effect.gen(function* () {
+          const row = yield* waitById(sql, payload.waitId);
+          if (payload.from !== undefined) {
+            const asker = yield* authenticateAgent(sql, payload.from);
+            // Another Thread's wait reads as no wait at all.
+            if (row === undefined || row.thread_id !== asker.thread_id) {
+              return yield* reject(
+                `${payload.waitId} is not one of your waits. regent_cancel cancels only waits your own regent_wait started.`,
+              );
+            }
+          } else if (row === undefined) {
+            return yield* reject(`No wait has id ${payload.waitId}.`);
+          }
+          if (row.ended_at !== null) {
+            return { result: { waitId: row.wait_id, status: "already ended" as const } };
+          }
+          const why = payload.from === undefined ? "the human cancelled it" : "you cancelled it";
+          return {
+            effects: [cancelWaitEffect(row, why)],
+            result: { waitId: row.wait_id, status: "cancelling" as const },
           };
         }),
       ),
@@ -373,6 +412,11 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
       [WAIT_SPAWN_EFFECT]: effect(Schema.Struct({ waitId: Schema.String }), {
         processBound: false,
         execute: ({ payload }) => spawn(payload.waitId),
+      }),
+      // Replay-safe, as the timeout: on the wait's queue, so it runs after the spawn, never during.
+      [WAIT_CANCEL_EFFECT]: effect(Schema.Struct({ waitId: Schema.String, why: Schema.String }), {
+        processBound: false,
+        execute: ({ payload }) => cancel(payload.waitId, payload.why),
       }),
       // Replay-safe: an ended wait is left be, and a kill of a group already gone is a no-op.
       [WAIT_TIMEOUT_EFFECT]: effect(

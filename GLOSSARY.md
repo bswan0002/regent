@@ -39,7 +39,7 @@ A **live** **Thread** that is not **settled**: the default views show it.
 _Avoid_: Active, unsettled (unsettle is the act that puts a Thread back in play)
 
 **archived** (a Thread):
-A **Thread** that has been put away: its process is stopped, the Messages waiting in its **inbox** fail, the **Requests** it was to answer fail, the questions it asked are cancelled, and its **Thread name** is free for another Thread. Its record stays readable by id, and unarchive makes it **live** again.
+A **Thread** that has been put away: its process is stopped, the Messages waiting in its **inbox** fail, the **Requests** it was to answer fail, the questions it asked and its **waits** are cancelled, and its **Thread name** is free for another Thread. Its record stays readable by id, and unarchive makes it **live** again.
 _Avoid_: Deleted, closed, settled
 
 **settled** (a Thread):
@@ -174,7 +174,7 @@ To start a turn in an idle **Thread** because a **Message** arrived.
 _Avoid_: Ping, poll, notify
 
 **wait**:
-A command Regent runs for a **Thread** until it exits, or until Regent kills it at its timeout. While it runs it holds the **Reply** of any **Request** the Thread serves, and its end **wakes** the Thread with how it ended. It belongs to the Thread, not to a Request.
+A command Regent runs for a **Thread** until it exits, or until Regent kills it at its timeout or on a cancel: the Thread's own `regent_cancel`, the user's `regent cancel`, or a stop or archive of the Thread. While it runs it holds the **Reply** of any **Request** the Thread serves, and its end **wakes** the Thread with how it ended. It belongs to the Thread, not to a Request.
 _Avoid_: Watch, errand, background job, task
 
 **Wake budget**:

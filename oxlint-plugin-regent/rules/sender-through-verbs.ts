@@ -34,6 +34,7 @@ export const SENDER_OPERATIONS: ReadonlySet<string> = new Set([
   "ThreadUnarchive",
   "ThreadUnsettle",
   "WaitStart",
+  "WaitCancel",
 ]);
 
 /** The typed client's calls (`src/client/DaemonClient.ts`). Verbs' path is `command` and `query`. */

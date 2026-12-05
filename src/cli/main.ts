@@ -21,6 +21,7 @@ import { doctorCommand } from "./doctor.ts";
 import { errorJson, ExitCode, jsonFlag, jsonRequested, printJson } from "./output.ts";
 import { approvalCommands } from "./approvals.ts";
 import { attentionCommands } from "./attention.ts";
+import { cancelCommands } from "./cancel.ts";
 import { hooksCommand } from "./hooks.ts";
 import { initCommand, projectCommand } from "./project.ts";
 import { threadCommands } from "./threads.ts";
@@ -214,6 +215,7 @@ const cli = Command.make("regent").pipe(
     initCommand,
     ...threadCommands,
     ...waitCommands,
+    ...cancelCommands,
     ...attentionCommands,
     ...approvalCommands,
     projectCommand,

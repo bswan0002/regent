@@ -33,7 +33,7 @@ While a Thread waits on any of these, its turn ends without a Reply, and a later
 - a Claude background subagent or task
 - a wait it started with `regent_wait`, still running
 
-A background shell, a Claude Monitor, or a Message it sent itself with `--after` doesn't hold the Reply. To wait on CI without replying early, start a wait and end the turn.
+A background shell, a Claude Monitor, or a Message it sent itself with `--after` doesn't hold the Reply. To wait on CI without replying early, start a wait and end the turn. Stopping or archiving the Thread cancels its waits.
 
 ## A Request always ends
 
@@ -53,4 +53,5 @@ When the budget runs out, new Messages wait in the Thread's inbox, and you get a
 | Message it later                  | `regent send --after 2h <thread> <text>` |
 | See open Requests                 | `regent requests`                        |
 | Block a script until one ends     | `regent wait <request>`                  |
+| Cancel a Thread's wait            | `regent cancel <wait>`                   |
 | Check a Wake budget, or refill it | `regent budget <thread> [--reset]`       |

@@ -165,6 +165,8 @@ const REFUSALS: ReadonlyArray<readonly [ReadonlyArray<string>, Partial<Record<Sh
     ["set", "lead", "--permission-mode", "bypassPermissions"],
     inEveryOtherShell("change a Thread's settings"),
   ],
+  // An agent cancels only its own waits, with regent_cancel (#716).
+  [["cancel", "wait-1"], inEveryOtherShell("cancel a wait")],
   [["workspace", "rm", "impl", "--force"], inEveryOtherShell("remove a workspace")],
   // A project bounds where Threads are created and placed: only the user changes the set (#487).
   [["project", "rm", "demo"], inEveryOtherShell("remove a project")],

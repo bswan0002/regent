@@ -88,6 +88,10 @@
     "link": "/reference/cli/wait"
   },
   {
+    "text": "cancel",
+    "link": "/reference/cli/cancel"
+  },
+  {
     "text": "attention",
     "link": "/reference/cli/attention"
   },

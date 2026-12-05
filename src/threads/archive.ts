@@ -4,8 +4,8 @@
  * Thread's workspace could not be made, at its birth or on its unarchive (#620). Both archive
  * through here, so a Thread archived for a failed workspace loses everything `regent archive`
  * would end: its headless part (`archiveContribution`), the Requests it leaves open
- * (`endRequestsOnArchive`), the attention items it caused, its live descendants, and its
- * pending effects. The caller holds the subtree's locks (`subtreeLocks`), stages nothing of its
+ * (`endRequestsOnArchive`), the attention items it caused, its live descendants, its pending
+ * waits (#716), and its pending effects. The caller holds the subtree's locks (`subtreeLocks`), stages nothing of its
  * own between the Threads, and returns `cancel` as its decision's `cancelPendingEffects`.
  *
  * What stays with `thread.archive`: refusing an archived Thread, `--if-idle`, and closing or
@@ -29,6 +29,7 @@ import { type NewEffect, stage } from "../engine/Module.ts";
 import { archiveContribution, type FailedMessage } from "../headless/HeadlessModule.ts";
 import * as ReadModel from "../headless/readModel.ts";
 import * as Requests from "../requests/requests.ts";
+import { cancelWaitsOf } from "../waits/waits.ts";
 import { archiveCleanup, type WorkspaceRow } from "../workspaces/workspaces.ts";
 import type { ThreadRow } from "./row.ts";
 import { liveDescendants } from "./tree.ts";
@@ -142,6 +143,8 @@ const archiveOne = Effect.fn("archive.archiveOne")(function* (
     item.threadId === undefined ? { ...item, threadId: id } : item;
   // Its own isolated workspace is removed if nothing would be lost, else kept (#53).
   const workspace = archiveCleanup(key, thread);
+  // Its waits are cancelled; their ends find it archived, so none wakes it (#716).
+  const waits = yield* cancelWaitsOf(sql, id, `${qualifiedName(thread)} was archived`);
   yield* stage(
     [
       newEvent(ThreadArchived, {}),
@@ -152,7 +155,7 @@ const archiveOne = Effect.fn("archive.archiveOne")(function* (
     ].map(stamp),
   );
   return {
-    effects: [...headless.effects, ...ended.effects, ...workspace.effects].map(stamp),
+    effects: [...headless.effects, ...ended.effects, ...workspace.effects].map(stamp).concat(waits),
     failedMessages: headless.failedMessages,
   };
 });
