@@ -246,10 +246,7 @@ export type CreateResult = typeof CreateResult.Type;
 /** What `thread.create` returns: the new Thread, with a note on its workspace when it has one. */
 const NewThreadResult = Schema.Struct({
   ...CreateResult.fields,
-  /**
-   * For a Thread whose role asked for an isolated workspace (#720): what its branch starts from,
-   * or why it shares the project's directory.
-   */
+  /** For an isolated Thread (#720): what its branch starts from, or why it shares a directory. */
   workspaceNote: Schema.optionalKey(Schema.String),
 });
 export type NewThreadResult = typeof NewThreadResult.Type;
@@ -263,7 +260,6 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
     permissionMode: Schema.optionalKey(PermissionMode),
     /** The role to start from. Defaults to `general`. */
     role: Schema.optionalKey(Schema.String),
-    /** shared: the project's directory. isolated: its own workspace. Defaults to the role's. */
     isolation: Schema.optionalKey(Isolation),
     /**
      * The agent creating the Thread, from its shell. Its settings cap the new Thread's and its

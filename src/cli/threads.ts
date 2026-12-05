@@ -356,20 +356,23 @@ const noProjectLine = (thread: ThreadView, subject: "It belongs" | "They belong"
       ]
     : [];
 
-/**
- * Where `regent new`'s Thread works, as `regent delegate` reports a child's (#720). A Thread with no
- * project runs where it was made, which its own line says.
- */
+/** Where `regent new`'s Thread works (#720). A Thread with no project has its own line. */
 const workspaceLines = (thread: NewThreadResult) => {
   const note = thread.workspaceNote === undefined ? "" : ` ${thread.workspaceNote}`;
   if (thread.project === NO_PROJECT) {
     return [...noProjectLine(thread), ...(note === "" ? [] : [note.trimStart()])];
   }
   const { path, provider, branch } = thread.workspace;
-  return [
-    `Workspace: ${path} (${provider === "shared" ? "shared" : "isolated"}${branch === null ? "" : `, branch ${branch}`}).${note}`,
-  ];
+  return [workspaceLine(path, provider === "shared" ? "shared" : "isolated", branch, note)];
 };
+
+/** The `Workspace:` line `regent new` and `regent delegate` print. */
+const workspaceLine = (
+  path: string,
+  isolation: "shared" | "isolated",
+  branch: string | null,
+  note: string,
+) => `Workspace: ${path} (${isolation}${branch === null ? "" : `, branch ${branch}`}).${note}`;
 
 export const table = (rows: ReadonlyArray<ReadonlyArray<string>>) => {
   const widths = rows[0]!.map((_, column) => Math.max(...rows.map((row) => row[column]!.length)));
@@ -1786,7 +1789,12 @@ export const formatDelegate = (result: FinishedDelegate, to: "human" | "parent")
     const thread = child.thread;
     return [
       `Delegated Request ${child.requestId} to ${qualifiedName(thread)} (${thread.id}), from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
-      `Workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`}).${child.workspace.note === undefined ? "" : ` ${child.workspace.note}`}`,
+      workspaceLine(
+        child.workspace.path,
+        child.workspace.isolation,
+        child.workspace.branch,
+        child.workspace.note === undefined ? "" : ` ${child.workspace.note}`,
+      ),
     ];
   };
   const goes =

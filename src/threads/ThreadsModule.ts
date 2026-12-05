@@ -1227,8 +1227,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             overridesBy: caller === undefined ? "human" : "agent",
             parent: undefined,
           });
-          // A role whose isolation is isolated gets its own workspace here too, as a delegate's
-          // child does (#720).
           if (home.project === undefined && payload.isolation === "isolated") {
             return yield* reject(
               `${NO_PROVIDER}, so it can only run in this directory. Leave isolation out, or ask for shared.`,

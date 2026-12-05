@@ -350,7 +350,6 @@ export interface CreateInput {
 }
 
 export interface Created {
-  /** The new Thread, its isolated workspace made (#720). */
   readonly thread: NewThreadResult;
   /** How the first Message was delivered, when there was one. */
   readonly sent?: SendResult;
@@ -942,7 +941,6 @@ export const make = <E = never, R = never>(
   const attachAsk = (ask: AttachAsk) =>
     defined({ origin: ask.origin, focus: ask.focus, here: ask.here });
 
-  /** A new Thread once its workspace is made, or `WorkspaceFailed`. */
   const madeWorkspace = Effect.fn("Verbs.madeWorkspace")(function* (
     client: DaemonClient,
     thread: NewThreadResult,
