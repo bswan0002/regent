@@ -25,7 +25,7 @@ import {
 } from "ink";
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
-import { projectWhere, scopeFleet } from "../fleet/scope.ts";
+import { isLive, projectWhere, scopeFleet } from "../fleet/scope.ts";
 import {
   applyFleetEvent,
   attachFailures,
@@ -162,7 +162,7 @@ interface Opening {
 
 /** An older Daemon that leaves `attach` out (#210) shows only the Thread's mode. */
 const attachPhaseOf = (thread: FleetThread | undefined) => {
-  if (thread === undefined || thread.archivedAt !== null) return "gone";
+  if (!isLive(thread)) return "gone";
   if (thread.attach === undefined) return thread.mode === "attached" ? "in-progress" : "headless";
   if (thread.attach === null) return "headless";
   // `closing` is not the end: a layout's failure may yet follow it.

@@ -9,8 +9,8 @@
  * columns by predicate (`internal/ui/table.go`) rather than switching layouts.
  */
 import { ageOf } from "../fleet/age.ts";
+import { isArchived, isSettled } from "../fleet/scope.ts";
 import type { TurnState } from "../headless/readModel.ts";
-import { hiddenAsSettled } from "../threads/operations.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import {
   attachStatusOf,
@@ -207,8 +207,8 @@ const threadLine = (
   now: number,
 ): Line => {
   const { thread } = row;
-  const settled = thread.settledAt != null;
-  const archived = thread.archivedAt !== null;
+  const settled = isSettled(thread);
+  const archived = isArchived(thread);
   const lead: Line = [
     ...barOf(selected),
     seg(guides, "faint"),
@@ -291,7 +291,7 @@ const foldLine = (
 const projectLine = (row: ProjectRow, threads: ReadonlyArray<FleetThread>, room: number): Line => {
   const mine = threads.filter((thread) => thread.project === row.project);
   const working = mine.filter(
-    (thread) => !hiddenAsSettled(thread) && thread.turnState === "working",
+    (thread) => !isSettled(thread) && thread.turnState === "working",
   ).length;
   const attention = mine.map(own).reduce(plus, NONE);
   const tallies: Line = [

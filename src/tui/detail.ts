@@ -5,6 +5,7 @@
  */
 import type { AttentionItemView } from "../attention/attention.ts";
 import { ageOf } from "../fleet/age.ts";
+import { isArchived, isSettled } from "../fleet/scope.ts";
 import type { TurnState } from "../headless/readModel.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import type { FleetSelected } from "./bindings.ts";
@@ -79,17 +80,16 @@ const STATE_WORDS: Readonly<Record<TurnState, string>> = {
 
 /** The Thread's name in bold, then its state's glyph and word in the state's colour. */
 const nameLine = (thread: FleetThread): Line => {
-  const state: Line =
-    thread.settledAt != null
-      ? [seg(`${SETTLED_GLYPH} settled`, "faint")]
-      : thread.archivedAt !== null
-        ? [seg(`${STATE_GLYPHS[thread.turnState]} archived`, "faint")]
-        : [
-            seg(
-              `${STATE_GLYPHS[thread.turnState]} ${STATE_WORDS[thread.turnState]}`,
-              STATE_ROLES[thread.turnState],
-            ),
-          ];
+  const state: Line = isSettled(thread)
+    ? [seg(`${SETTLED_GLYPH} settled`, "faint")]
+    : isArchived(thread)
+      ? [seg(`${STATE_GLYPHS[thread.turnState]} archived`, "faint")]
+      : [
+          seg(
+            `${STATE_GLYPHS[thread.turnState]} ${STATE_WORDS[thread.turnState]}`,
+            STATE_ROLES[thread.turnState],
+          ),
+        ];
   return [seg(thread.name, undefined, true), seg("  "), ...state];
 };
 

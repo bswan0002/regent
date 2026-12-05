@@ -6,7 +6,7 @@
  */
 import { createElement as h, Fragment, type ReactElement } from "react";
 import type { TurnState } from "../headless/readModel.ts";
-import { hiddenAsSettled } from "../threads/operations.ts";
+import { isInPlay } from "../fleet/scope.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 import type { FleetThread } from "./fleetModel.ts";
@@ -29,7 +29,7 @@ export type Tallies = Readonly<Partial<Record<TurnState, number>>>;
 export const talliesOf = (threads: ReadonlyArray<FleetThread>): Tallies => {
   const counts: Partial<Record<TurnState, number>> = {};
   for (const thread of threads) {
-    if (thread.archivedAt !== null || hiddenAsSettled(thread)) continue;
+    if (!isInPlay(thread)) continue;
     counts[thread.turnState] = (counts[thread.turnState] ?? 0) + 1;
   }
   return counts;
