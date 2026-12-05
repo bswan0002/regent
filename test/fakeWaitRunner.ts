@@ -2,12 +2,14 @@
  * A fake wait runner (#710): records each start, spawns nothing, and plays the command's end when
  * the test says. `end` returns once the daemon has recorded the end, so a drain after it delivers
  * the return Message. A second start of the same wait records nothing and returns the first pid,
- * as the process runner does.
+ * as the process runner does. A kill records the wait, then plays its watch hearing the command
+ * die (`lost`), as the process runner's watch would, which the daemon must leave to the killer.
  */
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
-import type { WaitEnd, WaitRunner, WaitSpawn } from "../src/waits/WaitRunner.ts";
+import * as Option from "effect/Option";
+import type { WaitEnd, WaitHandle, WaitRunner, WaitSpawn } from "../src/waits/WaitRunner.ts";
 
 export interface FakeWaitRun extends WaitSpawn {
   readonly pid: number;
@@ -24,6 +26,10 @@ export interface FakeWaitRunner {
   readonly next: Effect.Effect<FakeWaitRun>;
   /** Ends the wait's command, once the daemon watches it, and returns once the end is recorded. */
   readonly end: (waitId: string, played: Played) => Effect.Effect<void>;
+  /** Every kill so far, in order: the captured pid's process group. */
+  readonly kills: Array<WaitHandle>;
+  /** Sets the output a kill of the wait reads back as its tail. */
+  readonly output: (waitId: string, tail: string) => void;
 }
 
 interface Watcher {
@@ -45,8 +51,12 @@ export const makeFakeWaitRunner = (): FakeWaitRunner => {
     return watcher;
   };
   let nextPid = 40_000;
+  const kills: Array<WaitHandle> = [];
+  const outputs = new Map<string, string>();
   return {
     runs,
+    kills,
+    output: (waitId, tail) => void outputs.set(waitId, tail),
     next: Queue.take(queue),
     runner: {
       start: (spawn) =>
@@ -75,6 +85,20 @@ export const makeFakeWaitRunner = (): FakeWaitRunner => {
               }),
             ),
           );
+        }),
+      kill: (wait) =>
+        Effect.gen(function* () {
+          kills.push(wait);
+          const watcher = yield* Deferred.poll(watcherOf(wait.waitId));
+          if (Option.isSome(watcher)) {
+            const { report, done } = yield* watcher.value;
+            yield* report({
+              ending: { kind: "lost", detail: "It was killed by SIGTERM." },
+              tail: "",
+            });
+            yield* Deferred.succeed(done, undefined);
+          }
+          return { tail: outputs.get(wait.waitId) ?? "" };
         }),
     },
     end: (waitId, played) =>

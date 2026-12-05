@@ -11,6 +11,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { WaitEnding as WaitEndingSchema } from "./waits.ts";
@@ -64,6 +65,16 @@ export interface WaitRunner {
     wait: WaitHandle,
     report: (end: WaitEnd) => Effect.Effect<void>,
   ) => Effect.Effect<void>;
+  /**
+   * Kills the wait's whole process group, found by the pid its start captured: SIGTERM, then
+   * SIGKILL if any of it is left after a grace period. Returns once the group is gone (or the
+   * SIGKILL is sent), with the last lines of its log. A command whose status file shows it
+   * already exited is not signalled, since its group id may since be another's: the kill
+   * returns its `exitCode` instead. Nor is a pid that a process other than the wait now holds.
+   */
+  readonly kill: (
+    wait: WaitHandle,
+  ) => Effect.Effect<{ readonly tail: string; readonly exitCode?: number }>;
 }
 
 /** How many lines of the log a wait's end carries. */
@@ -72,16 +83,22 @@ const TAIL_LINES = 20;
 const TAIL_BYTES = 16_384;
 /** How often a pid this process did not spawn is checked, after a restart or a replay. */
 const PID_POLL_MS = 1_000;
+/** How long a killed wait's process group has to exit after SIGTERM, before SIGKILL. */
+const KILL_GRACE = Duration.seconds(5);
+/** How often a killed process group is checked for its end. */
+const KILL_POLL_MS = 50;
 
 /**
  * A pause on the wall clock, not the daemon's `Clock`: the process it waits on runs in real time,
  * and a test's TestClock, which nothing advances for a forked watch, must not hold it still.
  */
-const pidPollPause = Effect.callback<void>((resume) => {
-  // @effect-diagnostics-next-line globalTimersInEffect:off -- Wall-clock on purpose, as the doc above says.
-  const timer = setTimeout(() => resume(Effect.void), PID_POLL_MS);
-  return Effect.sync(() => clearTimeout(timer));
-});
+const wallPause = (ms: number) =>
+  Effect.callback<void>((resume) => {
+    // @effect-diagnostics-next-line globalTimersInEffect:off -- Wall-clock on purpose, as the doc above says.
+    const timer = setTimeout(() => resume(Effect.void), ms);
+    return Effect.sync(() => clearTimeout(timer));
+  });
+const pidPollPause = wallPause(PID_POLL_MS);
 
 /**
  * Runs as `sh -c WRAPPER regent-wait <status file> <pid file> <command> <args…>`. The wrapper
@@ -160,8 +177,27 @@ const runsWait = (pid: number, statusPath: string) => {
   }
 };
 
+/**
+ * Signals the process group the pid leads. True when the signal was delivered, false when no
+ * process is left in the group. Only ever the captured pid's group (AGENTS.md).
+ */
+const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
+  try {
+    process.kill(-pid, signal);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+};
+
+export interface ProcessWaitRunnerOptions {
+  /** How long a killed group has after SIGTERM, before SIGKILL. */
+  readonly killGrace?: Duration.Input;
+}
+
 /** The process runner. Its children are kept so a watch of one it spawned hears its exit. */
-export const makeProcessWaitRunner = (): WaitRunner => {
+export const makeProcessWaitRunner = (options: ProcessWaitRunnerOptions = {}): WaitRunner => {
+  const killGrace = Duration.toMillis(Duration.fromInputUnsafe(options.killGrace ?? KILL_GRACE));
   const children = new Map<string, NodeChildProcess.ChildProcess>();
 
   const start: WaitRunner["start"] = (spawn) =>
@@ -276,5 +312,25 @@ export const makeProcessWaitRunner = (): WaitRunner => {
     yield* report({ ending, tail: readTail(files.log) });
   });
 
-  return { start, watch };
+  const kill: WaitRunner["kill"] = Effect.fn("WaitRunner.kill")(function* (wait) {
+    const files = waitFiles(wait.dir);
+    const exitCode = readNumber(files.status);
+    if (exitCode !== undefined) return { tail: readTail(files.log), exitCode };
+    // A pid of 1 or less would signal far more than the wait: never. A live pid that is not the
+    // wait's wrapper was reused, so its group is another's (#717). A dead wrapper's group id
+    // cannot be reused while any of its group is left, so that group is still the wait's.
+    const reused = alive(wait.pid) && !runsWait(wait.pid, files.status);
+    if (wait.pid > 1 && !reused && signalGroup(wait.pid, "SIGTERM")) {
+      const polls = Math.ceil(killGrace / KILL_POLL_MS);
+      let left = true;
+      for (let poll = 0; poll < polls && left; poll++) {
+        yield* wallPause(KILL_POLL_MS);
+        left = signalGroup(wait.pid, 0);
+      }
+      if (left) signalGroup(wait.pid, "SIGKILL");
+    }
+    return { tail: readTail(files.log) };
+  });
+
+  return { start, watch, kill };
 };

@@ -174,7 +174,7 @@ To start a turn in an idle **Thread** because a **Message** arrived.
 _Avoid_: Ping, poll, notify
 
 **wait**:
-A command Regent runs for a **Thread** until it exits. While it runs it holds the **Reply** of any **Request** the Thread serves, and its end **wakes** the Thread with how it ended. It belongs to the Thread, not to a Request.
+A command Regent runs for a **Thread** until it exits, or until Regent kills it at its timeout. While it runs it holds the **Reply** of any **Request** the Thread serves, and its end **wakes** the Thread with how it ended. It belongs to the Thread, not to a Request.
 _Avoid_: Watch, errand, background job, task
 
 **Wake budget**:
