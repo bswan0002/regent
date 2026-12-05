@@ -52,6 +52,7 @@ import {
   WAIT_ID_PREFIX,
   WaitEnded,
   WaitEnding,
+  WaitKilling,
   type WaitRow,
   WaitSpawned,
   WaitStarted,
@@ -65,6 +66,7 @@ const WAIT_SPAWN_EFFECT = "wait.spawn";
 const WAIT_TIMEOUT_EFFECT = "wait.timeout";
 const WAIT_SPAWNED = "wait.spawned";
 const WAIT_END = "wait.end";
+const WAIT_KILLING = "wait.killing";
 const SPAWN_PREFIX = "wait-spawn:";
 const spawnEffectId = (waitId: string) => `${SPAWN_PREFIX}${waitId}`;
 
@@ -74,9 +76,24 @@ const WaitSpawnedCommand = commandOperation(WAIT_SPAWNED, {
 });
 
 const WaitEndCommand = commandOperation(WAIT_END, {
-  payload: Schema.Struct({ waitId: Schema.String, ending: WaitEnding, tail: Schema.String }),
+  payload: Schema.Struct({
+    waitId: Schema.String,
+    ending: WaitEnding,
+    tail: Schema.String,
+    /** The watch heard the command end. Once a kill has begun, the kill's end wins (#731). */
+    fromWatch: Schema.optionalKey(Schema.Boolean),
+  }),
   result: NoResult,
 });
+
+const WaitKillingCommand = commandOperation(WAIT_KILLING, {
+  payload: WaitKilling.payload,
+  result: NoResult,
+});
+
+/** The ending a wait's recorded kill intent holds (#731), or undefined before a kill begins. */
+const killEndingOf = (row: WaitRow): typeof WaitEnding.Type | undefined =>
+  row.kill_ending === null ? undefined : (JSON.parse(row.kill_ending) as typeof WaitEnding.Type);
 
 /** What `regent_wait` tells the agent to do next. */
 const START_NEXT =
@@ -102,11 +119,6 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   /** The waits this daemon watches now, so a replayed spawn does not watch one twice. */
   const watching = new Set<string>();
-  /**
-   * The waits Regent is killing now (`endByKilling`). Their watch hears the command die before
-   * the killer records why, so it leaves the end to the killer.
-   */
-  const killing = new Set<string>();
 
   /**
    * Records the end, retrying until it commits. `by` names who ended it, so the watch's report
@@ -118,7 +130,12 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
         commandId: `wait-end:${by}:${row.wait_id}`,
         type: WAIT_END,
         threadId: row.thread_id,
-        payload: { waitId: row.wait_id, ending: end.ending, tail: end.tail },
+        payload: {
+          waitId: row.wait_id,
+          ending: end.ending,
+          tail: end.tail,
+          ...(by === "watch" ? { fromWatch: true } : {}),
+        },
       })
       .pipe(
         Effect.tapCause((cause) =>
@@ -140,30 +157,43 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
         Effect.asVoid,
       );
 
-  /** The watch's report of the command's end, unless Regent is killing it. */
-  const report = (row: WaitRow) => (end: WaitEnd) =>
-    Effect.suspend(() => (killing.has(row.wait_id) ? Effect.void : record(row, end, "watch")));
+  /** The watch's report of the command's end. A kill begun since takes precedence (`WAIT_END`). */
+  const report = (row: WaitRow) => (end: WaitEnd) => record(row, end, "watch");
 
   /**
    * Ends a wait by killing its whole process group, found by the pid its start captured, then
-   * records `ending`. One step for every end Regent forces: the timeout (#715) and a cancel (#716).
+   * records how. One step for every end Regent forces: the timeout (#715) and a cancel (#716).
+   * It records the kill's intent before it signals (#731): the command's death the watch hears
+   * then ends nothing, and a daemon that stops mid-kill replays this effect, which kills again,
+   * SIGKILL for what ignored the SIGTERM, and ends the wait as the first kill meant to.
    * A wait not yet spawned has nothing to kill, and its spawn finds it ended.
    */
   const endByKilling = Effect.fn("WaitsModule.endByKilling")(function* (
     row: WaitRow,
     ending: typeof WaitEnding.Type,
   ) {
-    killing.add(row.wait_id);
-    yield* Effect.gen(function* () {
-      const killed =
-        row.pid === null
-          ? { tail: "" }
-          : yield* options.runner.kill({ waitId: row.wait_id, pid: row.pid, dir: row.dir });
-      // It exited before the kill, as while the daemon was down: that is how it ended.
-      const ended: typeof WaitEnding.Type =
-        killed.exitCode === undefined ? ending : { kind: "exited", code: killed.exitCode };
-      yield* record(row, { ending: ended, tail: killed.tail }, "kill");
-    }).pipe(Effect.ensuring(Effect.sync(() => killing.delete(row.wait_id))));
+    yield* engine.dispatch({
+      commandId: `wait-killing:${row.wait_id}`,
+      type: WAIT_KILLING,
+      threadId: row.thread_id,
+      payload: { waitId: row.wait_id, ending },
+    });
+    const killingRow = yield* waitById(sql, row.wait_id);
+    if (killingRow === undefined || killingRow.ended_at !== null) return;
+    // The first kill's reason, should a timeout and a cancel both begin one.
+    const intended = killEndingOf(killingRow) ?? ending;
+    const killed =
+      killingRow.pid === null
+        ? { tail: "" }
+        : yield* options.runner.kill({
+            waitId: killingRow.wait_id,
+            pid: killingRow.pid,
+            dir: killingRow.dir,
+          });
+    // It exited before the kill, as while the daemon was down: that is how it ended.
+    const ended: typeof WaitEnding.Type =
+      killed.exitCode === undefined ? intended : { kind: "exited", code: killed.exitCode };
+    yield* record(killingRow, { ending: ended, tail: killed.tail }, "kill");
   });
 
   /** Watches the wait's command in the daemon's scope, once per daemon. */
@@ -349,10 +379,20 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
           return {};
         }),
       ),
+      [WAIT_KILLING]: command(WaitKillingCommand, ({ payload }) =>
+        Effect.gen(function* () {
+          const row = yield* waitById(sql, payload.waitId);
+          if (row === undefined || row.ended_at !== null || row.kill_ending !== null) return {};
+          yield* stage([newEvent(WaitKilling, payload)]);
+          return {};
+        }),
+      ),
       [WAIT_END]: command(WaitEndCommand, ({ commandId, payload }, { now }) =>
         Effect.gen(function* () {
           const row = yield* waitById(sql, payload.waitId);
           if (row === undefined || row.ended_at !== null) return {};
+          // Regent is killing it: the kill records how it ended, not the watch that heard it die.
+          if (payload.fromWatch === true && row.kill_ending !== null) return {};
           const ended = newEvent(WaitEnded, { waitId: row.wait_id, ending: payload.ending });
           const thread = yield* readThread(sql, row.thread_id);
           if (!isLive(thread)) {
@@ -395,6 +435,13 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
         const p = event.payload;
         return sql`
           UPDATE waits SET pid = ${p.pid} WHERE wait_id = ${p.waitId} AND pid IS NULL
+        `.pipe(Effect.asVoid);
+      }),
+      projector(WaitKilling, (event) => {
+        const p = event.payload;
+        return sql`
+          UPDATE waits SET kill_ending = ${JSON.stringify(p.ending)}
+          WHERE wait_id = ${p.waitId} AND kill_ending IS NULL
         `.pipe(Effect.asVoid);
       }),
       projector(WaitEnded, (event) => {

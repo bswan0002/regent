@@ -4,6 +4,7 @@
  * the return Message. A second start of the same wait records nothing and returns the first pid,
  * as the process runner does. A kill records the wait, then plays its watch hearing the command
  * die (`lost`), as the process runner's watch would, which the daemon must leave to the killer.
+ * A killed wait's command stays dead: a later daemon's watch of it hears it gone at once (#731).
  */
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -24,7 +25,10 @@ export interface FakeWaitRunner {
   readonly runs: Array<FakeWaitRun>;
   /** Waits for the next start after the ones already taken. */
   readonly next: Effect.Effect<FakeWaitRun>;
-  /** Ends the wait's command, once the daemon watches it, and returns once the end is recorded. */
+  /**
+   * Ends the wait's command, once the daemon watches it, and returns once the end is recorded. A
+   * wait a kill ended has no command left: its end does nothing.
+   */
   readonly end: (waitId: string, played: Played) => Effect.Effect<void>;
   /** Every kill so far, in order: the captured pid's process group. */
   readonly kills: Array<WaitHandle>;
@@ -53,6 +57,8 @@ export const makeFakeWaitRunner = (): FakeWaitRunner => {
   let nextPid = 40_000;
   const kills: Array<WaitHandle> = [];
   const outputs = new Map<string, string>();
+  /** The waits a kill has signalled: their command is gone, as a SIGTERM leaves it. */
+  const dead = new Set<string>();
   return {
     runs,
     kills,
@@ -70,6 +76,12 @@ export const makeFakeWaitRunner = (): FakeWaitRunner => {
         }),
       watch: (wait, report) =>
         Effect.gen(function* () {
+          if (dead.has(wait.waitId)) {
+            return yield* report({
+              ending: { kind: "lost", detail: "It ended without recording an exit status." },
+              tail: "",
+            });
+          }
           const done = yield* Deferred.make<void>();
           // A later daemon's watch replaces an earlier one's.
           if (!(yield* Deferred.succeed(watcherOf(wait.waitId), { report, done }))) {
@@ -89,6 +101,7 @@ export const makeFakeWaitRunner = (): FakeWaitRunner => {
       kill: (wait) =>
         Effect.gen(function* () {
           kills.push(wait);
+          dead.add(wait.waitId);
           const watcher = yield* Deferred.poll(watcherOf(wait.waitId));
           if (Option.isSome(watcher)) {
             const { report, done } = yield* watcher.value;
@@ -97,12 +110,16 @@ export const makeFakeWaitRunner = (): FakeWaitRunner => {
               tail: "",
             });
             yield* Deferred.succeed(done, undefined);
+            // That watch has ended: a later kill, as a restarted daemon's, plays no other.
+            watchers.delete(wait.waitId);
           }
           return { tail: outputs.get(wait.waitId) ?? "" };
         }),
     },
     end: (waitId, played) =>
       Effect.gen(function* () {
+        // A kill ended it already: there is no command left to end.
+        if (dead.has(waitId)) return;
         const watcher = yield* Deferred.await(watcherOf(waitId));
         yield* watcher.report(
           "ending" in played

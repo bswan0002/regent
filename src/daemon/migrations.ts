@@ -1043,6 +1043,15 @@ const waits = Effect.gen(function* () {
   yield* sql`CREATE INDEX waits_pending ON waits (thread_id) WHERE ended_at IS NULL`;
 });
 
+/**
+ * A wait's kill intent (#731): how Regent is ending it, recorded before it signals the command, so
+ * a daemon that stops mid-kill finishes the kill and ends the wait as the kill meant to.
+ */
+const waitKillIntent = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE waits ADD COLUMN kill_ending TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1079,4 +1088,5 @@ export const migrations = {
   "33_attachments_layout_opened": attachmentsLayoutOpened,
   "34_attachments_root": attachmentsRoot,
   "35_waits": waits,
+  "36_wait_kill_intent": waitKillIntent,
 };

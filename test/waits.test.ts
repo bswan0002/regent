@@ -7,6 +7,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Builds the wait's paths under the state directory.
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Scope from "effect/Scope";
@@ -500,6 +501,88 @@ describe("a wait across a daemon restart", () => {
       expect(fake.kills.map((kill) => [kill.waitId, kill.pid])).toEqual([
         [waitId, fake.runs[0]!.pid],
       ]);
+      const woken = next.world.pi.processes.findLast((p) => p.spec.threadId === a.id)!;
+      expect(woken.prompts.at(-1)).toContain(
+        `Your wait ${waitId} ended. \`gh run watch\` timed out after 10m 0s`,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  /**
+   * Thread `a` on a first daemon starts a wait, then ends it by `end`, and the daemon stops after
+   * its kill signals the command and before it records the end (#731).
+   */
+  const stopMidKill = <E>(
+    end: (started: {
+      readonly link: Effect.Success<
+        ReturnType<Effect.Success<ReturnType<typeof daemonOn>>["world"]["linkOf"]>
+      >;
+      readonly waitId: string;
+    }) => Effect.Effect<unknown, E>,
+    timeout?: string,
+  ) =>
+    Effect.gen(function* () {
+      const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
+      const fake = makeFakeWaitRunner();
+      const signalled = yield* Deferred.make<void>();
+      // The kill signals the group, then the daemon stops before it can record the end.
+      const stopsMidKill: WaitRunner = {
+        ...fake.runner,
+        kill: (wait) =>
+          fake.runner
+            .kill(wait)
+            .pipe(
+              Effect.andThen(Deferred.succeed(signalled, undefined)),
+              Effect.andThen(Effect.never),
+            ),
+      };
+      const first = yield* daemonOn(dirs, stopsMidKill);
+      const a = (yield* first.world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
+        .thread;
+      const process = yield* first.world.wake(first.world.pi, a.id);
+      yield* process.startTurn;
+      yield* process.handled;
+      const link = yield* first.world.linkOf(process);
+      const waitId = field(
+        (yield* link.wait({
+          command: ["gh", "run", "watch"],
+          ...(timeout === undefined ? {} : { timeout }),
+        })).text,
+        "wait_id",
+      )!;
+      yield* process.endTurn("completed", "Waiting on CI.");
+      yield* process.handled;
+      yield* first.world.drain();
+      yield* end({ link, waitId });
+      yield* Deferred.await(signalled);
+      yield* first.stop;
+
+      const next = yield* daemonOn(dirs, fake.runner);
+      yield* next.world.drain();
+      return { fake, next, a, waitId };
+    });
+
+  it.effect("mid-cancel ends as cancelled, and is killed again to be sure (#731)", () =>
+    Effect.gen(function* () {
+      const { fake, next, a, waitId } = yield* stopMidKill(({ link, waitId }) =>
+        link.cancel({ request_id: waitId }).pipe(Effect.asVoid),
+      );
+      // The restarted watch found the command gone, but the end is the cancel's.
+      expect(fake.kills.map((kill) => kill.waitId)).toEqual([waitId, waitId]);
+      const woken = next.world.pi.processes.findLast((p) => p.spec.threadId === a.id)!;
+      expect(woken.prompts.at(-1)).toContain(
+        `Your wait ${waitId} ended. \`gh run watch\` was cancelled after 0s (you cancelled it), so Regent killed its process group.`,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("mid-timeout ends as timed out, and is killed again to be sure (#731)", () =>
+    Effect.gen(function* () {
+      const { fake, next, a, waitId } = yield* stopMidKill(
+        () => TestClock.adjust(Duration.minutes(10)),
+        "10m",
+      );
+      expect(fake.kills.map((kill) => kill.waitId)).toEqual([waitId, waitId]);
       const woken = next.world.pi.processes.findLast((p) => p.spec.threadId === a.id)!;
       expect(woken.prompts.at(-1)).toContain(
         `Your wait ${waitId} ended. \`gh run watch\` timed out after 10m 0s`,
