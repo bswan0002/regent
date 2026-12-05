@@ -10,28 +10,14 @@ import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
-import { ApprovalAnswer, ApprovalGet } from "../src/approvals/operations.ts";
 import { ThreadAttach } from "../src/attach/operations.ts";
-import { HumanInbox, HumanInboxRead } from "../src/attention/operations.ts";
-import type { CallError } from "../src/client/DaemonClient.ts";
-import type {
-  CommandOperation,
-  InputOf,
-  PayloadOf,
-  QueryOperation,
-  ResultOf,
-} from "../src/engine/Operation.ts";
-import { MessageSend, WakeBudgetReset } from "../src/headless/operations.ts";
-import { QuestionAnswer, RequestGet } from "../src/requests/operations.ts";
-import { ThreadSettle, ThreadUnsettle } from "../src/threads/operations.ts";
+import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import { App } from "../src/tui/App.ts";
-import { attachFromTui } from "../src/tui/attach.ts";
+import { tuiDaemonCalls } from "../src/tui/daemonCalls.ts";
 import { connectionFeed, type DaemonLink } from "../src/tui/feed.ts";
-import { inboxFromTui } from "../src/tui/inboxSource.ts";
 import { cells } from "../src/tui/line.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
-import { settleFromTui } from "../src/tui/settle.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
 import { piTurn, setupDelegate, single } from "./delegateFixture.ts";
@@ -65,15 +51,8 @@ const readProgramStatus = (written: string) => {
 /** What the TUI needs of a test world: its socket, and the fake Rex executor. */
 interface TuiWorld {
   readonly subscribe: DaemonLink["subscribe"];
-  readonly dispatch: <Op extends CommandOperation>(
-    operation: Op,
-    payload: PayloadOf<Op>,
-    threadId?: string,
-  ) => Effect.Effect<ResultOf<Op>, CallError>;
-  readonly query: <Op extends QueryOperation>(
-    operation: Op,
-    input: InputOf<Op>,
-  ) => Effect.Effect<ResultOf<Op>, CallError>;
+  /** The world's connection, as the user. */
+  readonly client: DaemonClient;
   readonly layout: FakeLayout;
   /** Where `config.toml`, and so `peek_layout`, is read from. */
   readonly configDir: string;
@@ -111,46 +90,31 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
     const attaches: Array<string> = [];
     // The world's Daemon stays up, so the feed never reconnects.
     const feed = yield* connectionFeed({ subscribe: world.subscribe, reconnect: Effect.void });
+    /** The world's connection, recording each attach and holding its reply for `attachReply`. */
+    const client: DaemonClient = {
+      ...world.client,
+      dispatch: (operation, payload, dispatchOptions) => {
+        const sent = world.client.dispatch(operation, payload, dispatchOptions);
+        if (operation.name !== ThreadAttach.name) return sent;
+        attaches.push(dispatchOptions?.threadId ?? "");
+        const reply = options.attachReply;
+        return reply === undefined
+          ? sent
+          : sent.pipe(Effect.tap(() => Effect.promise(() => reply)));
+      },
+    };
+    const calls = tuiDaemonCalls({ current: () => client, origin: block });
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
           createElement(App, {
             feed,
-            attach: attachFromTui({
-              dispatch: (threadId, payload) => {
-                attaches.push(threadId);
-                const reply = options.attachReply;
-                return world
-                  .dispatch(ThreadAttach, payload, threadId)
-                  .pipe(
-                    Effect.tap(() =>
-                      reply === undefined ? Effect.void : Effect.promise(() => reply),
-                    ),
-                  );
-              },
-              origin: block,
-            }),
+            ...calls,
             peek: peekFromTui({
               rex: rex.layout,
               origin: block,
               regent: ["node", "regent.ts"],
               configDir: world.configDir,
-            }),
-            ...settleFromTui({
-              settle: (threadId, payload) => world.dispatch(ThreadSettle, payload, threadId),
-              unsettle: (threadId) => world.dispatch(ThreadUnsettle, {}, threadId),
-            }),
-            inbox: inboxFromTui({
-              messages: (all) => world.query(HumanInbox, { all }),
-              approval: (approvalId) => world.query(ApprovalGet, { approvalId }),
-              request: (requestId) => world.query(RequestGet, { requestId }),
-              markRead: (messageIds) => world.dispatch(HumanInboxRead, { messageIds }),
-              answerApproval: (threadId, payload) =>
-                world.dispatch(ApprovalAnswer, payload, threadId),
-              answerQuestion: (threadId, payload) =>
-                world.dispatch(QuestionAnswer, payload, threadId),
-              send: (threadId, body) => world.dispatch(MessageSend, { body }, threadId),
-              resetBudget: (threadId) => world.dispatch(WakeBudgetReset, {}, threadId),
             }),
             home: options.home === undefined ? "alpha" : options.home,
             all: options.all ?? false,

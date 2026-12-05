@@ -1,0 +1,64 @@
+/**
+ * The Daemon calls `regent tui` gives its app (#625): attach, settle, unsettle, and the Inbox's
+ * reads and writes, wired once for the `regent tui` command and the TUI test. The operations that
+ * carry the sender go through the user's Verbs (#621), addressed by the Thread id the app already
+ * holds, so none takes a resolve query; the rest carry no sender and go on the plain client.
+ * The user adds no credentials, so what reaches the Daemon is what the plain client would send.
+ */
+import * as Effect from "effect/Effect";
+import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
+import { ThreadAttach } from "../attach/operations.ts";
+import { HumanInbox, HumanInboxRead } from "../attention/operations.ts";
+import type { DaemonClient } from "../client/DaemonClient.ts";
+import * as Verbs from "../client/Verbs.ts";
+import { MessageSend, WakeBudgetReset } from "../headless/operations.ts";
+import { QuestionAnswer, RequestGet } from "../requests/operations.ts";
+import { ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
+import { attachFromTui } from "./attach.ts";
+import { inboxFromTui } from "./inboxSource.ts";
+import { settleFromTui } from "./settle.ts";
+
+export interface TuiDaemonOptions {
+  /**
+   * The connection open now. Read at each call, so after a Daemon restart the calls go on the
+   * new one.
+   */
+  readonly current: () => DaemonClient;
+  /** The TUI's own Rex block (`REX_BLOCK`), the origin of its attaches; undefined outside Rex. */
+  readonly origin: string | undefined;
+}
+
+/** The app's `attach`, `settle`, `unsettle`, and `inbox`, as the user. */
+export const tuiDaemonCalls = (options: TuiDaemonOptions) => {
+  const { current } = options;
+  const verbs = Verbs.make({ kind: "human" }, () => Effect.sync(current));
+  const result = <A>({ result }: { readonly result: A }) => result;
+  const to = (threadId: string) => ({ to: { threadId } });
+  return {
+    attach: attachFromTui({
+      dispatch: (threadId, payload) =>
+        verbs.command(ThreadAttach, payload, to(threadId)).pipe(Effect.map(result)),
+      origin: options.origin,
+    }),
+    ...settleFromTui({
+      settle: (threadId, payload) =>
+        verbs.command(ThreadSettle, payload, to(threadId)).pipe(Effect.map(result)),
+      unsettle: (threadId) =>
+        verbs.command(ThreadUnsettle, {}, to(threadId)).pipe(Effect.map(result)),
+    }),
+    inbox: inboxFromTui({
+      messages: (all) => current().query(HumanInbox, { all }),
+      approval: (approvalId) => current().query(ApprovalGet, { approvalId }),
+      request: (requestId) => verbs.query(RequestGet, { requestId }).pipe(Effect.map(result)),
+      markRead: (messageIds) => current().dispatch(HumanInboxRead, { messageIds }),
+      answerApproval: (threadId, payload) =>
+        current().dispatch(ApprovalAnswer, payload, { threadId }),
+      // The generic command, not the answer verb, which reads the Request first.
+      answerQuestion: (threadId, payload) =>
+        verbs.command(QuestionAnswer, payload, to(threadId)).pipe(Effect.map(result)),
+      send: (threadId, body) =>
+        verbs.command(MessageSend, { body }, to(threadId)).pipe(Effect.map(result)),
+      resetBudget: (threadId) => current().dispatch(WakeBudgetReset, {}, { threadId }),
+    }),
+  };
+};
