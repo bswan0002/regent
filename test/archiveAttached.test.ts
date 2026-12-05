@@ -219,8 +219,7 @@ describe("the user's regent archive of an attached Thread", () => {
           world: { regent, verbs, hooks, processOf, drain },
         } = yield* setupAttach({ config: '[hooks]\npost-detach = ["archive-when-closed"]' });
         const { thread: lead } = yield* idleThread;
-        const kids = [];
-        for (const name of ["closes", "stays"]) {
+        const attachedKid = Effect.fn(function* (name: string) {
           const kid = single(
             (yield* verbs.human.delegate({
               where: { project: "alpha" },
@@ -230,9 +229,10 @@ describe("the user's regent archive of an attached Thread", () => {
             })).delegated,
           ).thread;
           yield* piTurn(yield* processOf(fake, kid.id), "Found it.");
-          kids.push({ kid, wrapper: (yield* attachRunning(kid.id)).wrapper });
-        }
-        const [closes, stays] = kids as [(typeof kids)[0], (typeof kids)[0]];
+          return { kid, wrapper: (yield* attachRunning(kid.id)).wrapper };
+        });
+        const closes = yield* attachedKid("closes");
+        const stays = yield* attachedKid("stays");
         const hookArchived = yield* Deferred.make<string>();
         hooks.play((run) =>
           verbs
@@ -254,7 +254,6 @@ describe("the user's regent archive of an attached Thread", () => {
         yield* closes.wrapper.exited(0);
         expect(yield* Deferred.await(hookArchived)).toBe("archived");
         yield* drain();
-        // The other wrapper never reports its TUI's exit.
         yield* TestClock.adjust("30 seconds");
         const error = yield* Fiber.join(archiving);
         expect(error.message).toBe(
