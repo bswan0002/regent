@@ -71,7 +71,7 @@ export interface HeaderModel {
 
 /** At least this many spaces between the left groups and the tallies. */
 const GAP = 3;
-/** The cells kept free after the tallies, as the line's leading space keeps one before `regent`. */
+/** The cells kept free after the tallies, as the line's leading space keeps one before `Regent`. */
 const MARGIN = 1;
 
 const tab = (label: string, active: boolean): Line =>
@@ -81,7 +81,7 @@ const tab = (label: string, active: boolean): Line =>
 export const headerLine = (model: HeaderModel, width: number): Line => {
   const brand: Line = [
     seg(" "),
-    seg("regent", "accent", true),
+    seg("Regent", "accent", true),
     seg(" · "),
     seg(model.project === null ? "all projects" : projectHeading(model.project)),
   ];

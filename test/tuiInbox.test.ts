@@ -34,7 +34,7 @@ import {
 const SELECTED_ITEM = /^▌ \S {2}(\S+)/;
 
 const SPEC_140 = specFrame(`
- regent · all projects   Fleet  Inbox 6                                                               2 Messages · 2 to answer · 2 problems
+ Regent · all projects   Fleet  Inbox 6                                                               2 Messages · 2 to answer · 2 problems
 ───────────────────────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────
  For you · 4                                                                               │ ■ fix-peek-scroll asks to run
 ▌ ■  fix-peek-scroll  Bash: vp test run test/peek.test.ts                               4m │
@@ -59,7 +59,7 @@ const SPEC_140 = specFrame(`
 `);
 
 const SPEC_80 = specFrame(`
- regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems
+ Regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems
 ────────────────────────────────────────────────────────────────────────────────
  For you · 4
   ■  fix-peek-scroll  Bash: vp test run test/peek.test.ts                    4m
@@ -78,7 +78,7 @@ const SPEC_80 = specFrame(`
 `);
 
 const SPEC_60 = specFrame(`
- regent · all projects   Fleet  Inbox 6
+ Regent · all projects   Fleet  Inbox 6
 ────────────────────────────────────────────────────────────
  For you · 4
   ■  fix-peek-scroll  Bash: vp test run test/peek.tes…   4m
@@ -98,7 +98,7 @@ const SPEC_60 = specFrame(`
 `);
 
 const SPEC_48 = specFrame(`
- regent · all projects   Fleet  Inbox 6
+ Regent · all projects   Fleet  Inbox 6
 ────────────────────────────────────────────────
  For you · 4
 ▌ ■  fix-peek-scroll  Bash: vp test run t…   4m
@@ -117,7 +117,7 @@ const SPEC_48 = specFrame(`
 `);
 
 const SPEC_REPLY = specFrame(`
- regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems
+ Regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems
 ────────────────────────────────────────────────────────────────────────────────
  For you · 4
   ■  fix-peek-scroll  Bash: vp test run test/peek.test.ts                    4m
@@ -448,7 +448,7 @@ describe("regent tui's Inbox", () => {
       yield* tui.emit({ ...SAMPLE, attention: [] });
       yield* tui.press("i");
       yield* tui.renders("the empty Inbox", () => tui.lines()[2] === "   Nothing needs you.");
-      expect(tui.lines()[0]).toBe(" regent · regent   Fleet  Inbox");
+      expect(tui.lines()[0]).toBe(" Regent · regent   Fleet  Inbox");
     }).pipe(Effect.scoped),
   );
 
@@ -520,6 +520,11 @@ describe("the Inbox's rows", () => {
       null,
       null,
     ]);
+  });
+
+  it("names an item about no Thread Regent", () => {
+    const item = { ...INBOX_SAMPLE.attention.at(-1)!, thread: null, threadId: null };
+    expect(rowsOf([item]).map((row) => row.name)).toEqual(["Regent"]);
   });
 
   it("counts Messages, what you answer, and problems, leaving 0s out", () => {
