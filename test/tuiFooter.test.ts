@@ -157,14 +157,14 @@ const HELP_80 = `
   │ v      peek at its live turns           a      show read Messages       │
   │ s      settle; select the next in play                                  │
   │ u      unsettle                         Legend                          │
-  │                                         ●  working                      │
-  │ View                                    ◐  waiting on a Reply or a wait │
-  │ p      this project / all projects      ○  idle                         │
-  │ a      show archived Threads            ◌  cut off                      │
-  │ r      reconnect to a lost Daemon now   ■  needs approval               │
-  │ ?      this help                        ✓  settled                      │
-  │ q Esc  quit                             ◆  attached in Rex              │
-  │                                         !2 items in your inbox          │
+  │ c      cancel its oldest wait           ●  working                      │
+  │                                         ◐  waiting on a Reply or a wait │
+  │ View                                    ○  idle                         │
+  │ p      this project / all projects      ◌  cut off                      │
+  │ a      show archived Threads            ■  needs approval               │
+  │ r      reconnect to a lost Daemon now   ✓  settled                      │
+  │ ?      this help                        ◆  attached in Rex              │
+  │ q Esc  quit                             !2 items in your inbox          │
   │                                         »  a Message to you             │
   │                                         ?  a question for you           │
   ╰─────────────────────────────────────────────────────────────────────────╯
@@ -183,6 +183,7 @@ const HELP_48 = `
  │ v      peek at its live turns              │
  │ s      settle; select the next in play     │
  │ u      unsettle                            │
+ │ c      cancel its oldest wait              │
  │                                            │
  │ View                                       │
  │ p      this project / all projects         │

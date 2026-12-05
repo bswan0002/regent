@@ -8,6 +8,7 @@ import { ageOf } from "../fleet/age.ts";
 import { isArchived, isSettled } from "../fleet/scope.ts";
 import type { TurnState } from "../headless/readModel.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
+import { commandLine, durationText } from "../waits/waits.ts";
 import type { FleetSelected } from "./bindings.ts";
 import { attachStatusOf, type FleetThread, type SettledRow } from "./fleetModel.ts";
 import { clipLine, flat, type Line, seg, wrapLine } from "./line.ts";
@@ -235,6 +236,32 @@ const threadPane = (
             ? wrap([seg(`+${items.length - form.items} more`, "muted")], 1)
             : []),
         ];
+  const waits = thread.waits ?? [];
+  const waiting: ReadonlyArray<Line> =
+    waits.length === 0
+      ? []
+      : [
+          ...gap,
+          [
+            ...heading("WAITS"),
+            seg("  "),
+            seg("c", "accent", true),
+            seg(waits.length === 1 ? " to cancel" : " cancels the oldest", "muted"),
+          ],
+          ...waits.flatMap((wait) =>
+            wrap(
+              [
+                seg(`${STATE_GLYPHS.waiting} `, STATE_ROLES.waiting),
+                seg(commandLine(wait.command)),
+                seg(
+                  ` · ${ageOf(wait.startedAt, context.now)}${wait.timeoutMs === null ? "" : ` of ${durationText(wait.timeoutMs)}`}`,
+                  "muted",
+                ),
+              ],
+              1,
+            ),
+          ),
+        ];
   return [
     ...wrap(nameLine(thread), 1),
     ...wrap([seg(joined([thread.role, thread.harness, thread.model]), "muted")], 1),
@@ -242,6 +269,7 @@ const threadPane = (
     ...gap,
     ...request,
     ...needs,
+    ...waiting,
     ...gap,
     ...wrap(
       [

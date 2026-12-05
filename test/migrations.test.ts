@@ -390,6 +390,40 @@ describe("31_settled", () => {
   );
 });
 
+describe("36_wait_timeouts", () => {
+  it.live("takes a pending wait's timeout from its timer, and leaves one with no timer null", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(35));
+        for (const id of ["wait-a", "wait-b"]) {
+          yield* sql`
+            INSERT INTO waits (wait_id, thread_id, command_json, cwd, dir, log_path, status_path,
+              started_at)
+            VALUES (${id}, 't1', '["make"]', '/w', '/d', '/d/output.log', '/d/status', 0)
+          `;
+        }
+        yield* sql`
+          INSERT INTO effect_outbox (effect_id, command_id, thread_id, effect_type, payload_json,
+            status, available_at, created_at, updated_at)
+          VALUES ('wait-timeout:wait-a', 'c1', 'waits:t1', 'wait.timeout',
+            '{"waitId":"wait-a","timeoutMs":600000}', 'pending', 600000, 0, 0)
+        `;
+
+        yield* run(migrations);
+
+        expect(yield* sql`SELECT wait_id, timeout_ms FROM waits ORDER BY wait_id`).toEqual([
+          { wait_id: "wait-a", timeout_ms: 600000 },
+          { wait_id: "wait-b", timeout_ms: null },
+        ]);
+      }),
+    ),
+  );
+});
+
 describe("the migration order check", () => {
   it("reads every migration key from the manifest's source", () => {
     const source = NodeFS.readFileSync(
