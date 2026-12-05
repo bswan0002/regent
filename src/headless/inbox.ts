@@ -213,8 +213,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     return open.length > 0 ? ("directory-missing" as const) : undefined;
   });
 
-  // The headless module's and the Turn ledger's own moves still read through these (#696).
-  const { unfinished, movable } = moves;
+  const { unfinished } = moves;
 
   const scheduleDelivery = (
     commandId: string,
@@ -923,8 +922,6 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     hold,
     holdOf,
     continueWith,
-    unfinished,
-    movable,
     promptFor,
     joinPrompt,
   });

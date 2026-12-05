@@ -182,8 +182,6 @@ import {
   AccountLifted,
   AccountPaused,
   ContinuationCounted,
-  DeliveryCancelled,
-  DeliveryFailed,
   DeliveryScheduled,
   DeliverySendRecorded,
   DeliverySent,
@@ -450,14 +448,6 @@ const AccountResume = commandOperation(ACCOUNT_RESUME, {
   result: NoResult,
 });
 
-/** The transition each settle verdict makes (`./deliveryTransitions.ts`). */
-const SETTLED_BY = {
-  read: "settled-read",
-  unread: "settled-unread",
-  unknown: "settled-unknown",
-  lost: "session-lost",
-} as const satisfies Record<typeof DeliveryVerdict.Type, Transitions.DeliveryCause>;
-
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
 /** A silence as a `turn-silent` item gives it: whole minutes, or seconds under two. */
@@ -585,12 +575,9 @@ export const archiveContribution = Effect.fn("HeadlessModule.archiveContribution
   const failedMessages: Array<FailedMessage> = (yield* readModel.inbox(threadId)).map(
     (message) => ({ messageId: message.message_id, sender: message.sender, body: message.body }),
   );
-  const deliveries = (yield* readModel.unfinishedDeliveries(threadId)).filter((delivery) =>
-    Transitions.allows("archive", delivery.status),
-  );
-  const events: Array<NewEvent> = deliveries.map((delivery) =>
-    newEvent(DeliveryCancelled, { deliveryId: delivery.delivery_id, requeue: [] }),
-  );
+  const events: Array<NewEvent> = [
+    ...(yield* Transitions.make(sql).move("archive", { threadId })).events,
+  ];
   if (failedMessages.length > 0) {
     events.push(
       newEvent(MessageFailed, {
@@ -648,36 +635,31 @@ export const stopContribution = Effect.fn("HeadlessModule.stopContribution")(fun
   if (held.length === 0) {
     events.push(newEvent(InboxHeld, { reason: "stopped" }));
   }
-  const withdrawn = new Set(input.withdrawn);
+  // A Request the stop cancelled takes its Messages out of any delivery the stop cancels.
   const cancelledRequests = new Set(input.cancelledRequests);
-  const unclaimed = yield* sql<Pick<ReadModel.DeliveryRow, "delivery_id" | "status">>`
-    SELECT d.delivery_id, d.status FROM deliveries d
-    JOIN effect_outbox e ON e.effect_id = 'effect:' || d.delivery_id
-    WHERE d.thread_id = ${threadId} AND e.status = 'pending'
-    ORDER BY d.rowid
-  `;
-  for (const { delivery_id, status } of unclaimed) {
-    if (!Transitions.allows("stop", status)) continue;
-    const carried = yield* sql<{
-      readonly message_id: string;
-      readonly request_id: string | null;
-      readonly request_part: string | null;
-    }>`
-      SELECT message_id, request_id, request_part FROM messages
-      WHERE delivery_id = ${delivery_id} AND status = 'delivering'
-    `;
-    for (const row of carried) {
-      if (row.request_part === "request" && cancelledRequests.has(row.request_id ?? "")) {
-        withdrawn.add(row.message_id);
-      }
-    }
-    const requeue = carried.map((row) => row.message_id).filter((id) => !withdrawn.has(id));
-    events.push(
-      newEvent(DeliveryCancelled, { deliveryId: delivery_id, requeue, unclaimedOnly: true }),
-    );
-    if (requeue.length > 0) {
-      events.push(newEvent(MessageOutcomeChanged, { messageIds: requeue, outcome: "queued" }));
-    }
+  const carryingCancelled = (yield* sql<{
+    readonly message_id: string;
+    readonly delivery_id: string;
+    readonly request_id: string | null;
+  }>`
+    SELECT m.message_id, m.delivery_id, m.request_id FROM messages m
+    JOIN deliveries d ON d.delivery_id = m.delivery_id
+    WHERE d.thread_id = ${threadId} AND m.status = 'delivering' AND m.request_part = 'request'
+    ORDER BY d.rowid, m.rowid
+  `).filter((row) => cancelledRequests.has(row.request_id ?? ""));
+  const stopped = yield* Transitions.make(sql).move(
+    "stop",
+    { threadId },
+    {
+      unclaimedOnly: true,
+      fails: new Set(carryingCancelled.map((row) => row.message_id)),
+      queuesAll: true,
+    },
+  );
+  events.push(...stopped.events);
+  const withdrawn = new Set(input.withdrawn);
+  for (const row of carryingCancelled) {
+    if (stopped.deliveryIds.has(row.delivery_id)) withdrawn.add(row.message_id);
   }
   if (withdrawn.size > 0) {
     events.push(
@@ -1240,15 +1222,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const failedToSend = Effect.fn("HeadlessModule.failedToSend")(function* (
             failure: DriverError | InputRefused,
           ) {
-            const after = yield* inbox.unfinished(payload.deliveryId);
-            if (after?.delivery.status === "sent" && failure._tag === "InputRefused") {
+            if (
+              failure._tag === "InputRefused" &&
+              (yield* moves.movable(payload.deliveryId, "refused")) !== undefined
+            ) {
               return {
                 type: DELIVERY_REFUSED,
                 threadId,
                 payload: { deliveryId: payload.deliveryId, error: failure.message },
               };
             }
-            if (after?.delivery.status !== "scheduled") return undefined;
+            if ((yield* moves.movable(payload.deliveryId, "retries-exhausted")) === undefined) {
+              return undefined;
+            }
             if (attempt < MAX_EFFECT_ATTEMPTS) return yield* failure;
             return {
               type: DELIVERY_FAIL,
@@ -1256,8 +1242,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               payload: { deliveryId: payload.deliveryId, error: failure.message },
             };
           });
-          const found = yield* inbox.unfinished(payload.deliveryId);
-          if (found?.delivery.status !== "scheduled") return;
+          const found = yield* moves.movable(payload.deliveryId, "send");
+          if (found === undefined) return;
           const { messages } = found;
           if (messages.length === 0) return;
           // A replacement session's first prompt opens with its seed (#14), and the first prompt
@@ -1471,30 +1457,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       [DELIVERY_CONFIRM]: command(DeliveryConfirm, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
-          const found = yield* inbox.unfinished(payload.deliveryId);
-          const delivery = found?.delivery;
-          const delivering = found?.messages ?? [];
-          const messageIds = delivering.map((message) => message.message_id);
-          const handled = payload.disposition === "handled";
-          // The send already made it `sent` (#412). Accepting it records when and moves nothing;
-          // a `handled` answer is evidence of reading.
-          const allowed =
-            delivery !== undefined &&
-            (handled ? Transitions.allows("handled", delivery.status) : delivery.status === "sent");
+          const delivering = (yield* moves.unfinished(payload.deliveryId))?.messages ?? [];
+          // The send already made it `sent` (#412). Accepting it records when and moves nothing:
+          // the Messages count as delivered when their turn starts, or when pi is idle again
+          // having read them. A `handled` answer is evidence of reading: a prompt pi consumed
+          // starts no turn, so it is delivered and done now.
+          const moved =
+            payload.disposition === "handled"
+              ? (yield* moves.move("handled", [payload.deliveryId])).events
+              : yield* moves.accept(payload.deliveryId);
           const events: Array<NewEvent> =
-            payload.late === true && allowed ? inbox.late(delivering) : [];
-          if (allowed) {
-            events.push(
-              newEvent(DeliverySent, {
-                deliveryId: payload.deliveryId,
-                // Accepted is not yet delivered: the Messages count as delivered when their turn
-                // starts, or when pi is idle again having read them. A prompt pi consumed
-                // starts no turn, so it is delivered and done now.
-                messageIds: handled ? messageIds : [],
-                done: handled,
-              }),
-            );
-          }
+            payload.late === true && moved.length > 0 ? inbox.late(delivering) : [];
+          events.push(...moved);
           if (threadId !== undefined) {
             // A delivery reached the harness, so neither an earlier failed one nor a missing
             // directory blocks the Thread.
@@ -1520,7 +1494,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // first wins. A refusal fails the driver's write before it puts anything in the process.
       [Reports.DELIVERY_SEND]: command(DeliverySend, ({ threadId, payload }) =>
         Effect.gen(function* () {
-          const found = yield* inbox.movable(payload.deliveryId, "send");
+          const found = yield* moves.movable(payload.deliveryId, "send");
           if (found === undefined || found.delivery.thread_id !== threadId) {
             return yield* reject(
               `Delivery ${payload.deliveryId} is not scheduled for this Thread, so it is not sent.`,
@@ -1532,17 +1506,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               `The process the delivery was for (lease generation ${payload.generation}) no longer holds the Thread's lease.`,
             );
           }
-          yield* stage([
-            newEvent(DeliverySendRecorded, {
-              deliveryId: payload.deliveryId,
-              messageIds: found.messages.map((message) => message.message_id),
+          yield* stage(
+            (yield* moves.move("send", [payload.deliveryId], {
               text: payload.text,
               generation: payload.generation,
-              ...(found.messages.some((message) => message.possible_repeat === 1)
-                ? { possibleRepeat: true }
-                : {}),
-            }),
-          ]);
+            })).events,
+          );
           return {};
         }),
       ),
@@ -1557,22 +1526,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const requeued = new Set<string>();
           let cutTurnId: string | undefined;
           for (const { deliveryId, verdict } of payload.verdicts) {
-            const cause = SETTLED_BY[verdict];
-            const found = yield* inbox.movable(deliveryId, cause);
-            if (found === undefined || found.delivery.thread_id !== threadId) continue;
-            const messageIds = found.messages.map((message) => message.message_id);
-            events.push(newEvent(DeliverySettled, { deliveryId, messageIds, verdict }));
-            if (cause !== "settled-read") {
-              const back = yield* moves.move(cause, [deliveryId]);
-              events.push(...back.events);
-              for (const id of back.messageIds) requeued.add(id);
-              continue;
-            }
+            const settled = yield* moves.settle(deliveryId, verdict);
+            if (settled === undefined || settled.delivery.thread_id !== threadId) continue;
+            events.push(...settled.events);
+            for (const id of settled.messageIds) requeued.add(id);
+            if (settled.cause !== "settled-read") continue;
             // A turn's start would have made it done, so the ledger has no turn for it.
             const read = yield* ledger.readWhileGone(
               threadId,
               deliveryId,
-              found.delivery.sent_at,
+              settled.delivery.sent_at,
               payload.plan.detail,
             );
             events.push(...read.events);
@@ -1590,16 +1553,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       [DELIVERY_FAIL]: command(DeliveryFail, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
-          const found = yield* inbox.movable(payload.deliveryId, "retries-exhausted");
+          const found = yield* moves.movable(payload.deliveryId, "retries-exhausted");
           if (found === undefined) return {};
           const messageIds = found.messages.map((message) => message.message_id);
-          const failed = newEvent(DeliveryFailed, {
-            deliveryId: payload.deliveryId,
-            messageIds,
+          const failed = (yield* moves.move("retries-exhausted", [payload.deliveryId], {
             error: payload.error,
-          });
+          })).events;
           if (threadId === undefined) {
-            yield* stage([failed]);
+            yield* stage(failed);
             return {};
           }
           const thread = yield* threadById(threadId);
@@ -1610,7 +1571,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             summary: `Regent could not deliver ${messageIds.length} Message(s) to ${thread === undefined ? threadId : qualifiedName(thread)} after ${MAX_EFFECT_ATTEMPTS} attempts: ${payload.error}`,
             hint: "The Messages failed and were not delivered. Check `regent show` and the daemon log, fix the cause, then send again. This clears when a delivery reaches the Thread.",
           });
-          yield* stage([failed, ...raised.events]);
+          yield* stage([...failed, ...raised.events]);
           // Messages that queued behind the failed delivery get their own attempt.
           const next = yield* inbox.deliver(commandId, threadId, { cause: "delivery-failed" });
           yield* stage(next.events);
@@ -1649,8 +1610,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // delivery stays accepted, and its turn's start delivers it.
       [Reports.STEER_LATE]: command(SteerLate, ({ payload }) =>
         Effect.gen(function* () {
-          const found = yield* inbox.unfinished(payload.deliveryId);
-          if (found?.delivery.status !== "sent") return {};
+          const found = yield* moves.sent(payload.deliveryId);
+          if (found === undefined) return {};
           yield* stage(inbox.late(found.messages));
           return {};
         }),

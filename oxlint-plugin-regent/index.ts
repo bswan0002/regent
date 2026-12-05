@@ -2,8 +2,9 @@
  * regent's oxlint JS plugin: the Effect and test rules of t3code's `oxlint-plugin-t3code`
  * (commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md. `utils.ts` and every rule in `rules/` but
  * regent's own `no-ben-in-copy`, `sender-through-verbs`, `attach-table-in-attach-area`,
- * `no-hand-written-qualified-name`, `no-hand-written-thread-state` and `steer-fact-in-inbox` are
- * copied verbatim. The rules' tests keep t3code's cases but not its harness (see below).
+ * `no-hand-written-qualified-name`, `no-hand-written-thread-state`, `steer-fact-in-inbox` and
+ * `delivery-event-in-transitions` are copied verbatim. The rules' tests keep t3code's cases but
+ * not its harness (see below).
  *
  * Deviations from t3code, each with its reason:
  * - The plugin is named `regent`, so its rules are `regent/<rule>`. The ticket (#23) asks for a
@@ -11,13 +12,14 @@
  * - It is a folder in the one regent package, not a workspace package with its own package.json,
  *   tsconfig.json, and `test` script. Its dependency (`@oxlint/plugins`) is a root devDependency,
  *   the root `tsconfig.json` typechecks it, and the root `vp test` config runs its tests.
- * - It adds six rules of its own: `no-ben-in-copy` (#140), copy never names Ben;
+ * - It adds seven rules of its own: `no-ben-in-copy` (#140), copy never names Ben;
  *   `sender-through-verbs` (#641), only Verbs attaches an agent's credentials;
  *   `attach-table-in-attach-area` (#610), only the attach area reads the attach row;
  *   `no-hand-written-qualified-name` (#619), text names a Thread through the label;
- *   `no-hand-written-thread-state` (#690), a Thread's state is asked of its predicates; and
+ *   `no-hand-written-thread-state` (#690), a Thread's state is asked of its predicates;
  *   `steer-fact-in-inbox` (#632), only the inbox reads the harness fact behind the
- *   one-while-idle rule.
+ *   one-while-idle rule; and `delivery-event-in-transitions` (#696), only the transition
+ *   table's module builds a delivery event.
  * - Rule tests run in-process through oxlint's `RuleTester` (`test/ruleTester.ts`, #297). t3code's
  *   `test/utils.ts` spawns oxlint once per case: here that was about 65 s of CI time, and it checked
  *   only the exit code and a regex over oxlint's text output. RuleTester checks each case's error
@@ -43,6 +45,7 @@
 import { definePlugin } from "@oxlint/plugins";
 
 import attachTableInAttachArea from "./rules/attach-table-in-attach-area.ts";
+import deliveryEventInTransitions from "./rules/delivery-event-in-transitions.ts";
 import namespaceNodeImports from "./rules/namespace-node-imports.ts";
 import noBenInCopy from "./rules/no-ben-in-copy.ts";
 import noEmDashCopy from "./rules/no-em-dash-copy.ts";
@@ -68,6 +71,7 @@ export default definePlugin({
   },
   rules: {
     "attach-table-in-attach-area": attachTableInAttachArea,
+    "delivery-event-in-transitions": deliveryEventInTransitions,
     "namespace-node-imports": namespaceNodeImports,
     "no-ben-in-copy": noBenInCopy,
     "no-em-dash-copy": noEmDashCopy,

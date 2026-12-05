@@ -225,6 +225,12 @@ export default defineConfig({
         rules: { "regent/steer-fact-in-inbox": "error" },
       },
       {
+        // A delivery's move is the transition table's module's (#691): it builds every delivery event.
+        files: ["src/**"],
+        excludeFiles: ["src/headless/deliveryTransitions.ts"],
+        rules: { "regent/delivery-event-in-transitions": "error" },
+      },
+      {
         // The label (#612): the vocabulary module is where a qualified name is written.
         files: ["src/**"],
         excludeFiles: ["src/threads/vocabulary.ts"],
