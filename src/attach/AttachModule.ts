@@ -549,12 +549,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     // delivers what waits. An adapter reconnecting after a daemon restart lands here mid-turn.
     // A Stop lost while the daemon was down leaves the turn open: recovery reads its end from the
     // transcript, and that end delivers (`../headless/attachedRecovery.ts`, #560).
+    // Nor does it get a delivery while one is under way, though the adapter takes over: what it
+    // was handed may not be settled yet, as after a daemon restart, whose check of the TUI
+    // settles it and delivers what waits (`../headless/attachedRecovery.ts`, #633).
     const thread = yield* threadById(row.thread_id);
     const steers = options.harnesses.get(thread?.harness ?? "")?.steersWhileAttached === true;
     const waitsForTurnEnd = !steers && (yield* readModel.openTurn(row.thread_id)) !== undefined;
     const next = waitsForTurnEnd
       ? { events: [], effects: [] }
-      : yield* inbox.deliver(commandId, row.thread_id, intent);
+      : yield* inbox.deliver(commandId, row.thread_id, steers ? intent : {});
     yield* stage([...(continuing ? [newEvent(AttachContinued, {})] : []), ...next.events]);
     return next.effects;
   });
@@ -1390,7 +1393,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           yield* stage([newEvent(AttachAdapter, { connection: payload.connection })]);
           if (row.status !== "running" || row.adapter !== null) return {};
           // This adapter may take over from one that left mid-turn (a pi session switch), whose
-          // steer can still be under way.
+          // steer can still be under way (#284). Only a TUI regent steers gets that (#633).
           return { effects: yield* onceLive(commandId, row, { despiteUnderWay: true }) };
         }),
       ),

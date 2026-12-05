@@ -50,7 +50,7 @@ import type { DeliveryRow } from "./readModel.ts";
 import type { TurnLedger, TurnSource } from "./TurnLedger.ts";
 
 /** Reads an attached Thread's transcript, and reports what it shows (`headless.attached-checked`). */
-const ATTACHED_CHECK_EFFECT = "headless.attached-check";
+export const ATTACHED_CHECK_EFFECT = "headless.attached-check";
 const ATTACHED_CHECKED = "headless.attached-checked";
 
 const CheckPayload = Schema.Struct({
