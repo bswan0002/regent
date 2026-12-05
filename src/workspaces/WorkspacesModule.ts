@@ -132,7 +132,17 @@ const WHY_MAKING_OUTLIVES_ATTACH =
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-const statusOf = (row: ThreadRow): WorkspaceStatus => ({
+const statusOf = (
+  row: Pick<
+    ThreadRow,
+    | "thread_id"
+    | "cwd"
+    | "workspace_provider"
+    | "workspace_branch"
+    | "workspace_state"
+    | "workspace_reason"
+  >,
+): WorkspaceStatus => ({
   threadId: row.thread_id,
   state: row.workspace_state ?? "ready",
   path: row.cwd,
@@ -159,7 +169,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
   const commandEnv = options.commandEnv === undefined ? {} : { env: options.commandEnv };
 
   /** The row's project as the config has it now, or undefined once it left the config. */
-  const projectOf = (row: ThreadRow) =>
+  const projectOf = (row: Pick<ThreadRow, "project">) =>
     Config.load(options.configDir).projects.find((candidate) => candidate.name === row.project);
 
   /**
@@ -172,7 +182,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     base: undefined,
   } as const;
   const settingsFor = (
-    row: ThreadRow,
+    row: Pick<ThreadRow, "project" | "workspace_provider">,
     project: Config.Project | undefined,
   ): WorkspaceSettings | { readonly problem: string } => {
     if (project === undefined) {

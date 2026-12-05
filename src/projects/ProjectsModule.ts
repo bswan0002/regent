@@ -123,11 +123,11 @@ export const makeProjectsModule: (options: ProjectsModuleOptions) => ModuleFacto
             return yield* reject(`No file declares project ${project}: ${file} does not exist.`);
           }
           const rows = yield* threadsIn(project);
-          const unarchived = rows.filter((row) => isLive(row)).map((row) => row.name);
-          if (unarchived.length > 0) {
-            const one = unarchived.length === 1;
+          const live = rows.filter(isLive).map((row) => row.name);
+          if (live.length > 0) {
+            const one = live.length === 1;
             return yield* reject(
-              `Project ${project} has ${counted(unarchived.length, "Thread")} that ${one ? "isn't" : "aren't"} archived: ${unarchived.join(", ")}. Archive ${one ? "it" : "them"} first, with \`regent archive <thread> --project ${project}\`.`,
+              `Project ${project} has ${counted(live.length, "Thread")} that ${one ? "isn't" : "aren't"} archived: ${live.join(", ")}. Archive ${one ? "it" : "them"} first, with \`regent archive <thread> --project ${project}\`.`,
             );
           }
           // Only the file holds a `command` provider's `remove`; git-worktree needs no config.

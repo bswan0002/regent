@@ -147,7 +147,7 @@ import { unsettle } from "../threads/unsettled.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
 import { attachedAgentBlock } from "./agentAttach.ts";
 import * as Phase from "./phase.ts";
-import { isArchived, readThread, type ThreadRow } from "../threads/row.ts";
+import { isArchived, type ThreadRow } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import { AttachAdapter, detach } from "./detach.ts";
 import {
@@ -430,15 +430,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    * The project a Thread belongs to, from the config as it is now: null outside any project
    * (ADR-0016), undefined when its project is no longer declared.
    */
-  const projectOf = (thread: ThreadRow) =>
+  const projectOf = (thread: Pick<ThreadRow, "project">) =>
     projectFor(Config.load(options.configDir), thread.project);
 
   /** How a harness attaches, when regent can attach it: it knows how, and runs the harness. */
   const attachOf = (harness: string) => options.harnesses.runnable(harness)?.definition.attach;
-
-  /** What the TUI launch needs from the Thread record. */
-  const launchSettings = (threadId: string) =>
-    readThread(sql, threadId).pipe(Effect.map((row) => row!));
 
   const attachmentById = (threadId: string, attachId: string) =>
     snapshotById(threadId, attachId).pipe(Effect.map((s) => s?.attachRow));
@@ -577,7 +573,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     return thread;
   });
 
-  const undeclared = (thread: ThreadRow) =>
+  const undeclared = (thread: Pick<ThreadRow, "project">) =>
     `Project "${thread.project}" is not declared, or its file is invalid, so Regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`;
 
   /**
@@ -697,7 +693,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     newSessionRef: NonNullable<HarnessAttach["newSessionRef"]>,
     at: number,
   ) {
-    const settings = yield* launchSettings(threadId);
+    const settings = (yield* threadById(threadId))!;
     const role = threadLaunchSettings(options, settings);
     const sessionRef = newSessionRef({
       id: SecureRandom.uuidV4Unsafe(),
@@ -725,11 +721,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     project: Config.Project | null,
     asked: Asked,
   ) {
-    const parent = (yield* sql<{
-      readonly thread_id: string;
-      readonly name: string;
-      readonly block: string | null;
-    }>`
+    const parent = (yield* sql<
+      Pick<ThreadRow, "thread_id" | "name"> & { readonly block: string | null }
+    >`
       SELECT p.thread_id, p.name, a.block FROM threads t
       JOIN threads p ON p.thread_id = t.parent
       LEFT JOIN attachments a ON a.thread_id = p.thread_id AND a.status = 'running'
@@ -740,7 +734,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       thread: { id: thread.thread_id, name: thread.name },
       project: requestProject(project),
       harness: thread.harness,
-      cwd: (yield* launchSettings(thread.thread_id)).cwd,
+      cwd: (yield* threadById(thread.thread_id))!.cwd,
       origin: asked.origin === null ? null : { block: asked.origin },
       parent:
         parent === undefined
@@ -1128,9 +1122,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               ]);
             }
             const reason = "its headless start made no harness session";
+            const name = qualifiedName(thread);
             const failed = yield* attachFailed(commandId, now, row, {
-              summary: `${qualifiedName(thread)}'s TUI did not open: ${reason}.`,
-              hint: `\`regent show ${qualifiedName(thread)}\` shows what became of its first Message. Send it a Message, then run \`regent attach ${qualifiedName(thread)}\` again.`,
+              summary: `${name}'s TUI did not open: ${reason}.`,
+              hint: `\`regent show ${name}\` shows what became of its first Message. Send it a Message, then run \`regent attach ${name}\` again.`,
               replacedBecause: "Another attach failed.",
             });
             yield* stage([attachEnded(row, reason), ...failed]);
@@ -1628,7 +1623,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_LAUNCH_ENV]: query(AttachLaunchEnv, ({ threadId, attachId, token }) =>
         Effect.gen(function* () {
           const { row } = yield* wrapperAttachment(threadId, { attachId, token });
-          const role = threadLaunchSettings(options, yield* launchSettings(row.thread_id));
+          const role = threadLaunchSettings(options, (yield* threadById(row.thread_id))!);
           return { env: threadEnv(role.env), roleNames: Object.keys(role.env) };
         }),
       ),
