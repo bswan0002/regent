@@ -120,16 +120,17 @@ export const takenFromHeadless = (s: AttachSnapshot): boolean => s.attach.shared
  * delivers them.
  */
 export const holdsForTui = (s: AttachSnapshot): boolean =>
-  takenFromHeadless(s) && (s.attach.status !== "running" || s.attach.adapter === null);
+  takenFromHeadless(s) && (!tuiStarted(s) || s.attach.adapter === null);
 
 /** Whether the attach's TUI has started (`attach.started`), shared or not. */
-export const tuiRuns = (s: AttachSnapshot): boolean => s.attach.status === "running";
+export const tuiStarted = (s: AttachSnapshot): boolean => s.attach.status === "running";
 
 /**
- * Whether a TUI that took the session runs, so what it was handed is checked against its
- * transcript (#560, #633).
+ * Whether a TUI that took the session has started, so the deliveries sent to it are checked
+ * against its transcript (#560, #633).
  */
-export const attachedTuiRuns = (s: AttachSnapshot): boolean => takenFromHeadless(s) && tuiRuns(s);
+export const attachedTuiRuns = (s: AttachSnapshot): boolean =>
+  takenFromHeadless(s) && tuiStarted(s);
 
 /** Whether the TUI has been asked to close: by `regent detach`, or by a closed block (#495). */
 export const closing = (s: AttachSnapshot): boolean => s.attach.closing_by !== null;
@@ -211,7 +212,7 @@ export const watchedProcess = (s: AttachSnapshot): WatchedProcess | undefined =>
  * Whether a closed Rex block closes the TUI (#495): one that runs, and has not been asked to
  * close already.
  */
-export const closesWithBlock = (s: AttachSnapshot): boolean => tuiRuns(s) && !closing(s);
+export const closesWithBlock = (s: AttachSnapshot): boolean => tuiStarted(s) && !closing(s);
 
 /**
  * Whether a yield that has not stopped the turn yet stands down when the attach is called off

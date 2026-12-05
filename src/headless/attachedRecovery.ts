@@ -186,13 +186,12 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
   /** Attached Threads whose deliveries are stuck now (`DeliveriesStuck`). */
   const stuck = Effect.fn("attachedRecovery.stuck")(function* (now: number) {
     const before = now - STUCK_AFTER_MS;
-    // The TUI each attach that took its session runs, by Thread.
-    const running = new Map(
+    const generationByThread = new Map(
       (yield* phases.snapshots)
         .filter(Phase.attachedTuiRuns)
         .map((s) => [s.attach.thread_id, s.attach.attach_id]),
     );
-    if (running.size === 0) return [];
+    if (generationByThread.size === 0) return [];
     const sent = yield* sql<{
       readonly thread_id: string;
       readonly project: string;
@@ -208,7 +207,7 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
         (SELECT COUNT(*) FROM messages m WHERE m.delivery_id = d.delivery_id) AS messages
       FROM deliveries d
       JOIN threads t ON t.thread_id = d.thread_id AND t.archived_at IS NULL
-      WHERE ${sql.in("d.thread_id", [...running.keys()])}
+      WHERE ${sql.in("d.thread_id", [...generationByThread.keys()])}
         AND d.status = 'sent' AND d.sent_at IS NOT NULL AND d.sent_at <= ${before}
         AND NOT EXISTS (
           SELECT 1 FROM turns u WHERE u.thread_id = d.thread_id
@@ -216,9 +215,8 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
         )
       ORDER BY d.thread_id, d.rowid
     `;
-    // One sent before regent recorded generations may have been handed to it too.
-    const rows = sent.filter(
-      (row) => row.sent_generation === null || row.sent_generation === running.get(row.thread_id),
+    const rows = sent.filter((row) =>
+      Decisions.handedTo(generationByThread.get(row.thread_id)!, row),
     );
     const byThread = new Map<string, StuckThread>();
     for (const row of rows) {
