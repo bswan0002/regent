@@ -1,6 +1,7 @@
 /**
- * The operations clients call, by name: every `operations.ts` beside a module. Tests look an
- * operation up by name here and check it against what the daemon registers. Commands only the
+ * The operations clients call, by name: every operation in an `operations.ts` beside a module, and
+ * the adapter event report. Tests look an operation up by name here; `composition.test.ts` checks
+ * the list against what the modules declare and what the daemon registers. Commands only the
  * daemon's own effects and hooks send are declared beside their handlers and are not listed.
  */
 import * as AdapterEvents from "../src/adapters/adapterEvent.ts";
@@ -22,6 +23,8 @@ const operations = [
   Attach.AttachWrapperReady,
   Attach.AttachStarted,
   Attach.AttachExited,
+  Attach.AttachClaimable,
+  Attach.AttachOpened,
   Attach.AttachHurry,
   Attach.AttachCancel,
   Attach.ThreadDetach,
@@ -33,6 +36,9 @@ const operations = [
   Attention.HumanInboxRead,
   Attention.AttentionList,
   Attention.HumanInbox,
+  Attention.LegacyHumanReceive,
+  Attention.LegacyHumanInboxRead,
+  Attention.LegacyHumanInbox,
   Headless.MessageSend,
   Headless.WakeBudgetReset,
   AdapterEvents.AdapterEventReport,
@@ -59,6 +65,7 @@ const operations = [
   Threads.ThreadArchive,
   Threads.ThreadSettle,
   Threads.ThreadUnsettle,
+  Threads.ThreadUnarchive,
   Threads.ThreadList,
   Threads.ThreadResolve,
   Threads.ThreadShow,
