@@ -75,7 +75,9 @@ import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.t
 import { pendingApprovals } from "../approvals/approvals.ts";
 import { humanReceives } from "../attention/AttentionModule.ts";
 import * as Config from "../config/Config.ts";
+import { isArchived, isLive, readThread, readThreads } from "../threads/row.ts";
 import { ancestorsOf, liveDescendants, type TreeThread } from "../threads/tree.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import { stopCascade } from "./stop.ts";
 import {
   command,
@@ -291,17 +293,10 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     const told = batch.filter((member) => member.quiet === 0);
     // Nothing they are told of: every ending was their own stop.
     if (told.length === 0) return {};
-    const responders = yield* sql<{
-      readonly thread_id: string;
-      readonly project: string;
-      readonly name: string;
-    }>`
-      SELECT thread_id, project, name FROM threads
-      WHERE ${sql.in(
-        "thread_id",
-        told.map((member) => member.responder),
-      )}
-    `;
+    const responders = yield* readThreads(
+      sql,
+      told.map((member) => member.responder),
+    );
     // A Thread row outlives its archive, so the first responder is always found.
     const first = responders.find((row) => row.thread_id === told[0]!.responder);
     if (first === undefined) return {};
@@ -365,17 +360,8 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
 
   const labels = Effect.fn("RequestsModule.labels")(function* (ids: ReadonlyArray<string>) {
     const threadIds = [...new Set(ids)].filter((id) => id !== "human" && id !== "regent");
-    const rows =
-      threadIds.length === 0
-        ? []
-        : yield* sql<{
-            readonly thread_id: string;
-            readonly project: string;
-            readonly name: string;
-          }>`
-            SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", threadIds)}
-          `;
-    return new Map(rows.map((row) => [row.thread_id, `${row.project}/${row.name}`] as const));
+    const rows = yield* readThreads(sql, threadIds);
+    return new Map(rows.map((row) => [row.thread_id, qualifiedName(row)] as const));
   });
 
   const views = Effect.fn("RequestsModule.views")(function* (rows: ReadonlyArray<RequestRow>) {
@@ -422,7 +408,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     const threads: Array<TreeThread> = [];
     for (const request of requests) {
       if (threads.some((thread) => thread.thread_id === request.responder)) continue;
-      const thread = yield* treeThread(request.responder);
+      const thread = yield* readThread(sql, request.responder);
       if (thread === undefined) {
         return { missing: `Request ${request.request_id} has no responder Thread.` };
       }
@@ -459,12 +445,6 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     from === undefined
       ? Effect.succeed("human")
       : authenticateAgent(sql, from).pipe(Effect.map((thread) => thread.thread_id));
-
-  const treeThread = (threadId: string) =>
-    sql<TreeThread & { readonly archived_at: number | null }>`
-      SELECT thread_id, project, name, parent, archived_at FROM threads
-      WHERE thread_id = ${threadId}
-    `.pipe(Effect.map((rows) => rows[0]));
 
   /** A Thread and its live subtree: the locks a stop of it takes. */
   const subtreeIds = (threadId: string) =>
@@ -545,10 +525,10 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         ({ commandId, threadId, payload, hook }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return yield* reject("Stop needs a Thread.");
-            const target = yield* treeThread(threadId);
+            const target = yield* readThread(sql, threadId);
             if (target === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-            const targetLabel = `${target.project}/${target.name}`;
-            if (target.archived_at !== null) {
+            const targetLabel = qualifiedName(target);
+            if (isArchived(target)) {
               return yield* reject(
                 `Thread ${targetLabel} is archived, so there is nothing to stop.`,
               );
@@ -674,7 +654,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const question = request.kind === "question" && part === "request";
           // An archived Thread takes nothing; its own Requests were failed when it was archived.
           // A question to an archived parent waits for the user.
-          if (thread === undefined || thread.archived_at !== null) {
+          if (!isLive(thread)) {
             if (!question) return {};
             const raised = yield* questionUnanswered(
               sql,
@@ -744,9 +724,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           }
           const text = payload.question.trim();
           if (text === "") return yield* reject("The question is empty.");
-          const parentId = (yield* sql<{ readonly parent: string | null }>`
-            SELECT parent FROM threads WHERE thread_id = ${threadId}
-          `)[0]?.parent;
+          const parentId = (yield* readThread(sql, threadId))?.parent;
           const parent = parentId == null ? undefined : yield* decisions.threadById(parentId);
           const requestId = `question-${SecureRandom.uuidV4Unsafe()}`;
           const responder = parent?.thread_id ?? "human";
@@ -798,7 +776,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             ],
             result: {
               questionId: requestId,
-              to: `${parent.project}/${parent.name}`,
+              to: qualifiedName(parent),
               next: ASK_NEXT,
             },
           };
