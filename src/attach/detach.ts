@@ -13,6 +13,7 @@ import type { Continuations } from "../headless/continuations.ts";
 import * as Decisions from "../headless/decisions.ts";
 import type { Inbox } from "../headless/inbox.ts";
 import { cutOpenTurn } from "../headless/TurnLedger.ts";
+import { isLive } from "../threads/row.ts";
 import { attachEnded } from "./events.ts";
 import type { DetachResult } from "./operations.ts";
 import type * as Phase from "./phase.ts";
@@ -154,7 +155,7 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
   // Archived while its TUI was open: a failed workspace closed it (#651). Nothing goes back to
   // headless, as the archive ended its Requests and Messages.
   const thread = yield* kit.decisions.threadById(threadId);
-  if (thread === undefined || thread.archived_at !== null) {
+  if (!isLive(thread)) {
     return {
       result: { outcome: "idle" satisfies DetachOutcome },
     } satisfies Decision<typeof DetachResult.Type>;

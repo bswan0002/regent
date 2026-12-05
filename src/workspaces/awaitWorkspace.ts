@@ -17,6 +17,7 @@ import type {
   DelegateResult,
   SingleDelegateResult,
 } from "../threads/operations.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import { WorkspaceSettled } from "./operations.ts";
 
 /** The workspace could not be made, so the delegate failed and no live Thread was left. */
@@ -82,7 +83,7 @@ const finishChild = (
             : status.state !== "ready"
               ? Effect.fail(
                   new WorkspaceFailed({
-                    reason: `${child.thread.project}/${child.thread.name} was archived before its workspace was ready, so it will not do the task.`,
+                    reason: `${qualifiedName(child.thread)} was archived before its workspace was ready, so it will not do the task.`,
                   }),
                 )
               : Effect.succeed({

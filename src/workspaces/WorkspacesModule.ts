@@ -39,7 +39,8 @@ import {
 } from "../engine/Module.ts";
 import { isEvent, newEvent } from "../engine/Event.ts";
 import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
-import { isThreadId } from "../threads/vocabulary.ts";
+import { isThreadId, qualifiedName } from "../threads/vocabulary.ts";
+import { isArchived, isLive, readThread, type ThreadRow } from "../threads/row.ts";
 import {
   archiveOrder,
   archiveSubtree,
@@ -86,7 +87,6 @@ import {
   WorkspaceRemoved,
   WorkspaceRemoving,
   WorkspaceRestoring,
-  type WorkspaceState,
   type WorkspaceStatus,
 } from "./workspaces.ts";
 
@@ -125,20 +125,6 @@ const CleanupEffectPayload = Schema.Struct({
   explicit: Schema.Boolean,
 });
 
-interface Row {
-  readonly thread_id: string;
-  readonly project: string;
-  readonly name: string;
-  readonly cwd: string;
-  readonly creator: string | null;
-  readonly archived_at: number | null;
-  readonly workspace_provider: string | null;
-  readonly workspace_branch: string | null;
-  readonly workspace_state: WorkspaceState | null;
-  readonly workspace_checkouts: string | null;
-  readonly workspace_reason: string | null;
-}
-
 const WHY_MAKING_OUTLIVES_ARCHIVE =
   "A workspace being made finishes, so its cleanup sees all of it (#53).";
 const WHY_MAKING_OUTLIVES_ATTACH =
@@ -146,7 +132,17 @@ const WHY_MAKING_OUTLIVES_ATTACH =
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-const statusOf = (row: Row): WorkspaceStatus => ({
+const statusOf = (
+  row: Pick<
+    ThreadRow,
+    | "thread_id"
+    | "cwd"
+    | "workspace_provider"
+    | "workspace_branch"
+    | "workspace_state"
+    | "workspace_reason"
+  >,
+): WorkspaceStatus => ({
   threadId: row.thread_id,
   state: row.workspace_state ?? "ready",
   path: row.cwd,
@@ -172,15 +168,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
   const timeoutMs = options.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
   const commandEnv = options.commandEnv === undefined ? {} : { env: options.commandEnv };
 
-  const rowOf = (threadId: string) =>
-    sql<Row>`SELECT * FROM threads WHERE thread_id = ${threadId}`.pipe(
-      Effect.map((rows) => rows[0]),
-    );
-
-  const label = (row: Row) => `${row.project}/${row.name}`;
-
   /** The row's project as the config has it now, or undefined once it left the config. */
-  const projectOf = (row: Row) =>
+  const projectOf = (row: Pick<ThreadRow, "project">) =>
     Config.load(options.configDir).projects.find((candidate) => candidate.name === row.project);
 
   /**
@@ -193,7 +182,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     base: undefined,
   } as const;
   const settingsFor = (
-    row: Row,
+    row: Pick<ThreadRow, "project" | "workspace_provider">,
     project: Config.Project | undefined,
   ): WorkspaceSettings | { readonly problem: string } => {
     if (project === undefined) {
@@ -223,7 +212,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
    * checkout).
    */
   const cleanup = Effect.fn("WorkspacesModule.cleanup")(function* (
-    row: Row,
+    row: ThreadRow,
     project: Config.Project | undefined,
     input: { readonly force: boolean; readonly explicit: boolean },
   ) {
@@ -241,7 +230,9 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     if ("problem" in resolved && onDisk) return kept(resolved.problem);
     const settings = "problem" in resolved ? plainGit : resolved;
     const creator =
-      row.creator === null || row.creator === "human" ? undefined : yield* rowOf(row.creator);
+      row.creator === null || row.creator === "human"
+        ? undefined
+        : yield* readThread(sql, row.creator);
     const creatorCheckouts =
       creator?.workspace_checkouts == null ? [] : decodeCheckouts(creator.workspace_checkouts);
     const base =
@@ -293,7 +284,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       [WORKSPACE_BEGIN]: command(WorkspaceBegin, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A workspace belongs to a Thread.");
-          const row = yield* rowOf(threadId);
+          const row = yield* readThread(sql, threadId);
           if (row === undefined || row.workspace_state !== "creating") return {};
           return { effects: [createEffect(threadId, payload.plan)] };
         }),
@@ -303,13 +294,15 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return yield* reject("A workspace belongs to a Thread.");
-            const row = yield* rowOf(threadId);
+            const row = yield* readThread(sql, threadId);
             // Reported once already, or never asked for: nothing to do.
             if (row === undefined || row.workspace_state !== "creating") return {};
             if (payload.outcome === "failed") {
-              const reason = `Could not create the workspace for ${label(row)}: ${payload.reason}`;
+              const reason = `Could not create the workspace for ${qualifiedName(row)}: ${payload.reason}`;
               // Archived while it was being made: that archive already ended the rest.
-              const order = row.archived_at === null ? yield* archiveOrder(sql, row, rowOf) : [];
+              const order = isLive(row)
+                ? yield* archiveOrder(sql, row, (id) => readThread(sql, id))
+                : [];
               const failed = yield* failUnstartedRequests(sql, commandId, now, threadId, reason);
               // Staged before the cascade, so it finds the Request already failed for its reason.
               yield* stage([newEvent(WorkspaceFailed, { threadId, reason }), ...failed.events]);
@@ -321,7 +314,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
                 now,
                 order,
                 root: row,
-                rootReason: `${label(row)} was archived before it replied: its workspace could not be made.`,
+                rootReason: `${qualifiedName(row)} was archived before it replied: its workspace could not be made.`,
               });
               return {
                 effects: [...failed.effects, ...archived.effects],
@@ -334,7 +327,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
               checkouts: payload.checkouts,
             });
             // Archived while it was being made: clean up what was made.
-            if (row.archived_at !== null) {
+            if (isArchived(row)) {
               yield* stage([ready, newEvent(WorkspaceRemoving, { threadId })]);
               return {
                 effects: [cleanupEffect(commandId, { threadId, force: false, explicit: false })],
@@ -356,24 +349,24 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
         Effect.gen(function* () {
           if (threadId === undefined)
             return yield* reject("Name the Thread whose workspace to remove.");
-          const row = yield* rowOf(threadId);
+          const row = yield* readThread(sql, threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           if (row.workspace_provider === null || row.workspace_provider === "shared") {
             return yield* reject(
-              `${label(row)} works in a shared workspace (${row.cwd}), which Regent never removes.`,
+              `${qualifiedName(row)} works in a shared workspace (${row.cwd}), which Regent never removes.`,
             );
           }
-          if (row.archived_at === null) {
+          if (isLive(row)) {
             return yield* reject(
-              `${label(row)} is live and works in ${row.cwd}. Archive it first (\`regent archive ${row.thread_id}\`); archiving removes a clean, merged workspace by itself.`,
+              `${qualifiedName(row)} is live and works in ${row.cwd}. Archive it first (\`regent archive ${row.thread_id}\`); archiving removes a clean, merged workspace by itself.`,
             );
           }
           if (!removable(row)) {
-            return yield* reject(`${label(row)}'s workspace ${row.cwd} is already gone.`);
+            return yield* reject(`${qualifiedName(row)}'s workspace ${row.cwd} is already gone.`);
           }
           if (row.workspace_state === "removing" || row.workspace_state === "creating") {
             return yield* reject(
-              `${label(row)}'s workspace is being ${row.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
+              `${qualifiedName(row)}'s workspace is being ${row.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
             );
           }
           const force = payload.force === true;
@@ -383,14 +376,14 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             result: {
               ...statusOf(row),
               state: "removing",
-              thread: label(row),
+              thread: qualifiedName(row),
             },
           };
         }),
       ),
       [WORKSPACE_CLEANED]: command(WorkspaceCleaned, ({ commandId, payload }, { now }) =>
         Effect.gen(function* () {
-          const row = yield* rowOf(payload.threadId);
+          const row = yield* readThread(sql, payload.threadId);
           if (row === undefined || row.workspace_state !== "removing") return {};
           const threadId = row.thread_id;
           if (payload.outcome === "removed") {
@@ -521,7 +514,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             archive: WHY_MAKING_OUTLIVES_ARCHIVE,
           },
           execute: Effect.fn("WorkspacesModule.restoreEffect")(function* ({ payload }) {
-            const row = yield* rowOf(payload.threadId).pipe(Effect.orDie);
+            const row = yield* readThread(sql, payload.threadId).pipe(Effect.orDie);
             if (row === undefined || row.workspace_state !== "creating") return;
             const project = projectOf(row);
             // The provider that made it sets it up again. With its config gone, git alone makes it.
@@ -558,7 +551,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       [WORKSPACE_CLEANUP_EFFECT]: effect(CleanupEffectPayload, {
         processBound: false,
         execute: Effect.fn("WorkspacesModule.cleanupEffect")(function* ({ payload }) {
-          const row = yield* rowOf(payload.threadId).pipe(Effect.orDie);
+          const row = yield* readThread(sql, payload.threadId).pipe(Effect.orDie);
           if (row === undefined) return;
           const project = projectOf(row);
           // The create effect's lock key. A project gone from the config makes no workspaces.
@@ -590,19 +583,18 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           const slash = ref.indexOf("/");
           const [inProject, name] =
             slash === -1 ? [project, ref] : [ref.slice(0, slash), ref.slice(slash + 1)];
-          const rows = isThreadId(ref)
-            ? yield* sql<Row>`SELECT * FROM threads WHERE thread_id = ${ref.toLowerCase()}`
-            : yield* sql<Row>`
+          const row = isThreadId(ref)
+            ? yield* readThread(sql, ref.toLowerCase())
+            : (yield* sql<ThreadRow>`
                   SELECT * FROM threads
                   WHERE name = ${name} AND (${inProject ?? null} IS NULL OR project = ${inProject ?? null})
                     AND workspace_provider IS NOT NULL AND workspace_provider <> 'shared'
                   ORDER BY archived_at IS NULL DESC, created_at DESC, rowid DESC
-                `;
-          const row = rows[0];
+                `)[0];
           if (row === undefined) {
             return yield* reject(`No Thread "${ref}" has an isolated workspace.`);
           }
-          return { ...statusOf(row), thread: label(row) };
+          return { ...statusOf(row), thread: qualifiedName(row) };
         }),
       ),
     },
@@ -611,16 +603,17 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
         Effect.gen(function* () {
           // Subscribe before reading, so a change between the two is not missed.
           const committed = yield* engine.subscribe;
-          const current = yield* rowOf(threadId);
+          const current = yield* readThread(sql, threadId);
           if (current === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           if (isSettled(current.workspace_state ?? "ready")) {
             return Stream.make(statusOf(current));
           }
           return committed.pipe(
             Stream.filter((event) => WORKSPACE_EVENTS.some((defined) => isEvent(defined, event))),
-            Stream.mapEffect(() => rowOf(threadId).pipe(Effect.orDie)),
+            Stream.mapEffect(() => readThread(sql, threadId).pipe(Effect.orDie)),
             Stream.filter(
-              (row): row is Row => row !== undefined && isSettled(row.workspace_state ?? "ready"),
+              (row): row is ThreadRow =>
+                row !== undefined && isSettled(row.workspace_state ?? "ready"),
             ),
             Stream.map(statusOf),
             Stream.take(1),

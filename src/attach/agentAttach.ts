@@ -8,6 +8,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { CommandRejected } from "../engine/Module.ts";
 import type { Named } from "../threads/tree.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import * as Phase from "./phase.ts";
 
 /**
@@ -24,6 +25,6 @@ export const attachedAgentBlock = Effect.fn("agentAttach.attachedAgentBlock")(fu
   if (own !== undefined && Phase.tuiStarted(own)) return own.attachRow.block;
   const state = own === undefined ? "is headless" : "is not attached yet";
   return yield* new CommandRejected({
-    reason: `${agent.project}/${agent.name} ${state}, so it cannot attach ${what}: an agent may attach a Thread only while it is attached itself, so a pane opens only where the human is already looking.${consequence === undefined ? "" : ` ${consequence}`}`,
+    reason: `${qualifiedName(agent)} ${state}, so it cannot attach ${what}: an agent may attach a Thread only while it is attached itself, so a pane opens only where the human is already looking.${consequence === undefined ? "" : ` ${consequence}`}`,
   });
 });
