@@ -9,21 +9,16 @@ import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
+import * as Phase from "./phase.ts";
 
-/**
- * The root of each attach whose TUI may run: one launched, or one a wrapper claimed (#521), whose
- * report of the TUI's start can be lost. Null where a daemon from before #590 launched it.
- */
-export const attachRoots = (sql: SqlClient.SqlClient) =>
-  sql<{ readonly root: string | null }>`
-    SELECT a.root FROM attachments a
-    WHERE a.root IS NOT NULL OR a.status = 'running' OR a.token_hash IS NOT NULL
-      OR EXISTS (
-        SELECT 1 FROM leases l
-        WHERE l.thread_id = a.thread_id AND l.generation = a.attach_id
-          AND l.token_hash IS NOT NULL
-      )
-  `.pipe(Effect.map((rows) => rows.map((row) => row.root)));
+/** Null where a daemon from before #590 launched the TUI. */
+export const attachRoots = (
+  sql: SqlClient.SqlClient,
+): Effect.Effect<ReadonlyArray<string | null>, SqlError> =>
+  Phase.make(sql).snapshots.pipe(
+    Effect.map((snapshots) => snapshots.filter(Phase.mayRunTui).map((s) => s.attach.root)),
+  );
 
 /** Whether a stopped daemon's database records an attach, read without changing the file. */
 export const recordsAttaches = (databasePath: string): boolean => {

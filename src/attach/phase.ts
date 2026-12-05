@@ -63,6 +63,11 @@ export interface AttachmentRow {
   readonly layout_failed: string | null;
   /** 1: the layout ran to its end, so its pane is open (#534). */
   readonly layout_opened: number;
+  /**
+   * The root the daemon launches the TUI from (#590), recorded when a wrapper claims the attach.
+   * Null before then, and where a daemon from before #590 launched it.
+   */
+  readonly root: string | null;
 }
 
 export interface PhaseLease {
@@ -136,6 +141,23 @@ export const opened = (s: AttachSnapshot): boolean =>
   s.attach.here === 1 ||
   s.attach.status === "running" ||
   claimed(s);
+
+/**
+ * Whether the attach's TUI may run, so `regent upgrade` keeps the build it loads its adapter from
+ * (#590): its TUI started, or a wrapper claimed it (#521), whose report of the start can be lost,
+ * or the daemon recorded the root it launches the TUI from.
+ */
+export const mayRunTui = (s: AttachSnapshot): boolean =>
+  s.attach.root !== null || s.attach.status === "running" || claimed(s);
+
+/**
+ * The status `regent list` and the fleet's runtime view print. `regent show` prints the row's
+ * status and who asked to close it instead.
+ */
+export type ShownStatus = AttachmentRow["status"] | "closing";
+
+export const shownStatus = (s: AttachSnapshot): ShownStatus =>
+  closing(s) ? "closing" : s.attach.status;
 
 /**
  * Whether a daemon's recovery starts a watch for the attach: its TUI runs, or a wrapper claimed
@@ -217,6 +239,8 @@ export interface AttachPhases {
   readonly snapshots: Effect.Effect<ReadonlyArray<AttachSnapshot>, SqlError>;
   /** Whether the Thread's workspace is being made, so an attach asked now would wait for it. */
   readonly workspaceMaking: (threadId: string) => Effect.Effect<boolean, SqlError>;
+  /** The names of a project's Threads that have an attach, in any phase, by name. */
+  readonly attachedIn: (project: string) => Effect.Effect<ReadonlyArray<string>, SqlError>;
 }
 
 export const make = (sql: SqlClient.SqlClient): AttachPhases => {
@@ -245,5 +269,11 @@ export const make = (sql: SqlClient.SqlClient): AttachPhases => {
       SELECT workspace_state FROM threads WHERE thread_id = ${threadId}
     `.pipe(Effect.map((rows) => workspaceBeingMade(rows[0]?.workspace_state ?? null)));
 
-  return { snapshot, snapshotById, snapshots, workspaceMaking };
+  const attachedIn = (project: string) =>
+    sql<{ readonly name: string }>`
+      SELECT t.name FROM attachments a JOIN threads t ON t.thread_id = a.thread_id
+      WHERE t.project = ${project} ORDER BY t.name
+    `.pipe(Effect.map((rows) => rows.map((row) => row.name)));
+
+  return { snapshot, snapshotById, snapshots, workspaceMaking, attachedIn };
 };

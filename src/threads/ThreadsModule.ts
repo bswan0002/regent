@@ -131,6 +131,7 @@ import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { closeTui, endWaiting } from "../attach/detach.ts";
 import { decodeLayout } from "../attach/Layout.ts";
+import * as Phase from "../attach/phase.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { refuseUnlessDescendant } from "./tree.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
@@ -499,6 +500,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   "ThreadsModule.makeThreadsModule",
 )(function* (options) {
   const sql = yield* SqlClient.SqlClient;
+  const phases = Phase.make(sql);
   const engine = yield* DaemonEngine;
   const { harnesses } = options;
 
@@ -550,9 +552,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     settings: Config.DaemonSettings,
   ) {
     const inbox = yield* readModel.inbox(threadId);
-    const attached = (yield* sql<
-      Pick<Decisions.AttachmentRow, "status" | "block" | "closing_by">
-    >`SELECT status, block, closing_by FROM attachments WHERE thread_id = ${threadId}`)[0];
+    const attached = yield* phases.snapshot(threadId);
     const attention = yield* sql<{ readonly kind: AttentionKind; readonly count: number }>`
       SELECT kind, count(*) AS count FROM attention_items
       WHERE thread_id = ${threadId} AND resolved_at IS NULL
@@ -564,8 +564,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         attached === undefined
           ? null
           : {
-              status: attached.closing_by === null ? attached.status : ("closing" as const),
-              block: attached.block,
+              status: Phase.shownStatus(attached),
+              block: attached.attach.block,
             },
       turnState: yield* readModel.turnState(threadId),
       blockedOnApproval: (yield* pendingApprovals(sql, threadId)).length > 0,
@@ -588,18 +588,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     settings: Config.DaemonSettings,
   ) {
     const lease = yield* readModel.lease(row.thread_id);
-    const attachment = (yield* sql<{
-      readonly status: "handoff" | "opening" | "running";
-      readonly block: string | null;
-      readonly adapter: string | null;
-      readonly shared: number;
-      readonly requested_by: RequestedBy;
-      readonly origin: string | null;
-      readonly closing_by: RequestedBy | null;
-    }>`
-      SELECT status, block, adapter, shared, requested_by, origin, closing_by FROM attachments
-      WHERE thread_id = ${row.thread_id}
-    `)[0];
+    const attachment = (yield* phases.snapshot(row.thread_id))?.attach;
     const superseded = yield* sql<{ readonly session_ref: string }>`
           SELECT session_ref FROM superseded_sessions WHERE thread_id = ${row.thread_id} ORDER BY rowid
         `;
