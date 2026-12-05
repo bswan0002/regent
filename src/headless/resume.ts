@@ -167,8 +167,8 @@ export const decide = (plan: SettlePlan, verdict: Verdict, standing: Standing): 
   if (plan.after === "detach" && standing.attached) return nothing("attached-again");
   if (!standing.live) return nothing("gone");
   const cutTurnId = verdict.cutTurnId ?? ("turnId" in plan ? plan.turnId : undefined);
-  const cutRule = (own: ResumeRule): ResumeRule =>
-    verdict.cutTurnId === undefined ? own : "read-turn";
+  const ruleForCut = (planCut: ResumeRule): ResumeRule =>
+    verdict.cutTurnId === undefined ? planCut : "read-turn";
   switch (plan.after) {
     case "attached":
       return standing.tuiHolds
@@ -178,7 +178,7 @@ export const decide = (plan: SettlePlan, verdict: Verdict, standing: Standing): 
       if (standing.turnOpen) return deliver("turn-opened-since", { cause: "resumed-after-loss" });
       return {
         next: "continue-after-loss",
-        rule: cutRule("recovery"),
+        rule: ruleForCut("recovery"),
         cause: plan.planned ? "daemon-stop" : "daemon-crash",
         turnId: cutTurnId,
         why: plan.why,
@@ -195,7 +195,7 @@ export const decide = (plan: SettlePlan, verdict: Verdict, standing: Standing): 
       if (cutTurnId === undefined) return deliver("exit-delivers", report);
       return {
         next: "continue-after-loss",
-        rule: cutRule("exit-cut-turn"),
+        rule: ruleForCut("exit-cut-turn"),
         cause: "process-exit",
         turnId: cutTurnId,
         why: plan.why,
@@ -211,7 +211,7 @@ export const decide = (plan: SettlePlan, verdict: Verdict, standing: Standing): 
       if (cutTurnId !== undefined) {
         return {
           next: "continue",
-          rule: cutRule("detach-cut-turn"),
+          rule: ruleForCut("detach-cut-turn"),
           turnId: cutTurnId,
           why: TUI_CLOSED,
           holdBack,
@@ -243,7 +243,6 @@ interface ResumeKit {
 type Outcome = "continued" | "held" | "idle";
 
 interface Resumed {
-  readonly answer: Resume;
   readonly events: ReadonlyArray<NewEvent>;
   readonly effects: ReadonlyArray<NewEffect>;
   readonly outcome: Outcome;
@@ -262,25 +261,23 @@ export const afterVerdict = Effect.fn("resume.afterVerdict")(function* (
   verdict: Verdict,
 ) {
   const { readModel } = kit.decisions;
-  const own =
+  const plansAttach =
     plan.after === "attached"
       ? yield* kit.phases.snapshotById(threadId, plan.generation)
       : undefined;
   const standing: Standing = {
     live: isLive(yield* kit.decisions.threadById(threadId)),
     attached: (yield* kit.phases.snapshot(threadId)) !== undefined,
-    tuiHolds: own !== undefined && Phase.takenFromHeadless(own),
+    tuiHolds: plansAttach !== undefined && Phase.takenFromHeadless(plansAttach),
     turnOpen: (yield* readModel.openTurn(threadId)) !== undefined,
     waiting: new Set(
       (yield* readModel.inbox(threadId)).filter(deliverable).map((row) => row.message_id),
     ),
   };
-  const answer = decide(plan, verdict, standing);
-  const planned = yield* carryOut(kit, commandId, threadId, now, answer);
-  return { answer, ...planned } satisfies Resumed;
+  return yield* carryOut(kit, commandId, threadId, now, decide(plan, verdict, standing));
 });
 
-const NONE = { events: [], effects: [] };
+const NOTHING_PLANNED = { events: [], effects: [] };
 
 const carryOut = Effect.fn("resume.carryOut")(function* (
   kit: ResumeKit,
@@ -288,11 +285,11 @@ const carryOut = Effect.fn("resume.carryOut")(function* (
   threadId: string,
   now: number,
   answer: Resume,
-): Effect.fn.Return<Omit<Resumed, "answer">, SqlError> {
+): Effect.fn.Return<Resumed, SqlError> {
   const { inbox, continuations } = kit;
   switch (answer.next) {
     case "nothing":
-      return { ...NONE, outcome: "idle" };
+      return { ...NOTHING_PLANNED, outcome: "idle" };
     case "hold":
       return { events: yield* inbox.hold(threadId), effects: [], outcome: "held" };
     case "continue": {
@@ -314,7 +311,7 @@ const carryOut = Effect.fn("resume.carryOut")(function* (
       if (resumed.events.length > 0 || resumed.effects.length > 0) {
         return { ...resumed, outcome: "continued" };
       }
-      if (otherwise === undefined) return { ...NONE, outcome: "idle" };
+      if (otherwise === undefined) return { ...NOTHING_PLANNED, outcome: "idle" };
       return yield* carryOut(kit, commandId, threadId, now, otherwise);
     }
     case "serving": {

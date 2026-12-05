@@ -38,7 +38,8 @@ type DetachPlan = Extract<Decisions.SettlePlan, { readonly after: "detach" }>;
  * Detach: the TUI is gone (or never started). A Codex TUI only leaves the headless process it
  * shared, which keeps its deliveries. Otherwise releases the lease, cuts an open turn, and settles
  * what the TUI's adapter was handed (#414, ADR-0017). Its verdict resumes the Thread
- * (`../headless/resume.ts`), or the detach does at once if the TUI was handed nothing. `afterCrash`: deliveries scheduled for the TUI lost their effects.
+ * (`../headless/resume.ts`), or the detach does at once if the TUI was handed nothing.
+ * `afterCrash`: deliveries scheduled for the TUI lost their effects.
  */
 export const detach = Effect.fn("detach")(function* (
   kit: DetachKit,

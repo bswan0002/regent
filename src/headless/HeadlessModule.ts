@@ -1125,7 +1125,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     };
     if (sent.length === 0) {
       const resumed = yield* afterSettle(commandId, threadId, now, plan, Resume.NOTHING_RESOLVED);
-      return { effects: [...effects, ...(resumed.effects ?? [])] };
+      return { effects: [...effects, ...resumed.effects] };
     }
     // What the process was sent is settled on the harness's record, and the verdict resumes the
     // Thread (ADR-0017). A delivery scheduled behind it waits too, so it keeps its order and
@@ -1155,7 +1155,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     threadId: string,
     now: number,
     plan: SettlePlan,
-    settled: Resume.Verdict,
+    verdict: Resume.Verdict,
   ) {
     const resumed = yield* Resume.afterVerdict(
       { decisions, inbox, continuations, phases },
@@ -1163,7 +1163,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       threadId,
       now,
       plan,
-      settled,
+      verdict,
     );
     yield* stage(resumed.events);
     return { effects: resumed.effects };
@@ -2038,7 +2038,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             plan,
             Resume.NOTHING_RESOLVED,
           );
-          return { effects: [...orphaned.effects, ...(resumed.effects ?? [])] };
+          return { effects: [...orphaned.effects, ...resumed.effects] };
         }),
       ),
     },
