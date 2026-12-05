@@ -54,7 +54,7 @@ export interface RunningDaemon {
   /** Waits for the effect worker to go idle (`Worker.drain`). Only tests call it. */
   readonly drain: (
     options?: Worker.DrainOptions,
-  ) => Effect.Effect<number, Worker.DrainCeilingReached>;
+  ) => Effect.Effect<number, Worker.DrainCeilingReached | Worker.DrainStalled>;
 }
 
 export type DaemonStartError =

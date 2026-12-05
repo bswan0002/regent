@@ -17,7 +17,7 @@ import * as Connection from "../src/client/Connection.ts";
 import * as DaemonClient from "../src/client/DaemonClient.ts";
 import * as Daemon from "../src/daemon/Daemon.ts";
 import type { DatabaseWriterExited } from "../src/daemon/Database.ts";
-import type { DrainCeilingReached } from "../src/engine/Worker.ts";
+import type { DrainCeilingReached, DrainStalled } from "../src/engine/Worker.ts";
 import { DaemonModules, type EngineHandle, type ModuleFactory } from "../src/engine/Module.ts";
 import { type SocketPathTooLong, statePaths } from "../src/paths.ts";
 import {
@@ -27,6 +27,7 @@ import {
   type ResultOf,
 } from "../src/engine/Operation.ts";
 import type { ProtocolError, Versions } from "../src/protocol.ts";
+import { realDeadline } from "./realWait.ts";
 
 /** Short, because socket paths have a small limit (`maxSocketPathBytes` in src/paths.ts). */
 export const tempStateDir: Effect.Effect<string, never, Scope.Scope> = Effect.acquireRelease(
@@ -49,14 +50,25 @@ export interface TestDrainOptions {
    * (`steered`), so they are running when the drain starts.
    */
   readonly held?: number;
+  /**
+   * Real time after which the drain fails with `DrainStalled`, naming the effects still running
+   * and the `held` count declared, where the test would otherwise hit Vitest's timeout. Defaults
+   * to `DRAIN_DEADLINE_MS`.
+   */
+  readonly deadlineMs?: number;
 }
+
+/** Under the 30 s `testTimeout` (vite.config.ts), so a stuck drain reports before Vitest does. */
+const DRAIN_DEADLINE_MS = 20_000;
 
 /**
  * Waits until the daemon's effect worker is idle: no effect running and none due. Returns how
  * many effects ran since the last drain. It does not wait for work outside the outbox, such as
  * a driver event the Supervisor is still handling: await the fake driver's `handled` first.
  */
-export type Drain = (options?: TestDrainOptions) => Effect.Effect<number, DrainCeilingReached>;
+export type Drain = (
+  options?: TestDrainOptions,
+) => Effect.Effect<number, DrainCeilingReached | DrainStalled>;
 
 export interface TestDaemon {
   readonly socketPath: string;
@@ -94,12 +106,15 @@ export const bootDaemon = (
     Effect.map((daemon): TestDaemon => ({
       socketPath: daemon.paths.socket,
       untilStop: daemon.untilStop,
-      drain: (drainOptions = {}) =>
-        daemon.drain({
+      drain: (drainOptions = {}) => {
+        const deadlineMs = drainOptions.deadlineMs ?? DRAIN_DEADLINE_MS;
+        return daemon.drain({
           ...(drainOptions.advance === true ? { advance: TestClock.setTime } : {}),
           ...(drainOptions.maxEffects === undefined ? {} : { maxEffects: drainOptions.maxEffects }),
           ...(drainOptions.held === undefined ? {} : { held: drainOptions.held }),
-        }),
+          deadline: { ms: deadlineMs, wait: realDeadline(deadlineMs) },
+        });
+      },
     })),
   );
 
