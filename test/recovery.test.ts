@@ -19,7 +19,7 @@ import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
 import { channelPrompt, claudeSession, startChannel } from "./claudeSession.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
 import { failingSends } from "./failingSends.ts";
-import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
+import { advanceOutsideDaemon, readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 import type { AttentionItemView } from "../src/attention/attention.ts";
 import { ATTACHED_CHECK_EFFECT } from "../src/headless/attachedRecovery.ts";
 import { SETTLE_EFFECT } from "../src/headless/decisions.ts";
@@ -123,11 +123,21 @@ describe("a daemon that crashed", () => {
         yield* drain();
         expect((yield* regent.show(thread.id)).attach?.status).toBe("running");
 
+        const closed = yield* Effect.forkScoped(wrapper.closed);
+
         const next = yield* daemons.crash();
 
         yield* next.world.drain();
         const detail = yield* next.world.regent.show(thread.id);
         expect(detail).toMatchObject({ mode: "headless", lease: null, attach: null });
+        // The TUI cannot rejoin: the next app-server listens on a socket of its own. Its wrapper,
+        // which outlived the daemon, hears the attach is over and closes it (#737).
+        // It listens again each second after it lost the daemon.
+        yield* advanceOutsideDaemon(
+          "the wrapper closes its TUI",
+          () => closed.pollUnsafe() !== undefined,
+          "1 second",
+        );
         yield* next.world.verbs.human.send({ to: { ref: thread.id }, body: "After the crash." });
         yield* next.world.drain();
         expect(next.fake.prompts).toHaveLength(1);

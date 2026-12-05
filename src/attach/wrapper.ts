@@ -14,9 +14,15 @@
  * reported even when the Rex block is closed: the wrapper ignores the SIGHUP that closing it
  * sends, outlives the TUI, and only then exits.
  *
+ * The child waits at a gate until the daemon has recorded its pid, and only then execs the TUI,
+ * which keeps the pid (#737). A wrapper killed before that, even by SIGKILL, closes the gate's
+ * pipe as it dies, and the child exits without running the TUI: no TUI runs with the Thread's
+ * token that regent does not watch, and regent kills nothing by a reported pid (#524).
+ *
  * While the TUI runs, the wrapper listens on `attach.instructions`, again after a daemon
  * restart, for `regent detach`'s close (#177): it hangs up the TUI, as closing the Rex block
- * would, and its exit report runs the usual detach.
+ * would, and its exit report runs the usual detach. An attach that is over while its TUI runs,
+ * such as a Codex attach whose app-server a daemon crash took (#737), closes the TUI the same way.
  *
  * The exit report is retried, starting the daemon if it is gone, so a TUI that outlives a daemon
  * restart still detaches. t3code has no counterpart (ADR-0003); its provider processes are the
@@ -66,8 +72,15 @@ import {
 } from "./operations.ts";
 import { followPeek, makeWaitingPane, type WaitingPane } from "./waitingPane.ts";
 
-/** Tries to report the TUI's exit this many times, a second apart and more. */
-const EXIT_REPORT_ATTEMPTS = 10;
+/** Tries to report the TUI's start, and its exit, this many times, a second apart and more. */
+const REPORT_ATTEMPTS = 10;
+
+/**
+ * What the TUI's child runs first (`sh -c GATE command args…`): it waits on fd 3 for `go`, then
+ * execs the TUI in its place, keeping its pid and start time. EOF, from a wrapper that gave up or
+ * died, exits instead.
+ */
+const GATE = 'IFS= read -r go <&3 && [ "$go" = go ] || exit 125; exec "$0" "$@" 3<&-';
 
 /** How long a TUI told to close has after the hangup before it is killed. */
 const CLOSE_GRACE = Duration.seconds(10);
@@ -315,11 +328,18 @@ export const claimHere = (
     Effect.flatMap((attach) => claimAsked(daemon, threadId, attach, options.block)),
   );
 
-/** A TUI the wrapper started. */
+/**
+ * A TUI the wrapper started: its process waits at the gate (`GATE`) until `begin` runs the TUI's
+ * own program, or `abandon` ends it without running it.
+ */
 export interface RunningTui {
   readonly pid: number;
   /** The lease holds it with the pid (`processIdentity.ts`). */
   readonly processStart: string;
+  /** Runs the TUI's program, once the daemon has recorded the pid. */
+  readonly begin: Effect.Effect<void>;
+  /** Ends the process without running the TUI's program: it exits with code 125. */
+  readonly abandon: Effect.Effect<void>;
   readonly exited: Effect.Effect<TuiExit>;
   /** Hangs the TUI up, as closing its Rex block would, and kills it if it outlasts the grace. */
   readonly close: Effect.Effect<void>;
@@ -331,18 +351,22 @@ export type TuiRunner = (
   env: Record<string, string>,
 ) => Effect.Effect<RunningTui, WrapperFailed>;
 
-/** Runs the TUI with an inherited terminal and resolves on its exit. */
-const runChild: TuiRunner = (launch, env) =>
+/** Starts the TUI's process, at its gate, with an inherited terminal. */
+export const runChild: TuiRunner = (launch, env) =>
   Effect.callback<RunningTui, WrapperFailed>((resume) => {
     // Closing the Rex block hangs up the terminal. The TUI exits on it; the wrapper must
     // outlive the TUI to report its exit. The TUI reads Ctrl+C from the terminal itself.
     process.on("SIGHUP", () => {});
     process.on("SIGINT", () => {});
-    const child = NodeChildProcess.spawn(launch.command, [...launch.args], {
+    const child = NodeChildProcess.spawn("/bin/sh", ["-c", GATE, launch.command, ...launch.args], {
       cwd: launch.cwd,
       env,
-      stdio: "inherit",
+      stdio: ["inherit", "inherit", "inherit", "pipe"],
     });
+    const gate = child.stdio[3] as NodeJS.WritableStream & NodeJS.EventEmitter;
+    // A child already gone closes the pipe under the write: its exit says so.
+    gate.on("error", () => {});
+    const open = (line: string) => Effect.sync(() => void gate.end(line));
     const exited = new Promise<TuiExit>((done) =>
       child.once("exit", (code, signal) => done({ code, signal })),
     );
@@ -363,6 +387,8 @@ const runChild: TuiRunner = (launch, env) =>
         Effect.succeed({
           pid: child.pid!,
           processStart: processStart(child.pid!) ?? "",
+          begin: open("go\n"),
+          abandon: open(""),
           exited: Effect.promise(() => exited),
           close,
         }),
@@ -403,9 +429,9 @@ const cliConnection = (paths: StatePaths): TuiConnection => ({
 class NotListening extends Schema.TaggedError<NotListening>()("NotListening", {}) {}
 
 /**
- * Listens for the daemon's instructions to this wrapper until it is told to close its TUI, which
- * it does, or that the attach is over. A daemon that is gone, or restarts, is listened to again
- * once it is back; this never starts one.
+ * Listens for the daemon's instructions to this wrapper until it is told to close its TUI, or that
+ * the attach is over, and closes the TUI either way. A daemon that is gone, or restarts, is
+ * listened to again once it is back; this never starts one.
  */
 const listenForClose = (connection: TuiConnection, claimed: Claimed, tui: RunningTui) =>
   Effect.scoped(
@@ -429,7 +455,13 @@ const listenForClose = (connection: TuiConnection, claimed: Claimed, tui: Runnin
         error._tag === "ConnectionLost",
       schedule: Schedule.spaced(LISTEN_RETRY),
     }),
-    Effect.flatMap((instruction) => (instruction === "close" ? tui.close : Effect.void)),
+    // A refusal says the attach is over, as a daemon that restarted without it says (#737).
+    Effect.catchTags({
+      CallFailed: (error) =>
+        error.error.code === "rejected" ? Effect.succeed("over" as const) : Effect.fail(error),
+    }),
+    // Either way the TUI goes: one whose attach is over runs untracked.
+    Effect.andThen(tui.close),
     Effect.catch((error) =>
       Effect.logWarning("regent: the wrapper stopped listening for regent detach", {
         error: error.message,
@@ -503,21 +535,42 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (
     // TUI's own. Nothing else of it is: not its PATH, which in a layout's pane is Rex's (#497).
     pane: paneEnv(process.env),
   });
+  /**
+   * Reports, retrying a report that did not reach the daemon, on the same command id, and starting
+   * the daemon if it is gone. A refusal is final. Whether the daemon recorded it.
+   */
+  const reportRetried = Effect.fn("wrapper.reportRetried")(function* (
+    what: string,
+    type: string,
+    send: Parameters<typeof report>[1],
+  ) {
+    let attempt = 0;
+    while (true) {
+      attempt++;
+      const reported = yield* Effect.result(report(type, send));
+      if (reported._tag === "Success") return true;
+      const error = reported.failure;
+      if (error._tag === "CallFailed" || attempt >= REPORT_ATTEMPTS) {
+        yield* Effect.logWarning(`regent: the TUI's ${what} was not recorded`, {
+          error: error.message,
+        });
+        return false;
+      }
+      yield* Effect.sleep(Duration.seconds(attempt));
+    }
+  });
+
   const child = yield* runTuiChild(claimed.launch, env);
-  yield* report(AttachStarted.name, (daemon, proof, options) =>
+  const recorded = yield* reportRetried("start", AttachStarted.name, (daemon, proof, options) =>
     daemon.dispatch(
       AttachStarted,
       { ...proof, pid: child.pid, processStart: child.processStart },
       options,
     ),
-  ).pipe(
-    Effect.catch((error) =>
-      Effect.logWarning("regent: the TUI's start was not recorded", { error: error.message }).pipe(
-        // A refusal means the attach is over (#521): the TUI must not run on for a headless Thread.
-        Effect.andThen(error._tag === "CallFailed" ? child.close : Effect.void),
-      ),
-    ),
   );
+  // Only a pid the daemon watches runs the TUI (#737). Unrecorded, as when the attach is over
+  // (#521), the process exits at its gate, and its exit is reported as any TUI's is.
+  yield* recorded ? child.begin : child.abandon;
   const listening = yield* Scope.make();
   yield* Effect.addFinalizer(() => Scope.close(listening, Exit.void));
   yield* listenForClose(connection, claimed, child).pipe(
@@ -528,24 +581,10 @@ export const runTui = Effect.fn("wrapper.runTui")(function* (
   const exit = yield* child.exited;
   yield* Scope.close(listening, Exit.void);
 
-  // Retried, starting the daemon if it is gone: the Thread must not stay attached.
-  let attempt = 0;
-  while (true) {
-    attempt++;
-    const reported = yield* Effect.result(
-      report(AttachExited.name, (daemon, proof, options) =>
-        daemon.dispatch(AttachExited, { ...proof, code: exit.code, signal: exit.signal }, options),
-      ),
-    );
-    if (reported._tag === "Success") break;
-    const error = reported.failure;
-    // A refusal is final: the attach is already over.
-    if (error._tag === "CallFailed" || attempt >= EXIT_REPORT_ATTEMPTS) {
-      yield* Effect.logWarning("regent: the TUI's exit was not recorded", { error: error.message });
-      break;
-    }
-    yield* Effect.sleep(Duration.seconds(attempt));
-  }
+  // Retried: the Thread must not stay attached.
+  yield* reportRetried("exit", AttachExited.name, (daemon, proof, options) =>
+    daemon.dispatch(AttachExited, { ...proof, code: exit.code, signal: exit.signal }, options),
+  );
   return exit;
 }, Effect.scoped);
 

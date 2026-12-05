@@ -7,6 +7,7 @@
  * daemon work that may never return.
  */
 import * as Clock from "effect/Clock";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -19,7 +20,6 @@ const testClock = Effect.withFiber((fiber) => {
 /** Sleeps `ms` of real time, under `it.effect` as under `it.live`. */
 const realSleep = (ms: number): Effect.Effect<void> =>
   Effect.flatMap(testClock, (test) => {
-    // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- under it.live, the clock is real: a poll interval or deadline for work the TestClock does not drive (see the header).
     if (test === undefined) return Effect.sleep(ms);
     // oxlint-disable-next-line regent/no-real-time-wait-in-tests -- a poll interval or deadline for work the TestClock does not drive (see the header).
     return test.withLive(Effect.sleep(ms));
@@ -70,5 +70,27 @@ export const readOutsideDaemon = <A, E, R>(
         return yield* Effect.die(new Error(`Timed out waiting until ${reason}`));
       }
       yield* realPause;
+    }
+  });
+
+/**
+ * Polls `check` on real time as `waitOutsideDaemon` does, stepping the TestClock by `step` before
+ * each look: for another client's retries, which wait on the test's clock and then work over a
+ * socket, such as a wrapper listening again for a daemon that restarted.
+ */
+export const advanceOutsideDaemon = (
+  reason: string,
+  check: () => boolean,
+  step: Duration.Input,
+  options: { readonly timeoutMs?: number } = {},
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    const deadline = (yield* realNow) + (options.timeoutMs ?? 5_000);
+    while (!check()) {
+      if ((yield* realNow) > deadline) {
+        return yield* Effect.die(new Error(`Timed out waiting until ${reason}`));
+      }
+      yield* TestClock.adjust(step);
+      yield* realSleep(10);
     }
   });

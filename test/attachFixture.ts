@@ -186,10 +186,12 @@ const answered = (reply: ReportReply | undefined) =>
 
 /**
  * A fake TUI for the real wrapper's `runTui`: the test starts it as the pid it picks, and ends
- * it; `closed` resolves once the wrapper has closed it, as it does on `regent detach`.
+ * it; `closed` resolves once the wrapper has closed it, as it does on `regent detach`. Its program
+ * runs (`ran`) once the wrapper lets it past the gate; abandoned there, it exits with code 125.
  */
 export const makeFakeTui = () => {
   const spawned = Deferred.makeUnsafe<{ readonly pid: number; readonly processStart: string }>();
+  const begun = Deferred.makeUnsafe<void>();
   const exit = Deferred.makeUnsafe<TuiExit>();
   const closed = Deferred.makeUnsafe<void>();
   return {
@@ -197,6 +199,8 @@ export const makeFakeTui = () => {
       Deferred.await(spawned).pipe(
         Effect.map((started) => ({
           ...started,
+          begin: Deferred.succeed(begun, undefined).pipe(Effect.asVoid),
+          abandon: Deferred.succeed(exit, { code: 125, signal: null }).pipe(Effect.asVoid),
           exited: Deferred.await(exit),
           close: Deferred.succeed(closed, undefined).pipe(Effect.asVoid),
         })),
@@ -205,6 +209,10 @@ export const makeFakeTui = () => {
       Deferred.succeed(spawned, { pid, processStart }).pipe(Effect.asVoid),
     get started() {
       return Deferred.isDoneUnsafe(spawned);
+    },
+    /** Whether the TUI's own program ran: until then it holds no session and no adapter. */
+    get ran() {
+      return Deferred.isDoneUnsafe(begun);
     },
     exit: (tuiExit: TuiExit) => Deferred.succeed(exit, tuiExit).pipe(Effect.asVoid),
     closed: Deferred.await(closed),
@@ -402,6 +410,10 @@ export const setupAttach = ({
           }),
         /** Resolves once the wrapper has closed the TUI, as it does on `regent detach`. */
         closed: tui.closed,
+        /** Whether the TUI's program ran: the wrapper let it past its gate. */
+        get ran() {
+          return tui.ran;
+        },
         get attachId() {
           return proof().attachId;
         },
