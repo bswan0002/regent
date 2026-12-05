@@ -8,6 +8,9 @@ import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
+import { newEvent } from "../engine/Event.ts";
+import type { HookPrincipal, NewEvent } from "../engine/Module.ts";
+import { AttachClosing, attachEnded, encodePrincipal } from "./events.ts";
 import type { RequestedBy } from "./operations.ts";
 
 /** An attach's row. One per Thread while it is being attached or is attached; detach deletes it. */
@@ -185,12 +188,12 @@ export const shownStatus = (s: AttachSnapshot): ShownStatus =>
   closing(s) ? "closing" : s.attach.status;
 
 /**
- * Whether a daemon's recovery starts a watch for the attach: its TUI runs, or a wrapper claimed
- * it and holds the lease (#521). A shared attach claimed but not yet running holds no lease, so it
- * is not watched, though `claimed` holds for it: #646.
+ * Whether a daemon's recovery starts a watch for the attach: its TUI runs, or a wrapper claimed it
+ * (#521) and may still be starting its TUI. A shared attach a wrapper claimed is watched too
+ * (#646), though headless recovery ends every shared attach on a restart before the watch starts.
  */
 export const watchedAfterRestart = (s: AttachSnapshot): boolean =>
-  s.attach.status === "running" || (s.attach.status === "opening" && leaseClaimed(s));
+  s.attach.status === "running" || (s.attach.status === "opening" && claimed(s));
 
 /**
  * The process the attach watch follows: the lease's holder, which is the wrapper until its TUI
@@ -220,6 +223,98 @@ export const closesWithBlock = (s: AttachSnapshot): boolean => tuiStarted(s) && 
  */
 export const standsDown = (s: AttachSnapshot): boolean =>
   s.attach.status === "handoff" && !waits(s) && s.attach.here === 1;
+
+/** Who asks for an attach to end: `regent detach`'s caller, or an archive's. */
+export interface Asker {
+  readonly requestedBy: RequestedBy;
+  readonly hook?: HookPrincipal | undefined;
+}
+
+/** The event that ends the attach now, as closed by `asker` unless someone asked first. */
+const endedNow = (attach: AttachmentRow, asker: Asker | undefined, detail: string): NewEvent =>
+  attachEnded(
+    asker === undefined
+      ? attach
+      : {
+          ...attach,
+          closing_by: attach.closing_by ?? asker.requestedBy,
+          closing_hook:
+            attach.closing_hook ?? (asker.hook === undefined ? null : encodePrincipal(asker.hook)),
+        },
+    detail,
+  );
+
+/**
+ * How an attach ends when someone asks (#608), and the events that plan it, for its decider to
+ * stage. `closing`: the wrapper is asked to close the TUI, and its exit ends the attach; no events
+ * when it was asked already (ADR-0015). `ended`: there is nothing to close, so it ends now.
+ */
+export type Ending =
+  | { readonly ending: "closing"; readonly events: ReadonlyArray<NewEvent> }
+  | { readonly ending: "ended"; readonly events: ReadonlyArray<NewEvent> };
+
+/**
+ * The one way to end an attach, asked by `asker`: `regent detach`, or an archive (#513). One that
+ * waits for its workspace has no pane yet, so it ends now (#581), reading as closed by `asker` as a
+ * closed TUI's end does, with `detail` as its end's reason. Any other's wrapper is asked to close
+ * the TUI.
+ */
+export const end = (s: AttachSnapshot, asker: Asker, detail: string): Ending =>
+  awaitsWorkspace(s)
+    ? { ending: "ended", events: [endedNow(s.attach, asker, detail)] }
+    : {
+        ending: "closing",
+        events: closing(s)
+          ? []
+          : [
+              newEvent(AttachClosing, {
+                requestedBy: asker.requestedBy,
+                ...(asker.hook === undefined ? {} : { hook: asker.hook }),
+              }),
+            ],
+      };
+
+/**
+ * Whether the attach holds the lease for its TUI: it took the session from headless and its
+ * handoff is over, so the lease's holder is a wrapper that may be starting its TUI (#521), or that
+ * TUI. `mayRunTui` is `regent upgrade`'s question, not this one.
+ */
+export const leaseHeldForTui = (s: AttachSnapshot): boolean =>
+  takenFromHeadless(s) && s.attach.status !== "handoff";
+
+/**
+ * What a daemon restart does to an attach (#13), given whether its lease's holder still runs: it
+ * waits on for its workspace (#581), ends now (`events`), stays with its live wrapper or TUI
+ * (#521), or detaches as a TUI that is gone does, for the reason `detail` gives.
+ */
+export type AfterRestart =
+  | { readonly outcome: "waits" }
+  | { readonly outcome: "ended"; readonly events: ReadonlyArray<NewEvent> }
+  | { readonly outcome: "stays" }
+  | { readonly outcome: "detaches"; readonly detail: string };
+
+export const afterRestart = (s: AttachSnapshot, holderAlive: boolean): AfterRestart => {
+  if (awaitsWorkspace(s)) return { outcome: "waits" };
+  // It does not survive: it shared the lost headless process (Codex, #60), it still waited for a
+  // headless start (#363), or its handoff had not stopped the headless process.
+  const ended = (detail: string): AfterRestart => ({
+    outcome: "ended",
+    events: [endedNow(s.attach, undefined, detail)],
+  });
+  if (s.attach.shared === 1) {
+    return ended("the daemon ended, and the headless process the TUI shared");
+  }
+  if (awaitsStart(s)) return ended("the daemon stopped before the headless start made a session");
+  if (!leaseHeldForTui(s)) return ended("the daemon stopped first");
+  if (holderAlive) return { outcome: "stays" };
+  return {
+    outcome: "detaches",
+    detail:
+      s.attach.status === "running"
+        ? "the TUI exited while the daemon was down"
+        : "the daemon stopped before the TUI started",
+  };
+};
 
 interface SnapshotRow extends AttachmentRow {
   readonly workspace_state: string | null;

@@ -160,7 +160,8 @@ import { NO_PROJECT, PermissionMode } from "../threads/vocabulary.ts";
 import { realDirectory } from "../config/Config.ts";
 import type { EvidenceSpec, HarnessName } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { AttachAdapter, attachEnded, detach, resumeDetached } from "../attach/detach.ts";
+import { AttachAdapter, detach, resumeDetached } from "../attach/detach.ts";
+import { attachEnded } from "../attach/events.ts";
 import * as Phase from "../attach/phase.ts";
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import { threadEnv } from "./launchEnv.ts";
@@ -2018,34 +2019,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           `)[0];
           if (planned !== undefined) events.push(newEvent(ResumeTaken, {}));
           const lease = yield* readModel.lease(threadId);
-          const attached = yield* decisions.attachment(threadId);
-          // A TUI that shared the lost headless process lost it too (Codex, #60), and an attach
-          // still waiting for the headless start never began (#363): the Thread recovers as
-          // headless.
-          const attachRow = yield* decisions.anyAttachment(threadId);
-          // An attach waiting for its workspace (#581) waits on: the create runs again.
-          const waitsForWorkspace =
-            attachRow?.awaiting_session === 1 &&
-            (yield* sql<{ readonly workspace_state: string | null }>`
-              SELECT workspace_state FROM threads WHERE thread_id = ${threadId}
-            `)[0]?.workspace_state === "creating";
-          if (waitsForWorkspace) {
-            // Nothing ended.
-          } else if (attachRow?.shared === 1) {
-            events.push(
-              attachEnded(attachRow, "the daemon ended, and the headless process the TUI shared"),
-            );
-          } else if (attachRow?.awaiting_session === 1) {
-            events.push(
-              attachEnded(attachRow, "the daemon stopped before the headless start made a session"),
-            );
-          }
-          // An opening attach's live lease holder is the wrapper that claimed it, which may be
-          // starting its TUI (#521).
-          if (
-            (attached?.status === "running" || attached?.status === "opening") &&
-            payload.attachedAlive
-          ) {
+          // The attach module says what the restart does to the Thread's attach: it waits on for
+          // its workspace, ends now, stays with its wrapper or TUI, or detaches.
+          const s = yield* phases.snapshot(threadId);
+          const restart =
+            s === undefined
+              ? undefined
+              : { attached: s.attach, ...Phase.afterRestart(s, payload.attachedAlive) };
+          if (restart?.outcome === "ended") events.push(...restart.events);
+          if (restart?.outcome === "stays") {
+            const { attached } = restart;
             events.push(...(yield* inbox.requeue("recovery", { threadId })).events);
             if (attached.adapter !== null) {
               events.push(newEvent(AttachAdapter, { connection: null }));
@@ -2062,23 +2045,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             reason: "the daemon restarted",
             afterCrash: true,
           });
-          if (attached !== undefined && attached.status !== "handoff") {
+          if (restart?.outcome === "detaches") {
             yield* stage([...events, ...orphaned.events]);
             const detached = yield* detach(
               { decisions, inbox, continuations },
               commandId,
               now,
-              attached,
-              attached.status === "running"
-                ? "the TUI exited while the daemon was down"
-                : "the daemon stopped before the TUI started",
+              restart.attached,
+              restart.detail,
               { afterCrash: true, humanStopped: payload.humanStopped === true },
             );
             return { effects: [...orphaned.effects, ...(detached.effects ?? [])] };
-          }
-          // An attach that was still stopping the headless process: it never began.
-          if (attached !== undefined) {
-            events.push(attachEnded(attached, "the daemon stopped first"));
           }
           if (lease !== undefined && lease.holder_kind !== "attached") {
             // regent last knew the session when the last daemon last recorded something for the
