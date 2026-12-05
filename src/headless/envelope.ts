@@ -37,7 +37,7 @@
 import { firstLine } from "../requests/requests.ts";
 import { hookNameOf, isHookSender } from "../engine/Module.ts";
 import { isQuiet } from "./operations.ts";
-import { threadLabel } from "../threads/vocabulary.ts";
+import { nameSeenFrom, threadLabel } from "../threads/vocabulary.ts";
 
 /** How many bytes of Request endings one prompt inlines (t3code `DELEGATED_RESULT_INLINE_BYTES`). */
 const INLINE_ENDING_BYTES = 16_000;
@@ -165,7 +165,7 @@ const requestNote = (
   const back =
     message.sender === "human"
       ? "the human"
-      : `"${sender === undefined ? message.sender : address(sender, recipientProject)}"`;
+      : `"${sender === undefined ? message.sender : nameSeenFrom(sender, recipientProject)}"`;
   if (request.kind === "question") return questionNote(message, request, who);
   if (message.request_part === "request") {
     return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message is sent back to ${back} as your Reply, so make it your answer; do not send it with regent_send. If you can't do the task, call regent_fail with why, instead of replying.]`;
@@ -215,10 +215,6 @@ export interface SenderLabel {
   readonly self?: boolean;
 }
 
-/** How the recipient addresses the sender: its name within one project, else `project/name`. */
-const address = (sender: SenderLabel, recipientProject: string) =>
-  sender.project === recipientProject ? sender.name : `${sender.project}/${sender.name}`;
-
 /** regent wrote it: a continuation, or a quiet notice about its sender (#227). */
 const fromRegent = (message: EnvelopeMessage) => message.sender === "regent" || isQuiet(message);
 
@@ -245,7 +241,7 @@ const describeSender = (
   }
   return {
     who: `${threadLabel(sender)}${mode}`,
-    reply: address(sender, recipientProject),
+    reply: nameSeenFrom(sender, recipientProject),
   };
 };
 
@@ -390,7 +386,7 @@ const headlinePart = (
         ? `hook ${hookNameOf(message.sender)}`
         : sender === undefined
           ? message.sender
-          : address(sender, recipientProject);
+          : nameSeenFrom(sender, recipientProject);
   const request = message.request_id == null ? undefined : requests.get(message.request_id);
   if (request !== undefined && message.request_part != null) {
     const task = `"${firstLine(request.task, 60)}"`;

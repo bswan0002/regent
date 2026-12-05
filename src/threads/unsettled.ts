@@ -6,6 +6,7 @@
 import * as Schema from "effect/Schema";
 import { type EventPayload, eventDefinition, newEvent } from "../engine/Event.ts";
 import type { NewEvent } from "../engine/Module.ts";
+import { isSettled, type ThreadRow } from "./row.ts";
 
 export const ThreadUnsettled = eventDefinition("thread.unsettled", {
   payload: Schema.Struct({
@@ -16,9 +17,6 @@ export const ThreadUnsettled = eventDefinition("thread.unsettled", {
 export type UnsettleCause = EventPayload<typeof ThreadUnsettled>["cause"];
 
 export const unsettle = (
-  thread: { readonly settled_at: number | null; readonly archived_at: number | null } | undefined,
+  thread: Pick<ThreadRow, "settled_at" | "archived_at"> | undefined,
   cause: UnsettleCause,
-): Array<NewEvent> =>
-  thread === undefined || thread.archived_at !== null || thread.settled_at === null
-    ? []
-    : [newEvent(ThreadUnsettled, { cause })];
+): Array<NewEvent> => (isSettled(thread) ? [newEvent(ThreadUnsettled, { cause })] : []);

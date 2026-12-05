@@ -156,7 +156,8 @@ import {
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
-import { NO_PROJECT, PermissionMode } from "../threads/vocabulary.ts";
+import { isArchived, readThreads } from "../threads/row.ts";
+import { NO_PROJECT, PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
 import { realDirectory } from "../config/Config.ts";
 import type { EvidenceSpec } from "../harness/HarnessDefinition.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -852,16 +853,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       (sender) => sender !== "human",
     );
     const names = new Map(
-      (senderIds.length === 0
-        ? []
-        : yield* sql<{
-            readonly thread_id: string;
-            readonly project: string;
-            readonly name: string;
-          }>`
-            SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", senderIds)}
-          `
-      ).map((row) => [row.thread_id, `${row.project}/${row.name}`] as const),
+      (yield* readThreads(sql, senderIds)).map(
+        (row) => [row.thread_id, qualifiedName(row)] as const,
+      ),
     );
     const clip = (text: string) =>
       text.length > SEED_ENTRY_CHARS ? `${text.slice(0, SEED_ENTRY_CHARS)} […]` : text;
@@ -1001,7 +995,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     if (threadId === undefined) return yield* reject("A process report needs a Thread.");
     const thread = yield* threadById(threadId);
     if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-    if (thread.archived_at !== null) {
+    if (isArchived(thread)) {
       return yield* reject(`Thread ${describe(thread)} is archived.`);
     }
     if (yield* phases.is(threadId, Phase.takenFromHeadless)) {

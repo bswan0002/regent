@@ -9,7 +9,7 @@ One agent's durable record, owned by the **daemon** and independent of any runni
 _Avoid_: Agent (for the record), session, conversation
 
 **Thread name**:
-The human-facing handle of a **Thread**, unique within its **project** (or among Threads outside any project) and renameable. Agents and the user address Threads by name.
+The human-facing handle of a **Thread**, unique within its **project** (or among Threads outside any project) and renameable. Agents and the user address Threads by name. A Thread's _qualified name_ is `project/name`, or `~/name` for one outside any project.
 _Avoid_: Alias, handle, title
 
 **role**:
@@ -25,10 +25,22 @@ The harness's own conversation, identified by a Claude session id, a pi session 
 _Avoid_: Transcript (that is its stored form)
 
 **lost session**:
-A **harness session** with turns that the **harness** can no longer resume: its transcript or session file is gone or holds no conversation. The **Thread** gets a new session seeded with its own record (its **Messages** and turn finals) and the user gets an **attention item**. If the old session might still be live, the Thread is **on hold** instead.
+A **harness session** with turns that the **harness** can no longer resume: its transcript or session file is gone or holds no conversation. The **Thread** gets a new session seeded with its own record (its **Messages** and turn finals) and the user gets an **attention item**. If the old session might still be running, the Thread is **on hold** instead.
 
 **on hold** (a Thread):
-A **Thread** waiting for the user because its session is **lost** but might still be live, so a new session could fork it. Its **Messages** wait in the **inbox** with outcome held. The user's next Message to it tells Regent to replace the session.
+A **Thread** waiting for the user because its session is **lost** but might still be running, so a new session could fork it. Its **Messages** wait in the **inbox** with outcome held. The user's next Message to it tells Regent to replace the session.
+
+**live** (a Thread):
+A **Thread** that is not **archived**. It holds its **Thread name**, can be sent **Messages**, and can be attached. A live Thread is either **in play** or **settled**.
+_Avoid_: Active, open, running; "live" for a session (say a session might still be running)
+
+**in play** (a Thread):
+A **live** **Thread** that is not **settled**: the default views show it.
+_Avoid_: Active, unsettled (unsettle is the act that puts a Thread back in play)
+
+**archived** (a Thread):
+A **Thread** that has been put away: its process is stopped, its **inbox** is failed, the **Requests** it left open are ended, and its **Thread name** is free for another Thread. Its record stays readable by id, and unarchive makes it **live** again.
+_Avoid_: Deleted, closed, settled
 
 **settled** (a Thread):
 A live **Thread** that is done for now: the default views leave it out, but it keeps its name, **inbox**, **Requests**, **workspace**, and any open TUI. A delivery that wakes it, the user's own **attach**, unarchive, or a prompt the user types in its TUI puts it back in play.
