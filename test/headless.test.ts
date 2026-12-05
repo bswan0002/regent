@@ -656,11 +656,13 @@ describe("regent peek", () => {
       expect(fake.prompts).toHaveLength(1);
       const process = fake.latest;
       yield* process.startTurn;
+      // Live activity and recorded events are separate streams that peek merges unordered, so
+      // the activity starts only once the turn's start has been seen, and the turn ends only
+      // once its activity has.
+      while (seen.at(-1)!.type !== "turn-started") seen.push(yield* Queue.take(events));
       yield* process.activity({ kind: "tool-started", tool: "bash", summary: '{"command":"ls"}' });
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.activity({ kind: "text", text: "Two files." });
-      // Live activity and recorded events are separate streams that peek merges unordered, so
-      // the turn ends only once its activity has been seen.
       const isText = (event: PeekEvent) => event.type === "activity" && event.kind === "text";
       while (!isText(seen.at(-1)!)) seen.push(yield* Queue.take(events));
       yield* process.endTurn("completed", "Two files.");

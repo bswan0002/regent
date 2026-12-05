@@ -928,10 +928,14 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       // Replay-safe: it reads the Request, and the check it dispatches opens an item once.
       [REQUEST_STALL_WATCH_EFFECT]: effect(Schema.Struct({ requestId: Schema.String }), {
         processBound: false,
+        outlives: { attach: "A Request's stall watch outlasts the handoff." },
         execute: ({ payload }) => executeStallWatch(payload.requestId),
       }),
       [REQUEST_SEND_EFFECT]: effect(SendEffectPayload, {
         processBound: false,
+        outlives: {
+          archive: "An archived Thread's Replies and failures still reach their requesters (#48).",
+        },
         execute: ({ payload }) =>
           Effect.succeed({
             type: REQUEST_DELIVER,

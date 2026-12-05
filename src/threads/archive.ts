@@ -25,15 +25,8 @@ import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type NewEffect, stage } from "../engine/Module.ts";
 import { archiveContribution, type FailedMessage } from "../headless/HeadlessModule.ts";
 import * as ReadModel from "../headless/readModel.ts";
-import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
 import * as Requests from "../requests/requests.ts";
-import {
-  archiveCleanup,
-  WORKSPACE_CREATE_EFFECT,
-  WORKSPACE_RESTORE_EFFECT,
-  WORKSPACE_START_EFFECT,
-  type WorkspaceRow,
-} from "../workspaces/workspaces.ts";
+import { archiveCleanup, type WorkspaceRow } from "../workspaces/workspaces.ts";
 import { liveDescendants } from "./tree.ts";
 
 /** Staged only by the archive cascade below. */
@@ -172,15 +165,7 @@ export const archiveSubtree = Effect.fn("archive.archiveSubtree")(function* (
     cancel: {
       reason: "Thread archived.",
       threadIds: input.order.map((thread) => thread.thread_id),
-      // Its Replies and failures still reach their requesters. A workspace being made finishes,
-      // so its cleanup sees all of it (#53), and so does a pre-start hook, as a post- hook does.
-      spareEffectTypes: [
-        Requests.REQUEST_SEND_EFFECT,
-        WORKSPACE_START_EFFECT,
-        WORKSPACE_CREATE_EFFECT,
-        WORKSPACE_RESTORE_EFFECT,
-        HOOK_RUN_EFFECT,
-      ],
+      spareWhatOutlives: "archive" as const,
     },
   };
 });

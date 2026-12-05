@@ -2492,6 +2492,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [HEADLESS_DELIVER_EFFECT]: deliveryEffect("prompt"),
       [HEADLESS_RELEASE_EFFECT]: effect(ReleasePayload, {
         processBound: false,
+        outlives: { attach: "A delayed Message's timer (#388) outlasts the handoff." },
         execute: ({ threadId, payload }) =>
           Effect.succeed(
             threadId === undefined ? undefined : { type: MESSAGE_RELEASE, threadId, payload },

@@ -134,6 +134,11 @@ interface Row {
   readonly workspace_reason: string | null;
 }
 
+const WHY_MAKING_OUTLIVES_ARCHIVE =
+  "A workspace being made finishes, so its cleanup sees all of it (#53).";
+const WHY_MAKING_OUTLIVES_ATTACH =
+  "An attach waits for it; this spares one an attach did not see begin.";
+
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
 const statusOf = (row: Row): WorkspaceStatus => ({
@@ -457,6 +462,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
         Schema.Struct({ threadId: Schema.String, plan: WorkspacePlan }),
         {
           processBound: false,
+          outlives: { archive: WHY_MAKING_OUTLIVES_ARCHIVE },
           execute: ({ payload }) =>
             Effect.succeed({
               type: WORKSPACE_BEGIN,
@@ -467,6 +473,10 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       ),
       [WORKSPACE_CREATE_EFFECT]: effect(Schema.Struct({ plan: WorkspacePlan }), {
         processBound: false,
+        outlives: {
+          attach: `A first create (#581) makes the directory the TUI runs in. ${WHY_MAKING_OUTLIVES_ATTACH}`,
+          archive: WHY_MAKING_OUTLIVES_ARCHIVE,
+        },
         execute: ({ threadId, payload }) =>
           threadId === undefined
             ? Effect.void
@@ -499,6 +509,10 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
         }),
         {
           processBound: false,
+          outlives: {
+            attach: `An unarchive's restore (#566) makes the directory the TUI runs in. ${WHY_MAKING_OUTLIVES_ATTACH}`,
+            archive: WHY_MAKING_OUTLIVES_ARCHIVE,
+          },
           execute: Effect.fn("WorkspacesModule.restoreEffect")(function* ({ payload }) {
             const row = yield* rowOf(payload.threadId).pipe(Effect.orDie);
             if (row === undefined || row.workspace_state !== "creating") return;

@@ -4,8 +4,18 @@ import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import { statePaths } from "../src/paths.ts";
+import {
+  command,
+  effect,
+  type EffectHandler,
+  type ModuleFactory,
+  query,
+} from "../src/engine/Module.ts";
+import { queryOperation } from "../src/engine/Operation.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { attentionModule } from "../src/attention/AttentionModule.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
@@ -754,3 +764,84 @@ const historyTypes = (client: Client, threadId: string) =>
   client
     .query(ProbeHistory, { threadId })
     .pipe(Effect.map((events) => events.map((event) => event.type)));
+
+describe("an attach's or an archive's cancel", () => {
+  const SpareStatuses = queryOperation("spare.statuses", {
+    input: Schema.Struct({}),
+    result: Schema.Array(Schema.Struct({ type: Schema.String, status: Schema.String })),
+  });
+  /** Three timers that stay pending: one outlives an attach, one an archive, one neither. */
+  const spareModule: ModuleFactory = Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const timer = (outlives: EffectHandler["outlives"]) =>
+      effect(Schema.Struct({}), {
+        processBound: false,
+        ...(outlives === undefined ? {} : { outlives }),
+        execute: () => Effect.void,
+      });
+    return {
+      name: "spare",
+      commands: {
+        "spare.enqueue": command(Schema.Struct({}), ({ commandId }) =>
+          Effect.succeed({
+            effects: ["spare.attach", "spare.archive", "spare.neither"].map((type) => ({
+              id: `${type}:${commandId}`,
+              type,
+              payload: {},
+              delayMs: 60_000,
+            })),
+          }),
+        ),
+        "spare.cancel": command(
+          Schema.Struct({ occasion: Schema.Literals(["attach", "archive"]) }),
+          ({ payload }) =>
+            Effect.succeed({
+              cancelPendingEffects: { reason: "Probe.", spareWhatOutlives: payload.occasion },
+            }),
+        ),
+      },
+      effects: {
+        "spare.attach": timer({ attach: "Probe." }),
+        "spare.archive": timer({ archive: "Probe." }),
+        "spare.neither": timer(undefined),
+      },
+      queries: {
+        "spare.statuses": query(
+          SpareStatuses,
+          () =>
+            sql<{ readonly type: string; readonly status: string }>`
+            SELECT effect_type AS type, status FROM effect_outbox ORDER BY effect_type
+          `,
+        ),
+      },
+    };
+  });
+
+  it.effect.each([
+    ["attach", "spare.attach"],
+    ["archive", "spare.archive"],
+  ] as const)("by %s spares only the effect types that outlive it", ([occasion, spared]) =>
+    Effect.gen(function* () {
+      const daemon = yield* bootDaemon({ stateDir: yield* tempStateDir, modules: [spareModule] });
+      const client = yield* connect(daemon.socketPath);
+      yield* client.send({
+        commandId: "c-1",
+        type: "spare.enqueue",
+        threadId: "t-1",
+        payload: {},
+      });
+      yield* client.send({
+        commandId: "c-2",
+        type: "spare.cancel",
+        threadId: "t-1",
+        payload: { occasion },
+      });
+      yield* daemon.drain();
+
+      const statuses = yield* client.query(SpareStatuses, {});
+      expect(statuses.filter((row) => row.status !== "cancelled").map((row) => row.type)).toEqual([
+        spared,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+});

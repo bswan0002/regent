@@ -11,8 +11,9 @@
  * - `pre-start` is the one that holds deliveries back. It runs once a new Thread has its
  *   workspace, on the Thread's own effect queue, which then holds every delivery yet to come, the
  *   first included, until it exits. It cannot veto: a failure raises the same attention item as a
- *   `post-` hook's, and the deliveries go on. An attach it makes spares it (`AttachModule`) and
- *   puts the deliveries waiting behind it back for the TUI, so the Thread is born in that TUI.
+ *   `post-` hook's, and the deliveries go on. An attach it makes spares it (its effect outlives
+ *   an attach) and puts the deliveries waiting behind it back for the TUI, so the Thread is born
+ *   in that TUI.
  * - Who. Each run gets a credential (`HookRuns.ts`), so its `regent` calls act as `hook:<name>`
  *   at the event's causation depth plus one. Past {@link MAX_HOOK_DEPTH}, no hook runs and one
  *   attention item names the chain. The Threads a run creates are capped at the permission mode
@@ -622,6 +623,11 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       // Replay-safe: a hook runs at least once, so the verbs it calls are safe to repeat.
       [HOOK_RUN_EFFECT]: effect(HookRunPayload, {
         processBound: false,
+        // A `pre-start` runs on the Thread's own queue.
+        outlives: {
+          attach: "A pre-start hook that asked for this attach finishes first.",
+          archive: "A pre-start hook finishes, as a post- hook does.",
+        },
         execute: ({ payload }) => runHook(payload),
       }),
       [HOOK_CHAIN_EFFECT]: effect(HookChainPayload, {
