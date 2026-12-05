@@ -153,6 +153,7 @@ import { PINNED_BUILD } from "../protocol.ts";
 import { unsettle } from "../threads/unsettled.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
 import { attachedAgentBlock } from "./agentAttach.ts";
+import * as Phase from "./phase.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 import {
   AttachAdapter,
@@ -308,10 +309,8 @@ const yieldSignal = (commandId: string, attachId: string, signal: AttachSignal):
  * Calls off a handoff's yield, if it has not stopped the turn yet. Not before the layout's wrapper
  * has joined (`here`): ending the attach then would let its late `--here` start one of its own.
  */
-const standDown = (commandId: string, row: Decisions.AttachmentRow): ReadonlyArray<NewEffect> =>
-  row.status === "handoff" && row.awaiting_session === 0 && row.here === 1
-    ? [yieldSignal(commandId, row.attach_id, "stand-down")]
-    : [];
+const standDown = (commandId: string, s: Phase.AttachSnapshot): ReadonlyArray<NewEffect> =>
+  Phase.standsDown(s) ? [yieldSignal(commandId, s.attach.attach_id, "stand-down")] : [];
 
 /** `again`: the watch after the first ended, which needs an id of its own. */
 const watchEffect = (attachId: string, threadId?: string, again?: "closing"): NewEffect => ({
@@ -414,8 +413,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   const continuations = Continuations.make(sql, inbox);
   const kit = { decisions, inbox, continuations };
-  // `anyAttachment`, not `attachment`: this module runs shared attaches (Codex) too.
-  const { readModel, threadById, anyAttachment } = decisions;
+  const { readModel, threadById } = decisions;
+  // Every attach, shared or waiting too: this module runs them all.
+  const phases = Phase.make(sql);
+  const { snapshotById } = phases;
   /**
    * `regent attach <id> --here` as a layout runs it. A layout starts it from a Rex block, whose
    * env is not the daemon's, so the state and config directories are passed on, and a test's
@@ -432,19 +433,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     threadId,
     "--here",
   ];
-
-  /**
-   * Whether a wrapper has already claimed the attach with its token. Until the handoff, the
-   * lease is the headless process's, which claims nothing.
-   */
-  const isTaken = (row: Decisions.AttachmentRow) =>
-    row.shared === 1
-      ? Effect.succeed(row.token_hash !== null)
-      : readModel
-          .lease(row.thread_id)
-          .pipe(
-            Effect.map((lease) => lease?.generation === row.attach_id && lease.token_hash !== null),
-          );
 
   /**
    * The project a Thread belongs to, from the config as it is now: null outside any project
@@ -473,19 +461,17 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     `.pipe(Effect.map((rows) => rows[0]!));
 
   const attachmentById = (threadId: string, attachId: string) =>
-    anyAttachment(threadId).pipe(
-      Effect.map((row) => (row?.attach_id === attachId ? row : undefined)),
-    );
+    snapshotById(threadId, attachId).pipe(Effect.map((s) => s?.attach));
 
   /**
    * Whether Rex has closed the block a running attach's TUI runs in, which only Rex knows: a
-   * close in the Rex app hangs up nothing for about a minute (#493). False while it is already
-   * closing, for a block regent does not know, and when Rex cannot say.
+   * close in the Rex app hangs up nothing for about a minute (#493). False unless its close would
+   * close the TUI, for a block regent does not know, and when Rex cannot say.
    */
-  const blockClosed = (row: Decisions.AttachmentRow) =>
-    row.block === null || row.closing_by !== null
+  const blockClosed = (s: Phase.AttachSnapshot) =>
+    s.attach.block === null || !Phase.closesWithBlock(s)
       ? Effect.succeed(false)
-      : options.layout.blockOpen(row.block).pipe(
+      : options.layout.blockOpen(s.attach.block).pipe(
           Effect.map((open) => !open),
           Effect.orElseSucceed(() => false),
         );
@@ -500,25 +486,26 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     taken = true,
   ) {
     if (threadId === undefined) return yield* reject("A wrapper report needs a Thread.");
-    const row = yield* attachmentById(threadId, report.attachId);
-    if (row === undefined) {
+    const snapshot = yield* snapshotById(threadId, report.attachId);
+    if (snapshot === undefined) {
       return yield* reject("This attach is over: the Thread was detached or attached again.");
     }
+    const row = snapshot.attach;
     // A shared attach holds no lease: its row keeps the wrapper's token.
     if (row.shared === 1) {
       if (taken && row.token_hash !== hashToken(report.token)) {
         return yield* reject("The wrapper's token does not belong to this attach.");
       }
-      return { row, tokenHash: row.token_hash };
+      return { row, snapshot, tokenHash: row.token_hash };
     }
-    const lease = yield* readModel.lease(threadId);
+    const lease = snapshot.lease;
     if (lease?.generation !== report.attachId) {
       return yield* reject("This attach does not hold the Thread's lease.");
     }
     if (taken && lease.token_hash !== hashToken(report.token)) {
       return yield* reject("The wrapper's token does not belong to this attach.");
     }
-    return { row, tokenHash: lease.token_hash };
+    return { row, snapshot, tokenHash: lease.token_hash };
   });
 
   /**
@@ -612,16 +599,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   const undeclared = (thread: Decisions.ThreadRow) =>
     `Project "${thread.project}" is not declared, or its file is invalid, so Regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`;
-
-  /** Whether the Thread's isolated workspace is still being made, or made again (#581, #566). */
-  const workspaceCreating = Effect.fn("AttachModule.workspaceCreating")(function* (
-    threadId: string,
-  ) {
-    const rows = yield* sql<{ readonly workspace_state: string | null }>`
-      SELECT workspace_state FROM threads WHERE thread_id = ${threadId}
-    `;
-    return rows[0]?.workspace_state === "creating";
-  });
 
   /**
    * Whether a Thread not yet attached can be. A Thread with no session can when its TUI creates
@@ -849,15 +826,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_WATCH_ALL]: command(AttachWatchAll, () =>
         Effect.gen(function* () {
           // Claimed but not yet running: the watch follows the wrapper's pid (#521).
-          const watchable = yield* sql<{ readonly thread_id: string; readonly attach_id: string }>`
-            SELECT a.thread_id, a.attach_id FROM attachments a
-            WHERE a.status = 'running' OR (a.status = 'opening' AND EXISTS (
-              SELECT 1 FROM leases l
-              WHERE l.thread_id = a.thread_id AND l.generation = a.attach_id
-                AND l.token_hash IS NOT NULL
-            ))
-          `;
-          return { effects: watchable.map((row) => watchEffect(row.attach_id, row.thread_id)) };
+          const watchable = (yield* phases.snapshots).filter(Phase.watchedAfterRestart);
+          return {
+            effects: watchable.map((s) => watchEffect(s.attach.attach_id, s.attach.thread_id)),
+          };
         }),
       ),
       [ATTACH_LAYOUT_RAN]: command(AttachLayoutRan, ({ threadId, payload }) =>
@@ -876,10 +848,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_BLOCK_CLOSED]: command(AttachBlockClosed, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const row = yield* attachmentById(threadId, payload.attachId);
-          if (row?.status !== "running" || row.closing_by !== null) return {};
+          const s = yield* snapshotById(threadId, payload.attachId);
+          if (s === undefined || !Phase.closesWithBlock(s)) return {};
           yield* stage([newEvent(AttachClosing, { requestedBy: "human" })]);
-          return { effects: [watchEffect(row.attach_id, threadId, "closing")] };
+          return { effects: [watchEffect(s.attach.attach_id, threadId, "closing")] };
         }),
       ),
       [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload, hook }, { now }) =>
@@ -905,17 +877,17 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 ? NO_PROJECT_REX_SESSION
                 : null
               : (project?.rexSession ?? thread.project);
-          const current = yield* anyAttachment(threadId);
+          const current = yield* phases.snapshot(threadId);
           if (current !== undefined) {
             const base = { thread: describe(thread), midTurn: false, rexSession };
             // `--here` claims an attach still waiting for its TUI, whoever asked for it.
-            if (payload.here === true && !(yield* isTaken(current))) {
-              yield* stage(current.here === 1 ? [] : [newEvent(AttachHere, {})]);
+            if (payload.here === true && !Phase.claimed(current)) {
+              yield* stage(current.attach.here === 1 ? [] : [newEvent(AttachHere, {})]);
               return {
-                result: { ...base, outcome: "attaching", attachId: current.attach_id },
+                result: { ...base, outcome: "attaching", attachId: current.attach.attach_id },
               } satisfies Decision<AttachResult>;
             }
-            const { outcome, block } = againOutcome(current, focus);
+            const { outcome, block } = againOutcome(current.attach, focus);
             return {
               effects:
                 outcome === "focused"
@@ -972,7 +944,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // handoff would cancel, and its first create may not be queued yet. The attach waits with
           // no pane, so the TUI starts in the directory the workspace ends up at. The reaction to
           // `workspace.ready` or `workspace.failed` below resumes it.
-          if (yield* workspaceCreating(threadId)) {
+          if (yield* phases.workspaceMaking(threadId)) {
             yield* requestAttach({
               awaitingSession: true,
               ...(attach.style === "shared" ? { shared: true } : {}),
@@ -1044,10 +1016,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               thread: describe(thread),
               ...(reason === undefined ? {} : { reason }),
             }) satisfies DetachRequestResult;
-          const row = yield* anyAttachment(threadId);
+          const s = yield* phases.snapshot(threadId);
           // Safe to repeat (ADR-0015): a headless Thread, or a TUI already closing, is left be.
-          if (row === undefined) return { result: result("headless") };
-          if (row.closing_by !== null) return { result: result("closing") };
+          if (s === undefined) return { result: result("headless") };
+          if (Phase.closing(s)) return { result: result("closing") };
+          const row = s.attach;
           if (payload.force === true && requestedBy === "agent") {
             return yield* reject(
               "An agent cannot force a detach: only the human or a hook can close a TUI that is the human's.",
@@ -1067,7 +1040,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // starts, and a handoff at its end, so the layout's late `--here` starts no attach of its
           // own. A yield whose wrapper waits stands down if it has not stopped the turn yet (#501).
           // An attach waiting for its workspace (#581) has no pane yet: it ends now.
-          if (row.awaiting_session === 1 && (yield* workspaceCreating(threadId))) {
+          if (Phase.awaitsWorkspace(s)) {
             yield* stage([
               endWaiting(row, requestedBy, hook, "regent detach closed it before its TUI opened"),
             ]);
@@ -1075,7 +1048,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           }
           yield* stage(closeTui(row, requestedBy, hook));
           return {
-            effects: standDown(commandId, row),
+            effects: standDown(commandId, s),
             result: result("closing"),
           } satisfies Decision<DetachRequestResult>;
         }),
@@ -1083,8 +1056,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_HANDED_OFF]: command(AttachHandedOff, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const row = yield* attachmentById(threadId, payload.attachId);
-          if (row?.status !== "handoff") return {};
+          const s = yield* snapshotById(threadId, payload.attachId);
+          if (s?.attach.status !== "handoff") return {};
+          const row = s.attach;
           const thread = (yield* threadById(threadId))!;
           const layoutFailed =
             row.layout_failed === null
@@ -1123,7 +1097,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const latest = (yield* readModel.recentTurns(threadId, 1))[0];
           const cut = stopped && latest?.status === "interrupted" ? latest : undefined;
           // A layout's wrapper that has not joined yet is told to close once its TUI starts.
-          if (row.layout_failed !== null || (row.closing_by !== null && row.here === 1)) {
+          if (row.layout_failed !== null || (Phase.closing(s) && row.here === 1)) {
             const detached = yield* detach(
               kit,
               commandId,
@@ -1149,10 +1123,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return {};
-            const row = yield* attachmentById(threadId, payload.attachId);
-            if (row?.awaiting_session !== 1) return {};
-            if (yield* workspaceCreating(threadId)) return {};
-            if (row.closing_by !== null) {
+            const s = yield* snapshotById(threadId, payload.attachId);
+            if (s === undefined || !Phase.awaitsStart(s)) return {};
+            const row = s.attach;
+            if (Phase.closing(s)) {
               yield* stage([attachEnded(row, "regent detach closed it before its TUI opened")]);
               return {};
             }
@@ -1218,9 +1192,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_HURRY]: command(AttachHurry, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const row = yield* attachmentById(threadId, payload.attachId);
-          if (row?.status !== "handoff" || row.closing_by !== null) return {};
-          return { effects: [yieldSignal(commandId, row.attach_id, "now")] };
+          const s = yield* snapshotById(threadId, payload.attachId);
+          if (s?.attach.status !== "handoff" || Phase.closing(s)) return {};
+          return { effects: [yieldSignal(commandId, s.attach.attach_id, "now")] };
         }),
       ),
       // The waiting wrapper's pane closed (#501). While the handoff is under way, the attach
@@ -1229,8 +1203,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_CANCEL]: command(AttachCancel, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const row = yield* attachmentById(threadId, payload.attachId);
-          if (row === undefined || row.status === "running" || (yield* isTaken(row))) return {};
+          const s = yield* snapshotById(threadId, payload.attachId);
+          if (s === undefined || s.attach.status === "running" || Phase.claimed(s)) return {};
+          const row = s.attach;
           if (row.status === "opening") {
             return yield* detach(
               kit,
@@ -1240,15 +1215,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               "its pane closed before its TUI started",
             );
           }
-          if (row.closing_by !== null) return {};
+          if (Phase.closing(s)) return {};
           yield* stage([newEvent(AttachClosing, { requestedBy: "human" })]);
-          return { effects: standDown(commandId, row) };
+          return { effects: standDown(commandId, s) };
         }),
       ),
       [ATTACH_WRAPPER_READY]: command(AttachWrapperReady, ({ threadId, payload }) =>
         Effect.gen(function* () {
-          const { row, tokenHash } = yield* wrapperAttachment(threadId, payload, false);
-          if (row.status !== "opening" || tokenHash !== null) {
+          const { row, snapshot } = yield* wrapperAttachment(threadId, payload, false);
+          if (row.status !== "opening" || Phase.claimed(snapshot)) {
             return yield* reject("Another wrapper already took this attach.");
           }
           const thread = (yield* threadById(row.thread_id))!;
@@ -1263,7 +1238,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               WHERE thread_id = ${row.thread_id} AND session_ref = ${thread.session_ref}
               LIMIT 1
             `).length === 0;
-          if (row.shared === 1 && row.endpoint === null) {
+          if (!Phase.claimable(snapshot)) {
             return yield* reject("The headless process has not served this attach yet.");
           }
           const role = threadLaunchSettings(options, settings);
@@ -1350,11 +1325,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_ABORT]: command(AttachAbort, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
-          const row = yield* attachmentById(threadId, payload.attachId);
-          if (row === undefined) return {};
+          const s = yield* snapshotById(threadId, payload.attachId);
+          if (s === undefined) return {};
+          const row = s.attach;
           if (payload.ifUnclaimed === true) {
             // The wrapper's exit report ends it, or the watch when the wrapper is gone first.
-            if (yield* isTaken(row)) {
+            if (Phase.claimed(s)) {
               return { effects: [watchEffect(row.attach_id)] } satisfies Decision;
             }
             // The layout's wrapper joined, and waits in its pane for the handoff (#501).
@@ -1363,7 +1339,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // Only a layout's failure reaches an attach still handing off: the layout runs before the
           // yield (#501). The yield stands down if it can; the handoff's end fails the attach.
           if (row.status === "handoff") {
-            if (row.awaiting_session === 1) {
+            if (Phase.waits(s)) {
               // No handoff has begun: the Thread never left headless.
               const thread = (yield* threadById(threadId))!;
               const failed = yield* layoutFailure(commandId, now, row, thread, payload.reason);
@@ -1413,16 +1389,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       reaction(definition, (event) =>
         Effect.gen(function* () {
           const threadId = event.payload.threadId;
-          const rows = yield* sql<{
-            readonly attach_id: string;
-            readonly here: number;
-            readonly shared: number;
-          }>`
-            SELECT attach_id, here, shared FROM attachments
-            WHERE thread_id = ${threadId} AND awaiting_session = 1 AND closing_by IS NULL
-          `;
-          const row = rows[0];
-          if (row === undefined) return [];
+          const s = yield* phases.snapshot(threadId);
+          if (s === undefined || !Phase.waits(s) || Phase.closing(s)) return [];
+          const row = s.attach;
           // A shared attach's layout opens once its process serves (`attach.served`).
           const open =
             definition === WorkspaceReady && row.here === 0 && row.shared === 0
@@ -1548,12 +1517,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         processBound: false,
         execute: Effect.fn("AttachModule.executeOpen")(function* ({ threadId, payload }) {
           if (threadId === undefined) return;
-          const row = yield* attachmentById(threadId, payload.attachId);
-          if (row === undefined || row.status === "running") return;
+          const s = yield* snapshotById(threadId, payload.attachId);
+          if (s === undefined || s.attach.status === "running") return;
+          const row = s.attach;
           // A called-off attach still opens, for its wrapper to be told to close: ending it first
           // would let a late `--here` start one of its own.
           if (row.layout_failed !== null) return;
-          if (yield* isTaken(row)) return;
+          if (Phase.claimed(s)) return;
           const abort = (reason: string, ifUnclaimed = false) => ({
             type: ATTACH_ABORT,
             threadId,
@@ -1587,7 +1557,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             if (opened._tag === "Success") {
               return { type: ATTACH_LAYOUT_RAN, threadId, payload: { attachId: payload.attachId } };
             }
-            if (!(yield* isTaken(row))) return abort(opened.failure.message, true);
+            // A wrapper may have claimed it while the layout ran. As before #606, only the lease is
+            // read again: a shared attach is judged by its row as read before the layout. The
+            // abort decides again, as one can claim it after this read too (#521).
+            const lease = yield* readModel.lease(threadId);
+            if (!Phase.claimed({ ...s, lease })) return abort(opened.failure.message, true);
           }
         }),
       }),
@@ -1626,29 +1600,17 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         execute: Effect.fn("AttachModule.executeWatch")(
           function* ({ threadId, payload }) {
             if (threadId === undefined) return;
-            const row = yield* attachmentById(threadId, payload.attachId);
+            const s = yield* snapshotById(threadId, payload.attachId);
             // Before its TUI runs, a claimed attach's lease holds its wrapper's pid.
-            if (row === undefined || row.status === "handoff") return;
-            const running = row.status === "running";
-            const watched = (yield* sql<{
-              readonly pid: number;
-              readonly process_start: string;
-            }>`
-              SELECT l.pid, l.process_start FROM attachments a
-              JOIN leases l ON l.thread_id = a.thread_id AND l.generation = a.attach_id
-              WHERE a.thread_id = ${threadId} AND a.attach_id = ${payload.attachId}
-                AND a.shared = 0
-              UNION ALL
-              SELECT pid, process_start FROM attachments
-              WHERE thread_id = ${threadId} AND attach_id = ${payload.attachId} AND shared = 1
-                AND pid IS NOT NULL AND process_start IS NOT NULL
-            `)[0];
-            if (watched === undefined || isSameProcess(watched.pid, watched.process_start)) {
-              if (running && (yield* blockClosed(row))) {
+            if (s === undefined || s.attach.status === "handoff") return;
+            const running = s.attach.status === "running";
+            const watched = Phase.watchedProcess(s);
+            if (watched === undefined || isSameProcess(watched.pid, watched.processStart)) {
+              if (yield* blockClosed(s)) {
                 return {
                   type: ATTACH_BLOCK_CLOSED,
                   threadId,
-                  payload: { attachId: row.attach_id },
+                  payload: { attachId: s.attach.attach_id },
                 };
               }
               return payload.missed
@@ -1709,7 +1671,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         Effect.gen(function* () {
           const thread = yield* attachTarget(threadId);
           const asked = yield* askFor(yield* askedBy(payload, hook), payload, thread);
-          const current = yield* anyAttachment(threadId);
+          const current = (yield* phases.snapshot(threadId))?.attach;
           const project =
             current === undefined
               ? (yield* attachable(thread, projectOf(thread))).project
@@ -1739,11 +1701,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const ready: Claimable = { state: "claimable" };
           // Subscribe before reading, so a change between the two is not missed.
           const committed = yield* engine.subscribe;
-          const claimable = (row: Decisions.AttachmentRow | undefined) =>
-            row?.attach_id === attachId &&
-            row.status !== "handoff" &&
-            (row.shared === 0 || row.endpoint !== null);
-          const now = yield* attachmentById(threadId, attachId);
+          const claimable = (s: Phase.AttachSnapshot | undefined) =>
+            s !== undefined && Phase.claimable(s);
+          const now = yield* snapshotById(threadId, attachId);
           if (now === undefined) {
             return Stream.make<Array<Claimable>>({
               state: "ended",
@@ -1756,9 +1716,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             Stream.mapEffect((event): Effect.Effect<Claimable | undefined> =>
               isEvent(AttachEnded, event)
                 ? Effect.succeed({ state: "ended", detail: event.payload.detail })
-                : attachmentById(threadId, attachId).pipe(
+                : snapshotById(threadId, attachId).pipe(
                     Effect.orDie,
-                    Effect.map((row) => (claimable(row) ? ready : undefined)),
+                    Effect.map((s) => (claimable(s) ? ready : undefined)),
                   ),
             ),
             Stream.filter((state) => state !== undefined),
@@ -1786,9 +1746,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 } satisfies Outcome);
           });
           const outcome = Effect.fn("AttachModule.openedOutcome")(function* (
-            row: Decisions.AttachmentRow | undefined,
+            s: Phase.AttachSnapshot | undefined,
           ) {
-            if (row?.attach_id !== attachId) return yield* over(undefined);
+            if (s === undefined) return yield* over(undefined);
+            const row = s.attach;
             if (row.layout_failed !== null) {
               const thread = (yield* threadById(threadId))!;
               return {
@@ -1796,21 +1757,16 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 ...layoutFailedItem(thread, row.layout_failed),
               } satisfies Outcome;
             }
-            const opened =
-              row.layout_opened === 1 ||
-              row.here === 1 ||
-              row.status === "running" ||
-              (yield* isTaken(row));
-            return opened ? ({ state: "opened" } satisfies Outcome) : undefined;
+            return Phase.opened(s) ? ({ state: "opened" } satisfies Outcome) : undefined;
           });
-          const now = yield* outcome(yield* attachmentById(threadId, attachId));
+          const now = yield* outcome(yield* snapshotById(threadId, attachId));
           if (now !== undefined) return Stream.make(now);
           return committed.pipe(
             Stream.filter((event) => event.threadId === threadId),
             Stream.mapEffect((event): Effect.Effect<Outcome | undefined> =>
               (isEvent(AttachEnded, event) && event.payload.attach.id === attachId
                 ? over(event.payload.detail)
-                : attachmentById(threadId, attachId).pipe(Effect.flatMap(outcome))
+                : snapshotById(threadId, attachId).pipe(Effect.flatMap(outcome))
               ).pipe(Effect.orDie),
             ),
             Stream.filter((state) => state !== undefined),
@@ -1825,13 +1781,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           // Subscribe before reading, so a change between the two is not missed.
           const committed = yield* engine.subscribe;
           yield* wrapperAttachment(threadId, { attachId, token });
-          const next = (row: Decisions.AttachmentRow | undefined): Instruction | undefined =>
-            row?.attach_id !== attachId
+          const next = (s: Phase.AttachSnapshot | undefined): Instruction | undefined =>
+            s === undefined
               ? { instruction: "over" }
-              : row.closing_by !== null
+              : Phase.closing(s)
                 ? { instruction: "close" }
                 : undefined;
-          const now = next(yield* attachmentById(threadId, attachId));
+          const now = next(yield* snapshotById(threadId, attachId));
           if (now !== undefined) return Stream.make(now);
           return committed.pipe(
             Stream.filter(
@@ -1842,7 +1798,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             Stream.mapEffect((event) =>
               isEvent(AttachEnded, event)
                 ? Effect.succeed<Instruction | undefined>({ instruction: "over" })
-                : attachmentById(threadId, attachId).pipe(Effect.orDie, Effect.map(next)),
+                : snapshotById(threadId, attachId).pipe(Effect.orDie, Effect.map(next)),
             ),
             Stream.filter((instruction) => instruction !== undefined),
             Stream.take(1),
@@ -1855,7 +1811,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         ({ from }) =>
           Effect.gen(function* () {
             const thread = yield* authenticateAgent(sql, from);
-            const row = yield* anyAttachment(thread.thread_id);
+            const row = (yield* phases.snapshot(thread.thread_id))?.attach;
             if (row === undefined) {
               return yield* reject(
                 `${thread.project}/${thread.name} is not attached, so its adapter gets no deliveries.`,
