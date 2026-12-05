@@ -21,6 +21,7 @@ import { type DelegateFixture, gitIn, setupDelegate, single } from "./delegateFi
 import type { FakeProcess } from "./fakeDriver.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { crashImage, rejected, tempStateDir } from "./harness.ts";
+import { heldWorkspace } from "./heldWorkspace.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { claimHere } from "../src/attach/wrapper.ts";
 
@@ -1385,49 +1386,14 @@ describe("Workspaces across a daemon crash", () => {
 });
 
 describe("a workspace that cannot be made archives as regent archive does (#620)", () => {
-  /**
-   * A project whose create and restore scripts hold the workspace while `held`, then fail while
-   * `failing`. Neither holds nor fails until told to.
-   */
   const controlled = Effect.gen(function* () {
-    const bin = yield* tempStateDir;
-    const made = NodePath.join(bin, "made");
-    const release = NodePath.join(bin, "release");
-    const fail = NodePath.join(bin, "fail");
-    NodeFS.writeFileSync(release, "");
-    const hold = [
-      `touch ${made}`,
-      `while [ ! -e ${release} ]; do sleep 0.05; done`,
-      `if [ -e ${fail} ]; then echo 'disk quota exceeded' >&2; exit 3; fi`,
-    ];
-    const create = script(
-      bin,
-      "create.sh",
-      [
-        ...hold,
-        'git -C "$REGENT_PROJECT_ROOT" worktree add -q -b "$REGENT_WORKSPACE_BRANCH" "$REGENT_WORKSPACE_SUGGESTED_PATH" "$REGENT_WORKSPACE_BASE" >&2',
-        'echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
-      ].join("\n"),
-    );
-    const restore = script(bin, "restore.sh", hold.join("\n"));
-    const remove = script(bin, "remove.sh", 'git worktree remove "$REGENT_WORKSPACE_PATH"');
+    const held = yield* heldWorkspace;
     const fixture = yield* setupDelegate({
       git: true,
       config: "question_attention_after_seconds = 60\n",
-      project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "sh ${remove}"\nrestore = "sh ${restore}"\n`,
+      project: held.projectToml,
     });
-    return {
-      fixture,
-      /** The next create or restore waits for `release`, then fails. */
-      holdAndFail: () => {
-        NodeFS.rmSync(made, { force: true });
-        NodeFS.rmSync(release);
-        NodeFS.writeFileSync(fail, "");
-      },
-      /** The create or restore script is running, and holds its effect, so a drain would hang. */
-      started: waitOutsideDaemon("the workspace script has started", () => NodeFS.existsSync(made)),
-      release: () => NodeFS.writeFileSync(release, ""),
-    };
+    return { fixture, ...held };
   });
 
   const processesOf = (fixture: DelegateFixture, threadId: string) =>

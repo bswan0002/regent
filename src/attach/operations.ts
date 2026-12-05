@@ -45,7 +45,7 @@ const attachViewFields = {
 /** The attach a mode hook is told of: the Thread's own, or its parent's. */
 export const HookAttach = Schema.Struct({
   ...attachViewFields,
-  /** After a detach: who ran `regent detach`, or null when the TUI closed by itself. */
+  /** After a detach: who asked to close the TUI (#651), or null when it closed by itself. */
   detachedBy: Schema.optionalKey(Schema.NullOr(RequestedBy)),
 });
 export type HookAttach = typeof HookAttach.Type;
@@ -55,7 +55,7 @@ export const EndedAttach = Schema.Struct({
   ...attachViewFields,
   /** Its TUI ran: an attach that never got one changed no mode a hook follows. */
   ran: Schema.Boolean,
-  /** Who asked `regent detach` to close it, or null when its TUI ended by itself. */
+  /** Who asked to close it (#651), or null when its TUI ended by itself. */
   detachedBy: Schema.NullOr(RequestedBy),
   /** The hook that asked to close it, whose causation depth the detach carries. */
   hook: Schema.optionalKey(HookPrincipal),

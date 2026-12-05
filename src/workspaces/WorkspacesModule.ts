@@ -43,7 +43,7 @@ import { isThreadId } from "../threads/vocabulary.ts";
 import {
   archiveOrder,
   archiveSubtree,
-  closeDescendantTuis,
+  endDescendantAttaches,
   subtreeLocks,
 } from "../threads/archive.ts";
 import {
@@ -309,14 +309,14 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
               // Staged before the cascade, so it finds the Request already failed for its reason.
               yield* stage([newEvent(WorkspaceFailed, { threadId, reason }), ...failed.events]);
               if (order.length === 0) return { effects: failed.effects };
-              // It cannot wait for a TUI to close, as `regent archive` does (#513), so it asks
-              // each attached descendant's to close as it archives (#651).
-              yield* closeDescendantTuis(sql, order, row);
+              // Unlike `regent archive` (#513), it cannot wait for a TUI to close (#651).
+              const spare = yield* endDescendantAttaches(sql, order, row);
               const archived = yield* archiveSubtree(sql, {
                 commandId,
                 now,
                 order,
                 root: row,
+                spare,
                 rootReason: `${label(row)} was archived before it replied: its workspace could not be made.`,
               });
               return {

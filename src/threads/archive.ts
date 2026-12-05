@@ -11,7 +11,7 @@
  * What stays with `thread.archive`: refusing an archived Thread, `--if-idle`, and closing or
  * refusing attached TUIs and waiting for them to close (#513). A failed workspace can neither
  * refuse nor wait, so it archives the subtree whatever is attached: an attach still waiting for
- * the workspace ends on `workspace.failed` (#581), and `closeDescendantTuis` asks each attached
+ * the workspace ends on `workspace.failed` (#581), and `endDescendantAttaches` asks each attached
  * descendant's TUI to close, as the Daemon (#651). Its detach finds the Thread archived, so
  * nothing goes back to headless (`../attach/detach.ts`).
  *
@@ -22,6 +22,7 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
+import { ATTACH_ENDING_EFFECT_TYPES } from "../attach/AttachModule.ts";
 import * as Phase from "../attach/phase.ts";
 import { resolveAttention } from "../attention/attention.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
@@ -74,29 +75,30 @@ export const archiveOrder = Effect.fn("archive.archiveOrder")(function* <R exten
 });
 
 /**
- * Ends the attach of each Thread in `order` but `root` through the one way to end an attach (#608),
- * asked by the Daemon, and stages its events: a TUI is asked to close, and an attach waiting for
- * its own workspace ends now (#581). The root's attach waits for the workspace that failed, and
- * `workspace.failed` ends it. A failed workspace's archive (#651) cannot wait for a TUI to close,
- * so it calls this before `archiveSubtree`, in the same transaction.
+ * Ends the attach of each descendant in `order`, as the Daemon (#651), and returns the effect
+ * types `archiveSubtree`'s cancellation must spare so each runs to its end. The root's attach
+ * waits for the failed workspace, and `workspace.failed` ends it (#581).
  */
-export const closeDescendantTuis = Effect.fn("archive.closeDescendantTuis")(function* (
+export const endDescendantAttaches = Effect.fn("archive.endDescendantAttaches")(function* (
   sql: SqlClient.SqlClient,
   order: ReadonlyArray<ArchiveRow>,
   root: ArchiveRow,
 ) {
   const phases = Phase.make(sql);
+  let closing = false;
   for (const thread of order) {
     if (thread.thread_id === root.thread_id) continue;
     const s = yield* phases.snapshot(thread.thread_id);
     if (s === undefined) continue;
-    const { events } = Phase.end(
+    const ending = Phase.end(
       s,
       { requestedBy: "daemon" },
       "its Thread was archived before its TUI opened",
     );
-    yield* stage(events.map((event) => ({ ...event, threadId: thread.thread_id })));
+    closing ||= ending.ending === "closing";
+    yield* stage(ending.events.map((event) => ({ ...event, threadId: thread.thread_id })));
   }
+  return closing ? ATTACH_ENDING_EFFECT_TYPES : [];
 });
 
 /**
@@ -182,6 +184,8 @@ export const archiveSubtree = Effect.fn("archive.archiveSubtree")(function* (
     readonly order: ReadonlyArray<ArchiveRow>;
     readonly root: ArchiveRow;
     readonly rootReason?: string;
+    /** More effect types for the cancellation to spare, from `endDescendantAttaches`. */
+    readonly spare?: ReadonlyArray<string>;
   },
 ) {
   const readModel = ReadModel.make(sql);
@@ -209,6 +213,7 @@ export const archiveSubtree = Effect.fn("archive.archiveSubtree")(function* (
         WORKSPACE_CREATE_EFFECT,
         WORKSPACE_RESTORE_EFFECT,
         HOOK_RUN_EFFECT,
+        ...(input.spare ?? []),
       ],
     },
   };

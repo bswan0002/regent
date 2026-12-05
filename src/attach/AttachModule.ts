@@ -186,6 +186,19 @@ const ATTACH_OPEN_TIMEOUT_EFFECT = "attach.open-timeout";
 const ATTACH_WATCH_EFFECT = "attach.watch";
 /** At daemon start, watches every claimed attach, including one an older build left unwatched. */
 const ATTACH_WATCH_ALL = "attach.watch-all";
+/**
+ * The effects that carry an attach to its end once asked to close: its layout's open and the
+ * timeout that gives it up, its pid watch, its wait for a headless start, and its handoff's yield.
+ * A failed workspace's archive closes a descendant's attach and spares these from its cancellation
+ * (#651), as it cannot wait for the TUI to close.
+ */
+export const ATTACH_ENDING_EFFECT_TYPES: ReadonlyArray<string> = [
+  ATTACH_OPEN_EFFECT,
+  ATTACH_OPEN_TIMEOUT_EFFECT,
+  ATTACH_WATCH_EFFECT,
+  ATTACH_AFTER_START_EFFECT,
+  HEADLESS_YIELD_EFFECT,
+];
 /** The watch found a running attach's Rex block closed while its TUI runs on (#493). */
 const ATTACH_BLOCK_CLOSED = "attach.block-closed";
 /** The open effect's report that the layout succeeded, which records `AttachLayoutOpened`. */
