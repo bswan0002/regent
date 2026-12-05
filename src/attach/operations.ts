@@ -1,6 +1,6 @@
 /** The attach module's operations that clients call (`engine/Operation.ts`). */
 import * as Schema from "effect/Schema";
-import { AdapterFrame } from "../adapters/AdapterHub.ts";
+import { AdapterFrame, Pushed } from "../adapters/AdapterHub.ts";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { HookPrincipal } from "../engine/Module.ts";
 import {
@@ -331,14 +331,7 @@ export const AttachExited = commandOperation(ATTACH_EXITED, {
 export const AdapterDeliveries = streamOperation(ADAPTER_DELIVERIES, {
   input: Schema.Struct({
     from: AgentCredentials,
-    pushed: Schema.optionalKey(
-      Schema.Struct({
-        /** The adapter, the same across its reconnects, and new in each process. */
-        adapter: Schema.String,
-        /** The last delivery it handed its harness, or null when none. */
-        last: Schema.NullOr(Schema.String),
-      }),
-    ),
+    pushed: Schema.optionalKey(Pushed),
   }),
   event: AdapterFrame,
 });

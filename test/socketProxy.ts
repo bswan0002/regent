@@ -40,6 +40,10 @@ export const socketProxy = (daemonSocket: string) =>
       const pipe = (client: NodeNet.Socket) => {
         const upstream = NodeNet.createConnection(daemonSocket);
         sockets.add(upstream);
+        const end = () => {
+          upstream.destroy();
+          client.destroy();
+        };
         client.on("data", (chunk) => upstream.write(chunk));
         upstream.on("data", (chunk) => {
           const at = armed;
@@ -50,17 +54,9 @@ export const socketProxy = (daemonSocket: string) =>
           armed = undefined;
           cut = true;
           holding = true;
-          const close = () => {
-            upstream.destroy();
-            client.destroy();
-          };
-          if (at.forward) client.write(chunk, close);
-          else close();
+          if (at.forward) client.write(chunk, end);
+          else end();
         });
-        const end = () => {
-          upstream.destroy();
-          client.destroy();
-        };
         client.on("close", end);
         upstream.on("close", end);
         client.on("error", end);

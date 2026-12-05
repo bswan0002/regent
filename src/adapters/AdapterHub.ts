@@ -39,22 +39,25 @@ export const AdapterFrame = Schema.Union([
 export type AdapterFrame = typeof AdapterFrame.Type;
 
 /** The adapter's own account of its pushes, sent with each registration (#650). */
-export interface Pushed {
+export const Pushed = Schema.Struct({
   /** The adapter, the same across its reconnects, and new in each process. */
-  readonly adapter: string;
+  adapter: Schema.String,
   /** The last delivery it handed its harness, or null when none. */
-  readonly last: string | null;
+  last: Schema.NullOr(Schema.String),
+});
+export type Pushed = typeof Pushed.Type;
+
+/** What a reporting adapter's registration was given, kept past its end for its reconnect. */
+interface Given {
+  readonly adapter: string;
+  readonly deliveryIds: Array<string>;
 }
 
 interface Registration {
   readonly id: number;
   readonly queue: Queue.Queue<AdapterFrame, Cause.Done>;
-}
-
-/** A Thread's latest registration: which adapter made it, and the deliveries it was given. */
-interface Given {
-  readonly adapter: string | undefined;
-  readonly deliveryIds: Array<string>;
+  /** Only an adapter that reports its pushes. */
+  readonly given: Given | undefined;
 }
 
 /**
@@ -99,23 +102,31 @@ export interface AdapterHub {
 
 export const make = (): AdapterHub => {
   const live = new Map<string, Registration>();
-  /** Outlives its registration, so the adapter's reconnect can read it. */
+  /** The latest reporting registration's record, which outlives it so its reconnect can read it. */
   const given = new Map<string, Given>();
   let next = 0;
   return {
     register: (threadId, pushed) =>
       Effect.acquireRelease(
         Effect.gen(function* () {
-          const registration: Registration = {
-            id: next++,
-            queue: yield* Queue.unbounded<AdapterFrame, Cause.Done>(),
-          };
           const before = given.get(threadId);
           const lost =
             pushed !== undefined && before?.adapter === pushed.adapter
               ? lostOf(before.deliveryIds, pushed.last)
               : undefined;
-          given.set(threadId, { adapter: pushed?.adapter, deliveryIds: [] });
+          // What was lost stays on record until a registration's go-live resends it: one cut
+          // before its go-live commits leaves it for the next reconnect.
+          const record =
+            pushed === undefined
+              ? undefined
+              : { adapter: pushed.adapter, deliveryIds: [...(lost ?? [])] };
+          if (record === undefined) given.delete(threadId);
+          else given.set(threadId, record);
+          const registration: Registration = {
+            id: next++,
+            queue: yield* Queue.unbounded<AdapterFrame, Cause.Done>(),
+            given: record,
+          };
           const previous = live.get(threadId);
           live.set(threadId, registration);
           if (previous !== undefined) yield* Queue.end(previous.queue);
@@ -142,13 +153,13 @@ export const make = (): AdapterHub => {
       // The adapter may have gone while the send was recorded.
       const registration = live.get(threadId);
       if (registration === undefined) return false;
-      const offered = yield* Queue.offer(registration.queue, frame);
-      const record = given.get(threadId);
-      if (offered && frame.type === "deliver" && record !== undefined) {
+      // Recorded on the registration the frame goes to, before a reconnect can read its record.
+      const record = registration.given;
+      if (frame.type === "deliver" && record !== undefined) {
         record.deliveryIds.push(frame.deliveryId);
         if (record.deliveryIds.length > GIVEN_KEPT) record.deliveryIds.shift();
       }
-      return offered;
+      return yield* Queue.offer(registration.queue, frame);
     }),
   };
 };

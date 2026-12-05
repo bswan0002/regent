@@ -142,10 +142,12 @@ export const makeChannelServer = (
   /**
    * Pushes a delivery to Claude Code. Interrupts never come: an attached TUI cannot be stopped.
    * The headline goes first, since the transcript shows only the first line (#504). A push counts
-   * as handed once given to the stdio transport, whose write fails only when Claude Code is gone.
+   * as handed from when it goes to the stdio transport, so a reconnect during the write does not
+   * call it lost and push it twice; a write that fails takes it back.
    */
   const onFrame = (frame: AdapterFrame) => {
     if (frame.type !== "deliver") return;
+    const before = handed;
     handed = frame.deliveryId;
     const content =
       frame.headline === undefined ? frame.prompt : `${frame.headline}\n\n${frame.prompt}`;
@@ -155,7 +157,10 @@ export const makeChannelServer = (
         // Meta keys may hold letters, digits, and underscores only.
         params: { content, meta: { delivery_id: frame.deliveryId } },
       })
-      .catch((error: unknown) => log(`a delivery was not pushed: ${String(error)}`));
+      .catch((error: unknown) => {
+        if (handed === frame.deliveryId) handed = before;
+        log(`a delivery was not pushed: ${String(error)}`);
+      });
   };
 
   const attached = link !== undefined && (env.REGENT_HEADLESS ?? "") === "";
