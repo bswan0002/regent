@@ -368,6 +368,8 @@ export const afterRestart = (s: AttachSnapshot, holderAlive: boolean): AfterRest
     outcome: "ended",
     events: [endedNow(s.attachRow, undefined, detail)],
   });
+  // A Codex TUI that runs on cannot rejoin: the next app-server listens on a socket of its own.
+  // Its wrapper hears the attach is over and closes it (#737).
   if (sharesHeadless(s)) return ended("the daemon ended, and the headless process the TUI shared");
   if (awaitsStart(s)) return ended("the daemon stopped before the headless start made a session");
   if (!leaseHeldForTui(s)) return ended("the daemon stopped first");
