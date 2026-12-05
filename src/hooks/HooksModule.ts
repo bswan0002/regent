@@ -200,7 +200,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   });
 
   const labelOf = Effect.fn("HooksModule.labelOf")(function* (threadId: string | null) {
-    if (threadId === null) return "regent";
+    if (threadId === null) return "Regent";
     const thread = yield* Row.readThread(sql, threadId);
     return thread === undefined ? threadId : qualifiedName(thread);
   });
