@@ -221,7 +221,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     }
     // A delivery scheduled before the loss still reads as under way: what waits goes regardless.
     const next = yield* inbox.deliver(commandId, threadId, {
-      despiteUnderWay: true,
+      cause: "resumed-after-loss",
       ...(holdBack === undefined ? {} : { holdBack }),
     });
     if (next.effects.length === 0) return NOTHING();
@@ -315,7 +315,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
       !(yield* readModel.inbox(threadId)).some(
         (row) => row.status === "pending" && row.sender === REGENT_SENDER,
       );
-    if (!cutOff) return yield* inbox.deliver(commandId, threadId);
+    if (!cutOff) return yield* inbox.deliver(commandId, threadId, { cause: "account-resumed" });
     const continued = yield* inbox.continueWith(
       commandId,
       threadId,

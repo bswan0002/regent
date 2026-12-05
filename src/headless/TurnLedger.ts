@@ -530,8 +530,8 @@ export const make = (
       yield* stage(yield* inbox.hold(threadId));
       return { effects };
     }
-    if (stillOpen) return { effects };
-    const next = yield* inbox.deliver(commandId, threadId);
+    // The inbox reads, after these stages, whether another turn is still open.
+    const next = yield* inbox.deliver(commandId, threadId, { cause: "turn-ended" });
     yield* stage(next.events);
     return { effects: [...effects, ...next.effects] };
   });
@@ -553,7 +553,6 @@ export const make = (
     const turn = yield* readModel.turn(input.turnId);
     if (turn === undefined || turn.status === "open") return {};
     const read = yield* readDeliveries(threadId, source, input.read);
-    const idle = (yield* readModel.openTurn(threadId)) === undefined;
     // The Reply reads the deliveries the turn read as delivered, as turnEnded's does (#301).
     yield* stage(read.events);
     const restated =
@@ -596,8 +595,8 @@ export const make = (
         })
       : { events: [], effects: [] };
     yield* stage(reply.events);
-    if (input.read.length === 0 || !idle) return { effects: [...paused, ...reply.effects] };
-    const next = yield* inbox.deliver(commandId, threadId);
+    if (input.read.length === 0) return { effects: [...paused, ...reply.effects] };
+    const next = yield* inbox.deliver(commandId, threadId, { cause: "turn-ended" });
     yield* stage(next.events);
     return { effects: [...paused, ...reply.effects, ...next.effects] };
   });
