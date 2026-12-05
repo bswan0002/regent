@@ -246,7 +246,7 @@ describe("whether a delivery is due", () => {
   });
 
   it.each(["delivery-handled", "delivery-failed"] as const)(
-    "%s waits behind a second delivery under way, whose end delivers (#636)",
+    "%s waits behind a second delivery under way (#636)",
     (cause) => {
       expect(decide(cause, { ...IDLE, underWay: true })).toEqual(wait("under-way"));
     },

@@ -461,6 +461,7 @@ describe("a headless pi Thread", () => {
     expect(
       (yield* verbs.human.send({ to: { ref: thread.id }, body: "Queued." })).sent.outcome,
     ).toBe("queued");
+    yield* drain({ held: 1 });
     expect(process.steers.map((steer) => steer.text)).toEqual(["Steer 1."]);
     return fixture;
   });

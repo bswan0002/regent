@@ -32,7 +32,6 @@ interface Rule {
   readonly underWay: Consults;
 }
 
-/** The five rules the causes follow. */
 export const DUE_RULES = {
   idle: { openTurn: "holds", underWay: "holds" },
   "turn-holds-one-while-idle": { openTurn: "holds-one-while-idle", underWay: "holds" },
