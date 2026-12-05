@@ -135,8 +135,21 @@ export const scopePhrase = (project: string): string =>
 export const projectHeading = (project: string): string =>
   project === NO_PROJECT ? "No project" : project;
 
-/** A Thread as a note names it: `Thread "a" in Project "x"`, or `Thread "a" (no Project)`. */
-export const threadLabel = (thread: { readonly project: string; readonly name: string }) =>
+/** The three forms below are how text names a Thread (#612): write none of them by hand. */
+interface Named {
+  readonly project: string;
+  readonly name: string;
+}
+
+/** `project/name`, or `~/name` outside any project: `~` is the project that holds it (ADR-0016). */
+export const qualifiedName = (thread: Named): string => `${thread.project}/${thread.name}`;
+
+/** How a Thread in `project` addresses this one: its bare name in that project. */
+export const nameSeenFrom = (thread: Named, project: string): string =>
+  thread.project === project ? thread.name : qualifiedName(thread);
+
+/** The note label: `Thread "a" in project "x"`, or `Thread "a" (no project)`. */
+export const threadLabel = (thread: Named): string =>
   thread.project === NO_PROJECT
     ? `Thread "${thread.name}" (no project)`
     : `Thread "${thread.name}" in project "${thread.project}"`;

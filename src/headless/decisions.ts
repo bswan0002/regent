@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { eventDefinition } from "../engine/Event.ts";
 import type { NewEffect } from "../engine/Module.ts";
-import type { HarnessName } from "../harness/HarnessDefinition.ts";
+import * as Row from "../threads/row.ts";
 import * as ReadModel from "./readModel.ts";
 import { TurnFailure } from "./turnFailure.ts";
 
@@ -374,44 +374,13 @@ export const HEADLESS_RELEASE_EFFECT = "headless.release";
 /** The sender of a continuation: regent itself, neither the user nor a Thread. */
 export const REGENT_SENDER = "regent";
 
-export interface ThreadRow {
-  readonly thread_id: string;
-  readonly project: string;
-  readonly name: string;
-  readonly harness: HarnessName;
-  readonly model: string | null;
-  /** Where the Thread runs: its workspace, or the directory of one outside any project. */
-  readonly cwd: string;
-  readonly session_ref: string | null;
-  readonly archived_at: number | null;
-  /** When it was settled (#511); null while it is in play. */
-  readonly settled_at: number | null;
-  readonly session_ending: string | null;
-  readonly session_ending_generation: string | null;
-  readonly session_held: string | null;
-  readonly session_released: string | null;
-  readonly session_seed: string | null;
-  /** What the next delivered prompt opens with: who stopped the Thread, and why (#50). */
-  readonly pending_note: string | null;
-  /** When regent's lease on the current session was last released. */
-  readonly session_left_at: number | null;
-  /** The role the Thread was created from; null before roles (#47). */
-  readonly role: string | null;
-  readonly role_instructions: string | null;
-  /** The role's layout command, a JSON argv, which attach runs instead of the project's. */
-  readonly layout: string | null;
-}
+/** The Thread row (#612), aliased here until the areas that import it import `threads/row.ts`. */
+export type ThreadRow = Row.ThreadRow;
 
 export const make = (sql: SqlClient.SqlClient) => {
   const readModel = ReadModel.make(sql);
 
-  const threadById = (threadId: string) =>
-    sql<ThreadRow>`
-        SELECT thread_id, project, name, harness, model, cwd, session_ref, archived_at, settled_at,
-          session_ending, session_ending_generation, session_held, session_released, session_seed,
-          session_left_at, role, role_instructions, layout, pending_note
-        FROM threads WHERE thread_id = ${threadId}
-      `.pipe(Effect.map((rows) => rows[0]));
+  const threadById = (threadId: string) => Row.readThread(sql, threadId);
 
   /** Whether any Message has reached the Thread yet: until one has, its role block is still due. */
   const anyDelivered = (threadId: string) =>

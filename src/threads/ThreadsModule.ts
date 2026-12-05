@@ -136,6 +136,7 @@ import { refuseUnlessDescendant } from "./tree.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { attachedAgentBlock } from "../attach/agentAttach.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
+import { isInPlay, isSettled, readThread } from "./row.ts";
 import { ThreadUnsettled } from "./unsettled.ts";
 import {
   type CreateResult,
@@ -717,10 +718,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     } satisfies Fleet<ThreadView>;
   });
 
-  const threadById = (threadId: string) =>
-    sql<ThreadRow>`SELECT * FROM threads WHERE thread_id = ${threadId}`.pipe(
-      Effect.map((rows) => rows[0]),
-    );
+  const threadById = (threadId: string) => readThread(sql, threadId);
 
   const liveThreads = sql<ThreadRow>`SELECT * FROM threads WHERE archived_at IS NULL`;
 
@@ -1684,7 +1682,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const view = (settledAt: number | null) =>
             viewOf({ ...row, settled_at: settledAt }, settings);
           // A hook runs at least once, so its replay finds the work done (ADR-0015).
-          if (row.settled_at != null) {
+          if (isSettled(row)) {
             return {
               result: {
                 outcome: "already-settled",
@@ -1718,7 +1716,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         Effect.gen(function* () {
           const { settings } = yield* loadValidConfig;
           const row = yield* liveTarget(threadId, payload.from, "unsettle");
-          if (row.settled_at == null) {
+          if (isInPlay(row)) {
             return {
               result: {
                 outcome: "not-settled",
