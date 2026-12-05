@@ -183,6 +183,16 @@ const outcomeChange = (
     : [newEvent(MessageOutcomeChanged, { messageIds: changed, outcome })];
 };
 
+/** The Messages `cause` puts back in the inbox: none, or all but those the caller fails. */
+const requeued = (
+  cause: DeliveryCause,
+  messages: Carried["messages"],
+  fails: ReadonlySet<string> | undefined,
+): Carried["messages"] =>
+  DELIVERY_TRANSITIONS[cause].requeues
+    ? messages.filter((message) => fails?.has(message.message_id) !== true)
+    : [];
+
 /**
  * The events of `cause`'s move of `carried`, or undefined when the cause may not move it from
  * its status. Pure: the table test asks it of every cause.
@@ -193,7 +203,7 @@ export const plan = <Cause extends DeliveryCause>(
   ...[needs]: NeedsArgument<Cause>
 ): ReadonlyArray<NewEvent> | undefined => {
   if (!allows(cause, carried.delivery.status)) return undefined;
-  const { to, requeues } = DELIVERY_TRANSITIONS[cause] as Transition;
+  const { to } = DELIVERY_TRANSITIONS[cause] as Transition;
   const deliveryId = carried.delivery.delivery_id;
   const messageIds = carried.messages.map((message) => message.message_id);
   // `needs` is typed by the cause at the call; here it is read by the status it reaches.
@@ -223,9 +233,7 @@ export const plan = <Cause extends DeliveryCause>(
     case "failed":
       return [newEvent(EVENT_OF.failed, { deliveryId, messageIds, error: given.error ?? "" })];
     case "cancelled": {
-      const back = requeues
-        ? carried.messages.filter((message) => given.fails?.has(message.message_id) !== true)
-        : [];
+      const back = requeued(cause, carried.messages, given.fails);
       return [
         newEvent(EVENT_OF.cancelled, {
           deliveryId,
@@ -294,18 +302,15 @@ export const make = (sql: SqlClient.SqlClient) => {
     return found !== undefined && allows(cause, found.delivery.status) ? found : undefined;
   });
 
-  /** The Thread's deliveries whose effects have not been claimed, in order. */
-  const unclaimed = (threadId: string) =>
-    sql<{ readonly delivery_id: string }>`
-      SELECT d.delivery_id FROM deliveries d
-      JOIN effect_outbox e ON e.effect_id = 'effect:' || d.delivery_id
-      WHERE d.thread_id = ${threadId} AND e.status = 'pending'
-      ORDER BY d.rowid
-    `.pipe(Effect.map((rows) => rows.map((row) => row.delivery_id)));
+  /** Whether the effect that would send the delivery is still unclaimed. */
+  const unclaimed = (deliveryId: string) =>
+    sql`
+      SELECT 1 FROM effect_outbox WHERE effect_id = ${`effect:${deliveryId}`} AND status = 'pending'
+    `.pipe(Effect.map((rows) => rows.length > 0));
 
   /**
-   * Moves each delivery `which` names for `cause`, skipping any the cause may not move. With
-   * `unclaimedOnly`, a Thread's deliveries are those whose effects are still unclaimed.
+   * Moves each delivery `which` names for `cause`, skipping any the cause may not move, and with
+   * `unclaimedOnly` any whose effect is claimed.
    */
   const move = Effect.fn("deliveryTransitions.move")(function* <Cause extends DeliveryCause>(
     cause: Cause,
@@ -316,24 +321,21 @@ export const make = (sql: SqlClient.SqlClient) => {
     const onlyUnclaimed = given?.unclaimedOnly === true;
     const deliveryIds =
       "threadId" in which
-        ? onlyUnclaimed
-          ? yield* unclaimed(which.threadId)
-          : (yield* readModel.unfinishedDeliveries(which.threadId)).map(
-              (delivery) => delivery.delivery_id,
-            )
+        ? (yield* readModel.unfinishedDeliveries(which.threadId)).map(
+            (delivery) => delivery.delivery_id,
+          )
         : which;
     const events: Array<NewEvent> = [];
     const moved = new Set<string>();
     const messageIds = new Set<string>();
     for (const deliveryId of deliveryIds) {
+      if (onlyUnclaimed && !(yield* unclaimed(deliveryId))) continue;
       const found = yield* unfinished(deliveryId);
       const planned = found === undefined ? undefined : plan(cause, found, ...needs);
       if (found === undefined || planned === undefined) continue;
       moved.add(deliveryId);
-      if (DELIVERY_TRANSITIONS[cause].requeues) {
-        for (const message of found.messages) {
-          if (given?.fails?.has(message.message_id) !== true) messageIds.add(message.message_id);
-        }
+      for (const message of requeued(cause, found.messages, given?.fails)) {
+        messageIds.add(message.message_id);
       }
       events.push(...planned);
     }
