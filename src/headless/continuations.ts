@@ -16,13 +16,10 @@ import { type AttentionKind, openAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
 import { type NewEvent, planners } from "../engine/Module.ts";
 import { failServedRequests, servedRequests } from "../requests/requests.ts";
+import { isLive, readThread, type ThreadRow } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import * as Decisions from "./decisions.ts";
-import {
-  ContinuationCounted,
-  REGENT_SENDER,
-  type ResumeCause,
-  type ThreadRow,
-} from "./decisions.ts";
+import { ContinuationCounted, REGENT_SENDER, type ResumeCause } from "./decisions.ts";
 import { type ContinueOptions, type DeliverIntent, deliverable, type Inbox } from "./inbox.ts";
 import type { TurnRow } from "./readModel.ts";
 import { isKnownReset } from "./turnFailure.ts";
@@ -126,7 +123,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     kind: Extract<AttentionKind, "crash-loop" | "usage-limit-loop"> = "crash-loop",
   ) {
     const threadId = thread.thread_id;
-    const label = `${thread.project}/${thread.name}`;
+    const label = qualifiedName(thread);
     const held = yield* inbox.hold(threadId, { reason: "crash-loop" });
     const check =
       kind === "crash-loop"
@@ -185,7 +182,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const planned = input.cause === "daemon-stop";
     const { holdBack } = input;
     const thread = yield* threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null) return NOTHING();
+    if (!isLive(thread)) return NOTHING();
     if (yield* continuationBlocked(sql, threadId)) return NOTHING();
     if (yield* heldForHuman(threadId)) return NOTHING();
     const waiting = (yield* readModel.inbox(threadId)).filter(
@@ -269,9 +266,9 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     const requester =
       request.requester === "human"
         ? "the human"
-        : yield* sql<{ readonly name: string }>`
-            SELECT name FROM threads WHERE thread_id = ${request.requester}
-          `.pipe(Effect.map((rows) => `"${rows[0]?.name ?? request.requester}"`));
+        : yield* readThread(sql, request.requester).pipe(
+            Effect.map((row) => `"${row?.name ?? request.requester}"`),
+          );
     const continued = yield* inbox.continueWith(
       commandId,
       threadId,
@@ -298,7 +295,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     resumes: boolean,
   ) {
     const thread = yield* threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null) return NOTHING();
+    if (!isLive(thread)) return NOTHING();
     if ((yield* inbox.holdOf(threadId)) !== undefined) return NOTHING();
     // A running turn, or a delivery under way, delivers what waits when it ends.
     if (
@@ -373,7 +370,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
     }
     if (inRow < USAGE_LIMIT_LOOP_CAP) return NOTHING();
     const thread = yield* threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null) return NOTHING();
+    if (!isLive(thread)) return NOTHING();
     return yield* loopStop(
       commandId,
       now,

@@ -38,7 +38,6 @@ import {
   SessionEnding,
   SubagentEnded,
   SubagentStarted,
-  type ThreadRow,
   TurnChecked,
 } from "../headless/decisions.ts";
 import { hashToken } from "../headless/launchToken.ts";
@@ -47,6 +46,7 @@ import { TURN_RESULT, TurnResult, type TurnResultPayload } from "../headless/rep
 import type { TurnOutcome, TurnSource, TurnTranslator, TypedBy } from "../headless/TurnLedger.ts";
 import { contextReminder, type HarnessReminderKind } from "../requests/reminder.ts";
 import * as Requests from "../requests/requests.ts";
+import { isLive, type ThreadRow } from "../threads/row.ts";
 import { claudeFailure } from "./failure.ts";
 import { CLAUDE_HOOK, hookString, isHookEvent } from "./hooks.ts";
 import { recordModel } from "../threads/modelRecorded.ts";
@@ -196,7 +196,7 @@ export const claudeTurns: TurnTranslator = ({
       const { event, input } = payload;
       if (!isHookEvent(event)) return {};
       const thread = yield* threadById(threadId);
-      if (thread === undefined || thread.archived_at !== null) {
+      if (!isLive(thread)) {
         return yield* reject("The hook's Thread is unknown or archived.");
       }
       const lease = yield* leaseToken(threadId);

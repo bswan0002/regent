@@ -43,6 +43,8 @@ import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, projector } from "../engine/Module.ts";
+import { readThread } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 
 /**
  * One wake spent, by a prompt carrying the unsolicited `messageIds`, which it marks paid, or by
@@ -178,10 +180,8 @@ export const hold = Effect.fn("wakeBudget.hold")(function* (
   size: number,
 ) {
   if (messageIds.length === 0) return { events: [], effects: [] };
-  const thread = (yield* sql<{ readonly project: string; readonly name: string }>`
-    SELECT project, name FROM threads WHERE thread_id = ${threadId}
-  `)[0];
-  const label = thread === undefined ? threadId : `${thread.project}/${thread.name}`;
+  const thread = yield* readThread(sql, threadId);
+  const label = thread === undefined ? threadId : qualifiedName(thread);
   const raised = yield* openAttention(sql, commandId, yield* Clock.currentTimeMillis, {
     kind: "wake-budget-spent",
     threadId,

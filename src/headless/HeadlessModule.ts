@@ -156,7 +156,7 @@ import {
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
-import { isArchived, readThreads } from "../threads/row.ts";
+import { isArchived, isLive, readThread, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT, PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
 import { realDirectory } from "../config/Config.ts";
 import type { EvidenceSpec } from "../harness/HarnessDefinition.ts";
@@ -210,7 +210,6 @@ import {
   SessionReleased,
   SubagentEnded,
   SubagentStarted,
-  type ThreadRow,
   TurnChecked,
   TurnEndedEvent,
   TurnOriginCorrected,
@@ -825,7 +824,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     }
   }
 
-  const describe = (row: ThreadRow) => `${row.project}/${row.name}`;
   /** Resolves the Thread's `turn-silent` item, if one is open. */
   const resolveSilent = (threadId: string, resolution: string) =>
     resolveAttention(sql, { threadId, kinds: ["turn-silent"] }, resolution);
@@ -882,7 +880,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       kind: "reseed",
     });
     return [
-      `[regent] Your previous session (${lost.sessionRef}) could not be resumed: ${lost.detail}. This is a new session for the same Thread, ${describe(thread)}. Below is Regent's record of the Thread so far, oldest first: the Messages you received and the final reply of each of your turns${entries.length === SEED_ENTRIES ? `, the last ${SEED_ENTRIES} of them` : ""}. Your tool results and working notes are not in it. Pick up from where it ends.`,
+      `[regent] Your previous session (${lost.sessionRef}) could not be resumed: ${lost.detail}. This is a new session for the same Thread, ${qualifiedName(thread)}. Below is Regent's record of the Thread so far, oldest first: the Messages you received and the final reply of each of your turns${entries.length === SEED_ENTRIES ? `, the last ${SEED_ENTRIES} of them` : ""}. Your tool results and working notes are not in it. Pick up from where it ends.`,
       "<regent-record>",
       entries.length === 0 ? "(nothing recorded yet)" : entries.map((e) => e.text).join("\n\n"),
       "</regent-record>",
@@ -908,7 +906,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   ) {
     const { lost } = report;
     const thread = yield* threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null) return {};
+    if (!isLive(thread)) return {};
     // The Thread moved on from that session meanwhile: try again on the one it has now.
     if (thread.session_ref !== lost.sessionRef) {
       const next = yield* inbox.deliver(commandId, threadId);
@@ -935,7 +933,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         commandId,
         now,
         threadId,
-        `${describe(thread)} lost its session (${lost.detail}), and Regent cannot give it a new one by itself because ${why}, so it is on hold until its session is replaced.`,
+        `${qualifiedName(thread)} lost its session (${lost.detail}), and Regent cannot give it a new one by itself because ${why}, so it is on hold until its session is replaced.`,
       );
       const held = combine(
         {
@@ -949,8 +947,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           kind: "session-held",
           threadId,
           causeKey: `session-held:${threadId}`,
-          summary: `${describe(thread)} could not resume its session ${lost.sessionRef} (${lost.detail}), but ${why}, so a new session could fork it. The Thread is held, and its Messages wait in its inbox.`,
-          hint: `Make sure nothing else is using that session (an open \`claude --resume\` or \`pi --session\`), then send the Thread a Message (\`regent send ${describe(thread)} "..."\`): Regent then gives it a new session seeded with a summary of its record.`,
+          summary: `${qualifiedName(thread)} could not resume its session ${lost.sessionRef} (${lost.detail}), but ${why}, so a new session could fork it. The Thread is held, and its Messages wait in its inbox.`,
+          hint: `Make sure nothing else is using that session (an open \`claude --resume\` or \`pi --session\`), then send the Thread a Message (\`regent send ${qualifiedName(thread)} "..."\`): Regent then gives it a new session seeded with a summary of its record.`,
         }),
       );
       yield* stage(held.events);
@@ -974,8 +972,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         kind: "lost-session",
         threadId,
         causeKey: `lost-session:${threadId}`,
-        summary: `${describe(thread)} could not resume its session ${lost.sessionRef} (${lost.detail}), so Regent gave it a new session, seeded with a summary of its Messages and turn finals. Its tool results and working notes from the old session are gone.`,
-        hint: `Check that it picked up where it left off with \`regent show ${describe(thread)}\` or \`regent peek ${describe(thread)}\`. Messaging the Thread clears this.`,
+        summary: `${qualifiedName(thread)} could not resume its session ${lost.sessionRef} (${lost.detail}), so Regent gave it a new session, seeded with a summary of its Messages and turn finals. Its tool results and working notes from the old session are gone.`,
+        hint: `Check that it picked up where it left off with \`regent show ${qualifiedName(thread)}\` or \`regent peek ${qualifiedName(thread)}\`. Messaging the Thread clears this.`,
       }),
       next,
     );
@@ -996,15 +994,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     const thread = yield* threadById(threadId);
     if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
     if (isArchived(thread)) {
-      return yield* reject(`Thread ${describe(thread)} is archived.`);
+      return yield* reject(`Thread ${qualifiedName(thread)} is archived.`);
     }
     if (yield* phases.is(threadId, Phase.takenFromHeadless)) {
-      return yield* reject(`Thread ${describe(thread)} is attached, or being attached.`);
+      return yield* reject(`Thread ${qualifiedName(thread)} is attached, or being attached.`);
     }
     const held = yield* readModel.lease(threadId);
     if (held !== undefined && held.generation !== payload.generation) {
       return yield* reject(
-        `Thread ${describe(thread)}'s lease is held by a ${held.holder_kind} process (pid ${held.pid}).`,
+        `Thread ${qualifiedName(thread)}'s lease is held by a ${held.holder_kind} process (pid ${held.pid}).`,
       );
     }
     const events: Array<NewEvent> = [
@@ -1047,8 +1045,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         kind: "session-diverged",
         threadId,
         causeKey: `session-diverged:${threadId}`,
-        summary: `${describe(thread)}'s session ${payload.sessionRef} has an entry from ${at(payload.tipAt)}, after Regent last ran it (until ${at(thread.session_left_at)}). Something Regent did not start wrote to it, such as a \`claude --resume\` or \`pi --session\` in a terminal, so the Thread and that process may have forked the conversation. Regent resumed it anyway.`,
-        hint: `Close any other process using that session, then check \`regent show ${describe(thread)}\`. Messaging the Thread clears this.`,
+        summary: `${qualifiedName(thread)}'s session ${payload.sessionRef} has an entry from ${at(payload.tipAt)}, after Regent last ran it (until ${at(thread.session_left_at)}). Something Regent did not start wrote to it, such as a \`claude --resume\` or \`pi --session\` in a terminal, so the Thread and that process may have forked the conversation. Regent resumed it anyway.`,
+        hint: `Close any other process using that session, then check \`regent show ${qualifiedName(thread)}\`. Messaging the Thread clears this.`,
       });
       events.push(...raised.events);
     }
@@ -1228,13 +1226,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const launchSettingsOf = Effect.fn("HeadlessModule.launchSettingsOf")(function* (
     threadId: string,
   ) {
-    const row = (yield* sql<{
-      readonly launch: string | null;
-      readonly project: string;
-      readonly role: string | null;
-    }>`
-      SELECT launch, project, role FROM threads WHERE thread_id = ${threadId}
-    `)[0];
+    const row = yield* readThread(sql, threadId);
     return row === undefined ? roleLaunchSettings(null) : threadLaunchSettings(options, row);
   });
 
@@ -1446,15 +1438,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (thread.archived_at !== null) {
+          if (isArchived(thread)) {
             return yield* reject(
-              `Thread ${describe(thread)} is archived, so a Message to it would never be delivered.`,
+              `Thread ${qualifiedName(thread)} is archived, so a Message to it would never be delivered.`,
             );
           }
           const deliveryMode = payload.deliveryMode ?? "queue";
           if (options.harnesses.driver(thread.harness) === undefined) {
             return yield* reject(
-              `Regent cannot run ${thread.harness} Threads headless yet, so ${describe(thread)} cannot receive Messages.`,
+              `Regent cannot run ${thread.harness} Threads headless yet, so ${qualifiedName(thread)} cannot receive Messages.`,
             );
           }
           const messageId = SecureRandom.uuidV4Unsafe();
@@ -1497,8 +1489,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const sent = yield* inbox.send(commandId, thread, {
             messageId,
             sender: sender?.thread_id ?? hookSender ?? "human",
-            senderName:
-              sender === undefined ? (hookSender ?? "human") : `${sender.project}/${sender.name}`,
+            senderName: sender === undefined ? (hookSender ?? "human") : qualifiedName(sender),
             body: payload.body,
             deliveryMode,
             ...(delayed === undefined ? {} : { delayed }),
@@ -1524,7 +1515,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // Archive failed it, or a replay already released it.
           if (message?.status !== "pending" || message.not_before === null) return {};
           const thread = yield* threadById(threadId);
-          if (thread === undefined || thread.archived_at !== null) return {};
+          if (!isLive(thread)) return {};
           const sent = yield* inbox.release(commandId, thread, message);
           yield* stage(sent.events);
           return { effects: sent.effects };
@@ -1615,7 +1606,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const thread = yield* threadById(threadId);
-          if (thread === undefined || thread.archived_at !== null) return {};
+          if (!isLive(thread)) return {};
           const events: Array<NewEvent> = [];
           const requeued = new Set<string>();
           let cutTurnId: string | undefined;
@@ -1665,7 +1656,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             kind: "headless-failure",
             threadId,
             causeKey: `headless-failure:${threadId}`,
-            summary: `Regent could not deliver ${messageIds.length} Message(s) to ${thread === undefined ? threadId : describe(thread)} after ${MAX_EFFECT_ATTEMPTS} attempts: ${payload.error}`,
+            summary: `Regent could not deliver ${messageIds.length} Message(s) to ${thread === undefined ? threadId : qualifiedName(thread)} after ${MAX_EFFECT_ATTEMPTS} attempts: ${payload.error}`,
             hint: "The Messages failed and were not delivered. Check `regent show` and the daemon log, fix the cause, then send again. This clears when a delivery reaches the Thread.",
           });
           const idle = (yield* readModel.openTurn(threadId)) === undefined;
@@ -1691,7 +1682,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             kind: "headless-failure",
             threadId,
             causeKey: `headless-failure:${threadId}`,
-            summary: `${thread === undefined ? threadId : describe(thread)} refused ${requeued.messageIds.size} Message(s): ${payload.error}`,
+            summary: `${thread === undefined ? threadId : qualifiedName(thread)} refused ${requeued.messageIds.size} Message(s): ${payload.error}`,
             hint: "The Messages are back in the Thread's inbox and go out with its next delivery. Check `regent show` and the daemon log. This clears when a delivery reaches the Thread.",
           });
           yield* stage(raised.events);
@@ -1762,7 +1753,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       [Reports.HEADLESS_CONTEXT_COMPACTED]: command(HeadlessContextCompacted, ({ threadId }) =>
         Effect.gen(function* () {
           const thread = threadId === undefined ? undefined : yield* threadById(threadId);
-          if (thread === undefined || thread.archived_at !== null) return {};
+          if (!isLive(thread)) return {};
           if (options.harnesses.get(thread.harness)?.contextReinjection !== "driver") return {};
           const reminder = yield* contextReminder(sql, options, {
             threadId: thread.thread_id,
@@ -1779,16 +1770,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           Effect.gen(function* () {
             if (threadId === undefined) return {};
             const thread = yield* threadById(threadId);
-            if (thread === undefined || thread.archived_at !== null) return {};
+            if (!isLive(thread)) return {};
             const raised = yield* openAttention(sql, commandId, now, {
               kind: "dialog-cancelled",
               threadId,
               causeKey: `dialog-cancelled:${threadId}`,
-              summary: `${describe(thread)} ${dialogText(payload)}`,
+              summary: `${qualifiedName(thread)} ${dialogText(payload)}`,
               hint:
                 payload.method === "ExitPlanMode"
-                  ? `Answer with \`regent send ${describe(thread)} "..."\`, which clears this. To let it implement the plan, first change its permission mode with \`regent set ${describe(thread)} --permission-mode <mode>\`.`
-                  : `Tell the agent what it needs with \`regent send ${describe(thread)} "..."\`, which clears this.`,
+                  ? `Answer with \`regent send ${qualifiedName(thread)} "..."\`, which clears this. To let it implement the plan, first change its permission mode with \`regent set ${qualifiedName(thread)} --permission-mode <mode>\`.`
+                  : `Tell the agent what it needs with \`regent send ${qualifiedName(thread)} "..."\`, which clears this.`,
             });
             yield* stage(raised.events);
             return {};
@@ -1824,8 +1815,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (requeued.deliveryIds.size === 0) return {};
           yield* stage(requeued.events);
           const thread = yield* threadById(threadId);
-          if (thread === undefined || thread.archived_at !== null) return {};
-          const label = describe(thread);
+          if (!isLive(thread)) return {};
+          const label = qualifiedName(thread);
           const raised = yield* openAttention(sql, commandId, now, {
             kind: "directory-missing",
             threadId,
@@ -1871,8 +1862,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (threadId === undefined) return yield* reject("A budget reset needs a Thread.");
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (thread.archived_at !== null) {
-            return yield* reject(`Thread ${describe(thread)} is archived.`);
+          if (isArchived(thread)) {
+            return yield* reject(`Thread ${qualifiedName(thread)} is archived.`);
           }
           const reset = yield* inbox.resetBudget(threadId, "You reset the Wake budget.");
           const idle = (yield* readModel.openTurn(threadId)) === undefined;
@@ -1948,8 +1939,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // It waits for the user's answer, which `approval-pending` already asks of them.
           if ((yield* pendingApprovals(sql, threadId)).length > 0) return {};
           const thread = yield* threadById(threadId);
-          if (thread === undefined || thread.archived_at !== null) return {};
-          const label = describe(thread);
+          if (!isLive(thread)) return {};
+          const label = qualifiedName(thread);
           // The Request whose requester waits on this turn: the oldest, when it serves several.
           const served = (yield* Requests.servedRequests(sql, threadId))[0];
           const opened = yield* openAttention(sql, commandId, now, {
@@ -2504,7 +2495,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         }) {
           if (threadId === undefined) return;
           const thread = yield* threadById(threadId);
-          if (thread === undefined || thread.archived_at !== null) return;
+          if (!isLive(thread)) return;
           const { plan } = payload;
           // A TUI still attached holds its lease, so what it was handed is named in the plan.
           const unsettled =
@@ -2701,7 +2692,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const tool = supervisor.runningTools(threadId).at(-1);
           const snapshot: PeekEvent = {
             type: "snapshot",
-            thread: describe(thread),
+            thread: qualifiedName(thread),
             turnState: yield* readModel.turnState(threadId),
             pid: supervisor.pid(threadId) ?? null,
             inbox: (yield* readModel.inbox(threadId)).map((message) => ({

@@ -59,13 +59,13 @@ import {
   REGENT_SENDER,
   type SendOutcome,
   SessionReleased,
-  type ThreadRow,
 } from "./decisions.ts";
 import * as Accounts from "./accounts.ts";
 import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
-import { formatHeadline, formatPrompt, type SenderLabel } from "./envelope.ts";
+import { formatHeadline, formatPrompt } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
+import { isLive, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
 import { type DeliveryMode, isDeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
 import * as ReadModel from "./readModel.ts";
@@ -301,7 +301,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
     const heldBack = (row: ReadModel.InboxRow) => options.holdBack?.has(row.message_id) === true;
     const thread = yield* threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null) return none;
+    if (!isLive(thread)) return none;
     // Held while a gone process's deliveries are unsettled: their verdict delivers (#413).
     if ((yield* readModel.unsettledDeliveries(threadId)).length > 0) return none;
     if (thread.session_held !== null) {
@@ -710,7 +710,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     senders: ReadonlySet<string>,
   ) {
     const thread = yield* threadById(threadId);
-    if (thread === undefined || thread.archived_at !== null || senders.size === 0) return NOTHING();
+    if (!isLive(thread) || senders.size === 0) return NOTHING();
     const routed = yield* route(commandId, thread, { mode: "steer", senders });
     return { events: [...routed.events], effects: [...routed.effects] } satisfies Planned;
   });
@@ -938,14 +938,15 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     const senderIds = [...new Set(messages.map((message) => message.sender))].filter(
       (sender) => sender !== "human" && sender !== REGENT_SENDER,
     );
-    const rows =
-      senderIds.length === 0
-        ? []
-        : yield* sql<{ readonly thread_id: string } & SenderLabel>`
-            SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", senderIds)}
-          `;
+    const rows = yield* readThreads(sql, senderIds);
     const senders = new Map(
-      rows.map((row) => [row.thread_id, { ...row, self: row.thread_id === threadId }] as const),
+      rows.map(
+        (row) =>
+          [
+            row.thread_id,
+            { project: row.project, name: row.name, self: row.thread_id === threadId },
+          ] as const,
+      ),
     );
     const requestIds = [...new Set(messages.flatMap((message) => message.request_id ?? []))];
     const requests =

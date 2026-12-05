@@ -8,6 +8,8 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import type { EngineHandle } from "../engine/Module.ts";
+import type { ThreadRow } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 
 /**
  * Waits up to `within` until no delivery is `sent` and no delivery effect runs, and returns the
@@ -23,13 +25,13 @@ export const awaitSentSettled = Effect.fn("quiesce.awaitSentSettled")(
   ) {
     const unsettled = Effect.gen(function* () {
       const running = yield* SubscriptionRef.get(delivering);
-      const rows = yield* sql<{ readonly project: string; readonly name: string }>`
+      const rows = yield* sql<Pick<ThreadRow, "project" | "name">>`
         SELECT project, name FROM threads
         WHERE thread_id IN (SELECT thread_id FROM deliveries WHERE status = 'sent')
           ${running.length === 0 ? sql`` : sql`OR ${sql.in("thread_id", running)}`}
         ORDER BY project, name
       `;
-      return rows.map(({ project, name }) => `${project}/${name}`);
+      return rows.map(qualifiedName);
     });
     // Subscribed before the first read, so a delivery that settles between the two is not missed.
     // `changes` starts with the current value, so that read comes first.

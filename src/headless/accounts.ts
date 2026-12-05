@@ -33,6 +33,8 @@ import { newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { threadLaunchSettings } from "../roles/Roles.ts";
+import { readThread, type ThreadRow } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import { threadEnv } from "./launchEnv.ts";
 import { AccountTurnCompleted, AccountLifted, AccountPaused } from "./decisions.ts";
 import type { AccountPause } from "./operations.ts";
@@ -55,15 +57,10 @@ export interface PausedAccountRow {
   readonly lifted_at: number | null;
 }
 
-interface LaunchRow {
-  readonly thread_id: string;
-  readonly project: string;
-  readonly name: string;
-  readonly harness: string;
-  readonly model: string | null;
-  readonly launch: string | null;
-  readonly role: string | null;
-}
+type LaunchRow = Pick<
+  ThreadRow,
+  "thread_id" | "project" | "name" | "harness" | "model" | "launch" | "role"
+>;
 
 const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
 
@@ -125,14 +122,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     WHERE archived_at IS NULL ORDER BY created_at, rowid
   `;
 
-  const launchOf = (threadId: string) =>
-    sql<LaunchRow>`
-      SELECT thread_id, project, name, harness, model, launch, role FROM threads
-      WHERE thread_id = ${threadId}
-    `.pipe(Effect.map((rows) => rows[0]));
-
   const accountOf = Effect.fn("accounts.accountOf")(function* (threadId: string) {
-    const row = yield* launchOf(threadId);
+    const row = yield* readThread(sql, threadId);
     return row === undefined ? undefined : keyOf(row);
   });
 
@@ -222,7 +213,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   ) {
     const none = nothing();
     if (failure?.class !== "usage-limit") return none;
-    const row = yield* launchOf(threadId);
+    const row = yield* readThread(sql, threadId);
     const account = row === undefined ? undefined : keyOf(row);
     if (row === undefined || account === undefined) return none;
     const running = yield* pauseRow(account);
@@ -247,7 +238,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
             { causeKeys: [causeKey(account, running.paused_until)] },
             `Another of the account's turns hit the limit, which resets later, at ${iso(until)}.`,
           );
-    const waiting = (yield* threadsOn(account)).map((thread) => `${thread.project}/${thread.name}`);
+    const waiting = (yield* threadsOn(account)).map(qualifiedName);
     const raised = yield* openAttention(sql, commandId, now, {
       kind: "usage-limit",
       threadId,
