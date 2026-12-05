@@ -19,8 +19,9 @@ import {
   projector,
   stage,
 } from "../engine/Module.ts";
-import { counted, NAME_PATTERN } from "../threads/vocabulary.ts";
-import { removable, type WorkspaceRow } from "../workspaces/workspaces.ts";
+import { isLive, type ThreadRow } from "../threads/row.ts";
+import { counted, NAME_PATTERN, qualifiedName } from "../threads/vocabulary.ts";
+import { removable } from "../workspaces/workspaces.ts";
 import { PROJECT_REMOVE, PROJECT_RENAME, ProjectRemove, ProjectRename } from "./operations.ts";
 
 const ProjectRenamed = eventDefinition("project.renamed", {
@@ -32,11 +33,6 @@ export interface ProjectsModuleOptions {
 }
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
-
-interface ThreadRow extends WorkspaceRow {
-  readonly name: string;
-  readonly archived_at: number | null;
-}
 
 /**
  * The Rex session `file` gives a project named `name`: its `rex_session`, else the name, as
@@ -59,7 +55,7 @@ export const makeProjectsModule: (options: ProjectsModuleOptions) => ModuleFacto
   const phases = Phase.make(sql);
   const fileOf = (name: string) => NodePath.join(options.configDir, "projects", `${name}.toml`);
   const threadsIn = (project: string) =>
-    sql<ThreadRow>`
+    sql<Pick<ThreadRow, "name" | "archived_at" | "workspace_provider" | "workspace_state">>`
       SELECT name, archived_at, workspace_provider, workspace_state
       FROM threads WHERE project = ${project} ORDER BY created_at, rowid
     `;
@@ -106,7 +102,7 @@ export const makeProjectsModule: (options: ProjectsModuleOptions) => ModuleFacto
           if (attached.length > 0 && before !== after) {
             const one = attached.length === 1;
             return yield* reject(
-              `${attached.map((name) => `${from}/${name}`).join(", ")} ${one ? "is" : "are"} attached in Rex session ${before}, which would become ${after}. Detach ${one ? "it" : "them"} first, or set rex_session = "${before}" in ${declaring}.`,
+              `${attached.map((name) => qualifiedName({ project: from, name })).join(", ")} ${one ? "is" : "are"} attached in Rex session ${before}, which would become ${after}. Detach ${one ? "it" : "them"} first, or set rex_session = "${before}" in ${declaring}.`,
             );
           }
           yield* stage([newEvent(ProjectRenamed, { from, to })]);
@@ -127,7 +123,7 @@ export const makeProjectsModule: (options: ProjectsModuleOptions) => ModuleFacto
             return yield* reject(`No file declares project ${project}: ${file} does not exist.`);
           }
           const rows = yield* threadsIn(project);
-          const unarchived = rows.filter((row) => row.archived_at === null).map((row) => row.name);
+          const unarchived = rows.filter((row) => isLive(row)).map((row) => row.name);
           if (unarchived.length > 0) {
             const one = unarchived.length === 1;
             return yield* reject(

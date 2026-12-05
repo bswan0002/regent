@@ -147,7 +147,8 @@ import { unsettle } from "../threads/unsettled.ts";
 import { refuseUnlessDescendant } from "../threads/tree.ts";
 import { attachedAgentBlock } from "./agentAttach.ts";
 import * as Phase from "./phase.ts";
-import type { PermissionMode } from "../threads/vocabulary.ts";
+import { isArchived, readThread, type ThreadRow } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import { AttachAdapter, detach } from "./detach.ts";
 import {
   decodeLayout,
@@ -429,27 +430,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    * The project a Thread belongs to, from the config as it is now: null outside any project
    * (ADR-0016), undefined when its project is no longer declared.
    */
-  const projectOf = (thread: Decisions.ThreadRow) =>
+  const projectOf = (thread: ThreadRow) =>
     projectFor(Config.load(options.configDir), thread.project);
-
-  const describe = (row: Decisions.ThreadRow) => `${row.project}/${row.name}`;
 
   /** How a harness attaches, when regent can attach it: it knows how, and runs the harness. */
   const attachOf = (harness: string) => options.harnesses.runnable(harness)?.definition.attach;
 
   /** What the TUI launch needs from the Thread record. */
   const launchSettings = (threadId: string) =>
-    sql<{
-      readonly cwd: string;
-      readonly model: string | null;
-      readonly permission_mode: PermissionMode;
-      readonly launch: string | null;
-      readonly project: string;
-      readonly role: string | null;
-    }>`
-      SELECT cwd, model, permission_mode, launch, project, role FROM threads
-      WHERE thread_id = ${threadId}
-    `.pipe(Effect.map((rows) => rows[0]!));
+    readThread(sql, threadId).pipe(Effect.map((row) => row!));
 
   const attachmentById = (threadId: string, attachId: string) =>
     snapshotById(threadId, attachId).pipe(Effect.map((s) => s?.attachRow));
@@ -560,17 +549,17 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    */
   const authorizeAgentAttach = Effect.fn("AttachModule.authorizeAgentAttach")(function* (
     agent: AgentThread,
-    target: Decisions.ThreadRow,
+    target: ThreadRow,
   ) {
     yield* refuseUnlessDescendant(sql, agent, target, "attach");
-    return yield* attachedAgentBlock(sql, agent, describe(target));
+    return yield* attachedAgentBlock(sql, agent, qualifiedName(target));
   });
 
   /** Who asks for an attach of `target`, from which origin, and whether it takes focus. */
   const askFor = Effect.fn("AttachModule.askFor")(function* (
     asker: Effect.Success<ReturnType<typeof askedBy>>,
     payload: AttachAsk,
-    target: Decisions.ThreadRow,
+    target: ThreadRow,
   ) {
     const origin =
       asker.agent === undefined
@@ -582,13 +571,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const attachTarget = Effect.fn("AttachModule.attachTarget")(function* (threadId: string) {
     const thread = yield* threadById(threadId);
     if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-    if (thread.archived_at !== null) {
-      return yield* reject(`Thread ${describe(thread)} is archived and cannot be attached.`);
+    if (isArchived(thread)) {
+      return yield* reject(`Thread ${qualifiedName(thread)} is archived and cannot be attached.`);
     }
     return thread;
   });
 
-  const undeclared = (thread: Decisions.ThreadRow) =>
+  const undeclared = (thread: ThreadRow) =>
     `Project "${thread.project}" is not declared, or its file is invalid, so Regent does not know its Rex session. Check ${options.configDir}/projects/${thread.project}.toml.`;
 
   /**
@@ -598,7 +587,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    * the process makes.
    */
   const attachable = Effect.fn("AttachModule.attachable")(function* (
-    thread: Decisions.ThreadRow,
+    thread: ThreadRow,
     project: Config.Project | null | undefined,
   ) {
     const attach = attachOf(thread.harness);
@@ -610,13 +599,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       attach.style !== "shared" && thread.session_ref === null && !attach.newSessionRef;
     if (awaitingSession && (yield* readModel.unfinishedDeliveries(thread.thread_id)).length === 0) {
       return yield* reject(
-        `${describe(thread)} has no harness session yet. Send it a first Message, then attach.`,
+        `${qualifiedName(thread)} has no harness session yet. Send it a first Message, then attach.`,
       );
     }
     const lease = yield* readModel.lease(thread.thread_id);
     if (lease !== undefined && lease.holder_kind !== "headless") {
       return yield* reject(
-        `${describe(thread)}'s lease is held by a ${lease.holder_kind} process (pid ${lease.pid}), so it cannot be attached now.`,
+        `${qualifiedName(thread)}'s lease is held by a ${lease.holder_kind} process (pid ${lease.pid}), so it cannot be attached now.`,
       );
     }
     return { attach, project, lease, awaitingSession };
@@ -679,10 +668,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    * What the `attach-failed` item for a layout that failed or never started the TUI says. The
    * default layout's failure is Rex's, which `regent doctor` checks (#534).
    */
-  const layoutFailedItem = (thread: Decisions.ThreadRow, reason: string) => {
+  const layoutFailedItem = (thread: ThreadRow, reason: string) => {
     const project = projectOf(thread);
     const own = project !== undefined && chosenLayout(thread, project).kind !== "default";
-    const name = describe(thread);
+    const name = qualifiedName(thread);
     return {
       summary: `${name}'s TUI did not open: ${reason}.`,
       hint: `${own ? "Fix the Thread's layout (its role's or project's `layout`)" : "Run `regent doctor` to check Rex"}, then run \`regent attach ${name}\` again. \`regent attach ${name} --here\` opens it in your terminal meanwhile.`,
@@ -694,7 +683,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     commandId: string,
     now: number,
     row: Phase.AttachmentRow,
-    thread: Decisions.ThreadRow,
+    thread: ThreadRow,
     reason: string,
   ) =>
     attachFailed(commandId, now, row, {
@@ -721,10 +710,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   });
 
   /** The layout an attach runs: a role's wins over the project's (#44, story 91). */
-  const chosenLayout = (
-    thread: Decisions.ThreadRow,
-    project: Config.Project | null,
-  ): ChosenLayout => {
+  const chosenLayout = (thread: ThreadRow, project: Config.Project | null): ChosenLayout => {
     const own = decodeLayout(thread.layout);
     if (own !== undefined) return { kind: "thread", argv: own, role: thread.role };
     if (project !== null && project.layout !== undefined) {
@@ -735,7 +721,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   /** What the Thread's layout is told (ADR-0013). */
   const layoutRequest = Effect.fn("AttachModule.layoutRequest")(function* (
-    thread: Decisions.ThreadRow,
+    thread: ThreadRow,
     project: Config.Project | null,
     asked: Asked,
   ) {
@@ -772,15 +758,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    */
   const whyTuiIsTheHumans = Effect.fn("AttachModule.whyTuiIsTheHumans")(function* (
     row: Phase.AttachmentRow,
-    thread: Decisions.ThreadRow,
+    thread: ThreadRow,
   ) {
-    if (row.requested_by === "human") return `you opened ${describe(thread)}'s TUI`;
+    if (row.requested_by === "human") return `you opened ${qualifiedName(thread)}'s TUI`;
     const typed = yield* sql`
       SELECT 1 FROM turns
       WHERE thread_id = ${row.thread_id} AND origin = 'human' AND started_at >= ${row.created_at}
       LIMIT 1
     `;
-    return typed.length > 0 ? `you have typed in ${describe(thread)}'s TUI` : undefined;
+    return typed.length > 0 ? `you have typed in ${qualifiedName(thread)}'s TUI` : undefined;
   });
 
   return {
@@ -860,7 +846,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               : (project?.rexSession ?? thread.project);
           const current = yield* phases.snapshot(threadId);
           if (current !== undefined) {
-            const base = { thread: describe(thread), midTurn: false, rexSession };
+            const base = { thread: qualifiedName(thread), midTurn: false, rexSession };
             // `--here` claims an attach still waiting for its TUI, whoever asked for it.
             if (payload.here === true && !Phase.claimed(current)) {
               yield* stage(current.attachRow.here === 1 ? [] : [newEvent(AttachHere, {})]);
@@ -902,7 +888,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const attachId = SecureRandom.uuidV4Unsafe();
           const attaching = {
             outcome: "attaching",
-            thread: describe(thread),
+            thread: qualifiedName(thread),
             midTurn: false,
             rexSession,
             attachId,
@@ -975,7 +961,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             effects: [...layoutNow(attachId), ...handingOff.effects],
             result: {
               outcome: "attaching",
-              thread: describe(thread),
+              thread: qualifiedName(thread),
               midTurn,
               rexSession,
               attachId,
@@ -994,7 +980,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const result = (outcome: DetachRequestResult["outcome"], reason?: string) =>
             ({
               outcome,
-              thread: describe(thread),
+              thread: qualifiedName(thread),
               ...(reason === undefined ? {} : { reason }),
             }) satisfies DetachRequestResult;
           const s = yield* phases.snapshot(threadId);
@@ -1112,10 +1098,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             const thread = (yield* threadById(threadId))!;
             // A workspace that could not be made archived the Thread (#581). An archive by hand
             // ends a waiting attach itself.
-            if (thread.archived_at !== null) {
+            if (isArchived(thread)) {
               const reason = "its workspace could not be made";
               const failed = yield* attachFailed(commandId, now, row, {
-                summary: `${describe(thread)}'s TUI did not open: ${reason}.`,
+                summary: `${qualifiedName(thread)}'s TUI did not open: ${reason}.`,
                 hint: `\`regent show ${thread.thread_id}\` says why. The Thread is archived.`,
                 replacedBecause: "Another attach failed.",
               });
@@ -1143,8 +1129,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             }
             const reason = "its headless start made no harness session";
             const failed = yield* attachFailed(commandId, now, row, {
-              summary: `${describe(thread)}'s TUI did not open: ${reason}.`,
-              hint: `\`regent show ${describe(thread)}\` shows what became of its first Message. Send it a Message, then run \`regent attach ${describe(thread)}\` again.`,
+              summary: `${qualifiedName(thread)}'s TUI did not open: ${reason}.`,
+              hint: `\`regent show ${qualifiedName(thread)}\` shows what became of its first Message. Send it a Message, then run \`regent attach ${qualifiedName(thread)}\` again.`,
               replacedBecause: "Another attach failed.",
             });
             yield* stage([attachEnded(row, reason), ...failed]);
@@ -1200,7 +1186,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             return yield* reject("Another wrapper already took this attach.");
           }
           const thread = (yield* threadById(row.thread_id))!;
-          const settings = yield* launchSettings(row.thread_id);
           const attach = attachOf(thread.harness);
           // A session that never ran a turn (a Thread born by this attach, or one `/clear` left
           // unused) holds no conversation to resume, so the TUI creates it.
@@ -1214,11 +1199,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (!Phase.claimable(snapshot)) {
             return yield* reject("The headless process has not served this attach yet.");
           }
-          const role = threadLaunchSettings(options, settings);
+          const role = threadLaunchSettings(options, thread);
           const launch = attach?.command({
-            cwd: settings.cwd,
-            model: settings.model ?? undefined,
-            permissionMode: settings.permission_mode,
+            cwd: thread.cwd,
+            model: thread.model ?? undefined,
+            permissionMode: thread.permission_mode,
             sessionRef: thread.session_ref!,
             ...(newSession ? { newSession } : {}),
             launchArgs: role.args,
@@ -1245,7 +1230,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               // (#214).
               command: resolveLaunchCommand(launch.command, role.env),
               args: launch.args,
-              cwd: settings.cwd,
+              cwd: thread.cwd,
             },
           } satisfies Decision<WrapperLaunch>;
         }),
@@ -1659,7 +1644,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (project === undefined) return yield* reject(undeclared(thread));
           const again = current === undefined ? undefined : againOutcome(current, asked.focus);
           return {
-            thread: describe(thread),
+            thread: qualifiedName(thread),
             layout: chosenLayout(thread, project),
             request: yield* layoutRequest(thread, project, asked),
             ...(again === undefined
@@ -1794,7 +1779,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             const row = (yield* phases.snapshot(thread.thread_id))?.attachRow;
             if (row === undefined) {
               return yield* reject(
-                `${thread.project}/${thread.name} is not attached, so its adapter gets no deliveries.`,
+                `${qualifiedName(thread)} is not attached, so its adapter gets no deliveries.`,
               );
             }
             const frames = yield* options.adapters.register(thread.thread_id);

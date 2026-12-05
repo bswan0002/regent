@@ -38,6 +38,7 @@
 import * as Schema from "effect/Schema";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import type { ThreadRow } from "../threads/row.ts";
 import { Checkout, type WorkspacePlan } from "./providers.ts";
 
 /** A workspace's lifecycle. Shared workspaces are always `ready` and never removed. */
@@ -156,10 +157,7 @@ export const cleanupEffect = (
 });
 
 /** The columns a workspace contribution reads. */
-export interface WorkspaceRow {
-  readonly workspace_provider: string | null;
-  readonly workspace_state: WorkspaceState | null;
-}
+export type WorkspaceRow = Pick<ThreadRow, "workspace_provider" | "workspace_state">;
 
 /** Whether regent may ever remove this Thread's workspace: it made it, and it is not gone. */
 export const removable = (row: WorkspaceRow) =>
