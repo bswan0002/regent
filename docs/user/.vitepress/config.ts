@@ -96,7 +96,8 @@ export default defineConfig({
         text: "Concepts",
         items: [
           { text: "Threads and modes", link: "/concepts/threads-and-modes" },
-          { text: "Messages, Requests, and delegation", link: "/concepts/messages-and-delegation" },
+          { text: "Messages and Requests", link: "/concepts/messages-and-requests" },
+          { text: "Delegation", link: "/concepts/delegation" },
           { text: "Attention, approvals, and the inbox", link: "/concepts/attention-and-inbox" },
           { text: "Roles", link: "/concepts/roles" },
           { text: "Hooks", link: "/concepts/hooks" },
