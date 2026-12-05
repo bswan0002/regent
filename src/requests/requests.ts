@@ -587,10 +587,10 @@ export const questionUnanswered = Effect.fn("requests.questionUnanswered")(funct
   question: RequestRow,
   why: string,
 ) {
-  const names = yield* readThreads(sql, [question.requester, question.responder]);
+  const threads = yield* readThreads(sql, [question.requester, question.responder]);
   const label = (id: string) => {
     if (id === "human") return "you";
-    const row = names.find((candidate) => candidate.thread_id === id);
+    const row = threads.find((candidate) => candidate.thread_id === id);
     return row === undefined ? id : qualifiedName(row);
   };
   return yield* openAttention(sql, commandId, now, {
@@ -726,9 +726,9 @@ export const openStalled = Effect.fn("requests.openStalled")(function* (
 ) {
   const planned: Planned = { events: [], effects: [] };
   for (const request of stalled) {
-    const names = yield* readThreads(sql, [request.requester, request.responder]);
+    const threads = yield* readThreads(sql, [request.requester, request.responder]);
     const label = (id: string) => {
-      const row = names.find((candidate) => candidate.thread_id === id);
+      const row = threads.find((candidate) => candidate.thread_id === id);
       return row === undefined ? id : qualifiedName(row);
     };
     const responder = label(request.responder);
