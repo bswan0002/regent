@@ -6,7 +6,8 @@
  * `thread.delegate` records the child with its workspace `creating` and the Request open but not
  * sent, and enqueues `workspace.create`. The effect runs the provider and reports back with
  * `workspace.created`, whose decider marks it `ready` and sends the Request, or `failed`, which
- * archives the child, drops its Request, and leaves no workspace behind. Clients wait for that
+ * fails its Request, archives the child as `regent archive` would (#620), and leaves no workspace
+ * behind. Clients wait for that
  * outcome on the `workspace.settled` stream, so a delegate whose workspace fails still fails.
  * The effect is replay-safe: a daemon restart mid-creation re-runs it, and it adopts what the
  * first run made.
@@ -18,7 +19,8 @@
  * Unarchiving a Thread (#566) whose checkouts are gone marks its workspace `creating` and enqueues
  * `workspace.restore` on the Thread, which makes them again (`providers.ts` `restoreWorkspace`)
  * and reports with `workspace.created`, as a creation does: `ready`, or `failed`, which archives
- * the Thread again. A delivery to it queues behind the restore on the same Thread.
+ * the Thread again, with every consequence of an archive: what reached it since its unarchive
+ * ends. A delivery to it queues behind the restore on the same Thread.
  *
  * Deviations, from t3code at commit 73c1866 and from #44:
  * - t3code's `ThreadLaunchService` claims the thread first and prepares its folder in a forked
