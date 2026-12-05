@@ -2,7 +2,7 @@
 
 # regent settle
 
-Settle a Thread: mark it done for now, so `regent list` leaves it out. It keeps its name, inbox, Requests, workspace, and any open TUI, and its children stay as they are. A Message that wakes it, your attach, a prompt you type in its TUI, or `regent unsettle` puts it back in play. Refused while it is mid-turn, waits for an approval, has undelivered Messages, or has open Requests either way. Settling a settled Thread changes nothing. Run from an agent's shell, it settles only that agent's own descendants.
+Settle a Thread: mark it done for now, so `regent list` leaves it out. It keeps its name, inbox, Requests, workspace, and any open TUI, and its children stay as they are. A Message that wakes it, your attach, a prompt you type in its TUI, `regent unarchive` once it is archived, or `regent unsettle` puts it back in play. Refused while it is mid-turn, waits for an approval, has undelivered Messages, or has open Requests either way. Settling a settled Thread changes nothing. Run from an agent's shell, it settles only that agent's own descendants.
 
 ```sh
 regent settle [flags] <thread>

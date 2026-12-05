@@ -427,7 +427,7 @@ describe("regent unarchive", () => {
         fixture.verbs.human
           .create({ where: { project: "alpha" }, name })
           .pipe(Effect.map(({ thread }) => thread));
-      const unsettles = () =>
+      const postUnsettleRuns = () =>
         fixture.hooks.runs.filter((run) => run.payload.event === "post-unsettle");
       const advisor = yield* create("advisor");
       yield* settle(fixture)(advisor.id);
@@ -444,7 +444,7 @@ describe("regent unarchive", () => {
         archivedAt: null,
         settledAt: null,
       });
-      expect(unsettles().map((run) => run.payload.thread?.id)).toEqual([advisor.id]);
+      expect(postUnsettleRuns().map((run) => run.payload.thread?.id)).toEqual([advisor.id]);
 
       // A Thread in play when it was archived comes back without an unsettle.
       const scout = yield* create("scout");
@@ -452,7 +452,7 @@ describe("regent unarchive", () => {
       yield* fixture.verbs.human.unarchive({ thread: { ref: scout.id } });
       yield* fixture.drain();
       expect(yield* listed(fixture, false)).toEqual(["advisor", "scout"]);
-      expect(unsettles()).toHaveLength(1);
+      expect(postUnsettleRuns()).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 });

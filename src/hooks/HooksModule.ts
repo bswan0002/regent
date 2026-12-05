@@ -517,6 +517,8 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       ),
       // Only the user's own attach unsettles a Thread by attaching it, so the user caused that one.
       // A prompt typed in its TUI may be a Claude wakeup that reads as typed (#526), so not that.
+      // An unarchive's is not either: an agent may unarchive too, and, as for an archive (ADR-0015),
+      // the event does not record who asked (#637).
       reaction(ThreadUnsettled, (event, cause) =>
         hooksFor("post-unsettle", event.threadId ?? null, event, cause, {
           byHuman: event.payload.cause === "attach",

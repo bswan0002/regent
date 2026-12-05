@@ -1946,7 +1946,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             { causeKeys: [keptCause(row.thread_id)] },
             "The Thread was unarchived.",
           );
-          // The user brings it back to work with it (#637): a settled Thread is in play again.
           yield* stage([
             newEvent(ThreadUnarchived, {}),
             ...(row.settled_at === null ? [] : [newEvent(ThreadUnsettled, { cause: "unarchive" })]),
