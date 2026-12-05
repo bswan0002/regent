@@ -150,6 +150,24 @@ describe("rowLines", () => {
     ]);
   });
 
+  it("draws an archived Thread's turn glyph, though it keeps its settled time (#688)", () => {
+    const archived = {
+      ...thread("gone", { settled: true, attention: 1 }),
+      archivedAt: "2026-12-04T00:00:00Z",
+    };
+    const state: FleetState = { ...SAMPLE, threads: [thread("boss"), archived] };
+    const lines = rowLines(treeRows(state, view()), {
+      width: 60,
+      now: NOW,
+      selected: null,
+      threads: state.threads,
+    });
+    expect(lines.map(text)).toEqual(["  ○ boss", "  ○ gone !1"]);
+    expect(lines[1]!.find((part) => part.text === STATE_GLYPHS.idle)).toMatchObject({
+      role: "faint",
+    });
+  });
+
   it("counts a hidden subtree's attention on the folded parent, the fold, and the heading", () => {
     const state: FleetState = {
       ...SAMPLE,

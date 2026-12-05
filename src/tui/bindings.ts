@@ -199,8 +199,8 @@ const onItsThread = (
 ): selected is InboxRow & { readonly thread: FleetThread } =>
   isItem(selected) && selected.thread !== null;
 
-/** A Thread that is neither settled nor archived. */
-const inPlay = (selected: Selected | undefined) => isThread(selected) && isInPlay(selected.thread);
+const inPlayRow = (selected: Selected | undefined) =>
+  isThread(selected) && isInPlay(selected.thread);
 
 /** A row with something under it to fold: a Thread's subtree, or a fold line's settled Threads. */
 const hasChildren = (selected: Selected | undefined) =>
@@ -298,7 +298,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "s",
     label: "settle",
     priority: 2,
-    shown: inPlay,
+    shown: inPlayRow,
     help: {
       group: "Act on the selected Thread",
       keys: "s",
