@@ -83,6 +83,23 @@ describe("the wait process runner", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("runs a shell builtin as a program, so its exit is still recorded", () =>
+    Effect.gen(function* () {
+      const started = yield* startIn(["exit", "7"]);
+      const end = yield* Deferred.await(started.ended);
+      expect(end.ending).toEqual({ kind: "exited", code: 127 });
+      expect(end.tail).toContain("exit");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the end of one line longer than the tail reads", () =>
+    Effect.gen(function* () {
+      const started = yield* startIn(["sh", "-c", "head -c 40000 /dev/zero | tr '\\0' x"]);
+      const end = yield* Deferred.await(started.ended);
+      expect(end.tail).toMatch(/^x+$/);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("runs the command detached, in a process group of its own", () =>
     Effect.gen(function* () {
       const started = yield* startIn(["sleep", "30"]);

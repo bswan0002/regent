@@ -1,21 +1,8 @@
 /**
- * Waits (#710): a command regent runs for a Thread until it exits, so the Thread can end its turn
- * rather than block on it. Its end wakes the Thread with a Message.
- *
- * - Start. `regent_wait` dispatches `wait.start` as its Thread, which records the wait and
- *   enqueues `wait.spawn`. The call returns the wait id at once.
- * - Spawn. The effect starts the command through the runner (`WaitRunner.ts`), records the pid the
- *   start captured (`wait.spawned`), and forks a watch of it in the daemon's scope. A start is
- *   idempotent per wait, so a replayed spawn effect never runs the command twice. The watch runs
- *   outside the outbox: the worker's few slots are not held for hours.
- * - End. The watch reports how the command ended (`wait.end`). Under the Thread's lock, that
- *   records the end and composes the return Message: the wait id, the command, its exit status,
- *   how long it ran, the end of its log, and the log's path. It wakes an idle Thread, is not
- *   quiet, and spends no Wake budget, as a Reply spends none: the Thread asked for it. Waits that
- *   end close together share a wake through the inbox's ordinary batching.
- *
- * A wait belongs to its Thread, not to a Request. Its files live under the daemon's state
- * directory, in `waits/<wait id>/`.
+ * Waits (#710): a command regent runs for a Thread until it exits; its end wakes the Thread with a
+ * Message that spends no Wake budget, as a Reply spends none. The spawn effect starts the command
+ * (replay-safe: a recorded pid is watched, never started again), then forks the watch in the
+ * daemon's scope rather than holding one of the outbox worker's few slots for hours.
  *
  * Prior art: t3code's `t3_background_wait` (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:149-171`)
  * marks provider work already running as holding a thread's completion; regent runs the command
@@ -27,6 +14,8 @@ import * as NodePath from "node:path";
 import * as Cause from "effect/Cause";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Duration from "effect/Duration";
+import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { authenticateAgent } from "../adapters/agentIdentity.ts";
@@ -78,6 +67,8 @@ const WaitEndCommand = commandOperation(WAIT_END, {
 const START_NEXT =
   "Do not wait or poll. Continue what you can, and end your turn when nothing is left: a Message wakes you when the command ends.";
 
+const REPORT_RETRY = Duration.seconds(5);
+
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
 /** One queue per Thread for its spawns, apart from its own effects. */
@@ -100,6 +91,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
   /** The waits this daemon watches now, so a replayed spawn does not watch one twice. */
   const watching = new Set<string>();
 
+  /** Records the end, retrying until it commits: the watch is the only one who knows it. */
   const report = (row: WaitRow) => (end: WaitEnd) =>
     engine
       .dispatch({
@@ -109,8 +101,18 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
         payload: { waitId: row.wait_id, ending: end.ending, tail: end.tail },
       })
       .pipe(
+        Effect.tapCause((cause) =>
+          Effect.logWarning("Could not record a wait's end; retrying", {
+            waitId: row.wait_id,
+            cause: Cause.pretty(cause),
+          }),
+        ),
+        Effect.retry({
+          schedule: Schedule.spaced(REPORT_RETRY),
+          while: (error) => error._tag !== "CommandRejected",
+        }),
         Effect.catchCause((cause) =>
-          Effect.logWarning("Could not record a wait's end", {
+          Effect.logError("A wait's end was refused", {
             waitId: row.wait_id,
             cause: Cause.pretty(cause),
           }),
@@ -135,6 +137,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
   const spawn = Effect.fn("WaitsModule.spawn")(function* (waitId: string) {
     const row = yield* waitById(sql, waitId);
     if (row === undefined || row.ended_at !== null) return;
+    if (row.pid !== null) return yield* watch(row, row.pid);
     const started = yield* options.runner
       .start({
         waitId,
@@ -177,9 +180,13 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
             return yield* reject("An agent starts a wait from its own Thread.");
           }
           const [program] = payload.command;
-          if (program === undefined || program.trim() === "") {
+          if (
+            program === undefined ||
+            program.trim() === "" ||
+            payload.command.some((arg) => arg.includes("\0"))
+          ) {
             return yield* reject(
-              'regent_wait needs `command`, an argv array whose first item is the program, such as ["gh", "pr", "checks", "12", "--watch"].',
+              'regent_wait needs `command`, an argv array of strings without NUL bytes whose first item is the program, such as ["gh", "pr", "checks", "12", "--watch"].',
             );
           }
           const thread = yield* readThread(sql, threadId);

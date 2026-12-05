@@ -34,6 +34,7 @@ interface Watcher {
 export const makeFakeWaitRunner = (): FakeWaitRunner => {
   const queue = Effect.runSync(Queue.unbounded<FakeWaitRun>());
   const runs: Array<FakeWaitRun> = [];
+  /** Each wait's current watch, or the end waiting for one, as a daemon restart replaces it. */
   const watchers = new Map<string, Deferred.Deferred<Watcher>>();
   const watcherOf = (waitId: string) => {
     let watcher = watchers.get(waitId);
@@ -60,7 +61,11 @@ export const makeFakeWaitRunner = (): FakeWaitRunner => {
       watch: (wait, report) =>
         Effect.gen(function* () {
           const done = yield* Deferred.make<void>();
-          yield* Deferred.succeed(watcherOf(wait.waitId), { report, done });
+          // A later daemon's watch replaces an earlier one's.
+          if (!(yield* Deferred.succeed(watcherOf(wait.waitId), { report, done }))) {
+            watchers.set(wait.waitId, Deferred.makeUnsafe<Watcher>());
+            yield* Deferred.succeed(watcherOf(wait.waitId), { report, done });
+          }
           yield* Deferred.await(done);
         }),
     },

@@ -1,15 +1,7 @@
 /**
- * The wait runner port (#710): starts a wait's command for its Thread and reports how it ended.
- * Tests swap in a fake that records each start and plays the command's end (`test/fakeWaitRunner.ts`).
- *
- * The process runner starts the command as the user, detached in its own process group, in the
- * Thread's workspace, with stdout and stderr to the wait's log file. A small `sh` wrapper writes
- * the command's exit status to the wait's status file when it exits, so the result outlives the
- * daemon. The pid is the one `spawn` returned, written to the wait's pid file at once: regent never
- * finds a process by name or pattern (AGENTS.md).
- *
- * Starting is idempotent per wait: the log file is created exclusively, so a second start of the
- * same wait, such as a replayed spawn effect, spawns nothing and returns the pid the first wrote.
+ * The wait runner port (#710), and its process runner. A start is idempotent per wait: the log is
+ * created exclusively, so a second start spawns nothing and returns the pid the first wrote. The
+ * pid is the one `spawn` returned: regent never finds a process by name or pattern (AGENTS.md).
  *
  * Prior art: Worktrunk's background hooks run detached in their own process group with output to
  * a log file (`.repos/worktrunk/src/commands/process.rs`). t3code's `t3_background_wait` runs
@@ -22,6 +14,7 @@ import * as NodePath from "node:path";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { WaitEnding as WaitEndingSchema } from "./waits.ts";
 
 /** A wait's files, all in its own directory. */
 export const waitFiles = (dir: string) => ({
@@ -45,10 +38,7 @@ export interface WaitHandle {
   readonly dir: string;
 }
 
-/** How a wait's command ended: with an exit status, or with none to read. */
-export type WaitEnding =
-  | { readonly kind: "exited"; readonly code: number }
-  | { readonly kind: "lost"; readonly detail: string };
+export type WaitEnding = typeof WaitEndingSchema.Type;
 
 export interface WaitEnd {
   readonly ending: WaitEnding;
@@ -85,11 +75,12 @@ const TAIL_BYTES = 16_384;
 const PID_POLL = Duration.seconds(1);
 
 /**
- * Runs as `sh -c WRAPPER regent-wait <status file> <command> <args…>`. Writes the exit status
- * whole, then renames it into place, so a reader never sees half of it.
+ * Runs as `sh -c WRAPPER regent-wait <status file> <command> <args…>`. `env` runs the command as
+ * a program, so a shell builtin such as `exit` cannot end the wrapper before it records the status.
+ * The status is written whole, then renamed into place.
  */
 const WRAPPER = [
-  'S=$1; shift; "$@"',
+  'S=$1; shift; /usr/bin/env -- "$@"',
   "c=$?",
   `printf '%s\\n' "$c" > "$S.part" && mv -f "$S.part" "$S"`,
   'exit "$c"',
@@ -106,7 +97,7 @@ const readTail = (logPath: string): string => {
       NodeFS.readSync(fd, buffer, 0, length, size - length);
       const lines = buffer.toString("utf8").replace(/\n$/, "").split("\n");
       // A read that starts mid-file drops its first, partial line.
-      const whole = length < size ? lines.slice(1) : lines;
+      const whole = length < size && lines.length > 1 ? lines.slice(1) : lines;
       return whole.slice(-TAIL_LINES).join("\n");
     } finally {
       NodeFS.closeSync(fd);
@@ -151,9 +142,9 @@ export const makeProcessWaitRunner = (): WaitRunner => {
           new WaitStartFailed({ reason: `Its working directory ${spawn.cwd} is missing.` }),
         );
       }
-      NodeFS.mkdirSync(spawn.dir, { recursive: true });
       let log: number;
       try {
+        NodeFS.mkdirSync(spawn.dir, { recursive: true });
         log = NodeFS.openSync(files.log, "wx");
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") {
@@ -172,12 +163,23 @@ export const makeProcessWaitRunner = (): WaitRunner => {
           : Effect.succeed({ pid });
       }
       return Effect.callback<{ readonly pid: number }, WaitStartFailed>((resume) => {
-        const child = NodeChildProcess.spawn(
-          "/bin/sh",
-          ["-c", WRAPPER, "regent-wait", files.status, ...spawn.argv],
-          { cwd: spawn.cwd, env: spawn.env, detached: true, stdio: ["ignore", log, log] },
-        );
-        NodeFS.closeSync(log);
+        let child: NodeChildProcess.ChildProcess;
+        try {
+          child = NodeChildProcess.spawn(
+            "/bin/sh",
+            ["-c", WRAPPER, "regent-wait", files.status, ...spawn.argv],
+            { cwd: spawn.cwd, env: spawn.env, detached: true, stdio: ["ignore", log, log] },
+          );
+        } catch (error) {
+          resume(
+            Effect.fail(
+              new WaitStartFailed({ reason: `Regent could not start it: ${String(error)}` }),
+            ),
+          );
+          return;
+        } finally {
+          NodeFS.closeSync(log);
+        }
         if (child.pid === undefined) {
           child.once("error", (error) =>
             resume(
