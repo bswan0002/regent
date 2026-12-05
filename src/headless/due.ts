@@ -32,10 +32,8 @@ interface Rule {
   readonly underWay: Consults;
 }
 
-/** The six rules the causes follow. */
 export const DUE_RULES = {
   idle: { openTurn: "holds", underWay: "holds" },
-  "no-turn": { openTurn: "holds", underWay: "ignored" },
   "turn-holds-one-while-idle": { openTurn: "holds-one-while-idle", underWay: "holds" },
   "one-while-idle": { openTurn: "holds-one-while-idle", underWay: "holds-one-while-idle" },
   /** The process that holds the turn queues the prompt behind it. */
@@ -64,17 +62,15 @@ export const DUE_CAUSES = {
     why: "The turn stopped for an interrupt-mode Message, or ended first. The turn's end delivers the inbox; this delivers only if nothing else will.",
     tickets: ["#8"],
   },
-  // Keeps today's rule, which ignores a second delivery under way: #636 decides it.
   "delivery-handled": {
-    rule: "no-turn",
-    why: "The harness consumed a prompt and starts no turn for it, so what waited behind it goes. The flag that ignored the delivery under way dates from before staging, when the inbox could not see the delivery its caller was finishing.",
-    tickets: ["#4", "#283", "#636"],
+    rule: "idle",
+    why: "The harness consumed a prompt and starts no turn for it, so what waited behind it goes, unless another delivery is still under way: its end delivers.",
+    tickets: ["#4", "#636"],
   },
-  // Keeps today's rule, which ignores a second delivery under way: #636 decides it.
   "delivery-failed": {
-    rule: "no-turn",
-    why: "A delivery's retries ran out before its send: Messages queued behind it get their own attempt. The flag that ignored the delivery under way dates from before staging.",
-    tickets: ["#4", "#283", "#636"],
+    rule: "idle",
+    why: "A delivery's retries ran out before its send: Messages queued behind it get their own attempt, unless another delivery is still under way: its end delivers.",
+    tickets: ["#4", "#636"],
   },
   "delivery-dropped": {
     rule: "idle",
