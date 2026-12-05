@@ -48,6 +48,8 @@ import { eventDefinition, newEvent } from "../engine/Event.ts";
 import { MessageFailed } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
 import { WakePolicy } from "../threads/operations.ts";
+import { readThread, readThreads } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import { RequestKind } from "./operations.ts";
 
 /** Queues a Request, or its ending, as a Message to the Thread it is addressed to. */
@@ -262,9 +264,9 @@ export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")
 const hookStarted = (sql: SqlClient.SqlClient, request: RequestRow) =>
   request.requester !== "human" || request.kind !== "delegate"
     ? Effect.succeed(false)
-    : sql<{ readonly creator: string | null }>`
-        SELECT creator FROM threads WHERE thread_id = ${request.responder}
-      `.pipe(Effect.map((rows) => isHookSender(rows[0]?.creator ?? "")));
+    : readThread(sql, request.responder).pipe(
+        Effect.map((responder) => isHookSender(responder?.creator ?? "")),
+      );
 
 /**
  * Ends an open Request, and delivers the ending to its requester: to the user's inbox in this same
@@ -328,11 +330,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
       effects: [sendEffect(request.request_id, "ending", request.requester)],
     } satisfies Planned;
   }
-  const responder = (yield* sql<{
-    readonly thread_id: string;
-    readonly project: string;
-    readonly name: string;
-  }>`SELECT thread_id, project, name FROM threads WHERE thread_id = ${request.responder}`)[0];
+  const responder = yield* readThread(sql, request.responder);
   if (responder === undefined) {
     return { events: [ended, ...resolved], effects: [] } satisfies Planned;
   }
@@ -589,18 +587,11 @@ export const questionUnanswered = Effect.fn("requests.questionUnanswered")(funct
   question: RequestRow,
   why: string,
 ) {
-  const names = yield* sql<{
-    readonly thread_id: string;
-    readonly project: string;
-    readonly name: string;
-  }>`
-    SELECT thread_id, project, name FROM threads
-    WHERE thread_id IN (${question.requester}, ${question.responder})
-  `;
+  const threads = yield* readThreads(sql, [question.requester, question.responder]);
   const label = (id: string) => {
     if (id === "human") return "you";
-    const row = names.find((candidate) => candidate.thread_id === id);
-    return row === undefined ? id : `${row.project}/${row.name}`;
+    const row = threads.find((candidate) => candidate.thread_id === id);
+    return row === undefined ? id : qualifiedName(row);
   };
   return yield* openAttention(sql, commandId, now, {
     kind: "question-unanswered",
@@ -735,17 +726,10 @@ export const openStalled = Effect.fn("requests.openStalled")(function* (
 ) {
   const planned: Planned = { events: [], effects: [] };
   for (const request of stalled) {
-    const names = yield* sql<{
-      readonly thread_id: string;
-      readonly project: string;
-      readonly name: string;
-    }>`
-      SELECT thread_id, project, name FROM threads
-      WHERE thread_id IN (${request.requester}, ${request.responder})
-    `;
+    const threads = yield* readThreads(sql, [request.requester, request.responder]);
     const label = (id: string) => {
-      const row = names.find((candidate) => candidate.thread_id === id);
-      return row === undefined ? id : `${row.project}/${row.name}`;
+      const row = threads.find((candidate) => candidate.thread_id === id);
+      return row === undefined ? id : qualifiedName(row);
     };
     const responder = label(request.responder);
     const requester = request.requester === "human" ? "Your" : `${label(request.requester)}'s`;

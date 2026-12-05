@@ -35,7 +35,9 @@ import {
   stage,
 } from "../engine/Module.ts";
 import { STOP_CANCELS_EFFECTS, stopContribution } from "../headless/HeadlessModule.ts";
+import { readThreads } from "../threads/row.ts";
 import { liveDescendants, type TreeThread } from "../threads/tree.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import { cancelRequestsTo, firstLine, type RequestRow } from "./requests.ts";
 
 /** A Thread was stopped: by whom (`human`, `hook:<name>`, or a Thread id), and why. History only. */
@@ -63,8 +65,6 @@ export interface StopCascade {
   /** Every Request the cascade cancelled. */
   readonly cancelled: ReadonlyArray<string>;
 }
-
-const label = (thread: TreeThread) => `${thread.project}/${thread.name}`;
 
 /** Stamps a helper's events and effects with the Thread they are about. */
 const on = (
@@ -133,10 +133,10 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
 
   for (const { thread, root } of order) {
     const id = thread.thread_id;
-    const stoppedWith = id === root.thread_id ? "" : ` (with ${label(root)}, above it)`;
+    const stoppedWith = id === root.thread_id ? "" : ` (with ${qualifiedName(root)}, above it)`;
     const ended = yield* cancelRequestsTo(sql, commandId, now, id, {
       endedBy: by,
-      outcome: `Cancelled: ${byLabel} stopped ${label(thread)}${stoppedWith}${why}`,
+      outcome: `Cancelled: ${byLabel} stopped ${qualifiedName(thread)}${stoppedWith}${why}`,
       quiet,
     });
     cancelled.push(...ended.cancelled);
@@ -144,7 +144,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
       ? yield* noteFor(sql, {
           byLabel,
           why,
-          stoppedWith: id === root.thread_id ? "" : ` with ${label(root)}, above you`,
+          stoppedWith: id === root.thread_id ? "" : ` with ${qualifiedName(root)}, above you`,
           served: ended.cancelled,
           // Its own Requests to Threads below it, cancelled earlier in this same cascade.
           sent: cancelled.filter((request) => request.requester === id),
@@ -154,7 +154,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
       effectKey: `${commandId}:${id}`,
       withdrawn: ended.waiting,
       cancelledRequests: ended.cancelled.map((request) => request.request_id),
-      withdrawReason: `Its Request was cancelled: ${byLabel} stopped ${label(thread)}.`,
+      withdrawReason: `Its Request was cancelled: ${byLabel} stopped ${qualifiedName(thread)}.`,
       note,
     });
     const stamped = on(id, {
@@ -177,7 +177,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
       pendingOnly: true,
       reason: `Thread stopped by ${byLabel}.`,
     },
-    stopped: order.map(({ thread }) => ({ id: thread.thread_id, thread: label(thread) })),
+    stopped: order.map(({ thread }) => ({ id: thread.thread_id, thread: qualifiedName(thread) })),
     cancelled: cancelled.map((request) => request.request_id),
   } satisfies StopCascade;
 });
@@ -193,15 +193,8 @@ const threadLabels = Effect.fn("stop.threadLabels")(function* (
   ids: ReadonlyArray<string>,
 ) {
   const threadIds = [...new Set(ids)].filter((id) => id !== "human" && id !== "regent");
-  if (threadIds.length === 0) return new Map<string, string>();
-  const rows = yield* sql<{
-    readonly thread_id: string;
-    readonly project: string;
-    readonly name: string;
-  }>`
-    SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", threadIds)}
-  `;
-  return new Map(rows.map((row) => [row.thread_id, `${row.project}/${row.name}`] as const));
+  const rows = yield* readThreads(sql, threadIds);
+  return new Map(rows.map((row) => [row.thread_id, qualifiedName(row)] as const));
 });
 
 /** What a stopped Thread reads first when something next wakes it. */

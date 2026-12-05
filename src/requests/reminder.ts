@@ -21,6 +21,8 @@
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { type RoleSource, threadRoleBlock } from "../roles/Roles.ts";
+import { readThread, readThreads } from "../threads/row.ts";
+import { nameSeenFrom } from "../threads/vocabulary.ts";
 import { delegateGuidance } from "./guidance.ts";
 import { batchesWithSize, firstLine, type RequestRow, servedRequests } from "./requests.ts";
 
@@ -56,15 +58,7 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   input: { readonly threadId: string; readonly kind: ReminderKind },
 ) {
   const harnesses = roles.harnesses;
-  const thread = (yield* sql<{
-    readonly project: string;
-    readonly harness: string;
-    readonly role: string | null;
-    readonly role_instructions: string | null;
-  }>`
-    SELECT project, harness, role, role_instructions FROM threads
-    WHERE thread_id = ${input.threadId}
-  `)[0];
+  const thread = yield* readThread(sql, input.threadId);
   if (thread === undefined) return undefined;
   const served = yield* servedRequests(sql, input.threadId);
   const outgoing = yield* sql<RequestRow>`
@@ -76,17 +70,9 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   const ids = [...served.map((r) => r.requester), ...outgoing.map((r) => r.responder)].filter(
     (id) => id !== "human",
   );
-  const rows =
-    ids.length === 0
-      ? []
-      : yield* sql<{ readonly thread_id: string; readonly project: string; readonly name: string }>`
-          SELECT thread_id, project, name FROM threads WHERE ${sql.in("thread_id", ids)}
-        `;
+  const rows = yield* readThreads(sql, ids);
   const names = new Map(
-    rows.map((row) => [
-      row.thread_id,
-      row.project === thread.project ? `"${row.name}"` : `"${row.project}/${row.name}"`,
-    ]),
+    rows.map((row) => [row.thread_id, `"${nameSeenFrom(row, thread.project)}"`]),
   );
   const who = (id: string) => (id === "human" ? "the human" : `Thread ${names.get(id) ?? id}`);
 
