@@ -50,6 +50,7 @@ import type { TurnRow } from "../headless/readModel.ts";
 import { WakePolicy } from "../threads/operations.ts";
 import { readThread, readThreads } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
+import { hasPendingWait } from "../waits/waits.ts";
 import { RequestKind } from "./operations.ts";
 
 /** Queues a Request, or its ending, as a Message to the Thread it is addressed to. */
@@ -395,7 +396,8 @@ export interface EndingTurn {
  * - the turn completed (not interrupted, failed, or cut off) with a final message;
  * - the user did not start it;
  * - the Thread has no open outgoing Requests (delegates or questions);
- * - no background subagent or background task the Thread started is pending.
+ * - no background subagent or background task the Thread started is pending;
+ * - no wait the Thread started is pending (#714).
  * Otherwise nothing: a later turn's end tries again.
  */
 export const implicitReply = Effect.fn("requests.implicitReply")(function* (
@@ -420,6 +422,8 @@ export const implicitReply = Effect.fn("requests.implicitReply")(function* (
     SELECT 1 FROM subagents WHERE thread_id = ${threadId} AND ended_at IS NULL LIMIT 1
   `;
   if (subagents.length > 0) return NOTHING();
+  // A wait's end wakes the Thread with a Message, and the turn that acts on it may reply.
+  if (yield* hasPendingWait(sql, threadId)) return NOTHING();
   return yield* endRequest(sql, commandId, now, {
     request: served[0]!,
     state: "replied",
@@ -685,7 +689,8 @@ const stalledCause = (requestId: string) => `request-stalled:${requestId}`;
 /**
  * The open Requests that have stalled (#44, "Requests"; #49): open at least `afterMs`, with a
  * responder that is idle (no turn running, no delivery on its way) and with nothing holding its
- * Reply (no open outgoing Request, Claude subagent, or background work its last turn reported),
+ * Reply (no open outgoing Request, Claude subagent, pending wait, or background work its last turn
+ * reported),
  * and no `request-stalled` item open for them yet.
  */
 export const stalledRequests = (sql: SqlClient.SqlClient, now: number, afterMs: number) =>
@@ -709,6 +714,9 @@ export const stalledRequests = (sql: SqlClient.SqlClient, now: number, afterMs: 
       )
       AND NOT EXISTS (
         SELECT 1 FROM subagents s WHERE s.thread_id = r.responder AND s.ended_at IS NULL
+      )
+      AND NOT EXISTS (
+        SELECT 1 FROM waits w WHERE w.thread_id = r.responder AND w.ended_at IS NULL
       )
       AND COALESCE((
         SELECT u.background_pending FROM turns u WHERE u.thread_id = r.responder

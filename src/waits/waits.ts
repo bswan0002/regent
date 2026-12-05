@@ -51,6 +51,15 @@ export interface WaitRow {
 export const waitById = (sql: SqlClient.SqlClient, waitId: string) =>
   sql<WaitRow>`SELECT * FROM waits WHERE wait_id = ${waitId}`.pipe(Effect.map((rows) => rows[0]));
 
+/**
+ * Whether the Thread has a wait still running (#714). A pending wait holds the Thread's Reply,
+ * as an open outgoing Request does, and an otherwise idle Thread with one is `waiting`.
+ */
+export const hasPendingWait = (sql: SqlClient.SqlClient, threadId: string) =>
+  sql`SELECT 1 FROM waits WHERE thread_id = ${threadId} AND ended_at IS NULL LIMIT 1`.pipe(
+    Effect.map((rows) => rows.length > 0),
+  );
+
 export const commandOf = (row: WaitRow): ReadonlyArray<string> =>
   JSON.parse(row.command_json) as ReadonlyArray<string>;
 
