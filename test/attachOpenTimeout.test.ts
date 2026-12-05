@@ -8,9 +8,10 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { AttachClaimable } from "../src/attach/operations.ts";
+import { AttachClaimable, AttachInstructions } from "../src/attach/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { looseCommand } from "./harness.ts";
 
@@ -103,7 +104,7 @@ describe("an attach's open timeout", () => {
       const {
         thread,
         wrapper,
-        world: { regent, verbs, drain },
+        world: { regent, verbs, drain, subscribe },
       } = yield* claimedNotStarted;
       yield* TestClock.adjust(OPEN_TIMEOUT);
       yield* drain();
@@ -111,8 +112,14 @@ describe("an attach's open timeout", () => {
       const archiving = yield* verbs.human
         .archive({ thread: { ref: thread.id } })
         .pipe(Effect.forkScoped);
-      // The wrapper hears the archive's close before its TUI has started.
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      // The archive closes the attach before its TUI has started, and says so to its wrapper.
+      expect(
+        yield* subscribe(AttachInstructions, {
+          threadId: thread.id,
+          attachId: wrapper.attachId,
+          token: wrapper.env.REGENT_TOKEN,
+        }).pipe(Stream.runHead),
+      ).toEqual(Option.some({ instruction: "close" }));
       const closing = yield* regent.show(thread.id);
       expect(closing.archivedAt).toBeNull();
       expect(closing.attach).toMatchObject({ status: "opening", closingBy: "human" });
@@ -122,6 +129,7 @@ describe("an attach's open timeout", () => {
 
       // The late TUI starts, is closed, and its exit detaches the Thread.
       yield* wrapper.started;
+      yield* wrapper.closed;
       expect((yield* regent.show(thread.id)).archivedAt).toBeNull();
       yield* wrapper.exited(0);
       const { archived, detached } = yield* Fiber.join(archiving);

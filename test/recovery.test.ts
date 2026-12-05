@@ -312,16 +312,8 @@ describe("a daemon that crashed", () => {
       expect(kept.attach).toMatchObject({ status: "opening" });
       expect(kept.lease).toMatchObject({ holder: "attached", pid: process.pid });
       // Its TUI starts on the new daemon, as the wrapper reports it there.
-      yield* next.world.dispatch(
-        "attach.started",
-        {
-          attachId: wrapper.attachId,
-          token: wrapper.env.REGENT_TOKEN,
-          pid: process.pid,
-          processStart: processStart(process.pid)!,
-        },
-        thread.id,
-      );
+      expect(next.world.socketPath).toBe(daemons.first.world.socketPath);
+      expect(yield* wrapper.started).toMatchObject({ replayed: false });
       yield* next.world.drain();
       expect((yield* next.world.regent.show(thread.id)).attach).toMatchObject({
         status: "running",

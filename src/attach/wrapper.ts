@@ -37,15 +37,20 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import type { ConnectionLost, DaemonUnreachable, HandshakeRejected } from "../client/Connection.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
-import { connectOrStart } from "../client/ensureDaemon.ts";
+import {
+  connectOrStart,
+  type DaemonRestartBlocked,
+  type DaemonStartFailed,
+} from "../client/ensureDaemon.ts";
 import * as Verbs from "../client/Verbs.ts";
 import { paneEnv } from "../env.ts";
 import { launchEnv } from "../headless/launchEnv.ts";
 import { newToken } from "../headless/launchToken.ts";
 import { ThreadPeek } from "../headless/operations.ts";
 import { processStart } from "../headless/processIdentity.ts";
-import type { StatePaths } from "../paths.ts";
+import type { SocketPathTooLong, StatePaths } from "../paths.ts";
 import {
   AttachCancel,
   AttachClaimable,
@@ -310,15 +315,24 @@ export const claimHere = (
     Effect.flatMap((attach) => claimAsked(daemon, threadId, attach, options.block)),
   );
 
-interface RunningTui {
+/** A TUI the wrapper started. */
+export interface RunningTui {
   readonly pid: number;
-  readonly exited: Promise<TuiExit>;
+  /** The lease holds it with the pid (`processIdentity.ts`). */
+  readonly processStart: string;
+  readonly exited: Effect.Effect<TuiExit>;
   /** Hangs the TUI up, as closing its Rex block would, and kills it if it outlasts the grace. */
   readonly close: Effect.Effect<void>;
 }
 
+/** `runChild`, or a test's fake TUI. */
+export type TuiRunner = (
+  launch: WrapperLaunch,
+  env: Record<string, string>,
+) => Effect.Effect<RunningTui, WrapperFailed>;
+
 /** Runs the TUI with an inherited terminal and resolves on its exit. */
-const runChild = (launch: WrapperLaunch, env: Record<string, string>) =>
+const runChild: TuiRunner = (launch, env) =>
   Effect.callback<RunningTui, WrapperFailed>((resume) => {
     // Closing the Rex block hangs up the terminal. The TUI exits on it; the wrapper must
     // outlive the TUI to report its exit. The TUI reads Ctrl+C from the terminal itself.
@@ -344,12 +358,46 @@ const runChild = (launch: WrapperLaunch, env: Record<string, string>) =>
       Effect.andThen(Effect.sleep(CLOSE_GRACE)),
       Effect.andThen(signal("SIGKILL")),
     );
-    child.once("spawn", () => resume(Effect.succeed({ pid: child.pid!, exited, close })));
+    child.once("spawn", () =>
+      resume(
+        Effect.succeed({
+          pid: child.pid!,
+          processStart: processStart(child.pid!) ?? "",
+          exited: Effect.promise(() => exited),
+          close,
+        }),
+      ),
+    );
     // The TUI is the terminal's: signals other than SIGTERM reach it through the tty. runMain
     // listens for SIGTERM throughout, so one that arrives before this line is handled after it;
-    // this runs, rather than runMain exiting first, because `runTui` is uninterruptible (#209).
+    // this runs, rather than runMain exiting first, because `attachHere` is uninterruptible (#209).
     process.on("SIGTERM", () => child.kill("SIGTERM"));
   });
+
+type ConnectError =
+  | DaemonStartFailed
+  | DaemonRestartBlocked
+  | SocketPathTooLong
+  | DaemonUnreachable
+  | HandshakeRejected
+  | ConnectionLost;
+
+/** How the wrapper reaches the daemon: the CLI's socket, or a test's. */
+export interface TuiConnection {
+  /** The socket the TUI's launch env names. */
+  readonly socket: string;
+  /** A connection to report on, starting the daemon if it is gone (`connectOrStart`). */
+  readonly report: Effect.Effect<DaemonClient.DaemonClient, ConnectError, Scope.Scope>;
+  /** A connection to listen for instructions on. It never starts a daemon. */
+  readonly listen: Effect.Effect<DaemonClient.DaemonClient, ConnectError, Scope.Scope>;
+}
+
+/** The CLI's connection: the daemon at `paths`. */
+const cliConnection = (paths: StatePaths): TuiConnection => ({
+  socket: paths.socket,
+  report: connectOrStart(paths, { client: "wrapper" }),
+  listen: DaemonClient.connect(paths.socket, { client: "wrapper" }),
+});
 
 /** The listen for instructions ended without one: the daemon went away or ended the stream. */
 class NotListening extends Schema.TaggedError<NotListening>()("NotListening", {}) {}
@@ -359,10 +407,10 @@ class NotListening extends Schema.TaggedError<NotListening>()("NotListening", {}
  * it does, or that the attach is over. A daemon that is gone, or restarts, is listened to again
  * once it is back; this never starts one.
  */
-const listenForClose = (paths: StatePaths, claimed: Claimed, tui: RunningTui) =>
+const listenForClose = (connection: TuiConnection, claimed: Claimed, tui: RunningTui) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const daemon = yield* DaemonClient.connect(paths.socket, { client: "wrapper" });
+      const daemon = yield* connection.listen;
       const first = yield* daemon
         .subscribe(AttachInstructions, {
           threadId: claimed.threadId,
@@ -392,15 +440,23 @@ const listenForClose = (paths: StatePaths, claimed: Claimed, tui: RunningTui) =>
 /**
  * Runs the claimed attach's TUI to its exit, reporting its start and its exit.
  *
- * Uninterruptible: `NodeRuntime.runMain` interrupts the CLI on SIGTERM or SIGINT, which would end
- * the wrapper before its TUI and leave the Thread attached (#209). The wrapper passes SIGTERM on
- * instead, and a pending interrupt ends the CLI only once the exit is reported. A TUI that
- * ignores SIGTERM keeps the wrapper waiting; SIGKILL to the TUI ends both.
+ * Call it uninterruptibly, as `attachHere` does: `NodeRuntime.runMain` interrupts the CLI on
+ * SIGTERM or SIGINT, which would end the wrapper before its TUI and leave the Thread attached
+ * (#209). The wrapper passes SIGTERM on instead, and a pending interrupt ends the CLI only once
+ * the exit is reported. A TUI that ignores SIGTERM keeps the wrapper waiting; SIGKILL to the TUI
+ * ends both. A test interrupts it to end it.
  */
-const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed: Claimed) {
+export const runTui = Effect.fn("wrapper.runTui")(function* (
+  claimed: Claimed,
+  connection: TuiConnection,
+  runTuiChild: TuiRunner,
+) {
   let held:
     | { readonly daemon: DaemonClient.DaemonClient; readonly scope: Scope.Closeable }
     | undefined;
+  yield* Effect.addFinalizer(() =>
+    held === undefined ? Effect.void : Scope.close(held.scope, Exit.void),
+  );
   /** Reports to the daemon as this attach: `send` adds its id and token. */
   const report = Effect.fn("wrapper.report")(function* <A>(
     type: string,
@@ -412,7 +468,7 @@ const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed
   ) {
     if (held === undefined) {
       const scope = yield* Scope.make();
-      const daemon = yield* connectOrStart(paths, { client: "wrapper" }).pipe(
+      const daemon = yield* connection.report.pipe(
         Scope.provide(scope),
         Effect.onError(() => Scope.close(scope, Exit.void)),
       );
@@ -438,7 +494,7 @@ const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed
 
   const env = launchEnv({
     threadId: claimed.threadId,
-    socketPath: paths.socket,
+    socketPath: connection.socket,
     token: claimed.token,
     headless: false,
     thread: claimed.env.env,
@@ -447,11 +503,11 @@ const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed
     // TUI's own. Nothing else of it is: not its PATH, which in a layout's pane is Rex's (#497).
     pane: paneEnv(process.env),
   });
-  const child = yield* runChild(claimed.launch, env);
+  const child = yield* runTuiChild(claimed.launch, env);
   yield* report(AttachStarted.name, (daemon, proof, options) =>
     daemon.dispatch(
       AttachStarted,
-      { ...proof, pid: child.pid, processStart: processStart(child.pid) ?? "" },
+      { ...proof, pid: child.pid, processStart: child.processStart },
       options,
     ),
   ).pipe(
@@ -463,12 +519,13 @@ const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed
     ),
   );
   const listening = yield* Scope.make();
-  yield* listenForClose(paths, claimed, child).pipe(
+  yield* Effect.addFinalizer(() => Scope.close(listening, Exit.void));
+  yield* listenForClose(connection, claimed, child).pipe(
     // It listens until the TUI exits, and closing `listening` must be able to end it.
     Effect.interruptible,
     Effect.forkIn(listening),
   );
-  const exit = yield* Effect.promise(() => child.exited);
+  const exit = yield* child.exited;
   yield* Scope.close(listening, Exit.void);
 
   // Retried, starting the daemon if it is gone: the Thread must not stay attached.
@@ -489,9 +546,8 @@ const runTui = Effect.fn("wrapper.runTui")(function* (paths: StatePaths, claimed
     }
     yield* Effect.sleep(Duration.seconds(attempt));
   }
-  if (held !== undefined) yield* Scope.close(held.scope, Exit.void);
   return exit;
-}, Effect.uninterruptible);
+}, Effect.scoped);
 
 /**
  * `regent attach --here`: waits for the handoff in the pane, then runs the TUI there. Uninterruptible,
@@ -507,6 +563,6 @@ export const attachHere = Effect.fn("wrapper.attachHere")(function* (
 ) {
   const claimed = yield* claimAsked(daemon, threadId, attach, block, { pane: true });
   if (claimed._tag !== "Claimed") return claimed;
-  const exit = yield* runTui(paths, claimed);
+  const exit = yield* runTui(claimed, cliConnection(paths), runChild);
   return { _tag: "Exited" as const, exit };
 }, Effect.uninterruptible);

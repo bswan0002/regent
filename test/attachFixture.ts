@@ -1,14 +1,13 @@
 /**
  * Attach scenario (ticket #9): one project (alpha) of one harness, pi by default, on a fake
- * driver, with helpers that play `regent attach --here` over the socket (its real client half,
- * `claimHere`) and run regent's real pi extension in a fake pi. The TUI command lines are the
- * registry entries' own.
+ * driver, with helpers that play `regent attach --here` over the socket (the real wrapper's
+ * `claimHere` and `runTui`, around a fake TUI, #735) and run regent's real pi extension in a fake
+ * pi. The TUI command lines are the registry entries' own.
  */
 import { expect } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import {
   makeExtension,
@@ -18,14 +17,25 @@ import {
   type PiTool,
 } from "../src/adapters/pi/extension.ts";
 import type { LayoutRequest } from "../src/attach/Layout.ts";
-import { type Claimed, claimHere, type ClaimOptions } from "../src/attach/wrapper.ts";
+import { AttachExited, AttachStarted } from "../src/attach/operations.ts";
+import {
+  type Claimed,
+  claimHere,
+  type ClaimOptions,
+  type RunningTui,
+  runTui,
+  type TuiConnection,
+  type TuiExit,
+} from "../src/attach/wrapper.ts";
+import * as DaemonClient from "../src/client/DaemonClient.ts";
 import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
 import { single } from "./delegateFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
+import type { Rejection } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
-import { makeWorld, nextCommandId, type WorldOptions } from "./world.ts";
+import { makeWorld, type WorldOptions } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
@@ -160,6 +170,99 @@ const makeFakePi = (sessionFile: string, model = "fake/tui-default") => {
   };
 };
 
+/** A report's reply, the error frame of a refusal, or how the call failed short of a reply. */
+export type ReportReply =
+  | DaemonClient.Reply<unknown>
+  | Rejection
+  | { readonly failed: DaemonClient.CallError };
+
+/** A reply or refusal; a report that failed short of either fails the test loudly. */
+const answered = (reply: ReportReply | undefined) =>
+  reply === undefined
+    ? Effect.die(new Error("The wrapper made no such report."))
+    : "failed" in reply
+      ? Effect.die(new Error(`The wrapper's report failed: ${reply.failed.message}`))
+      : Effect.succeed(reply);
+
+/**
+ * A fake TUI for the real wrapper's `runTui`: the test starts it as the pid it picks, and ends
+ * it; `closed` resolves once the wrapper has closed it, as it does on `regent detach`.
+ */
+export const makeFakeTui = () => {
+  const spawned = Deferred.makeUnsafe<{ readonly pid: number; readonly processStart: string }>();
+  const exit = Deferred.makeUnsafe<TuiExit>();
+  const closed = Deferred.makeUnsafe<void>();
+  return {
+    run: (): Effect.Effect<RunningTui> =>
+      Deferred.await(spawned).pipe(
+        Effect.map((started) => ({
+          ...started,
+          exited: Deferred.await(exit),
+          close: Deferred.succeed(closed, undefined).pipe(Effect.asVoid),
+        })),
+      ),
+    start: (pid: number, processStart: string) =>
+      Deferred.succeed(spawned, { pid, processStart }).pipe(Effect.asVoid),
+    get started() {
+      return Deferred.isDoneUnsafe(spawned);
+    },
+    exit: (tuiExit: TuiExit) => Deferred.succeed(exit, tuiExit).pipe(Effect.asVoid),
+    closed: Deferred.await(closed),
+  };
+};
+
+/**
+ * The wrapper's connection to the test's daemon, which keeps each report's reply by its
+ * operation's name. `wrap` changes each client it makes, such as to lose a report.
+ */
+export const recordingConnection = (
+  socketPath: string,
+  wrap: (client: DaemonClient.DaemonClient) => DaemonClient.DaemonClient = (client) => client,
+) => {
+  const replies = new Map<string, Array<ReportReply>>();
+  const waiters: Array<{ readonly ready: () => boolean; readonly done: Deferred.Deferred<void> }> =
+    [];
+  const recording = (client: DaemonClient.DaemonClient): DaemonClient.DaemonClient => ({
+    ...client,
+    dispatch: (operation, payload, options) =>
+      client.dispatchReply(operation, payload, options).pipe(
+        Effect.tapError((error) =>
+          record(
+            operation.name,
+            error._tag === "CallFailed" ? { error: error.error } : { failed: error },
+          ),
+        ),
+        Effect.tap((reply) => record(operation.name, reply)),
+        Effect.map((reply) => reply.result),
+      ),
+  });
+  const record = (name: string, reply: ReportReply) =>
+    Effect.sync(() => {
+      replies.set(name, [...(replies.get(name) ?? []), reply]);
+      for (const waiter of waiters.filter((waiter) => waiter.ready())) {
+        waiters.splice(waiters.indexOf(waiter), 1);
+        Deferred.doneUnsafe(waiter.done, Effect.void);
+      }
+    });
+  const connect = DaemonClient.connect(socketPath, { client: "wrapper" }).pipe(
+    Effect.map((client) => recording(wrap(client))),
+  );
+  const connection: TuiConnection = { socket: socketPath, report: connect, listen: connect };
+  return {
+    connection,
+    replies: (name: string) => replies.get(name) ?? [],
+    /** Resolves to the reply to the first report of `name`, once it has one. */
+    first: (name: string) =>
+      Effect.suspend(() => {
+        const ready = () => (replies.get(name)?.length ?? 0) > 0;
+        if (ready()) return Effect.void;
+        const done = Deferred.makeUnsafe<void>();
+        waiters.push({ ready, done });
+        return Deferred.await(done);
+      }).pipe(Effect.map(() => replies.get(name)![0]!)),
+  };
+};
+
 /**
  * World options pass through as they are, but for those the scenario sets: the project file, the
  * drivers, and the harness's fake driver options, which are `driver`.
@@ -239,70 +342,66 @@ export const setupAttach = ({
 
     /**
      * Plays `regent attach <thread> --here` in a terminal: `ready` claims the Thread's attach
-     * (the one a layout started, or its own) and reports the wrapper ready; the rest report as
-     * this attach.
+     * (the one a layout started, or its own) through the real `claimHere`, then runs the real
+     * wrapper's `runTui` around a fake TUI, which `started` starts and `exited` ends. The
+     * wrapper's own reports reach the daemon over its own socket.
      */
     const here = (threadId: string, options: ClaimOptions = {}) => {
       let claimed: Claimed | undefined;
-      const me = { pid: process.pid, processStart: processStart(process.pid)! };
+      let running: Fiber.Fiber<TuiExit> | undefined;
+      const tui = makeFakeTui();
+      const reports = recordingConnection(world.socketPath);
       const proof = () => {
         if (claimed === undefined) throw new Error("The wrapper has not claimed the attach yet.");
         return { attachId: claimed.attachId, token: claimed.token };
       };
-      const commandId = (type: string) => `${type}:${claimed!.attachId}:${nextCommandId()}`;
+      /** Runs the wrapper's TUI half until the test's scope ends. */
+      const run = (outcome: Claimed) =>
+        Effect.gen(function* () {
+          claimed = outcome;
+          running = yield* runTui(outcome, reports.connection, tui.run).pipe(
+            Effect.orDie,
+            Effect.forkScoped,
+          );
+        });
+      /** Starts the fake TUI as `pid`, and resolves to the wrapper's start report's reply. */
+      const start = (pid: number, processStart: string) =>
+        Effect.suspend(() => {
+          if (running === undefined) throw new Error("The wrapper has not claimed the attach yet.");
+          return tui
+            .start(pid, processStart)
+            .pipe(Effect.andThen(reports.first(AttachStarted.name)), Effect.flatMap(answered));
+        });
       return {
         /** Claims the attach: the launch, or the result when it is attached elsewhere. */
         claim: claimHere(world.client, threadId, { block: "block:test", ...options }).pipe(
-          Effect.tap((outcome) =>
-            Effect.sync(() => {
-              if (outcome._tag === "Claimed") claimed = outcome;
-            }),
-          ),
+          Effect.tap((outcome) => (outcome._tag === "Claimed" ? run(outcome) : Effect.void)),
         ),
         ready: (block = "block:test") =>
           claimHere(world.client, threadId, { ...options, block }).pipe(
             Effect.flatMap((outcome) =>
               outcome._tag === "Claimed"
-                ? Effect.sync(() => {
-                    claimed = outcome;
-                    return outcome.launch;
-                  })
+                ? run(outcome).pipe(Effect.as(outcome.launch))
                 : Effect.die(new Error(`Attached elsewhere: ${outcome.attach.outcome}`)),
             ),
           ),
-        started: Effect.suspend(() =>
-          world.dispatchReply(
-            "attach.started",
-            { ...proof(), ...me },
-            threadId,
-            commandId("attach.started"),
-          ),
-        ),
-        /** Reports a TUI pid of its own choosing, such as one that is not running. */
-        startedAs: (pid: number, start: string) =>
-          Effect.suspend(() =>
-            world.dispatchReply(
-              "attach.started",
-              { ...proof(), pid, processStart: start },
-              threadId,
-              commandId("attach.started"),
-            ),
-          ),
+        /** The TUI starts, as this process, and the wrapper reports it: its reply. */
+        started: Effect.suspend(() => start(process.pid, processStart(process.pid)!)),
+        /** The TUI starts as a pid of the test's choosing, such as one that is not running. */
+        startedAs: (pid: number, processStart: string) => start(pid, processStart),
+        /** The TUI exits, and the wrapper reports it: the reply to its last exit report. */
         exited: (code = 0) =>
-          Effect.suspend(() =>
-            world.dispatchReply(
-              "attach.exited",
-              { ...proof(), code, signal: null },
-              threadId,
-              commandId("attach.exited"),
-            ),
-          ),
-        /** The daemon's next instruction to this wrapper, as `regent attach --here` listens for it. */
-        instruction: Effect.suspend(() =>
-          world
-            .subscribe("attach.instructions", { threadId, ...proof() })
-            .pipe(Stream.runHead, Effect.map(Option.getOrThrow)),
-        ),
+          Effect.suspend(() => {
+            if (running === undefined || !tui.started) {
+              throw new Error("The fake TUI has not started, so it cannot exit.");
+            }
+            return tui.exit({ code, signal: null }).pipe(
+              Effect.andThen(Fiber.join(running)),
+              Effect.flatMap(() => answered(reports.replies(AttachExited.name).at(-1))),
+            );
+          }),
+        /** Resolves once the wrapper has closed the TUI, as it does on `regent detach`. */
+        closed: tui.closed,
         get attachId() {
           return proof().attachId;
         },

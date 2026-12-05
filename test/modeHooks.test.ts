@@ -58,7 +58,7 @@ describe("the mode hooks", () => {
       });
 
       yield* verbs.human.detach({ thread: { ref: thread.id } });
-      yield* terminal.instruction;
+      yield* terminal.closed;
       yield* terminal.exited(129);
       const detached = yield* hooks.next;
       expect(detached.payload).toMatchObject({
@@ -170,7 +170,7 @@ describe("the mode hooks", () => {
       yield* wrapper.ready();
       yield* wrapper.started;
       // post-create's hook attached it (depth 1); post-attach's hook closes it (depth 2).
-      expect(yield* wrapper.instruction).toEqual({ instruction: "close" });
+      yield* wrapper.closed;
       yield* wrapper.exited(129);
       yield* fixture.world.drain();
       const runs = fixture.world.hooks.runs;
@@ -407,7 +407,7 @@ describe("the follow-the-parent recipe", () => {
 
       // The user closes the parent: the child closes too, and its turn continues headless.
       yield* parentTui.wrapper.exited(0);
-      expect(yield* childTui.instruction).toEqual({ instruction: "close" });
+      yield* childTui.closed;
       yield* childTui.exited(129);
       yield* drain();
       expect((yield* regent.show(child.id)).mode).toBe("headless");
@@ -439,7 +439,7 @@ describe("the follow-the-parent recipe", () => {
       );
       yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
       yield* pi.settles();
-      expect(yield* childTui.instruction).toEqual({ instruction: "close" });
+      yield* childTui.closed;
       yield* childTui.exited(129);
       yield* drain();
       expect((yield* regent.show(child.id)).mode).toBe("headless");
