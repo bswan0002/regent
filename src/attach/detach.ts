@@ -145,6 +145,14 @@ export const resumeDetached = Effect.fn("resumeDetached")(function* (
   const { inbox, continuations } = kit;
   // Attached again before the verdict: the new attach's TUI has the session.
   if ((yield* kit.decisions.anyAttachment(threadId)) !== undefined) return {};
+  // Archived while its TUI was open: a failed workspace closed it (#651). Nothing goes back to
+  // headless, as the archive ended its Requests and Messages.
+  const thread = yield* kit.decisions.threadById(threadId);
+  if (thread === undefined || thread.archived_at !== null) {
+    return {
+      result: { outcome: "idle" satisfies DetachOutcome },
+    } satisfies Decision<typeof DetachResult.Type>;
+  }
   if (plan.humanStopped) {
     yield* stage(yield* inbox.hold(threadId));
     return {

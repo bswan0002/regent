@@ -24,9 +24,13 @@ export const ATTACH_HURRY = "attach.hurry";
 export const ATTACH_CANCEL = "attach.cancel";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
-/** Who asked for an attach: the user, an agent attaching its own descendant, or a hook by name. */
+/**
+ * Who asked for an attach, or for its end: the user, an agent acting on its own descendant, a hook
+ * by name, or the Daemon, which closes a TUI only when a workspace that could not be made archives
+ * the Thread under it (#651).
+ */
 export const RequestedBy = Schema.Union([
-  Schema.Literals(["human", "agent"]),
+  Schema.Literals(["human", "agent", "daemon"]),
   Schema.TemplateLiteral(["hook:", Schema.String]),
 ]);
 export type RequestedBy = typeof RequestedBy.Type;
