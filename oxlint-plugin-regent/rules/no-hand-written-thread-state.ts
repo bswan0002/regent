@@ -21,7 +21,7 @@ const isNullish = (node: ESTree.Node): boolean =>
       (expression.type === "UnaryExpression" && expression.operator === "void"),
   });
 
-/** A member, or a destructured binding, named for one of the times. */
+/** A member named for one of the times, or a variable so named, such as a destructured one. */
 const isTime = (node: ESTree.Node): boolean =>
   Option.match(unwrapExpression(node), {
     onNone: () => false,

@@ -19,7 +19,10 @@ const oxlintBin = NodeModule.createRequire(
 
 const OxlintReport = Schema.fromJsonString(
   Schema.Struct({
-    diagnostics: Schema.Array(Schema.Struct({ code: Schema.String })),
+    // A directive oxlint reports as unused has no code, only its message.
+    diagnostics: Schema.Array(
+      Schema.Struct({ code: Schema.optionalKey(Schema.String), message: Schema.String }),
+    ),
   }),
 );
 const decodeOxlintReport = Schema.decodeUnknownEffect(OxlintReport);
@@ -35,7 +38,7 @@ const collectText = <E>(stream: Stream.Stream<Uint8Array, E>) =>
   );
 
 it.layer(NodeServices.layer)("oxlint-plugin-regent", (it) => {
-  it.effect("loads in oxlint with every rule registered under regent/", () =>
+  it.effect("loads in oxlint with every rule under regent/, in config and directives", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
@@ -58,7 +61,9 @@ it.layer(NodeServices.layer)("oxlint-plugin-regent", (it) => {
           rules: Object.fromEntries(ruleNames.map((name) => [`regent/${name}`, "error"])),
         }),
       );
-      // The second statement's directive names a rule as `regent/<rule>`, which suppresses it.
+      // The second statement's directive names a rule as `regent/<rule>`. It suppresses the rule,
+      // or oxlint reports it unused. RuleTester ignores directives, so this is where a suppressed
+      // site is checked.
       yield* fs.writeFileString(
         fixturePath,
         [
@@ -77,6 +82,7 @@ it.layer(NodeServices.layer)("oxlint-plugin-regent", (it) => {
           configPath,
           "--format",
           "json",
+          "--report-unused-disable-directives-severity=error",
           fixturePath,
         ]),
       );
@@ -91,7 +97,9 @@ it.layer(NodeServices.layer)("oxlint-plugin-regent", (it) => {
       assert.match(stdout, /^\s*\{/, output);
       const report = yield* decodeOxlintReport(stdout);
       assert.deepStrictEqual(
-        report.diagnostics.filter((d) => d.code.startsWith("regent(")).map((d) => d.code),
+        report.diagnostics
+          .map((d) => d.code ?? d.message)
+          .filter((code) => code.startsWith("regent(") || code.startsWith("Unused")),
         ["regent(no-em-dash-copy)"],
       );
     }).pipe(Effect.scoped),
