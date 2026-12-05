@@ -87,7 +87,7 @@ describe("Attach", () => {
         idleThread,
         wrapperFor,
         loadExtension,
-        world: { layout, regent, verbs },
+        world: { layout, regent, verbs, drain },
       } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* verbs.human.attach({ thread: { ref: thread.id } });
@@ -107,6 +107,10 @@ describe("Attach", () => {
         regent.show(thread.id),
         (detail) => detail.attach?.adapter === true,
       );
+      // The user types before the start is recorded: pi, which regent steers, takes what waits
+      // all the same, queued behind that turn.
+      yield* pi.humanTypes;
+      yield* drain();
       expect(pi.sent).toEqual([]);
 
       yield* wrapper.started;

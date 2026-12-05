@@ -254,8 +254,14 @@ describe("the Wake budget", () => {
         body: "queued",
         status: "pending",
       });
+      // pi takes the steer, and runs it as its next turn; that turn's end delivers what waited.
       yield* fake.releaseWrites;
       yield* drain();
+      yield* processB.startTurn;
+      yield* processB.endTurn("completed");
+      yield* processB.handled;
+      yield* drain();
+      expect(processB.prompts.at(-1)).toMatch(/queued$/);
     }).pipe(Effect.scoped),
   );
 

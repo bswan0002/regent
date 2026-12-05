@@ -145,10 +145,12 @@ describe("the attach layout runs at once", () => {
       yield* drain();
       expect(process.prompts).toHaveLength(2);
       expect(process.prompts[1]).toMatch(/Then report back\./);
+      // The turn's end has nothing left to deliver.
       yield* process.activity({ kind: "tool-ended", tool: "bash", isError: false });
       yield* process.endTurn("completed", "The run passed.");
       yield* process.handled;
       yield* drain();
+      expect(process.prompts).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
 

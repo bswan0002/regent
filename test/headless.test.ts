@@ -87,6 +87,27 @@ const setup = (
   wrapEngine?: (engine: EngineHandle) => EngineHandle,
 ) => boot({ driver, probes, ...(wrapEngine === undefined ? {} : { wrapEngine }) });
 
+/** A Thread whose process is in the turn the user's first Message, "Start.", started. */
+const inTurn = Effect.gen(function* () {
+  const fixture = yield* setup();
+  const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+  yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Start." });
+  yield* fixture.drain();
+  const process = fixture.fake.latest;
+  yield* process.startTurn;
+  yield* process.handled;
+  return { ...fixture, thread, process };
+});
+
+/** A Thread whose process is idle after that turn. */
+const afterTurn = Effect.gen(function* () {
+  const fixture = yield* inTurn;
+  yield* fixture.process.endTurn("completed");
+  yield* fixture.process.handled;
+  yield* fixture.drain();
+  return fixture;
+});
+
 describe("a headless pi Thread", () => {
   it.effect("is created with a first Message and runs its first turn headless", () =>
     Effect.gen(function* () {
@@ -357,13 +378,7 @@ describe("a headless pi Thread", () => {
     "leaves Messages queued behind a delivery that failed mid-turn for the turn's end",
     () =>
       Effect.gen(function* () {
-        const { fake, verbs, drain } = yield* setup();
-        const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
-        yield* verbs.human.send({ to: { ref: thread.id }, body: "Start." });
-        yield* drain();
-        const process = fake.latest;
-        yield* process.startTurn;
-        yield* process.handled;
+        const { fake, verbs, drain, thread, process } = yield* inTurn;
         // Exactly the steer's five attempts fail.
         fake.failNextWrites(5, "before-send");
         yield* verbs.human.send({ to: { ref: thread.id }, body: "Doomed.", mode: "steer" });
@@ -383,15 +398,7 @@ describe("a headless pi Thread", () => {
 
   it.effect("leaves what waits for the end of a turn that opened before pi handled a prompt", () =>
     Effect.gen(function* () {
-      const { fake, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.human.send({ to: { ref: thread.id }, body: "Start." });
-      yield* drain();
-      const process = fake.latest;
-      yield* process.startTurn;
-      yield* process.endTurn("completed");
-      yield* process.handled;
-      yield* drain();
+      const { fake, verbs, drain, thread, process } = yield* afterTurn;
 
       // An extension consumes the prompt, and pi answers only after a turn of its own opened.
       process.handlesPrompts = true;
@@ -417,15 +424,7 @@ describe("a headless pi Thread", () => {
 
   it.effect("delivers a prompt pi dropped unread while idle again at once, with what waited", () =>
     Effect.gen(function* () {
-      const { fake, verbs, drain } = yield* setup();
-      const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
-      yield* verbs.human.send({ to: { ref: thread.id }, body: "Start." });
-      yield* drain();
-      const process = fake.latest;
-      yield* process.startTurn;
-      yield* process.endTurn("completed");
-      yield* process.handled;
-      yield* drain();
+      const { verbs, drain, thread, process } = yield* afterTurn;
       yield* verbs.human.send({ to: { ref: thread.id }, body: "First." });
       yield* drain();
       expect(process.prompts).toEqual(["Start.", "First."]);
