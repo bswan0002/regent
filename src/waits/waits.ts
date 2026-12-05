@@ -3,12 +3,14 @@
  * command regent runs for a Thread until it exits; its end wakes the Thread with a Message
  * regent composes (`endingText`).
  */
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { eventDefinition } from "../engine/Event.ts";
 import type { NewEffect } from "../engine/Module.ts";
+import type { PendingWait } from "./operations.ts";
 
 /** How a wait ended, as its end records it. */
 export const WaitEnding = Schema.Union([
@@ -90,11 +92,21 @@ export const hasPendingWait = (
 export const pendingWaits = (
   sql: SqlClient.SqlClient,
   threadId: string,
-): Effect.Effect<ReadonlyArray<WaitRow>, SqlError> =>
+): Effect.Effect<ReadonlyArray<PendingWait>, SqlError> =>
   sql<WaitRow>`
     SELECT * FROM waits WHERE thread_id = ${threadId} AND ended_at IS NULL
     ORDER BY started_at, rowid
-  `;
+  `.pipe(
+    Effect.map((rows) =>
+      rows.map((row) => ({
+        id: row.wait_id,
+        command: commandOf(row),
+        startedAt: DateTime.formatIso(DateTime.makeUnsafe(row.started_at)),
+        timeoutMs: row.timeout_ms,
+        logPath: row.log_path,
+      })),
+    ),
+  );
 
 /** Every wait id starts with it, and no Request or batch id does, so `regent_cancel` tells them apart. */
 export const WAIT_ID_PREFIX = "wait-";

@@ -128,7 +128,7 @@ import * as Phase from "../attach/phase.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { refuseUnlessDescendant } from "./tree.ts";
 import type { PendingWait } from "../waits/operations.ts";
-import { commandOf, isWaitSender, pendingWaits, waitIdOfSender } from "../waits/waits.ts";
+import { isWaitSender, pendingWaits, waitIdOfSender } from "../waits/waits.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { attachedAgentBlock } from "../attach/agentAttach.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
@@ -598,13 +598,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       attentionCount: attention.reduce((sum, row) => sum + row.count, 0),
       attentionKinds: attention.map((row) => row.kind),
       wakeBudgetLeft: yield* WakeBudget.left(sql, threadId, settings.wakeBudget),
-      waits: (yield* pendingWaits(sql, threadId)).map((wait): PendingWait => ({
-        id: wait.wait_id,
-        command: commandOf(wait),
-        startedAt: iso(wait.started_at)!,
-        timeoutMs: wait.timeout_ms,
-        logPath: wait.log_path,
-      })),
+      waits: yield* pendingWaits(sql, threadId),
     } satisfies Runtime;
   });
 

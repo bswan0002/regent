@@ -8,7 +8,7 @@ import { ageOf } from "../fleet/age.ts";
 import { isArchived, isSettled } from "../fleet/scope.ts";
 import type { TurnState } from "../headless/readModel.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
-import { commandLine } from "../waits/waits.ts";
+import { commandLine, durationText } from "../waits/waits.ts";
 import type { FleetSelected } from "./bindings.ts";
 import { attachStatusOf, type FleetThread, type SettledRow } from "./fleetModel.ts";
 import { clipLine, flat, type Line, seg, wrapLine } from "./line.ts";
@@ -253,7 +253,10 @@ const threadPane = (
               [
                 seg(`${STATE_GLYPHS.waiting} `, STATE_ROLES.waiting),
                 seg(commandLine(wait.command)),
-                seg(` · ${ageOf(wait.startedAt, context.now)}`, "muted"),
+                seg(
+                  ` · ${ageOf(wait.startedAt, context.now)}${wait.timeoutMs === null ? "" : ` of ${durationText(wait.timeoutMs)}`}`,
+                  "muted",
+                ),
               ],
               1,
             ),

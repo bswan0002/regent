@@ -390,7 +390,7 @@ export const App = ({
    */
   const follow = (asked: Status, next: Status) =>
     setStatus((shown) => (next.kind === "err" || shown === asked || shown === null ? next : shown));
-  /** Runs an Inbox write, saying `doing` on the status line until it says how it went. */
+  /** Runs a write, saying `doing` on the status line until it says how it went. */
   const writing = (doing: string, write: () => Promise<Status>) => {
     const asked = busy(doing);
     setStatus(asked);
@@ -544,9 +544,7 @@ export const App = ({
     cancelWait: (thread) => {
       const [oldest] = thread.waits ?? [];
       if (oldest === undefined) return;
-      const asked = busy(`Cancelling ${thread.name}'s wait ${oldest.id}…`);
-      setStatus(asked);
-      void cancelWait(thread, oldest).then((result) => follow(asked, result));
+      writing(`Cancelling ${thread.name}'s wait ${oldest.id}…`, () => cancelWait(thread, oldest));
     },
     peek: (thread) => {
       const asked = busy(`Opening peek on ${thread.name}…`);

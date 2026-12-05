@@ -1575,7 +1575,7 @@ describe("regent tui", () => {
       const tui = yield* renderTui(world, { columns: 140 });
       yield* tui.renders("a's waits in its pane", () => tui.text().includes("gh run watch"));
       expect(tui.text()).toMatch(/WAITS {2}c cancels the oldest/);
-      expect(tui.text()).toMatch(/◐ gh pr checks 12 --watch · \d+[smhd]/);
+      expect(tui.text()).toMatch(/◐ gh pr checks 12 --watch · \d+[smhd] of 2h 0m/);
       expect(tui.footer()).toMatch(/c cancel/);
 
       yield* tui.press("c");

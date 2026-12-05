@@ -1045,11 +1045,18 @@ const waits = Effect.gen(function* () {
 
 /**
  * A wait's timeout (#718), for `regent show` and the TUI to display; its timer still ends it.
- * Null for a wait started before it was recorded.
+ * Null for a wait whose timer is gone.
  */
 const waitTimeouts = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ALTER TABLE waits ADD COLUMN timeout_ms INTEGER`;
+  // A pending wait's timer holds its timeout.
+  yield* sql`
+    UPDATE waits SET timeout_ms = (
+      SELECT json_extract(payload_json, '$.timeoutMs') FROM effect_outbox
+      WHERE effect_id = 'wait-timeout:' || waits.wait_id
+    )
+  `;
 });
 
 export const migrations = {
