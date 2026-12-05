@@ -196,16 +196,14 @@ export const makeAttachedRecovery = (options: AttachedRecoveryOptions) => {
         .map((f) => [f.threadId, f.attachId]),
     );
     if (generationByThread.size === 0) return [];
-    const sent = yield* sql<{
-      readonly thread_id: string;
-      readonly project: string;
-      readonly name: string;
-      readonly harness: string;
-      readonly delivery_id: string;
-      readonly sent_at: number;
-      readonly messages: number;
-      readonly sent_generation: string | null;
-    }>`
+    const sent = yield* sql<
+      Pick<ThreadRow, "thread_id" | "project" | "name" | "harness"> & {
+        readonly delivery_id: string;
+        readonly sent_at: number;
+        readonly messages: number;
+        readonly sent_generation: string | null;
+      }
+    >`
       SELECT d.thread_id, t.project, t.name, t.harness, d.delivery_id, d.sent_at,
         d.sent_generation,
         (SELECT COUNT(*) FROM messages m WHERE m.delivery_id = d.delivery_id) AS messages

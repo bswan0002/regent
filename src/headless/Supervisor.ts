@@ -243,7 +243,6 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const readModel = ReadModel.make(sql);
   const lock = yield* KeyedLock.make<string>();
   const live = new Map<string, Live>();
-  const threadRow = (threadId: string) => readThread(sql, threadId).pipe(Effect.orDie);
   const hubs = new Map<string, PubSub.PubSub<Activity>>();
 
   const hub = Effect.fn("Supervisor.hub")(function* (threadId: string) {
@@ -611,7 +610,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
    * interrupt (an archive cancelling the delivery) would orphan the process and its lease.
    */
   const start = Effect.fn("Supervisor.start")(function* (threadId: string) {
-    const thread = yield* threadRow(threadId);
+    const thread = yield* readThread(sql, threadId).pipe(Effect.orDie);
     if (!isLive(thread)) {
       return yield* new DriverError({ operation: "start", detail: "the Thread is archived" });
     }
