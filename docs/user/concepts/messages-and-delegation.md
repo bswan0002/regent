@@ -20,7 +20,17 @@ A busy Thread gets a Message by its delivery mode, which you pick with `regent s
 
 ## A Request expects a Reply
 
-A Request is a Message that asks for an answer, called a Reply. When the Thread that gets it has nothing outstanding, its final message becomes the Reply, and Regent delivers it to whoever asked.
+A Request is a Message that asks for an answer, called a Reply. The Thread serving it doesn't send the Reply: when its turn ends, its final message becomes the Reply, and Regent delivers it to whoever asked. Only a completed turn replies. A turn you started, an interrupted turn, or a failed turn doesn't.
+
+## Some work holds a Reply
+
+While a Thread waits on any of these, its turn ends without a Reply, and a later turn tries again:
+
+- an open Request it sent: a child it delegated to, or a question it asked
+- a Claude subagent still running
+- a Claude background subagent or task
+
+A background shell, a Claude Monitor, or a Message it sent itself with `--after` doesn't hold the Reply. So a Thread that ends its turn to wait on CI replies before CI finishes, with whatever it said last.
 
 A Request always ends: replied, failed, or cancelled, even if the Thread serving it dies. A Thread that can't do its task fails the Request itself with the `regent_fail` tool, and says why. A Request left open with nothing working on it raises an [attention item](./attention-and-inbox.md).
 
@@ -36,9 +46,7 @@ To delegate is to create a new Thread with only its task, and send it that task 
 
 ## A child can answer to another Thread
 
-A delegate can name any live Thread, in any [project](../reference/glossary.md#project), as the child's parent. The child is created in the parent's project, under its [roles](../reference/glossary.md#role) and limits. Its Reply goes to the parent, not to the Thread that delegated. The child's permission mode is no broader than the delegating agent's or its role's default.
-
-The parent gets a notice naming the child, who delegated it, and its task. It never wakes the parent, and comes with its next turn (Codex: its next Message).
+A delegate can name any live Thread, in any [project](../reference/glossary.md#project), as the child's parent. The child is created in the parent's project, under its [roles](../reference/glossary.md#role) and limits. Its Reply goes to the parent, not to the Thread that delegated.
 
 ## Several tasks make a batch
 
@@ -46,8 +54,6 @@ One delegate can hand out several tasks. Each gets its own child, and their Requ
 
 - `all`, the default, delivers them together once every child has ended. The parent wakes once, or you get one inbox Message.
 - `each` delivers each Reply as it comes.
-
-Every Request in a batch ends, so an `all` batch never waits forever.
 
 ## A child can ask a question
 
