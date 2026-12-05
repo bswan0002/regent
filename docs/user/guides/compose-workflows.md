@@ -106,7 +106,7 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. I
 
 <<< @/examples/roles/implementor.toml
 
-`regent delegate-to` finds the project's orchestrator, creates it if there is none, and delegates with it as the [parent](../concepts/messages-and-delegation.md#a-child-can-answer-to-another-thread). Copy `docs/user/examples/bin/regent-delegate-to` to a directory on the PATH your shell profile sets, so your agents find it too:
+`regent delegate-to` finds the project's orchestrator, creates it if there is none, and delegates with it as the [parent](../concepts/delegation.md#a-child-can-answer-to-another-thread). Copy `docs/user/examples/bin/regent-delegate-to` to a directory on the PATH your shell profile sets, so your agents find it too:
 
 <<< @/examples/bin/regent-delegate-to{sh}
 

@@ -44,7 +44,7 @@ If a Thread can't continue on its own, such as when its harness session is gone,
 | Set it aside until you need it again             | `regent settle <thread>`                   |
 | Put it away                                      | `regent archive <thread>`                  |
 
-To say something to a Thread you peek at, use `regent send`. See [Messages, Requests, and delegation](./messages-and-delegation.md).
+To say something to a Thread you peek at, use `regent send`. See [Messages and Requests](./messages-and-requests.md).
 
 A stopped Thread is idle, not gone. Its [inbox](../reference/glossary.md#inbox) waits until you next message it.
 

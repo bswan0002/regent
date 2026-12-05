@@ -219,6 +219,85 @@ describe("git-worktree", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "a role whose isolation is isolated gets its own workspace through every entry point (#720)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({
+          git: true,
+          roles: { griller: 'isolation = "isolated"\n' },
+        });
+        const sibling = (name: string) =>
+          NodePath.join(real(NodePath.dirname(fixture.alpha)), `alpha.regent-${name}`);
+        const isolatedAt = (name: string) =>
+          Effect.gen(function* () {
+            const thread = yield* fixture.regent.show(name);
+            expect(thread.cwd).toBe(sibling(name));
+            expect(thread.workspace).toMatchObject({
+              path: sibling(name),
+              provider: "git-worktree",
+              branch: `regent/${name}`,
+              state: "ready",
+            });
+          });
+        const { run } = makeCli(fixture.world);
+        const head = gitIn(fixture.alpha, "rev-parse", "HEAD").slice(0, 12);
+
+        // `regent new --role`: the user's Thread, which reports the workspace it made.
+        const made = yield* run(["new", "--project", "alpha", "--role", "griller"]);
+        expect(made.stderr).toBe("");
+        expect(made.stdout).toContain(
+          `Workspace: ${sibling("griller-1")} (isolated, branch regent/griller-1). Its branch regent/griller-1 starts from the project's HEAD commit (${head}). Uncommitted edits stay out of it.\n`,
+        );
+        yield* isolatedAt("griller-1");
+
+        // `regent delegate --role`.
+        const delegated = yield* run([
+          "delegate",
+          "--project",
+          "alpha",
+          "--role",
+          "griller",
+          "Go.",
+        ]);
+        expect(delegated.stderr).toBe("");
+        yield* isolatedAt("griller-2");
+
+        // `regent_delegate`, with one target and as a batch.
+        const parent = yield* piParent(fixture);
+        const one = yield* parent.link.delegate({ task: "Go.", role: "griller" });
+        expect(one.isError, one.text).toBe(false);
+        yield* isolatedAt("griller-3");
+        const many = yield* parent.link.delegate({
+          targets: [
+            { task: "One.", role: "griller" },
+            { task: "Two.", role: "griller" },
+          ],
+        });
+        expect(many.isError, many.text).toBe(false);
+        yield* isolatedAt("griller-4");
+        yield* isolatedAt("griller-5");
+
+        // The user may ask for the shared checkout, and for an isolated workspace from any role.
+        const shared = yield* run([
+          "new",
+          "--project",
+          "alpha",
+          "--role",
+          "griller",
+          "--isolation",
+          "shared",
+        ]);
+        expect(shared.stdout).toContain(`Workspace: ${real(fixture.alpha)} (shared).\n`);
+        expect((yield* fixture.regent.show("griller-6")).workspace.provider).toBe("shared");
+        expect(
+          (yield* run(["new", "--project", "alpha", "--name", "own", "--isolation", "isolated"]))
+            .stderr,
+        ).toBe("");
+        yield* isolatedAt("own");
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("a multi-repo project's workspace is one directory with a worktree of each repo", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: { repos: ["api", "web"] } });

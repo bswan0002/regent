@@ -1,6 +1,6 @@
 # Projects and workspaces
 
-A project is the code a group of Threads works on: one git repository, or several that change together. A workspace is the one directory a Thread runs in. Most Threads share the project's directory. A [child](../reference/glossary.md#child) whose work could collide with others' can get an isolated one.
+A project is the code a group of Threads works on: one git repository, or several that change together. A workspace is the one directory a Thread runs in. Most Threads share the project's directory. A Thread whose work could collide with others' can get an isolated one.
 
 ## A project is a file
 
@@ -26,12 +26,12 @@ Regent never recreates a missing directory: the Thread waits for it, with an [at
 
 ## When a Thread gets its own workspace
 
-A Thread from `regent new` runs in the project's directory. A child gets one of two workspaces:
+A Thread gets one of two workspaces:
 
-- **Shared**. Its parent's workspace, where each sees the other's changes at once.
+- **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory for a Thread with no parent, where each sees the other's changes at once.
 - **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's.
 
-`regent delegate --isolation` chooses, and otherwise the child's role does. The built-in `general` role shares.
+The Thread's role chooses. `--isolation` on `regent new` or `regent delegate` overrides it, as far as the role allows an agent to. The built-in `general` role shares.
 
 The project's workspace provider decides how an isolated workspace is made. Set it with `workspace_provider` in the project file, or in a repo's `.regent.toml`:
 
@@ -39,11 +39,11 @@ The project's workspace provider decides how an isolated workspace is made. Set 
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | `git-worktree` (the default) | A git worktree of each repo, on a new branch from the latest commit of the Thread that created it, or from the project's `base` |
 | `command`                    | Whatever your own `create` and `remove` commands make. `preset = "wt"` uses Worktrunk (`wt`)                                    |
-| `shared`                     | No isolation: every child shares the workspace                                                                                  |
+| `shared`                     | No isolation: every Thread shares the workspace                                                                                 |
 
 ## When a workspace is made and removed
 
-An isolated [delegate](../reference/glossary.md#delegate) returns once its workspace exists. If it can't be made, the delegate fails. In a [batch](../reference/glossary.md#batch), only that task fails.
+`regent new` and an isolated [delegate](../reference/glossary.md#delegate) return once the workspace exists. If it can't be made, they fail. In a [batch](../reference/glossary.md#batch), only that task fails.
 
 Archiving a Thread removes its isolated workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an [attention item](./attention-and-inbox.md).
 

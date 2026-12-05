@@ -69,7 +69,7 @@ import {
 import {
   type ArchiveDetaching,
   type ArchiveDone,
-  type CreateResult,
+  type NewThreadResult,
   Fleet,
   type SettleResult,
   type UnarchiveResult,
@@ -88,6 +88,7 @@ import {
   ThreadUnsettle,
   type ThreadView,
 } from "../threads/operations.ts";
+import type { Isolation } from "../roles/Roles.ts";
 import { type PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
 import {
   finishDelegate,
@@ -340,6 +341,8 @@ export interface CreateInput {
   readonly model?: string | undefined;
   /** An agent's own permission mode caps it. */
   readonly permissionMode?: PermissionMode | undefined;
+  /** Defaults to the role's: isolated makes the Thread its own workspace (#720). */
+  readonly isolation?: Isolation | undefined;
   /** A first Message, from the speaker, which the Thread runs its first turn on. */
   readonly message?: string | undefined;
   /** Opens the new Thread's TUI: a Thread whose TUI can create its session is born there. */
@@ -347,7 +350,7 @@ export interface CreateInput {
 }
 
 export interface Created {
-  readonly thread: CreateResult;
+  readonly thread: NewThreadResult;
   /** How the first Message was delivered, when there was one. */
   readonly sent?: SendResult;
   readonly attached?: AttachResult;
@@ -383,8 +386,11 @@ export type RenameError = SessionUnknown | ResolveError | CallError;
 export type ArchiveError = SessionUnknown | ResolveError | StillAttached | CallError;
 export type SettleError = SessionUnknown | ResolveError | CallError;
 export type UnarchiveError = SessionUnknown | ResolveError | WorkspaceFailed | CallError;
-/** An attach that fails is the daemon's rejection, even after the Thread is created. */
-export type CreateError = SessionUnknown | CallError;
+/**
+ * An attach that fails is the daemon's rejection, even after the Thread is created. An isolated
+ * workspace that could not be made is `WorkspaceFailed`, and the Thread is archived.
+ */
+export type CreateError = SessionUnknown | WorkspaceFailed | CallError;
 export type AttachError = SessionUnknown | ResolveError | CallError;
 export type RequestsError = SessionUnknown | CallError;
 
@@ -935,15 +941,37 @@ export const make = <E = never, R = never>(
   const attachAsk = (ask: AttachAsk) =>
     defined({ origin: ask.origin, focus: ask.focus, here: ask.here });
 
+  const madeWorkspace = Effect.fn("Verbs.madeWorkspace")(function* (
+    client: DaemonClient,
+    thread: NewThreadResult,
+  ) {
+    if (thread.workspace.state !== "creating") return thread;
+    const status = yield* settledWorkspace(client.subscribe, thread.id);
+    if (status.state !== "ready") {
+      return yield* new WorkspaceFailed({
+        reason:
+          status.reason ?? `${qualifiedName(thread)} was archived before its workspace was ready.`,
+      });
+    }
+    return {
+      ...thread,
+      cwd: status.path,
+      workspace: { ...thread.workspace, path: status.path, state: status.state },
+    } satisfies NewThreadResult;
+  });
+
   const create = Effect.fn("Verbs.create")(function* (input: CreateInput) {
     const { where, message, attach, ...settings } = input;
     const { from, client } = yield* reach(undefined);
-    const thread = yield* client.dispatch(ThreadCreate, {
+    const created = yield* client.dispatch(ThreadCreate, {
       ...where,
       ...defined(settings),
       ...(attach === undefined ? {} : { attach: true }),
       ...from,
     });
+    // An isolated workspace is made after the create commits (#720): wait for it, as a delegate
+    // does, so the Thread's path is the real one and a failure is the create's.
+    const thread = yield* madeWorkspace(client, created);
     const send =
       message === undefined
         ? undefined
