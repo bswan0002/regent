@@ -910,7 +910,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     if (!isLive(thread)) return {};
     // The Thread moved on from that session meanwhile: try again on the one it has now.
     if (thread.session_ref !== lost.sessionRef) {
-      const next = yield* inbox.deliver(commandId, threadId);
+      const next = yield* inbox.deliver(commandId, threadId, { cause: "session-lost" });
       yield* stage(next.events);
       return { effects: next.effects };
     }
@@ -956,8 +956,6 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       return { effects: held.effects };
     }
     const seed = yield* seedFor(thread, lost);
-    // Read as the command found the Thread, before the replacement is staged.
-    const next = yield* inbox.deliver(commandId, threadId);
     const replaced = combine(
       {
         events: [
@@ -976,10 +974,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         summary: `${qualifiedName(thread)} could not resume its session ${lost.sessionRef} (${lost.detail}), so Regent gave it a new session, seeded with a summary of its Messages and turn finals. Its tool results and working notes from the old session are gone.`,
         hint: `Check that it picked up where it left off with \`regent show ${qualifiedName(thread)}\` or \`regent peek ${qualifiedName(thread)}\`. Messaging the Thread clears this.`,
       }),
-      next,
     );
     yield* stage(replaced.events);
-    return { effects: replaced.effects };
+    const next = yield* inbox.deliver(commandId, threadId, { cause: "session-lost" });
+    yield* stage(next.events);
+    return { effects: [...replaced.effects, ...next.effects] };
   });
 
   /** A headless process started: it takes the lease. */
@@ -1210,14 +1209,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         return { effects: resumed.effects };
       }
     }
-    // A scheduled delivery starts a new process itself.
-    const unfinished = yield* readModel.unfinishedDeliveries(threadId);
-    if (unfinished.some((delivery) => delivery.status === "scheduled")) return {};
-    const next = yield* inbox.deliver(
-      commandId,
-      threadId,
-      holdBack === undefined ? {} : { holdBack },
-    );
+    const next = yield* inbox.deliver(commandId, threadId, {
+      cause: "process-exited",
+      ...(holdBack === undefined ? {} : { holdBack }),
+    });
     yield* stage(next.events);
     return { effects: next.effects };
   });
