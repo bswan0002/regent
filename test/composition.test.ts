@@ -72,6 +72,13 @@ const isOperation = (value: unknown): value is { readonly kind: string; readonly
   "name" in value &&
   typeof value.name === "string";
 
+/** The modules production builds, from its own ports. */
+const productionModules = Effect.gen(function* () {
+  const world = yield* makeWorld();
+  const ports = yield* Effect.promise(() => productionPorts(world.configDir));
+  return yield* build(moduleList(composeDaemon(ports)));
+});
+
 const namesOf = (factories: ReadonlyArray<ModuleFactory>) =>
   build(factories).pipe(Effect.map((modules) => modules.map((module) => module.name)));
 
@@ -116,9 +123,7 @@ describe("the command catalogue", () => {
 
   it.effect("declares an operation for every command, query, and stream production serves", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld();
-      const ports = yield* Effect.promise(() => productionPorts(world.configDir));
-      const modules = yield* build(moduleList(composeDaemon(ports)));
+      const modules = yield* productionModules;
       const handlers = modules.flatMap((module) => [
         ...Object.entries(module.commands ?? {}),
         ...Object.entries(module.queries ?? {}),
@@ -163,16 +168,13 @@ describe("the command catalogue", () => {
   );
 });
 
-describe("the effects an ending spares", () => {
-  it.effect("are the types that declare they outlive an attach or an archive", () =>
+describe("the effect types an attach or an archive spares", () => {
+  it.effect("are those whose module declares they outlive it", () =>
     Effect.gen(function* () {
-      const world = yield* makeWorld();
-      const ports = yield* Effect.promise(() => productionPorts(world.configDir));
-      const modules = yield* build(moduleList(composeDaemon(ports)));
+      const modules = yield* productionModules;
       const effects = new Map(modules.flatMap((module) => Object.entries(module.effects ?? {})));
       const outliving = outlivingTypes(effects);
 
-      // Each declares why (#639); the attach's list was short two of these in #581.
       expect(outliving.attach.toSorted()).toEqual([
         "attach.after-start",
         "headless.release",

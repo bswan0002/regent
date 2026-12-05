@@ -130,7 +130,7 @@ export interface Decision<Result = never> {
      * it (`EffectHandler.outlives`), such as delivering a Reply the Thread already gave to its
      * requester (#48).
      */
-    readonly spareWhatOutlives?: Ending;
+    readonly spareWhatOutlives?: CancelOccasion;
     readonly reason: string;
   };
   /** What the client gets back. Stored with the receipt so a replay returns the same value. */
@@ -260,18 +260,17 @@ export interface ClaimedEffect<P = unknown> {
   readonly attempt: number;
 }
 
-/** What ends a Thread's pending effects: an attach's handoff, or an archive. */
-export type Ending = "attach" | "archive";
+/** A cancel of a Thread's pending effects that spares what outlives it (`EffectHandler.outlives`). */
+export type CancelOccasion = "attach" | "archive";
 
 export interface EffectHandler {
   readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   /**
-   * Each ending the effect type outlives, with why: an attach or an archive of its Thread cancels
-   * the Thread's pending and running effects but these (`Decision.cancelPendingEffects`). Declared
-   * here, by the module that owns the type, so a new type need not be added to a list in a module
-   * that does not own it (#581, #639).
+   * Each occasion the effect type outlives, with why: an attach or an archive of its Thread
+   * cancels the Thread's pending and running effects but these. The module that owns the type
+   * declares it, so no other module keeps a list of types to spare (#581, #639).
    */
-  readonly outlives?: { readonly [E in Ending]?: string };
+  readonly outlives?: { readonly [O in CancelOccasion]?: string };
   /**
    * Process-bound effects act on a live harness process (deliver, steer, interrupt, answer an
    * approval). After a daemon crash they are cancelled, not re-run. Others are replay-safe and

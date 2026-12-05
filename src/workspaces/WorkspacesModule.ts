@@ -134,10 +134,10 @@ interface Row {
   readonly workspace_reason: string | null;
 }
 
-/** Why the effects that make a workspace outlive an archive. */
-const BEING_MADE = "A workspace being made finishes, so its cleanup sees all of it (#53).";
-/** Why the effects that make a workspace's directory outlive an attach. */
-const ATTACH_WAITS = "An attach waits for it; this spares one an attach did not see begin.";
+const WHY_MAKING_OUTLIVES_ARCHIVE =
+  "A workspace being made finishes, so its cleanup sees all of it (#53).";
+const WHY_MAKING_OUTLIVES_ATTACH =
+  "An attach waits for it; this spares one an attach did not see begin.";
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
@@ -462,7 +462,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
         Schema.Struct({ threadId: Schema.String, plan: WorkspacePlan }),
         {
           processBound: false,
-          outlives: { archive: BEING_MADE },
+          outlives: { archive: WHY_MAKING_OUTLIVES_ARCHIVE },
           execute: ({ payload }) =>
             Effect.succeed({
               type: WORKSPACE_BEGIN,
@@ -474,8 +474,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       [WORKSPACE_CREATE_EFFECT]: effect(Schema.Struct({ plan: WorkspacePlan }), {
         processBound: false,
         outlives: {
-          attach: `A first create (#581) makes the directory the TUI runs in. ${ATTACH_WAITS}`,
-          archive: BEING_MADE,
+          attach: `A first create (#581) makes the directory the TUI runs in. ${WHY_MAKING_OUTLIVES_ATTACH}`,
+          archive: WHY_MAKING_OUTLIVES_ARCHIVE,
         },
         execute: ({ threadId, payload }) =>
           threadId === undefined
@@ -510,8 +510,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
         {
           processBound: false,
           outlives: {
-            attach: `An unarchive's restore (#566) makes the directory the TUI runs in. ${ATTACH_WAITS}`,
-            archive: BEING_MADE,
+            attach: `An unarchive's restore (#566) makes the directory the TUI runs in. ${WHY_MAKING_OUTLIVES_ATTACH}`,
+            archive: WHY_MAKING_OUTLIVES_ARCHIVE,
           },
           execute: Effect.fn("WorkspacesModule.restoreEffect")(function* ({ payload }) {
             const row = yield* rowOf(payload.threadId).pipe(Effect.orDie);

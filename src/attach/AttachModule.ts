@@ -639,7 +639,6 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           payload: { attachId, atToolBoundary: superseded.length === 0 },
         },
       ],
-      // The effect types that outlive an attach say so where they are declared (#639).
       cancelPendingEffects: {
         reason: "The Thread is being attached.",
         spareWhatOutlives: "attach",

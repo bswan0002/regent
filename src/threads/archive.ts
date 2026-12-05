@@ -165,7 +165,6 @@ export const archiveSubtree = Effect.fn("archive.archiveSubtree")(function* (
     cancel: {
       reason: "Thread archived.",
       threadIds: input.order.map((thread) => thread.thread_id),
-      // The effect types that outlive an archive say so where they are declared (#639).
       spareWhatOutlives: "archive" as const,
     },
   };

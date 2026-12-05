@@ -60,7 +60,7 @@ import {
   type Defined,
   type DispatchOptions,
   type EffectHandler,
-  type Ending,
+  type CancelOccasion,
   type HookPrincipal,
   type NewEffect,
   type NewEvent,
@@ -241,15 +241,14 @@ const byEvent = <Handler>(
   return merged;
 };
 
-/** The effect types that outlive each ending, as their handlers declare (`EffectHandler.outlives`). */
 export const outlivingTypes = (
   effects: ReadonlyMap<string, EffectHandler>,
-): { readonly [E in Ending]: ReadonlyArray<string> } => {
-  const declaring = (ending: Ending) =>
+): { readonly [O in CancelOccasion]: ReadonlyArray<string> } => {
+  const outliving = (occasion: CancelOccasion) =>
     [...effects]
-      .filter(([, handler]) => handler.outlives?.[ending] !== undefined)
+      .filter(([, handler]) => handler.outlives?.[occasion] !== undefined)
       .map(([type]) => type);
-  return { attach: declaring("attach"), archive: declaring("archive") };
+  return { attach: outliving("attach"), archive: outliving("archive") };
 };
 
 export const make: (
