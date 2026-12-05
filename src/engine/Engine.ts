@@ -60,6 +60,7 @@ import {
   type Defined,
   type DispatchOptions,
   type EffectHandler,
+  type Ending,
   type HookPrincipal,
   type NewEffect,
   type NewEvent,
@@ -240,6 +241,17 @@ const byEvent = <Handler>(
   return merged;
 };
 
+/** The effect types that outlive each ending, as their handlers declare (`EffectHandler.outlives`). */
+export const outlivingTypes = (
+  effects: ReadonlyMap<string, EffectHandler>,
+): { readonly [E in Ending]: ReadonlyArray<string> } => {
+  const declaring = (ending: Ending) =>
+    [...effects]
+      .filter(([, handler]) => handler.outlives?.[ending] !== undefined)
+      .map(([type]) => type);
+  return { attach: declaring("attach"), archive: declaring("archive") };
+};
+
 export const make: (
   sql: SqlClient.SqlClient,
   modules: ReadonlyArray<Module>,
@@ -248,6 +260,7 @@ export const make: (
   const streamBuffer = options.streamBuffer ?? STREAM_BUFFER;
   const commands = collect<CommandHandler>(modules, (module) => module.commands);
   const effects = collect<EffectHandler>(modules, (module) => module.effects);
+  const outliving = outlivingTypes(effects);
   const queries = collect<QueryHandler>(modules, (module) => module.queries);
   const streams = collect<StreamHandler>(modules, (module) => module.streams);
   const committed = yield* PubSub.unbounded<StoredEvent>();
@@ -397,7 +410,10 @@ export const make: (
                   commandId: envelope.commandId,
                   threadId: envelope.threadId,
                   effectTypes: decision.cancelPendingEffects.effectTypes,
-                  spareEffectTypes: decision.cancelPendingEffects.spareEffectTypes,
+                  spareEffectTypes:
+                    decision.cancelPendingEffects.spareWhatOutlives === undefined
+                      ? undefined
+                      : outliving[decision.cancelPendingEffects.spareWhatOutlives],
                   threadIds: decision.cancelPendingEffects.threadIds,
                   pendingOnly: decision.cancelPendingEffects.pendingOnly,
                   reason: decision.cancelPendingEffects.reason,

@@ -136,14 +136,7 @@ import {
 import { HEADLESS_YIELD_EFFECT, HEADLESS_YIELD_SIGNAL_EFFECT } from "../headless/HeadlessModule.ts";
 import type { AttachSignal } from "../headless/Interrupter.ts";
 import { hashToken } from "../headless/launchToken.ts";
-import { HOOK_RUN_EFFECT } from "../hooks/HookRuns.ts";
-import {
-  WORKSPACE_CREATE_EFFECT,
-  WORKSPACE_RESTORE_EFFECT,
-  WorkspaceFailed,
-  WorkspaceReady,
-} from "../workspaces/workspaces.ts";
-import { REQUEST_STALL_WATCH_EFFECT } from "../requests/requests.ts";
+import { WorkspaceFailed, WorkspaceReady } from "../workspaces/workspaces.ts";
 import { resolveLaunchCommand } from "../harness/executable.ts";
 import { threadEnv } from "../headless/launchEnv.ts";
 import { threadLaunchSettings } from "../roles/Roles.ts";
@@ -646,21 +639,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           payload: { attachId, atToolBoundary: superseded.length === 0 },
         },
       ],
-      // A pre-start hook that asked for this attach finishes first (`HooksModule`), the
-      // after-start effect that asked for this handoff is still running, and a Request's stall
-      // watch and a delayed Message's timer (#388) outlast the handoff.
+      // The effect types that outlive an attach say so where they are declared (#639).
       cancelPendingEffects: {
         reason: "The Thread is being attached.",
-        spareEffectTypes: [
-          HOOK_RUN_EFFECT,
-          ATTACH_AFTER_START_EFFECT,
-          REQUEST_STALL_WATCH_EFFECT,
-          Decisions.HEADLESS_RELEASE_EFFECT,
-          // A first create (#581) or an unarchive's restore (#566) makes the directory the TUI
-          // runs in. An attach waits for either; these spare one an attach did not see begin.
-          WORKSPACE_CREATE_EFFECT,
-          WORKSPACE_RESTORE_EFFECT,
-        ],
+        spareWhatOutlives: "attach",
       },
     } satisfies Decision;
   });
@@ -1490,6 +1472,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       // Replay-safe: the command it asks for checks the attach is still waiting.
       [ATTACH_AFTER_START_EFFECT]: effect(AttachIdPayload, {
         processBound: false,
+        outlives: { attach: "It is what asked for the handoff, and is still running." },
         execute: ({ threadId, payload }) =>
           Effect.succeed(
             threadId === undefined
