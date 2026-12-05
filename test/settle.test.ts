@@ -299,7 +299,6 @@ describe("settling after a process exit", () => {
         yield* daemon.world.drain({ advance: true });
         expect(daemon.fake.processes).toHaveLength(2);
         const next = daemon.fake.latest;
-        // Nothing reaches the new process behind its running turn.
         expect(next.prompts).toEqual([expect.stringContaining("S2.")]);
 
         yield* next.endTurn("completed", "Done.");
