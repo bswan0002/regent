@@ -1,8 +1,6 @@
 /**
- * Whether a delivery is due (`src/headless/due.ts`, #627), a pure table: which rule each cause
- * follows, and what each rule answers for a Thread's standing. The socket-seam tests of the
- * messaging, delivery-mode, Wake-budget, headless, attach, detach and recovery suites cover the
- * reports that ask it.
+ * Whether a delivery is due (`src/headless/due.ts`, #627), a pure table. The socket-seam suites
+ * (#628's tests among them) cover the reports that ask it.
  */
 import { describe, expect, it } from "@effect/vitest";
 import {
@@ -15,7 +13,6 @@ import {
   type Standing,
 } from "../src/headless/due.ts";
 
-/** Cause to rule: one row per cause. */
 const CAUSE_RULES: ReadonlyArray<readonly [DueCause, DueRule]> = [
   ["turn-ended", "idle"],
   ["interrupt-settled", "idle"],
@@ -26,9 +23,9 @@ const CAUSE_RULES: ReadonlyArray<readonly [DueCause, DueRule]> = [
   ["delivery-settled", "idle"],
   ["wake-budget-reset", "idle"],
   ["account-resumed", "idle"],
-  ["attach-started-live", "tui-idle"],
+  ["attach-started-live", "turn-holds-one-while-idle"],
   // #633: a TUI that takes one at a time waits behind a delivery under way.
-  ["adapter-live", "tui-idle-only"],
+  ["adapter-live", "one-while-idle"],
   ["attach-called-off", "behind-turn"],
   // #634: a Thread on hold is never replaced, so no exception reads before the replacement.
   ["session-lost", "behind-turn"],
@@ -55,7 +52,6 @@ const wait = (why: Extract<Answer, { deliver: false }>["why"]): Answer => ({ del
 /** A Claude TUI: it takes one delivery at a time, and only while idle. */
 const CLAUDE = { oneWhileIdle: true } as const;
 
-/** Rule with standing to answer, each row naming the ticket the rule came from. */
 const ANSWERS: ReadonlyArray<{
   readonly rule: DueRule;
   readonly standing: Partial<Standing>;
@@ -100,42 +96,49 @@ const ANSWERS: ReadonlyArray<{
     what: "a handled or failed delivery leaves what waits for the turn's end",
   },
   {
-    rule: "tui-idle",
+    rule: "turn-holds-one-while-idle",
     standing: { turnOpen: true, ...CLAUDE },
     answer: wait("turn-open"),
     ticket: "#553",
     what: "a TUI that takes one at a time gets nothing from its go-live while its turn runs",
   },
   {
-    rule: "tui-idle",
+    rule: "turn-holds-one-while-idle",
     standing: { turnOpen: true },
     answer: DELIVER,
     ticket: "#284",
     what: "a TUI Regent steers gets a prompt its adapter queues behind the turn",
   },
   {
-    rule: "tui-idle",
+    rule: "turn-holds-one-while-idle",
     standing: { underWay: true },
     answer: wait("under-way"),
     ticket: "#553",
     what: "an attach's first go-live waits behind a delivery under way",
   },
   {
-    rule: "tui-idle-only",
+    rule: "turn-holds-one-while-idle",
+    standing: { underWay: true, ...CLAUDE },
+    answer: wait("under-way"),
+    ticket: "#553",
+    what: "a TUI that takes one at a time waits behind a delivery under way at its first go-live",
+  },
+  {
+    rule: "one-while-idle",
     standing: { turnOpen: true, ...CLAUDE },
     answer: wait("turn-open"),
     ticket: "#553",
     what: "a reconnect of a TUI that takes one at a time waits for its turn's end",
   },
   {
-    rule: "tui-idle-only",
+    rule: "one-while-idle",
     standing: { underWay: true, ...CLAUDE },
     answer: wait("under-way"),
     ticket: "#633",
     what: "a reconnect after a restart waits for the check to settle what the TUI was handed",
   },
   {
-    rule: "tui-idle-only",
+    rule: "one-while-idle",
     standing: { turnOpen: true, underWay: true },
     answer: DELIVER,
     ticket: "#284",
@@ -182,6 +185,27 @@ const ANSWERS: ReadonlyArray<{
     answer: wait("on-hold"),
     ticket: "#14",
     what: "a Thread on hold waits for the user's Message",
+  },
+  {
+    rule: "idle",
+    standing: { turnOpen: true, onHold: true },
+    answer: wait("turn-open"),
+    ticket: "#14",
+    what: "a Thread on hold with a turn open holds nothing yet: its turn's end asks again",
+  },
+  {
+    rule: "idle",
+    standing: { underWay: true, onHold: true },
+    answer: wait("under-way"),
+    ticket: "#14",
+    what: "a Thread on hold with a delivery under way holds nothing yet",
+  },
+  {
+    rule: "regardless",
+    standing: { unsettled: true, onHold: true },
+    answer: wait("unsettled"),
+    ticket: "#413",
+    what: "a Thread on hold with a gone process's deliveries unsettled waits for their verdict",
   },
   {
     rule: "regardless",
@@ -235,12 +259,16 @@ describe("whether a delivery is due", () => {
     expect(decide(causeOf(rule), { ...IDLE, ...standing })).toEqual(answer);
   });
 
-  it("asks every rule of an open turn and of a delivery under way", () => {
+  it("asks every rule of an open turn, and of a delivery under way", () => {
     for (const rule of Object.keys(DUE_RULES) as ReadonlyArray<DueRule>) {
       const cases = ANSWERS.filter((row) => row.rule === rule);
       expect(
-        cases.some((row) => row.standing.turnOpen === true || row.standing.underWay === true),
-        rule,
+        cases.some((row) => row.standing.turnOpen === true),
+        `${rule}: open turn`,
+      ).toBe(true);
+      expect(
+        cases.some((row) => row.standing.underWay === true),
+        `${rule}: under way`,
       ).toBe(true);
     }
   });

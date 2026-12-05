@@ -178,6 +178,14 @@ export interface Unfinished {
 }
 
 type Hold = Due.Hold;
+
+/** Which Messages a delivery of what waits takes. */
+interface Picking {
+  /** The new Message a send or `compose` routes, which its caller stages after. */
+  readonly extra?: WakeBudget.Candidate;
+  /** Messages the command put back that stay waiting (`DeliverIntent.holdBack`). */
+  readonly holdBack?: ReadonlySet<string>;
+}
 const { passesHold } = Due;
 
 const UNTIL_HUMAN = "Messages wait until the human next speaks to it";
@@ -291,7 +299,8 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * Whether the Thread's session, in its TUI, takes one delivery at a time, and only while idle: a
    * TUI Regent can't steer, as Claude Code would take a push into its running turn, not run it as
-   * the next (#553). Only the inbox reads the harness fact behind it.
+   * the next (#553). A send's routing and `Due.decide` ask it; attached recovery and the attach
+   * module still read the harness fact until #631.
    */
   const holdsOneWhileIdle = (thread: { readonly harness: string }): boolean =>
     harnesses.get(thread.harness)?.steersWhileAttached !== true;
@@ -312,10 +321,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /** A Thread on hold holds what waits, with the outcome held (#14). */
-  const heldOnHold = Effect.fn("inbox.heldOnHold")(function* (
-    threadId: string,
-    options: { readonly extra?: WakeBudget.Candidate; readonly holdBack?: ReadonlySet<string> },
-  ) {
+  const heldOnHold = Effect.fn("inbox.heldOnHold")(function* (threadId: string, options: Picking) {
     const waiting = (yield* readModel.inbox(threadId))
       .filter((row) => deliverable(row) && options.holdBack?.has(row.message_id) !== true)
       .map((row) => row.message_id);
@@ -332,11 +338,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   const deliverNow = Effect.fn("inbox.deliverNow")(function* (
     commandId: string,
     threadId: string,
-    options: {
-      /** The new Message a send or `compose` routes, which its caller stages after. */
-      readonly extra?: WakeBudget.Candidate;
-      readonly holdBack?: ReadonlySet<string>;
-    },
+    options: Picking,
   ) {
     const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
     const thread = yield* threadById(threadId);
@@ -358,7 +360,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     commandId: string,
     threadId: string,
     hold: Hold | undefined,
-    options: { readonly extra?: WakeBudget.Candidate; readonly holdBack?: ReadonlySet<string> },
+    options: Picking,
   ) {
     const none = { events: [], effects: [], held: [] as ReadonlyArray<string> };
     const heldBack = (row: ReadModel.InboxRow) => options.holdBack?.has(row.message_id) === true;

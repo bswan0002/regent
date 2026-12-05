@@ -1,19 +1,11 @@
 /**
  * Whether a Thread can take what waits in its inbox now (#627). A caller stages what it decided,
- * then reports what changed for the Thread as a cause. The inbox loads the Thread's standing, the
- * open turn included, and `decide` answers deliver, or wait and why. The inbox then picks the
- * Messages, applies the Wake budget and schedules the delivery.
+ * then reports a cause; the inbox loads the Thread's standing after that stage, so it reads what
+ * the caller staged. No cause steers: steering belongs to a send's routing. A cause is not a
+ * `DeliveryCause` (`./deliveryTransitions.ts`), which says why a delivery moves between statuses.
  *
- * Each cause has a rule, a reason and the tickets it came from, the first the one that made it.
- * A rule has two parts: what an open turn means, and what a delivery under way means. No cause
- * steers: a delivery of what waits is always a prompt, and steering belongs to a send's routing.
- *
- * A cause is the inbox's word, not the domain's. It is not a `DeliveryCause`
- * (`./deliveryTransitions.ts`), which says why a delivery moves between statuses.
- *
- * Prior art: the delivery transition table (#409) is the one table every command asks before it
- * moves a delivery; this is the one table every report asks before it delivers what waits.
- * t3code has no counterpart: its queued messages wait only for the running turn.
+ * Prior art: the delivery transition table (#409). t3code has no counterpart: its queued messages
+ * wait only for the running turn.
  */
 import type { InboxHoldReason } from "./decisions.ts";
 
@@ -42,17 +34,12 @@ interface Rule {
 
 /** The six rules the causes follow. */
 export const DUE_RULES = {
-  /** Only an idle Thread takes what waits: the turn's end, or the delivery's, delivers. */
   idle: { openTurn: "holds", underWay: "holds" },
-  /** An open turn holds; a delivery under way does not. */
   "no-turn": { openTurn: "holds", underWay: "ignored" },
-  /** An open turn holds only a TUI that takes one at a time; a delivery under way holds. */
-  "tui-idle": { openTurn: "holds-one-while-idle", underWay: "holds" },
-  /** Both hold only a TUI that takes one at a time. */
-  "tui-idle-only": { openTurn: "holds-one-while-idle", underWay: "holds-one-while-idle" },
-  /** A delivery under way holds; the open turn is not consulted. */
+  "turn-holds-one-while-idle": { openTurn: "holds-one-while-idle", underWay: "holds" },
+  "one-while-idle": { openTurn: "holds-one-while-idle", underWay: "holds-one-while-idle" },
+  /** The process that holds the turn queues the prompt behind it. */
   "behind-turn": { openTurn: "ignored", underWay: "holds" },
-  /** Neither holds. */
   regardless: { openTurn: "ignored", underWay: "ignored" },
 } as const satisfies Record<string, Rule>;
 
@@ -110,12 +97,12 @@ export const DUE_CAUSES = {
     tickets: ["#421"],
   },
   "attach-started-live": {
-    rule: "tui-idle",
+    rule: "turn-holds-one-while-idle",
     why: "An attach started with its adapter already registered: its first go-live, so nothing is under way. A TUI that takes one at a time gets nothing while its turn runs; any other's adapter queues the prompt behind the turn.",
     tickets: ["#553"],
   },
   "adapter-live": {
-    rule: "tui-idle-only",
+    rule: "one-while-idle",
     why: "An adapter registered on a running attach: the first go-live, a reconnect after a restart, or a takeover after a pi session switch, whose steer can still be under way. A TUI that takes one at a time gets nothing while its turn runs, nor past a delivery the restart's check has yet to settle.",
     tickets: ["#284", "#553", "#633"],
   },
@@ -189,8 +176,9 @@ const holds = (consults: Consults, oneWhileIdle: boolean) =>
 const waits = (why: Wait): Answer => ({ deliver: false, why });
 
 /**
- * Whether what waits goes now, for `cause`, given the Thread's standing. A paused account
- * delivers: only the user's Messages pass its hold, which the inbox's pick applies.
+ * A paused account delivers: only the user's Messages pass its hold, which the inbox's pick
+ * applies. Every wait plans nothing, so the order of the checks changes no plan; only a Thread on
+ * hold returns what it holds, so its check stays after the turn and what is under way.
  */
 export const decide = (cause: DueCause, standing: Standing): Answer => {
   const rule = DUE_RULES[DUE_CAUSES[cause].rule];
