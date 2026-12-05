@@ -186,12 +186,12 @@ describe("regent_send before the adapter knows its session", () => {
   );
 
   it.effect(
-    "regent_ask, regent_cancel and regent_fail say so too, and the context reminder answers nothing without a warning",
+    "regent_ask, regent_cancel and regent_fail refuse with the same text, and the context reminder answers nothing without a warning",
     () =>
       Effect.gen(function* () {
-        const lines: Array<string> = [];
-        const logger = Logger.make(({ message }) => {
-          lines.push((message as ReadonlyArray<unknown>).map(String).join(" "));
+        const levels: Array<string> = [];
+        const logger = Logger.make(({ logLevel }) => {
+          levels.push(logLevel);
         });
         yield* Effect.gen(function* () {
           const link = AgentLink.make({
@@ -210,7 +210,7 @@ describe("regent_send before the adapter knows its session", () => {
           expect(yield* link.fail({ reason: "stuck" })).toEqual(refusal);
           expect(yield* link.contextReminder("compact")).toBeUndefined();
         }).pipe(Effect.provide(Logger.layer([logger], { mergeWithExisting: false })));
-        expect(lines).toEqual([]);
+        expect(levels.filter((level) => level === "Warn" || level === "Error")).toEqual([]);
       }),
   );
 });

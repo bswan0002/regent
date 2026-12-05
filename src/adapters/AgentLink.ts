@@ -601,8 +601,8 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   });
 
   /**
-   * The agent's credentials, for Verbs to bind (#624): every tool speaks through `verbs`. Only the
-   * event report and the delivery stream read them here, as the adapter's transport.
+   * Verbs binds these to what a tool sends for the agent (#624). The event report and the delivery
+   * stream read them here only as the adapter's transport.
    */
   const credentials = () => {
     const session = options.session();
@@ -881,7 +881,6 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   ) {
     const got = yield* verbs.query(RequestContext, { kind }).pipe(Effect.result);
     if (got._tag === "Failure") {
-      // Until the adapter knows its session there is nothing to fetch, and nothing went wrong.
       if (got.failure._tag === "SessionUnknown") return undefined;
       yield* dropIfLost(got.failure);
       yield* Effect.logWarning("Regent could not fetch the context reminder", {
