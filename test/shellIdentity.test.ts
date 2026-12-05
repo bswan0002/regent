@@ -10,7 +10,7 @@ describe("the CLI in an agent's shell", () => {
   it("sends as the Thread from a Claude shell, with its session", () => {
     expect(
       shellIdentity({ REGENT_THREAD: "t", REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" }),
-    ).toEqual({ kind: "agent", from: { threadId: "t", token: "k", session: "s" } });
+    ).toEqual({ kind: "agent", threadId: "t", token: "k", session: "s" });
   });
 
   it("sends as the Thread from a pi shell, with its session file (#234)", () => {
@@ -21,7 +21,7 @@ describe("the CLI in an agent's shell", () => {
         PI_SESSION_FILE: "/s.jsonl",
         PI_SESSION_ID: "p",
       }),
-    ).toEqual({ kind: "agent", from: { threadId: "t", token: "k", session: "/s.jsonl" } });
+    ).toEqual({ kind: "agent", threadId: "t", token: "k", session: "/s.jsonl" });
   });
 
   it("sends as the Thread from a Codex shell, with its Codex thread (#234)", () => {
@@ -32,7 +32,7 @@ describe("the CLI in an agent's shell", () => {
         CODEX_THREAD_ID: "c",
         CODEX_SESSION_ID: "c",
       }),
-    ).toEqual({ kind: "agent", from: { threadId: "t", token: "k", session: "c" } });
+    ).toEqual({ kind: "agent", threadId: "t", token: "k", session: "c" });
   });
 
   it("refuses, never falling back to human, when it cannot prove its Thread", () => {

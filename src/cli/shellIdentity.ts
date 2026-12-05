@@ -46,7 +46,6 @@
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { AgentCredentials } from "../adapters/agentIdentity.ts";
 import type { ConnectOptions } from "../client/Connection.ts";
 import { BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
 import type { ShellSession } from "../harness/HarnessDefinition.ts";
@@ -67,7 +66,13 @@ export type ShellEnv = Readonly<Record<string, string | undefined>>;
 
 export type ShellIdentity =
   | { readonly kind: "human" }
-  | { readonly kind: "agent"; readonly from: AgentCredentials }
+  /** The parts of the agent's credentials, which Verbs builds (`Verbs.agentSpeaker`, #641). */
+  | {
+      readonly kind: "agent";
+      readonly threadId: string;
+      readonly token: string;
+      readonly session: string;
+    }
   | { readonly kind: "hook"; readonly credential: string }
   | { readonly kind: "refused"; readonly reason: string };
 
@@ -103,7 +108,7 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
   }
   const session = present[0] === undefined ? "" : (env[present[0].proof] ?? "");
   if (threadId !== "" && token !== "" && session !== "") {
-    return { kind: "agent", from: { threadId, token, session } };
+    return { kind: "agent", threadId, token, session };
   }
   return {
     kind: "refused",

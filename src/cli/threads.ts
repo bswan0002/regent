@@ -378,7 +378,7 @@ const shellVerbs = Effect.gen(function* () {
   }
   return Verbs.make(
     identity.kind === "agent"
-      ? { kind: "agent", threadId: identity.from.threadId, credentials: () => identity.from }
+      ? Verbs.agentSpeaker({ ...identity, session: () => identity.session })
       : identity,
     (hello) => connectOrStart(host.paths, { client: "cli", ...hello }, host.launcher),
   );
