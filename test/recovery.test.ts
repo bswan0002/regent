@@ -883,6 +883,7 @@ describe("an attached Claude TUI across a daemon crash", () => {
         expect(queued.sent).toMatchObject({ outcome: "queued" });
 
         // The restart's check of the TUI reports only once the adapter is live.
+        const checking = yield* Deferred.make<void>();
         const adapterLive = yield* Deferred.make<void>();
         const next = yield* daemons.stop({
           instrument: (modules) => ({
@@ -897,7 +898,8 @@ describe("an attached Claude TUI across a daemon crash", () => {
                     [ATTACHED_CHECK_EFFECT]: {
                       ...check,
                       execute: (claimed) =>
-                        Deferred.await(adapterLive).pipe(
+                        Deferred.succeed(checking, undefined).pipe(
+                          Effect.andThen(Deferred.await(adapterLive)),
                           // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A Module's executor may fail with anything, as the worker runs it.
                           Effect.andThen(check.execute(claimed)),
                         ),
@@ -913,10 +915,22 @@ describe("an attached Claude TUI across a daemon crash", () => {
           next.regent.show(thread.id),
           (detail) => detail.attach?.adapter === true,
         );
+        yield* Deferred.await(checking);
+        yield* next.drain({ held: 1 });
+        const message = (body: string) =>
+          next.regent
+            .show(thread.id)
+            .pipe(
+              Effect.map((detail) =>
+                detail.recentMessages.find((candidate) => candidate.body === body),
+              ),
+            );
+        expect(yield* message("Then the docs.")).toMatchObject({ status: "pending" });
+        expect(channel.pushes).toHaveLength(1);
+
         yield* Deferred.succeed(adapterLive, undefined);
         yield* next.drain();
-
-        // A's verdict sends it again, with B behind it in the same delivery: one push, in order.
+        // A's verdict sends it again, with B behind it in the same delivery.
         yield* waitOutsideDaemon(
           "the channel server pushes A again, and B, to Claude Code",
           () => channel.pushes.length === 2,
@@ -925,10 +939,8 @@ describe("an attached Claude TUI across a daemon crash", () => {
         expect(resent).toMatch(/Check the build\.[\s\S]*Then the docs\./);
         yield* tui.prompt("p3", channelPrompt(channel.pushes[1]!), "peer");
         yield* next.drain();
-        const statuses = (yield* next.regent.show(thread.id)).recentMessages
-          .filter((message) => ["Check the build.", "Then the docs."].includes(message.body))
-          .map((message) => message.status);
-        expect(statuses).toEqual(["delivered", "delivered"]);
+        expect(yield* message("Check the build.")).toMatchObject({ status: "delivered" });
+        expect(yield* message("Then the docs.")).toMatchObject({ status: "delivered" });
         expect(channel.pushes).toHaveLength(2);
       }).pipe(Effect.scoped),
   );
