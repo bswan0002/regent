@@ -14,7 +14,7 @@ import { ThreadAttach } from "../src/attach/operations.ts";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import { App } from "../src/tui/App.ts";
 import { tuiDaemonCalls } from "../src/tui/daemonCalls.ts";
-import { connectionFeed, type DaemonLink } from "../src/tui/feed.ts";
+import { connectionFeed } from "../src/tui/feed.ts";
 import { cells } from "../src/tui/line.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
@@ -50,7 +50,6 @@ const readProgramStatus = (written: string) => {
 
 /** What the TUI needs of a test world: its socket, and the fake Rex executor. */
 interface TuiWorld {
-  readonly subscribe: DaemonLink["subscribe"];
   /** The world's connection, as the user. */
   readonly client: DaemonClient;
   readonly layout: FakeLayout;
@@ -87,16 +86,18 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
      * The Threads the TUI sent `thread.attach` for, in order, recorded as it sends each: a key
      * that sends nothing shows here at once, while a drain cannot see a call still on its way.
      */
-    const attaches: Array<string> = [];
+    const attaches: Array<string | undefined> = [];
     // The world's Daemon stays up, so the feed never reconnects.
-    const feed = yield* connectionFeed({ subscribe: world.subscribe, reconnect: Effect.void });
-    /** The world's connection, recording each attach and holding its reply for `attachReply`. */
+    const feed = yield* connectionFeed({
+      subscribe: world.client.subscribe,
+      reconnect: Effect.void,
+    });
     const client: DaemonClient = {
       ...world.client,
       dispatch: (operation, payload, dispatchOptions) => {
         const sent = world.client.dispatch(operation, payload, dispatchOptions);
         if (operation.name !== ThreadAttach.name) return sent;
-        attaches.push(dispatchOptions?.threadId ?? "");
+        attaches.push(dispatchOptions?.threadId);
         const reply = options.attachReply;
         return reply === undefined
           ? sent

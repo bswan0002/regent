@@ -1,9 +1,7 @@
 /**
- * The Daemon calls `regent tui` gives its app (#625): attach, settle, unsettle, and the Inbox's
- * reads and writes, wired once for the `regent tui` command and the TUI test. The operations that
- * carry the sender go through the user's Verbs (#621), addressed by the Thread id the app already
- * holds, so none takes a resolve query; the rest carry no sender and go on the plain client.
- * The user adds no credentials, so what reaches the Daemon is what the plain client would send.
+ * The app's Daemon calls, shared by `regent tui` and its test (#625). Those that carry the sender
+ * go through the user's Verbs (#621) by the Thread id the app holds, so none sends a resolve query;
+ * the user adds no credentials, so the Daemon gets what the plain client would send.
  */
 import * as Effect from "effect/Effect";
 import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
@@ -14,6 +12,7 @@ import * as Verbs from "../client/Verbs.ts";
 import { MessageSend, WakeBudgetReset } from "../headless/operations.ts";
 import { QuestionAnswer, RequestGet } from "../requests/operations.ts";
 import { ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
+import type { AppProps } from "./App.ts";
 import { attachFromTui } from "./attach.ts";
 import { inboxFromTui } from "./inboxSource.ts";
 import { settleFromTui } from "./settle.ts";
@@ -28,8 +27,9 @@ export interface TuiDaemonOptions {
   readonly origin: string | undefined;
 }
 
-/** The app's `attach`, `settle`, `unsettle`, and `inbox`, as the user. */
-export const tuiDaemonCalls = (options: TuiDaemonOptions) => {
+export const tuiDaemonCalls = (
+  options: TuiDaemonOptions,
+): Pick<AppProps, "attach" | "settle" | "unsettle" | "inbox"> => {
   const { current } = options;
   const verbs = Verbs.make({ kind: "human" }, () => Effect.sync(current));
   const result = <A>({ result }: { readonly result: A }) => result;
