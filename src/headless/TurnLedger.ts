@@ -326,6 +326,7 @@ export const make = (
       readonly origin: TurnOrigin;
       readonly deliveryId: string | undefined;
       readonly promptId: string | undefined;
+      readonly startedAt?: number;
     },
   ) {
     return [
@@ -334,6 +335,7 @@ export const make = (
         origin: turn.origin,
         deliveryId: turn.deliveryId ?? null,
         ...(turn.promptId === undefined ? {} : { promptId: turn.promptId }),
+        ...(turn.startedAt === undefined ? {} : { startedAt: turn.startedAt }),
       }),
       ...(yield* Requests.responderStarted(sql, threadId)),
       // The user's prompt puts a settled Thread back in play (#526) when its turn starts, before a
@@ -680,11 +682,13 @@ export const make = (
   /**
    * A delivery settled as read whose turn the ledger never saw, because its process went first
    * (#413): the turn is recorded as started, which delivers its Messages, and cut, so a
-   * continuation can finish it. Returns the events; the settle stages them.
+   * continuation can finish it. It started at the delivery's send, so a turn a new process opened
+   * since stays the Thread's latest (#693); it ends now. Returns the events; the settle stages them.
    */
   const readWhileGone = Effect.fn("TurnLedger.readWhileGone")(function* (
     threadId: string,
     deliveryId: string,
+    sentAt: number | null,
     detail: string,
   ) {
     const turnId = `turn:settled:${deliveryId}`;
@@ -693,7 +697,13 @@ export const make = (
       origin === "continuation" ? yield* wakeSpendForContinuation(turnId, deliveryId) : [];
     const events: Array<NewEvent> = [
       ...wakeSpend,
-      ...(yield* startEvents(threadId, { turnId, origin, deliveryId, promptId: undefined })),
+      ...(yield* startEvents(threadId, {
+        turnId,
+        origin,
+        deliveryId,
+        promptId: undefined,
+        ...(sentAt === null ? {} : { startedAt: sentAt }),
+      })),
       ...cutTurn({ turn_id: turnId }, detail),
     ];
     return { turnId, events };

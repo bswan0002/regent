@@ -1182,14 +1182,20 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       yield* stage(next.events);
       return { effects: next.effects };
     }
+    // A turn opened since the cut takes its place (#693): only a late verdict finds one, as the
+    // exit and recovery cut theirs first. Nothing resumes after a loss, so nothing counts
+    // against the crash-loop cap, and what waits goes at that turn's end (#635).
+    const turnOpen = (yield* readModel.openTurn(threadId)) !== undefined;
     const turnId = settled.cutTurnId ?? plan.turnId;
     if (plan.after === "recovery") {
-      const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
-        cause: plan.planned ? "daemon-stop" : "daemon-crash",
-        turnId,
-        why: plan.why,
-        resend: new Set([...plan.resend, ...settled.requeued]),
-      });
+      const resumed = turnOpen
+        ? yield* inbox.deliver(commandId, threadId, { cause: "resumed-after-loss" })
+        : yield* continuations.resumeAfterLoss(commandId, threadId, now, {
+            cause: plan.planned ? "daemon-stop" : "daemon-crash",
+            turnId,
+            why: plan.why,
+            resend: new Set([...plan.resend, ...settled.requeued]),
+          });
       yield* stage(resumed.events);
       return { effects: resumed.effects };
     }
@@ -1197,7 +1203,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       (row) => Inbox.deliverable(row) && !settled.requeued.has(row.message_id),
     );
     const holdBack = arrived ? undefined : settled.requeued;
-    if (plan.stoppedBy === undefined && turnId !== undefined) {
+    if (!turnOpen && plan.stoppedBy === undefined && turnId !== undefined) {
       const resumed = yield* continuations.resumeAfterLoss(commandId, threadId, now, {
         cause: "process-exit",
         turnId,
@@ -1616,7 +1622,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               continue;
             }
             // A turn's start would have made it done, so the ledger has no turn for it.
-            const read = yield* ledger.readWhileGone(threadId, deliveryId, payload.plan.detail);
+            const read = yield* ledger.readWhileGone(
+              threadId,
+              deliveryId,
+              found.delivery.sent_at,
+              payload.plan.detail,
+            );
             events.push(...read.events);
             cutTurnId = read.turnId;
           }
@@ -2387,7 +2398,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               )
               VALUES (
                 ${p.turnId}, ${event.threadId!}, ${p.origin}, ${p.deliveryId}, 'open',
-                ${event.occurredAt}, ${p.promptId ?? null},
+                ${p.startedAt ?? event.occurredAt}, ${p.promptId ?? null},
                 (SELECT session_ref FROM threads WHERE thread_id = ${event.threadId!})
               )
             `;

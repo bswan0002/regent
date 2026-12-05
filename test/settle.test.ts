@@ -110,6 +110,40 @@ const heldScript = (verdict: "read" | "unread") =>
     };
   });
 
+/**
+ * #693's race, after #635's: the latest process runs a turn when steer S1 is sent, S2's effect is
+ * claimed and its write waits, and "Then this." waits. The process exits; S2 outlives it and
+ * starts a new process, which opens a turn before the record says S1 was read. `run` returns
+ * that new process.
+ */
+const lateRead = () => {
+  // The harness's record answers once the new process has opened its turn.
+  let beforeVerdict: Effect.Effect<void> = Effect.void;
+  return {
+    settle: () => Effect.suspend(() => beforeVerdict).pipe(Effect.as("read" as const)),
+    run: (daemon: Running, threadId: string) =>
+      Effect.gen(function* () {
+        const process = daemon.fake.latest;
+        yield* daemon.world.verbs.human.send({ to: { ref: threadId }, body: "S1.", mode: "steer" });
+        yield* daemon.world.drain();
+        daemon.fake.holdNextWrites(1, "before-send");
+        yield* daemon.world.verbs.human.send({ to: { ref: threadId }, body: "S2.", mode: "steer" });
+        yield* daemon.fake.writeHeld;
+        yield* daemon.world.verbs.human.send({ to: { ref: threadId }, body: "Then this." });
+        yield* process.exit(1);
+        yield* process.released;
+        beforeVerdict = Effect.gen(function* () {
+          const next = daemon.fake.latest;
+          yield* next.startTurn;
+          yield* next.handled;
+        });
+        yield* daemon.fake.releaseWrites;
+        yield* daemon.world.drain({ advance: true });
+        return daemon.fake.latest;
+      }),
+  };
+};
+
 /** Records the Thread's peek events from now on, once the subscription is live. */
 const peekQueue = (daemon: Running, threadId: string) =>
   Effect.gen(function* () {
@@ -306,6 +340,72 @@ describe("settling after a process exit", () => {
         yield* daemon.world.drain();
         expect(next.prompts).toHaveLength(2);
         expect(next.prompts[1]).toMatch(/S1\.[\s\S]*Then this\./);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a read verdict after a new process opened a turn continues nothing, and that turn stays the latest (#693)",
+    () =>
+      Effect.gen(function* () {
+        const race = lateRead();
+        const daemon = yield* setupAttach({ settle: race.settle });
+        const { thread, process } = yield* daemon.idleThread;
+        yield* process.startTurn;
+        yield* process.handled;
+        // No approval blocks a continuation here, unlike #635's test: the exit leaves the cut
+        // turn to the verdict.
+        const next = yield* race.run(daemon, thread.id);
+        expect(daemon.fake.processes).toHaveLength(2);
+        expect(next.prompts).toEqual([expect.stringContaining("S2.")]);
+        const during = yield* daemon.world.regent.show(thread.id);
+        expect(during.turnState).toBe("working");
+        expect(during.recentTurns.slice(0, 2)).toMatchObject([
+          { status: "open" },
+          { id: expect.stringContaining("turn:settled:"), status: "interrupted" },
+        ]);
+        // The read steer's Messages are delivered.
+        expect(during.recentMessages.find((message) => message.body === "S1.")?.status).toBe(
+          "delivered",
+        );
+
+        yield* next.endTurn("completed", "Done.");
+        yield* next.handled;
+        yield* daemon.world.drain();
+        expect(next.prompts).toHaveLength(2);
+        expect(next.prompts[1]).toContain("Then this.");
+        expect(next.prompts[1]).not.toContain("Continue where you left off.");
+        const after = yield* daemon.world.regent.show(thread.id);
+        expect(after.turnState).not.toBe("cut-off");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "a read verdict after a new process opened a turn does not stop the Thread at the crash-loop cap (#693)",
+    () =>
+      Effect.gen(function* () {
+        const race = lateRead();
+        const daemon = yield* setupAttach({ settle: race.settle });
+        const { thread } = yield* sentTo(daemon);
+        // Three read-and-cut turns' continuations reach the cap.
+        for (let i = 0; i < 3; i++) yield* dies(daemon);
+        const process = daemon.fake.latest;
+        yield* process.startTurn;
+        yield* process.handled;
+
+        const next = yield* race.run(daemon, thread.id);
+        expect(daemon.fake.processes).toHaveLength(5);
+        // The cut turn is not continued, so it costs no continuation, and the cap stops nothing.
+        // The advancing drain passes the open turn's silence timer, which says nothing of a loss.
+        expect((yield* daemon.world.regent.attention()).map((item) => item.kind)).not.toContain(
+          "crash-loop",
+        );
+        expect(next.prompts).toEqual([expect.stringContaining("S2.")]);
+
+        yield* next.endTurn("completed", "Done.");
+        yield* next.handled;
+        yield* daemon.world.drain();
+        expect(next.prompts).toHaveLength(2);
+        expect(next.prompts[1]).toContain("Then this.");
       }).pipe(Effect.scoped),
   );
 

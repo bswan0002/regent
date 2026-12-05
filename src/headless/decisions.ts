@@ -200,6 +200,11 @@ export const TurnStartedEvent = eventDefinition("turn.started", {
     deliveryId: Schema.NullOr(Schema.String),
     /** Claude's prompt_id. */
     promptId: Schema.optionalKey(Schema.String),
+    /**
+     * When the turn started, epoch milliseconds, if not when this was recorded: a turn read while
+     * its process was gone started at its delivery's send (#693).
+     */
+    startedAt: Schema.optionalKey(Schema.Number),
   }),
 });
 /**
