@@ -162,13 +162,6 @@ const ANSWERS: ReadonlyArray<{
   },
   {
     rule: "idle",
-    standing: { turnOpen: true },
-    answer: wait("turn-open"),
-    ticket: "#635",
-    what: "an exit's late settle verdict waits for the turn a new process opened since",
-  },
-  {
-    rule: "idle",
     standing: { live: false },
     answer: wait("gone"),
     ticket: "#4",
@@ -265,6 +258,13 @@ describe("whether a delivery is due", () => {
     "%s waits behind a second delivery under way (#636)",
     (cause) => {
       expect(decide(cause, { ...IDLE, underWay: true })).toEqual(wait("under-way"));
+    },
+  );
+
+  it.each(["process-exited", "resumed-after-loss", "detached"] as const)(
+    "%s waits for a turn a new process opened before a late verdict (#635)",
+    (cause) => {
+      expect(decide(cause, { ...IDLE, turnOpen: true })).toEqual(wait("turn-open"));
     },
   );
 

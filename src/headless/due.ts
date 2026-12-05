@@ -120,17 +120,17 @@ export const DUE_CAUSES = {
   },
   "process-exited": {
     rule: "idle",
-    why: "A process exited with nothing to continue: the exit cut its turn. A turn open at a late settle's verdict is a new process's, started by a delivery the exit left scheduled: its end delivers (#635). The caller chooses which Messages it put back stay waiting.",
+    why: "A process exited with nothing to continue: the exit cut its turn. A turn open at a late settle's verdict is a new process's, started by a delivery the exit left scheduled: its end delivers. The caller chooses which Messages it put back stay waiting.",
     tickets: ["#413", "#635"],
   },
   "resumed-after-loss": {
     rule: "no-turn",
-    why: "A crash or exit cut deliveries on their way and no continuation is due: a delivery scheduled before the loss still reads as under way. A turn open at a late settle's verdict is a new process's: its end delivers (#635). The caller chooses which Messages it put back stay waiting.",
+    why: "A crash or exit cut deliveries on their way and no continuation is due: a delivery scheduled before the loss still reads as under way. A turn open at a late settle's verdict is a new process's: its end delivers. The caller chooses which Messages it put back stay waiting.",
     tickets: ["#13", "#413", "#635"],
   },
   detached: {
     rule: "no-turn",
-    why: "The TUI is gone, so the detach cut its turn, and a delivery the TUI never took is still scheduled. A turn open at a late settle's verdict is a new process's, started by that delivery: its end delivers (#635).",
+    why: "The TUI is gone, so the detach cut its turn, and a delivery the TUI never took is still scheduled. A turn open at a late settle's verdict is a new process's, started by that delivery: its end delivers.",
     tickets: ["#414", "#635"],
   },
 } as const satisfies Record<string, CauseEntry>;
