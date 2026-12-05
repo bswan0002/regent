@@ -1,7 +1,8 @@
 #!/bin/sh
-# land.sh <pr>: wait for the PR's checks to pass, squash-merge it, and read back that it MERGED.
+# land.sh [--no-merge] <pr>: wait for the PR's checks to pass, squash-merge it, and read back that
+# it MERGED. With --no-merge it stops at green: it exits 0 and prints the head it found green.
 # Safe to run again at any point. Exit codes (the land skill's SKILL.md says what each asks of you):
-#   0 merged     gh reports the PR MERGED; prints the merge commit
+#   0 merged     gh reports the PR MERGED; prints the merge commit (--no-merge: every check passed)
 #   1 red        a check failed; prints each failed check and its log URL
 #   2 gh error   a gh read failed, or gh refused the merge, or the merge did not read back MERGED
 #   3 conflict   the PR conflicts with its base
@@ -14,10 +15,15 @@
 # default 30) is the time between reads.
 set -u
 
+merge=yes
+if [ "${1:-}" = --no-merge ]; then
+  merge=
+  shift
+fi
 pr=${1:-}
 case "$pr" in
   '' | *[!0-9]*)
-    echo "usage: land.sh <pr-number>" >&2
+    echo "usage: land.sh [--no-merge] <pr-number>" >&2
     exit 64
     ;;
 esac
@@ -137,6 +143,10 @@ while :; do
         exit 2
         ;;
     esac
+    if [ -z "$running" ] && [ -z "$merge" ]; then
+      printf 'green #%s %s\n' "$pr" "$head"
+      exit 0
+    fi
     if [ -z "$running" ]; then
       # --match-head-commit: merge exactly the commit whose checks passed. Never --delete-branch:
       # wt removes the branch with the worktree when the worker is archived.

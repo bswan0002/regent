@@ -11,7 +11,7 @@ You land your own PR: you wait for its checks, fix what goes red, and merge it. 
 
 1. Note the time: you give up 2 hours from now.
 
-2. Start the wait: call `regent_wait` with `command: [".agents/skills/land/land.sh", "<pr>"]`, then end your turn. Regent runs it and holds your Reply until it ends, then wakes you with a Message carrying land.sh's exit code and the end of its output. Answer any Message that wakes you before then and end that turn too: the wait still holds your Reply. Without Regent (no `regent_wait`), run `LAND_WAIT=540 .agents/skills/land/land.sh <pr>` in the foreground with a Bash timeout of 600000 instead.
+2. Start the wait: call `regent_wait` with `command: [".agents/skills/land/land.sh", "<pr>"]` and `timeout` set to what is left of your 2 hours, then end your turn. The wait holds your Reply, and its end wakes you with land.sh's exit code and output. Answer any Message that wakes you before then and end that turn too. Without Regent (no `regent_wait`), run `LAND_WAIT=540 .agents/skills/land/land.sh <pr>` in the foreground with a Bash timeout of 600000 instead.
 
 3. Act on the exit code, then go back to step 2 unless the code ends the loop:
 
@@ -23,7 +23,7 @@ You land your own PR: you wait for its checks, fix what goes red, and merge it. 
    | 3 | the PR conflicts with its base | `git fetch origin`, merge `origin/<base>` in (`gh pr view <pr> --json baseRefName`), resolve, run the tests the conflict touched, push. |
    | 4 | closed without merging | Reply stuck. |
    | 2 | `gh` failed or refused the merge; it prints `gh`'s reason | If the reason is transient (the head or base moved, a network error), start the wait again. Otherwise Reply stuck with the reason. |
-   | none | the wait timed out, was lost, or was cancelled | Start the wait again, unless it was cancelled: then Reply stuck with the cancel's reason. |
+   | none | the wait timed out, was lost, or was cancelled | Lost: start the wait again. Timed out: your 2 hours are up. Cancelled: Reply stuck with the cancel's reason. |
 
    You're stuck, and Reply so, after a 4, an unresolvable 2, a third red round, a conflict you can't resolve with confidence, or 2 hours.
 

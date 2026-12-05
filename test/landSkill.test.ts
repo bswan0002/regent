@@ -76,6 +76,7 @@ const land = (
     readonly merge?: { readonly code: number; readonly stderr: string } | typeof hang;
     readonly wait?: number;
     readonly ghTimeout?: number;
+    readonly args?: ReadonlyArray<string>;
   } = {},
 ) => {
   const bin = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "rg-land-"));
@@ -120,7 +121,7 @@ const land = (
     ].join("\n"),
     { mode: 0o755 },
   );
-  const run = NodeChildProcess.spawnSync("sh", [LAND, "42"], {
+  const run = NodeChildProcess.spawnSync("sh", [LAND, ...(options.args ?? []), "42"], {
     encoding: "utf8",
     // A hung gh sleeps 60s; land.sh must end on its own (a hang test's LAND_GH_TIMEOUT is 1s, then
     // 2s to KILL) before this kills it, which reads as a null exit code.
@@ -149,6 +150,22 @@ describe("land.sh", () => {
     expect(result.code).toBe(0);
     expect(result.out).toContain("merged #42 merge1111");
     expect(result.merges).toEqual(["pr merge 42 --squash --match-head-commit head0000"]);
+  });
+
+  it("with --no-merge, exits 0 at green, printing the head, and merges nothing", () => {
+    const result = land([green], { args: ["--no-merge"] });
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("green #42 head0000");
+    expect(result.merges).toEqual([]);
+  });
+
+  it("with --no-merge, keeps waiting while a workflow run on the head is unfinished", () => {
+    const result = land([green], {
+      args: ["--no-merge"],
+      runs: [[{ workflowName: "CI", status: "in_progress" }]],
+    });
+    expect(result.code).toBe(75);
+    expect(result.merges).toEqual([]);
   });
 
   it("names each failed check and its log URL, exits 1, and merges nothing", () => {

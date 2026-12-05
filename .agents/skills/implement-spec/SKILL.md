@@ -31,9 +31,9 @@ Each ticket goes to a **worker** Thread, which implements it in its own worktree
 
 6. If the merge moved the frontier, delegate it as in step 4. End your turn until every ticket is merged.
 
-7. Delegate the finish to one more worker: reset onto `origin/<spec-slug>`, run the `code-review` skill against `main`, fix everything it raises, open the PR to `main` that closes the spec and every ticket, and Reply with its URL without landing it.
+7. Delegate the finish to one more worker: reset onto `origin/<spec-slug>`, run the `code-review` skill against `main`, fix everything it raises, open the PR to `main` that closes the spec and every ticket, and Reply with its URL, leaving the PR open.
 
-8. Start a wait on that PR's checks: call `regent_wait` with `command: ["gh", "pr", "checks", "<pr>", "--watch"]`, then end your turn. Its end wakes you with the exit code and the end of its output: 0 is green. On any other code, read why from that output or the failed check's log (`gh run view <run-id> --log-failed`), delegate the fix to a worker that pushes to the PR's branch and Replies, and when it Replies, start the wait again.
+8. Start a wait on that PR's CI: call `regent_wait` with `command: [".agents/skills/land/land.sh", "--no-merge", "<pr>"]`, then end your turn. Its end wakes you with land.sh's exit code and output, whose codes the `land` skill's table explains: 0 is green. On 1 (red) or 3 (conflict), delegate the fix to a worker that pushes to the PR's branch and Replies, then start the wait again; on 75, a lost wait, or a transient 2, start it again. On anything else, Reply as in step 9 with why its CI is not green.
 
 9. Once the checks are green, Reply with the PR's URL, what each ticket delivered, and what the review fixed. Merging it is your requester's call.
 
