@@ -41,4 +41,6 @@ export const WaitCancel = commandOperation(WAIT_CANCEL, {
     /** `cancelling`: Regent kills its process group, and its end wakes its Thread. */
     status: Schema.Literals(["cancelling", "already ended"]),
   }),
+  // Not a hook's (ADR-0015): without credentials it acts as the human, on any Thread's wait.
+  hookForbidden: true,
 });

@@ -86,8 +86,6 @@ const REPORT_RETRY = Duration.seconds(5);
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 
-const queueOf = waitQueueOf;
-
 export interface WaitsModuleOptions {
   readonly configDir: string;
   readonly harnesses: HarnessRegistry;
@@ -186,6 +184,8 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
     const row = yield* waitById(sql, waitId);
     if (row === undefined || row.ended_at !== null) return;
     if (row.pid !== null) return yield* watch(row, row.pid);
+    // Archived before its command started: the archive's cancel, queued behind, ends it unstarted.
+    if (!isLive(yield* readThread(sql, row.thread_id))) return;
     const started = yield* options.runner
       .start({
         waitId,
@@ -232,7 +232,6 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
     yield* endByKilling(row, { kind: "timed-out", timeoutMs });
   });
 
-  /** Cancels a wait (#716), the way its timeout ends it. A wait already ended is left be. */
   const cancel = Effect.fn("WaitsModule.cancel")(function* (waitId: string, why: string) {
     const row = yield* waitById(sql, waitId);
     if (row === undefined || row.ended_at !== null) return;
@@ -303,13 +302,13 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
               {
                 id: spawnEffectId(waitId),
                 type: WAIT_SPAWN_EFFECT,
-                threadId: queueOf(threadId),
+                threadId: waitQueueOf(threadId),
                 payload: { waitId },
               },
               {
                 id: `wait-timeout:${waitId}`,
                 type: WAIT_TIMEOUT_EFFECT,
-                threadId: queueOf(threadId),
+                threadId: waitQueueOf(threadId),
                 payload: { waitId, timeoutMs },
                 delayMs: timeoutMs,
               },
@@ -318,7 +317,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
           };
         }),
       ),
-      [WAIT_CANCEL]: command(WaitCancel, ({ payload, hook }) =>
+      [WAIT_CANCEL]: command(WaitCancel, ({ payload }) =>
         Effect.gen(function* () {
           const row = yield* waitById(sql, payload.waitId);
           if (payload.from !== undefined) {
@@ -335,12 +334,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
           if (row.ended_at !== null) {
             return { result: { waitId: row.wait_id, status: "already ended" as const } };
           }
-          const why =
-            payload.from !== undefined
-              ? "you cancelled it"
-              : hook === undefined
-                ? "the human cancelled it"
-                : `the human's hook "${hook.name}" cancelled it`;
+          const why = payload.from === undefined ? "the human cancelled it" : "you cancelled it";
           return {
             effects: [cancelWaitEffect(row, why)],
             result: { waitId: row.wait_id, status: "cancelling" as const },

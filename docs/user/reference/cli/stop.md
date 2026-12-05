@@ -2,7 +2,7 @@
 
 # regent stop
 
-Stop a Thread and every Thread below it, each child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their inboxes wait until you next message them.
+Stop a Thread and every Thread below it, each child first: interrupt its turn, cancel the Request it serves and those waiting for it, and cancel its waits. Stopped Threads stay live and idle; their inboxes wait until you next message them.
 
 ```sh
 regent stop [flags] <thread>

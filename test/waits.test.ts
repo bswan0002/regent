@@ -20,6 +20,7 @@ import { PI_HARNESS } from "../src/pi/harness.ts";
 import { WaitCancel } from "../src/waits/operations.ts";
 import type { WaitRunner } from "../src/waits/WaitRunner.ts";
 import { field, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { makeFakeWaitRunner } from "./fakeWaitRunner.ts";
 import { tempStateDir } from "./harness.ts";
 
@@ -698,7 +699,7 @@ describe("a wait's timeout (#715)", () => {
 });
 
 describe("a wait's cancel (#716)", () => {
-  /** Thread `a` ends its turn with a wait running, once the daemon watches its command. */
+  /** Thread `a`, still in its turn, with a wait the daemon now watches. */
   const waitingAgent = Effect.gen(function* () {
     const started = yield* agentInTurn();
     const waitId = field(
@@ -803,9 +804,11 @@ describe("a wait's cancel (#716)", () => {
       yield* process.handled;
       yield* world.drain();
 
-      expect(yield* world.dispatch(WaitCancel, { waitId })).toEqual({
-        waitId,
-        status: "cancelling",
+      const { run } = makeCli(world);
+      expect(yield* run(["cancel", waitId])).toEqual({
+        code: 0,
+        stdout: `Cancelling ${waitId}: Regent kills its command, then wakes its Thread.\n`,
+        stderr: "",
       });
       yield* world.drain();
       expect(world.waits.kills.map((kill) => kill.pid)).toEqual([pid]);

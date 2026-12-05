@@ -90,7 +90,7 @@ export const WAIT_ID_PREFIX = "wait-";
 export const WAIT_CANCEL_EFFECT = "wait.cancel";
 
 /** One queue per Thread for its waits' effects, apart from its own: a cancel runs after its spawn. */
-export const waitQueueOf = (threadId: string) => `waits:${threadId}`;
+export const waitQueueOf = (threadId: string): string => `waits:${threadId}`;
 
 /** The effect that cancels one wait. One per wait: a second cancel of it adds nothing. */
 export const cancelWaitEffect = (

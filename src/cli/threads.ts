@@ -1056,7 +1056,7 @@ const stopCommand = Command.make("stop", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Stop a Thread and every Thread below it, each child first: interrupt its turn, cancel the Request it serves and those waiting for it. Stopped Threads stay live and idle; their inboxes wait until you next message them.",
+    "Stop a Thread and every Thread below it, each child first: interrupt its turn, cancel the Request it serves and those waiting for it, and cancel its waits. Stopped Threads stay live and idle; their inboxes wait until you next message them.",
   ),
   Command.withHandler((flags) =>
     // From an agent's shell, as that agent: it may stop only Threads below it.

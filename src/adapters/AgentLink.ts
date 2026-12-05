@@ -236,7 +236,10 @@ const CANCEL_INPUT_SCHEMA = {
       description:
         "A Request you sent, a batch you sent to cancel every Request still open in it (regent_request lists yours), or a wait id regent_wait gave you.",
     },
-    reason: { type: "string", description: "Optional. Why; its responder is told." },
+    reason: {
+      type: "string",
+      description: "Optional. Why; a cancelled Request's responder is told.",
+    },
     client_request_id: {
       type: "string",
       description: "Optional. Reuse it only to retry the same cancel.",
@@ -387,7 +390,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     label: "Regent cancel",
     description:
       "Cancel a Request you sent and no longer need, or with a batch id every Request still open in that batch. Each responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how each Request had already ended, with its Reply or failure. Cancelling a Request never wakes you. With a wait id, cancels one of your own waits: Regent kills its command, and its end wakes you as any wait's does, saying it was cancelled.",
-    promptSnippet: "Call off a Request or a batch you sent",
+    promptSnippet: "Call off a Request or a batch you sent, or one of your waits",
     inputSchema: CANCEL_INPUT_SCHEMA,
     readOnly: false,
     run: (link, args) => link.cancel(args),
@@ -947,7 +950,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const cancel = Effect.fn("AgentLink.cancel")(function* (args: Readonly<Record<string, unknown>>) {
     const requestId = nonEmpty(args["request_id"]);
     if (requestId === undefined) {
-      return failed("regent_cancel needs a `request_id` string: a Request or a batch id.");
+      return failed("regent_cancel needs a `request_id` string: a Request, a batch, or a wait id.");
     }
     const commandId = `agent:${options.threadId}:cancel:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`;
     if (requestId.startsWith(WAIT_ID_PREFIX)) {
