@@ -255,7 +255,6 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   let startsWaiting = 0;
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
   const lostSessions = new Map<string, number | undefined>();
-  /** Starts refused because their session was lost, by the session they tried to resume. */
   const lostStarts: Array<string> = [];
   const startGate = Deferred.makeUnsafe<void>();
   /** Tests waiting in `started` for a Thread's first process. */

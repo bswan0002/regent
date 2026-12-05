@@ -1,8 +1,6 @@
 /**
- * A session on hold (#634): only the user's Message ends it. A Thread's lost session that may
- * still be live holds the Thread (#14); a continuation planned meanwhile, such as the usage-limit
- * resume (#421), waits in its inbox for the user, and no later start replaces the held session
- * by itself. Driven over the daemon socket, with pi Threads on the fake driver.
+ * A Thread on hold (#14): only the user's Message ends the hold (#634). A continuation planned
+ * meanwhile waits in its inbox for that Message, and no later start replaces its lost session.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
@@ -52,7 +50,7 @@ const heldWhilePaused = Effect.gen(function* () {
   return { ...fixture, thread, first, resetsAt };
 });
 
-describe("a session on hold", () => {
+describe("a Thread on hold", () => {
   it.effect(
     "gets no continuation when its account's pause lifts, until the user's Message releases it",
     () =>
@@ -62,7 +60,6 @@ describe("a session on hold", () => {
         yield* drain({ advance: true });
 
         expect(yield* Clock.currentTimeMillis).toBeGreaterThanOrEqual(resetsAt);
-        // Nothing tried to start the Thread: the continuation waits for the user.
         expect(fake.lostStarts).toEqual([first.sessionRef]);
         expect(fake.processes).toHaveLength(1);
         const held = yield* regent.show(thread.id);
@@ -75,7 +72,6 @@ describe("a session on hold", () => {
           status: "pending",
         });
 
-        // The user's word replaces the session, and the continuation goes out with their Messages.
         yield* verbs.human.send({ to: { ref: thread.id }, body: "Nothing else uses it." });
         yield* drain();
         expect(fake.processes).toHaveLength(2);
@@ -92,13 +88,15 @@ describe("a session on hold", () => {
       }).pipe(Effect.scoped),
   );
 
+  // Once continuations wait for the user, nothing starts a delivery on a Thread on hold more than
+  // five minutes after its session file changed. This pins the outcome; on main the usage-limit
+  // resume replaced the session here. `decideLost` keeps an already held session held as well.
   it.effect(
-    "stays on hold when a delivery starts on it after five minutes, with no second item",
+    "stays on hold past the five-minute window of its session file, with no second item",
     () =>
       Effect.gen(function* () {
         const { fake, regent, drain, thread, first } = yield* heldWhilePaused;
 
-        // The pause lifts two hours on, long after the session file last changed.
         yield* drain({ advance: true });
 
         expect(fake.processes).toHaveLength(1);

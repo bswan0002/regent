@@ -897,8 +897,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   /**
    * A start found the Thread's session lost (#14). Unless it may still be live, the session is
    * replaced: the next start opens a new one whose first prompt carries the seed. A session that
-   * may be live holds the Thread until the user messages it, which tells regent to replace it, and
-   * one already on hold stays so however old its file (#634). The caller has staged putting the
+   * may be live holds the Thread until the user messages it, which tells regent to replace it. A
+   * Thread already on hold for this session stays on hold, however old its file (#634). The caller has staged putting the
    * lost delivery back in the inbox.
    */
   const decideLost = Effect.fn("HeadlessModule.decideLost")(function* (
@@ -919,7 +919,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       yield* stage(next.events);
       return { effects: next.effects };
     }
-    // Only the user's Message ends a hold: what the start carried waits with the rest.
+    // Only the user's Message ends the hold: what this start carried waits with the rest.
     if (thread.session_held === lost.sessionRef) {
       yield* stage(yield* inbox.sessionHeld(threadId));
       return {};
