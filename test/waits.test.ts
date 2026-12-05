@@ -977,3 +977,71 @@ describe("a wait's cancel (#716)", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+describe("Ben sees a Thread's waits (#718)", () => {
+  it.effect(
+    "`regent show` and its --json list each pending wait's id, command, time running, timeout, and log",
+    () =>
+      Effect.gen(function* () {
+        const { world, a, process, link } = yield* agentInTurn();
+        const first = field(
+          (yield* link.wait({ command: ["gh", "pr", "checks", "12", "--watch"] })).text,
+          "wait_id",
+        )!;
+        yield* TestClock.adjust(Duration.seconds(30));
+        const second = field(
+          (yield* link.wait({ command: ["make", "it's"], timeout: "10m" })).text,
+          "wait_id",
+        )!;
+        yield* piTurn(process, "Waiting.");
+        yield* world.drain();
+        yield* TestClock.adjust(Duration.seconds(222));
+        const log = (waitId: string) =>
+          NodePath.join(world.stateDir, "waits", waitId, "output.log");
+
+        const shown = yield* world.regent.show(a.id);
+        expect(shown.waits).toEqual([
+          {
+            id: first,
+            command: ["gh", "pr", "checks", "12", "--watch"],
+            startedAt: expect.any(String),
+            timeoutMs: 2 * 60 * 60 * 1000,
+            logPath: log(first),
+          },
+          {
+            id: second,
+            command: ["make", "it's"],
+            startedAt: expect.any(String),
+            timeoutMs: 10 * 60 * 1000,
+            logPath: log(second),
+          },
+        ]);
+
+        const { run } = makeCli(world);
+        const json = yield* run(["show", "a", "--project", "alpha", "--json"]);
+        expect(JSON.parse(json.stdout).waits).toEqual(shown.waits);
+        const text = (yield* run(["show", "a", "--project", "alpha"])).stdout;
+        expect(text).toContain(
+          [
+            "  Waits            2; `regent cancel <wait-id>` cancels one",
+            `    ${first}  running 4m 12s of 2h 0m: gh pr checks 12 --watch`,
+            `      log        ${log(first)}`,
+            `    ${second}  running 3m 42s of 10m 0s: make 'it'\\''s'`,
+            `      log        ${log(second)}`,
+          ].join("\n"),
+        );
+
+        // An ended wait is no longer listed, and its Message reads as Regent's, about the wait.
+        yield* world.waits.end(first, { code: 0 });
+        yield* world.drain();
+        const after = yield* world.regent.show(a.id);
+        expect(after.waits?.map((wait) => wait.id)).toEqual([second]);
+        expect(
+          after.recentMessages.find((message) => message.id === `wait:${first}`),
+        ).toMatchObject({ sender: "regent", senderThreadId: null, waitId: first });
+        expect((yield* run(["show", "a", "--project", "alpha"])).stdout).toContain(
+          `from regent, for ${first}`,
+        );
+      }).pipe(Effect.scoped),
+  );
+});

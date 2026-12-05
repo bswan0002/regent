@@ -14,6 +14,7 @@ import { commandOperation, queryOperation, streamOperation } from "../engine/Ope
 import { AccountPause, TurnState } from "../headless/operations.ts";
 import { FailureView } from "../headless/turnFailure.ts";
 import { Isolation } from "../roles/Roles.ts";
+import { PendingWait } from "../waits/operations.ts";
 import { WorkspaceState } from "../workspaces/workspaces.ts";
 import { PermissionMode } from "./vocabulary.ts";
 
@@ -118,6 +119,11 @@ const threadViewFields = {
    * Daemon, which a newer CLI keeps using (#210), leaves it out.
    */
   attentionKinds: Schema.optionalKey(Schema.Array(AttentionKind)),
+  /**
+   * Its pending waits (#718), oldest first: commands Regent runs for it, whose end wakes it.
+   * Optional only because a busy older Daemon, which a newer CLI keeps using (#210), leaves it out.
+   */
+  waits: Schema.optionalKey(Schema.Array(PendingWait)),
   /** Unsolicited Messages that may still wake the Thread before the user next speaks to it. */
   wakeBudgetLeft: Schema.Number,
   /** The configured Wake budget. */
@@ -151,10 +157,12 @@ export type TurnView = typeof TurnView.Type;
 
 const MessageView = Schema.Struct({
   id: Schema.String,
-  /** `human`, or the sending Thread as `project/name`. */
+  /** `human`, `regent`, or the sending Thread as `project/name`. */
   sender: Schema.String,
-  /** The sending Thread's id, or null for `human`. */
+  /** The sending Thread's id, or null for `human` and for Regent itself, as a wait's end. */
   senderThreadId: Schema.NullOr(Schema.String),
+  /** The wait whose end this Message reports (#718), when Regent sent it for one. */
+  waitId: Schema.optionalKey(Schema.String),
   body: Schema.String,
   deliveryMode: Schema.String,
   /** What the send reported at once (`woke`, `queued`, `held`, ...), or a later change. */

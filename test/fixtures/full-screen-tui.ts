@@ -69,6 +69,7 @@ NodeRuntime.runMain(
       peek: () => new Promise<never>(() => {}),
       settle: () => new Promise<never>(() => {}),
       unsettle: () => new Promise<never>(() => {}),
+      cancelWait: () => new Promise<never>(() => {}),
       inbox: NO_INBOX,
       home: "alpha",
       all: false,

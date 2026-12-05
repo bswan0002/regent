@@ -12,10 +12,12 @@ import * as Verbs from "../client/Verbs.ts";
 import { MessageSend, WakeBudgetReset } from "../headless/operations.ts";
 import { QuestionAnswer, RequestGet } from "../requests/operations.ts";
 import { ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
+import { WaitCancel } from "../waits/operations.ts";
 import type { AppProps } from "./App.ts";
 import { attachFromTui } from "./attach.ts";
 import { inboxFromTui } from "./inboxSource.ts";
 import { settleFromTui } from "./settle.ts";
+import { err, ok } from "./statusLine.ts";
 
 export interface TuiDaemonOptions {
   /**
@@ -29,7 +31,7 @@ export interface TuiDaemonOptions {
 
 export const tuiDaemonCalls = (
   options: TuiDaemonOptions,
-): Pick<AppProps, "attach" | "settle" | "unsettle" | "inbox"> => {
+): Pick<AppProps, "attach" | "settle" | "unsettle" | "cancelWait" | "inbox"> => {
   const { current } = options;
   const verbs = Verbs.make({ kind: "human" }, () => Effect.sync(current));
   const result = <A>({ result }: { readonly result: A }) => result;
@@ -46,6 +48,20 @@ export const tuiDaemonCalls = (
       unsettle: (threadId) =>
         verbs.command(ThreadUnsettle, {}, to(threadId)).pipe(Effect.map(result)),
     }),
+    // What `regent cancel <wait-id>` sends: the human's cancel, of any Thread's wait (#718).
+    cancelWait: (thread, wait) =>
+      Effect.runPromise(
+        verbs.command(WaitCancel, { waitId: wait.id }).pipe(
+          Effect.map(({ result }) =>
+            result.status === "cancelling"
+              ? ok(`Cancelling ${thread.name}'s wait: Regent stops its command, then wakes it.`)
+              : ok(`${thread.name}'s wait ${wait.id} had already ended.`),
+          ),
+          Effect.catch((error) =>
+            Effect.succeed(err(`Couldn't cancel ${thread.name}'s wait: ${error.message}`)),
+          ),
+        ),
+      ),
     inbox: inboxFromTui({
       messages: (all) => current().query(HumanInbox, { all }),
       approval: (approvalId) => current().query(ApprovalGet, { approvalId }),

@@ -3,12 +3,14 @@
  * command regent runs for a Thread until it exits; its end wakes the Thread with a Message
  * regent composes (`endingText`).
  */
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { eventDefinition } from "../engine/Event.ts";
 import type { NewEffect } from "../engine/Module.ts";
+import type { PendingWait } from "./operations.ts";
 
 /** How a wait ended, as its end records it. */
 export const WaitEnding = Schema.Union([
@@ -31,6 +33,8 @@ export const WaitStarted = eventDefinition("wait.started", {
     dir: Schema.String,
     logPath: Schema.String,
     statusPath: Schema.String,
+    /** Its timeout (#718). Absent from a wait started before it was recorded. */
+    timeoutMs: Schema.optionalKey(Schema.Number),
   }),
 });
 
@@ -59,6 +63,7 @@ export interface WaitRow {
   readonly log_path: string;
   readonly status_path: string;
   readonly pid: number | null;
+  readonly timeout_ms: number | null;
   readonly started_at: number;
   readonly ended_at: number | null;
   readonly ending: string | null;
@@ -92,6 +97,26 @@ export const hasPendingWait = (
       )
     LIMIT 1
   `.pipe(Effect.map((rows) => rows.length > 0));
+
+/** The Thread's pending waits (#718), oldest first: those whose command has not yet ended. */
+export const pendingWaits = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+): Effect.Effect<ReadonlyArray<PendingWait>, SqlError> =>
+  sql<WaitRow>`
+    SELECT * FROM waits WHERE thread_id = ${threadId} AND ended_at IS NULL
+    ORDER BY started_at, rowid
+  `.pipe(
+    Effect.map((rows) =>
+      rows.map((row) => ({
+        id: row.wait_id,
+        command: commandOf(row),
+        startedAt: DateTime.formatIso(DateTime.makeUnsafe(row.started_at)),
+        timeoutMs: row.timeout_ms,
+        logPath: row.log_path,
+      })),
+    ),
+  );
 
 /** Every wait id starts with it, and no Request or batch id does, so `regent_cancel` tells them apart. */
 export const WAIT_ID_PREFIX = "wait-";
@@ -135,6 +160,9 @@ const WAIT_SENDER_PREFIX = "wait:";
 
 export const waitSenderOf = (waitId: string): string => `${WAIT_SENDER_PREFIX}${waitId}`;
 
+/** The wait id a wait's sender names. */
+export const waitIdOfSender = (sender: string): string => sender.slice(WAIT_SENDER_PREFIX.length);
+
 /** Whether a Message's sender is a wait: regent wrote it, as it writes a continuation. */
 export const isWaitSender = (sender: string): boolean => sender.startsWith(WAIT_SENDER_PREFIX);
 
@@ -143,10 +171,10 @@ const shellWord = (word: string) =>
   /^[\w./:=@%+,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`;
 
 /** The command as one line, for a person or an agent to read. */
-const commandLine = (argv: ReadonlyArray<string>): string => argv.map(shellWord).join(" ");
+export const commandLine = (argv: ReadonlyArray<string>): string => argv.map(shellWord).join(" ");
 
 /** `45s`, `4m 12s`, or `1h 3m`. */
-const durationText = (ms: number): string => {
+export const durationText = (ms: number): string => {
   const seconds = Math.max(0, Math.round(ms / 1000));
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);

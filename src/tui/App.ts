@@ -73,6 +73,7 @@ import { type Line, Rule, seg } from "./line.ts";
 import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
+import type { PendingWait } from "../waits/operations.ts";
 import { DaemonLost, type Lost, lostLines, noticeLines } from "./states.ts";
 import { afterKey, busy, err, ok, type Status, StatusLine, statusLines } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
@@ -111,6 +112,8 @@ export interface AppProps {
   readonly settle: (thread: FleetThread) => Promise<SettleStatus>;
   /** Unsettles the Thread, resolving with what the status line says (`u`). */
   readonly unsettle: (thread: FleetThread) => Promise<SettleStatus>;
+  /** Cancels one of the Thread's waits, resolving with what the status line says (`c`, #718). */
+  readonly cancelWait: (thread: FleetThread, wait: PendingWait) => Promise<Status>;
   /** The user's inbox, and what its items are about, over the Daemon socket. */
   readonly inbox: InboxSource;
   /** The user's home directory, under which the Inbox shows a path as `~`. */
@@ -175,6 +178,7 @@ export const App = ({
   peek,
   settle,
   unsettle,
+  cancelWait,
   inbox,
   homeDir,
   home,
@@ -386,7 +390,7 @@ export const App = ({
    */
   const follow = (asked: Status, next: Status) =>
     setStatus((shown) => (next.kind === "err" || shown === asked || shown === null ? next : shown));
-  /** Runs an Inbox write, saying `doing` on the status line until it says how it went. */
+  /** Runs a write, saying `doing` on the status line until it says how it went. */
   const writing = (doing: string, write: () => Promise<Status>) => {
     const asked = busy(doing);
     setStatus(asked);
@@ -537,6 +541,11 @@ export const App = ({
       writing(doing, write);
     },
     cancelCompose: () => setComposing(null),
+    cancelWait: (thread) => {
+      const [oldest] = thread.waits ?? [];
+      if (oldest === undefined) return;
+      writing(`Cancelling ${thread.name}'s wait ${oldest.id}…`, () => cancelWait(thread, oldest));
+    },
     peek: (thread) => {
       const asked = busy(`Opening peek on ${thread.name}…`);
       setStatus(asked);

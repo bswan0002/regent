@@ -104,6 +104,7 @@ const renderStates = (
             peek: () => peekResult(),
             settle: () => Promise.resolve({ message: "", done: true }),
             unsettle: () => Promise.resolve({ message: "", done: true }),
+            cancelWait: () => Promise.resolve(err("unused")),
             inbox: options.inbox ?? NO_INBOX,
             home: "regent",
             all: false,

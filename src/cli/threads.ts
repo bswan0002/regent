@@ -12,6 +12,7 @@
  */
 import type { DeliveryVerdict } from "../harness/HarnessDefinition.ts";
 import { Argument, Command, Flag } from "effect/cli";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -85,6 +86,8 @@ import {
   WorkspaceKept,
 } from "../workspaces/awaitWorkspace.ts";
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
+import type { PendingWait } from "../waits/operations.ts";
+import { commandLine, durationText } from "../waits/waits.ts";
 import { type BatchView, type RequestView } from "../requests/operations.ts";
 import { isArchived, isSettled, projectWhere, scopeFleet, type Where } from "../fleet/scope.ts";
 import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
@@ -723,13 +726,23 @@ const listCommand = Command.make("list", {
   ),
 );
 
+/** A pending wait in `regent show` (#718): its id, how long it has run of its timeout, and its log. */
+const waitLines = (wait: PendingWait, now: number) => {
+  const ran = durationText(now - Date.parse(wait.startedAt));
+  const limit = wait.timeoutMs === null ? "" : ` of ${durationText(wait.timeoutMs)}`;
+  return [
+    `    ${wait.id}  running ${ran}${limit}: ${commandLine(wait.command)}`,
+    `      log        ${wait.logPath}`,
+  ];
+};
+
 const showCommand = Command.make("show", {
   thread: threadArgument,
   project: projectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a Thread's record, harness session, lease holder, recent turns, recent Messages, and recent hook runs.",
+    "Show a Thread's record, pending waits, harness session, lease holder, recent turns, recent Messages, and recent hook runs.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
@@ -738,6 +751,8 @@ const showCommand = Command.make("show", {
         const { ref, where } = yield* threadRef(flags.thread, flags.project);
         const thread = yield* daemon.query(ThreadShow, { ...where, ref });
         if (flags.json) return yield* printJson(thread);
+        const now = yield* Clock.currentTimeMillis;
+        const waits = thread.waits ?? [];
         const none = "(none)";
         yield* Console.log(
           [
@@ -756,6 +771,12 @@ const showCommand = Command.make("show", {
               (approval) =>
                 `    Approval ${approval.id} waits: ${approval.tool}${approval.title === null ? "" : ` (${approval.title})`}. \`regent approve ${approval.id}\` or \`regent deny ${approval.id}\`.`,
             ),
+            ...(waits.length === 0
+              ? []
+              : [
+                  `  Waits            ${waits.length}; \`regent cancel <wait-id>\` cancels one`,
+                  ...waits.flatMap((wait) => waitLines(wait, now)),
+                ]),
             `  Inbox            ${thread.inboxCount}${thread.heldCount === 0 ? "" : ` (${thread.heldCount} held by the Wake budget)`}`,
             ...(thread.paused === undefined ? [] : [`    ${accountWait(thread.paused)}`]),
             ...thread.delayed.map(
@@ -795,7 +816,7 @@ const showCommand = Command.make("show", {
             `  recent Messages  ${thread.recentMessages.length === 0 ? none : ""}`,
             ...thread.recentMessages.map(
               (message) =>
-                `    ${localTime(message.createdAt)}  from ${party(message.sender)}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
+                `    ${localTime(message.createdAt)}  from ${message.waitId === undefined ? party(message.sender) : `regent, for ${message.waitId}`}, ${message.outcome}, now ${message.status}${message.failure === null ? "" : ` (${message.failure})`}: ${firstLine(message.body)}`,
             ),
             `  recent hook runs ${thread.recentHookRuns.length === 0 ? none : ""}`,
             ...thread.recentHookRuns.map(

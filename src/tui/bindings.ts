@@ -71,6 +71,8 @@ export interface FleetActions {
   readonly peek: (thread: FleetThread) => void;
   readonly settle: (thread: FleetThread) => void;
   readonly unsettle: (thread: FleetThread) => void;
+  /** Cancels the Thread's oldest pending wait (`c`, #718). */
+  readonly cancelWait: (thread: FleetThread) => void;
   /** Opens the help overlay, or closes it. */
   readonly toggleHelp: () => void;
   /** Scrolls the help overlay by `by` lines. */
@@ -199,6 +201,10 @@ const onItsThread = (
 ): selected is InboxRow & { readonly thread: FleetThread } =>
   isItem(selected) && selected.thread !== null;
 
+/** A Thread with a pending wait, which `c` cancels. */
+const hasWait = (selected: Selected | undefined): selected is ThreadRow =>
+  isThread(selected) && (selected.thread.waits?.length ?? 0) > 0;
+
 const inPlayRow = (selected: Selected | undefined) =>
   isThread(selected) && isInPlay(selected.thread);
 
@@ -317,6 +323,19 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     view: "fleet",
     run: (actions, row) => actions.unsettle(row.thread),
   }),
+  {
+    keys: ["c"],
+    hint: "c",
+    label: "cancel wait",
+    short: "cancel",
+    priority: 2,
+    help: { group: "Act on the selected Thread", keys: "c", text: "cancel its oldest wait" },
+    view: "fleet",
+    when: hasWait,
+    run: (actions, selected) => {
+      if (hasWait(selected)) actions.cancelWait(selected.thread);
+    },
+  },
   {
     keys: UP_DOWN,
     hint: "↑↓",
