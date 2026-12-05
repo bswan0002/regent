@@ -738,9 +738,11 @@ const showCommand = Command.make("show", {
             ),
             `  Wake budget left ${thread.wakeBudgetLeft} of ${thread.wakeBudget}`,
             `  created          ${localTime(thread.createdAt)}`,
+            // oxlint-disable-next-line regent/no-hand-written-thread-state -- prints the time, only when present.
             ...(thread.settledAt == null
               ? []
               : [`  settled          ${localTime(thread.settledAt)}`]),
+            // oxlint-disable-next-line regent/no-hand-written-thread-state -- prints the time, only when present.
             ...(thread.archivedAt === null ? [] : [`  archived         ${thread.archivedAt}`]),
             `  Harness session  ${thread.session.current ?? none}${
               thread.session.held === true

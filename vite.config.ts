@@ -231,6 +231,12 @@ export default defineConfig({
         rules: { "regent/no-hand-written-qualified-name": "error" },
       },
       {
+        // A Thread's state (#686): the row module and the fleet scope module state the predicates.
+        files: ["src/**"],
+        excludeFiles: ["src/threads/row.ts", "src/fleet/scope.ts"],
+        rules: { "regent/no-hand-written-thread-state": "error" },
+      },
+      {
         files: ["src/HostProcess.ts"],
         rules: { "regent/no-global-process-runtime": "off" },
       },
