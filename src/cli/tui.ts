@@ -18,7 +18,8 @@ import { entryFile } from "../regentFiles.ts";
 import { Fleet, ThreadList } from "../threads/operations.ts";
 import { tuiDaemonCalls } from "../tui/daemonCalls.ts";
 import { connectionFeed, daemonLink } from "../tui/feed.ts";
-import { applyFleetEvent, emptyFleet, fleetIn } from "../tui/fleetModel.ts";
+import { projectWhere, scopeFleet } from "../fleet/scope.ts";
+import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
@@ -102,7 +103,10 @@ export const tuiCommand = Command.make("tui", {
         const first = yield* daemon.subscribe(Fleet, { settled: true }).pipe(Stream.runHead);
         if (first._tag === "None") return yield* printJson(null);
         const shown = all ? null : home;
-        const { threads, attention } = fleetIn(applyFleetEvent(emptyFleet, first.value), shown);
+        const { threads, attention } = scopeFleet(applyFleetEvent(emptyFleet, first.value), {
+          where: projectWhere(shown),
+          settled: true,
+        });
         return yield* printJson({ project: shown, threads, attention });
       }
       // A Daemon restart drops the connection, so the TUI's commands go on whichever is open now.

@@ -127,21 +127,6 @@ const projectsOf = (state: FleetState): ReadonlyArray<string> => [
 ];
 
 /**
- * The fleet as one project, or with null every project, shows it. An attention item that concerns
- * no Thread belongs to no project.
- */
-export const fleetIn = (state: FleetState, project: string | null): FleetState =>
-  project === null
-    ? state
-    : {
-        loaded: state.loaded,
-        threads: state.threads.filter((thread) => thread.project === project),
-        attention: state.attention.filter(
-          (item) => item.thread?.startsWith(`${project}/`) === true,
-        ),
-      };
-
-/**
  * Its attach's status, or null while headless. An older Daemon that leaves `attach` out (#210)
  * shows only the mode, read as running.
  */

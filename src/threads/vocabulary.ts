@@ -11,6 +11,7 @@
  * has no Thread names, so the name rules and suggestions follow #1's "Thread record".
  */
 import * as Schema from "effect/Schema";
+import { isLive, isSettled } from "../fleet/scope.ts";
 import type { ThreadView } from "./operations.ts";
 
 /**
@@ -38,7 +39,7 @@ export const modeLabel = (
     "mode" | "archivedAt" | "settledAt" | "attentionCount" | "attentionKinds"
   >,
 ): string => {
-  if (thread.archivedAt === null) return thread.settledAt == null ? thread.mode : "settled";
+  if (isLive(thread)) return isSettled(thread) ? "settled" : thread.mode;
   if (thread.attentionCount === 0) return "archived";
   return thread.attentionKinds?.includes("workspace-kept") === true
     ? "archived · workspace kept"

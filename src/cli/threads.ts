@@ -46,7 +46,6 @@ import {
   type ArchiveDetaching,
   type ArchiveDone,
   Fleet,
-  hiddenAsSettled,
   RECENT_HUMAN_PROMPT_MS,
   type ListResult,
   type SettleResult,
@@ -86,6 +85,7 @@ import {
 } from "../workspaces/awaitWorkspace.ts";
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import { type BatchView, type RequestView } from "../requests/operations.ts";
+import { isArchived, isSettled, projectWhere, scopeFleet, type Where } from "../fleet/scope.ts";
 import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
 import { CliHost, type CliHostShape, daemonClient, requireHuman } from "./CliHost.ts";
 import { followDaemon, Resubscribe } from "./follow.ts";
@@ -547,30 +547,16 @@ const newCommand = Command.make("new", {
   ),
 );
 
-/** The Threads of `threads` below `ancestor`, at any depth, in `threads`' order. */
-const descendantsIn = (threads: ReadonlyArray<ThreadView>, ancestor: string) => {
-  const below = new Set([ancestor]);
-  // Each pass takes the children of those found; a fleet is small.
-  for (let size = 0; size !== below.size;) {
-    size = below.size;
-    for (const thread of threads) {
-      if (thread.parent !== null && below.has(thread.parent)) below.add(thread.id);
-    }
-  }
-  return threads.filter((thread) => thread.id !== ancestor && below.has(thread.id));
-};
-
 /** A list as `regent list` prints it: settled Threads left out unless asked for, and counted (#511). */
 type Listed = ListResult & { readonly settledHidden: number };
 
 /**
- * Leaves settled Threads out, unless `settled` asks for them, and counts them. The daemon is
- * asked for every Thread in scope, so the count is of those this list would show.
+ * The list in `where`, settled Threads left out unless `settled` asks for them, and counted. The
+ * daemon is asked for every Thread in scope, so the count is of those this list would show.
  */
-const listed = (list: ListResult, settled: boolean): Listed => {
-  if (settled) return { ...list, settledHidden: 0 };
-  const shown = list.threads.filter((thread) => !hiddenAsSettled(thread));
-  return { ...list, threads: shown, settledHidden: list.threads.length - shown.length };
+const listed = (list: ListResult, where: Where, settled: boolean): Listed => {
+  const scoped = scopeFleet({ threads: list.threads, attention: [] }, { where, settled });
+  return { ...list, threads: scoped.threads, settledHidden: scoped.settledHidden };
 };
 
 const printList = Effect.fn("cli/threads.printList")(function* (list: Listed, json: boolean) {
@@ -616,7 +602,7 @@ const encodeList = (list: Listed) => JSON.stringify(list);
  */
 const watchList = Effect.fn("cli/threads.watchList")(function* (
   first: ListResult,
-  shown: (threads: ReadonlyArray<ThreadView>) => ReadonlyArray<ThreadView>,
+  where: Where,
   flags: { readonly archived: boolean; readonly settled: boolean; readonly json: boolean },
 ) {
   const { archived, json } = flags;
@@ -639,17 +625,13 @@ const watchList = Effect.fn("cli/threads.watchList")(function* (
         Stream.runForEach((event) => {
           fleet = applyFleetEvent(fleet, event);
           if (event.type === "dropped") return Effect.void;
-          const inScope =
-            first.project === null
-              ? fleet.threads
-              : fleet.threads.filter((thread) => thread.project === first.project);
-          return print(listed({ ...first, threads: shown(inScope) }, flags.settled));
+          return print(listed({ ...first, threads: fleet.threads }, where, flags.settled));
         }),
         // The fleet stream runs until the daemon goes away.
         Effect.andThen(Effect.fail(new Resubscribe())),
       );
     });
-  yield* print(listed(first, flags.settled));
+  yield* print(listed(first, where, flags.settled));
   yield* followDaemon(follow).pipe(Effect.raceFirst(stdoutClosed));
 });
 
@@ -699,20 +681,20 @@ const listCommand = Command.make("list", {
               archived: flags.archived,
               settled: true,
             });
-            return { list, shown: (threads: ReadonlyArray<ThreadView>) => threads };
+            return { list, where: projectWhere(list.project) };
           }
           const ancestor = yield* resolveThread(daemon, flags.descendantsOf.value, flags.project);
-          const shown = (threads: ReadonlyArray<ThreadView>) => descendantsIn(threads, ancestor.id);
           const list = yield* daemon.query(ThreadList, {
             all: true,
             archived: flags.archived,
             settled: true,
           });
-          return { list: { ...list, threads: shown(list.threads) }, shown };
+          return { list, where: { kind: "descendants", of: ancestor.id } satisfies Where };
         }),
       );
-      if (!flags.watch) return yield* printList(listed(found.list, flags.settled), flags.json);
-      yield* watchList(found.list, found.shown, flags);
+      const { list, where } = found;
+      if (!flags.watch) return yield* printList(listed(list, where, flags.settled), flags.json);
+      yield* watchList(list, where, flags);
     }),
   ),
 );
@@ -735,7 +717,7 @@ const showCommand = Command.make("show", {
         const none = "(none)";
         yield* Console.log(
           [
-            `Thread ${qualifiedName(thread)}${thread.archivedAt !== null ? " (archived)" : thread.settledAt != null ? " (settled)" : ""}`,
+            `Thread ${qualifiedName(thread)}${isArchived(thread) ? " (archived)" : isSettled(thread) ? " (settled)" : ""}`,
             `  id               ${thread.id}`,
             `  Project          ${thread.project === NO_PROJECT ? "none" : thread.project}`,
             `  Harness          ${thread.harness}`,

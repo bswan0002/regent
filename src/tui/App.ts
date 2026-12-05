@@ -25,11 +25,11 @@ import {
 } from "ink";
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
+import { projectWhere, scopeFleet } from "../fleet/scope.ts";
 import {
   applyFleetEvent,
   attachFailures,
   emptyFleet,
-  fleetIn,
   type FleetState,
   type FleetThread,
   needsYou,
@@ -281,7 +281,11 @@ export const App = ({
     () => treeRows(fleet, { collapsed, collapsedProjects, expandedSettled, project }),
     [fleet, collapsed, collapsedProjects, expandedSettled, project],
   );
-  const shown = useMemo(() => fleetIn(fleet, project), [fleet, project]);
+  // The TUI folds settled Threads rather than leaving them out (#514).
+  const shown = useMemo(
+    () => scopeFleet(fleet, { where: projectWhere(project), settled: true }),
+    [fleet, project],
+  );
   const items = useMemo(
     () =>
       inboxRows({
