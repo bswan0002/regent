@@ -255,6 +255,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
   let startsWaiting = 0;
   /** Sessions whose transcript is gone, with when their file last changed, if it is there. */
   const lostSessions = new Map<string, number | undefined>();
+  const lostStarts: Array<string> = [];
   const startGate = Deferred.makeUnsafe<void>();
   /** Tests waiting in `started` for a Thread's first process. */
   const startWaiters: Array<{
@@ -284,6 +285,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
         }
         if (spec.sessionRef !== undefined && spec.mustResume && lostSessions.has(spec.sessionRef)) {
           const modifiedAt = lostSessions.get(spec.sessionRef);
+          lostStarts.push(spec.sessionRef);
           return yield* new SessionLost({
             sessionRef: spec.sessionRef,
             detail: "its transcript is missing",
@@ -627,6 +629,8 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
     loseSession: (sessionRef: string, modifiedAt?: number) => {
       lostSessions.set(sessionRef, modifiedAt);
     },
+    /** Starts refused as lost, by the session each tried to resume, oldest first. */
+    lostStarts: lostStarts as ReadonlyArray<string>,
   };
 };
 

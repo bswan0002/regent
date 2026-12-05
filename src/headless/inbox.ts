@@ -867,8 +867,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * A Message from regent, delivered alone so it runs before anything else waiting: a
    * continuation. Its turn's start spends a wake (#7), so with none left it waits, held, for the user;
-   * a `free` one spends none. An attach handing the session to its TUI holds it for the TUI, and
-   * a paused account until its pause lifts, as `deliver` holds what waits.
+   * a `free` one spends none. An attach handing the session to its TUI holds it for the TUI, a
+   * paused account until its pause lifts, and a Thread on hold until the user's Message releases
+   * it (#634), as `deliver` holds what waits.
    */
   const continueWith = Effect.fn("inbox.continueWith")(function* (
     commandId: string,
@@ -888,6 +889,10 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
         outcome,
         ...(free ? { free: true } : {}),
       });
+    // Only the user's Message ends a Thread's hold (#14), and delivers this with what it releases.
+    if (((yield* threadById(threadId))?.session_held ?? null) !== null) {
+      return { events: [queued("held")], effects: [] } satisfies Planned;
+    }
     // A paused account's continuation waits for the pause to lift, as anything else does (#421),
     // and one planned while a gone process's deliveries are unsettled for their verdict (#413).
     if (
