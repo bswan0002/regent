@@ -38,6 +38,7 @@ import { STOP_CANCELS_EFFECTS, stopContribution } from "../headless/HeadlessModu
 import { readThreads } from "../threads/row.ts";
 import { liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
+import { cancelWaitsOf } from "../waits/waits.ts";
 import { cancelRequestsTo, firstLine, type RequestRow } from "./requests.ts";
 
 /** A Thread was stopped: by whom (`human`, `hook:<name>`, or a Thread id), and why. History only. */
@@ -157,13 +158,19 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
       withdrawReason: `Its Request was cancelled: ${byLabel} stopped ${qualifiedName(thread)}.`,
       note,
     });
+    // Its waits end too, each waking it with why once the user next speaks to it (#716).
+    const waits = yield* cancelWaitsOf(
+      sql,
+      id,
+      `${byLabel} stopped ${id === root.thread_id ? "you" : `${qualifiedName(root)}, above you`}`,
+    );
     const stamped = on(id, {
       events: [
         newEvent(ThreadStopped, { by, reason: reason ?? null }),
         ...headless.events,
         ...ended.events,
       ],
-      effects: [...headless.effects, ...ended.effects],
+      effects: [...headless.effects, ...ended.effects, ...waits],
     });
     yield* stage(stamped.events);
     effects.push(...stamped.effects);

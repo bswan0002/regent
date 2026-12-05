@@ -17,6 +17,7 @@ import { agentTools } from "../src/adapters/AgentLink.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
 import { CODEX_HARNESS } from "../src/codex/harness.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
+import { WaitCancel } from "../src/waits/operations.ts";
 import type { WaitRunner } from "../src/waits/WaitRunner.ts";
 import { field, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import { makeFakeWaitRunner } from "./fakeWaitRunner.ts";
@@ -692,6 +693,201 @@ describe("a wait's timeout (#715)", () => {
         (message) => message.id === `wait:${waitId}`,
       );
       expect(fromWait).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a wait's cancel (#716)", () => {
+  /** Thread `a` ends its turn with a wait running, once the daemon watches its command. */
+  const waitingAgent = Effect.gen(function* () {
+    const started = yield* agentInTurn();
+    const waitId = field(
+      (yield* started.link.wait({ command: ["gh", "pr", "checks", "12", "--watch"] })).text,
+      "wait_id",
+    )!;
+    yield* started.world.drain();
+    return { ...started, waitId, pid: started.world.waits.runs[0]!.pid };
+  });
+
+  it.effect(
+    "by its Thread with regent_cancel kills the captured pid's group, and wakes it saying so",
+    () =>
+      Effect.gen(function* () {
+        const { world, a, process, link, waitId, pid } = yield* waitingAgent;
+        world.waits.output(waitId, "pending checks: 3");
+        const cancelled = yield* link.cancel({ request_id: waitId });
+        expect(cancelled.isError).toBe(false);
+        expect(field(cancelled.text, "status")).toBe("cancelling");
+        yield* process.endTurn("completed", "Cancelled the CI wait.");
+        yield* process.handled;
+        yield* world.drain();
+
+        expect(world.waits.kills).toEqual([
+          { waitId, pid, dir: NodePath.join(world.stateDir, "waits", waitId) },
+        ]);
+        // The watch heard the command die, but the end is the cancel's.
+        const woken = yield* world.processOf(world.pi, a.id);
+        expect(woken.prompts.at(-1)).toContain(
+          `Your wait ${waitId} ended. \`gh pr checks 12 --watch\` was cancelled after 0s (you cancelled it), so Regent killed its process group.`,
+        );
+        expect(woken.prompts.at(-1)).toContain("The end of its output:\npending checks: 3");
+        yield* piTurn(woken, "OK.");
+        yield* world.drain();
+
+        // A second cancel finds it ended, and kills nothing more.
+        const again = yield* link.cancel({ request_id: waitId });
+        expect(field(again.text, "status")).toBe("already ended");
+        yield* world.drain();
+        expect(world.waits.kills).toHaveLength(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("by its Thread releases the Reply it held, once a turn has read the cancel", () =>
+    Effect.gen(function* () {
+      const { fixture, world, thread, requestId, link } = yield* responderInTurn();
+      const waitId = yield* startWait(link);
+      yield* world.drain();
+      const first = yield* world.processOf(world.pi, thread.id);
+      yield* first.endTurn("completed", "Waiting on CI.");
+      yield* first.handled;
+      yield* world.drain();
+      expect((yield* fixture.regent.request(requestId)).state).toBe("open");
+
+      yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Drop the CI wait." });
+      yield* world.drain();
+      const second = yield* world.processOf(world.pi, thread.id);
+      yield* second.startTurn;
+      yield* second.handled;
+      expect((yield* (yield* world.linkOf(second)).cancel({ request_id: waitId })).isError).toBe(
+        false,
+      );
+      yield* second.endTurn("completed", "Cancelling it.");
+      yield* second.handled;
+      yield* world.drain();
+      expect((yield* fixture.regent.request(requestId)).state).toBe("open");
+
+      const woken = yield* world.processOf(world.pi, thread.id);
+      expect(woken.prompts.at(-1)).toContain("(you cancelled it)");
+      yield* piTurn(woken, "Left the PR open.");
+      yield* world.drain();
+      expect(yield* fixture.regent.request(requestId)).toMatchObject({
+        state: "replied",
+        outcome: "Left the PR open.",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("by another Thread with regent_cancel is refused, and kills nothing", () =>
+    Effect.gen(function* () {
+      const { world, process, waitId } = yield* waitingAgent;
+      yield* process.endTurn("completed", "Waiting.");
+      yield* process.handled;
+      yield* world.drain();
+      const b = (yield* world.verbs.human.create({ where: { project: "alpha" }, name: "b" }))
+        .thread;
+      const other = yield* world.wake(world.pi, b.id);
+      yield* other.startTurn;
+      yield* other.handled;
+      const refused = yield* (yield* world.linkOf(other)).cancel({ request_id: waitId });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain(`${waitId} is not one of your waits`);
+      yield* world.drain();
+      expect(world.waits.kills).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("by the human cancels any Thread's wait, and wakes it saying so", () =>
+    Effect.gen(function* () {
+      const { world, a, process, waitId, pid } = yield* waitingAgent;
+      yield* process.endTurn("completed", "Waiting.");
+      yield* process.handled;
+      yield* world.drain();
+
+      expect(yield* world.dispatch(WaitCancel, { waitId })).toEqual({
+        waitId,
+        status: "cancelling",
+      });
+      yield* world.drain();
+      expect(world.waits.kills.map((kill) => kill.pid)).toEqual([pid]);
+      expect((yield* world.processOf(world.pi, a.id)).prompts.at(-1)).toContain(
+        "was cancelled after 0s (the human cancelled it), so Regent killed its process group.",
+      );
+      expect(yield* world.dispatch(WaitCancel, { waitId })).toEqual({
+        waitId,
+        status: "already ended",
+      });
+      const unknown = yield* world.tryDispatch(WaitCancel, { waitId: "wait-nope" });
+      expect(unknown).toMatchObject({ error: { message: "No wait has id wait-nope." } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "by a stop of its Thread kills it, and tells the Thread once it is next spoken to",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, world, thread, requestId, link } = yield* responderInTurn();
+        const waitId = yield* startWait(link);
+        yield* world.drain();
+        const first = yield* world.processOf(world.pi, thread.id);
+        yield* first.endTurn("completed", "Waiting on CI.");
+        yield* first.handled;
+        yield* world.drain();
+
+        yield* world.verbs.human.stop({ thread: { ref: thread.id }, reason: undefined });
+        yield* world.drain();
+        expect(world.waits.kills.map((kill) => kill.waitId)).toEqual([waitId]);
+        expect((yield* fixture.regent.request(requestId)).state).toBe("cancelled");
+        expect((yield* fixture.regent.show(thread.id)).turnState).toBe("idle");
+
+        yield* world.verbs.human.send({ to: { ref: thread.id }, body: "What happened?" });
+        yield* world.drain();
+        const woken = yield* world.processOf(world.pi, thread.id);
+        expect(woken.prompts.at(-1)).toContain(
+          `Your wait ${waitId} ended. \`gh pr checks 12 --watch\` was cancelled after 0s (the human stopped you)`,
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("by a cancel of the Request its Thread serves, which stops the Thread", () =>
+    Effect.gen(function* () {
+      const { world, process, link } = yield* agentInTurn();
+      const delegated = yield* link.delegate({ task: "Land the PR.", name: "child" });
+      const requestId = field(delegated.text, "request_id")!;
+      yield* world.drain();
+      const childId = (yield* world.regent.show("child")).id;
+      const child = yield* world.processOf(world.pi, childId);
+      yield* child.handled;
+      const waitId = field(
+        (yield* (yield* world.linkOf(child)).wait({ command: ["make"] })).text,
+        "wait_id",
+      )!;
+      yield* world.drain();
+      yield* child.endTurn("completed", "Building.");
+      yield* child.handled;
+      yield* world.drain();
+      expect(world.waits.kills).toEqual([]);
+
+      const cancelled = yield* link.cancel({ request_id: requestId });
+      expect(field(cancelled.text, "status")).toBe("cancelled");
+      yield* process.endTurn("completed", "Called it off.");
+      yield* process.handled;
+      yield* world.drain();
+      expect(world.waits.kills.map((kill) => kill.waitId)).toEqual([waitId]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("by an archive of its Thread kills it, and wakes nothing", () =>
+    Effect.gen(function* () {
+      const { world, a, process, waitId } = yield* waitingAgent;
+      yield* process.endTurn("completed", "Waiting.");
+      yield* process.handled;
+      yield* world.drain();
+      const prompts = world.pi.processes.flatMap((p) => p.prompts).length;
+
+      yield* world.regent.archive(a.id);
+      yield* world.drain();
+      expect(world.waits.kills.map((kill) => kill.waitId)).toEqual([waitId]);
+      expect(world.pi.processes.flatMap((p) => p.prompts)).toHaveLength(prompts);
     }).pipe(Effect.scoped),
   );
 });

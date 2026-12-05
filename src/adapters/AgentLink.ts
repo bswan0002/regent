@@ -62,7 +62,8 @@ import { delegateGuidance } from "../requests/guidance.ts";
 import { ageOf } from "../fleet/age.ts";
 import { isArchived, isSettled } from "../fleet/scope.ts";
 import { modelLabel, nameSeenFrom, scopePhrase } from "../threads/vocabulary.ts";
-import { WaitStart } from "../waits/operations.ts";
+import { WaitCancel, WaitStart } from "../waits/operations.ts";
+import { WAIT_ID_PREFIX } from "../waits/waits.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
@@ -233,7 +234,7 @@ const CANCEL_INPUT_SCHEMA = {
     request_id: {
       type: "string",
       description:
-        "A Request you sent, or a batch you sent to cancel every Request still open in it (regent_request lists yours).",
+        "A Request you sent, a batch you sent to cancel every Request still open in it (regent_request lists yours), or a wait id regent_wait gave you.",
     },
     reason: { type: "string", description: "Optional. Why; its responder is told." },
     client_request_id: {
@@ -385,7 +386,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: CANCEL_TOOL,
     label: "Regent cancel",
     description:
-      "Cancel a Request you sent and no longer need, or with a batch id every Request still open in that batch. Each responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how each Request had already ended, with its Reply or failure. Cancelling never wakes you.",
+      "Cancel a Request you sent and no longer need, or with a batch id every Request still open in that batch. Each responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how each Request had already ended, with its Reply or failure. Cancelling a Request never wakes you. With a wait id, cancels one of your own waits: Regent kills its command, and its end wakes you as any wait's does, saying it was cancelled.",
     promptSnippet: "Call off a Request or a batch you sent",
     inputSchema: CANCEL_INPUT_SCHEMA,
     readOnly: false,
@@ -948,6 +949,23 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     if (requestId === undefined) {
       return failed("regent_cancel needs a `request_id` string: a Request or a batch id.");
     }
+    const commandId = `agent:${options.threadId}:cancel:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`;
+    if (requestId.startsWith(WAIT_ID_PREFIX)) {
+      const sent = yield* verbs
+        .command(WaitCancel, { waitId: requestId }, { to: { own: "cancel a wait" }, commandId })
+        .pipe(Effect.result);
+      if (sent._tag === "Failure") return yield* failure(sent.failure);
+      const result = sent.success.result;
+      return ok(
+        [
+          `status: ${result.status}`,
+          `wait_id: ${result.waitId}`,
+          ...(result.status === "cancelling"
+            ? ["next: Regent kills its command; a Message wakes you once it has ended."]
+            : ["Its end has reached you, or is on its way, as a Message."]),
+        ].join("\n"),
+      );
+    }
     const reason = nonEmpty(args["reason"]);
     const sent = yield* verbs
       .command(
@@ -955,7 +973,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         { requestId, ...(reason === undefined ? {} : { reason }) },
         {
           to: { own: "cancel a Request" },
-          commandId: `agent:${options.threadId}:cancel:${nonEmpty(args["client_request_id"]) ?? SecureRandom.uuidV4Unsafe()}`,
+          commandId,
         },
       )
       .pipe(Effect.result);

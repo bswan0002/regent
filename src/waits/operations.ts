@@ -24,3 +24,21 @@ export const WaitStart = commandOperation(WAIT_START, {
     next: Schema.String,
   }),
 });
+
+/**
+ * Cancels a wait (#716): `regent_cancel` with a wait id, for the calling Thread's own waits, or
+ * `regent cancel <wait-id>`, the human's, for any. Without `from`, the human asks.
+ */
+export const WAIT_CANCEL = "wait.cancel";
+
+export const WaitCancel = commandOperation(WAIT_CANCEL, {
+  payload: Schema.Struct({
+    waitId: Schema.String,
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: Schema.Struct({
+    waitId: Schema.String,
+    /** `cancelling`: Regent kills its process group, and its end wakes its Thread. */
+    status: Schema.Literals(["cancelling", "already ended"]),
+  }),
+});

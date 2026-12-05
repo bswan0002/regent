@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 import { eventDefinition } from "../engine/Event.ts";
+import type { NewEffect } from "../engine/Module.ts";
 
 /** How a wait ended, as its end records it. */
 export const WaitEnding = Schema.Union([
@@ -15,6 +16,11 @@ export const WaitEnding = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("lost"), detail: Schema.String }),
   /** It ran past its timeout, so Regent killed its process group (#715). */
   Schema.Struct({ kind: Schema.Literal("timed-out"), timeoutMs: Schema.Number }),
+  /**
+   * It was cancelled, so Regent killed its process group (#716). `why` says by whom, such as "you
+   * cancelled it" or "the human stopped alpha/a".
+   */
+  Schema.Struct({ kind: Schema.Literal("cancelled"), why: Schema.String }),
 ]);
 
 export const WaitStarted = eventDefinition("wait.started", {
@@ -57,7 +63,9 @@ export const waitById = (sql: SqlClient.SqlClient, waitId: string) =>
 /**
  * Whether the Thread has a wait pending (#714): its command still runs, or its return Message has
  * not yet reached the Thread. A pending wait holds the Thread's Reply, as an open outgoing Request
- * does, so the Reply waits for the turn that reads how the wait ended.
+ * does, so the Reply waits for the turn that reads how the wait ended. A stopped Thread's inbox
+ * waits for the user (#716), so the Message of a wait its stop cancelled holds nothing: the stop
+ * cancelled the Request it served, and the Thread reads like any other stopped one.
  */
 export const hasPendingWait = (
   sql: SqlClient.SqlClient,
@@ -69,8 +77,45 @@ export const hasPendingWait = (
     SELECT 1 FROM messages
     WHERE thread_id = ${threadId} AND sender LIKE ${`${WAIT_SENDER_PREFIX}%`}
       AND status IN ('pending', 'held', 'delivering')
+      AND NOT EXISTS (
+        SELECT 1 FROM inbox_holds WHERE thread_id = ${threadId} AND reason = 'stopped'
+      )
     LIMIT 1
   `.pipe(Effect.map((rows) => rows.length > 0));
+
+/** Every wait id starts with it, and no Request or batch id does, so `regent_cancel` tells them apart. */
+export const WAIT_ID_PREFIX = "wait-";
+
+/** The effect that cancels a wait (#716): it kills the wait's process group, then ends it. */
+export const WAIT_CANCEL_EFFECT = "wait.cancel";
+
+/** One queue per Thread for its waits' effects, apart from its own: a cancel runs after its spawn. */
+export const waitQueueOf = (threadId: string) => `waits:${threadId}`;
+
+/** The effect that cancels one wait. One per wait: a second cancel of it adds nothing. */
+export const cancelWaitEffect = (
+  wait: { readonly wait_id: string; readonly thread_id: string },
+  why: string,
+): NewEffect => ({
+  id: `wait-cancel:${wait.wait_id}`,
+  type: WAIT_CANCEL_EFFECT,
+  threadId: waitQueueOf(wait.thread_id),
+  payload: { waitId: wait.wait_id, why },
+});
+
+/**
+ * The effects that cancel each of the Thread's pending waits, for a stop or archive of it (#716).
+ * A wait belongs to its Thread, not to a Request, so only these end it before its command does.
+ */
+export const cancelWaitsOf = (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  why: string,
+): Effect.Effect<ReadonlyArray<NewEffect>, SqlError> =>
+  sql<Pick<WaitRow, "wait_id" | "thread_id">>`
+    SELECT wait_id, thread_id FROM waits WHERE thread_id = ${threadId} AND ended_at IS NULL
+    ORDER BY started_at, wait_id
+  `.pipe(Effect.map((rows) => rows.map((row) => cancelWaitEffect(row, why))));
 
 export const commandOf = (row: WaitRow): ReadonlyArray<string> =>
   JSON.parse(row.command_json) as ReadonlyArray<string>;
@@ -114,7 +159,9 @@ export const endingText = (end: {
       ? `exited with code ${end.ending.code} after ${ran}`
       : end.ending.kind === "timed-out"
         ? `timed out after ${ran}, so Regent killed its process group`
-        : `was lost after ${ran}. ${end.ending.detail.replace(/\.$/u, "")}`;
+        : end.ending.kind === "cancelled"
+          ? `was cancelled after ${ran} (${end.ending.why}), so Regent killed its process group`
+          : `was lost after ${ran}. ${end.ending.detail.replace(/\.$/u, "")}`;
   const tail =
     end.tail.trim() === "" ? "It wrote no output." : `The end of its output:\n${end.tail}`;
   return [
