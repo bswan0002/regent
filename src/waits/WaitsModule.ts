@@ -98,11 +98,14 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
    */
   const killing = new Set<string>();
 
-  /** Records the end, retrying until it commits. */
-  const record = (row: WaitRow, end: WaitEnd) =>
+  /**
+   * Records the end, retrying until it commits. `by` names who ended it, so the watch's report
+   * and a kill's never share a command id: the later one is ignored, not a conflict.
+   */
+  const record = (row: WaitRow, end: WaitEnd, by: "watch" | "kill") =>
     engine
       .dispatch({
-        commandId: `wait-end:${row.wait_id}`,
+        commandId: `wait-end:${by}:${row.wait_id}`,
         type: WAIT_END,
         threadId: row.thread_id,
         payload: { waitId: row.wait_id, ending: end.ending, tail: end.tail },
@@ -127,9 +130,9 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
         Effect.asVoid,
       );
 
-  /** The watch's report of the command's end: the watch is the only one who knows it. */
+  /** The watch's report of the command's end, unless Regent is killing it. */
   const report = (row: WaitRow) => (end: WaitEnd) =>
-    Effect.suspend(() => (killing.has(row.wait_id) ? Effect.void : record(row, end)));
+    Effect.suspend(() => (killing.has(row.wait_id) ? Effect.void : record(row, end, "watch")));
 
   /**
    * Ends a wait by killing its whole process group, found by the pid its start captured, then
@@ -142,11 +145,14 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
   ) {
     killing.add(row.wait_id);
     yield* Effect.gen(function* () {
-      const { tail } =
+      const killed =
         row.pid === null
           ? { tail: "" }
           : yield* options.runner.kill({ waitId: row.wait_id, pid: row.pid, dir: row.dir });
-      yield* record(row, { ending, tail });
+      // It exited before the kill, as while the daemon was down: that is how it ended.
+      const ended: typeof WaitEnding.Type =
+        killed.exitCode === undefined ? ending : { kind: "exited", code: killed.exitCode };
+      yield* record(row, { ending: ended, tail: killed.tail }, "kill");
     }).pipe(Effect.ensuring(Effect.sync(() => killing.delete(row.wait_id))));
   });
 

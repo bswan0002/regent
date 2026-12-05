@@ -183,7 +183,7 @@ describe("killing a wait (#715)", () => {
       const started = yield* startIn([
         "sh",
         "-c",
-        "sleep 60 & echo $! > child.pid; echo started; wait",
+        "echo started; sleep 60 & echo $! > child.pid; wait",
       ]);
       yield* Effect.addFinalizer(() => killGroup(started.pid));
       const child = yield* pidIn(started.scratch, "child.pid");
@@ -195,8 +195,9 @@ describe("killing a wait (#715)", () => {
         dir: NodePath.dirname(started.files.log),
       });
       expect(killed.tail).toBe("started");
-      expect(isAlive(started.pid)).toBe(false);
-      expect(isAlive(child)).toBe(false);
+      yield* waitOutsideDaemon("the killed command and its child are reaped", () =>
+        [started.pid, child].every((pid) => !isAlive(pid)),
+      );
       // Its watch hears it die before its wrapper records a status.
       expect((yield* Deferred.await(started.ended)).ending).toEqual({
         kind: "lost",
@@ -225,7 +226,7 @@ describe("killing a wait (#715)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.live("kills nothing once the command's group is gone", () =>
+  it.live("signals nothing once the command recorded its exit, and returns its exit code", () =>
     Effect.gen(function* () {
       const started = yield* startIn(["sh", "-c", "echo done"]);
       yield* Deferred.await(started.ended);
@@ -234,7 +235,7 @@ describe("killing a wait (#715)", () => {
         pid: started.pid,
         dir: NodePath.dirname(started.files.log),
       });
-      expect(killed.tail).toBe("done");
+      expect(killed).toEqual({ tail: "done", exitCode: 0 });
     }).pipe(Effect.scoped),
   );
 });

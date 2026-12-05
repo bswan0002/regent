@@ -284,7 +284,7 @@ const WAIT_INPUT_SCHEMA = {
     timeout: {
       type: "string",
       description:
-        "Optional. How long it may run, such as 30m, 2h or 1h30m; the default is 2h. When it runs longer, Regent kills it and every process it started, and wakes you.",
+        "Optional. How long it may run, such as 30m, 2h or 1h30m; the default is 2h. When it runs longer, Regent kills its process group and wakes you.",
     },
   },
   required: ["command"],
@@ -415,7 +415,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: WAIT_TOOL,
     label: "Regent wait",
     description:
-      "Hand Regent a command to run until it exits, such as a CI watch or a long build, instead of running it in the foreground. Returns a wait id at once. Regent runs it in your workspace with its output to a log; end your turn, and a Message wakes you when it exits, with its exit status, how long it ran, the end of its output, and the log's path. It times out after 2h, or after `timeout`.",
+      "Hand Regent a command to run until it exits, such as a CI watch or a long build, instead of running it in the foreground. Returns a wait id at once. Regent runs it in your workspace with its output to a log; end your turn, and a Message wakes you when it ends, with how it ended (its exit status, or timed out after 2h or `timeout`), how long it ran, the end of its output, and the log's path.",
     promptSnippet: "Run a long command in the background; its end wakes you",
     inputSchema: WAIT_INPUT_SCHEMA,
     readOnly: false,

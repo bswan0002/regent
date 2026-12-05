@@ -68,10 +68,13 @@ export interface WaitRunner {
   /**
    * Kills the wait's whole process group, found by the pid its start captured: SIGTERM, then
    * SIGKILL if any of it is left after a grace period. Returns once the group is gone (or the
-   * SIGKILL is sent), with the last lines of its log. Ending a wait this way is #715's timeout
-   * and #716's cancel.
+   * SIGKILL is sent), with the last lines of its log. A command whose status file shows it
+   * already exited is not signalled, since its group id may since be another's: the kill
+   * returns its `exitCode` instead.
    */
-  readonly kill: (wait: WaitHandle) => Effect.Effect<{ readonly tail: string }>;
+  readonly kill: (
+    wait: WaitHandle,
+  ) => Effect.Effect<{ readonly tail: string; readonly exitCode?: number }>;
 }
 
 /** How many lines of the log a wait's end carries. */
@@ -141,7 +144,7 @@ const alive = (pid: number) => {
  * Signals the process group the pid leads. True when the signal was delivered, false when no
  * process is left in the group. Only ever the captured pid's group (AGENTS.md).
  */
-const signalGroup = (pid: number, signal: NodeJS.Signals | 0): boolean => {
+const signalGroup = (pid: number, signal: NodeJS.Signals | 0) => {
   try {
     process.kill(-pid, signal);
     return true;
@@ -265,15 +268,20 @@ export const makeProcessWaitRunner = (options: ProcessWaitRunnerOptions = {}): W
   });
 
   const kill: WaitRunner["kill"] = Effect.fn("WaitRunner.kill")(function* (wait) {
+    const files = waitFiles(wait.dir);
+    const exitCode = readNumber(files.status);
+    if (exitCode !== undefined) return { tail: readTail(files.log), exitCode };
     // A pid of 1 or less would signal far more than the wait: never.
     if (wait.pid > 1 && signalGroup(wait.pid, "SIGTERM")) {
       const polls = Math.ceil(killGrace / Duration.toMillis(KILL_POLL));
-      for (let poll = 0; poll < polls && signalGroup(wait.pid, 0); poll++) {
+      let left = true;
+      for (let poll = 0; poll < polls && left; poll++) {
         yield* Effect.sleep(KILL_POLL);
+        left = signalGroup(wait.pid, 0);
       }
-      signalGroup(wait.pid, "SIGKILL");
+      if (left) signalGroup(wait.pid, "SIGKILL");
     }
-    return { tail: readTail(waitFiles(wait.dir).log) };
+    return { tail: readTail(files.log) };
   });
 
   return { start, watch, kill };

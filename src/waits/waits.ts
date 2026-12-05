@@ -94,7 +94,7 @@ export const endingText = (end: {
     end.ending.kind === "exited"
       ? `exited with code ${end.ending.code} after ${ran}`
       : end.ending.kind === "timed-out"
-        ? `timed out after ${ran}, so Regent killed it and every process it started`
+        ? `timed out after ${ran}, so Regent killed its process group`
         : `was lost after ${ran}. ${end.ending.detail.replace(/\.$/u, "")}`;
   const tail =
     end.tail.trim() === "" ? "It wrote no output." : `The end of its output:\n${end.tail}`;

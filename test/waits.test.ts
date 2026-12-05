@@ -187,7 +187,7 @@ describe("a wait's timeout (#715)", () => {
         // The watch heard the command die, but the end is the timeout's.
         expect(lastPrompt(world, a.id)).toBe(
           [
-            `[regent: Your wait ${waitId} ended. \`gh pr checks 12 --watch\` timed out after 2h 0m, so Regent killed it and every process it started.]`,
+            `[regent: Your wait ${waitId} ended. \`gh pr checks 12 --watch\` timed out after 2h 0m, so Regent killed its process group.]`,
             "The end of its output:\npending checks: 3\nstill waiting",
             `Its full output is in ${field(started.text, "log")}.`,
           ].join("\n\n"),
@@ -216,7 +216,7 @@ describe("a wait's timeout (#715)", () => {
       yield* world.drain({ advance: true });
       expect(world.waits.kills.map((kill) => kill.waitId)).toEqual([waitId]);
       expect(lastPrompt(world, a.id)).toContain(
-        "`make` timed out after 1h 30m, so Regent killed it",
+        "`make` timed out after 1h 30m, so Regent killed its process group",
       );
       expect(lastPrompt(world, a.id)).toContain("It wrote no output.");
     }).pipe(Effect.scoped),
