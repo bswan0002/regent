@@ -690,8 +690,7 @@ const stalledCause = (requestId: string) => `request-stalled:${requestId}`;
  * The open Requests that have stalled (#44, "Requests"; #49): open at least `afterMs`, with a
  * responder that is idle (no turn running, no delivery on its way) and with nothing holding its
  * Reply (no open outgoing Request, Claude subagent, pending wait, or background work its last turn
- * reported),
- * and no `request-stalled` item open for them yet.
+ * reported), and no `request-stalled` item open for them yet.
  */
 export const stalledRequests = (sql: SqlClient.SqlClient, now: number, afterMs: number) =>
   sql<RequestRow>`
@@ -715,15 +714,16 @@ export const stalledRequests = (sql: SqlClient.SqlClient, now: number, afterMs: 
       AND NOT EXISTS (
         SELECT 1 FROM subagents s WHERE s.thread_id = r.responder AND s.ended_at IS NULL
       )
-      AND NOT EXISTS (
-        SELECT 1 FROM waits w WHERE w.thread_id = r.responder AND w.ended_at IS NULL
-      )
       AND COALESCE((
         SELECT u.background_pending FROM turns u WHERE u.thread_id = r.responder
         ORDER BY u.started_at DESC, u.rowid DESC LIMIT 1
       ), 0) = 0
     ORDER BY r.rowid
-  `;
+  `.pipe(
+    Effect.flatMap((rows) =>
+      Effect.filter(rows, (row) => Effect.map(hasPendingWait(sql, row.responder), (held) => !held)),
+    ),
+  );
 
 /** Opens a `request-stalled` item for each Request that has stalled (`stalledRequests`). */
 export const openStalled = Effect.fn("requests.openStalled")(function* (

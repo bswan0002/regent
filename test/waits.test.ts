@@ -112,7 +112,7 @@ describe("a wait", () => {
         yield* world.drain();
 
         // Its idle process stopped meanwhile, so a new one takes the wake.
-        const woken = world.pi.processes.findLast((p) => p.spec.threadId === a.id)!;
+        const woken = yield* world.processOf(world.pi, a.id);
         expect(woken.prompts.at(-1)).toBe(
           [
             `[regent: Your wait ${waitId} ended. \`sh -c 'make it'\\''s done'\` exited with code 2 after 4m 12s.]`,
@@ -148,8 +148,8 @@ describe("a wait", () => {
   );
 });
 
-/** The user delegates a task; its worker starts a turn on it, with its link: a Thread serving a Request. */
-const workerInTurn = (config?: string) =>
+/** The user delegates a task, and the child serving it starts a turn, with its link. */
+const responderInTurn = (config?: string) =>
   Effect.gen(function* () {
     const fixture = yield* setupDelegate(config === undefined ? {} : { config });
     const { world } = fixture;
@@ -165,25 +165,19 @@ const workerInTurn = (config?: string) =>
   });
 
 /** Starts a wait from the Thread's running turn, and returns its id. */
-const startWait = (link: Effect.Success<ReturnType<typeof workerInTurn>>["link"]) =>
+const startWait = (link: Effect.Success<ReturnType<typeof responderInTurn>>["link"]) =>
   link
     .wait({ command: ["gh", "pr", "checks", "12", "--watch"] })
     .pipe(Effect.map((started) => field(started.text, "wait_id")!));
-
-/** The Thread's live process: an idle one may have stopped and been replaced. */
-const latestProcess = (
-  world: Effect.Success<ReturnType<typeof workerInTurn>>["world"],
-  threadId: string,
-) => world.pi.processes.findLast((p) => p.spec.threadId === threadId)!;
 
 describe("a pending wait holds its Thread's Reply", () => {
   it.effect(
     "a turn that ends mid-wait sends no Reply, and the turn after the wait's end replies",
     () =>
       Effect.gen(function* () {
-        const { fixture, world, thread, requestId, link } = yield* workerInTurn();
+        const { fixture, world, thread, requestId, link } = yield* responderInTurn();
         const waitId = yield* startWait(link);
-        const first = latestProcess(world, thread.id);
+        const first = yield* world.processOf(world.pi, thread.id);
         yield* first.endTurn("completed", "Pushed, waiting on CI.");
         yield* first.handled;
         yield* world.drain();
@@ -192,7 +186,7 @@ describe("a pending wait holds its Thread's Reply", () => {
 
         yield* world.waits.end(waitId, { code: 0, tail: "all checks passed" });
         yield* world.drain();
-        const woken = latestProcess(world, thread.id);
+        const woken = yield* world.processOf(world.pi, thread.id);
         expect(woken.prompts.at(-1)).toContain(`Your wait ${waitId} ended.`);
         expect((yield* fixture.regent.show(thread.id)).turnState).toBe("working");
         yield* piTurn(woken, "Merged abc123.");
@@ -207,16 +201,16 @@ describe("a pending wait holds its Thread's Reply", () => {
 
   it.effect("a Message mid-wait wakes the Thread, and the turn it starts ends with no Reply", () =>
     Effect.gen(function* () {
-      const { fixture, world, thread, requestId, link } = yield* workerInTurn();
+      const { fixture, world, thread, requestId, link } = yield* responderInTurn();
       const waitId = yield* startWait(link);
-      const first = latestProcess(world, thread.id);
+      const first = yield* world.processOf(world.pi, thread.id);
       yield* first.endTurn("completed", "Waiting on CI.");
       yield* first.handled;
       yield* world.drain();
 
       yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Rebase on main first." });
       yield* world.drain();
-      const woken = latestProcess(world, thread.id);
+      const woken = yield* world.processOf(world.pi, thread.id);
       expect(woken.prompts.at(-1)).toContain("Rebase on main first.");
       yield* piTurn(woken, "Rebased; still waiting on CI.");
       yield* world.drain();
@@ -225,7 +219,7 @@ describe("a pending wait holds its Thread's Reply", () => {
 
       yield* world.waits.end(waitId, { code: 0 });
       yield* world.drain();
-      yield* piTurn(latestProcess(world, thread.id), "Merged.");
+      yield* piTurn(yield* world.processOf(world.pi, thread.id), "Merged.");
       yield* world.drain();
       expect(yield* fixture.regent.request(requestId)).toMatchObject({
         state: "replied",
@@ -238,17 +232,17 @@ describe("a pending wait holds its Thread's Reply", () => {
     "with several waits pending, the Reply waits for the last, and each returns its own Message",
     () =>
       Effect.gen(function* () {
-        const { fixture, world, thread, requestId, link } = yield* workerInTurn();
+        const { fixture, world, thread, requestId, link } = yield* responderInTurn();
         const one = yield* startWait(link);
         const two = yield* startWait(link);
-        const first = latestProcess(world, thread.id);
+        const first = yield* world.processOf(world.pi, thread.id);
         yield* first.endTurn("completed", "Waiting on both.");
         yield* first.handled;
         yield* world.drain();
 
         yield* world.waits.end(one, { code: 0 });
         yield* world.drain();
-        const afterOne = latestProcess(world, thread.id);
+        const afterOne = yield* world.processOf(world.pi, thread.id);
         expect(afterOne.prompts.at(-1)).toContain(`Your wait ${one} ended.`);
         expect(afterOne.prompts.at(-1)).not.toContain(two);
         yield* piTurn(afterOne, "One down.");
@@ -258,7 +252,7 @@ describe("a pending wait holds its Thread's Reply", () => {
 
         yield* world.waits.end(two, { code: 1 });
         yield* world.drain();
-        const afterTwo = latestProcess(world, thread.id);
+        const afterTwo = yield* world.processOf(world.pi, thread.id);
         expect(afterTwo.prompts.at(-1)).toContain(`Your wait ${two} ended.`);
         yield* piTurn(afterTwo, "Both done.");
         yield* world.drain();
@@ -269,14 +263,38 @@ describe("a pending wait holds its Thread's Reply", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("a wait that ends mid-turn holds the Reply until a turn has read how it ended", () =>
+    Effect.gen(function* () {
+      const { fixture, world, thread, requestId, link } = yield* responderInTurn();
+      const waitId = yield* startWait(link);
+      yield* world.drain();
+      yield* world.waits.end(waitId, { code: 0 });
+      yield* world.drain();
+      const first = yield* world.processOf(world.pi, thread.id);
+      yield* first.endTurn("completed", "Pushed, waiting on CI.");
+      yield* first.handled;
+      yield* world.drain();
+      expect((yield* fixture.regent.request(requestId)).state).toBe("open");
+
+      const woken = yield* world.processOf(world.pi, thread.id);
+      expect(woken.prompts.at(-1)).toContain(`Your wait ${waitId} ended.`);
+      yield* piTurn(woken, "Merged.");
+      yield* world.drain();
+      expect(yield* fixture.regent.request(requestId)).toMatchObject({
+        state: "replied",
+        outcome: "Merged.",
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("raises no request-stalled item while its responder waits", () =>
     Effect.gen(function* () {
-      const { fixture, world, thread, requestId, link } = yield* workerInTurn(
+      const { fixture, world, thread, requestId, link } = yield* responderInTurn(
         "request_attention_after_seconds = 600\n",
       );
       const waitId = yield* startWait(link);
       // Cut off, so no Reply ends the Request: only the wait keeps it from stalling.
-      const first = latestProcess(world, thread.id);
+      const first = yield* world.processOf(world.pi, thread.id);
       yield* first.endTurn("interrupted", "Waiting on CI.");
       yield* first.handled;
       yield* world.drain({ advance: true });
@@ -292,11 +310,11 @@ describe("a pending wait holds its Thread's Reply", () => {
 
   it.effect("a Thread that fails its own Request keeps its wait, which still wakes it", () =>
     Effect.gen(function* () {
-      const { fixture, world, thread, requestId, link } = yield* workerInTurn();
+      const { fixture, world, thread, requestId, link } = yield* responderInTurn();
       const waitId = yield* startWait(link);
       const failed = yield* link.fail({ reason: "CI is red on main." });
       expect(failed.isError).toBe(false);
-      const first = latestProcess(world, thread.id);
+      const first = yield* world.processOf(world.pi, thread.id);
       yield* first.endTurn("completed", "Gave up.");
       yield* first.handled;
       yield* world.drain();
@@ -305,7 +323,46 @@ describe("a pending wait holds its Thread's Reply", () => {
 
       yield* world.waits.end(waitId, { code: 0 });
       yield* world.drain();
-      expect(latestProcess(world, thread.id).prompts.at(-1)).toContain(
+      expect((yield* world.processOf(world.pi, thread.id)).prompts.at(-1)).toContain(
+        `Your wait ${waitId} ended.`,
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a Thread that answers a question keeps its wait, which still wakes it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { world } = fixture;
+      const lead = (yield* world.verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
+        .thread;
+      const leadProcess = yield* world.wake(world.pi, lead.id);
+      const leadLink = yield* world.linkOf(leadProcess);
+      yield* leadProcess.startTurn;
+      yield* leadLink.delegate({ task: "Fix the login bug.", name: "child" });
+      const waitId = field((yield* leadLink.wait({ command: ["true"] })).text, "wait_id")!;
+      yield* leadProcess.endTurn("completed", "Delegated, and waiting.");
+      yield* leadProcess.handled;
+      const child = yield* fixture.regent.show("child");
+      const childProcess = yield* world.processOf(world.pi, child.id);
+      const childLink = yield* world.linkOf(childProcess);
+      yield* childProcess.startTurn;
+      const asked = field((yield* childLink.ask({ question: "OAuth?" })).text, "question_id")!;
+      yield* childProcess.endTurn("completed", "I asked.");
+      yield* childProcess.handled;
+      yield* world.drain();
+
+      const woken = yield* world.processOf(world.pi, lead.id);
+      yield* woken.startTurn;
+      const answered = yield* leadLink.answer({ question_id: asked, answer: "Yes." });
+      expect(answered.isError).toBe(false);
+      yield* woken.endTurn("completed", "Answered.");
+      yield* woken.handled;
+      yield* world.drain();
+      expect((yield* fixture.regent.request(asked)).state).toBe("replied");
+
+      yield* world.waits.end(waitId, { code: 0 });
+      yield* world.drain();
+      expect((yield* world.processOf(world.pi, lead.id)).prompts.at(-1)).toContain(
         `Your wait ${waitId} ended.`,
       );
     }).pipe(Effect.scoped),
@@ -321,10 +378,7 @@ describe("a pending wait holds its Thread's Reply", () => {
       expect((yield* world.regent.show(a.id)).turnState).toBe("waiting");
       yield* world.waits.end(waitId, { code: 0 });
       yield* world.drain();
-      yield* piTurn(
-        world.pi.processes.findLast((p) => p.spec.threadId === a.id)!,
-        "Done.",
-      );
+      yield* piTurn(yield* world.processOf(world.pi, a.id), "Done.");
       yield* world.drain();
       expect((yield* world.regent.show(a.id)).turnState).toBe("idle");
     }).pipe(Effect.scoped),
