@@ -1,17 +1,12 @@
 /**
- * Where an attach stands, and what that permits (#604). An attach's phase is its row's status,
- * the flags beside it, the Thread's lease and the Thread's workspace state. One loader reads them
- * together as a snapshot; every question below is a pure function of that snapshot, so a rule is
- * written once here and pinned by a row of `test/attachPhase.test.ts`.
- *
- * The facts beside the status (shared or not, asked from here or not, closing or not) are
- * independent of it, so this module answers questions rather than naming one value per
- * combination.
- *
- * A leaf: it imports nothing from the headless or threads modules, which import from here.
+ * Where an attach stands, and what that permits (#604). The facts beside its status (shared or
+ * not, asked from here or not, closing or not) are independent of it, so this module answers
+ * questions about a snapshot instead of naming one value per combination. A leaf: the headless
+ * and threads modules import from here, so it imports from neither.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
+import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import type { RequestedBy } from "./operations.ts";
 
@@ -70,16 +65,13 @@ export interface AttachmentRow {
   readonly layout_opened: number;
 }
 
-/** What the phase reads of the Thread's lease. */
 export interface PhaseLease {
-  readonly holder_kind: string;
   readonly generation: string;
   readonly pid: number;
   readonly process_start: string;
   readonly token_hash: string | null;
 }
 
-/** One attach as it stands: its row, the Thread's lease, and the Thread's workspace state. */
 export interface AttachSnapshot {
   readonly attach: AttachmentRow;
   readonly lease: PhaseLease | undefined;
@@ -87,7 +79,6 @@ export interface AttachSnapshot {
   readonly workspaceState: string | null;
 }
 
-/** A process the attach watch follows. */
 export interface WatchedProcess {
   readonly pid: number;
   readonly processStart: string;
@@ -120,9 +111,14 @@ export const closing = (s: AttachSnapshot): boolean => s.attach.closing_by !== n
  * headless process's, which claims nothing.
  */
 export const claimed = (s: AttachSnapshot): boolean =>
-  s.attach.shared === 1
-    ? s.attach.token_hash !== null
-    : s.lease?.generation === s.attach.attach_id && s.lease.token_hash !== null;
+  s.attach.shared === 1 ? s.attach.token_hash !== null : leaseClaimed(s);
+
+/** The Thread's lease, while this attach holds it. */
+const heldLease = (s: AttachSnapshot): PhaseLease | undefined =>
+  s.lease?.generation === s.attach.attach_id ? s.lease : undefined;
+
+/** Whether this attach holds the lease, and a wrapper's token is on it. */
+const leaseClaimed = (s: AttachSnapshot): boolean => (heldLease(s)?.token_hash ?? null) !== null;
 
 /**
  * Whether a wrapper may claim the attach now: the handoff is over, and a shared attach's process
@@ -142,16 +138,12 @@ export const opened = (s: AttachSnapshot): boolean =>
   claimed(s);
 
 /**
- * Whether the attach watch follows a process for the attach after a daemon restart: its TUI runs,
- * or a wrapper claimed it and holds the lease (#521). A shared attach claimed but not yet running
- * is not watched here, though `claimed` holds for it: #646.
+ * Whether a daemon's recovery starts a watch for the attach: its TUI runs, or a wrapper claimed
+ * it and holds the lease (#521). A shared attach claimed but not yet running holds no lease, so it
+ * is not watched, though `claimed` holds for it: #646.
  */
-export const watchable = (s: AttachSnapshot): boolean =>
-  s.attach.status === "running" ||
-  (s.attach.status === "opening" &&
-    s.attach.shared === 0 &&
-    s.lease?.generation === s.attach.attach_id &&
-    s.lease.token_hash !== null);
+export const watchedAfterRestart = (s: AttachSnapshot): boolean =>
+  s.attach.status === "running" || (s.attach.status === "opening" && leaseClaimed(s));
 
 /**
  * The process the attach watch follows: the lease's holder, which is the wrapper until its TUI
@@ -165,9 +157,8 @@ export const watchedProcess = (s: AttachSnapshot): WatchedProcess | undefined =>
       ? undefined
       : { pid: s.attach.pid, processStart: s.attach.process_start };
   }
-  return s.lease?.generation === s.attach.attach_id
-    ? { pid: s.lease.pid, processStart: s.lease.process_start }
-    : undefined;
+  const lease = heldLease(s);
+  return lease === undefined ? undefined : { pid: lease.pid, processStart: lease.process_start };
 };
 
 /**
@@ -186,7 +177,6 @@ export const standsDown = (s: AttachSnapshot): boolean =>
 
 interface SnapshotRow extends AttachmentRow {
   readonly workspace_state: string | null;
-  readonly lease_holder_kind: string | null;
   readonly lease_generation: string | null;
   readonly lease_pid: number | null;
   readonly lease_process_start: string | null;
@@ -195,7 +185,6 @@ interface SnapshotRow extends AttachmentRow {
 
 const snapshotOf = ({
   workspace_state,
-  lease_holder_kind,
   lease_generation,
   lease_pid,
   lease_process_start,
@@ -207,7 +196,6 @@ const snapshotOf = ({
     lease_generation === null
       ? undefined
       : {
-          holder_kind: lease_holder_kind!,
           generation: lease_generation,
           pid: lease_pid!,
           process_start: lease_process_start!,
@@ -217,10 +205,24 @@ const snapshotOf = ({
 });
 
 /** The loader: an attach's row, its Thread's lease and its workspace state, read together. */
-export const make = (sql: SqlClient.SqlClient) => {
+export interface AttachPhases {
+  /** The Thread's attach, shared or not, waiting or not. */
+  readonly snapshot: (threadId: string) => Effect.Effect<AttachSnapshot | undefined, SqlError>;
+  /** The Thread's attach while it is the one `attachId` names. */
+  readonly snapshotById: (
+    threadId: string,
+    attachId: string,
+  ) => Effect.Effect<AttachSnapshot | undefined, SqlError>;
+  /** Every attach. A row exists only while an attach is in progress, so these are few. */
+  readonly snapshots: Effect.Effect<ReadonlyArray<AttachSnapshot>, SqlError>;
+  /** Whether the Thread's workspace is being made, so an attach asked now would wait for it. */
+  readonly workspaceMaking: (threadId: string) => Effect.Effect<boolean, SqlError>;
+}
+
+export const make = (sql: SqlClient.SqlClient): AttachPhases => {
   const select = (where: Statement.Fragment) => sql<SnapshotRow>`
     SELECT a.*, t.workspace_state,
-      l.holder_kind AS lease_holder_kind, l.generation AS lease_generation, l.pid AS lease_pid,
+      l.generation AS lease_generation, l.pid AS lease_pid,
       l.process_start AS lease_process_start, l.token_hash AS lease_token_hash
     FROM attachments a
     LEFT JOIN threads t ON t.thread_id = a.thread_id
@@ -228,20 +230,16 @@ export const make = (sql: SqlClient.SqlClient) => {
     WHERE ${where}
   `;
 
-  /** The Thread's attach, shared or not, waiting or not. */
   const snapshot = (threadId: string) =>
     select(sql`a.thread_id = ${threadId}`).pipe(
       Effect.map((rows) => (rows[0] === undefined ? undefined : snapshotOf(rows[0]))),
     );
 
-  /** The Thread's attach while it is the one `attachId` names. */
   const snapshotById = (threadId: string, attachId: string) =>
     snapshot(threadId).pipe(Effect.map((s) => (s?.attach.attach_id === attachId ? s : undefined)));
 
-  /** Every attach. A row exists only while an attach is in progress, so these are few. */
   const snapshots = select(sql`1 = 1`).pipe(Effect.map((rows) => rows.map(snapshotOf)));
 
-  /** Whether the Thread's workspace is being made, so an attach asked now would wait for it. */
   const workspaceMaking = (threadId: string) =>
     sql<{ readonly workspace_state: string | null }>`
       SELECT workspace_state FROM threads WHERE thread_id = ${threadId}

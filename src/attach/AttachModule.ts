@@ -465,11 +465,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   /**
    * Whether Rex has closed the block a running attach's TUI runs in, which only Rex knows: a
-   * close in the Rex app hangs up nothing for about a minute (#493). False while it is already
-   * closing, for a block regent does not know, and when Rex cannot say.
+   * close in the Rex app hangs up nothing for about a minute (#493). False unless its close would
+   * close the TUI, for a block regent does not know, and when Rex cannot say.
    */
   const blockClosed = (s: Phase.AttachSnapshot) =>
-    s.attach.block === null || Phase.closing(s)
+    s.attach.block === null || !Phase.closesWithBlock(s)
       ? Effect.succeed(false)
       : options.layout.blockOpen(s.attach.block).pipe(
           Effect.map((open) => !open),
@@ -486,25 +486,26 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     taken = true,
   ) {
     if (threadId === undefined) return yield* reject("A wrapper report needs a Thread.");
-    const row = yield* attachmentById(threadId, report.attachId);
-    if (row === undefined) {
+    const snapshot = yield* snapshotById(threadId, report.attachId);
+    if (snapshot === undefined) {
       return yield* reject("This attach is over: the Thread was detached or attached again.");
     }
+    const row = snapshot.attach;
     // A shared attach holds no lease: its row keeps the wrapper's token.
     if (row.shared === 1) {
       if (taken && row.token_hash !== hashToken(report.token)) {
         return yield* reject("The wrapper's token does not belong to this attach.");
       }
-      return { row, tokenHash: row.token_hash };
+      return { row, snapshot, tokenHash: row.token_hash };
     }
-    const lease = yield* readModel.lease(threadId);
+    const lease = snapshot.lease;
     if (lease?.generation !== report.attachId) {
       return yield* reject("This attach does not hold the Thread's lease.");
     }
     if (taken && lease.token_hash !== hashToken(report.token)) {
       return yield* reject("The wrapper's token does not belong to this attach.");
     }
-    return { row, tokenHash: lease.token_hash };
+    return { row, snapshot, tokenHash: lease.token_hash };
   });
 
   /**
@@ -823,7 +824,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_WATCH_ALL]: command(AttachWatchAll, () =>
         Effect.gen(function* () {
           // Claimed but not yet running: the watch follows the wrapper's pid (#521).
-          const watchable = (yield* phases.snapshots).filter(Phase.watchable);
+          const watchable = (yield* phases.snapshots).filter(Phase.watchedAfterRestart);
           return {
             effects: watchable.map((s) => watchEffect(s.attach.attach_id, s.attach.thread_id)),
           };
@@ -1219,8 +1220,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       ),
       [ATTACH_WRAPPER_READY]: command(AttachWrapperReady, ({ threadId, payload }) =>
         Effect.gen(function* () {
-          const { row, tokenHash } = yield* wrapperAttachment(threadId, payload, false);
-          if (row.status !== "opening" || tokenHash !== null) {
+          const { row, snapshot } = yield* wrapperAttachment(threadId, payload, false);
+          if (row.status !== "opening" || Phase.claimed(snapshot)) {
             return yield* reject("Another wrapper already took this attach.");
           }
           const thread = (yield* threadById(row.thread_id))!;
@@ -1235,7 +1236,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               WHERE thread_id = ${row.thread_id} AND session_ref = ${thread.session_ref}
               LIMIT 1
             `).length === 0;
-          if (row.shared === 1 && row.endpoint === null) {
+          if (!Phase.claimable(snapshot)) {
             return yield* reject("The headless process has not served this attach yet.");
           }
           const role = threadLaunchSettings(options, settings);
@@ -1554,8 +1555,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             if (opened._tag === "Success") {
               return { type: ATTACH_LAYOUT_RAN, threadId, payload: { attachId: payload.attachId } };
             }
-            // A wrapper may have claimed it while the layout ran: its lease says so. The abort
-            // decides again, as one can claim it after this read too (#521).
+            // A wrapper may have claimed it while the layout ran. As before #606, only the lease is
+            // read again: a shared attach is judged by its row as read before the layout. The
+            // abort decides again, as one can claim it after this read too (#521).
             const lease = yield* readModel.lease(threadId);
             if (!Phase.claimed({ ...s, lease })) return abort(opened.failure.message, true);
           }
@@ -1602,7 +1604,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             const running = s.attach.status === "running";
             const watched = Phase.watchedProcess(s);
             if (watched === undefined || isSameProcess(watched.pid, watched.processStart)) {
-              if (running && (yield* blockClosed(s))) {
+              if (yield* blockClosed(s)) {
                 return {
                   type: ATTACH_BLOCK_CLOSED,
                   threadId,

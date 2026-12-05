@@ -403,7 +403,6 @@ export interface ThreadRow {
   readonly layout: string | null;
 }
 
-/** An attach in progress or in place (ticket #9): the attach phase module owns its row. */
 export type { AttachmentRow };
 
 export const make = (sql: SqlClient.SqlClient) => {

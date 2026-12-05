@@ -1,8 +1,6 @@
 /**
- * The attach phase module (`src/attach/phase.ts`, #604), a pure table. Each row is a snapshot (an
- * attach's row, the Thread's lease, the Thread's workspace state), the questions it answers yes
- * to, and the process the attach watch follows. Every other question answers no. Each row names
- * the ticket its rule came from. The socket-level attach tests cover the commands that ask.
+ * The attach phase (`src/attach/phase.ts`, #604). Each row is a snapshot, the questions it answers
+ * yes to (every other answers no), and the process the watch follows; it names its rule's ticket.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Phase from "../src/attach/phase.ts";
@@ -15,7 +13,7 @@ const QUESTIONS = {
   claimed: Phase.claimed,
   claimable: Phase.claimable,
   opened: Phase.opened,
-  watchable: Phase.watchable,
+  watchedAfterRestart: Phase.watchedAfterRestart,
   closesWithBlock: Phase.closesWithBlock,
   standsDown: Phase.standsDown,
 } satisfies Record<string, (s: Phase.AttachSnapshot) => boolean>;
@@ -52,7 +50,6 @@ const row = (fields: Partial<Phase.AttachmentRow>): Phase.AttachmentRow => ({
 
 /** The headless process's lease, with its launch token, as before a handoff. */
 const headlessLease: Phase.PhaseLease = {
-  holder_kind: "headless",
   generation: "headless-1",
   pid: 10,
   process_start: "headless-start",
@@ -60,7 +57,6 @@ const headlessLease: Phase.PhaseLease = {
 };
 /** The lease an attach takes at its handoff's end: no process yet (pid 0). */
 const handedOffLease: Phase.PhaseLease = {
-  holder_kind: "attached",
   generation: ATTACH,
   pid: 0,
   process_start: "",
@@ -68,7 +64,6 @@ const handedOffLease: Phase.PhaseLease = {
 };
 /** The lease once a wrapper claims the attach (`attach.wrapper-ready`). */
 const wrapperLease: Phase.PhaseLease = {
-  holder_kind: "attached",
   generation: ATTACH,
   pid: 42,
   process_start: "wrapper-start",
@@ -150,19 +145,19 @@ const ROWS: ReadonlyArray<Row> = [
   {
     name: "#521: a wrapper claimed it, so the watch follows the wrapper until the TUI runs",
     snapshot: snap({ status: "opening" }, wrapperLease),
-    yes: ["claimable", "claimed", "opened", "watchable"],
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart"],
     watches: { pid: 42, processStart: "wrapper-start" },
   },
   {
     name: "#495: a running TUI closes with its block, and the watch follows the TUI",
     snapshot: snap({ status: "running", block: "b1" }, tuiLease),
-    yes: ["claimable", "claimed", "opened", "watchable", "closesWithBlock"],
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "closesWithBlock"],
     watches: { pid: 43, processStart: "tui-start" },
   },
   {
     name: "#495: a TUI already closing does not close again with its block",
     snapshot: snap({ status: "running", block: "b1", closing_by: "human" }, tuiLease),
-    yes: ["claimable", "claimed", "opened", "watchable", "closing"],
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "closing"],
     watches: { pid: 43, processStart: "tui-start" },
   },
   {
@@ -205,7 +200,7 @@ const ROWS: ReadonlyArray<Row> = [
       },
       headlessLease,
     ),
-    yes: ["claimable", "claimed", "opened", "watchable", "closesWithBlock"],
+    yes: ["claimable", "claimed", "opened", "watchedAfterRestart", "closesWithBlock"],
     watches: { pid: 43, processStart: "tui-start" },
   },
 ];
