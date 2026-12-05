@@ -173,8 +173,12 @@ A **Thread**'s request for information, sent with `regent_ask`: usually a **chil
 To start a turn in an idle **Thread** because a **Message** arrived.
 _Avoid_: Ping, poll, notify
 
+**wait**:
+A command Regent runs for a **Thread** until it exits. While it runs it holds the **Reply** of any **Request** the Thread serves, and its end **wakes** the Thread with how it ended. It belongs to the Thread, not to a Request.
+_Avoid_: Watch, errand, background job, task
+
 **Wake budget**:
-How many times unsolicited **Messages** (anything but **Replies**) may **wake** a **Thread** before the user next speaks to it or to a Thread above it in its **parent** chain. Each **wake** counts once, however many Messages it delivers. Once it is spent, they wait in the **inbox** and the user gets an **attention item**.
+How many times unsolicited **Messages** (anything but **Replies** and the ends of **waits**) may **wake** a **Thread** before the user next speaks to it or to a Thread above it in its **parent** chain. Each **wake** counts once, however many Messages it delivers. Once it is spent, they wait in the **inbox** and the user gets an **attention item**.
 _Avoid_: Hop limit, rate limit
 
 **inbox**:
