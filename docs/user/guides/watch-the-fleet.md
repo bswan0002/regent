@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, and unsettling a Thread, `regent tui` changes only what you answer there, each on a key you press.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, and unsettling a Thread, and cancelling a wait, `regent tui` changes only what you answer there, each on a key you press.
 
 ## 1. Open the tree
 
@@ -40,7 +40,7 @@ As the pane narrows, the role goes first, then the harness, the Request, and the
 
 [Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one line under it, such as `└ ▸ 2 settled`, and a project's settled top-level Threads become `▸ settled · 1` at its bottom. Select the line and press → or Space to list them, each marked `✓`. A settled parent with a child still in play keeps its row. A collapsed Thread or fold counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
 
-The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model; whether it's attached and its branch; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and how many Messages wait to reach it (`UNDELIVERED`), with its Wake budget. In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request. On a settled line, it says how many Threads the line holds and how to list them. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection never opens a Thread: press Enter, or click it.
+The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model; whether it's attached and its branch; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; each pending wait, with its command and how long it has run (`WAITS`); and how many Messages wait to reach it (`UNDELIVERED`), with its Wake budget. In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request. On a settled line, it says how many Threads the line holds and how to list them. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection never opens a Thread: press Enter, or click it.
 
 The footer shows the keys for the selected row, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
@@ -61,6 +61,7 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | g, or G     | Select the first or last row                                                      |
 | s           | Settle the selected Thread and select the next one in play                        |
 | u           | Unsettle the selected Thread                                                      |
+| c           | Cancel the selected Thread's oldest wait, as `regent cancel <wait-id>` does       |
 | p           | Switch between this project and every project                                     |
 | a           | Show or hide the archived Threads that need nothing from you                      |
 | Enter       | Open the selected Thread, or expand a settled line                                |

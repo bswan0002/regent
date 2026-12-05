@@ -20,7 +20,7 @@ import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
-import { piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { field, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { makeWorld } from "./world.ts";
 
@@ -1553,6 +1553,42 @@ describe("regent tui", () => {
           tui.written().lastIndexOf(MOUSE_ON),
         );
       }
+    }).pipe(Effect.scoped),
+  );
+  it.effect("lists a Thread's pending waits in the detail pane, and c cancels the oldest", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { world } = fixture;
+      const a = (yield* world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
+        .thread;
+      const process = yield* world.wake(world.pi, a.id);
+      yield* process.startTurn;
+      yield* process.handled;
+      const link = yield* world.linkOf(process);
+      const started = (command: ReadonlyArray<string>) =>
+        link.wait({ command }).pipe(Effect.map((result) => field(result.text, "wait_id")!));
+      const first = yield* started(["gh", "pr", "checks", "12", "--watch"]);
+      const second = yield* started(["gh", "run", "watch"]);
+      yield* piTurn(process, "Waiting on CI.");
+      yield* world.drain();
+
+      const tui = yield* renderTui(world, { columns: 140 });
+      yield* tui.renders("a's waits in its pane", () => tui.text().includes("gh run watch"));
+      expect(tui.text()).toMatch(/WAITS {2}c cancels the oldest/);
+      expect(tui.text()).toMatch(/◐ gh pr checks 12 --watch · \d+[smhd]/);
+      expect(tui.footer()).toMatch(/c cancel/);
+
+      yield* tui.press("c");
+      yield* tui.renders("the cancel's outcome", () =>
+        tui.text().includes("Regent stops its command"),
+      );
+      yield* world.drain();
+      expect(world.waits.kills.map((kill) => kill.waitId)).toEqual([first]);
+      yield* tui.renders("only the second wait left", () =>
+        tui.text().includes("WAITS  c to cancel"),
+      );
+      expect(tui.text()).not.toContain("gh pr checks 12");
+      expect((yield* world.regent.show(a.id)).waits?.map((wait) => wait.id)).toEqual([second]);
     }).pipe(Effect.scoped),
   );
 });

@@ -127,6 +127,8 @@ import { decodeLayout } from "../attach/Layout.ts";
 import * as Phase from "../attach/phase.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import { refuseUnlessDescendant } from "./tree.ts";
+import type { PendingWait } from "../waits/operations.ts";
+import { commandOf, isWaitSender, pendingWaits, waitIdOfSender } from "../waits/waits.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { attachedAgentBlock } from "../attach/agentAttach.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
@@ -424,6 +426,7 @@ interface Runtime {
   readonly attentionCount: number;
   readonly attentionKinds: ReadonlyArray<AttentionKind>;
   readonly wakeBudgetLeft: number;
+  readonly waits: ReadonlyArray<PendingWait>;
 }
 
 /** The attach as `regent show` prints it: its facts, and whether its adapter is there or shared. */
@@ -452,6 +455,7 @@ const fresh = (settings: Config.DaemonSettings): Runtime => ({
   attentionCount: 0,
   attentionKinds: [],
   wakeBudgetLeft: settings.wakeBudget,
+  waits: [],
 });
 
 const toView = (
@@ -486,6 +490,7 @@ const toView = (
   servedRequest: runtime.servedRequest,
   attentionCount: runtime.attentionCount,
   attentionKinds: runtime.attentionKinds,
+  waits: runtime.waits,
   wakeBudgetLeft: runtime.wakeBudgetLeft,
   wakeBudget: settings.wakeBudget,
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
@@ -593,6 +598,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       attentionCount: attention.reduce((sum, row) => sum + row.count, 0),
       attentionKinds: attention.map((row) => row.kind),
       wakeBudgetLeft: yield* WakeBudget.left(sql, threadId, settings.wakeBudget),
+      waits: (yield* pendingWaits(sql, threadId)).map((wait): PendingWait => ({
+        id: wait.wait_id,
+        command: commandOf(wait),
+        startedAt: iso(wait.started_at)!,
+        timeoutMs: wait.timeout_ms,
+        logPath: wait.log_path,
+      })),
     } satisfies Runtime;
   });
 
@@ -620,7 +632,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     // Stored by id, shown by name (#1, story 21).
     const senderIds = [
       ...new Set([...messages, ...delayed].map((message) => message.sender)),
-    ].filter((sender) => sender !== "human");
+    ].filter((sender) => sender !== "human" && !isWaitSender(sender));
     const senders = new Map(
       (yield* readThreads(sql, senderIds)).map(
         (sender) => [sender.thread_id, qualifiedName(sender)] as const,
@@ -629,8 +641,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const paused = isLive(row) ? yield* accounts.pauseView(row.thread_id) : undefined;
     const messageView = (message: ReadModel.MessageRow): MessageView => ({
       id: message.message_id,
-      sender: senders.get(message.sender) ?? message.sender,
-      senderThreadId: message.sender === "human" ? null : message.sender,
+      // A wait's end comes from Regent, about the wait, not from a Thread (#718).
+      ...(isWaitSender(message.sender)
+        ? { sender: "regent", senderThreadId: null, waitId: waitIdOfSender(message.sender) }
+        : {
+            sender: senders.get(message.sender) ?? message.sender,
+            senderThreadId: message.sender === "human" ? null : message.sender,
+          }),
       body: message.body,
       deliveryMode: message.requested_mode,
       outcome: message.outcome,

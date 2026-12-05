@@ -92,6 +92,7 @@ const press = (
     peek: record("peek"),
     settle: record("settle"),
     unsettle: record("unsettle"),
+    cancelWait: record("cancelWait"),
     toggleHelp: record("toggleHelp"),
     scrollHelp: record("scrollHelp"),
     nextNeedingYou: record("nextNeedingYou"),
@@ -288,6 +289,7 @@ describe("the binding table", () => {
       "fleet v: 1",
       "fleet s: 2",
       "fleet u: 1",
+      "fleet c: 2",
       "fleet,inbox ↑↓: undefined",
       "fleet ←→: 4",
       "fleet n: 1",
@@ -407,7 +409,7 @@ describe("the help's entries", () => {
       ),
     ).toEqual([
       "Move: ↑↓ jk: ←→ hl: n  N: g  G",
-      "Act on the selected Thread: ⏎: v: s: u",
+      "Act on the selected Thread: ⏎: v: s: u: c",
       "View: p: a: r: ?: q Esc",
       "Inbox: i Tab: y  Y: d: r: x: b: o: a",
     ]);

@@ -3,6 +3,20 @@ import * as Schema from "effect/Schema";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { commandOperation } from "../engine/Operation.ts";
 
+/** A pending wait as `regent show`, its `--json` output, and the TUI show it (#718). */
+export const PendingWait = Schema.Struct({
+  id: Schema.String,
+  /** The command as an argv array. */
+  command: Schema.Array(Schema.String),
+  /** When it started, as ISO 8601: how long it has run is the time since. */
+  startedAt: Schema.String,
+  /** How long it may run before Regent stops it; null for a wait started before #718. */
+  timeoutMs: Schema.NullOr(Schema.Number),
+  /** Where its output goes. */
+  logPath: Schema.String,
+});
+export type PendingWait = typeof PendingWait.Type;
+
 /** `regent_wait` (#710): a Thread starts a wait on a command, which returns at once. */
 export const WAIT_START = "wait.start";
 

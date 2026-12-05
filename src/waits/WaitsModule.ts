@@ -295,6 +295,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
               dir,
               logPath: files.log,
               statusPath: files.status,
+              timeoutMs,
             }),
           ]);
           return {
@@ -385,10 +386,11 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
         const p = event.payload;
         return sql`
           INSERT INTO waits (
-            wait_id, thread_id, command_json, cwd, dir, log_path, status_path, started_at
+            wait_id, thread_id, command_json, cwd, dir, log_path, status_path, timeout_ms,
+            started_at
           )
           VALUES (${p.waitId}, ${event.threadId ?? ""}, ${JSON.stringify(p.command)}, ${p.cwd},
-            ${p.dir}, ${p.logPath}, ${p.statusPath}, ${event.occurredAt})
+            ${p.dir}, ${p.logPath}, ${p.statusPath}, ${p.timeoutMs ?? null}, ${event.occurredAt})
         `.pipe(Effect.asVoid);
       }),
       projector(WaitSpawned, (event) => {

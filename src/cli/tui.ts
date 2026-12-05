@@ -122,7 +122,7 @@ export const tuiCommand = Command.make("tui", {
         regent: regentCommand(env, paths.stateDir),
         configDir: defaultConfigDir(env),
       });
-      const { attach, settle, unsettle, inbox } = tuiDaemonCalls({
+      const { attach, settle, unsettle, cancelWait, inbox } = tuiDaemonCalls({
         current: link.current,
         origin: block,
       });
@@ -134,6 +134,7 @@ export const tuiCommand = Command.make("tui", {
           peek,
           settle,
           unsettle,
+          cancelWait,
           inbox,
           ...(env["HOME"] === undefined ? {} : { homeDir: env["HOME"] }),
           home,

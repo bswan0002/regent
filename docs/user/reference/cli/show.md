@@ -2,7 +2,7 @@
 
 # regent show
 
-Show a Thread's record, harness session, lease holder, recent turns, recent Messages, and recent hook runs.
+Show a Thread's record, pending waits, harness session, lease holder, recent turns, recent Messages, and recent hook runs.
 
 ```sh
 regent show [flags] <thread>

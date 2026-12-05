@@ -1043,6 +1043,15 @@ const waits = Effect.gen(function* () {
   yield* sql`CREATE INDEX waits_pending ON waits (thread_id) WHERE ended_at IS NULL`;
 });
 
+/**
+ * A wait's timeout (#718), for `regent show` and the TUI to display; its timer still ends it.
+ * Null for a wait started before it was recorded.
+ */
+const waitTimeouts = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE waits ADD COLUMN timeout_ms INTEGER`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1079,4 +1088,5 @@ export const migrations = {
   "33_attachments_layout_opened": attachmentsLayoutOpened,
   "34_attachments_root": attachmentsRoot,
   "35_waits": waits,
+  "36_wait_timeouts": waitTimeouts,
 };
