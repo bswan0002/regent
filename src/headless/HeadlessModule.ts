@@ -1173,7 +1173,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   ) {
     if (plan.after === "detach") {
       const resumed = yield* resumeDetached(
-        { decisions, inbox, continuations },
+        { decisions, inbox, continuations, phases },
         commandId,
         now,
         threadId,
@@ -2020,12 +2020,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const restart =
             s === undefined
               ? undefined
-              : { attached: s.attach, ...Phase.afterRestart(s, payload.attachedAlive) };
+              : { attached: s, ...Phase.afterRestart(s, payload.attachedAlive) };
           if (restart?.outcome === "ended") events.push(...restart.events);
           if (restart?.outcome === "stays") {
             const { attached } = restart;
             events.push(...(yield* inbox.requeue("recovery", { threadId })).events);
-            if (attached.adapter !== null) {
+            if (Phase.adapterRegistered(attached)) {
               events.push(newEvent(AttachAdapter, { connection: null }));
             }
             yield* stage(events);
@@ -2043,7 +2043,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           if (restart?.outcome === "detaches") {
             yield* stage([...events, ...orphaned.events]);
             const detached = yield* detach(
-              { decisions, inbox, continuations },
+              { decisions, inbox, continuations, phases },
               commandId,
               now,
               restart.attached,
@@ -2793,7 +2793,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       const busy = [
         ...new Set([
           ...inFlight.map((row) => row.thread_id),
-          ...attaches.map((s) => s.attach.thread_id),
+          ...attaches.map((s) => Phase.facts(s).threadId),
         ]),
       ].toSorted();
       const threads = new Set(
@@ -2805,8 +2805,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // have said whether the user stopped its open turn; its transcript still does.
       const deadTuis: Array<ThreadRow> = [];
       for (const s of attaches.filter(Phase.tuiStarted)) {
-        if ((yield* readModel.openTurn(s.attach.thread_id)) === undefined) continue;
-        const thread = yield* threadById(s.attach.thread_id);
+        const { threadId } = Phase.facts(s);
+        if ((yield* readModel.openTurn(threadId)) === undefined) continue;
+        const thread = yield* threadById(threadId);
         if (thread !== undefined) deadTuis.push(thread);
       }
       const humanStopped = new Set<string>();

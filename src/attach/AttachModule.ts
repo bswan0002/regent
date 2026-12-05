@@ -375,7 +375,7 @@ interface Asked {
 }
 
 /** What an attach does to a Thread already attached, or being attached, when it claims nothing. */
-const againOutcome = (current: Decisions.AttachmentRow, focus: boolean) => {
+const againOutcome = (current: Phase.AttachmentRow, focus: boolean) => {
   const block = current.status === "running" ? current.block : null;
   const outcome =
     block !== null && focus
@@ -404,10 +404,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const decisions = Decisions.make(sql);
   const inbox = Inbox.make(sql, options.configDir, options.harnesses);
   const continuations = Continuations.make(sql, inbox);
-  const kit = { decisions, inbox, continuations };
   const { readModel, threadById } = decisions;
   // Every attach, shared or waiting too: this module runs them all.
   const phases = Phase.make(sql);
+  const kit = { decisions, inbox, continuations, phases };
   const { snapshotById } = phases;
   /**
    * `regent attach <id> --here` as a layout runs it. A layout starts it from a Rex block, whose
@@ -507,7 +507,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    */
   const onceLive = Effect.fn("AttachModule.onceLive")(function* (
     commandId: string,
-    row: Decisions.AttachmentRow,
+    row: Phase.AttachmentRow,
     takesOver: boolean,
   ) {
     const continuing = row.cut_turn_id !== null && row.continued === 0;
@@ -669,7 +669,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const attachFailed = Effect.fn("AttachModule.attachFailed")(function* (
     commandId: string,
     now: number,
-    row: Decisions.AttachmentRow,
+    row: Phase.AttachmentRow,
     item: { readonly summary: string; readonly hint: string; readonly replacedBecause: string },
   ) {
     const threadId = row.thread_id;
@@ -706,7 +706,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   const layoutFailure = (
     commandId: string,
     now: number,
-    row: Decisions.AttachmentRow,
+    row: Phase.AttachmentRow,
     thread: Decisions.ThreadRow,
     reason: string,
   ) =>
@@ -784,7 +784,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    * they have typed in it, so it is theirs.
    */
   const whyTuiIsTheHumans = Effect.fn("AttachModule.whyTuiIsTheHumans")(function* (
-    row: Decisions.AttachmentRow,
+    row: Phase.AttachmentRow,
     thread: Decisions.ThreadRow,
   ) {
     if (row.requested_by === "human") return `you opened ${describe(thread)}'s TUI`;
@@ -1075,7 +1075,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               kit,
               commandId,
               now,
-              row,
+              s,
               `the headless process (pid ${lease.pid}) did not exit, so the TUI was not opened`,
             );
           }
@@ -1091,7 +1091,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               kit,
               commandId,
               now,
-              { ...row, cut_turn_id: cut?.turn_id ?? null },
+              { ...s, attach: { ...row, cut_turn_id: cut?.turn_id ?? null } },
               row.layout_failed ?? "regent detach closed it before its TUI opened",
             );
             yield* stage(layoutFailed);
@@ -1196,13 +1196,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (s === undefined || s.attach.status === "running" || Phase.claimed(s)) return {};
           const row = s.attach;
           if (row.status === "opening") {
-            return yield* detach(
-              kit,
-              commandId,
-              now,
-              row,
-              "its pane closed before its TUI started",
-            );
+            return yield* detach(kit, commandId, now, s, "its pane closed before its TUI started");
           }
           if (Phase.closing(s)) return {};
           yield* stage([newEvent(AttachClosing, { requestedBy: "human" })]);
@@ -1303,12 +1297,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       ),
       [ATTACH_EXITED]: command(AttachExited, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
-          const { row } = yield* wrapperAttachment(threadId, payload);
+          const { snapshot } = yield* wrapperAttachment(threadId, payload);
           const how =
             payload.signal != null
               ? `was killed by ${payload.signal}`
               : `exited with code ${payload.code ?? "unknown"}`;
-          return yield* detach(kit, commandId, now, row, `the TUI ${how}`);
+          return yield* detach(kit, commandId, now, snapshot, `the TUI ${how}`);
         }),
       ),
       [ATTACH_ABORT]: command(AttachAbort, ({ commandId, threadId, payload }, { now }) =>
@@ -1340,11 +1334,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             return { effects: [yieldSignal(commandId, row.attach_id, "stand-down")] };
           }
           if (payload.layoutFailed !== true) {
-            return yield* detach(kit, commandId, now, row, payload.reason);
+            return yield* detach(kit, commandId, now, s, payload.reason);
           }
           const thread = (yield* threadById(threadId))!;
           const failed = yield* layoutFailure(commandId, now, row, thread, payload.reason);
-          const detached = yield* detach(kit, commandId, now, row, payload.reason);
+          const detached = yield* detach(kit, commandId, now, s, payload.reason);
           yield* stage(failed);
           return detached;
         }),

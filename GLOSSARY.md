@@ -63,6 +63,10 @@ _Avoid_: Watch, preview
 Moving a **Thread** from **attached** back to **headless**, triggered by the TUI exiting, whether the user closed it or `regent detach` told it to close.
 _Avoid_: Close, release
 
+**phase** (of an attach):
+Where an **attach** stands between being asked for and its TUI's exit: _handoff_ while the Thread is still **headless**, its headless process being stopped or the attach waiting for its headless start's session or its **workspace**; _opening_ once the attach holds the **lease** and its TUI has not started; _running_ once the TUI has started; and _closing_ once the TUI has been asked to close, from any of the others. A TUI that shares the headless process (Codex) takes no lease, so its attach has no handoff and is _opening_ from the start. `regent show` and the fleet print it. What an attach permits, such as taking a **delivery** or being claimed, follows from its phase and the facts beside it, such as whether it shares the headless process.
+_Avoid_: Status, state, stage
+
 **continuation**:
 The **Message** the **daemon** sends a **Thread** whose turn was cut off (by **attach**, **detach**, or a crash) so it picks the turn back up, saying where it stopped and which **Request** it was serving. **Detach** also sends one to an idle Thread that still serves a **Request** after the user's own turn, so it finishes the Request.
 _Avoid_: Proceed, resume message, nudge

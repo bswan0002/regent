@@ -3,6 +3,10 @@
  * not, asked from here or not, closing or not) are independent of it, so this module answers
  * questions about a snapshot instead of naming one value per combination. A leaf: the headless
  * and threads modules import from here, so it imports from neither.
+ *
+ * The attach row is the attach area's own (#610). Other modules hold a snapshot, ask it questions,
+ * and read the plain facts they print or key by from `facts`; the lint rule
+ * `regent/attach-table-in-attach-area` refuses SQL on the table, and the row's type, anywhere else.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -10,10 +14,19 @@ import type { SqlError } from "effect/sql/SqlError";
 import type * as Statement from "effect/sql/Statement";
 import { newEvent } from "../engine/Event.ts";
 import type { HookPrincipal, NewEvent } from "../engine/Module.ts";
-import { AttachClosing, attachEnded, encodePrincipal } from "./events.ts";
-import type { RequestedBy } from "./operations.ts";
+import {
+  AttachClosing,
+  attachEnded,
+  attachViewOf,
+  encodePrincipal,
+  principalOf,
+} from "./events.ts";
+import type { HookAttach, RequestedBy } from "./operations.ts";
 
-/** An attach's row. One per Thread while it is being attached or is attached; detach deletes it. */
+/**
+ * An attach's row. One per Thread while it is being attached or is attached; detach deletes it.
+ * Private to the attach area: other modules read `facts` and the questions below.
+ */
 export interface AttachmentRow {
   readonly thread_id: string;
   readonly attach_id: string;
@@ -32,13 +45,14 @@ export interface AttachmentRow {
   readonly created_at: number;
   /**
    * 1: the TUI joins the running headless process (Codex, ADR-0012). The Thread stays headless
-   * for delivery and its lease, so `attachment` leaves such a row out; `anyAttachment` has it.
+   * for delivery and its lease, so it has not taken the session from headless
+   * (`takenFromHeadless`).
    */
   readonly shared: number;
   /**
    * 1: the attach waits, so no handoff has begun and the Thread stays headless: for its headless
    * start to make the session (#363), or for its workspace (#581). `awaitsStart` and
-   * `awaitsWorkspace` tell the two apart. Until then `attachment` leaves it out.
+   * `awaitsWorkspace` tell the two apart. Until then it has not taken the session from headless.
    */
   readonly awaiting_session: number;
   /** A shared attach's endpoint, once the headless process serves it. */
@@ -91,6 +105,46 @@ export interface WatchedProcess {
   readonly pid: number;
   readonly processStart: string;
 }
+
+/**
+ * The plain facts about an attach that modules outside the attach area print or key by: which
+ * attach it is, the status `regent show` prints, the block its TUI runs in, who asked and from
+ * where, when, and who asked to close it.
+ */
+export interface AttachFacts {
+  readonly threadId: string;
+  readonly attachId: string;
+  readonly status: AttachmentRow["status"];
+  readonly block: string | null;
+  readonly requestedBy: RequestedBy;
+  readonly origin: string | null;
+  readonly createdAt: number;
+  readonly closingBy: RequestedBy | null;
+}
+
+export const facts = ({ attach }: AttachSnapshot): AttachFacts => ({
+  threadId: attach.thread_id,
+  attachId: attach.attach_id,
+  status: attach.status,
+  block: attach.block,
+  requestedBy: attach.requested_by,
+  origin: attach.origin,
+  createdAt: attach.created_at,
+  closingBy: attach.closing_by,
+});
+
+/** The attach as a mode hook is told of it. */
+export const hookView = (s: AttachSnapshot): HookAttach => attachViewOf(s.attach);
+
+/** The hook that asked for the attach, so a hook it runs carries on its depth. */
+export const askedByHook = (s: AttachSnapshot): HookPrincipal | undefined =>
+  principalOf(s.attach.hook);
+
+/**
+ * Whether a TUI's adapter registered its connection. The row keeps it until the adapter leaves or
+ * the attach ends, so after a daemon restart it names a connection that is gone.
+ */
+export const adapterRegistered = (s: AttachSnapshot): boolean => s.attach.adapter !== null;
 
 /** Whether a Thread's workspace is being made, or made again (#581, #566). */
 export const workspaceBeingMade = (workspaceState: string | null): boolean =>
