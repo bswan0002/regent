@@ -143,7 +143,7 @@ const TARGET_PROPERTIES = {
   branch: {
     type: "string",
     description:
-      "The child's isolated workspace branch, when not its name, which is the branch otherwise. One that exists is checked out, and Regent never deletes it. Refused with isolation shared.",
+      "The child's isolated workspace branch, when not its name, which is the branch otherwise. One that exists is checked out. Refused with isolation shared.",
   },
   isolation: {
     type: "string",
@@ -176,7 +176,7 @@ const DELEGATE_INPUT_SCHEMA = {
     branch: {
       type: "string",
       description:
-        "The child's isolated workspace branch, for one target, when not its name, which is the branch otherwise. One that exists is checked out, and Regent never deletes it. Refused with isolation shared.",
+        "The child's isolated workspace branch, for one target, when not its name, which is the branch otherwise. One that exists is checked out. Refused with isolation shared.",
     },
     targets: {
       type: "array",

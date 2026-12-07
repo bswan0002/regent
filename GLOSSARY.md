@@ -229,7 +229,7 @@ The single directory a **Thread** runs in. For a multi-repo **project**, it hold
 _Avoid_: Worktree (one way to make a workspace), checkout, sandbox
 
 **isolated workspace** / **shared workspace**:
-A **Thread**'s **workspace** is either a new one from the **project**'s **workspace provider** (isolated) or one it shares: its **parent**'s, or the project's directory for a Thread with no parent. The Thread's **role** picks, unless it is started with an override. A Thread outside any project is always shared. An isolated workspace's branch is the Thread's name, or a branch named with `--branch`; Regent deletes only a branch it made.
+A **Thread**'s **workspace** is either a new one from the **project**'s **workspace provider** (isolated) or one it shares: its **parent**'s, or the project's directory for a Thread with no parent. The Thread's **role** picks, unless it is started with an override. A Thread outside any project is always shared. An isolated workspace's branch is the Thread's name, or a branch named with `--branch`; removing the workspace deletes the branch only where it is merged, and never with `--force`.
 
 **workspace provider**:
 The configured way a **project** creates and removes **workspaces**, such as sharing the **project**'s directories, plain git worktrees, or a user command like wt.

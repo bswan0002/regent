@@ -130,7 +130,7 @@ export const threadArgument = Argument.String("thread").pipe(
 const branchFlag = (whose: string) =>
   Flag.String("branch").pipe(
     Flag.withDescription(
-      `${whose} isolated workspace branch, when it differs from the Thread's name, which is the branch otherwise. A branch that exists is checked out, unless a worktree has it, and Regent never deletes it; one that does not is made. Refused with shared isolation.`,
+      `${whose} isolated workspace branch, when it differs from the Thread's name, which is the branch otherwise. A branch that exists is checked out, unless a worktree has it; one that does not is made. Refused with shared isolation.`,
     ),
     Flag.optional,
   );
@@ -1974,14 +1974,14 @@ const workspaceRmCommand = Command.make("rm", {
   project: projectFlag,
   force: Flag.Boolean("force").pipe(
     Flag.withDescription(
-      "Remove it even with uncommitted files, and delete its branch even if unmerged. Their work is lost. Off by default.",
+      "Remove it even with uncommitted files, which are lost. Its branch is kept, merged or not. Off by default.",
     ),
     Flag.withDefault(false),
   ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays, and its branch is deleted only if merged.",
+    "Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays, and its branch is deleted in each repo where it is merged.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(

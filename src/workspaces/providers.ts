@@ -574,14 +574,20 @@ export const restoreWorkspace = Effect.fn("providers.restoreWorkspace")(function
   return { path: input.path, checkouts: input.checkouts } satisfies Created;
 });
 
+/** A repo whose workspace branch was found merged, and the tip that was (#752). */
+export interface MergedBranch {
+  readonly repo: string;
+  readonly tip: string;
+}
+
 /** What `inspect` reports about a workspace (#44). */
 export interface Inspection {
   /** No uncommitted or untracked changes in any checkout. */
   readonly clean: boolean;
   /** Each checkout's changed files, as `git status --porcelain` lists them. */
   readonly dirtyFiles: ReadonlyArray<string>;
-  /** In every repo, the branch is integrated into a merge target (or the branch is gone). */
-  readonly branchMerged: boolean;
+  /** Each repo whose branch is integrated into a merge target, with the tip found integrated. */
+  readonly merged: ReadonlyArray<MergedBranch>;
   /** In every repo, the branch's tip is merged or on a remote-tracking branch. */
   readonly branchPushed: boolean;
   /** The checkouts that still exist. */
@@ -602,8 +608,8 @@ export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function
 }) {
   const timeoutMs = input.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
   const dirtyFiles: Array<string> = [];
-  let merged = true;
   let pushed = true;
+  const merged: Array<MergedBranch> = [];
   const present: Array<Checkout> = [];
   for (const checkout of input.checkouts) {
     if (NodeFS.existsSync(checkout.path)) {
@@ -624,7 +630,12 @@ export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function
       `refs/heads/${input.branch}`,
     ]);
     if (tip === undefined) continue;
+    // A branch named as its own merge target, such as a base that `--branch` checked out, would
+    // count as merged into itself.
+    const own = (target: string) =>
+      target === input.branch || target === `refs/heads/${input.branch}`;
     const targets = input.mergeTargets(checkout.repo).flatMap((target) => {
+      if (own(target)) return [];
       const commit = NodePath.isAbsolute(target)
         ? NodeFS.existsSync(target)
           ? commitOf(target, "HEAD")
@@ -642,13 +653,13 @@ export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function
         "--format=%(refname)",
         "refs/remotes",
       ]) ?? "") !== "";
-    if (!isMerged) merged = false;
+    if (isMerged) merged.push({ repo: checkout.repo, tip });
     if (!isMerged && !isPushed) pushed = false;
   }
   return {
     clean: dirtyFiles.length === 0,
     dirtyFiles,
-    branchMerged: merged,
+    merged,
     branchPushed: pushed,
     checkouts: present,
   } satisfies Inspection;
@@ -680,10 +691,10 @@ export interface RemoveInput {
   readonly branch: string;
   /** Its recorded checkouts, including any already gone from disk. */
   readonly checkouts: ReadonlyArray<Checkout>;
-  /** Remove a dirty workspace and delete an unmerged branch: the user's `--force`. */
+  /** Remove a dirty checkout: the user's `--force`. It never deletes a branch. */
   readonly force: boolean;
-  /** Delete the branch once the workspace is gone (it was merged, or `force`). */
-  readonly deleteBranch: boolean;
+  /** The branches that go with the workspace: each repo's, at the tip found merged (#752). */
+  readonly deleteBranches: ReadonlyArray<MergedBranch>;
   readonly timeoutMs?: number;
   readonly env?: Readonly<Record<string, string>>;
 }
@@ -720,7 +731,7 @@ const removeWithCommand = Effect.fn("providers.removeWithCommand")(function* (
 });
 
 /**
- * Removes a workspace, and its branch when `deleteBranch`. Without `force`, git (or the user's command)
+ * Removes a workspace, and its branch in each repo of `deleteBranches` still at the tip found merged. Without `force`, git (or the user's command)
  * refuses a dirty checkout, and the failure says why. With no checkout left on disk, the `command`
  * provider's remove does not run (#510): the wt preset's fails on a branch that is gone too.
  */
@@ -762,10 +773,15 @@ export const removeWorkspace = Effect.fn("providers.removeWorkspace")(function* 
         Effect.ignore,
       );
     }
-    if (!input.deleteBranch) continue;
-    const exists =
-      gitRead(checkout.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${input.branch}`]) !==
-      undefined;
-    if (exists) yield* git(checkout.repo, ["branch", "-D", input.branch], timeoutMs);
+    const merged = input.deleteBranches.find((branch) => branch.repo === checkout.repo);
+    if (merged === undefined) continue;
+    // A branch that moved since it was found merged, such as by a remove hook, may not be now.
+    const tip = gitRead(checkout.repo, [
+      "rev-parse",
+      "--verify",
+      "--quiet",
+      `refs/heads/${input.branch}`,
+    ]);
+    if (tip === merged.tip) yield* git(checkout.repo, ["branch", "-D", input.branch], timeoutMs);
   }
 });

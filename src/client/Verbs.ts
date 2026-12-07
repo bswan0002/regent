@@ -364,7 +364,7 @@ export interface CreateInput {
   readonly isolation?: Isolation | undefined;
   /**
    * The isolated workspace's branch, when not the Thread's name (#750): one that exists is checked
-   * out, and Regent never deletes it.
+   * out.
    */
   readonly branch?: string | undefined;
   /** A first Message, from the speaker, which the Thread runs its first turn on. */

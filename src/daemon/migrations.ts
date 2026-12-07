@@ -1077,6 +1077,15 @@ const workspaceBranchCreated = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads ADD COLUMN workspace_branch_created INTEGER NOT NULL DEFAULT 1`;
 });
 
+/**
+ * Drops `workspace_branch_created` (#752): removing a workspace deletes a branch where it is merged,
+ * whoever made it, so who made it no longer matters.
+ */
+const dropWorkspaceBranchCreated = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads DROP COLUMN workspace_branch_created`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1116,4 +1125,5 @@ export const migrations = {
   "36_wait_timeouts": waitTimeouts,
   "37_wait_kill_intent": waitKillIntent,
   "38_workspace_branch_created": workspaceBranchCreated,
+  "39_drop_workspace_branch_created": dropWorkspaceBranchCreated,
 };
