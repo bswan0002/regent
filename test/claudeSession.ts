@@ -203,11 +203,31 @@ export const claudeSession = (options: {
     /** The TUI is closing: `SessionEnd` with the turn's prompt id, if one is running. */
     end: (reason = "other", promptId?: string) =>
       fire("SessionEnd", { reason, ...(promptId === undefined ? {} : { prompt_id: promptId }) }),
-    /** `/clear`: the session ends, and a new one starts under the same process. */
+    /**
+     * `/clear`: the session ends, and a new one starts under the same process. Claude Code writes
+     * the new session's transcript at once, with the `/clear` command and no turn (2.1.337, #744).
+     */
     clear: (newSessionId: string) =>
       Effect.gen(function* () {
         yield* fire("SessionEnd", { reason: "clear" });
         sessionId = newSessionId;
+        write({
+          type: "user",
+          isMeta: true,
+          message: {
+            role: "user",
+            content:
+              "<local-command-caveat>The command below was run directly in Claude Code.</local-command-caveat>",
+          },
+        });
+        write({
+          type: "user",
+          message: {
+            role: "user",
+            content:
+              "<command-name>/clear</command-name>\n<command-message>clear</command-message>\n<command-args></command-args>",
+          },
+        });
         yield* fire("SessionStart", { source: "clear" });
       }),
   };

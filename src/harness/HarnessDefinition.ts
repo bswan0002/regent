@@ -133,6 +133,12 @@ export interface HarnessAttach {
    * the TUI (#10, `regent new --attach`; #215). Undefined: the TUI cannot.
    */
   readonly newSessionRef: ((spec: NewSessionSpec) => string) | undefined;
+  /**
+   * Whether the harness already holds the session, so the TUI resumes it rather than creating it.
+   * A session can exist before its first turn: Claude writes a `/clear`'s new session at once,
+   * and refuses `--session-id` on it (#744). Undefined: a session with no turn does not exist yet.
+   */
+  readonly sessionExists?: (spec: TranscriptSpec) => Effect.Effect<boolean>;
   /** The TUI's command line, with regent's adapter loaded. */
   readonly command: (spec: AttachSpec) => CommandLine;
 }
