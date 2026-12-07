@@ -8,8 +8,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { afterAll, describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { makeClaudeHarness } from "../src/claude/harness.ts";
 import {
   absorbedDeliveries,
+  claudeTranscriptPath,
   endedTurn,
   endsWithUserInterrupt,
   promptOrigins,
@@ -228,4 +231,31 @@ describe("endedTurn", () => {
     expect(endedTurn(stopped, "p2")).toBeUndefined();
     expect(endedTurn(NodePath.join(dir, "missing.jsonl"), "p2")).toBeUndefined();
   });
+});
+
+describe("claudeTranscriptPath", () => {
+  it.effect(
+    "finds the transcript under a relative CLAUDE_CONFIG_DIR, resolved against the Thread's cwd (#746)",
+    () =>
+      Effect.gen(function* () {
+        const cwd = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "regent-relconfig-"));
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => NodeFS.rmSync(cwd, { recursive: true, force: true })),
+        );
+        // Claude runs in the Thread's cwd and resolves the relative dir there, not in the Daemon's.
+        const file = NodePath.join(
+          cwd,
+          "cfg",
+          "projects",
+          cwd.replace(/[^A-Za-z0-9]/g, "-"),
+          "s.jsonl",
+        );
+        NodeFS.mkdirSync(NodePath.dirname(file), { recursive: true });
+        NodeFS.writeFileSync(file, "");
+        const spec = { env: { CLAUDE_CONFIG_DIR: "cfg" }, cwd, sessionRef: "s" };
+        expect(claudeTranscriptPath(spec.env, spec.cwd, spec.sessionRef)).toBe(file);
+        const sessionExists = makeClaudeHarness().attach?.sessionExists;
+        expect(sessionExists === undefined ? undefined : yield* sessionExists(spec)).toBe(true);
+      }).pipe(Effect.scoped),
+  );
 });

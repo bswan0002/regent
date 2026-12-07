@@ -242,14 +242,16 @@ export const transcriptFacts = (path: string, endingPromptId?: string): Transcri
 /**
  * Where Claude Code keeps a session's transcript: `<config>/projects/<cwd, non-alphanumerics as
  * "-">/<session>.jsonl`, with the config directory from `CLAUDE_CONFIG_DIR` (t3code
- * `claudeTranscriptState`, `ClaudeAdapterV2.ts:15529-15564`).
+ * `claudeTranscriptState`, `ClaudeAdapterV2.ts:15529-15564`). Claude runs in `cwd`, so a relative
+ * `CLAUDE_CONFIG_DIR` resolves there, not against the Daemon's own cwd (#746).
  */
 export const claudeTranscriptPath = (
   env: Readonly<Record<string, string>>,
   cwd: string,
   sessionId: string,
 ): string =>
-  NodePath.join(
+  NodePath.resolve(
+    cwd,
     env["CLAUDE_CONFIG_DIR"] ?? NodePath.join(NodeOS.homedir(), ".claude"),
     "projects",
     cwd.replace(/[^A-Za-z0-9]/g, "-"),
