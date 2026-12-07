@@ -250,6 +250,11 @@ const planExplicitBranch = (
           problem: `Branch ${branch} is checked out in ${holder.path}, the main checkout of ${repo}, which Regent never takes as a workspace. Switch it to another branch first, or ask for another branch.`,
         };
       }
+      if (holder !== undefined && !NodeFS.existsSync(holder.path)) {
+        return {
+          problem: `Branch ${branch} is checked out in the worktree at ${holder.path}, which is missing. Run git worktree prune in ${repo}, or put it back.`,
+        };
+      }
       holders.push(holder === undefined ? undefined : { repo, path: holder.path });
       continue;
     }

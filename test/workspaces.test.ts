@@ -572,6 +572,7 @@ describe("cleanup on archive", () => {
       expect(refused.error.message).toBe(
         `${path} is a worktree of project alpha, and a shared Thread would run in the project's root, ${NodeFS.realpathSync(fixture.alpha)}, not there. To run in this worktree, give --isolation isolated --branch feat. To run in the root, run regent new from there, or give --project alpha.`,
       );
+      yield* fixture.world.drain();
       expect(yield* fixture.regent.list()).toEqual([]);
       // Naming the project chooses its root.
       const named = yield* fixture.world.dispatch("thread.create", {

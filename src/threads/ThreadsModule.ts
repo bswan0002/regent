@@ -1306,20 +1306,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           const refusal = branchRefusal(payload.branch, planned, home.project);
           if (refusal !== undefined) return yield* reject(refusal);
-          // A shared Thread runs in the project's root, not in the worktree the cwd maps to it
-          // from (#756): say so, rather than run it there unasked.
-          const worktree =
-            planned.isolation === "isolated" ||
-            home.project === undefined ||
-            payload.project !== undefined ||
-            payload.cwd === undefined
-              ? undefined
-              : linkedWorktreeAt(home.project.repos, payload.cwd);
-          if (worktree !== undefined) {
-            return yield* reject(
-              `${worktree.path} is a worktree of project ${home.name}, and a shared Thread would run in the project's root, ${home.directory}, not there. To run in this worktree, ${worktree.branch === undefined ? "check a branch out in it, then " : ""}give --isolation isolated --branch ${worktree.branch ?? "<its branch>"}. To run in the root, run regent new from there, or give --project ${home.name}.`,
-            );
-          }
           const isolated =
             planned.isolation !== "isolated"
               ? undefined
@@ -1331,6 +1317,20 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     planned,
                     branch: payload.branch,
                   });
+          // A shared Thread runs in the project's root, not in the worktree the cwd maps to it
+          // from (#756): say so, rather than run it there unasked.
+          const worktree =
+            isolated?.workspace.isolation === "isolated" ||
+            home.project === undefined ||
+            payload.project !== undefined ||
+            payload.cwd === undefined
+              ? undefined
+              : linkedWorktreeAt(home.project.repos, payload.cwd);
+          if (worktree !== undefined) {
+            return yield* reject(
+              `${worktree.path} is a worktree of project ${home.name}, and a shared Thread would run in the project's root, ${home.directory}, not there. To run in this worktree, ${worktree.branch === undefined ? "check a branch out in it, then " : ""}give --isolation isolated --branch ${worktree.branch ?? "<its branch>"}. To run in the root, run regent new from there, or give --project ${home.name}.`,
+            );
+          }
           yield* stage([newEvent(ThreadCreated, isolated?.created ?? planned.created)]);
           return {
             effects: isolated?.effect === undefined ? [] : [isolated.effect],
