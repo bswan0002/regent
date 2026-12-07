@@ -242,7 +242,6 @@ describe("claudeTranscriptPath", () => {
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => NodeFS.rmSync(cwd, { recursive: true, force: true })),
         );
-        // Claude runs in the Thread's cwd and resolves the relative dir there, not in the Daemon's.
         const file = NodePath.join(
           cwd,
           "cfg",
