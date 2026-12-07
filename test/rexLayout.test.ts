@@ -354,4 +354,75 @@ describe("the Rex layout", () => {
       ).toEqual([]);
     }).pipe(Effect.scoped),
   );
+
+  /** A `rex` that runs `body`, a shell script, with what it was called with in `$*`. */
+  const scriptRex = (dir: string, body: string) => {
+    const path = NodePath.join(dir, "rex");
+    NodeFS.writeFileSync(path, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return path;
+  };
+
+  it.effect("reads a block as closed only when Rex has no open block with its ID (#755)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const missing = scriptRex(
+        dir,
+        `echo 'Error: session target "block:gone" not found: no open block has ID "block:gone"' >&2; exit 3`,
+      );
+      expect(yield* makeRexLayout({ rex: missing }).blockOpen("block:gone")).toBe(false);
+
+      // Rex 0.1.0-preview.22, which takes no block ID as a session: not a close.
+      const old = scriptRex(
+        dir,
+        `echo 'Error: session target "block:tui" not found: "block:tui" is a block ID, not a session' >&2; exit 3`,
+      );
+      const failed = yield* Effect.flip(makeRexLayout({ rex: old }).blockOpen("block:tui"));
+      expect(failed.detail).toContain("is a block ID, not a session");
+
+      const open = scriptRex(dir, `echo '{"blocks":[]}'`);
+      expect(yield* makeRexLayout({ rex: open }).blockOpen("block:tui")).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a Rex CLI or server older than regent's floor, and keeps a pass (#755)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const versions = (cli: string, server: string) =>
+        scriptRex(
+          dir,
+          [
+            `echo "$*" >> "${dir}/calls"`,
+            `if [ "$1 $2" = "server status" ]; then echo '{"rex_version":"${server}"}'; else echo "rex ${cli}"; fi`,
+          ].join("\n"),
+        );
+      const oldCli = yield* Effect.flip(
+        makeRexLayout({ rex: versions("0.1.0-preview.22", "1.0.1") }).supported,
+      );
+      expect(oldCli.detail).toMatch(
+        /^Rex is too old for regent: the rex CLI is 0\.1\.0-preview\.22, older than 1\.0\.0\..*Upgrade Rex \(the app and its server\)/,
+      );
+      const oldServer = yield* Effect.flip(
+        makeRexLayout({ rex: versions("1.0.1", "0.1.0-preview.24") }).supported,
+      );
+      expect(oldServer.detail).toContain(
+        "the Rex server is 0.1.0-preview.24, older than 0.1.0-preview.25",
+      );
+
+      const layout = makeRexLayout({ rex: versions("1.0.1", "0.1.0-preview.25") });
+      NodeFS.rmSync(NodePath.join(dir, "calls"));
+      yield* layout.supported;
+      yield* layout.supported;
+      expect(NodeFS.readFileSync(NodePath.join(dir, "calls"), "utf8").trim().split("\n")).toEqual([
+        "version",
+        "server status --json",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("passes a Rex that is not installed, which a layout reports itself", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      yield* makeRexLayout({ rex: NodePath.join(dir, "no-rex") }).supported;
+    }).pipe(Effect.scoped),
+  );
 });

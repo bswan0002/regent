@@ -4,8 +4,10 @@
  * rules that keep a hook's or an agent's detach off a TUI that is the user's. The fake layout records
  * each open, and `here` plays the wrapper's close and exit.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Spawns a TUI of the test's own.
+// @effect-diagnostics nodeBuiltinImport:off -- Spawns a TUI of the test's own, and reads the events a watch recorded.
 import * as NodeChildProcess from "node:child_process";
+import * as NodePath from "node:path";
+import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -421,6 +423,23 @@ describe("attach --no-focus", () => {
   );
 });
 
+/** The payloads of a Thread's events of one type, read from the daemon's database. */
+const eventsOf = (stateDir: string, threadId: string, type: string): Array<unknown> => {
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "regent.sqlite"), {
+    readOnly: true,
+  });
+  try {
+    return db
+      .prepare(
+        "SELECT payload_json FROM events WHERE thread_id = ? AND event_type = ? ORDER BY sequence",
+      )
+      .all(threadId, type)
+      .map((row) => JSON.parse(String(row["payload_json"])));
+  } finally {
+    db.close();
+  }
+};
+
 /**
  * A tab closed in the Rex app (#493): Rex holds its blocks, programs running, out of every window
  * for about a minute so the close can be undone, and hangs up nothing until it frees them. Only
@@ -440,7 +459,8 @@ describe("a TUI whose Rex block was closed", () => {
       layout.closedBlocks.add("block:test");
       yield* TestClock.adjust("2 seconds");
       yield* drain();
-      expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("human");
+      // The watch saw the block close, not who closed it (#755).
+      expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("daemon");
       yield* wrapper.closed;
 
       // The wrapper hung up the TUI, as Rex would have a minute later.
@@ -470,7 +490,8 @@ describe("a TUI whose Rex block was closed", () => {
       layout.closedBlocks.add("block:test");
       yield* TestClock.adjust("2 seconds");
       yield* drain();
-      expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("human");
+      // The watch saw the block close, not who closed it (#755).
+      expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("daemon");
 
       yield* Effect.callback<void>((resume) => {
         tui.once("exit", () => resume(Effect.void));
@@ -486,7 +507,7 @@ describe("a TUI whose Rex block was closed", () => {
       const {
         idleThread,
         attachRunning,
-        world: { layout, regent, drain },
+        world: { layout, regent, drain, stateDir },
       } = yield* setupAttach();
       const { thread } = yield* idleThread;
       yield* attachRunning(thread.id);
@@ -498,6 +519,17 @@ describe("a TUI whose Rex block was closed", () => {
       const detail = yield* regent.show(thread.id);
       expect(detail.mode).toBe("attached");
       expect(detail.attach?.closingBy).toBeUndefined();
+      // Rex's failure is recorded once, not read as a close (#755), and the watch goes on.
+      const failed = () => eventsOf(stateDir, thread.id, "attach.watch-failed");
+      expect(failed()).toEqual([{ detail: "no Rex server is running" }]);
+      yield* TestClock.adjust("10 seconds");
+      yield* drain();
+      expect(failed()).toHaveLength(1);
+      layout.blockOpenFails = false;
+      layout.closedBlocks.add("block:test");
+      yield* TestClock.adjust("2 seconds");
+      yield* drain();
+      expect((yield* regent.show(thread.id)).attach?.closingBy).toBe("daemon");
     }).pipe(Effect.scoped),
   );
 

@@ -98,7 +98,13 @@ import * as Decisions from "../headless/decisions.ts";
 import * as Transitions from "../headless/deliveryTransitions.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
-import { AttachClosing, AttachEnded, attachEnded, encodePrincipal } from "./events.ts";
+import {
+  AttachClosing,
+  AttachEnded,
+  attachEnded,
+  AttachWatchFailed,
+  encodePrincipal,
+} from "./events.ts";
 import {
   ADAPTER_DELIVERIES,
   AdapterDeliveries,
@@ -189,6 +195,7 @@ const ENDS_CLOSED_ATTACH =
   "A failed workspace's archive asks a descendant's TUI to close, and this carries the attach to its end (#651).";
 /** The watch found a running attach's Rex block closed while its TUI runs on (#493). */
 const ATTACH_BLOCK_CLOSED = "attach.block-closed";
+const ATTACH_WATCH_REX_FAILED = "attach.watch-rex-failed";
 /** The open effect's report that the layout succeeded, which records `AttachLayoutOpened`. */
 const ATTACH_LAYOUT_RAN = "attach.layout-ran";
 
@@ -251,13 +258,22 @@ const REGENT_BIN = entryFile("cli");
 
 const AttachIdPayload = Schema.Struct({ attachId: Schema.String });
 /** `missed`: the last run found the TUI gone. */
-const WatchPayload = Schema.Struct({ attachId: Schema.String, missed: Schema.Boolean });
+const WatchPayload = Schema.Struct({
+  attachId: Schema.String,
+  missed: Schema.Boolean,
+  /** Rex already failed to say whether the block is open, and that was recorded (#755). */
+  rexFailed: Schema.optionalKey(Schema.Boolean),
+});
 const AttachWatchAll = commandOperation(ATTACH_WATCH_ALL, {
   payload: Schema.Struct({}),
   result: NoResult,
 });
 const AttachBlockClosed = commandOperation(ATTACH_BLOCK_CLOSED, {
   payload: AttachIdPayload,
+  result: NoResult,
+});
+const AttachWatchRexFailed = commandOperation(ATTACH_WATCH_REX_FAILED, {
+  payload: Schema.Struct({ attachId: Schema.String, detail: Schema.String }),
   result: NoResult,
 });
 const AttachLayoutRan = commandOperation(ATTACH_LAYOUT_RAN, {
@@ -306,10 +322,15 @@ const standDown = (commandId: string, s: Phase.AttachSnapshot): ReadonlyArray<Ne
   Phase.standsDown(s) ? [yieldSignal(commandId, s.attachRow.attach_id, "stand-down")] : [];
 
 /** `again`: the watch after the first ended, which needs an id of its own. */
-const watchEffect = (attachId: string, threadId?: string, again?: "closing"): NewEffect => ({
+const watchEffect = (
+  attachId: string,
+  threadId?: string,
+  again?: string,
+  rexFailed?: true,
+): NewEffect => ({
   id: `effect:watch:${attachId}${again === undefined ? "" : `:${again}`}`,
   type: ATTACH_WATCH_EFFECT,
-  payload: { attachId, missed: false },
+  payload: { attachId, missed: false, ...(rexFailed ? { rexFailed } : {}) },
   delayMs: Duration.toMillis(PID_WATCH_INTERVAL),
   ...(threadId === undefined ? {} : { threadId }),
 });
@@ -454,15 +475,18 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
 
   /**
    * Whether Rex has closed the block a running attach's TUI runs in, which only Rex knows: a
-   * close in the Rex app hangs up nothing for about a minute (#493). False unless its close would
-   * close the TUI, for a block regent does not know, and when Rex cannot say.
+   * close in the Rex app hangs up nothing for about a minute (#493). Open unless its close would
+   * close the TUI, and for a block regent does not know. When Rex cannot say, why: not a close
+   * (#755).
    */
-  const blockClosed = (s: Phase.AttachSnapshot) =>
+  const blockState = (
+    s: Phase.AttachSnapshot,
+  ): Effect.Effect<"open" | "closed" | { readonly failed: string }> =>
     s.attachRow.block === null || !Phase.closesWithBlock(s)
-      ? Effect.succeed(false)
+      ? Effect.succeed("open")
       : options.layout.blockOpen(s.attachRow.block).pipe(
-          Effect.map((open) => !open),
-          Effect.orElseSucceed(() => false),
+          Effect.map((open) => (open ? ("open" as const) : ("closed" as const))),
+          Effect.catch((error) => Effect.succeed({ failed: error.detail })),
         );
 
   /**
@@ -822,14 +846,28 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       // The human closed the TUI's tab, and Rex holds it so they can undo the close: its TUI runs
       // on, unseen, until Rex frees it about a minute later. Closed is closed, so the TUI is closed
       // as `regent detach` closes it, and its exit detaches the Thread at once. The watch goes on
-      // for a wrapper that never reports.
+      // for a wrapper that never reports. The close is the Daemon's: the watch saw the block go,
+      // not who closed it (#755).
       [ATTACH_BLOCK_CLOSED]: command(AttachBlockClosed, ({ threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
           const s = yield* snapshotById(threadId, payload.attachId);
           if (s === undefined || !Phase.closesWithBlock(s)) return {};
-          yield* stage([newEvent(AttachClosing, { requestedBy: "human" })]);
+          yield* stage([newEvent(AttachClosing, { requestedBy: "daemon" })]);
           return { effects: [watchEffect(s.attachRow.attach_id, threadId, "closing")] };
+        }),
+      ),
+      // Rex could not say whether the TUI's block is open, so the watch cannot see the human
+      // close it (#755). Recorded once per watch, and the watch goes on.
+      [ATTACH_WATCH_REX_FAILED]: command(AttachWatchRexFailed, ({ commandId, threadId, payload }) =>
+        Effect.gen(function* () {
+          if (threadId === undefined) return {};
+          const s = yield* snapshotById(threadId, payload.attachId);
+          if (s === undefined) return {};
+          yield* stage([newEvent(AttachWatchFailed, { detail: payload.detail })]);
+          return {
+            effects: [watchEffect(s.attachRow.attach_id, threadId, `rex:${commandId}`, true)],
+          };
         }),
       ),
       [THREAD_ATTACH]: command(ThreadAttach, ({ commandId, threadId, payload, hook }, { now }) =>
@@ -1544,10 +1582,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               origin: row.origin,
               focus: row.focus === 1,
             };
+            // An old Rex cannot tell the watch whether the TUI's block is open (#755).
             const opened = yield* Effect.result(
-              options.layout.open(
-                yield* layoutRequest(thread, project, asked),
-                layout.kind === "default" ? undefined : layout.argv,
+              options.layout.supported.pipe(
+                Effect.andThen(
+                  options.layout.open(
+                    yield* layoutRequest(thread, project, asked),
+                    layout.kind === "default" ? undefined : layout.argv,
+                  ),
+                ),
               ),
             );
             if (opened._tag === "Success") {
@@ -1604,12 +1647,26 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             const running = s.attachRow.status === "running";
             const watched = Phase.watchedProcess(s);
             if (watched === undefined || isSameProcess(watched.pid, watched.processStart)) {
-              if (yield* blockClosed(s)) {
+              const block = yield* blockState(s);
+              if (block === "closed") {
                 return {
                   type: ATTACH_BLOCK_CLOSED,
                   threadId,
                   payload: { attachId: s.attachRow.attach_id },
                 };
+              }
+              if (block !== "open") {
+                yield* Effect.logWarning(
+                  "Rex could not say whether an attached TUI's block is open",
+                  { threadId, block: s.attachRow.block, detail: block.failed },
+                );
+                if (payload.rexFailed !== true) {
+                  return {
+                    type: ATTACH_WATCH_REX_FAILED,
+                    threadId,
+                    payload: { attachId: s.attachRow.attach_id, detail: block.failed },
+                  };
+                }
               }
               return payload.missed
                 ? again(PID_WATCH_INTERVAL, { ...payload, missed: false })

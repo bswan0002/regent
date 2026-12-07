@@ -26,8 +26,8 @@ export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
 /**
  * Who asked for an attach, or for its end: the user, an agent acting on its own descendant, a hook
- * by name, or the Daemon, which closes a TUI only when a workspace that could not be made archives
- * the Thread under it (#651).
+ * by name, or the Daemon, which closes a TUI when a workspace that could not be made archives the
+ * Thread under it (#651), and when the attach's watch sees the TUI's Rex block closed (#755).
  */
 export const RequestedBy = Schema.Union([
   Schema.Literals(["human", "agent", "daemon"]),

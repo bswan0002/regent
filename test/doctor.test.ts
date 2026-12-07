@@ -132,7 +132,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
   command("claude", "2.1.333 (Claude Code)");
   command("pi", "0.84.4");
   command("codex", "codex-cli 0.172.0");
-  command("rex", "rex 0.1.0-preview.25\ncommit: b070aae");
+  write(NodePath.join(bin, "rex"), rexScript("1.0.1", "1.0.1"), 0o755);
   command("perl", "");
   command("git", "git version 2.47.1");
 
@@ -167,6 +167,18 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
     },
   };
 });
+
+/** A `rex` whose CLI and server report these versions (#755). */
+const rexScript = (cli: string, server: string) =>
+  [
+    "#!/bin/sh",
+    'if [ "$1 $2" = "server status" ]; then',
+    `  printf '%s\\n' '{"rex_version":"${server}","api_revision":31}'`,
+    "else",
+    `  printf 'rex ${cli}\\ncommit: b070aae\\n'`,
+    "fi",
+    "",
+  ].join("\n");
 
 /** Another regent at `dir` that lists the plugin, which Claude's only marketplace names. */
 const otherMarketplace = (machine: Machine, dir: string) => {
@@ -467,7 +479,7 @@ describe("regent doctor", () => {
       const machine = yield* healthyMachine;
       write(
         NodePath.join(machine.bin, "rex"),
-        `#!/bin/sh\nif [ "$1" = ls ]; then echo "no server" >&2; exit 1; fi\necho "rex 0.1.0"\n`,
+        `#!/bin/sh\nif [ "$1" = ls ]; then echo "no server" >&2; exit 1; fi\necho "rex 1.0.1"\n`,
         0o755,
       );
       const down = check(yield* runDoctor(machine.host), "rex");
@@ -478,6 +490,33 @@ describe("regent doctor", () => {
       const missing = check(yield* runDoctor(machine.host), "rex");
       expect(missing).toMatchObject({ status: "fail" });
       expect(missing.summary).toMatch(/^rex is not on this shell's PATH .*, nor in .*Rex\.app/);
+    }),
+  );
+
+  it.live("fails a Rex CLI or server older than regent's floor (#755)", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      const rex = NodePath.join(machine.bin, "rex");
+      write(rex, rexScript("0.1.0-preview.22", "1.0.1"), 0o755);
+      expect(check(yield* runDoctor(machine.host), "rex")).toMatchObject({
+        status: "fail",
+        summary: expect.stringMatching(
+          /^Rex is too old for regent: the rex CLI is 0\.1\.0-preview\.22, older than 1\.0\.0\./,
+        ),
+        fix: expect.stringContaining("Upgrade Rex (the app and its server) to 1.0.0 or later"),
+      });
+
+      // A new CLI on a server started before the upgrade.
+      write(rex, rexScript("1.0.1", "0.1.0-preview.22"), 0o755);
+      expect(check(yield* runDoctor(machine.host), "rex")).toMatchObject({
+        status: "fail",
+        summary: expect.stringContaining(
+          "the Rex server is 0.1.0-preview.22, older than 0.1.0-preview.25",
+        ),
+      });
+
+      write(rex, rexScript("1.0.1", "0.1.0-preview.25"), 0o755);
+      expect(check(yield* runDoctor(machine.host), "rex").status).toBe("ok");
     }),
   );
 
@@ -494,7 +533,7 @@ describe("regent doctor", () => {
       expect(check(yield* runDoctor(machine.host), "rex")).toEqual({
         id: "rex",
         status: "ok",
-        summary: `Rex 0.1.0-preview.25 (${bundled}), on ${SHELL_PATH}, server reachable.`,
+        summary: `Rex 1.0.1 (${bundled}), on ${SHELL_PATH}, server reachable, at 1.0.1.`,
       });
     }),
   );

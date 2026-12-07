@@ -5,6 +5,7 @@ import {
   type LayoutCommand,
   type LayoutExecutor,
   LayoutFailed,
+  RexTooOld,
   type LayoutRequest,
   type PeekRequest,
 } from "../src/attach/Layout.ts";
@@ -30,6 +31,8 @@ export interface FakeLayout {
   readonly closedBlocks: Set<string>;
   /** Set to make `blockOpen` fail, as when Rex cannot say. */
   blockOpenFails: boolean;
+  /** Set to make `supported` fail with it, as a Rex older than regent's floor does (#755). */
+  rexTooOld: string | undefined;
   readonly peeks: Array<{
     readonly request: PeekRequest;
     readonly layout: LayoutCommand | undefined;
@@ -64,6 +67,7 @@ export const makeFakeLayout = (): FakeLayout => {
     focusOrigins: [],
     closedBlocks: new Set(),
     blockOpenFails: false,
+    rexTooOld: undefined,
     peeks: [],
     onOpen: undefined,
     failWith: undefined,
@@ -93,6 +97,11 @@ export const makeFakeLayout = (): FakeLayout => {
             ? Effect.fail(new LayoutFailed({ detail: `block ${block} not found`, code: 3 }))
             : Effect.void;
         }),
+      supported: Effect.suspend(() =>
+        fake.rexTooOld === undefined
+          ? Effect.void
+          : Effect.fail(new RexTooOld({ detail: fake.rexTooOld })),
+      ),
       blockOpen: (block) =>
         Effect.suspend(() =>
           fake.blockOpenFails

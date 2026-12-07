@@ -30,6 +30,7 @@ import * as Schema from "effect/Schema";
 import type { LoadedConfig, Project } from "../config/Config.ts";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
 import type { LayoutRequest } from "./operations.ts";
+import { REX_UPGRADE_FIX, rexCliVersion, rexServerVersion, rexTooOld } from "./rexVersion.ts";
 
 export type { LayoutRequest };
 
@@ -73,6 +74,15 @@ export class LayoutFailed extends Schema.TaggedError<LayoutFailed>()("LayoutFail
   }
 }
 
+/** Rex is older than regent needs (`./rexVersion.ts`, #755). Its message says how to upgrade. */
+export class RexTooOld extends Schema.TaggedError<RexTooOld>()("RexTooOld", {
+  detail: Schema.String,
+}) {
+  override get message(): string {
+    return this.detail;
+  }
+}
+
 /**
  * What `config.toml`'s `peek_layout` gets on stdin when `v` in `regent tui` opens peek (#164): the
  * layout request's contract, for `regent peek`. Fields may be added.
@@ -107,6 +117,11 @@ export interface LayoutExecutor {
    */
   readonly blockOpen: (block: string) => Effect.Effect<boolean, LayoutFailed>;
   /**
+   * Fails, saying why, when the Rex CLI or server is older than regent needs (`./rexVersion.ts`,
+   * #755). A success is kept for the executor's life; a failure is checked again next time.
+   */
+  readonly supported: Effect.Effect<void, LayoutFailed | RexTooOld>;
+  /**
    * Opens peek: runs `peekLayout` to its exit, or, without one, starts `command` in a large
    * floating layer over the origin's window, which Rex closes when peek exits.
    */
@@ -122,6 +137,11 @@ export const NO_PROJECT_REX_SESSION = "regent";
 const COMMAND_TIMEOUT_MS = 30_000;
 /** `rex` exits with this code, and says "not found", when no open block or session has a target. */
 const REX_NOT_FOUND = 3;
+/**
+ * What `rex` says when no open block has the ID it was scoped to. Only this is a closed block: an
+ * old Rex also exits 3, "not found", for a block ID it will not take as a session (#755).
+ */
+const REX_NO_OPEN_BLOCK = /no open block has ID/;
 /** Peek's floating layer, as `[x, y, w, h]` fractions of its window. */
 const PEEK_BOUNDS = [0.05, 0.05, 0.9, 0.9];
 const OUTPUT_TAIL_CHARS = 2_000;
@@ -242,6 +262,34 @@ const runCommand = (command: LayoutCommand, request: LayoutRequest | PeekRequest
 export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor => {
   const rex = options.rex ?? "rex";
   const apps = options.apps ?? false;
+  let supported = false;
+  /**
+   * The CLI's and the server's versions against regent's floor. A server it cannot read passes, and
+   * so does a missing `rex`, which a layout that needs it reports itself.
+   */
+  const checkSupported = Effect.gen(function* () {
+    const version = yield* run(rex, ["version"]).pipe(
+      Effect.catchIf(
+        (error) => error.notRun === true,
+        () => Effect.undefined,
+      ),
+    );
+    if (version === undefined) return;
+    const cli = rexCliVersion(version);
+    const server = yield* run(rex, ["server", "status", "--json"]).pipe(
+      Effect.map(rexServerVersion),
+      Effect.catch((error) =>
+        Effect.as(
+          Effect.logWarning(`Could not read the Rex server's version: ${error.detail}`),
+          undefined,
+        ),
+      ),
+    );
+    const old = rexTooOld({ cli, server });
+    if (old !== undefined) {
+      return yield* new RexTooOld({ detail: `${old} ${REX_UPGRADE_FIX}` });
+    }
+  });
   /** The session and window of a block. Scoped by the block itself, as `focus` is. */
   const placeOf = (block: string) =>
     run(rex, ["block", "inspect", "-s", block, block, "--json"]).pipe(
@@ -435,10 +483,17 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       run(rex, ["block", "ls", "-s", block, "--json"]).pipe(
         Effect.as(true),
         Effect.catchIf(
-          (error) => error.code === REX_NOT_FOUND && /not found/.test(error.detail),
+          (error) => error.code === REX_NOT_FOUND && REX_NO_OPEN_BLOCK.test(error.detail),
           () => Effect.succeed(false),
         ),
       ),
+    supported: Effect.suspend(() => (supported ? Effect.void : checkSupported)).pipe(
+      Effect.tap(() =>
+        Effect.sync(() => {
+          supported = true;
+        }),
+      ),
+    ),
     peek: Effect.fn("RexLayout.peek")(function* (request, peekLayout) {
       if (peekLayout !== undefined) return yield* runCommand(peekLayout, request);
       if (request.origin === null) {

@@ -18,6 +18,14 @@ export const AttachClosing = eventDefinition("attach.closing", {
   payload: Schema.Struct({ requestedBy: RequestedBy, hook: Schema.optionalKey(HookPrincipal) }),
 });
 
+/**
+ * Rex could not say whether an attached TUI's block is open (#755), so a close in the Rex app goes
+ * unseen until the TUI's own exit. The watch records the first such failure and goes on.
+ */
+export const AttachWatchFailed = eventDefinition("attach.watch-failed", {
+  payload: Schema.Struct({ detail: Schema.String }),
+});
+
 const PrincipalJson = Schema.fromJsonString(HookPrincipal);
 /** A hook principal as an attachment row stores it. */
 export const encodePrincipal = Schema.encodeSync(PrincipalJson);

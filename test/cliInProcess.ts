@@ -63,8 +63,11 @@ const NO_TERMINAL = Terminal.make({
   display: () => noTerminal("display"),
 });
 
-/** Never the real Rex, which knows none of a test's blocks. */
-const EVERY_BLOCK_OPEN: CliHost.CliHostShape["rex"] = { blockOpen: () => Effect.succeed(true) };
+/** Never the real Rex, which knows none of a test's blocks, and new enough. */
+const EVERY_BLOCK_OPEN: CliHost.CliHostShape["rex"] = {
+  blockOpen: () => Effect.succeed(true),
+  supported: Effect.void,
+};
 
 /** One line a command printed, and where. */
 export interface PrintedLine {
