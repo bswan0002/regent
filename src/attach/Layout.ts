@@ -138,10 +138,10 @@ const COMMAND_TIMEOUT_MS = 30_000;
 /** `rex` exits with this code, and says "not found", when no open block or session has a target. */
 const REX_NOT_FOUND = 3;
 /**
- * What `rex` says when no open block has the ID it was scoped to. Only this is a closed block: an
- * old Rex also exits 3, "not found", for a block ID it will not take as a session (#755).
+ * What `rex` says when no open block has `block`'s ID. Only this is a closed block: an old Rex also
+ * exits 3, "not found", for a block ID it will not take as a session (#755).
  */
-const REX_NO_OPEN_BLOCK = /no open block has ID/;
+const noOpenBlock = (block: string) => `not found: no open block has ID ${JSON.stringify(block)}`;
 /** Peek's floating layer, as `[x, y, w, h]` fractions of its window. */
 const PEEK_BOUNDS = [0.05, 0.05, 0.9, 0.9];
 const OUTPUT_TAIL_CHARS = 2_000;
@@ -265,7 +265,8 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
   let supported = false;
   /**
    * The CLI's and the server's versions against regent's floor. A server it cannot read passes, and
-   * so does a missing `rex`, which a layout that needs it reports itself.
+   * so does a missing `rex`, which a layout that needs it reports itself; only a pass on both
+   * versions is kept.
    */
   const checkSupported = Effect.gen(function* () {
     const version = yield* run(rex, ["version"]).pipe(
@@ -274,7 +275,7 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
         () => Effect.undefined,
       ),
     );
-    if (version === undefined) return;
+    if (version === undefined) return false;
     const cli = rexCliVersion(version);
     const server = yield* run(rex, ["server", "status", "--json"]).pipe(
       Effect.map(rexServerVersion),
@@ -289,6 +290,7 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     if (old !== undefined) {
       return yield* new RexTooOld({ detail: `${old} ${REX_UPGRADE_FIX}` });
     }
+    return cli !== undefined && server !== undefined;
   });
   /** The session and window of a block. Scoped by the block itself, as `focus` is. */
   const placeOf = (block: string) =>
@@ -483,16 +485,17 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       run(rex, ["block", "ls", "-s", block, "--json"]).pipe(
         Effect.as(true),
         Effect.catchIf(
-          (error) => error.code === REX_NOT_FOUND && REX_NO_OPEN_BLOCK.test(error.detail),
+          (error) => error.code === REX_NOT_FOUND && error.detail.includes(noOpenBlock(block)),
           () => Effect.succeed(false),
         ),
       ),
-    supported: Effect.suspend(() => (supported ? Effect.void : checkSupported)).pipe(
-      Effect.tap(() =>
+    supported: Effect.suspend(() => (supported ? Effect.succeed(true) : checkSupported)).pipe(
+      Effect.tap((verified) =>
         Effect.sync(() => {
-          supported = true;
+          if (verified === true) supported = true;
         }),
       ),
+      Effect.asVoid,
     ),
     peek: Effect.fn("RexLayout.peek")(function* (request, peekLayout) {
       if (peekLayout !== undefined) return yield* runCommand(peekLayout, request);

@@ -6,7 +6,6 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Spawns a TUI of the test's own, and reads the events a watch recorded.
 import * as NodeChildProcess from "node:child_process";
-import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -14,6 +13,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import { processStart } from "../src/headless/processIdentity.ts";
+import { statePaths } from "../src/paths.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import {
   type AttachSetupOptions,
@@ -425,7 +425,7 @@ describe("attach --no-focus", () => {
 
 /** The payloads of a Thread's events of one type, read from the daemon's database. */
 const eventsOf = (stateDir: string, threadId: string, type: string): Array<unknown> => {
-  const db = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "regent.sqlite"), {
+  const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database, {
     readOnly: true,
   });
   try {

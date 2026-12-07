@@ -13,7 +13,10 @@ import type { AttachmentRow } from "./phase.ts";
 export const AttachEnded = eventDefinition("attach.ended", {
   payload: Schema.Struct({ detail: Schema.String, attach: EndedAttach }),
 });
-/** `regent detach`, or an archive (#513), asked the wrapper to close the TUI. */
+/**
+ * `regent detach`, an archive (#513), or the watch that saw the TUI's Rex block closed (#755)
+ * asked the wrapper to close the TUI.
+ */
 export const AttachClosing = eventDefinition("attach.closing", {
   payload: Schema.Struct({ requestedBy: RequestedBy, hook: Schema.optionalKey(HookPrincipal) }),
 });

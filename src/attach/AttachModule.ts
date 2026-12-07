@@ -857,8 +857,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           return { effects: [watchEffect(s.attachRow.attach_id, threadId, "closing")] };
         }),
       ),
-      // Rex could not say whether the TUI's block is open, so the watch cannot see the human
-      // close it (#755). Recorded once per watch, and the watch goes on.
+      // Rex could not say whether the TUI's block is open (#755): recorded once per watch.
       [ATTACH_WATCH_REX_FAILED]: command(AttachWatchRexFailed, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return {};
