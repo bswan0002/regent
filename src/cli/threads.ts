@@ -130,7 +130,7 @@ export const threadArgument = Argument.String("thread").pipe(
 const branchFlag = (whose: string) =>
   Flag.String("branch").pipe(
     Flag.withDescription(
-      `${whose} isolated workspace branch, when it differs from the Thread's name, which is the branch otherwise. A branch that exists is checked out, unless a worktree has it; one that does not is made. Refused with shared isolation.`,
+      `${whose} isolated workspace branch, when it differs from the Thread's name, which is the branch otherwise. A branch that exists is checked out; one a worktree already has is taken as the workspace, which archiving removes like any other; one that does not exist is made. Refused with shared isolation, and when another Thread or the main checkout has the branch.`,
     ),
     Flag.optional,
   );

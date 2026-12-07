@@ -271,7 +271,7 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
     isolation: Schema.optionalKey(Isolation),
     /**
      * The isolated workspace's branch when it is not the Thread's name (#750): one that exists is
-     * checked out. Refused with shared isolation.
+     * checked out, or adopted where a linked worktree has it (#756). Refused with shared isolation.
      */
     branch: Schema.optionalKey(Schema.String),
     /**

@@ -23,7 +23,9 @@
  * - Branches start from the creator's workspace HEAD commit (or the project's `base`), not the
  *   repository's default branch, so a child sees its creator's committed work.
  * - Creation is idempotent per planned branch: a worktree already on it is adopted, so a
- *   creation the daemon restarted mid-way finishes instead of starting a second branch.
+ *   creation the daemon restarted mid-way finishes instead of starting a second branch. An
+ *   explicit `--branch` that linked worktrees already have plans to adopt them the same way (#756),
+ *   held to `unadoptable`'s test: a linked worktree on the branch, never the main checkout.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Paths and the container directory of a multi-repo workspace.
 import * as NodeFS from "node:fs";
@@ -88,6 +90,11 @@ export const WorkspacePlan = Schema.Struct({
   suggestedPath: Schema.String,
   /** Where git-worktree puts each repo's checkout, in `repos` order. */
   checkoutPaths: Schema.Array(Schema.String),
+  /**
+   * Each repo's worktree on the branch existed before this workspace (#756): `create` adopts them,
+   * and a failed creation leaves them. Once made, the workspace is like any other.
+   */
+  adopted: Schema.optionalKey(Schema.Boolean),
   create: Schema.optionalKey(Schema.String),
   preset: Schema.optionalKey(Schema.String),
 });
@@ -135,7 +142,8 @@ const checkoutPathsFor = (projectRoot: string, repos: ReadonlyArray<string>, bra
 /**
  * Plans an isolated workspace: its branch; each repo's start commit; and its path. The branch is
  * the Thread's name, with `-2`, `-3`… on collision (#750). An explicit `branch` is never suffixed:
- * one that exists is checked out, and refused when a worktree or another Thread holds it.
+ * one that exists is checked out, or adopted where linked worktrees already have it (#756), and
+ * refused when another Thread or a repo's main checkout holds it.
  * Synchronous git reads only, so a decider may call it.
  */
 export const planWorkspace = (input: {
@@ -211,7 +219,9 @@ export const planWorkspace = (input: {
 
 /**
  * The plan for an explicit `--branch` (#750): checked out when it exists in a repo, made where it
- * does not, and never suffixed, so a branch that is taken is refused.
+ * does not, and never suffixed, so a branch that is taken is refused. A branch every repo already
+ * has checked out in a linked worktree is adopted (#756): the workspace is those worktrees, and
+ * `create` finds them made, as it does a creation the daemon restarted mid-way.
  */
 const planExplicitBranch = (
   input: {
@@ -228,25 +238,53 @@ const planExplicitBranch = (
     return { problem: `Branch ${branch} is another Thread's workspace branch.` };
   }
   const exists = branchNames.some((names) => names.includes(branch));
+  const holders: Array<{ readonly repo: string; readonly path: string } | undefined> = [];
   for (const [index, repo] of project.repos.entries()) {
     const names = branchNames[index]!;
     if (names.includes(branch)) {
-      const holder = parseWorktreeList(
-        gitRead(repo, ["worktree", "list", "--porcelain"]) ?? "",
-      ).find((entry) => entry.branch === branch);
-      if (holder !== undefined) {
+      const entries = parseWorktreeList(gitRead(repo, ["worktree", "list", "--porcelain"]) ?? "");
+      const at = entries.findIndex((entry) => entry.branch === branch);
+      const holder = entries[at];
+      if (holder !== undefined && (at === 0 || real(holder.path) === real(repo))) {
         return {
-          problem: `Branch ${branch} is checked out in the worktree at ${holder.path}, and git checks a branch out in one worktree at a time. Switch that worktree to another branch first, or ask for another branch.`,
+          problem: `Branch ${branch} is checked out in ${holder.path}, the main checkout of ${repo}, which Regent never takes as a workspace. Switch it to another branch first, or ask for another branch.`,
         };
       }
+      holders.push(holder === undefined ? undefined : { repo, path: holder.path });
       continue;
     }
+    holders.push(undefined);
     const nested = names.find((existing) => collides(existing, branch));
     if (nested !== undefined) {
       return {
         problem: `Branch ${branch} cannot be made in ${repo}: git cannot hold it beside branch ${nested}.`,
       };
     }
+  }
+  const held = holders.filter((holder) => holder !== undefined);
+  if (held.length === project.repos.length) {
+    const paths = held.map((holder) => holder.path);
+    const container = paths.length === 1 ? paths[0]! : commonParent(paths);
+    // Archiving removes a multi-repo workspace's directory, so it must hold only the worktrees.
+    if (paths.length > 1 && !holdsOnly(container, paths)) {
+      return {
+        problem: `Branch ${branch} is checked out in ${paths.join(", ")}, but ${container}, the directory that holds them, holds more, so it cannot be one workspace. Move the worktrees into a directory of their own, or ask for another branch.`,
+      };
+    }
+    return {
+      plan: {
+        ...planFor(branch, true),
+        suggestedPath: container,
+        checkoutPaths: paths,
+        adopted: true,
+      },
+    };
+  }
+  if (held.length > 0) {
+    const missing = project.repos.filter((_, index) => holders[index] === undefined);
+    return {
+      problem: `Branch ${branch} is checked out in ${held.map((holder) => holder.path).join(", ")}, but not in ${missing.join(", ")}, so there is no whole workspace to adopt. Check it out in a worktree of each repo, or ask for another branch.`,
+    };
   }
   const plan = planFor(branch, exists);
   if (input.settings.provider === "git-worktree" && occupied(plan.suggestedPath)) {
@@ -326,7 +364,7 @@ const rollBack = Effect.fn("providers.rollBack")(function* (
   );
   for (const [index, repo] of plan.repos.entries()) {
     const entry = found[index];
-    if (entry !== undefined) {
+    if (entry !== undefined && plan.adopted !== true) {
       yield* git(repo, ["worktree", "remove", "--force", entry.path], timeoutMs).pipe(
         Effect.ignore,
       );
@@ -339,7 +377,7 @@ const rollBack = Effect.fn("providers.rollBack")(function* (
     }
     yield* git(repo, ["worktree", "prune"], timeoutMs).pipe(Effect.ignore);
   }
-  if (plan.provider === "git-worktree" && plan.repos.length > 1) {
+  if (plan.provider === "git-worktree" && plan.repos.length > 1 && plan.adopted !== true) {
     yield* Effect.sync(() => {
       try {
         NodeFS.rmdirSync(plan.suggestedPath);
@@ -452,6 +490,18 @@ const createWithCommand = Effect.fn("providers.createWithCommand")(function* (
   return yield* verifyCommandResult(plan, path, timeoutMs);
 });
 
+/** Whether every entry of `directory` is one of `paths`. */
+const holdsOnly = (directory: string, paths: ReadonlyArray<string>) => {
+  const wanted = new Set(paths.map(real));
+  try {
+    return NodeFS.readdirSync(directory).every((entry) =>
+      wanted.has(real(NodePath.join(directory, entry))),
+    );
+  } catch {
+    return false;
+  }
+};
+
 const commonParent = (paths: ReadonlyArray<string>) => {
   let parent = NodePath.dirname(paths[0]!);
   while (!paths.every((path) => isWithin(parent, path))) parent = NodePath.dirname(parent);
@@ -469,6 +519,20 @@ export const createWorkspace = (
       ? createWithGit(plan, timeoutMs)
       : createWithCommand(plan, timeoutMs, options.env ?? {})
   ).pipe(Effect.tapError(() => rollBack(plan, timeoutMs)));
+};
+
+/**
+ * The linked worktree of one of `repos` that holds `cwd`, when it is not one of the repos (#756):
+ * its top directory, and its branch unless HEAD is detached.
+ */
+export const linkedWorktreeAt = (
+  repos: ReadonlyArray<string>,
+  cwd: string,
+): { readonly path: string; readonly branch: string | undefined } | undefined => {
+  const top = gitRead(cwd, ["rev-parse", "--show-toplevel"]);
+  if (top === undefined || repos.some((repo) => real(repo) === real(top))) return undefined;
+  if (!repos.some((repo) => isCheckoutOf(repo, top))) return undefined;
+  return { path: top, branch: gitRead(top, ["symbolic-ref", "--quiet", "--short", "HEAD"]) };
 };
 
 /** Whether `path` is a checkout of `repo`: a worktree that shares its git directory. */
