@@ -1199,19 +1199,25 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           }
           const thread = (yield* threadById(row.thread_id))!;
           const attach = attachOf(thread.harness);
-          // A session that never ran a turn (a Thread born by this attach, or one `/clear` left
-          // unused) holds no conversation to resume, so the TUI creates it.
+          if (!Phase.claimable(snapshot)) {
+            return yield* reject("The headless process has not served this attach yet.");
+          }
+          const role = threadLaunchSettings(options, thread);
+          // A session with no turn that the harness does not hold yet (a Thread born by this
+          // attach) is created by the TUI; any other is resumed.
           const newSession =
             attach?.newSessionRef !== undefined &&
             (yield* sql`
               SELECT 1 FROM turns
               WHERE thread_id = ${row.thread_id} AND session_ref = ${thread.session_ref}
               LIMIT 1
-            `).length === 0;
-          if (!Phase.claimable(snapshot)) {
-            return yield* reject("The headless process has not served this attach yet.");
-          }
-          const role = threadLaunchSettings(options, thread);
+            `).length === 0 &&
+            (attach.sessionExists === undefined ||
+              !(yield* attach.sessionExists({
+                cwd: thread.cwd,
+                sessionRef: thread.session_ref!,
+                env: threadEnv(role.env),
+              })));
           const launch = attach?.command({
             cwd: thread.cwd,
             model: thread.model ?? undefined,

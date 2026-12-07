@@ -1,4 +1,6 @@
 /** Claude Code's entry in the harness registry (ADR-0010). */
+// @effect-diagnostics nodeBuiltinImport:off -- A synchronous check that a transcript exists, once per attach.
+import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import { configDirAccount } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
@@ -29,6 +31,10 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
       style: "handoff",
       // `--session-id` creates the session under a UUID regent picks.
       newSessionRef: (spec) => spec.id,
+      // A `/clear` writes its new session's transcript before any turn, and `--session-id` on it
+      // fails "already in use" (#744).
+      sessionExists: (spec) =>
+        Effect.sync(() => NodeFS.existsSync(transcriptPath(spec.env, spec.cwd, spec.sessionRef))),
       // The wrapper runs it with regent's launch env, whose PATH finds the installed `claude`.
       command: (spec) => ({ command: "claude", args: attachArgv({ spec }) }),
     },

@@ -401,7 +401,7 @@ describe("Attach for Claude", () => {
         runWrapper,
         startAdapter,
         world: { regent, verbs, layout, drain },
-      } = yield* setupClaude();
+      } = yield* setupClaude({ readsTranscripts: true });
       const thread = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
       expect((yield* verbs.human.attach({ thread: { ref: thread.id } })).attached).toMatchObject({
         outcome: "attaching",
@@ -562,28 +562,29 @@ describe("/clear in an attached Claude TUI", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("creates a cleared session that never ran a turn when attached again", () =>
+  it.effect("resumes a cleared session that never ran a turn when attached again (#744)", () =>
     Effect.gen(function* () {
       const {
         idleThread,
         attachRunning,
         runWrapper,
         world: { regent, verbs, drain, layout },
-      } = yield* setupClaude();
+      } = yield* setupClaude({ readsTranscripts: true });
       const { thread } = yield* idleThread;
       const { session, wrapper } = yield* attachRunning(thread.id);
       const cleared = "55555555-5555-4555-8555-555555555555";
       yield* session.clear(cleared);
       yield* drain();
       expect((yield* regent.show(thread.id)).session.current).toBe(cleared);
-      // Closed with no prompt: Claude Code wrote no conversation for the cleared session.
+      // Closed with no prompt: the cleared session has no turn, but its transcript exists, and
+      // Claude Code refuses `--session-id` on it.
       yield* session.end("prompt_input_exit");
       yield* wrapper.exited(0);
 
       yield* verbs.human.attach({ thread: { ref: thread.id } });
       yield* layout.opened(2);
       const { tui } = yield* runWrapper;
-      expect(tui.args.slice(0, 2)).toEqual(["--session-id", cleared]);
+      expect(tui.args.slice(0, 2)).toEqual(["--resume", cleared]);
     }).pipe(Effect.scoped),
   );
 });
