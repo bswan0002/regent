@@ -197,7 +197,7 @@ const endingsEffect = (commandId: string) => ({
   payload: {},
 });
 
-/** A Request party as the user's views name it: `human`, or the Thread as `project/name`. */
+/** A Request party as the user's views name it: `human`, or the Thread as `project:name`. */
 const partyLabel = (named: ReadonlyMap<string, string>, id: string) =>
   id === "human" ? "human" : (named.get(id) ?? id);
 

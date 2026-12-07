@@ -6,7 +6,7 @@
 import type { PeekEvent } from "../headless/operations.ts";
 
 export interface WaitState {
-  /** The Thread as `project/name`. */
+  /** The Thread as `project:name`. */
   readonly thread: string;
   /** The headless turn is running, so the handoff waits for it to stop. */
   readonly working: boolean;

@@ -9,7 +9,7 @@ One agent's durable record, owned by the **daemon** and independent of any runni
 _Avoid_: Agent (for the record), session, conversation
 
 **Thread name**:
-The human-facing handle of a **Thread**, unique among the **live** Threads of its **project** (or of those outside any project) and renameable. Agents and the user address Threads by name. A Thread's _qualified name_ is `project/name`, or `~/name` for one outside any project.
+The human-facing handle of a **Thread**, unique among the **live** Threads of its **project** (or of those outside any project) and renameable. It follows git's branch-name rules, so it may hold `/` but never `:`, and it is the branch of the Thread's **isolated workspace** (ADR-0019). Agents and the user address Threads by name. A Thread's _qualified name_ is `project:name`, or `:name` for one outside any project.
 _Avoid_: Alias, handle, title
 
 **role**:
@@ -229,7 +229,7 @@ The single directory a **Thread** runs in. For a multi-repo **project**, it hold
 _Avoid_: Worktree (one way to make a workspace), checkout, sandbox
 
 **isolated workspace** / **shared workspace**:
-A **Thread**'s **workspace** is either a new one from the **project**'s **workspace provider** (isolated) or one it shares: its **parent**'s, or the project's directory for a Thread with no parent. The Thread's **role** picks, unless it is started with an override. A Thread outside any project is always shared.
+A **Thread**'s **workspace** is either a new one from the **project**'s **workspace provider** (isolated) or one it shares: its **parent**'s, or the project's directory for a Thread with no parent. The Thread's **role** picks, unless it is started with an override. A Thread outside any project is always shared. An isolated workspace's branch is the Thread's name, or a branch named with `--branch`; Regent deletes only a branch it made.
 
 **workspace provider**:
 The configured way a **project** creates and removes **workspaces**, such as sharing the **project**'s directories, plain git worktrees, or a user command like wt.

@@ -14,7 +14,7 @@ export const APPROVAL_GET = "approval.get";
 
 const ApprovalAnswerResult = Schema.Struct({
   approvalId: Schema.String,
-  /** The Thread as `project/name`. */
+  /** The Thread as `project:name`. */
   thread: Schema.String,
   call: Schema.String,
   decision: Schema.Literals(["allow", "deny"]),

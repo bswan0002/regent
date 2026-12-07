@@ -179,7 +179,7 @@ export const AttentionItemView = Schema.Struct({
   kind: AttentionKind,
   /** The Thread it concerns, or null. */
   threadId: Schema.NullOr(Schema.String),
-  /** The Thread as `project/name`, when there is one. */
+  /** The Thread as `project:name`, when there is one. */
   thread: Schema.NullOr(Schema.String),
   summary: Schema.String,
   /** How the user resolves it. */

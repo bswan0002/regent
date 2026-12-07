@@ -192,13 +192,13 @@ describe.skipIf(!inCheckout)("a newer CLI against a daemon process from an older
     await untilPrompts(env.FAKE_PI_LOG, 1, signal);
     const [oldPid] = daemonsFor(env.REGENT_STATE_DIR);
 
-    const shown = await cli(["show", "demo/one", "--json"]);
+    const shown = await cli(["show", "demo:one", "--json"]);
     expect(shown.code).toBe(0);
     expect(JSON.parse(shown.stdout)).toMatchObject({ name: "one", turnState: "working" });
     expect(shown.stderr).toMatch(
       /^regent: the daemon runs an older build \([0-9a-f]+ \(committed [^)]+\)\) than this CLI \([0-9a-f]+ \(committed [^)]+\)\) and did not restart, because 1 Thread has a headless turn in progress\. Run `regent daemon restart` to move it to the new build\.\n$/,
     );
-    const sent = await cli(["send", "demo/one", "After the restart.", "--json"]);
+    const sent = await cli(["send", "demo:one", "After the restart.", "--json"]);
     expect(sent.code).toBe(0);
     expect(daemonsFor(env.REGENT_STATE_DIR)).toEqual([oldPid]);
 
@@ -210,7 +210,7 @@ describe.skipIf(!inCheckout)("a newer CLI against a daemon process from an older
       `Restarting the Regent daemon (pid ${oldPid}) from version `,
     );
     expect(restarted.stdout).toContain(
-      "Headless turns cut, which the new daemon continues: demo/one.",
+      "Headless turns cut, which the new daemon continues: demo:one.",
     );
     const [, newPid] = /Regent daemon restarted: pid (\d+),/.exec(restarted.stdout) ?? [];
     expect(restarted.stdout).toContain(
@@ -226,7 +226,7 @@ describe.skipIf(!inCheckout)("a newer CLI against a daemon process from an older
     await expect
       .poll(
         async () =>
-          (JSON.parse((await cli(["show", "demo/one", "--json"])).stdout) as ShownThread)
+          (JSON.parse((await cli(["show", "demo:one", "--json"])).stdout) as ShownThread)
             .recentTurns.length,
         POLL,
       )
@@ -279,7 +279,7 @@ describe("a pinned build", () => {
     );
     const env = { REGENT_STATE_DIR: stateDir(), REGENT_CONFIG_DIR: config, REGENT_BUILD: "pinned" };
     await runCli(["new", "--project", "demo", "--name", "one", "--json"], env);
-    const dryRun = await runCli(["attach", "demo/one", "--dry-run", "--json"], env);
+    const dryRun = await runCli(["attach", "demo:one", "--dry-run", "--json"], env);
     expect(JSON.parse(dryRun.stdout).request.command).toContain("REGENT_BUILD=pinned");
 
     await runCli(["daemon", "stop"], env);

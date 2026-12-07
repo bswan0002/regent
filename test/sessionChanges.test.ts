@@ -59,7 +59,7 @@ describe("a lost session", () => {
         expect(detail.session.current).toBe(second.sessionRef);
         expect(detail.session.superseded).toEqual([first.sessionRef]);
         expect(yield* regent.attention()).toEqual([
-          expect.objectContaining({ kind: "lost-session", thread: "alpha/worker" }),
+          expect.objectContaining({ kind: "lost-session", thread: "alpha:worker" }),
         ]);
 
         // The seed opens the new session's first prompt only.
@@ -85,7 +85,7 @@ describe("a lost session", () => {
       yield* drain();
       const held = yield* regent.attention();
       expect(held).toEqual([
-        expect.objectContaining({ kind: "session-held", thread: "alpha/worker" }),
+        expect.objectContaining({ kind: "session-held", thread: "alpha:worker" }),
       ]);
       expect(held[0]!.summary).toContain("its session file changed");
       // No new session: one could fork the old one.

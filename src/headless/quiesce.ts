@@ -13,7 +13,7 @@ import { qualifiedName } from "../threads/vocabulary.ts";
 
 /**
  * Waits up to `within` until no delivery is `sent` and no delivery effect runs, and returns the
- * Threads, as `project/name`, that still have one.
+ * Threads, as `project:name`, that still have one.
  */
 export const awaitSentSettled = Effect.fn("quiesce.awaitSentSettled")(
   function* (

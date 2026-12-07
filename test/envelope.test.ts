@@ -35,7 +35,7 @@ describe("the sender envelope", () => {
 
   it("addresses a sender in another project as project/name", () => {
     expect(formatPrompt([{ sender: "t-a", body: "hi" }], senders, "beta")).toContain(
-      'regent_send to "alpha/a"',
+      'regent_send to "alpha:a"',
     );
   });
 });
@@ -325,7 +325,7 @@ describe("the headline of a delivery (#504)", () => {
     {
       name: "a Message from another project, as project/name",
       messages: [{ sender: "t-far", body: "Hello." }],
-      headline: "beta/far: Hello.",
+      headline: "beta:far: Hello.",
     },
     {
       name: "a Message the recipient sent itself",

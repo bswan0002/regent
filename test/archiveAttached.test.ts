@@ -65,7 +65,7 @@ describe("the user's regent archive of an attached Thread", () => {
       const cli = yield* Fiber.join(archiving);
       expect(cli.code).toBe(0);
       expect(cli.stdout).toBe(
-        `Closed alpha/${thread.name}'s TUI, which detached it.\nArchived alpha/${thread.name} (${thread.id}). Read it with \`regent show ${thread.id}\`.\n`,
+        `Closed alpha:${thread.name}'s TUI, which detached it.\nArchived alpha:${thread.name} (${thread.id}). Read it with \`regent show ${thread.id}\`.\n`,
       );
       yield* drain();
       const archived = yield* regent.show(thread.id);
@@ -101,7 +101,7 @@ describe("the user's regent archive of an attached Thread", () => {
       expect((yield* regent.show(lead.id)).archivedAt).toBeNull();
       yield* wrapper.exited(0);
       const { archived, detached } = yield* Fiber.join(archiving);
-      expect(detached).toEqual([{ id: kid.id, thread: "alpha/kid" }]);
+      expect(detached).toEqual([{ id: kid.id, thread: "alpha:kid" }]);
       expect(archived.outcome).toBe("archived");
       expect(archived.archived.map((thread) => thread.name)).toEqual(["kid", lead.name]);
     }).pipe(Effect.scoped),
@@ -175,7 +175,7 @@ describe("the user's regent archive of an attached Thread", () => {
       yield* wrapper.exited(0);
       const { archived, detached } = yield* Fiber.join(archiving);
       expect(archives).toBe(2);
-      expect(detached).toEqual([{ id: kid.id, thread: "alpha/kid" }]);
+      expect(detached).toEqual([{ id: kid.id, thread: "alpha:kid" }]);
       expect(archived.outcome).toBe("archived");
     }).pipe(Effect.scoped),
   );
@@ -198,7 +198,7 @@ describe("the user's regent archive of an attached Thread", () => {
       yield* TestClock.adjust("30 seconds");
       const error = yield* Fiber.join(archiving);
       expect(error.message).toBe(
-        `alpha/${thread.name} is still attached: its TUI did not close within 30 seconds, so nothing was archived. Close it, then archive again.`,
+        `alpha:${thread.name} is still attached: its TUI did not close within 30 seconds, so nothing was archived. Close it, then archive again.`,
       );
       const after = yield* regent.show(thread.id);
       expect(after.archivedAt).toBeNull();
@@ -257,7 +257,7 @@ describe("the user's regent archive of an attached Thread", () => {
         yield* TestClock.adjust("30 seconds");
         const error = yield* Fiber.join(archiving);
         expect(error.message).toBe(
-          "alpha/stays is still attached: its TUI did not close within 30 seconds, so this archive archived nothing. Close it, then archive again. Meanwhile, another command or a hook archived alpha/closes.",
+          "alpha:stays is still attached: its TUI did not close within 30 seconds, so this archive archived nothing. Close it, then archive again. Meanwhile, another command or a hook archived alpha:closes.",
         );
         expect((yield* regent.show(closes.kid.id)).archivedAt).not.toBeNull();
         expect((yield* regent.show(lead.id)).archivedAt).toBeNull();
@@ -289,8 +289,8 @@ describe("the user's regent archive of an attached Thread", () => {
         expect(cli.code).toBe(2);
         expect(cli.stdout).toBe(
           [
-            `Left alpha/${thread.name} (${thread.id}) live: it has work outstanding.`,
-            `  alpha/${thread.name} is attached, and a turn the human typed in its TUI ran in the last 30 minutes.`,
+            `Left alpha:${thread.name} (${thread.id}) live: it has work outstanding.`,
+            `  alpha:${thread.name} is attached, and a turn the human typed in its TUI ran in the last 30 minutes.`,
             "Archive it with --force to close that TUI anyway.",
             "",
           ].join("\n"),
@@ -369,7 +369,7 @@ describe("an agent's regent archive of an attached descendant", () => {
 
       const refused = yield* rejected(asParent.archive({ thread: { ref: child.id } }));
       expect(refused.error.message).toBe(
-        `Thread alpha/${child.name} is attached. Close its TUI, then archive it. Or archive it with --force, which closes that TUI first.`,
+        `Thread alpha:${child.name} is attached. Close its TUI, then archive it. Or archive it with --force, which closes that TUI first.`,
       );
       const kept = yield* regent.show(child.id);
       expect(kept.attach?.status).toBe("running");

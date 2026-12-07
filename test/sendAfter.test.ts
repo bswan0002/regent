@@ -90,7 +90,7 @@ describe("a delayed Message", () => {
       const shown = yield* regent.show(b.id);
       expect(shown.delayed).toEqual([
         expect.objectContaining({
-          sender: "alpha/a",
+          sender: "alpha:a",
           body: "Ping me back.",
           outcome: "delayed",
           status: "pending",

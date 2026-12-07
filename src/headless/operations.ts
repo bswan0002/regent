@@ -127,7 +127,7 @@ export const STUCK_AFTER_MS = 60_000;
 
 export const StuckThread = Schema.Struct({
   threadId: Schema.String,
-  /** `project/name`. */
+  /** `project:name`. */
   thread: Schema.String,
   /** The stuck deliveries, oldest first. */
   deliveryIds: Schema.Array(Schema.String),
@@ -183,7 +183,7 @@ const ids = { ...at, messageIds: Schema.optionalKey(Schema.Array(Schema.String))
 export const PeekEvent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("snapshot"),
-    /** The Thread as `project/name`. */
+    /** The Thread as `project:name`. */
     thread: Schema.String,
     turnState: TurnState,
     pid: Schema.NullOr(Schema.Number),

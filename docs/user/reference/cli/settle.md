@@ -12,7 +12,7 @@ regent settle [flags] <thread>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
+| `thread` | `string` | Thread name, project:name, :name for one outside any project, or id. |
 
 ## Flags
 

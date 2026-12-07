@@ -36,7 +36,7 @@ const threadRow = (fields: Partial<ThreadRow> = {}): ThreadRow => ({
 
 const settledRow = (fields: Partial<SettledRow> = {}): SettledRow => ({
   kind: "settled",
-  key: "settled:alpha/lead",
+  key: "settled:alpha:lead",
   project: "alpha",
   parent: "lead",
   depth: 1,
@@ -224,7 +224,7 @@ describe("the binding table", () => {
   });
 
   it("folds a settled line, or goes to its parent", () => {
-    const key = "settled:alpha/lead";
+    const key = "settled:alpha:lead";
     expect(press("left", settledRow({ collapsed: false }))).toEqual([`foldSettled ${key} true`]);
     expect(press("h", settledRow())).toEqual(["select lead"]);
     expect(press("left", settledRow({ parent: null }))).toEqual([]);
@@ -268,7 +268,7 @@ describe("the binding table", () => {
     }
     // Showing a fold's Threads and switching the scope need no Daemon.
     expect(press("return", settledRow(), "fleet", LOST)).toEqual([
-      "foldSettled settled:alpha/lead false",
+      "foldSettled settled:alpha:lead false",
     ]);
     expect(press("p", row, "fleet", LOST)).toEqual(["toggleScope"]);
     expect(press("j", row, "fleet", LOST)).toEqual(["move 1"]);

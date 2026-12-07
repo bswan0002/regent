@@ -220,11 +220,11 @@ describe("the attached-run wrapper", () => {
         runCli(["new", "--name", "here", "--attach", "--here"], env, fixture.alpha),
       );
       expect(run.code).toBe(3);
-      expect(run.stdout).toMatch(/Created Thread alpha\/here/);
+      expect(run.stdout).toMatch(/Created Thread alpha:here/);
       const [sessionRef, how] = JSON.parse(NodeFS.readFileSync(argvFile, "utf8"));
       expect(how).toBe("new");
       yield* fixture.world.drain();
-      const detail = yield* fixture.world.regent.show("alpha/here");
+      const detail = yield* fixture.world.regent.show("alpha:here");
       expect(detail.mode).toBe("headless");
       expect(detail.session.current).toBe(sessionRef);
       expect(fixture.world.layout.opens).toHaveLength(0);

@@ -29,7 +29,7 @@ import * as DaemonClient from "./DaemonClient.ts";
 export type StopOutcome =
   | { readonly _tag: "NotRunning" }
   /**
-   * The daemon took the stop request. `unsettled`: Threads, as `project/name`, whose sent
+   * The daemon took the stop request. `unsettled`: Threads, as `project:name`, whose sent
    * deliveries did not settle before it stopped (#384).
    */
   | {

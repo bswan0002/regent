@@ -45,6 +45,8 @@ export interface ThreadRow {
   readonly pending_note: string | null;
   readonly workspace_provider: string | null;
   readonly workspace_branch: string | null;
+  /** 1 when Regent made the branch, 0 when `--branch` checked out one that existed (#750). */
+  readonly workspace_branch_created: number;
   readonly workspace_state: WorkspaceState | null;
   readonly workspace_checkouts: string | null;
   readonly workspace_reason: string | null;

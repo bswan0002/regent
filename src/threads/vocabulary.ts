@@ -114,13 +114,16 @@ export const capPermissionMode = (options: {
  */
 export const DEFAULT_PERMISSION_MODE: PermissionMode = "auto";
 
-/** Thread and project names. No "/", which separates them in `project/name`. */
+/**
+ * Project, role, and hook names: letters, digits, ".", "_", and "-". No ":", which separates a
+ * project from a Thread name in `project:name` (#750).
+ */
 export const NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 /**
- * The built-in project that holds every Thread outside any project (ADR-0016), so `~/name`
- * addresses one. `NAME_PATTERN` keeps it from being a project's name. Text never calls it a
- * project: it says "no project" or "outside any project".
+ * The built-in project that holds every Thread outside any project (ADR-0016). An address names
+ * it with an empty project part, `:name` (#750). `NAME_PATTERN` keeps it from being a project's
+ * name. Text never calls it a project: it says "no project" or "outside any project".
  */
 export const NO_PROJECT = "~";
 
@@ -142,12 +145,43 @@ interface Named {
   readonly name: string;
 }
 
-/** `project/name`, or `~/name` outside any project: `~` is the project that holds it (ADR-0016). */
-export const qualifiedName = (thread: Named): string => `${thread.project}/${thread.name}`;
+/**
+ * `project:name`, or `:name` outside any project (#750). A colon, because git forbids it in a
+ * branch name and a Thread's name is its branch's.
+ */
+export const qualifiedName = (thread: Named): string =>
+  `${thread.project === NO_PROJECT ? "" : thread.project}:${thread.name}`;
 
 /** How a Thread in `project` addresses this one: its bare name in that project. */
 export const nameSeenFrom = (thread: Named, project: string): string =>
   thread.project === project ? thread.name : qualifiedName(thread);
+
+/** What an address names: a project, `NO_PROJECT` for `:name`, or none for a bare name. */
+export type Address =
+  | { readonly project?: string; readonly name: string }
+  | { readonly problem: string };
+
+/** The address syntax, for a message that refuses an old form. */
+export const ADDRESS_SYNTAX =
+  "Address a Thread as name in your own project, project:name in another, or :name outside any project.";
+
+/**
+ * Splits an address at its colon (#750): `project:name`, `:name` outside any project, or a bare
+ * `name`. The old `~/name` form is refused with the new syntax; a bare name that holds a `/` is a
+ * Thread name, and the resolver names the new syntax when it misses.
+ */
+export const parseAddress = (ref: string): Address => {
+  if (ref === NO_PROJECT || ref.startsWith(`${NO_PROJECT}/`)) {
+    const name = ref.slice(NO_PROJECT.length + 1);
+    return {
+      problem: `"${ref}" is the old address form.${name === "" ? "" : ` Use ":${name}".`} ${ADDRESS_SYNTAX}`,
+    };
+  }
+  const colon = ref.indexOf(":");
+  if (colon === -1) return { name: ref };
+  const project = ref.slice(0, colon);
+  return { project: project === "" ? NO_PROJECT : project, name: ref.slice(colon + 1) };
+};
 
 /** The note label: `Thread "a" in project "x"`, or `Thread "a" (no project)`. */
 export const threadLabel = (thread: Named): string =>
@@ -160,13 +194,46 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 /** Thread ids are UUIDs, so an id never parses as a name and the reverse. */
 export const isThreadId = (value: string): boolean => UUID_PATTERN.test(value);
 
+/**
+ * Why `name` breaks git's branch-name rules (`git check-ref-format --branch`), checked in
+ * process, or undefined when it keeps them (#750). A Thread's name is its isolated workspace's
+ * branch, so it may hold `/` but never `:`.
+ */
+const branchNameProblem = (name: string): string | undefined => {
+  if (name === "") return "it is empty";
+  if (name === "@") return 'it is "@"';
+  if (name === "HEAD") return 'git reserves "HEAD"';
+  if (name.startsWith("-")) return 'it starts with "-"';
+  if (name.startsWith("/") || name.endsWith("/")) return 'it starts or ends with "/"';
+  if (name.includes("//")) return 'it holds "//"';
+  if (name.endsWith(".")) return 'it ends with "."';
+  if (name.includes("..")) return 'it holds ".."';
+  if (name.includes("@{")) return 'it holds "@{"';
+  const bad = /[\x00-\x20\x7f~^:?*[\\]/.exec(name);
+  if (bad !== null) {
+    return bad[0] === " " ? "it holds a space" : `it holds ${JSON.stringify(bad[0])}`;
+  }
+  for (const part of name.split("/")) {
+    if (part.startsWith(".")) return 'a part of it starts with "."';
+    if (part.endsWith(".lock")) return 'a part of it ends with ".lock"';
+  }
+  return undefined;
+};
+
 /** Why `name` cannot be a Thread name, or undefined when it can. */
 export const nameProblem = (name: string): string | undefined => {
   if (isThreadId(name)) return `"${name}" looks like a Thread id, so it cannot be a Thread name.`;
-  if (!NAME_PATTERN.test(name)) {
-    return `"${name}" is not a valid Thread name. Use up to 64 letters, digits, ".", "_", and "-", starting with a letter or digit.`;
+  const problem = branchNameProblem(name);
+  if (problem !== undefined) {
+    return `"${name}" is not a valid Thread name: ${problem}. A Thread name follows git's branch-name rules, so it may hold "/" but not ":", spaces, "..", or any of ~ ^ ? * [ \\.`;
   }
   return undefined;
+};
+
+/** Why `branch` cannot be a workspace branch, or undefined when it can (#750). */
+export const branchProblem = (branch: string): string | undefined => {
+  const problem = branchNameProblem(branch);
+  return problem === undefined ? undefined : `"${branch}" is not a valid branch name: ${problem}.`;
 };
 
 /** `count noun`, with the noun plural unless the count is one. */

@@ -42,7 +42,7 @@ describe("regent list --descendants-of", () => {
       yield* delegate(fixture, "grandchild", child);
       yield* delegate(fixture, "other");
 
-      const listed = yield* makeCli(fixture.world).json(["list", "--descendants-of", "alpha/lead"]);
+      const listed = yield* makeCli(fixture.world).json(["list", "--descendants-of", "alpha:lead"]);
       expect(listed.threads.map((thread: { name: string }) => thread.name)).toEqual([
         "child",
         "grandchild",

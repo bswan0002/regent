@@ -116,12 +116,12 @@ describe("regent settle", () => {
 
       const refused = yield* rejected(fixture.world.dispatch("thread.settle", {}, kid.id));
       expect(refused.error.message).toBe(
-        "alpha/kid has work outstanding, so it was not settled. alpha/kid is mid-turn. alpha/kid has 1 open Request to answer.",
+        "alpha:kid has work outstanding, so it was not settled. alpha:kid is mid-turn. alpha:kid has 1 open Request to answer.",
       );
       const busy = yield* settle(fixture.world)(lead.thread.id, true);
       expect(busy.outcome).toBe("busy");
       expect(busy.busy.map((item) => item.reason)).toEqual([
-        "alpha/lead waits on 1 open Request it sent.",
+        "alpha:lead waits on 1 open Request it sent.",
       ]);
       expect(busy.thread.settledAt).toBeNull();
       expect(yield* listed(fixture, false)).toEqual(["lead", "kid"]);
@@ -146,7 +146,7 @@ describe("regent settle", () => {
 
       const result = yield* settle(fixture.world)(b.thread.id, true);
       expect(result.busy.map((item) => item.reason)).toEqual([
-        "alpha/b has 1 undelivered Message.",
+        "alpha:b has 1 undelivered Message.",
       ]);
       expect((yield* fixture.regent.show("b")).settledAt).toBeNull();
     }).pipe(Effect.scoped),
@@ -528,10 +528,10 @@ describe("the CLI", () => {
       const settled = yield* cli("settle", "kid");
       expect(settled).toMatchObject({
         code: 0,
-        stdout: `Settled alpha/kid (${kid.id}). \`regent list\` leaves it out until a Message wakes it or you unsettle it.\n`,
+        stdout: `Settled alpha:kid (${kid.id}). \`regent list\` leaves it out until a Message wakes it or you unsettle it.\n`,
       });
       expect((yield* cli("settle", "kid")).stdout).toBe(
-        `alpha/kid (${kid.id}) is already settled. Nothing changed.\n`,
+        `alpha:kid (${kid.id}) is already settled. Nothing changed.\n`,
       );
 
       const list = (yield* cli("list")).stdout;
@@ -551,12 +551,12 @@ describe("the CLI", () => {
       const descendants = (yield* cli("list", "--descendants-of", "lead")).stdout;
       expect(descendants).toContain("No Threads");
       expect(descendants).toContain("1 settled Thread hidden");
-      expect((yield* cli("show", "kid")).stdout).toMatch(/^Thread alpha\/kid \(settled\)\n/);
+      expect((yield* cli("show", "kid")).stdout).toMatch(/^Thread alpha:kid \(settled\)\n/);
       expect((yield* cli("show", "kid")).stdout).toMatch(/^ {2}settled {10}\d{4}-/m);
 
-      expect((yield* cli("unsettle", "kid")).stdout).toBe(`Unsettled alpha/kid (${kid.id}).\n`);
+      expect((yield* cli("unsettle", "kid")).stdout).toBe(`Unsettled alpha:kid (${kid.id}).\n`);
       expect((yield* cli("unsettle", "kid")).stdout).toBe(
-        `alpha/kid (${kid.id}) is not settled. Nothing changed.\n`,
+        `alpha:kid (${kid.id}) is not settled. Nothing changed.\n`,
       );
 
       // A Message makes lead busy: --if-idle says why and exits 2, and plain settle fails.
@@ -570,12 +570,12 @@ describe("the CLI", () => {
       yield* fixture.world.drain();
       expect(yield* cli("settle", "--if-idle", "lead")).toMatchObject({
         code: 2,
-        stdout: `Left alpha/lead (${lead.thread.id}) in play: it has work outstanding.\n  alpha/lead is mid-turn.\n`,
+        stdout: `Left alpha:lead (${lead.thread.id}) in play: it has work outstanding.\n  alpha:lead is mid-turn.\n`,
       });
       expect(yield* cli("settle", "lead")).toMatchObject({
         code: 1,
         stderr:
-          "regent: alpha/lead has work outstanding, so it was not settled. alpha/lead is mid-turn.\n",
+          "regent: alpha:lead has work outstanding, so it was not settled. alpha:lead is mid-turn.\n",
       });
     }).pipe(Effect.scoped),
   );

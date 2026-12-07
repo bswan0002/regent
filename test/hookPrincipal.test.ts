@@ -69,7 +69,7 @@ describe("a hook's delegate limits", () => {
       expect(replies.map(reasonOf)).toEqual([
         undefined,
         expect.stringContaining(
-          "max_live_children (1) refuses this delegate: alpha/lead already has 1 live children (first).",
+          "max_live_children (1) refuses this delegate: alpha:lead already has 1 live children (first).",
         ),
         undefined,
         undefined,
@@ -157,7 +157,7 @@ describe("the ending of a Request a hook opened for the user", () => {
       });
       const inbox = yield* fixture.regent.inbox();
       expect(inbox.map((message) => message.body).join("\n")).toContain(
-        `Cancelled: the human's hook "spawn" stopped alpha/stopped`,
+        `Cancelled: the human's hook "spawn" stopped alpha:stopped`,
       );
     }).pipe(Effect.scoped),
   );

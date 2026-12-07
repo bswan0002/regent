@@ -1236,7 +1236,7 @@ describe("regent doctor, for a delivery an attached Claude TUI was handed and no
         id: "deliveries",
         status: "fail",
         summary: expect.stringMatching(
-          /^Each of alpha\/.+ \(delivery \S+; 1 Message, sent .+\) holds/,
+          /^Each of alpha:.+ \(delivery \S+; 1 Message, sent .+\) holds/,
         ),
         fix: expect.stringMatching(/^regent doctor --fix/),
       });

@@ -37,7 +37,7 @@ const RequestState = Schema.Literals(["open", "replied", "failed", "cancelled"])
 
 export const StoppedThread = Schema.Struct({
   id: Schema.String,
-  /** `project/name`. */
+  /** `project:name`. */
   thread: Schema.String,
 });
 export type StoppedThread = typeof StoppedThread.Type;
@@ -101,7 +101,7 @@ export const RequestFail = commandOperation(REQUEST_FAIL, {
 /** What `regent_ask` returns at once. */
 const AskResult = Schema.Struct({
   questionId: Schema.String,
-  /** Who was asked: the parent as `project/name`, or `human`. */
+  /** Who was asked: the parent as `project:name`, or `human`. */
   to: Schema.String,
   next: Schema.String,
 });
@@ -115,7 +115,7 @@ export const QuestionAsk = commandOperation(QUESTION_ASK, {
 /** What answering a question returns. */
 const AnswerResult = Schema.Struct({
   questionId: Schema.String,
-  /** The Thread that asked, as `project/name`. */
+  /** The Thread that asked, as `project:name`. */
   child: Schema.String,
 });
 export type AnswerResult = typeof AnswerResult.Type;
@@ -134,7 +134,7 @@ export const QuestionAnswer = commandOperation(QUESTION_ANSWER, {
 export const RequestView = Schema.Struct({
   id: Schema.String,
   kind: RequestKind,
-  /** `human`, or the requesting Thread as `project/name`. */
+  /** `human`, or the requesting Thread as `project:name`. */
   requester: Schema.String,
   requesterId: Schema.NullOr(Schema.String),
   responder: Schema.String,
@@ -155,7 +155,7 @@ export type RequestView = typeof RequestView.Type;
 
 export const BatchView = Schema.Struct({
   batchId: Schema.String,
-  /** `human`, or the requesting Thread as `project/name`. */
+  /** `human`, or the requesting Thread as `project:name`. */
   requester: Schema.String,
   requesterId: Schema.NullOr(Schema.String),
   wake: WakePolicy,

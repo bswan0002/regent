@@ -97,9 +97,9 @@ regent requests
 
 ```text
 ID          FROM            TO               STATE  AGE  TASK
-request-…   demo/lead       demo/general-1   open   4m   Add tests for the date parser in src/dates.ts.
-request-…   demo/lead       demo/reviewer-1  open   62s  Review the date parser tests
-question-…  demo/general-1  demo/lead        open   30s  Should the parser accept two-digit years?
+request-…   demo:lead       demo:general-1   open   4m   Add tests for the date parser in src/dates.ts.
+request-…   demo:lead       demo:reviewer-1  open   62s  Review the date parser tests
+question-…  demo:general-1  demo:lead        open   30s  Should the parser accept two-digit years?
 ```
 
 Add `--all` to include Requests that ended. For an ended Request, AGE says how long it ran, such as `ran 39s`.

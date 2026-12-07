@@ -52,7 +52,7 @@ describe("regent wait", () => {
         yield* fixture.world.drain();
         expect(yield* wait.result).toEqual({
           code: 0,
-          stdout: `Request ${requestId} to alpha/a replied:\nThe bug is in parser.ts.\n`,
+          stdout: `Request ${requestId} to alpha:a replied:\nThe bug is in parser.ts.\n`,
           stderr: `${waiting(requestId).text}\n`,
         });
       }).pipe(Effect.scoped),
@@ -82,7 +82,7 @@ describe("regent wait", () => {
         expect(JSON.parse(line.text)).toMatchObject({
           id: batch.children[index]!.requestId,
           batchId: batch.batchId,
-          responder: `alpha/${name}`,
+          responder: `alpha:${name}`,
           state: "replied",
           outcome: `Result ${name}.`,
         });
@@ -123,7 +123,7 @@ describe("regent wait", () => {
       });
       expect(yield* makeCli(fixture.world).run(["wait", requestId])).toEqual({
         code: 0,
-        stdout: `Request ${requestId} to alpha/a replied:\nDone already.\n`,
+        stdout: `Request ${requestId} to alpha:a replied:\nDone already.\n`,
         stderr: "",
       });
     }).pipe(Effect.scoped),
@@ -142,7 +142,7 @@ describe("regent wait", () => {
       expect(result.code).toBe(0);
       expect(result.stdout).toMatch(
         new RegExp(
-          `^Request ${requestId} to alpha/a failed, by regent: alpha/a was archived before it replied\\.`,
+          `^Request ${requestId} to alpha:a failed, by regent: alpha:a was archived before it replied\\.`,
         ),
       );
     }).pipe(Effect.scoped),
@@ -172,7 +172,7 @@ describe("regent wait", () => {
       yield* after.world.drain();
       const result = yield* wait.result;
       expect(result.code).toBe(0);
-      expect(result.stdout).toContain(`Request ${requestId} to alpha/a failed, by regent:`);
+      expect(result.stdout).toContain(`Request ${requestId} to alpha:a failed, by regent:`);
     }).pipe(Effect.scoped),
   );
 

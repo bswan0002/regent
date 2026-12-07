@@ -147,7 +147,7 @@ export interface Where {
   readonly project?: string;
 }
 
-/** A Thread as its speaker names it: an id, `project/name`, or a name looked up `where`. */
+/** A Thread as its speaker names it: an id, `project:name`, or a name looked up `where`. */
 export interface ThreadReference {
   readonly ref: string;
   /** Omitted: an agent looks in its own project, the user and a hook in every project. */
@@ -299,9 +299,9 @@ const ARCHIVED_LOOKUP_TIMEOUT = Duration.seconds(5);
  * command, such as a `post-detach` hook's archive, may have archived some meanwhile (#738).
  */
 class StillAttached extends Schema.TaggedError<StillAttached>()("StillAttached", {
-  /** `project/name` of each Thread still attached. */
+  /** `project:name` of each Thread still attached. */
   threads: Schema.Array(Schema.String),
-  /** `project/name` of each Thread whose TUI the archive closed that is archived now. */
+  /** `project:name` of each Thread whose TUI the archive closed that is archived now. */
   archivedMeanwhile: Schema.Array(Schema.String),
   /** Whether the daemon told whether each of those Threads is archived. */
   known: Schema.Boolean,
@@ -362,6 +362,11 @@ export interface CreateInput {
   readonly permissionMode?: PermissionMode | undefined;
   /** Defaults to the role's: isolated makes the Thread its own workspace (#720). */
   readonly isolation?: Isolation | undefined;
+  /**
+   * The isolated workspace's branch, when not the Thread's name (#750): one that exists is checked
+   * out, and Regent never deletes it.
+   */
+  readonly branch?: string | undefined;
   /** A first Message, from the speaker, which the Thread runs its first turn on. */
   readonly message?: string | undefined;
   /** Opens the new Thread's TUI: a Thread whose TUI can create its session is born there. */

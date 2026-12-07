@@ -75,7 +75,7 @@ describe("turn-silent", () => {
         expect(openedAt(item)).toBe(startedAt + 5 * MINUTE);
         expect(item).toMatchObject({ threadId: delegated.thread.id, resolvedAt: null });
         expect(item.summary).toMatch(
-          /^alpha\/kid's turn \S+ has had no event from its harness for 5 minutes\.$/,
+          /^alpha:kid's turn \S+ has had no event from its harness for 5 minutes\.$/,
         );
 
         const told = fixture.world.hooks.runs.filter(

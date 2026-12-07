@@ -127,7 +127,7 @@ describe("regent project rename", () => {
       yield* world.drain();
 
       expect((yield* run(["project", "rename", "demo", "web"])).stderr).toBe(
-        `regent: demo/lead is attached in Rex session demo, which would become web. Detach it first, or set rex_session = "demo" in ${projectFile(world, "demo")}.\n`,
+        `regent: demo:lead is attached in Rex session demo, which would become web. Detach it first, or set rex_session = "demo" in ${projectFile(world, "demo")}.\n`,
       );
       NodeFS.appendFileSync(projectFile(world, "demo"), 'rex_session = "demo"\n');
       expect((yield* run(["project", "rename", "demo", "web"])).code).toBe(0);

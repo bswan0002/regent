@@ -1068,6 +1068,15 @@ const waitKillIntent = Effect.gen(function* () {
   yield* sql`ALTER TABLE waits ADD COLUMN kill_ending TEXT`;
 });
 
+/**
+ * Whether Regent made a Thread's workspace branch (#750): `regent new --branch` checks out one
+ * that exists, which `workspace rm` and archive never delete. Every branch before made by Regent.
+ */
+const workspaceBranchCreated = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads ADD COLUMN workspace_branch_created INTEGER NOT NULL DEFAULT 1`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1106,4 +1115,5 @@ export const migrations = {
   "35_waits": waits,
   "36_wait_timeouts": waitTimeouts,
   "37_wait_kill_intent": waitKillIntent,
+  "38_workspace_branch_created": workspaceBranchCreated,
 };

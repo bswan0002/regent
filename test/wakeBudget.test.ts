@@ -104,10 +104,10 @@ describe("the Wake budget", () => {
         );
         expect(items).toEqual([
           expect.objectContaining({
-            thread: "alpha/b",
+            thread: "alpha:b",
             summary:
-              "alpha/b spent its Wake budget of 2: Messages from other Threads wait in its inbox instead of waking it.",
-            hint: "Read them with `regent show alpha/b`. Release them with `regent budget alpha/b --reset`, or by sending alpha/b a Message yourself.",
+              "alpha:b spent its Wake budget of 2: Messages from other Threads wait in its inbox instead of waking it.",
+            hint: "Read them with `regent show alpha:b`. Release them with `regent budget alpha:b --reset`, or by sending alpha:b a Message yourself.",
           }),
         ]);
         expect(yield* notifier.next).toMatchObject({ kind: "wake-budget-spent" });

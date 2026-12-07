@@ -462,7 +462,7 @@ describe("regent tui", () => {
         // scout serves an open Request, so it stays, and so does the selection.
         yield* tui.press("s");
         yield* tui.renders("why scout was left in play", () =>
-          /Left scout in play: .*alpha\/scout has 1 open Request to answer\./.test(tui.text()),
+          /Left scout in play: .*alpha:scout has 1 open Request to answer\./.test(tui.text()),
         );
         expect(selected("scout")).toBe(true);
         expect((yield* fixture.regent.show("scout")).settledAt).toBeNull();
@@ -639,9 +639,9 @@ describe("regent tui", () => {
         ]);
 
         // Reading the Messages resolves their items; the last one clears the status.
-        yield* readInboxFrom("alpha/ours");
+        yield* readInboxFrom("alpha:ours");
         yield* tui.reported(5);
-        yield* readInboxFrom("alpha/ours");
+        yield* readInboxFrom("alpha:ours");
         yield* tui.reported(6);
         expect(tui.statuses().slice(4)).toEqual(["blocked question regent: 1 needs you", "clear"]);
 
@@ -1269,7 +1269,7 @@ describe("regent tui", () => {
 
       yield* tui.press("v");
       yield* tui.renders("the advice to run regent peek", () =>
-        tui.text().includes(`Run regent peek alpha/${thread.name} instead.`),
+        tui.text().includes(`Run regent peek alpha:${thread.name} instead.`),
       );
       expect(layout.peeks).toHaveLength(0);
 

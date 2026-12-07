@@ -24,8 +24,8 @@ regent new "Add a README that explains how to run the tests"
 ```
 
 ```text
-Created Thread demo/claude-1 (…) from role general: claude, model sonnet, permission mode auto.
-Message … woke demo/claude-1, which runs a turn on it now.
+Created Thread demo:claude-1 (…) from role general: claude, model sonnet, permission mode auto.
+Message … woke demo:claude-1, which runs a turn on it now.
 ```
 
 The Thread is already working, and no window opened.
@@ -50,7 +50,7 @@ regent peek claude-1
 ```
 
 ```text
-Peeking at demo/claude-1: working, pid 48213, 0 in inbox. Ctrl-C stops.
+Peeking at demo:claude-1: working, pid 48213, 0 in inbox. Ctrl-C stops.
            tool Read {"file_path":"/Users/you/code/demo/package.json"}
            tool Read done
            tool Write {"file_path":"/Users/you/code/demo/README.md","content":"# demo\n\n## Running the tests…
@@ -70,7 +70,7 @@ regent attach claude-1
 ```
 
 ```text
-Attaching demo/claude-1: its TUI opens in Rex session demo.
+Attaching demo:claude-1: its TUI opens in Rex session demo.
 ```
 
 A new Rex tab opens with Claude Code and the whole conversation so far. This is the ordinary Claude Code TUI: type to it, run its commands, and approve its tools as usual. `regent list` now shows the Thread as `attached`.
@@ -90,7 +90,7 @@ regent send claude-1 "Now add a CONTRIBUTING.md"
 ```
 
 ```text
-Message … woke demo/claude-1, which runs a turn on it now.
+Message … woke demo:claude-1, which runs a turn on it now.
 ```
 
 `regent peek claude-1` shows it working again, [headless](../reference/glossary.md#headless), with everything from both the headless turn and your TUI session in its context. Attach again whenever you want it back on screen.

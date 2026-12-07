@@ -320,10 +320,10 @@ describe("lifecycle hooks", () => {
       ]);
       expect(items.map((item) => item.kind)).toContain("hook-chain");
       const chain = items.find((item) => item.kind === "hook-chain")!;
-      expect(chain.thread).toBe("alpha/t9");
+      expect(chain.thread).toBe("alpha:t9");
       expect(chain.summary).toContain("past the limit of 8");
       expect(chain.summary).toContain(
-        "post-create alpha/t0 → hook:spawn; post-create alpha/t1 → hook:spawn;",
+        "post-create alpha:t0 → hook:spawn; post-create alpha:t1 → hook:spawn;",
       );
       // The user hears of the stopped chain, at the cap, so what that hook does runs no more hooks.
       const told = runsOf(fixture, "post-attention");
@@ -389,14 +389,14 @@ describe("lifecycle hooks", () => {
       const created = yield* fixture.world.notifier.next;
       expect(created).toMatchObject({
         kind: "hook-failed",
-        thread: "alpha/a",
+        thread: "alpha:a",
         summary:
-          'Hook "post-create" (post-create) failed for alpha/a: created exited with code 3: no disk',
+          'Hook "post-create" (post-create) failed for alpha:a: created exited with code 3: no disk',
       });
       expect(created.hint).toContain(`${fixture.world.configDir}/config.toml`);
       // post-attention fails on that item, and again on its own item, which raises no second one.
       const told = yield* fixture.world.notifier.next;
-      expect(told.summary).toContain('Hook "post-attention" (post-attention) failed for alpha/a');
+      expect(told.summary).toContain('Hook "post-attention" (post-attention) failed for alpha:a');
       yield* fixture.world.drain();
       expect(runsOf(fixture, "post-attention")).toHaveLength(2);
       expect(fixture.world.notifier.items).toHaveLength(2);

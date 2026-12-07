@@ -93,8 +93,8 @@ describe("Delegate", () => {
         expect(ended).toMatchObject({
           state: "replied",
           outcome: "There are 42 files.",
-          requester: "alpha/lead",
-          responder: "alpha/general-1",
+          requester: "alpha:lead",
+          responder: "alpha:general-1",
         });
         const listed = yield* parent.link.request({ request_id: requestId });
         expect(listed.text).toContain("replied");
@@ -145,7 +145,7 @@ describe("Delegate", () => {
         yield* fixture.world.drain();
         const inbox = yield* fixture.regent.inbox();
         expect(inbox).toHaveLength(1);
-        expect(inbox[0]).toMatchObject({ from: "alpha/general-1" });
+        expect(inbox[0]).toMatchObject({ from: "alpha:general-1" });
         expect(inbox[0]!.body).toContain("It is short.");
         const attention = yield* fixture.world.regent.attention(true);
         expect(attention).toContainEqual(
@@ -212,7 +212,7 @@ describe("the implicit Reply's holds", () => {
       yield* midProcess.endTurn("completed", "I asked leaf.");
       yield* midProcess.handled;
       const open = yield* regent.requests();
-      expect(open.map((request) => request.responder)).toEqual(["alpha/mid", "alpha/leaf"]);
+      expect(open.map((request) => request.responder)).toEqual(["alpha:mid", "alpha:leaf"]);
 
       const leaf = yield* regent.show("leaf");
       const leafProcess = yield* fixture.world.processOf(pi, leaf.id);
@@ -316,7 +316,7 @@ describe("the implicit Reply's holds", () => {
       expect(parent.process.prompts[1]).toContain(`Your Request ${result.requestId}`);
       expect(parent.process.prompts[1]).toContain("failed");
       expect(parent.process.prompts[1]).toContain(
-        "alpha/general-1 was archived before it replied.",
+        "alpha:general-1 was archived before it replied.",
       );
       expect(parent.process.prompts[1]).toContain("Partial notes.");
       expect(yield* fixture.regent.request(result.requestId)).toMatchObject({

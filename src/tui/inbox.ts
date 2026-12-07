@@ -41,7 +41,7 @@ export interface InboxRow {
   readonly threadId: string | null;
   /** The Thread's name, or `Regent` for an item about none. */
   readonly name: string;
-  /** The Thread as `project/name`, when there is one. */
+  /** The Thread as `project:name`, when there is one. */
   readonly path: string | null;
   readonly createdAt: string;
   /** The Message it is about: an unread one's, from its cause key, or a read one's. */
@@ -96,7 +96,7 @@ const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: bool
 };
 
 const nameOf = (path: string | null) =>
-  path === null ? "Regent" : path.slice(path.indexOf("/") + 1);
+  path === null ? "Regent" : path.slice(path.indexOf(":") + 1);
 
 const byAge = (a: InboxRow, b: InboxRow) =>
   a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;

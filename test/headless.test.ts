@@ -942,7 +942,7 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
       yield* TestClock.adjust(SETTLE_LIMIT);
 
       expect(yield* Fiber.join(stopping)).toMatchObject({
-        unsettled: [`${thread.project}/${thread.name}`],
+        unsettled: [`${thread.project}:${thread.name}`],
       });
       yield* untilStop;
     }).pipe(Effect.scoped),
@@ -965,7 +965,7 @@ describe("a stop request lets sent deliveries settle (#384)", () => {
       yield* TestClock.adjust(SETTLE_LIMIT);
 
       expect(yield* Fiber.join(stopping)).toMatchObject({
-        unsettled: [`${thread.project}/${thread.name}`],
+        unsettled: [`${thread.project}:${thread.name}`],
       });
       yield* untilStop;
     }).pipe(Effect.scoped),

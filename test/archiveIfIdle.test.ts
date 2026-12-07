@@ -76,14 +76,14 @@ describe("archive --if-idle", () => {
       expect(result.outcome).toBe("busy");
       expect(result.archived).toEqual([]);
       expect(busy(result)).toEqual([
-        ["alpha/kid", "working"],
-        ["alpha/kid", "incoming-requests"],
-        ["alpha/lead", "outgoing-requests"],
+        ["alpha:kid", "working"],
+        ["alpha:kid", "incoming-requests"],
+        ["alpha:lead", "outgoing-requests"],
       ]);
       expect(result.busy.map((item) => item.reason)).toEqual([
-        "alpha/kid is mid-turn.",
-        "alpha/kid has 1 open Request to answer.",
-        "alpha/lead waits on 1 open Request it sent.",
+        "alpha:kid is mid-turn.",
+        "alpha:kid has 1 open Request to answer.",
+        "alpha:lead waits on 1 open Request it sent.",
       ]);
       expect(result.busy[0]!.id).toBe(kid.id);
       // Nothing changed: both live, the Request open, no process told to stop.
@@ -97,8 +97,8 @@ describe("archive --if-idle", () => {
 
       // The same command on kid alone names kid's reasons only.
       expect(busy(yield* ifIdle(fixture, kid.id))).toEqual([
-        ["alpha/kid", "working"],
-        ["alpha/kid", "incoming-requests"],
+        ["alpha:kid", "working"],
+        ["alpha:kid", "incoming-requests"],
       ]);
     }).pipe(Effect.scoped),
   );
@@ -118,7 +118,7 @@ describe("archive --if-idle", () => {
 
       const result = yield* ifIdle(fixture, b.thread.id);
       expect(result.busy.map((item) => item.reason)).toEqual([
-        "alpha/b has 1 undelivered Message.",
+        "alpha:b has 1 undelivered Message.",
       ]);
       expect((yield* fixture.regent.show("b")).archivedAt).toBeNull();
     }).pipe(Effect.scoped),
@@ -196,7 +196,7 @@ describe("archive --if-idle", () => {
 
       const result = yield* regent.archive(lead.id, { ifIdle: true });
       expect(result.outcome).toBe("busy");
-      expect(busy(result)).toContainEqual(["alpha/kid", "attached"]);
+      expect(busy(result)).toContainEqual(["alpha:kid", "attached"]);
       expect((yield* regent.show(lead.id)).archivedAt).toBeNull();
     }).pipe(Effect.scoped),
   );
@@ -238,27 +238,27 @@ describe("archive --if-idle", () => {
       expect(busy).toMatchObject({
         code: 2,
         stderr: "",
-        stdout: `Left alpha/advisor (${advisor.thread.id}) live: it has work outstanding.\n  alpha/advisor is mid-turn.\n`,
+        stdout: `Left alpha:advisor (${advisor.thread.id}) live: it has work outstanding.\n  alpha:advisor is mid-turn.\n`,
       });
       const json = yield* cli("archive", "--if-idle", advisor.thread.id, "--json");
       expect(json.code).toBe(2);
       expect(JSON.parse(json.stdout)).toMatchObject({
         outcome: "busy",
-        busy: [{ id: advisor.thread.id, thread: "alpha/advisor", kind: "working" }],
+        busy: [{ id: advisor.thread.id, thread: "alpha:advisor", kind: "working" }],
       });
 
       yield* advisor.process.endTurn("completed", "Done.");
       yield* advisor.process.handled;
       const archived = yield* cli("archive", "--if-idle", advisor.thread.id);
       expect(archived.code).toBe(0);
-      expect(archived.stdout).toMatch(/^Archived alpha\/advisor /);
+      expect(archived.stdout).toMatch(/^Archived alpha:advisor /);
       const again = yield* cli("archive", "--if-idle", advisor.thread.id, "--json");
       expect(again.code).toBe(0);
       expect(JSON.parse(again.stdout)).toMatchObject({ outcome: "already-archived" });
       // Without --if-idle, archiving twice is still an error.
       expect(yield* cli("archive", advisor.thread.id)).toMatchObject({
         code: 1,
-        stderr: `regent: Thread alpha/advisor (${advisor.thread.id}) is already archived.\n`,
+        stderr: `regent: Thread alpha:advisor (${advisor.thread.id}) is already archived.\n`,
       });
     }).pipe(Effect.scoped),
   );

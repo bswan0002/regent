@@ -139,7 +139,7 @@ describe("an approval", () => {
       });
       expect(answered).toMatchObject({
         approvalId,
-        thread: `alpha/${thread.name}`,
+        thread: `alpha:${thread.name}`,
         call: "Write: /tmp/out.txt",
         decision: "allow",
       });

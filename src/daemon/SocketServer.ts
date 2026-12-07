@@ -58,7 +58,7 @@ export interface ServerHandlers {
   readonly status: Effect.Effect<StatusResult, SqlError>;
   /**
    * Run before `stop` answers: stops new deliveries and lets sent ones settle (#384). Returns the
-   * Threads, as `project/name`, whose sent deliveries are unsettled.
+   * Threads, as `project:name`, whose sent deliveries are unsettled.
    */
   readonly quiesce: Effect.Effect<ReadonlyArray<string>>;
   /** Called after the result of `stop` is flushed, or once its caller is gone. */

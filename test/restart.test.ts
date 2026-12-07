@@ -431,7 +431,7 @@ describe("a Codex TUI attached in shared mode to an idle daemon (#243)", () => {
       );
 
       expect(log).toEqual([]);
-      expect(refused.message).toContain("it would end the attach of alpha/");
+      expect(refused.message).toContain("it would end the attach of alpha:");
     }).pipe(Effect.scoped),
   );
 });

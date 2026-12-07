@@ -91,8 +91,8 @@ describe("a paused account", () => {
           threadId: a.thread.id,
           summary: expect.stringContaining(iso(resetsAt)),
         });
-        expect(items[0]!.summary).toContain(`alpha/${a.thread.name}`);
-        expect(items[0]!.summary).toContain(`alpha/${b.thread.name}`);
+        expect(items[0]!.summary).toContain(`alpha:${a.thread.name}`);
+        expect(items[0]!.summary).toContain(`alpha:${b.thread.name}`);
         expect(daemon.world.notifier.items.map((item) => item.kind)).toContain("usage-limit");
 
         yield* daemon.world.drain({ advance: true });

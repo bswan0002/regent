@@ -19,12 +19,13 @@ regent delegate [flags] [<task...>]
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
-| `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "isolation", "overrides"}]. The flags and a single task are every target's defaults. |
+| `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "branch", "isolation", "overrides"}]. The flags and a single task are every target's defaults. |
 | `--wake` | `each \| all` | How a batch's Replies reach you or the parent: all, together once every child has ended, or each, one at a time as they come. Defaults to all. |
 | `--role` | `string` | The role to start the child from (`regent roles` lists them). Defaults to the project's default_role, else general. |
-| `--parent` | `string` | A Thread to be the child's parent, in any project or none (name, project/name, ~/name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent. |
+| `--parent` | `string` | A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent. |
 | `--name` | `string` | The child's name, with one target only. Defaults to the role name plus a counter. |
 | `--isolation` | `shared \| isolated` | shared: the parent's workspace (the project's directory without --parent). isolated: its own, from the project's workspace provider (git-worktree unless configured); outside any project, refused. Defaults to the role's. |
+| `--branch` | `string` | With one target, the child's isolated workspace branch, when it differs from the Thread's name, which is the branch otherwise. A branch that exists is checked out, unless a worktree has it, and Regent never deletes it; one that does not is made. Refused with shared isolation. |
 | `--harness` | `claude \| pi \| codex` | Harness. Defaults to the role's, else the creator's when it is the parent, else the project's. |
 | `--model` | `string` | Model. Defaults to the role's, else the creator's when it is the parent, else the project's, else the harness's own. |
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the role's, else the creator's when it is the parent, else the project's. |

@@ -23,7 +23,7 @@ const start = (spec: Partial<StartSpec> = {}) =>
   Effect.gen(function* () {
     const codex = yield* scriptCodex;
     const process = yield* codex.start({
-      label: "alpha/one",
+      label: "alpha:one",
       model: "gpt-6-luna@low",
       permissionMode: "auto",
       ...spec,
@@ -860,7 +860,7 @@ describe("the Codex driver with a TUI attached (#60)", () => {
     Effect.gen(function* () {
       const { server, process } = yield* start();
       expect(server.requests("thread/name/set")).toEqual([
-        { threadId: process.sessionRef, name: "regent alpha/one" },
+        { threadId: process.sessionRef, name: "regent alpha:one" },
       ]);
     }).pipe(Effect.scoped),
   );
@@ -871,7 +871,7 @@ describe("the Codex driver with a TUI attached (#60)", () => {
       codex.servers.home.answers.set("thread/name/set", () => ({
         error: { code: -32603, message: "rollout write failed" },
       }));
-      const process = yield* codex.start({ label: "alpha/one" });
+      const process = yield* codex.start({ label: "alpha:one" });
       expect(codex.server.requests("thread/name/set")).toHaveLength(1);
       expect(process.sessionRef).toBe(codex.server.threadId());
     }).pipe(Effect.scoped),

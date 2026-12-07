@@ -73,9 +73,9 @@ describe("regent unarchive", () => {
         });
         expect(cli.stderr).toBe("");
         expect(cli.stdout).toBe(
-          `Unarchived alpha/impl (${thread.id}). Made its workspace again at ${path}.\n`,
+          `Unarchived alpha:impl (${thread.id}). Made its workspace again at ${path}.\n`,
         );
-        expect(gitIn(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("regent/impl");
+        expect(gitIn(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("impl");
         expect(NodeFS.existsSync(NodePath.join(path, "parser.txt"))).toBe(true);
         const back = yield* fixture.regent.show("impl");
         expect(back).toMatchObject({
@@ -152,7 +152,7 @@ describe("regent unarchive", () => {
         fixture.world.verbs.human.unarchive({ thread: { ref: thread.id } }),
       );
       expect(failed._tag).toBe("WorkspaceFailed");
-      expect(failed.message).toMatch(/^Could not create the workspace for alpha\/impl: /);
+      expect(failed.message).toMatch(/^Could not create the workspace for alpha:impl: /);
       expect((yield* fixture.regent.show(thread.id)).archivedAt).not.toBeNull();
 
       NodeFS.rmSync(path);
@@ -160,7 +160,7 @@ describe("regent unarchive", () => {
         thread: { ref: thread.id },
       });
       expect(workspaceRestored).toBe(true);
-      expect(gitIn(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("regent/impl");
+      expect(gitIn(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("impl");
     }).pipe(Effect.scoped),
   );
 
@@ -177,7 +177,7 @@ describe("regent unarchive", () => {
         fixture.world.verbs.human.unarchive({ thread: { ref: thread.id } }),
       );
       expect(refused.error.message).toBe(
-        `${path} is no longer a checkout of ${NodeFS.realpathSync(fixture.alpha)}, so alpha/impl's workspace cannot come back there. Move it away, then unarchive it.`,
+        `${path} is no longer a checkout of ${NodeFS.realpathSync(fixture.alpha)}, so alpha:impl's workspace cannot come back there. Move it away, then unarchive it.`,
       );
       expect((yield* fixture.regent.show(thread.id)).archivedAt).not.toBeNull();
     }).pipe(Effect.scoped),
@@ -203,13 +203,13 @@ describe("regent unarchive", () => {
 
       const orphan = yield* rejected(verbs.human.unarchive({ thread: { ref: kid.id } }));
       expect(orphan.error.message).toBe(
-        `alpha/kid's parent alpha/lead is archived. Unarchive it first (\`regent unarchive ${lead.id}\`).`,
+        `alpha:kid's parent alpha:lead is archived. Unarchive it first (\`regent unarchive ${lead.id}\`).`,
       );
       const other = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
       const taken = yield* rejected(verbs.human.unarchive({ thread: { ref: lead.id } }));
       expect(taken.error.message).toBe(
-        `A live Thread already has the name alpha/lead (${other.id}). Rename or archive it, then unarchive ${lead.id}.`,
+        `A live Thread already has the name alpha:lead (${other.id}). Rename or archive it, then unarchive ${lead.id}.`,
       );
     }).pipe(Effect.scoped),
   );

@@ -110,12 +110,12 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
       expect(result.workspace).toMatchObject({
         isolation: "isolated",
         provider: "command",
-        branch: "regent/impl",
+        branch: "impl",
         state: "ready",
       });
       expect(NodePath.dirname(path)).toBe(live.wtWorktrees);
-      expect(git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("regent/impl");
-      expect((await replied(result.requestId)).outcome).toContain("regent/impl");
+      expect(git(path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("impl");
+      expect((await replied(result.requestId)).outcome).toContain("impl");
       await removedAfterArchive(result.thread.id);
       expect(NodeFS.existsSync(path)).toBe(false);
       expect(git(root, "branch", "--format=%(refname:short)")).toBe("main");
@@ -149,7 +149,7 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
         "kid",
         "Run `pwd` with your Bash tool and reply with just its output.",
       );
-      const path = NodePath.join(NodePath.dirname(root), `${NodePath.basename(root)}.regent-kid`);
+      const path = NodePath.join(NodePath.dirname(root), `${NodePath.basename(root)}.kid`);
       expect(result.workspace).toMatchObject({ provider: "git-worktree", path, state: "ready" });
       expect((await replied(result.requestId)).outcome).toContain(path);
       // The Reply woke the parent: a turn regent started, reading it.

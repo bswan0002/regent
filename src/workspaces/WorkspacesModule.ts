@@ -39,7 +39,7 @@ import {
 } from "../engine/Module.ts";
 import { isEvent, newEvent } from "../engine/Event.ts";
 import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
-import { isThreadId, qualifiedName } from "../threads/vocabulary.ts";
+import { isThreadId, parseAddress, qualifiedName } from "../threads/vocabulary.ts";
 import { isArchived, isLive, readThread, type ThreadRow } from "../threads/row.ts";
 import {
   archiveOrder,
@@ -59,11 +59,7 @@ import {
   WORKSPACE_TIMEOUT_MS,
   WorkspacePlan,
 } from "./providers.ts";
-import {
-  DEFAULT_BRANCH_PREFIX,
-  resolveWorkspaceSettings,
-  type WorkspaceSettings,
-} from "./workspaceConfig.ts";
+import { resolveWorkspaceSettings, type WorkspaceSettings } from "./workspaceConfig.ts";
 import {
   cleanupEffect,
   createEffect,
@@ -176,11 +172,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
    * The workspace settings to remove with, or why there are none. git-worktree needs no config,
    * so a project removed from the config still cleans up its git worktrees.
    */
-  const plainGit = {
-    provider: "git-worktree",
-    branchPrefix: DEFAULT_BRANCH_PREFIX,
-    base: undefined,
-  } as const;
+  const plainGit = { provider: "git-worktree", base: undefined } as const;
   const settingsFor = (
     row: Pick<ThreadRow, "project" | "workspace_provider">,
     project: Config.Project | undefined,
@@ -271,7 +263,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       branch,
       checkouts,
       force: input.force,
-      deleteBranch: inspected.branchMerged || input.force,
+      // A branch Regent did not make, one `--branch` checked out (#750), is never deleted.
+      deleteBranch: row.workspace_branch_created !== 0 && (inspected.branchMerged || input.force),
       timeoutMs,
       ...commandEnv,
     });
@@ -580,9 +573,10 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     queries: {
       [WORKSPACE_FIND]: query(WorkspaceFind, ({ ref, project }) =>
         Effect.gen(function* () {
-          const slash = ref.indexOf("/");
-          const [inProject, name] =
-            slash === -1 ? [project, ref] : [ref.slice(0, slash), ref.slice(slash + 1)];
+          const address = parseAddress(ref);
+          if ("problem" in address) return yield* reject(address.problem);
+          const name = address.name;
+          const inProject = address.project ?? project;
           const row = isThreadId(ref)
             ? yield* readThread(sql, ref.toLowerCase())
             : (yield* sql<ThreadRow>`

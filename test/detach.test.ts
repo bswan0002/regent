@@ -57,7 +57,7 @@ describe("regent detach", () => {
       const before = yield* regent.show(thread.id);
       expect((yield* verbs.human.detach({ thread: { ref: thread.id } })).detached).toEqual({
         outcome: "headless",
-        thread: `alpha/${thread.name}`,
+        thread: `alpha:${thread.name}`,
       });
       expect(yield* drain()).toBe(0);
       const after = yield* regent.show(thread.id);
@@ -292,8 +292,8 @@ describe("a hook's or an agent's regent detach", () => {
 
       expect((yield* asHook.detach({ thread: { ref: thread.id } })).detached).toEqual({
         outcome: "kept",
-        thread: `alpha/${thread.name}`,
-        reason: `you opened alpha/${thread.name}'s TUI, so a hook cannot close it without --force.`,
+        thread: `alpha:${thread.name}`,
+        reason: `you opened alpha:${thread.name}'s TUI, so a hook cannot close it without --force.`,
       });
       expect((yield* regent.show(thread.id)).attach?.status).toBe("running");
 
@@ -331,7 +331,7 @@ describe("a hook's or an agent's regent detach", () => {
       expect((yield* regent.show(thread.id)).turnState).toBe("working");
       expect((yield* asHook.detach({ thread: { ref: thread.id } })).detached).toMatchObject({
         outcome: "kept",
-        reason: `you have typed in alpha/${thread.name}'s TUI, so a hook cannot close it without --force.`,
+        reason: `you have typed in alpha:${thread.name}'s TUI, so a hook cannot close it without --force.`,
       });
     }).pipe(Effect.scoped),
   );
@@ -384,7 +384,7 @@ describe("an agent's regent detach", () => {
       yield* attachRunning(child.id);
       expect((yield* asParent.detach({ thread: { ref: child.id } })).detached).toMatchObject({
         outcome: "kept",
-        reason: `you opened alpha/${child.name}'s TUI, so an agent cannot close it.`,
+        reason: `you opened alpha:${child.name}'s TUI, so an agent cannot close it.`,
       });
       const forced = yield* rejected(asParent.detach({ thread: { ref: child.id }, force: true }));
       expect(forced.error.message).toMatch(/An agent cannot force a detach/);

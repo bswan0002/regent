@@ -42,7 +42,7 @@ describe("an attach whose layout fails", () => {
       const failed = yield* makeCli(fixture.world).run(["attach", thread.id]);
       expect(failed).toMatchObject({ code: 1, stdout: "" });
       expect(failed.stderr).toBe(
-        "regent: alpha/pi-1's TUI did not open: The layout failed: rex is not on PATH. Run `regent doctor`. Run `regent doctor` to check Rex, then run `regent attach alpha/pi-1` again. `regent attach alpha/pi-1 --here` opens it in your terminal meanwhile.\n",
+        "regent: alpha:pi-1's TUI did not open: The layout failed: rex is not on PATH. Run `regent doctor`. Run `regent doctor` to check Rex, then run `regent attach alpha:pi-1` again. `regent attach alpha:pi-1 --here` opens it in your terminal meanwhile.\n",
       );
       // The CLI reads the failure the attach records; the item follows the handoff's end.
       yield* drain();
@@ -59,8 +59,8 @@ describe("an attach whose layout fails", () => {
       fixture.world.layout.failWith = "no block named block:gone";
       const made = yield* makeCli(fixture.world).run(["new", "--attach"], { cwd: fixture.alpha });
       expect(made.code).toBe(1);
-      expect(made.stdout).toMatch(/^Created Thread alpha\/pi-1 /);
-      expect(made.stderr).toMatch(/^regent: alpha\/pi-1's TUI did not open: .*block:gone/);
+      expect(made.stdout).toMatch(/^Created Thread alpha:pi-1 /);
+      expect(made.stderr).toMatch(/^regent: alpha:pi-1's TUI did not open: .*block:gone/);
     }).pipe(Effect.scoped),
   );
 
@@ -70,7 +70,7 @@ describe("an attach whose layout fails", () => {
       const { thread } = yield* fixture.idleThread;
       const opened = yield* makeCli(fixture.world).run(["attach", thread.id]);
       expect(opened).toMatchObject({ code: 0, stderr: "" });
-      expect(opened.stdout).toMatch(/^Attaching alpha\/pi-1: its TUI opens in Rex session/);
+      expect(opened.stdout).toMatch(/^Attaching alpha:pi-1: its TUI opens in Rex session/);
       expect(fixture.world.layout.opens).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
@@ -92,7 +92,7 @@ describe("the default layout on a daemon's PATH (#534)", () => {
       });
       expect(failed.code).toBe(1);
       expect(failed.stderr).toMatch(
-        /^regent: alpha\/pi-1's TUI did not open: The layout failed: rex is not on PATH\. Run `regent doctor`/,
+        /^regent: alpha:pi-1's TUI did not open: The layout failed: rex is not on PATH\. Run `regent doctor`/,
       );
     }).pipe(Effect.scoped),
   );

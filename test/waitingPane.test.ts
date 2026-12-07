@@ -10,7 +10,7 @@ import {
   statusLine,
 } from "../src/attach/waitingPane.ts";
 
-const THREAD = "regent/skills-fork";
+const THREAD = "regent:skills-fork";
 
 /** A pane writing to a string, as a terminal (`isTTY`) or a pipe. */
 const paneOn = (isTTY: boolean, now = 0) => {
@@ -106,7 +106,7 @@ describe("the waiting pane", () => {
     const status = written.split("\n").at(-1)!;
     expect(status.length).toBeLessThan(90);
     expect(status).toMatch(
-      /^Waiting for regent\/skills-fork's current command to finish: .*… \(3s\)$/,
+      /^Waiting for regent:skills-fork's current command to finish: .*… \(3s\)$/,
     );
   });
 

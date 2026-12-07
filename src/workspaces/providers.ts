@@ -3,7 +3,8 @@
  * and `remove` an isolated workspace.
  *
  * - `shared` makes nothing: the child runs in its parent's workspace, and nothing is removed.
- * - `git-worktree` runs `git worktree add -b <branch> <path> <base>` per repo. A single-repo
+ * - `git-worktree` runs `git worktree add -b <branch> <path> <base>` per repo, or
+ *   `git worktree add <path> <branch>` for a branch that exists. A single-repo
  *   project's workspace is a sibling of the repo, `<repo>/../<repo>.<branch-sanitized>`, so it
  *   stays inside folders Claude already trusts. A multi-repo project's is one sibling directory
  *   of the project root holding a worktree of each repo, all on the same branch.
@@ -76,6 +77,11 @@ export const WorkspacePlan = Schema.Struct({
   /** `REGENT_WORKSPACE_BASE`: the configured base ref, else the start commit(s). */
   base: Schema.String,
   branch: Schema.String,
+  /**
+   * The branch existed before this workspace, named by `--branch` (#750): it is checked out, never
+   * made, and nothing Regent does deletes it. Absent on a plan from before #750.
+   */
+  branchExists: Schema.optionalKey(Schema.Boolean),
   /** The Thread's name. */
   thread: Schema.String,
   /** git-worktree's path; a suggestion the `command` provider's command may ignore. */
@@ -127,14 +133,17 @@ const checkoutPathsFor = (projectRoot: string, repos: ReadonlyArray<string>, bra
 };
 
 /**
- * Plans an isolated workspace: its branch, the free name `<prefix>/<thread>` with `-2`, `-3`… on
- * collision; each repo's start commit; and its path. Synchronous git reads only, so a decider may
- * call it.
+ * Plans an isolated workspace: its branch; each repo's start commit; and its path. The branch is
+ * the Thread's name, with `-2`, `-3`… on collision (#750). An explicit `branch` is never suffixed:
+ * one that exists is checked out, and refused when a worktree or another Thread holds it.
+ * Synchronous git reads only, so a decider may call it.
  */
 export const planWorkspace = (input: {
   readonly project: Config.Project;
   readonly settings: Exclude<WorkspaceSettings, { readonly provider: "shared" }>;
   readonly thread: string;
+  /** The branch asked for with `--branch`, when it differs from the Thread's name. */
+  readonly branch?: string | undefined;
   /** The creator's checkout of each repo, in `project.repos` order: its HEAD is the base. */
   readonly creatorCheckouts: ReadonlyArray<string>;
   /** Branches other Threads' workspaces hold, which git may not show yet. */
@@ -163,36 +172,89 @@ export const planWorkspace = (input: {
     bases.push(commit);
   }
   const branchNames = repos.map(localBranches);
-  const stem = `${settings.branchPrefix}/${input.thread}`;
+  const planFor = (branch: string, branchExists: boolean): WorkspacePlan => {
+    const { path, checkoutPaths } = checkoutPathsFor(project.root, repos, branch);
+    return {
+      provider: settings.provider,
+      projectRoot: project.root,
+      repos,
+      bases,
+      base: settings.base ?? bases.join("\n"),
+      branch,
+      ...(branchExists ? { branchExists: true } : {}),
+      thread: input.thread,
+      suggestedPath: path,
+      checkoutPaths,
+      ...(settings.provider === "command"
+        ? {
+            create: settings.create,
+            ...(settings.preset === undefined ? {} : { preset: settings.preset }),
+          }
+        : {}),
+    };
+  };
+  if (input.branch !== undefined)
+    return planExplicitBranch(input, input.branch, branchNames, planFor);
+  const stem = input.thread;
   for (let attempt = 1; attempt <= BRANCH_NAME_ATTEMPTS; attempt++) {
     const branch = attempt === 1 ? stem : `${stem}-${attempt}`;
     const taken =
       branchNames.some((names) => names.some((existing) => collides(existing, branch))) ||
       input.claimedBranches.some((existing) => collides(existing, branch));
     if (taken) continue;
-    const { path, checkoutPaths } = checkoutPathsFor(project.root, repos, branch);
-    if (settings.provider === "git-worktree" && occupied(path)) continue;
-    return {
-      plan: {
-        provider: settings.provider,
-        projectRoot: project.root,
-        repos,
-        bases,
-        base: settings.base ?? bases.join("\n"),
-        branch,
-        thread: input.thread,
-        suggestedPath: path,
-        checkoutPaths,
-        ...(settings.provider === "command"
-          ? {
-              create: settings.create,
-              ...(settings.preset === undefined ? {} : { preset: settings.preset }),
-            }
-          : {}),
-      },
-    };
+    const plan = planFor(branch, false);
+    if (settings.provider === "git-worktree" && occupied(plan.suggestedPath)) continue;
+    return { plan };
   }
   return { problem: `No branch name based on "${stem}" is free in every repo.` };
+};
+
+/**
+ * The plan for an explicit `--branch` (#750): checked out when it exists in a repo, made where it
+ * does not, and never suffixed, so a branch that is taken is refused.
+ */
+const planExplicitBranch = (
+  input: {
+    readonly project: Config.Project;
+    readonly settings: Exclude<WorkspaceSettings, { readonly provider: "shared" }>;
+    readonly claimedBranches: ReadonlyArray<string>;
+  },
+  branch: string,
+  branchNames: ReadonlyArray<ReadonlyArray<string>>,
+  planFor: (branch: string, branchExists: boolean) => WorkspacePlan,
+): { readonly plan: WorkspacePlan } | { readonly problem: string } => {
+  const { project } = input;
+  if (input.claimedBranches.includes(branch)) {
+    return { problem: `Branch ${branch} is another Thread's workspace branch.` };
+  }
+  const exists = branchNames.some((names) => names.includes(branch));
+  for (const [index, repo] of project.repos.entries()) {
+    const names = branchNames[index]!;
+    if (names.includes(branch)) {
+      const holder = parseWorktreeList(
+        gitRead(repo, ["worktree", "list", "--porcelain"]) ?? "",
+      ).find((entry) => entry.branch === branch);
+      if (holder !== undefined) {
+        return {
+          problem: `Branch ${branch} is checked out in the worktree at ${holder.path}, and git checks a branch out in one worktree at a time. Switch that worktree to another branch first, or ask for another branch.`,
+        };
+      }
+      continue;
+    }
+    const nested = names.find((existing) => collides(existing, branch));
+    if (nested !== undefined) {
+      return {
+        problem: `Branch ${branch} cannot be made in ${repo}: git cannot hold it beside branch ${nested}.`,
+      };
+    }
+  }
+  const plan = planFor(branch, exists);
+  if (input.settings.provider === "git-worktree" && occupied(plan.suggestedPath)) {
+    return {
+      problem: `${plan.suggestedPath} already exists, so branch ${branch} has no path free.`,
+    };
+  }
+  return { plan };
 };
 
 /** Each repo's worktree on `branch`, or undefined where it has none. */
@@ -216,6 +278,7 @@ const isWithin = (root: string, path: string) => {
 const createEnv = (plan: WorkspacePlan): Record<string, string> => ({
   REGENT_PROJECT_ROOT: plan.projectRoot,
   REGENT_WORKSPACE_BRANCH: plan.branch,
+  REGENT_WORKSPACE_BRANCH_EXISTS: plan.branchExists === true ? "1" : "",
   REGENT_WORKSPACE_BASE: plan.base,
   REGENT_WORKSPACE_REPOS: plan.repos.join("\n"),
   REGENT_WORKSPACE_THREAD: plan.thread,
@@ -268,9 +331,10 @@ const rollBack = Effect.fn("providers.rollBack")(function* (
         Effect.ignore,
       );
     }
-    // Only a branch still at its start commit is one this creation made and nothing used.
+    // Only a branch still at its start commit is one this creation made and nothing used. A
+    // branch that existed before (#750) is never this creation's.
     const tip = gitRead(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${plan.branch}`]);
-    if (tip !== undefined && tip === plan.bases[index]) {
+    if (plan.branchExists !== true && tip !== undefined && tip === plan.bases[index]) {
       yield* git(repo, ["branch", "-D", plan.branch], timeoutMs).pipe(Effect.ignore);
     }
     yield* git(repo, ["worktree", "prune"], timeoutMs).pipe(Effect.ignore);

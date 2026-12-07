@@ -32,7 +32,7 @@ regent hooks test [flags] <event> <thread>
 | Argument | Value | Description |
 | --- | --- | --- |
 | `event` | `choice` | The event to test. |
-| `thread` | `string` | Thread name, project/name, ~/name for one outside any project, or id. |
+| `thread` | `string` | Thread name, project:name, :name for one outside any project, or id. |
 
 ### Flags
 
