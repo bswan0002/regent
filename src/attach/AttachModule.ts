@@ -1203,9 +1203,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             return yield* reject("The headless process has not served this attach yet.");
           }
           const role = threadLaunchSettings(options, thread);
-          // A session that never ran a turn and that the harness does not hold yet (a Thread born
-          // by this attach) is created by the TUI. One `/clear` left unused has no turn but
-          // already exists, so the TUI resumes it (#744).
+          // A session with no turn that the harness does not hold yet (a Thread born by this
+          // attach) is created by the TUI; any other is resumed.
           const newSession =
             attach?.newSessionRef !== undefined &&
             (yield* sql`

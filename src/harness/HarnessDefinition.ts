@@ -68,8 +68,8 @@ export interface AttachSpec {
   readonly permissionMode: PermissionMode;
   readonly sessionRef: string;
   /**
-   * The session never ran a turn: the TUI creates it under `sessionRef` (a Thread attached
-   * before its first turn, #10).
+   * The TUI creates the session under `sessionRef` rather than resuming it: the session has no
+   * turn and the harness does not hold it yet (a Thread attached before its first turn, #10).
    */
   readonly newSession?: boolean;
   /** The role's `[launch] args` (#64). The wrapper sets its `[launch] env`. */
@@ -134,9 +134,8 @@ export interface HarnessAttach {
    */
   readonly newSessionRef: ((spec: NewSessionSpec) => string) | undefined;
   /**
-   * Whether the harness already holds the session, so the TUI resumes it rather than creating it.
-   * A session can exist before its first turn: Claude writes a `/clear`'s new session at once,
-   * and refuses `--session-id` on it (#744). Undefined: a session with no turn does not exist yet.
+   * Whether the harness already holds the session, so the TUI resumes it rather than creating it,
+   * though it has no turn yet (#744). Undefined: a session with no turn does not exist yet.
    */
   readonly sessionExists?: (spec: TranscriptSpec) => Effect.Effect<boolean>;
   /** The TUI's command line, with regent's adapter loaded. */

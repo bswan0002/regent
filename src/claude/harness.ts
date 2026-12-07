@@ -31,7 +31,8 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
       style: "handoff",
       // `--session-id` creates the session under a UUID regent picks.
       newSessionRef: (spec) => spec.id,
-      // A `/clear` writes its new session's transcript before any turn (#744).
+      // A `/clear` writes its new session's transcript before any turn, and `--session-id` on it
+      // fails "already in use" (#744).
       sessionExists: (spec) =>
         Effect.sync(() => NodeFS.existsSync(transcriptPath(spec.env, spec.cwd, spec.sessionRef))),
       // The wrapper runs it with regent's launch env, whose PATH finds the installed `claude`.
