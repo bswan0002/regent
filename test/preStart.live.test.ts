@@ -67,19 +67,19 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
       );
 
       await live.regent("new", "--project", "prestart", "--name", "lead", "--attach");
-      const parentBlock: string = (await live.attached("prestart/lead")).attach.block;
+      const parentBlock: string = (await live.attached("prestart:lead")).attach.block;
 
       await live.regent(
         "delegate",
         "--project",
         "prestart",
         "--parent",
-        "prestart/lead",
+        "prestart:lead",
         "--name",
         "review",
         "Reply with just: reviewed",
       );
-      const ref = "prestart/review";
+      const ref = "prestart:review";
       const child = await live.attached(ref);
       expect(child.attach).toMatchObject({ requestedBy: "hook:follow", origin: parentBlock });
       // Its first turn, the Request, runs in that TUI: born there, not headless.
@@ -109,19 +109,19 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
 
       // The user opens a new pi parent: born in its TUI, before any turn.
       await live.regent("new", "--project", "prestartpi", "--name", "lead", "--attach");
-      const parentBlock: string = (await live.attached("prestartpi/lead")).attach.block;
+      const parentBlock: string = (await live.attached("prestartpi:lead")).attach.block;
 
       await live.regent(
         "delegate",
         "--project",
         "prestartpi",
         "--parent",
-        "prestartpi/lead",
+        "prestartpi:lead",
         "--name",
         "review",
         "Reply with just: reviewed",
       );
-      const ref = "prestartpi/review";
+      const ref = "prestartpi:review";
       const child = await live.attached(ref);
       expect(child.attach).toMatchObject({ requestedBy: "hook:follow", origin: parentBlock });
       // Its first turn, the Request, runs in that TUI, on the session file regent named.

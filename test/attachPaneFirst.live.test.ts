@@ -69,7 +69,7 @@ describe.skipIf(!LIVE)("attaching a Thread mid tool call, live", () => {
   /** A new Thread whose headless turn is running `sleepCommand(seconds)` in its shell. */
   const sleeping = async (seconds: number) => {
     const created = await live.regent("new", "--project", "claude");
-    const ref = `claude/${created.name}`;
+    const ref = `claude:${created.name}`;
     await live.regent(
       "send",
       ref,

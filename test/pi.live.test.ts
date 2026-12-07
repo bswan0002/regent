@@ -54,7 +54,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
         "roundtrip",
         "Use your regent_send tool once to send the human the text: ping. Then reply with just: sent",
       );
-      const ref = `roundtrip/${created.name}`;
+      const ref = `roundtrip:${created.name}`;
       expect(await live.turnEnded(ref, undefined)).toMatchObject({
         status: "completed",
         origin: "regent",
@@ -120,10 +120,10 @@ describe.skipIf(!LIVE)("pi, live", () => {
       live.project("noticeto", { harness: "pi", model });
       live.project("noticefrom", { harness: "pi", model });
       await live.regent("new", "--project", "noticeto", "--name", "lead", "Reply with just: ready");
-      await live.turnEnded("noticeto/lead", undefined);
-      expect(await live.regent("attach", "noticeto/lead")).toMatchObject({ outcome: "attaching" });
-      const block: string = (await live.attached("noticeto/lead")).attach.block;
-      const mark = await live.mark("noticeto/lead");
+      await live.turnEnded("noticeto:lead", undefined);
+      expect(await live.regent("attach", "noticeto:lead")).toMatchObject({ outcome: "attaching" });
+      const block: string = (await live.attached("noticeto:lead")).attach.block;
+      const mark = await live.mark("noticeto:lead");
 
       // The child sleeps, so its Reply cannot wake the parent before the user types.
       const impl = await live.regent(
@@ -132,21 +132,21 @@ describe.skipIf(!LIVE)("pi, live", () => {
         "noticefrom",
         "--name",
         "impl",
-        'Call your regent_delegate tool exactly once, with parent "noticeto/lead" and task "Run the shell command `sleep 600` with your bash tool, then reply with just: done". Then reply with just: delegated',
+        'Call your regent_delegate tool exactly once, with parent "noticeto:lead" and task "Run the shell command `sleep 600` with your bash tool, then reply with just: done". Then reply with just: delegated',
       );
-      await expect.poll(async () => (await live.show("noticeto/lead")).inboxCount, POLL).toBe(1);
-      expect(await live.mark("noticeto/lead")).toBe(mark);
+      await expect.poll(async () => (await live.show("noticeto:lead")).inboxCount, POLL).toBe(1);
+      expect(await live.mark("noticeto:lead")).toBe(mark);
 
       // pi puts the notice into the turn the user typed (#231). The check reads the turn's input from
       // pi's session file, not the model's reply: a reply that judged whether the notice came
       // depended on the model (#369).
       const typed = "Reply with just: typed";
       typeInto(block, typed);
-      expect(await live.turnEnded("noticeto/lead", mark)).toMatchObject({
+      expect(await live.turnEnded("noticeto:lead", mark)).toMatchObject({
         status: "completed",
         origin: "human",
       });
-      const lead = await live.show("noticeto/lead");
+      const lead = await live.show("noticeto:lead");
       const input = piTurnInput(lead.session.current, typed);
       expect(input[0], JSON.stringify(input)).toBe(`user: ${typed}`);
       expect(input, JSON.stringify(input)).toContainEqual(

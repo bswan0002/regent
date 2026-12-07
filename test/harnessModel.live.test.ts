@@ -49,7 +49,7 @@ describe.skipIf(!LIVE)("the harness's own model, live", () => {
       "Reply with just: born",
     );
     expect(created.model).toBeNull();
-    const ref = `${harness}/m`;
+    const ref = `${harness}:m`;
     expect(await live.turnEnded(ref, undefined)).toMatchObject({ status: "completed" });
     return (await live.show(ref)).model as string;
   };

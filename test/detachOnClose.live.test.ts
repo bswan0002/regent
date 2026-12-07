@@ -101,7 +101,7 @@ describe.skipIf(!LIVE)("closing an attached TUI's tab in the Rex app, live", () 
   const attached = async (harness: "pi" | "claude" | "codex") => {
     project(harness);
     const created = await live.regent("new", "--project", harness, "--attach");
-    const ref = `${harness}/${created.name}`;
+    const ref = `${harness}:${created.name}`;
     if (harness !== "codex") return { ref, block: (await live.attached(ref)).attach.block };
     await expect.poll(async () => (await live.show(ref)).attach?.status, POLL).toBe("running");
     const block: string = (await live.show(ref)).attach.block;

@@ -78,12 +78,12 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
         "--rex-block",
         origin,
       );
-      const attached = await live.attached("guide/floater");
+      const attached = await live.attached("guide:floater");
       expect(attached.attach).toMatchObject({ requestedBy: "human", origin });
       expect(floating()).toEqual([{ state: "minimized", blocks: ["floater"] }]);
 
-      await live.regent("detach", "guide/floater");
-      await expect.poll(async () => (await live.show("guide/floater")).mode, POLL).toBe("headless");
+      await live.regent("detach", "guide:floater");
+      await expect.poll(async () => (await live.show("guide:floater")).mode, POLL).toBe("headless");
       await expect.poll(floating, POLL).toEqual([]);
     },
     SCENARIO_TIMEOUT,

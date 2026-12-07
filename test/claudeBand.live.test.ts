@@ -38,14 +38,14 @@ describe.skipIf(!LIVE)("The Claude band, live", () => {
     async () => {
       live.project("band", CLAUDE);
       await live.regent("new", "--project", "band", "--name", "lead", "--attach");
-      const block: string = (await live.attached("band/lead")).attach.block;
+      const block: string = (await live.attached("band:lead")).attach.block;
       const delegate = (name: string) =>
         live.regent(
           "delegate",
           "--project",
           "band",
           "--parent",
-          "band/lead",
+          "band:lead",
           "--name",
           name,
           "Reply with just: ok",
@@ -61,7 +61,7 @@ describe.skipIf(!LIVE)("The Claude band, live", () => {
 
       rex("send-key", "-s", block, "-b", block, "ctrl+x", "tab");
       rex("send-key", "-s", block, "-b", block, "enter");
-      const scout = await live.attached("band/scout");
+      const scout = await live.attached("band:scout");
       expect(scout.attach.block).not.toBe(block);
       // The parent keeps its band, which marks scout attached (#500).
       await expect.poll(() => screen(block), POLL).toMatch(bandRow("scout", { attached: true }));
