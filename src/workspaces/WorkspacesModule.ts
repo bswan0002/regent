@@ -263,8 +263,9 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       branch,
       checkouts,
       force: input.force,
-      // A branch Regent did not make, one `--branch` checked out (#750), is never deleted.
-      deleteBranch: row.workspace_branch_created !== 0 && (inspected.branchMerged || input.force),
+      // Whoever made it, a branch goes only where it is merged: `--force` drops the checkout,
+      // never commits (#752).
+      deleteBranchIn: inspected.mergedRepos,
       timeoutMs,
       ...commandEnv,
     });

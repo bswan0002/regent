@@ -10,11 +10,11 @@ regent workspace <subcommand> [flags]
 
 ## Subcommands
 
-- [`regent workspace rm`](#regent-workspace-rm): Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays, and its branch is deleted only if merged.
+- [`regent workspace rm`](#regent-workspace-rm): Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays. Its branch is deleted only if merged, even with --force.
 
 ## regent workspace rm
 
-Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays, and its branch is deleted only if merged.
+Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays. Its branch is deleted only if merged, even with --force.
 
 ```sh
 regent workspace rm [flags] <thread>
@@ -31,7 +31,7 @@ regent workspace rm [flags] <thread>
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
-| `--force` |  | Remove it even with uncommitted files, and delete its branch even if unmerged. Their work is lost. Off by default. |
+| `--force` |  | Remove it even with uncommitted files, which are lost. Its branch is still deleted only if merged. Off by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

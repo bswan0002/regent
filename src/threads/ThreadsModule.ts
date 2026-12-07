@@ -375,8 +375,6 @@ export const ThreadCreated = eventDefinition("thread.created", {
     parent: Schema.optionalKey(Schema.String),
     workspaceProvider: Schema.optionalKey(Schema.String),
     workspaceBranch: Schema.optionalKey(Schema.String),
-    /** The branch existed before, named by `--branch` (#750): Regent never deletes it. */
-    workspaceBranchExisted: Schema.optionalKey(Schema.Boolean),
     workspaceState: Schema.optionalKey(Schema.Literals(["creating", "ready"])),
     workspaceCheckouts: Schema.optionalKey(Schema.Array(Checkout)),
   }),
@@ -1227,7 +1225,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       cwd: plan.suggestedPath,
       workspaceProvider: plan.provider,
       workspaceBranch: plan.branch,
-      ...(plan.branchExists === true ? { workspaceBranchExisted: true } : {}),
       workspaceState: "creating" as const,
     };
     const from =
@@ -1236,7 +1233,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         : `${settings.base} (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`;
     const note =
       plan.branchExists === true
-        ? `It checks out the existing branch ${plan.branch}, which Regent will not delete.`
+        ? `It checks out the existing branch ${plan.branch}.`
         : `Its branch ${plan.branch} starts from ${from}. Uncommitted edits stay out of it.`;
     return {
       created,
@@ -1971,7 +1968,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               INSERT INTO threads (
                 thread_id, project, name, harness, model, permission_mode, cwd, created_at,
                 role, layout, launch, role_instructions, creator, parent, workspace_provider,
-                workspace_branch, workspace_branch_created, workspace_state, workspace_checkouts
+                workspace_branch, workspace_state, workspace_checkouts
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model ?? null}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
@@ -1979,7 +1976,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
                 ${created.instructions ?? null}, ${created.creator},
                 ${created.parent ?? null}, ${created.workspaceProvider ?? null},
-                ${created.workspaceBranch ?? null}, ${created.workspaceBranchExisted === true ? 0 : 1},
+                ${created.workspaceBranch ?? null},
                 ${created.workspaceState ?? null},
                 ${created.workspaceCheckouts === undefined ? null : yield* encodeJson(created.workspaceCheckouts)}
               )

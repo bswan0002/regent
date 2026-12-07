@@ -271,7 +271,7 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
     isolation: Schema.optionalKey(Isolation),
     /**
      * The isolated workspace's branch when it is not the Thread's name (#750): one that exists is
-     * checked out, and Regent never deletes it. Refused with shared isolation.
+     * checked out. Refused with shared isolation.
      */
     branch: Schema.optionalKey(Schema.String),
     /**
@@ -367,7 +367,7 @@ export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
     name: Schema.optionalKey(Schema.String),
     /**
      * The child's isolated workspace branch, for a single target, when it is not the child's name
-     * (#750): one that exists is checked out, and Regent never deletes it.
+     * (#750): one that exists is checked out.
      */
     branch: Schema.optionalKey(Schema.String),
     /**

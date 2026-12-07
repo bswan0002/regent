@@ -580,8 +580,8 @@ export interface Inspection {
   readonly clean: boolean;
   /** Each checkout's changed files, as `git status --porcelain` lists them. */
   readonly dirtyFiles: ReadonlyArray<string>;
-  /** In every repo, the branch is integrated into a merge target (or the branch is gone). */
-  readonly branchMerged: boolean;
+  /** The repos whose branch is integrated into a merge target, or gone. */
+  readonly mergedRepos: ReadonlyArray<string>;
   /** In every repo, the branch's tip is merged or on a remote-tracking branch. */
   readonly branchPushed: boolean;
   /** The checkouts that still exist. */
@@ -602,8 +602,8 @@ export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function
 }) {
   const timeoutMs = input.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
   const dirtyFiles: Array<string> = [];
-  let merged = true;
   let pushed = true;
+  const mergedRepos: Array<string> = [];
   const present: Array<Checkout> = [];
   for (const checkout of input.checkouts) {
     if (NodeFS.existsSync(checkout.path)) {
@@ -623,7 +623,10 @@ export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function
       "--quiet",
       `refs/heads/${input.branch}`,
     ]);
-    if (tip === undefined) continue;
+    if (tip === undefined) {
+      mergedRepos.push(checkout.repo);
+      continue;
+    }
     const targets = input.mergeTargets(checkout.repo).flatMap((target) => {
       const commit = NodePath.isAbsolute(target)
         ? NodeFS.existsSync(target)
@@ -642,13 +645,13 @@ export const inspectWorkspace = Effect.fn("providers.inspectWorkspace")(function
         "--format=%(refname)",
         "refs/remotes",
       ]) ?? "") !== "";
-    if (!isMerged) merged = false;
+    if (isMerged) mergedRepos.push(checkout.repo);
     if (!isMerged && !isPushed) pushed = false;
   }
   return {
     clean: dirtyFiles.length === 0,
     dirtyFiles,
-    branchMerged: merged,
+    mergedRepos,
     branchPushed: pushed,
     checkouts: present,
   } satisfies Inspection;
@@ -680,10 +683,10 @@ export interface RemoveInput {
   readonly branch: string;
   /** Its recorded checkouts, including any already gone from disk. */
   readonly checkouts: ReadonlyArray<Checkout>;
-  /** Remove a dirty workspace and delete an unmerged branch: the user's `--force`. */
+  /** Remove a dirty checkout: the user's `--force`. It never deletes a branch. */
   readonly force: boolean;
-  /** Delete the branch once the workspace is gone (it was merged, or `force`). */
-  readonly deleteBranch: boolean;
+  /** The repos whose branch goes with the workspace: those where it is merged (#752). */
+  readonly deleteBranchIn: ReadonlyArray<string>;
   readonly timeoutMs?: number;
   readonly env?: Readonly<Record<string, string>>;
 }
@@ -720,7 +723,7 @@ const removeWithCommand = Effect.fn("providers.removeWithCommand")(function* (
 });
 
 /**
- * Removes a workspace, and its branch when `deleteBranch`. Without `force`, git (or the user's command)
+ * Removes a workspace, and its branch in each repo of `deleteBranchIn`. Without `force`, git (or the user's command)
  * refuses a dirty checkout, and the failure says why. With no checkout left on disk, the `command`
  * provider's remove does not run (#510): the wt preset's fails on a branch that is gone too.
  */
@@ -762,7 +765,7 @@ export const removeWorkspace = Effect.fn("providers.removeWorkspace")(function* 
         Effect.ignore,
       );
     }
-    if (!input.deleteBranch) continue;
+    if (!input.deleteBranchIn.includes(checkout.repo)) continue;
     const exists =
       gitRead(checkout.repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${input.branch}`]) !==
       undefined;
