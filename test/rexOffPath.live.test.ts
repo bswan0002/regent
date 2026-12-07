@@ -28,7 +28,7 @@ describe.skipIf(!LIVE)("a daemon with no rex on its login shell's PATH, live (#5
       await live.restartDaemonWithLoginPath([]);
 
       await live.regent("new", "--project", "rexpath", "--name", "pi", "--attach");
-      const attached = await live.attached("rexpath/pi");
+      const attached = await live.attached("rexpath:pi");
       expect(attached.mode).toBe("attached");
       // Neither the PATH it started with nor its login shell's had `rex`.
       expect(live.daemonLog()).toContain("rex is not on PATH, so the daemon added");

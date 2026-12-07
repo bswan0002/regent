@@ -72,7 +72,7 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
       );
 
       await live.regent("new", "--project", "env", "--role", "pane", "--name", "pane", "--attach");
-      const ref = "env/pane";
+      const ref = "env:pane";
       const attached = await live.attached(ref);
       expect(attached.mode).toBe("attached");
 
@@ -109,7 +109,7 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
         "shim",
         "Reply with just: ok",
       );
-      const ref = `shim/${created.name}`;
+      const ref = `shim:${created.name}`;
       expect(await live.turnEnded(ref, undefined)).toMatchObject({ status: "completed" });
       // The lease's pid is pi's own: the launch's shell exec'd it (`PiDriver`), as the shim does.
       const thread = await live.show(ref);

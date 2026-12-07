@@ -134,7 +134,7 @@ describe.skipIf(!LIVE)("Codex attach and detach, live", () => {
 
     const created = await regent("new", "--project", "live", "--attach");
     expect(created.attach).toMatchObject({ outcome: "attaching" });
-    const ref = `live/${created.name}`;
+    const ref = `live:${created.name}`;
     await expect.poll(async () => (await show(ref)).attach?.status, POLL).toBe("running");
     const attached = await show(ref);
     expect(attached.attach).toMatchObject({ shared: true });

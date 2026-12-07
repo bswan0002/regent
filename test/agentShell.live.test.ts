@@ -102,11 +102,11 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
         [
           "Run these two shell commands with your bash tool, exactly as written, one after the other:",
           `${regent} delegate-to ${target} "Reply with just: hi"`,
-          `${regent} send ${target}/${target}-main "hello from ${harness}'s shell"`,
+          `${regent} send ${target}:${target}-main "hello from ${harness}'s shell"`,
           "Then reply with just: done",
         ].join("\n"),
       );
-      const impl = `${work}/impl`;
+      const impl = `${work}:impl`;
       const ended = await live.turnEnded(impl, undefined);
       const shown = await live.show(impl);
       // What its shell commands printed, from the pi session file; Codex's are in its rollout.
@@ -121,7 +121,7 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
 
       // delegate-to created the orchestrator as the agent, with its project's defaults, and the
       // child under it.
-      const main = await live.show(`${target}/${target}-main`);
+      const main = await live.show(`${target}:${target}-main`);
       expect(main, why).toMatchObject({ creator: created.id, harness: "pi" });
       const listed = await live.regent("list", "--project", target);
       expect(listed.threads, why).toContainEqual(
@@ -130,7 +130,7 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
 
       // The Message came from the Thread, not from the human.
       await expect
-        .poll(async () => (await live.show(`${target}/${target}-main`)).recentMessages, POLL)
+        .poll(async () => (await live.show(`${target}:${target}-main`)).recentMessages, POLL)
         .toContainEqual(
           expect.objectContaining({
             sender: impl,

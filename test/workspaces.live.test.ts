@@ -135,8 +135,8 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
         "lead",
         "Reply with just: ready",
       );
-      await live.turnEnded("worktree/lead", undefined);
-      const before = await live.mark("worktree/lead");
+      await live.turnEnded("worktree:lead", undefined);
+      const before = await live.mark("worktree:lead");
       const result = await live.regent(
         "delegate",
         "--project",
@@ -153,7 +153,7 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
       expect(result.workspace).toMatchObject({ provider: "git-worktree", path, state: "ready" });
       expect((await replied(result.requestId)).outcome).toContain(path);
       // The Reply woke the parent: a turn regent started, reading it.
-      const woke = await live.turnEnded("worktree/lead", before);
+      const woke = await live.turnEnded("worktree:lead", before);
       expect(woke).toMatchObject({ status: "completed", origin: "regent" });
       const parent = await live.show(lead.id);
       expect(
