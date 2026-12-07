@@ -20,7 +20,7 @@ Run `regent new` or `regent delegate` outside every project, and Regent says the
 
 Only global [roles](../reference/glossary.md#role), limits, and [hooks](../reference/glossary.md#hook) apply. A child shares its [parent](../reference/glossary.md#parent)'s directory, and a TUI you [attach](../reference/glossary.md#attach) opens beside your tab.
 
-Address one as `~/name`. Outside every project, a bare name looks among these first, then in every project if exactly one has it. `regent list` shows `~` as their project, and `regent tui` groups them under No project.
+Address one as `:name`. Outside every project, a bare name looks among these first, then in every project if exactly one has it. `regent list` shows `~` as their project, and `regent tui` groups them under No project.
 
 Regent never recreates a missing directory: the Thread waits for it, with an [attention item](../reference/glossary.md#attention-item).
 
@@ -29,7 +29,7 @@ Regent never recreates a missing directory: the Thread waits for it, with an [at
 A Thread gets one of two workspaces:
 
 - **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory for a Thread with no parent, where each sees the other's changes at once.
-- **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's.
+- **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's. The branch is the Thread's name, such as `feat/login`, with `-2` added if that's taken. `--branch` checks out a branch you name instead, including one that already exists.
 
 The Thread's role chooses. `--isolation` on `regent new` or `regent delegate` overrides it, as far as the role allows an agent to. The built-in `general` role shares.
 
@@ -45,7 +45,7 @@ The project's workspace provider decides how an isolated workspace is made. Set 
 
 `regent new` and an isolated [delegate](../reference/glossary.md#delegate) return once the workspace exists. If it can't be made, they fail. In a [batch](../reference/glossary.md#batch), only that task fails.
 
-Archiving a Thread removes its isolated workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an [attention item](./attention-and-inbox.md).
+Archiving a Thread removes its isolated workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an [attention item](./attention-and-inbox.md). Regent deletes a merged branch only if it made the branch, never one `--branch` checked out.
 
 ## What you can do
 
@@ -55,7 +55,8 @@ Archiving a Thread removes its isolated workspace only if nothing would be lost:
 | Rename a project and move its Threads  | `regent project rename <name> <new-name>`     |
 | Remove a project once it's archived    | `regent project rm <name>`                    |
 | Give a child its own workspace         | `regent delegate --isolation isolated <task>` |
+| Work on a branch that already exists   | `regent new --branch <branch>`                |
 | Remove a workspace that archiving kept | `regent workspace rm <thread>`                |
 | Remove it even with unsaved work       | `regent workspace rm <thread> --force`        |
 
-`--force` deletes uncommitted files and an unmerged branch for good.
+`--force` deletes uncommitted files and an unmerged branch Regent made for good.

@@ -133,7 +133,7 @@ describe("an attach's open timeout", () => {
       expect((yield* regent.show(thread.id)).archivedAt).toBeNull();
       yield* wrapper.exited(0);
       const { archived, detached } = yield* Fiber.join(archiving);
-      expect(detached).toEqual([{ id: thread.id, thread: `alpha/${thread.name}` }]);
+      expect(detached).toEqual([{ id: thread.id, thread: `alpha:${thread.name}` }]);
       expect(archived.archived.map((view) => view.id)).toEqual([thread.id]);
       yield* drain();
       expect(yield* regent.show(thread.id)).toMatchObject({ mode: "headless", attach: null });

@@ -54,7 +54,7 @@ describe("agent-to-agent messaging", () => {
       // Stored by id, shown by name.
       const shown = yield* regent.show(a.id);
       expect(shown.recentMessages[0]).toMatchObject({
-        sender: "alpha/b",
+        sender: "alpha:b",
         senderThreadId: b.id,
         body: "Looks good.",
       });
@@ -112,12 +112,12 @@ describe("agent-to-agent messaging", () => {
         isError: true,
         text: expect.stringContaining('No live Thread named "fra" in project "alpha"'),
       });
-      const sent = yield* link.send({ to: "beta/far", body: "hi" });
-      expect(sent.text).toMatch(/^Delivered: beta\/far was idle/);
+      const sent = yield* link.send({ to: "beta:far", body: "hi" });
+      expect(sent.text).toMatch(/^Delivered: beta:far was idle/);
       yield* drain();
       const processFar = fake.processes.find((p) => p.spec.threadId === far.id)!;
       expect(processFar.prompts).toHaveLength(1);
-      expect(processFar.prompts[0]).toContain('regent_send to "alpha/a"');
+      expect(processFar.prompts[0]).toContain('regent_send to "alpha:a"');
     }).pipe(Effect.scoped),
   );
 
@@ -232,16 +232,16 @@ describe("Messages to human", () => {
         const notified = yield* notifier.next;
         expect(notified).toMatchObject({
           kind: "message-to-human",
-          thread: "alpha/a",
-          summary: "alpha/a sent you a Message: I need a decision on the schema.",
-          hint: 'Read it with `regent inbox`, or answer with `regent send alpha/a "..."`.',
+          thread: "alpha:a",
+          summary: "alpha:a sent you a Message: I need a decision on the schema.",
+          hint: 'Read it with `regent inbox`, or answer with `regent send alpha:a "..."`.',
         });
         expect(yield* regent.attention()).toEqual([
           expect.objectContaining({ id: notified.id, resolvedAt: null }),
         ]);
         const inbox = yield* regent.inbox();
         expect(inbox).toEqual([
-          expect.objectContaining({ from: "alpha/a", body: "I need a decision on the schema." }),
+          expect.objectContaining({ from: "alpha:a", body: "I need a decision on the schema." }),
         ]);
 
         // Reading it resolves its item.
@@ -273,18 +273,18 @@ describe("Messages to human", () => {
       expect(notified).toEqual([
         expect.objectContaining({
           kind: "message-to-human",
-          thread: "alpha/a",
-          summary: "alpha/a sent you a Message: Sent to human.",
+          thread: "alpha:a",
+          summary: "alpha:a sent you a Message: Sent to human.",
         }),
         expect.objectContaining({
           kind: "message-to-human",
-          thread: "alpha/a",
-          summary: "alpha/a sent you a Message: Sent to the old address.",
+          thread: "alpha:a",
+          summary: "alpha:a sent you a Message: Sent to the old address.",
         }),
       ]);
       expect(yield* regent.inbox()).toEqual([
-        expect.objectContaining({ from: "alpha/a", body: "Sent to human." }),
-        expect.objectContaining({ from: "alpha/a", body: "Sent to the old address." }),
+        expect.objectContaining({ from: "alpha:a", body: "Sent to human." }),
+        expect.objectContaining({ from: "alpha:a", body: "Sent to the old address." }),
       ]);
     }).pipe(Effect.scoped),
   );
@@ -308,7 +308,7 @@ describe("Messages to human", () => {
         a.id,
       );
       expect(sent).toEqual({ messageId: expect.stringMatching(/^human:/), outcome: "delivered" });
-      expect(yield* notifier.next).toMatchObject({ kind: "message-to-human", thread: "alpha/a" });
+      expect(yield* notifier.next).toMatchObject({ kind: "message-to-human", thread: "alpha:a" });
 
       // A CLI from before #477 reads the inbox and marks it read under the old names.
       const { messages } = yield* query(LegacyHumanInbox, {});
@@ -358,7 +358,7 @@ describe("Adapter handshakes", () => {
         const state = yield* stale.handshake;
         expect(state).toMatchObject({ state: "inert" });
         const item = yield* notifier.next;
-        expect(item).toMatchObject({ kind: "adapter-mismatch", thread: "alpha/a" });
+        expect(item).toMatchObject({ kind: "adapter-mismatch", thread: "alpha:a" });
         expect(item.summary).toContain(`protocol ${PROTOCOL_VERSION - 1}`);
         expect((yield* stale.send({ to: "human", body: "hi" })).text).toMatch(
           /^Regent's adapter is inert in this session/,
@@ -434,7 +434,7 @@ describe("Attention items for failures", () => {
       yield* drain({ advance: true });
       expect(fake.processes).toEqual([]);
       expect(notifier.items).toHaveLength(1);
-      expect(notifier.items[0]).toMatchObject({ kind: "headless-failure", thread: "alpha/a" });
+      expect(notifier.items[0]).toMatchObject({ kind: "headless-failure", thread: "alpha:a" });
 
       yield* verbs.human.send({ to: { ref: a.id }, body: "This one works." });
       yield* drain();

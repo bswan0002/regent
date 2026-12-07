@@ -59,7 +59,7 @@ describe("regent_fail", () => {
         expect(request).toMatchObject({
           state: "failed",
           outcome: "The schema file is missing.",
-          endedBy: "alpha/worker",
+          endedBy: "alpha:worker",
         });
 
         // The turn's end finds no served Request: its final message is no Reply.
@@ -83,7 +83,7 @@ describe("regent_fail", () => {
             id: worker.requestId,
             state: "failed",
             outcome: "The schema file is missing.",
-            endedBy: "alpha/worker",
+            endedBy: "alpha:worker",
           },
         });
       }).pipe(Effect.scoped),

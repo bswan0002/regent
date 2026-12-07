@@ -72,7 +72,7 @@ describe("a hook process", () => {
       expect(results.cwd).toBe(NodeFS.realpathSync(fixture.alpha));
       expect(results.credential).not.toBeNull();
       expect(results.send.code).toBe(0);
-      expect(results.send.stdout).toContain("alpha/target");
+      expect(results.send.stdout).toContain("alpha:target");
 
       const shown = yield* fixture.regent.show(target.id);
       expect(shown.recentMessages[0]).toMatchObject({

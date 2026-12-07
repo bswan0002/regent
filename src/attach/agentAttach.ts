@@ -13,7 +13,7 @@ import * as Phase from "./phase.ts";
 
 /**
  * The Rex block `agent`'s own TUI runs in, or a refusal of its attach of `what` (a Thread's
- * `project/name`, or a description), ending with `consequence` when there is one.
+ * `project:name`, or a description), ending with `consequence` when there is one.
  */
 export const attachedAgentBlock = Effect.fn("agentAttach.attachedAgentBlock")(function* (
   sql: SqlClient.SqlClient,

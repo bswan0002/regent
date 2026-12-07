@@ -50,7 +50,7 @@ describe("naming the human in output", () => {
     expect(partyNamer(HUMAN_SHELL)("human")).toBe("you");
     expect(partyNamer(AGENT_SHELL)("human")).toBe("the human");
     expect(partyNamer({ REGENT_THREAD: "t1" })("human")).toBe("the human");
-    expect(partyNamer(HUMAN_SHELL)("app/reviewer")).toBe("app/reviewer");
+    expect(partyNamer(HUMAN_SHELL)("app:reviewer")).toBe("app:reviewer");
   });
 
   it("names peek's senders and turn origins that way, and agents by their Thread", () => {
@@ -61,7 +61,7 @@ describe("naming the human in output", () => {
         partyNamer(HUMAN_SHELL),
       );
     expect(message("human")).toBe("10:00:00 Message from you (woke): Hi.");
-    expect(message("app/reviewer")).toBe("10:00:00 Message from app/reviewer (woke): Hi.");
+    expect(message("app:reviewer")).toBe("10:00:00 Message from app:reviewer (woke): Hi.");
     expect(
       formatPeek(
         { type: "message", at, sender: "human", body: "Hi.", outcome: "woke" },
@@ -78,8 +78,8 @@ describe("naming the human in output", () => {
       id: "a1",
       kind: "message-to-human",
       threadId: "t1",
-      thread: "app/reviewer",
-      summary: "app/reviewer sent you a Message.",
+      thread: "app:reviewer",
+      summary: "app:reviewer sent you a Message.",
       hint: "Read it with `regent inbox`.",
       createdAt: "2026-12-01T10:00:00.000Z",
       resolvedAt: "2026-12-01T10:05:00.000Z",
@@ -87,7 +87,7 @@ describe("naming the human in output", () => {
     });
     expect(line).not.toMatch(/\bben\b/i);
     expect(line.split("\n")[0]).toBe(
-      "2026-12-01 10:00:00  message-to-human  app/reviewer  (resolved 2026-12-01 10:05:00: You read the Message.)",
+      "2026-12-01 10:00:00  message-to-human  app:reviewer  (resolved 2026-12-01 10:05:00: You read the Message.)",
     );
   });
 });
@@ -159,13 +159,13 @@ describe("a paused account's text (#421)", () => {
   it("says in peek's first line that the inbox waits for the account, until when", () => {
     const snapshot = {
       type: "snapshot" as const,
-      thread: "alpha/a",
+      thread: "alpha:a",
       turnState: "idle" as const,
       pid: null,
       inbox: [],
     };
     expect(formatPeek(snapshot, partyNamer(HUMAN_SHELL))).toBe(
-      "Peeking at alpha/a: idle, no process, 0 in inbox. Ctrl-C stops.",
+      "Peeking at alpha:a: idle, no process, 0 in inbox. Ctrl-C stops.",
     );
     expect(
       formatPeek(
@@ -176,7 +176,7 @@ describe("a paused account's text (#421)", () => {
         partyNamer(HUMAN_SHELL),
       ),
     ).toBe(
-      "Peeking at alpha/a: idle, no process, 0 in inbox, which waits for account claude:/home/b/.claude, paused at its usage limit until 2026-12-03T18:00:00.000Z. Ctrl-C stops.",
+      "Peeking at alpha:a: idle, no process, 0 in inbox, which waits for account claude:/home/b/.claude, paused at its usage limit until 2026-12-03T18:00:00.000Z. Ctrl-C stops.",
     );
   });
 
@@ -187,7 +187,7 @@ describe("a paused account's text (#421)", () => {
     const paused = { account: "pi:/p:openai", until: "2026-12-03T18:00:00.000Z", basis };
     expect(
       formatPeek(
-        { type: "snapshot", thread: "alpha/a", turnState: "idle", pid: null, inbox: [], paused },
+        { type: "snapshot", thread: "alpha:a", turnState: "idle", pid: null, inbox: [], paused },
         partyNamer(HUMAN_SHELL),
       ),
     ).toContain(`paused at its usage limit ${ends}. Ctrl-C stops.`);
@@ -220,15 +220,15 @@ describe("regent delegate's text", () => {
     status: "started" as const,
     batchId: "batch-1",
     wake,
-    children: [child("a"), { failed: "Could not create the workspace for app/b: no disk." }],
+    children: [child("a"), { failed: "Could not create the workspace for app:b: no disk." }],
     next: "",
   });
 
   it("lists every target, a failed one with why, and says how each policy's Replies come", () => {
     const all = formatDelegate(batch("all"), "human").split("\n");
     expect(all[0]).toBe("Batch batch-1 (wake all):");
-    expect(all[1]).toContain("Delegated Request request-a to app/a");
-    expect(all[3]).toBe("Failed: Could not create the workspace for app/b: no disk.");
+    expect(all[1]).toContain("Delegated Request request-a to app:a");
+    expect(all[3]).toBe("Failed: Could not create the workspace for app:b: no disk.");
     expect(all[4]).toBe(
       "The Replies come to your inbox (`regent inbox`) together, once every Request has ended. `regent requests` lists open Requests.",
     );

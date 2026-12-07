@@ -59,15 +59,15 @@ describe("a delegate naming another project's Thread as parent", () => {
         const fixture = yield* setupDelegate({ projects: { beta: BETA } });
         const lead = yield* agent(fixture, "beta", "lead");
         const impl = yield* agent(fixture, "alpha", "impl");
-        const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
+        const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta:lead" });
         expect(reply.isError, reply.text).toBe(false);
-        expect(field(reply.text, "thread")).toBe("beta/implementor-1");
+        expect(field(reply.text, "thread")).toBe("beta:implementor-1");
         expect(field(reply.text, "next")).toBe(
-          "Its Reply goes to beta/lead, its parent, not to you. Nothing comes back to you; carry on with your own work.",
+          "Its Reply goes to beta:lead, its parent, not to you. Nothing comes back to you; carry on with your own work.",
         );
         const requestId = field(reply.text, "request_id")!;
 
-        const { child, process } = yield* childProcess(fixture, "beta/implementor-1");
+        const { child, process } = yield* childProcess(fixture, "beta:implementor-1");
         expect(child).toMatchObject({
           project: "beta",
           parent: lead.thread.id,
@@ -92,8 +92,8 @@ describe("a delegate naming another project's Thread as parent", () => {
         expect(lead.process.prompts[1]).toContain("Fixed.");
         expect(yield* fixture.regent.request(requestId)).toMatchObject({
           state: "replied",
-          requester: "beta/lead",
-          responder: "beta/implementor-1",
+          requester: "beta:lead",
+          responder: "beta:implementor-1",
         });
         // The drain above saw every effect: none woke the caller.
         expect(impl.process.prompts.length).toBe(implPrompts);
@@ -122,7 +122,7 @@ describe("a delegate naming another project's Thread as parent", () => {
       const reply = yield* impl.link.delegate({ task: "Go.", parent: "lead" });
       expect(reply.isError, reply.text).toBe(false);
       expect(field(reply.text, "thread")).toBe("general-1");
-      expect(field(reply.text, "next")).toContain("Its Reply goes to alpha/lead, its parent");
+      expect(field(reply.text, "next")).toContain("Its Reply goes to alpha:lead, its parent");
       expect(yield* fixture.regent.show("general-1")).toMatchObject({
         parent: lead.thread.id,
         creator: impl.thread.id,
@@ -138,7 +138,7 @@ describe("a delegate naming another project's Thread as parent", () => {
       const lead = yield* agent(fixture, "beta", "lead");
       const impl = yield* agent(fixture, "alpha", "impl");
       const reply = yield* impl.link.delegate({
-        parent: "beta/lead",
+        parent: "beta:lead",
         targets: [
           { task: "Part one.", name: "one" },
           { task: "Part two.", name: "two" },
@@ -146,12 +146,12 @@ describe("a delegate naming another project's Thread as parent", () => {
       });
       expect(reply.isError, reply.text).toBe(false);
       expect(field(reply.text, "next")).toBe(
-        "Their Replies go to beta/lead, their parent, once all 2 have ended, not to you. Nothing comes back to you; carry on with your own work.",
+        "Their Replies go to beta:lead, their parent, once all 2 have ended, not to you. Nothing comes back to you; carry on with your own work.",
       );
       const batchId = field(reply.text, "batch_id")!;
       const implPrompts = impl.process.prompts.length;
-      const one = yield* childProcess(fixture, "beta/one");
-      const two = yield* childProcess(fixture, "beta/two");
+      const one = yield* childProcess(fixture, "beta:one");
+      const two = yield* childProcess(fixture, "beta:two");
       yield* piTurn(one.process, "One done.");
       yield* fixture.world.drain();
       expect(lead.process.prompts.length).toBe(1);
@@ -176,17 +176,17 @@ describe("a delegate naming another project's Thread as parent", () => {
       const impl = yield* agent(fixture, "alpha", "impl");
       const reply = yield* impl.link.delegate({
         task: "Fix it.",
-        parent: "beta/lead",
+        parent: "beta:lead",
         isolation: "isolated",
       });
       expect(reply.isError, reply.text).toBe(false);
-      const child = yield* fixture.regent.show("beta/implementor-1");
+      const child = yield* fixture.regent.show("beta:implementor-1");
       const settled = yield* fixture.regent.settled(child.id);
       expect(settled).toMatchObject({ state: "ready" });
       const shown = yield* fixture.regent.show(child.id);
       expect(shown.workspace).toMatchObject({
         provider: "git-worktree",
-        branch: "regent/implementor-1",
+        branch: "implementor-1",
       });
       expect(gitIn(shown.cwd, "rev-parse", "HEAD")).toBe(gitIn(beta, "rev-parse", "HEAD"));
       expect(field(reply.text, "workspace_note")).toContain("the project's HEAD commit");
@@ -204,14 +204,14 @@ describe("the parent's limits", () => {
       yield* top.link.delegate({ task: "Lead.", name: "lead" });
       const impl = yield* agent(fixture, "alpha", "impl");
       // alpha's own limits do not apply: impl's live children are not counted.
-      const first = yield* impl.link.delegate({ task: "One.", parent: "beta/lead" });
+      const first = yield* impl.link.delegate({ task: "One.", parent: "beta:lead" });
       expect(first.isError, first.text).toBe(false);
-      const second = yield* impl.link.delegate({ task: "Two.", parent: "beta/lead" });
+      const second = yield* impl.link.delegate({ task: "Two.", parent: "beta:lead" });
       expect(second.isError).toBe(true);
       expect(second.text).toContain(
-        "max_live_children (1) refuses this delegate: beta/lead already has 1 live children (implementor-1).",
+        "max_live_children (1) refuses this delegate: beta:lead already has 1 live children (implementor-1).",
       );
-      const deeper = yield* impl.link.delegate({ task: "Deeper.", parent: "beta/implementor-1" });
+      const deeper = yield* impl.link.delegate({ task: "Deeper.", parent: "beta:implementor-1" });
       expect(deeper.isError).toBe(true);
       expect(deeper.text).toContain(
         "max_delegate_depth (2) refuses this delegate: the child would sit 3 levels below a Thread with no parent.",
@@ -226,10 +226,10 @@ describe("the creator under another parent", () => {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
       const impl = yield* agent(fixture, "alpha", "impl");
-      const reply = yield* impl.link.delegate({ task: "Fix it.", parent: "beta/lead" });
+      const reply = yield* impl.link.delegate({ task: "Fix it.", parent: "beta:lead" });
       const requestId = field(reply.text, "request_id")!;
-      yield* childProcess(fixture, "beta/implementor-1");
-      const stop = yield* impl.link.stop({ thread: "beta/implementor-1" });
+      yield* childProcess(fixture, "beta:implementor-1");
+      const stop = yield* impl.link.stop({ thread: "beta:implementor-1" });
       expect(stop.isError, stop.text).toBe(true);
       const cancel = yield* impl.link.cancel({ request_id: requestId });
       expect(cancel.isError, cancel.text).toBe(true);
@@ -248,14 +248,14 @@ describe("a parent that cannot take the child", () => {
       const gone = yield* agent(fixture, "beta", "gone");
       yield* fixture.world.regent.archive(gone.thread.id);
       const impl = yield* agent(fixture, "alpha", "impl");
-      const unknown = yield* impl.link.delegate({ task: "Go.", parent: "beta/nobody" });
+      const unknown = yield* impl.link.delegate({ task: "Go.", parent: "beta:nobody" });
       expect(unknown.isError).toBe(true);
       expect(unknown.text).toBe(
-        'regent_delegate\'s parent "beta/nobody" names no live Thread, so no child was created. No live Thread named "nobody" in project "beta".',
+        'regent_delegate\'s parent "beta:nobody" names no live Thread, so no child was created. No live Thread named "nobody" in project "beta".',
       );
       const archived = yield* impl.link.delegate({ task: "Go.", parent: gone.thread.id });
       expect(archived.isError).toBe(true);
-      expect(archived.text).toContain("beta/gone is archived, so it cannot be a parent.");
+      expect(archived.text).toContain("beta:gone is archived, so it cannot be a parent.");
       const threads = yield* fixture.world.query("thread.list", { all: true, archived: true });
       expect(threads.threads.map((thread) => thread.name).sort()).toEqual(["gone", "impl"]);
     }).pipe(Effect.scoped),
@@ -280,7 +280,7 @@ describe("regent delegate --parent from an agent's shell", () => {
         REGENT_TOKEN: process.spec.env["REGENT_TOKEN"]!,
         CLAUDE_CODE_SESSION_ID: process.sessionRef,
       };
-      const run = yield* cli.run(["delegate", "--parent", "beta/lead", "Fix the bug.", "--json"], {
+      const run = yield* cli.run(["delegate", "--parent", "beta:lead", "Fix the bug.", "--json"], {
         env,
         cwd: fixture.alpha,
       });

@@ -39,7 +39,7 @@ export const AttentionList = queryOperation(ATTENTION_LIST, {
 
 const HumanMessageView = Schema.Struct({
   id: Schema.String,
-  /** The sending Thread as `project/name`. */
+  /** The sending Thread as `project:name`. */
   from: Schema.String,
   fromThreadId: Schema.String,
   body: Schema.String,

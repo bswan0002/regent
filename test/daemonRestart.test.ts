@@ -73,7 +73,7 @@ const restartable = (
   });
 
 const label = (thread: { readonly project: string; readonly name: string }) =>
-  `${thread.project}/${thread.name}`;
+  `${thread.project}:${thread.name}`;
 
 describe("regent daemon restart", () => {
   it.effect(
@@ -321,13 +321,13 @@ describe("stuckDeliveries", () => {
 
   it("reports a delivery with no turn running to read it, which an unread delivery alone does not open", () => {
     expect(stuck({ recentTurns: [{ status: "completed" }] })).toEqual([
-      { thread: "regent/lead", message: "m1", reason: "no-turn" },
+      { thread: "regent:lead", message: "m1", reason: "no-turn" },
     ]);
   });
 
   it("reports a delivery whose TUI's adapter has not reconnected", () => {
     expect(stuck({ attach: { adapter: false } })).toEqual([
-      { thread: "regent/lead", message: "m1", reason: "no-adapter" },
+      { thread: "regent:lead", message: "m1", reason: "no-adapter" },
     ]);
   });
 

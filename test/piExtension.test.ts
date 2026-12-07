@@ -103,7 +103,7 @@ describe("the pi adapter extension", () => {
         expect(pi.notices).toEqual([
           expect.stringMatching(/^regent: inert: The daemon speaks protocol/),
         ]);
-        expect(yield* notifier.next).toMatchObject({ kind: "adapter-mismatch", thread: "alpha/a" });
+        expect(yield* notifier.next).toMatchObject({ kind: "adapter-mismatch", thread: "alpha:a" });
         const sent = yield* pi.call("regent_send", { to: "human", body: "hi" });
         expect(sent.isError).toBe(true);
       }).pipe(Effect.scoped),

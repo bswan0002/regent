@@ -287,7 +287,7 @@ describe("the Codex adapter", () => {
       const send = { to: "human", body: "Pretending to be cx." };
       const nested = yield* call(client, "regent_send", send, "some-other-thread");
       expect(nested.isError).toBe(true);
-      expect(nested.text).toContain("is not Thread alpha/cx's session");
+      expect(nested.text).toContain("is not Thread alpha:cx's session");
       expect(yield* regent.inbox()).toEqual([]);
 
       const own = yield* call(client, "regent_send", send, processCx.sessionRef);

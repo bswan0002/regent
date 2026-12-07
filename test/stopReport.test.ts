@@ -24,7 +24,7 @@ const unsettled: StopOutcome = {
   _tag: "Stopped",
   pid: 4242,
   killed: false,
-  unsettled: ["alpha/reviewer", "beta/builder"],
+  unsettled: ["alpha:reviewer", "beta:builder"],
 };
 
 describe("regent daemon stop's report", () => {
@@ -32,8 +32,8 @@ describe("regent daemon stop's report", () => {
     Effect.gen(function* () {
       expect(yield* printed(unsettled, false)).toBe(
         [
-          "unsettled: alpha/reviewer",
-          "unsettled: beta/builder",
+          "unsettled: alpha:reviewer",
+          "unsettled: beta:builder",
           "Regent daemon stopped (pid 4242).",
         ].join("\n"),
       );
@@ -46,7 +46,7 @@ describe("regent daemon stop's report", () => {
         stopped: true,
         pid: 4242,
         via: "request",
-        unsettled: ["alpha/reviewer", "beta/builder"],
+        unsettled: ["alpha:reviewer", "beta:builder"],
       });
     }),
   );
@@ -64,14 +64,14 @@ describe("regent daemon restart's report", () => {
       background: 0,
     },
     to: { pid: 4343, protocol: 4, build: "new" },
-    unsettled: ["alpha/reviewer"],
+    unsettled: ["alpha:reviewer"],
     stuck: [],
   };
 
   it.effect("names each unsettled Thread before the restart", () =>
     Effect.gen(function* () {
       const lines = (yield* printedRestart(restarted, false)).split("\n");
-      expect(lines[0]).toBe("unsettled: alpha/reviewer");
+      expect(lines[0]).toBe("unsettled: alpha:reviewer");
       expect(lines[1]).toMatch(/^Regent daemon restarted: pid 4343/);
     }),
   );
@@ -80,7 +80,7 @@ describe("regent daemon restart's report", () => {
     Effect.gen(function* () {
       expect(JSON.parse(yield* printedRestart(restarted, true))).toMatchObject({
         restarted: true,
-        unsettled: ["alpha/reviewer"],
+        unsettled: ["alpha:reviewer"],
       });
     }),
   );
@@ -92,15 +92,15 @@ describe("regent daemon restart's report", () => {
         const stuck: RestartOutcome = {
           ...restarted,
           unsettled: [],
-          stuck: [{ thread: "regent/lead", message: "message-1", reason: "no-turn" }],
+          stuck: [{ thread: "regent:lead", message: "message-1", reason: "no-turn" }],
         };
         expect((yield* printedRestart(stuck, false)).split("\n")).toEqual([
           "Regent daemon restarted: pid 4343, version new.",
-          "stuck: regent/lead: Message message-1 is still delivering, with no turn running to read it, and holds the Messages behind it.",
+          "stuck: regent:lead: Message message-1 is still delivering, with no turn running to read it, and holds the Messages behind it.",
           "Run `regent daemon restart` again, which frees a stuck delivery (#553).",
         ]);
         expect(JSON.parse(yield* printedRestart(stuck, true))).toMatchObject({
-          stuck: [{ thread: "regent/lead", message: "message-1" }],
+          stuck: [{ thread: "regent:lead", message: "message-1" }],
         });
       }),
   );

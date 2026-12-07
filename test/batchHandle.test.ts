@@ -80,21 +80,21 @@ describe("regent_request with a batch id", () => {
         `Batch ${batchId} from you, wake each: 2 of its 3 Requests are still open. Each Reply wakes you; do not poll.`,
       );
       expect(shown.text).toContain(
-        `Request ${requestIds[0]} (delegate) from alpha/lead to alpha/a: replied, ended after 39s.`,
+        `Request ${requestIds[0]} (delegate) from alpha:lead to alpha:a: replied, ended after 39s.`,
       );
       expect(shown.text).toContain("Reply:\nResult A.");
       expect(shown.text).toContain(
-        `Request ${requestIds[1]} (delegate) from alpha/lead to alpha/b: open, opened 59s ago.`,
+        `Request ${requestIds[1]} (delegate) from alpha:lead to alpha:b: open, opened 59s ago.`,
       );
       expect(shown.text).toContain(
-        `Request ${requestIds[2]} (delegate) from alpha/lead to alpha/c: open, opened 59s ago.`,
+        `Request ${requestIds[2]} (delegate) from alpha:lead to alpha:c: open, opened 59s ago.`,
       );
 
       // The human sees the same batch as data.
       const view = yield* fixture.regent.batch(batchId);
       expect(view).toMatchObject({
         batchId,
-        requester: "alpha/lead",
+        requester: "alpha:lead",
         requesterId: lead.thread.id,
         wake: "each",
         complete: false,
@@ -155,11 +155,11 @@ describe("regent_request with a batch id", () => {
       expect(listed.text.split("\n")).toEqual([
         "Your open outgoing Requests (each Reply wakes you; do not poll):",
         expect.stringMatching(
-          new RegExp(`^- ${requestIds[0]} to alpha/a, in batch ${batchId}, open \\d+s: Task A\\.$`),
+          new RegExp(`^- ${requestIds[0]} to alpha:a, in batch ${batchId}, open \\d+s: Task A\\.$`),
         ),
-        expect.stringMatching(new RegExp(`^- ${requestIds[1]} to alpha/b, in batch ${batchId},`)),
-        expect.stringMatching(new RegExp(`^- ${requestIds[2]} to alpha/c, in batch ${batchId},`)),
-        expect.stringMatching(new RegExp(`^- ${singleId} to alpha/d, open \\d+s: Task D\\.$`)),
+        expect.stringMatching(new RegExp(`^- ${requestIds[1]} to alpha:b, in batch ${batchId},`)),
+        expect.stringMatching(new RegExp(`^- ${requestIds[2]} to alpha:c, in batch ${batchId},`)),
+        expect.stringMatching(new RegExp(`^- ${singleId} to alpha:d, open \\d+s: Task D\\.$`)),
       ]);
       const open = yield* fixture.regent.requests();
       expect(open.map((request) => request.batchId)).toEqual([batchId, batchId, batchId, null]);
@@ -194,7 +194,7 @@ describe("regent_cancel with a batch id", () => {
             `- ${requestIds[0]}: already replied`,
             `- ${requestIds[1]}: cancelled`,
             `- ${requestIds[2]}: cancelled`,
-            "stopped: alpha/b, alpha/c (each stays live and idle)",
+            "stopped: alpha:b, alpha:c (each stays live and idle)",
             `Reply to ${requestIds[0]}:`,
             "Result A.",
           ].join("\n"),
@@ -210,7 +210,7 @@ describe("regent_cancel with a batch id", () => {
         for (const requestId of requestIds.slice(1)) {
           expect(yield* fixture.regent.request(requestId)).toMatchObject({
             state: "cancelled",
-            endedBy: "alpha/lead",
+            endedBy: "alpha:lead",
             outcome: expect.stringContaining("Enough."),
           });
         }
@@ -293,7 +293,7 @@ describe("regent requests", () => {
       const one = yield* cli("requests", batchId);
       expect(one.stderr).toBe("");
       const [title, columns, ...members] = one.stdout.trimEnd().split("\n");
-      expect(title).toBe(`Batch ${batchId} from alpha/lead, wake each: 3 of 3 Requests open.`);
+      expect(title).toBe(`Batch ${batchId} from alpha:lead, wake each: 3 of 3 Requests open.`);
       expect(columns!.split(/\s+/)).toEqual(["ID", "FROM", "TO", "STATE", "AGE", "TASK"]);
       expect(members.map((row) => row.split(/\s+/)[0])).toEqual(requestIds);
       expect(JSON.parse((yield* cli("requests", batchId, "--json")).stdout)).toMatchObject({

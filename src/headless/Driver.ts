@@ -74,7 +74,7 @@ export const lostReport = (lost: SessionLost) => ({
 
 export interface StartSpec {
   readonly threadId: string;
-  /** The Thread as the user names it (`project/name`), for a harness that labels its sessions. */
+  /** The Thread as the user names it (`project:name`), for a harness that labels its sessions. */
   readonly label?: string;
   readonly cwd: string;
   /** Undefined: nothing named one, so the harness runs its own default (#245). */

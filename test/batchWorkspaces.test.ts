@@ -44,7 +44,7 @@ const failingB = Effect.gen(function* () {
   });
 });
 
-const FAILED_B = "Could not create the workspace for alpha/b:";
+const FAILED_B = "Could not create the workspace for alpha:b:";
 
 /** A pi Thread with a live process and adapter, idle after its first turn. */
 const agent = (fixture: DelegateFixture, name: string) =>

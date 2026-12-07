@@ -86,7 +86,7 @@ describe("Questions", () => {
           "Which login flow: OAuth or password?\nBoth are in src/auth.",
         );
         expect(field(asked.text, "status")).toBe("asked");
-        expect(field(asked.text, "to")).toBe("alpha/lead");
+        expect(field(asked.text, "to")).toBe("alpha:lead");
         expect(field(asked.text, "next")).toBe(
           "The answer will wake you. Do not poll or wait. Continue what you can without it, and end your turn when nothing is left.",
         );
@@ -106,7 +106,7 @@ describe("Questions", () => {
         const answered = yield* f.leadLink.answer({ question_id: asked.id, answer: "OAuth." });
         expect(answered).toEqual({
           isError: false,
-          text: `Answered ${asked.id}: alpha/worker gets your answer and wakes for it.`,
+          text: `Answered ${asked.id}: alpha:worker gets your answer and wakes for it.`,
         });
         yield* f.leadProcess.endTurn("completed", "Answered worker.");
         yield* f.leadProcess.handled;
@@ -123,7 +123,7 @@ describe("Questions", () => {
           kind: "question",
           state: "replied",
           outcome: "OAuth.",
-          endedBy: "alpha/lead",
+          endedBy: "alpha:lead",
         });
 
         yield* piTurn(f.workerProcess, "Fixed the OAuth login.");
@@ -147,7 +147,7 @@ describe("Questions", () => {
           questionId: asked.id,
           answer: "8080.",
         });
-        expect(human).toEqual({ questionId: asked.id, child: "alpha/worker" });
+        expect(human).toEqual({ questionId: asked.id, child: "alpha:worker" });
         const late = yield* f.leadLink.answer({ question_id: asked.id, answer: "3000." });
         expect(late).toEqual({
           isError: true,
@@ -174,7 +174,7 @@ describe("Questions", () => {
       const { json } = makeCli({ root: fixture.world.root, stateDir: fixture.world.stateDir });
 
       const answered = yield* json(["answer", asked.id, "-"], { stdin: "8080\n9090" });
-      expect(answered).toEqual({ questionId: asked.id, child: "alpha/worker" });
+      expect(answered).toEqual({ questionId: asked.id, child: "alpha:worker" });
       yield* fixture.world.drain();
       expect(f.workerProcess.prompts[1]).toBe(
         `[regent: the human answered your question ${asked.id} ("Which ports?"). The answer follows.]\n\n8080\n9090`,
@@ -222,8 +222,8 @@ describe("Questions", () => {
       const [item, ...others] = yield* unanswered(fixture);
       expect(others).toEqual([]);
       expect(item).toMatchObject({
-        thread: "alpha/worker",
-        summary: `alpha/worker asked alpha/lead a question (${asked.id}) that is still unanswered, because nobody answered it in 1 minute: Which port?`,
+        thread: "alpha:worker",
+        summary: `alpha:worker asked alpha:lead a question (${asked.id}) that is still unanswered, because nobody answered it in 1 minute: Which port?`,
         hint: `Read it with \`regent requests\`, and answer it with \`regent answer ${asked.id} "..."\`.`,
         resolvedAt: null,
       });
@@ -326,11 +326,11 @@ describe("Questions", () => {
         new RegExp(`^- ${asked.id} to the human, open \\d+s: Ship it\\?$`, "m"),
       );
       expect((yield* link.request({ request_id: asked.id })).text).toMatch(
-        new RegExp(`^Request ${asked.id} \\(question\\) from alpha/solo to the human: open,`),
+        new RegExp(`^Request ${asked.id} \\(question\\) from alpha:solo to the human: open,`),
       );
       const [item] = yield* unanswered(fixture);
       expect(item!.summary).toBe(
-        `alpha/solo asked you a question (${asked.id}) that is still unanswered, because it was asked of you: Ship it?`,
+        `alpha:solo asked you a question (${asked.id}) that is still unanswered, because it was asked of you: Ship it?`,
       );
       yield* fixture.world.verbs.human.answer({ questionId: asked.id, answer: "Yes." });
       yield* fixture.world.drain();
@@ -370,7 +370,7 @@ describe("Questions", () => {
       expect(result).toMatchObject({ cancelled: [f.requestId] });
       expect(yield* fixture.regent.request(asked.id)).toMatchObject({
         state: "cancelled",
-        outcome: "Cancelled: the human stopped alpha/worker (with alpha/lead, above it).",
+        outcome: "Cancelled: the human stopped alpha:worker (with alpha:lead, above it).",
       });
     }).pipe(Effect.scoped),
   );
@@ -437,17 +437,17 @@ describe("The answer verb", () => {
 
       const lead = fixture.world.verbs.of(f.leadProcess);
       const answered = yield* lead.answer({ questionId: asked.id, answer: "8080." });
-      expect(answered).toEqual({ questionId: asked.id, child: "alpha/worker" });
+      expect(answered).toEqual({ questionId: asked.id, child: "alpha:worker" });
       expect(yield* fixture.regent.request(asked.id)).toMatchObject({
         state: "replied",
         outcome: "8080.",
-        endedBy: "alpha/lead",
+        endedBy: "alpha:lead",
       });
       // The user's later answer is the daemon's rejection, worded for the user.
       const late = yield* rejected(
         fixture.world.verbs.human.answer({ questionId: asked.id, answer: "1." }),
       );
-      expect(late.error.message).toBe(`Question ${asked.id} was already answered by alpha/lead.`);
+      expect(late.error.message).toBe(`Question ${asked.id} was already answered by alpha:lead.`);
     }).pipe(Effect.scoped),
   );
 

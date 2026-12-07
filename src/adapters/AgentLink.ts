@@ -16,7 +16,7 @@
  * (`apps/server/src/mcp/toolkits/orchestrator/tools.ts:241-298`, commit 73c1866): a send takes a
  * client request id that makes a retried call idempotent, and reports how the Message was
  * actually delivered. Deviations: regent addresses a Thread by name within the sender's project
- * (or `project/name`), not by id; `human` is a recipient like any Thread, never offline; and the
+ * (or `project:name`), not by id; `human` is a recipient like any Thread, never offline; and the
  * link itself routes `human` to the user's inbox command, where t3code has a separate `send_to_user`
  * tool. A Thread named `human` stays reachable as `project/human`.
  */
@@ -102,7 +102,7 @@ const SEND_INPUT_SCHEMA = {
     to: {
       type: "string",
       description:
-        'A Thread name from regent_threads, project/name for another project, ~/name for one outside any project, or "human".',
+        'A Thread name from regent_threads, project:name for another project, :name for one outside any project, or "human".',
     },
     body: { type: "string", description: "The Message." },
     mode: {
@@ -140,6 +140,11 @@ const TARGET_PROPERTIES = {
     type: "string",
     description: "The child's Thread name. Defaults to the role's name plus a counter.",
   },
+  branch: {
+    type: "string",
+    description:
+      "The child's isolated workspace branch, when not its name, which is the branch otherwise. One that exists is checked out, and Regent never deletes it. Refused with isolation shared.",
+  },
   isolation: {
     type: "string",
     enum: ["shared", "isolated"],
@@ -168,6 +173,11 @@ const DELEGATE_INPUT_SCHEMA = {
       description:
         "The child's Thread name, for one target. Defaults to the role's name plus a counter.",
     },
+    branch: {
+      type: "string",
+      description:
+        "The child's isolated workspace branch, for one target, when not its name, which is the branch otherwise. One that exists is checked out, and Regent never deletes it. Refused with isolation shared.",
+    },
     targets: {
       type: "array",
       description:
@@ -183,7 +193,7 @@ const DELEGATE_INPUT_SCHEMA = {
     parent: {
       type: "string",
       description:
-        "Another Thread to be the child's parent, in any project or none: a name, project/name, ~/name, or id. The child is created in the parent's project, from its roles, or outside any project in the parent's directory, and its Reply goes to the parent, not to you. Defaults to you.",
+        "Another Thread to be the child's parent, in any project or none: a name, project:name, :name, or id. The child is created in the parent's project, from its roles, or outside any project in the parent's directory, and its Reply goes to the parent, not to you. Defaults to you.",
     },
     client_request_id: {
       type: "string",

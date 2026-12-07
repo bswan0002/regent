@@ -52,7 +52,7 @@ const Where = {
 
 export const ServedRequest = Schema.Struct({
   id: Schema.String,
-  /** `human`, or the requesting Thread's name (`project/name` in another project). */
+  /** `human`, or the requesting Thread's name (`project:name` in another project). */
   requester: Schema.String,
   firstLine: Schema.String,
   openedAt: Schema.String,
@@ -157,7 +157,7 @@ export type TurnView = typeof TurnView.Type;
 
 const MessageView = Schema.Struct({
   id: Schema.String,
-  /** `human`, `regent`, or the sending Thread as `project/name`. */
+  /** `human`, `regent`, or the sending Thread as `project:name`. */
   sender: Schema.String,
   /** The sending Thread's id, or null for `human` and for Regent itself, as a wait's end. */
   senderThreadId: Schema.NullOr(Schema.String),
@@ -270,6 +270,11 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
     role: Schema.optionalKey(Schema.String),
     isolation: Schema.optionalKey(Isolation),
     /**
+     * The isolated workspace's branch when it is not the Thread's name (#750): one that exists is
+     * checked out, and Regent never deletes it. Refused with shared isolation.
+     */
+    branch: Schema.optionalKey(Schema.String),
+    /**
      * The agent creating the Thread, from its shell. Its settings cap the new Thread's and its
      * role's `overridable` list limits the fields above. Absent: the user, uncapped.
      */
@@ -350,6 +355,8 @@ const targetFields = {
 const DelegateTarget = Schema.Struct({
   ...targetFields,
   name: Schema.optionalKey(Schema.String),
+  /** The child's isolated workspace branch, when not its name (#750). */
+  branch: Schema.optionalKey(Schema.String),
 });
 
 export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
@@ -358,6 +365,11 @@ export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
     ...targetFields,
     /** The child's name, for a single target. */
     name: Schema.optionalKey(Schema.String),
+    /**
+     * The child's isolated workspace branch, for a single target, when it is not the child's name
+     * (#750): one that exists is checked out, and Regent never deletes it.
+     */
+    branch: Schema.optionalKey(Schema.String),
     /**
      * Several targets make one batch, one child each. Absent: one target from the fields above,
      * as before batches.
@@ -381,13 +393,21 @@ export interface DelegateTargetInput {
   readonly task?: string | undefined;
   readonly role?: string | undefined;
   readonly name?: string | undefined;
+  readonly branch?: string | undefined;
   readonly isolation?: string | undefined;
   readonly overrides?: {
     readonly [K in keyof typeof DelegateOverrides.Encoded]?: string | undefined;
   };
 }
 
-const TARGET_KEYS: ReadonlyArray<string> = ["task", "role", "name", "isolation", "overrides"];
+const TARGET_KEYS: ReadonlyArray<string> = [
+  "task",
+  "role",
+  "name",
+  "branch",
+  "isolation",
+  "overrides",
+];
 const OVERRIDE_KEYS = ["harness", "model", "permission_mode", "layout"] as const;
 
 /**
@@ -412,7 +432,7 @@ const parseTarget = (
       };
     }
   }
-  for (const key of ["task", "role", "name", "isolation"]) {
+  for (const key of ["task", "role", "name", "branch", "isolation"]) {
     if (fields[key] !== undefined && typeof fields[key] !== "string") {
       return { problem: `${where}.${key} must be a string.` };
     }
@@ -439,6 +459,7 @@ const parseTarget = (
       task: text(fields["task"]),
       role: text(fields["role"]),
       name: text(fields["name"]),
+      branch: text(fields["branch"]),
       isolation: text(fields["isolation"]),
       overrides: {
         harness: text(given["harness"]),
@@ -491,6 +512,7 @@ const targetPayload = (input: DelegateTargetInput) => {
     ...optional("task", input.task),
     ...optional("role", input.role),
     ...optional("name", input.name),
+    ...optional("branch", input.branch),
     ...optional("isolation", input.isolation),
     ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
   };
@@ -569,7 +591,7 @@ export const RECENT_HUMAN_PROMPT_MS = 30 * 60_000;
  */
 const ArchiveBusy = Schema.Struct({
   id: Schema.String,
-  /** `project/name`. */
+  /** `project:name`. */
   thread: Schema.String,
   kind: Schema.Literals([
     "working",
@@ -589,7 +611,7 @@ export type ArchiveBusy = typeof ArchiveBusy.Type;
 /** A Thread an archive is closing the TUI of (#513). */
 const ArchiveDetaching = Schema.Struct({
   id: Schema.String,
-  /** `project/name`. */
+  /** `project:name`. */
   thread: Schema.String,
 });
 export type ArchiveDetaching = typeof ArchiveDetaching.Type;
@@ -754,7 +776,7 @@ const AMBIGUOUS_NAME = "names a Thread in more than one project";
  * tells this rejection from the others by its text, as the error frame has no code for it.
  */
 export const ambiguousNameReason = (ref: string, qualified: ReadonlyArray<string>): string =>
-  `"${ref}" ${AMBIGUOUS_NAME}: ${qualified.join(", ")}. Use project/name.`;
+  `"${ref}" ${AMBIGUOUS_NAME}: ${qualified.join(", ")}. Use project:name.`;
 
 export const isAmbiguousNameReason = (ref: string, reason: string): boolean =>
   reason.startsWith(`"${ref}" ${AMBIGUOUS_NAME}: `);

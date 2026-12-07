@@ -168,8 +168,8 @@ describe("the pre-start hook", () => {
         expect(process.prompts).toHaveLength(1);
         const items = yield* attention(true);
         expect(items.find((item) => item.kind === "hook-failed")).toMatchObject({
-          thread: "alpha/starter",
-          summary: 'Hook "prepare" (pre-start) failed for alpha/starter: killed after 30 s',
+          thread: "alpha:starter",
+          summary: 'Hook "prepare" (pre-start) failed for alpha:starter: killed after 30 s',
           hint: expect.stringMatching(/^The Thread started without it\. Fix the hook in /),
         });
       }).pipe(Effect.scoped),

@@ -21,7 +21,7 @@ regent delegate --isolation isolated "Add tests for the date parser in src/dates
 ```
 
 ```text
-Delegated Request request-… to demo/general-1 (…), from role general: claude, model sonnet, permission mode auto.
+Delegated Request request-… to demo:general-1 (…), from role general: claude, model sonnet, permission mode auto.
 Workspace: /Users/you/code/demo.regent-general-1 (isolated, branch regent/general-1).
 Its Reply comes to your inbox (`regent inbox`). `regent requests` lists open Requests.
 ```
@@ -57,7 +57,7 @@ regent inbox
 ```
 
 ```text
-2026-12-01 14:32:10  from demo/general-1
+2026-12-01 14:32:10  from demo:general-1
   Reply to Request request-… ("Add tests for the date parser in src/dates.ts. Commit them on your branch."):
 
   Added 14 tests in src/dates.test.ts and committed them on regent/general-1. All pass.

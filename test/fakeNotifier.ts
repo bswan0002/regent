@@ -11,7 +11,8 @@ import {
   AttentionOpened,
   type AttentionItemView,
   type AttentionRow,
-  toItemView,
+  joinedItemView,
+  type JoinedThreadName,
 } from "../src/attention/attention.ts";
 import { effect, type ModuleFactory, reaction } from "../src/engine/Module.ts";
 
@@ -35,8 +36,8 @@ export const makeFakeNotifier = (): FakeNotifier => {
       name: "probe-notifier",
       reactions: [
         reaction(AttentionOpened, (event) =>
-          sql<AttentionRow & { readonly label: string | null }>`
-            SELECT a.*, t.project || '/' || t.name AS label FROM attention_items a
+          sql<AttentionRow & JoinedThreadName>`
+            SELECT a.*, t.project, t.name FROM attention_items a
             LEFT JOIN threads t ON t.thread_id = a.thread_id
             WHERE a.item_id = ${event.payload.itemId}
           `.pipe(
@@ -44,7 +45,7 @@ export const makeFakeNotifier = (): FakeNotifier => {
               rows.map((row) => ({
                 id: `notified:${row.item_id}`,
                 type: NOTIFIED,
-                payload: toItemView(row, row.label),
+                payload: joinedItemView(row),
               })),
             ),
           ),

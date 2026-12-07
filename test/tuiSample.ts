@@ -93,7 +93,7 @@ export const item = (
   id: `item-${of.name}-${summary.length}`,
   kind,
   threadId: of.id,
-  thread: `${of.project}/${of.name}`,
+  thread: `${of.project}:${of.name}`,
   summary,
   hint,
   createdAt: ago(5),
@@ -230,7 +230,7 @@ const raised = (
     id: `attention:command-${cause}:${cause}`,
     kind,
     threadId: owner.id,
-    thread: `${owner.project}/${owner.name}`,
+    thread: `${owner.project}:${owner.name}`,
     summary,
     hint,
     createdAt: ago(minutes),
@@ -243,7 +243,7 @@ const message = (id: string, from: string, minutes: number, body: string): Human
   const sender = named(from);
   return {
     id,
-    from: `${sender.project}/${sender.name}`,
+    from: `${sender.project}:${sender.name}`,
     fromThreadId: sender.id,
     body,
     createdAt: ago(minutes),
@@ -346,7 +346,7 @@ export const INBOX_SAMPLE: FleetState = {
       "message-to-human",
       "message-to-human:human:lead-1",
       4,
-      "regent/lead sent you a Message: Opened PR #541 for the peek fix.",
+      "regent:lead sent you a Message: Opened PR #541 for the peek fix.",
     ),
     raised(
       "footer-fit",

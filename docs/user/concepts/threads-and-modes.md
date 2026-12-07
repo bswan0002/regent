@@ -6,7 +6,7 @@ A Thread is one agent that keeps working after you close its window. Regent's da
 
 Each Thread runs in one [harness](./harnesses.md) (Claude Code, pi, or Codex) and continues one harness session, which is the harness's own conversation. Its process can stop, crash, or restart, and the Thread stays. Only one process holds the session at a time, and `regent show` names it as the lease holder.
 
-A Thread's name is unique within its [project](./projects-and-workspaces.md), or among [Threads outside any project](./projects-and-workspaces.md#threads-outside-any-project). Address it by that name, by `project/name` or `~/name`, or by its id. `regent rename` changes the name, and the old name stops working at once.
+A Thread's name is unique within its [project](./projects-and-workspaces.md), or among [Threads outside any project](./projects-and-workspaces.md#threads-outside-any-project). It follows git's branch-name rules, so `feat/login` is a valid name, but `:` isn't. Address a Thread by that name, by `project:name`, by `:name` for one outside any project, or by its id. `regent rename` changes the name, and the old name stops working at once.
 
 ## A Thread is either headless or attached
 

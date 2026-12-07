@@ -244,7 +244,7 @@ export const StopResult = Schema.Struct({
   type: Schema.Literal("stopping"),
   pid: Schema.Number,
   /**
-   * Threads, as `project/name`, with a delivery still sent when the settle limit ran out (#384).
+   * Threads, as `project:name`, with a delivery still sent when the settle limit ran out (#384).
    * An older daemon does not report it.
    */
   unsettled: Schema.optionalKey(Schema.Array(Schema.String)),

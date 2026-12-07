@@ -30,19 +30,19 @@ describe("regent Thread commands", () => {
       });
       expect(yield* json(["show", "claude-1"], at)).toMatchObject({ id: created.id, lease: null });
       expect(yield* json(["budget", "claude-1"], at)).toEqual({
-        thread: "demo/claude-1",
+        thread: "demo:claude-1",
         threadId: created.id,
         left: 20,
         budget: 20,
         held: 0,
       });
       expect(yield* json(["budget", "claude-1", "--reset"], at)).toEqual({
-        thread: "demo/claude-1",
+        thread: "demo:claude-1",
         threadId: created.id,
         left: 20,
         released: 0,
       });
-      expect(yield* json(["rename", "demo/claude-1", "lead"], at)).toMatchObject({
+      expect(yield* json(["rename", "demo:claude-1", "lead"], at)).toMatchObject({
         id: created.id,
         name: "lead",
       });
@@ -77,7 +77,7 @@ describe("regent exit codes", () => {
       expect(JSON.parse(asJson.stdout)).toMatchObject({ outcome: "busy" });
       const asText = yield* run(["archive", "busy", "--if-idle"], at);
       expect(asText).toMatchObject({ code: 2, stderr: "" });
-      expect(asText.stdout).toMatch(/^Left demo\/busy \(\S+\) live: it has work outstanding\.\n/);
+      expect(asText.stdout).toMatch(/^Left demo:busy \(\S+\) live: it has work outstanding\.\n/);
     }).pipe(Effect.scoped),
   );
 
@@ -101,7 +101,7 @@ describe("regent exit codes", () => {
         },
         cwd: alpha,
       };
-      const thread = `alpha/${child.name}`;
+      const thread = `alpha:${child.name}`;
       const reason = `you opened ${thread}'s TUI, so an agent cannot close it.`;
 
       const asJson = yield* run(["detach", child.id, "--json"], shell);
@@ -118,7 +118,7 @@ describe("regent exit codes", () => {
 
 describe("regent outside every project's directories", () => {
   it.effect(
-    "makes a Thread with no project there, and finds it as ~/name even when the shell expands ~",
+    "makes a Thread with no project there, finds it as :name, and refuses ~/name even when the shell expands ~",
     () =>
       Effect.gen(function* () {
         const world = yield* makeWorld({ projects: { demo: OPUS } });
@@ -141,11 +141,13 @@ describe("regent outside every project's directories", () => {
         const list = yield* run(["list"], { env, cwd: scratch });
         expect(list.stdout.split("\n")[1]).toMatch(/^scratch\s+~\s+claude\s/);
 
-        // An unquoted ~/scratch reaches regent as $HOME/scratch.
+        // An unquoted ~/scratch, the address before #750, reaches regent as $HOME/scratch.
         const demo = world.dir("demo");
-        const shown = yield* run(["show", NodePath.join(home, "scratch")], { env, cwd: demo });
+        const old = yield* run(["show", NodePath.join(home, "scratch")], { env, cwd: demo });
+        expect(old.stderr).toContain('"~/scratch" is the old address form. Use ":scratch".');
+        const shown = yield* run(["show", ":scratch"], { env, cwd: demo });
         expect(shown.stderr).toBe("");
-        expect(shown.stdout).toContain("Thread ~/scratch\n");
+        expect(shown.stdout).toContain("Thread :scratch\n");
         expect(shown.stdout).toContain("  Project          none\n");
         expect(shown.stdout).toContain(`  cwd              ${runsIn}\n`);
 
@@ -170,19 +172,19 @@ describe("regent tui", () => {
               threads: ReadonlyArray<{ project: string; name: string }>;
             }) => ({
               project: fleet.project,
-              threads: fleet.threads.map((t) => `${t.project}/${t.name}`),
+              threads: fleet.threads.map((t) => `${t.project}:${t.name}`),
             }),
           );
         const demo = world.dir("demo");
         yield* json(["new", "--name", "ours"], { cwd: demo });
         yield* json(["new", "--name", "theirs", "--project", "other"], { cwd: demo });
 
-        expect(yield* shown([], demo)).toEqual({ project: "demo", threads: ["demo/ours"] });
+        expect(yield* shown([], demo)).toEqual({ project: "demo", threads: ["demo:ours"] });
         expect(yield* shown(["--project", "other"], demo)).toEqual({
           project: "other",
-          threads: ["other/theirs"],
+          threads: ["other:theirs"],
         });
-        const every = { project: null, threads: ["demo/ours", "other/theirs"] };
+        const every = { project: null, threads: ["demo:ours", "other:theirs"] };
         expect(yield* shown(["--all"], demo)).toEqual(every);
         expect(yield* shown([], world.root)).toEqual(every);
 

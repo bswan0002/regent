@@ -47,7 +47,7 @@ class StuckCheckUnsupported extends Schema.TaggedError<StuckCheckUnsupported>()(
 /** A running daemon. */
 type DaemonIdentity = Versions & { readonly pid: number };
 
-/** What a restart does to the running daemon's Threads, each as `project/name`. */
+/** What a restart does to the running daemon's Threads, each as `project:name`. */
 export interface RestartPlan {
   /** The pid is unknown for a daemon on another protocol that has no runtime record. */
   readonly daemon: Versions & { readonly pid: number | undefined };
@@ -82,7 +82,7 @@ export type RestartOutcome =
  * adapter is not connected, or no turn runs to read it. It holds every Message behind it.
  */
 export interface StuckDelivery {
-  /** The Thread, as `project/name`. */
+  /** The Thread, as `project:name`. */
   readonly thread: string;
   readonly message: string;
   /** Why nothing settles it. */

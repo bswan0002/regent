@@ -256,7 +256,7 @@ describe("the attach of a Thread outside any project (#241)", () => {
         thread: { ref: thread.id },
         origin: "block:origin",
       })).attached;
-      expect(result).toMatchObject({ outcome: "attaching", thread: `~/${thread.name}` });
+      expect(result).toMatchObject({ outcome: "attaching", thread: `:${thread.name}` });
       expect(result.rexSession).toBeNull();
       yield* fixture.world.layout.opened(1);
       const { request, layout } = fixture.world.layout.opens[0]!;
@@ -293,7 +293,7 @@ describe("the attach of a Thread outside any project (#241)", () => {
       const { thread, cwd } = yield* looseThread(fixture);
       const dryRun = yield* fixture.world.query("attach.dry-run", { threadId: thread.id });
       expect(dryRun).toMatchObject({
-        thread: `~/${thread.name}`,
+        thread: `:${thread.name}`,
         layout: { kind: "default" },
         request: { project: null, cwd, origin: null },
       });
@@ -429,7 +429,7 @@ describe("an agent's attach (#160)", () => {
       });
       // The rule is that the agent created it, not that it just did: `regent attach` passes too.
       const again = yield* asLead.attach({ thread: { ref: created.thread.id } });
-      expect(again.attached.thread).toBe(`alpha/advise`);
+      expect(again.attached.thread).toBe(`alpha:advise`);
       expect((yield* regent.show(created.thread.id)).parent).toBeNull();
     }).pipe(Effect.scoped),
   );

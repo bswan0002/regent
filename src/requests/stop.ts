@@ -48,7 +48,7 @@ const ThreadStopped = eventDefinition("thread.stopped", {
 
 export interface StoppedThread {
   readonly id: string;
-  /** `project/name`. */
+  /** `project:name`. */
   readonly thread: string;
 }
 

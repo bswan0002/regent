@@ -369,7 +369,7 @@ export interface Module {
   /**
    * A stop request is about to stop the daemon (#384): start no new work that a stop would cut,
    * and wait up to `within` for work already handed over to settle. Returns the Threads, as
-   * `project/name`, whose work did not.
+   * `project:name`, whose work did not.
    */
   readonly quiesce?: (within: Duration.Duration) => Effect.Effect<ReadonlyArray<string>>;
 }

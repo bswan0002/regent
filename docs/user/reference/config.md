@@ -135,21 +135,21 @@ The `[defaults]` table sets what a new Thread uses when its role and its creator
 
 The `[workspace]` table sets how isolated workspaces are made:
 
-| Key             | Default                                               | What it sets                                                                          |
-| --------------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `preset`        | none                                                  | `"wt"` makes workspaces with Worktrunk. Single-repo projects only                     |
-| `create`        | none                                                  | A shell command that makes a workspace and prints its path as its last line of output |
-| `remove`        | none                                                  | A shell command that removes a workspace                                              |
-| `restore`       | none                                                  | A shell command that sets up a workspace `regent unarchive` made again                |
-| `branch_prefix` | `regent`                                              | The start of each branch name. A Thread's branch is `<prefix>/<thread name>`          |
-| `base`          | the current commit in the creating Thread's workspace | The git ref a new workspace's branch starts from                                      |
+| Key       | Default                                               | What it sets                                                                          |
+| --------- | ----------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `preset`  | none                                                  | `"wt"` makes workspaces with Worktrunk. Single-repo projects only                     |
+| `create`  | none                                                  | A shell command that makes a workspace and prints its path as its last line of output |
+| `remove`  | none                                                  | A shell command that removes a workspace                                              |
+| `restore` | none                                                  | A shell command that sets up a workspace `regent unarchive` made again                |
+| `base`    | the current commit in the creating Thread's workspace | The git ref a new workspace's branch starts from                                      |
 
 Setting `preset`, or `create` and `remove`, selects the `command` provider unless `workspace_provider` names another. Set either `preset` or the commands, not both. `create` runs with these variables:
 
 | Variable                          | Value                                                         |
 | --------------------------------- | ------------------------------------------------------------- |
 | `REGENT_PROJECT_ROOT`             | The project's root                                            |
-| `REGENT_WORKSPACE_BRANCH`         | The branch to create                                          |
+| `REGENT_WORKSPACE_BRANCH`         | The branch: the Thread's name, or the one `--branch` named    |
+| `REGENT_WORKSPACE_BRANCH_EXISTS`  | `1` when the branch exists, so check it out, not create it    |
 | `REGENT_WORKSPACE_BASE`           | The ref to start from                                         |
 | `REGENT_WORKSPACE_REPOS`          | The repo directories, one for each line                       |
 | `REGENT_WORKSPACE_THREAD`         | The new Thread's name                                         |
@@ -224,7 +224,7 @@ To place peek yourself, set `peek_layout` in `config.toml`, written as a `layout
 
 ## `.regent.toml`
 
-A repository can carry its own workspace defaults in a `.regent.toml` at the project's root. It takes `workspace_provider` and the `[workspace]` keys `preset`, `branch_prefix`, and `base`, with the same meanings as in a project file. It can't set `create`, `remove`, `restore`, or `[hooks]`, so a repository can't make Regent run its code.
+A repository can carry its own workspace defaults in a `.regent.toml` at the project's root. It takes `workspace_provider` and the `[workspace]` keys `preset` and `base`, with the same meanings as in a project file. It can't set `create`, `remove`, `restore`, or `[hooks]`, so a repository can't make Regent run its code.
 
 ## Which value wins
 

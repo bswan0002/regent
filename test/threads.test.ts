@@ -83,7 +83,7 @@ const setup = Effect.gen(function* () {
 });
 
 const names = (list: ListResult | Rejection) =>
-  accepted(list).threads.map((thread) => `${thread.project}/${thread.name}`);
+  accepted(list).threads.map((thread) => `${thread.project}:${thread.name}`);
 
 describe("regent new", () => {
   it.effect("defaults to the project whose directory holds the cwd, and to its defaults", () =>
@@ -167,11 +167,11 @@ describe("regent new", () => {
       expect(third).toMatchObject({ name: "claude-3" });
       const list = yield* regent.query("thread.list", { all: true });
       expect(names(list)).toEqual([
-        "alpha/claude-1",
-        "alpha/pi-1",
-        "alpha/claude-2",
-        "alpha/claude-3",
-        "beta/claude-1",
+        "alpha:claude-1",
+        "alpha:pi-1",
+        "alpha:claude-2",
+        "alpha:claude-3",
+        "beta:claude-1",
       ]);
     }).pipe(Effect.scoped),
   );
@@ -183,7 +183,7 @@ describe("regent new", () => {
 
       const duplicate = yield* regent.create({ cwd: fixture.alpha, name: "dev" });
       const otherProject = yield* regent.create({ cwd: fixture.beta, name: "dev" });
-      const slash = yield* regent.create({ cwd: fixture.alpha, name: "a/b" });
+      const colon = yield* regent.create({ cwd: fixture.alpha, name: "a:b" });
       const idShaped = yield* regent.create({
         cwd: fixture.alpha,
         name: "0b6c2f0e-9a9d-4d6e-8d8e-6f1f6e2b3c4d",
@@ -193,7 +193,7 @@ describe("regent new", () => {
         error: { message: expect.stringContaining('already has a live Thread named "dev"') },
       });
       expect(otherProject).toMatchObject({ project: "beta", name: "dev" });
-      expect(slash).toMatchObject({ error: { message: expect.stringContaining("not a valid") } });
+      expect(colon).toMatchObject({ error: { message: expect.stringContaining("not a valid") } });
       expect(idShaped).toMatchObject({
         error: { message: expect.stringContaining("looks like a Thread id") },
       });
@@ -223,7 +223,7 @@ describe("regent new", () => {
       expect(second.replayed).toBe(true);
       expect(second.result).toEqual(first.result);
       const list = yield* client.query(ThreadList, { all: true });
-      expect(names(list)).toEqual(["alpha/claude-1"]);
+      expect(names(list)).toEqual(["alpha:claude-1"]);
     }).pipe(Effect.scoped),
   );
 });
@@ -246,7 +246,7 @@ describe("config", () => {
         expect(accepted(list).problems).toEqual([
           expect.stringContaining(`${file}: defaults.harness:`),
         ]);
-        expect(names(list)).toEqual(["alpha/claude-1"]);
+        expect(names(list)).toEqual(["alpha:claude-1"]);
       }).pipe(Effect.scoped),
   );
 
@@ -270,7 +270,7 @@ describe("config", () => {
       expect(created.error.message).toContain('Project "beta" is disabled');
       expect(created.error.message).toContain("beta.toml: rex_session: ");
       expect(list.project).toBe("beta");
-      expect(names(list)).toEqual(["beta/dev"]);
+      expect(names(list)).toEqual(["beta:dev"]);
       expect(shown.name).toBe("dev");
       expect(other.error.message).toBe('No live Thread named "claude-1" in project "beta".');
     }).pipe(Effect.scoped),
@@ -330,7 +330,7 @@ describe("Thread addressing", () => {
       expect(yield* show({ ref: "dev", cwd: fixture.alpha })).toBe(a.id);
       expect(yield* show({ ref: "dev", cwd: fixture.beta })).toBe(b.id);
       expect(yield* show({ ref: "dev", cwd: fixture.alpha, project: "beta" })).toBe(b.id);
-      expect(yield* show({ ref: "beta/dev", cwd: fixture.alpha })).toBe(b.id);
+      expect(yield* show({ ref: "beta:dev", cwd: fixture.alpha })).toBe(b.id);
       expect(yield* show({ ref: b.id, cwd: fixture.alpha })).toBe(b.id);
       expect(yield* show({ ref: b.id.toUpperCase(), cwd: fixture.alpha })).toBe(b.id);
     }).pipe(Effect.scoped),
@@ -351,7 +351,7 @@ describe("Thread addressing", () => {
       );
       const qualified = refusal(
         yield* regent.query("thread.show", {
-          ref: "alpha/planer",
+          ref: "alpha:planer",
           cwd: fixture.outside,
         }),
       );
@@ -367,7 +367,7 @@ describe("Thread addressing", () => {
         message: 'No live Thread named "reveiwer" in project "alpha". Did you mean: reviewer?',
       });
       expect(qualified.error.message).toBe(
-        'No live Thread named "planer" in project "alpha". Did you mean: alpha/planner?',
+        'No live Thread named "planer" in project "alpha". Did you mean: alpha:planner?',
       );
       expect(nothingClose.error.message).toBe(
         'No live Thread named "zzzzzzzz" in project "alpha".',
@@ -397,7 +397,7 @@ describe("Thread addressing", () => {
 
       expect(solo.id).toBe(only.id);
       expect(ambiguous.error.message).toBe(
-        '"dev" names a Thread in more than one project: alpha/dev, beta/dev. Use project/name.',
+        '"dev" names a Thread in more than one project: alpha:dev, beta:dev. Use project:name.',
       );
     }).pipe(Effect.scoped),
   );
@@ -524,10 +524,10 @@ describe("regent list and show", () => {
       const outside = accepted(yield* regent.query("thread.list", { cwd: fixture.outside }));
 
       expect(inAlpha.project).toBe("alpha");
-      expect(names(inAlpha)).toEqual(["alpha/claude-1"]);
+      expect(names(inAlpha)).toEqual(["alpha:claude-1"]);
       expect(all.project).toBeNull();
-      expect(names(all)).toEqual(["alpha/claude-1", "beta/pi-1"]);
-      expect(names(outside)).toEqual(["alpha/claude-1", "beta/pi-1"]);
+      expect(names(all)).toEqual(["alpha:claude-1", "beta:pi-1"]);
+      expect(names(outside)).toEqual(["alpha:claude-1", "beta:pi-1"]);
     }).pipe(Effect.scoped),
   );
 

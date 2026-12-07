@@ -95,9 +95,9 @@ describe("stop", () => {
         })).stopped;
         expect(result).toEqual({
           stopped: [
-            { id: leaf.thread.id, thread: "alpha/leaf" },
-            { id: mid.thread.id, thread: "alpha/mid" },
-            { id: lead.thread.id, thread: "alpha/lead" },
+            { id: leaf.thread.id, thread: "alpha:leaf" },
+            { id: mid.thread.id, thread: "alpha:mid" },
+            { id: lead.thread.id, thread: "alpha:lead" },
           ],
           cancelled: [leaf.requestId, mid.requestId],
         });
@@ -116,7 +116,7 @@ describe("stop", () => {
         }
         expect(yield* regent.request(leaf.requestId)).toMatchObject({
           outcome:
-            "Cancelled: the human stopped alpha/leaf (with alpha/lead, above it): Plans changed.",
+            "Cancelled: the human stopped alpha:leaf (with alpha:lead, above it): Plans changed.",
         });
         // Everyone in the subtree stopped with it, so no one is told by a wake.
         expect(lead.process.prompts).toHaveLength(1);
@@ -153,7 +153,7 @@ describe("stop", () => {
       yield* fixture.world.drain();
       expect(mid.process.prompts).toHaveLength(2);
       expect(mid.process.prompts[1]).toBe(
-        `[regent: the human stopped you with alpha/lead, above you: Plans changed. Request ${mid.requestId} from alpha/lead ("Plan the release.") was cancelled: do not continue it. Your Request ${(yield* fixture.regent.requests(true)).find((r) => r.responder === "alpha/leaf")!.id} to alpha/leaf ("Write the changelog.") was cancelled with it.]\n\nWhat were you doing?`,
+        `[regent: the human stopped you with alpha:lead, above you: Plans changed. Request ${mid.requestId} from alpha:lead ("Plan the release.") was cancelled: do not continue it. Your Request ${(yield* fixture.regent.requests(true)).find((r) => r.responder === "alpha:leaf")!.id} to alpha:leaf ("Write the changelog.") was cancelled with it.]\n\nWhat were you doing?`,
       );
       // Only once.
       yield* piTurn(mid.process, "I was planning.");
@@ -185,13 +185,13 @@ describe("stop", () => {
       const stopped = yield* lead.link.stop({ thread: "leaf", reason: "Not needed" });
       expect(stopped.isError).toBe(false);
       expect(stopped.text).toBe(
-        `stopped: alpha/leaf (each stays live and idle)\ncancelled: ${leaf.requestId}`,
+        `stopped: alpha:leaf (each stays live and idle)\ncancelled: ${leaf.requestId}`,
       );
       // mid sent the Request lead cancelled: a notice wakes it like a Reply, free.
       yield* fixture.world.drain();
       expect(mid.process.prompts).toHaveLength(2);
       expect(mid.process.prompts[1]).toBe(
-        `[regent: Your Request ${leaf.requestId} to Thread "leaf" ("Write the changelog.") was cancelled.]\n\nCancelled: alpha/lead stopped alpha/leaf: Not needed.`,
+        `[regent: Your Request ${leaf.requestId} to Thread "leaf" ("Write the changelog.") was cancelled.]\n\nCancelled: alpha:lead stopped alpha:leaf: Not needed.`,
       );
       expect((yield* fixture.regent.show("mid")).wakeBudgetLeft).toBe(budget);
       // lead stopped it, so lead is not woken.
@@ -208,7 +208,7 @@ describe("stop", () => {
       const sibling = yield* other.link.stop({ thread: "leaf" });
       expect(sibling.isError).toBe(true);
       expect(sibling.text).toBe(
-        "Only the human or a Thread above alpha/leaf in its parent chain may stop it, and you are not above it.",
+        "Only the human or a Thread above alpha:leaf in its parent chain may stop it, and you are not above it.",
       );
       const upward = yield* leaf.link.stop({ thread: "mid" });
       expect(upward.isError).toBe(true);
@@ -234,7 +234,7 @@ describe("regent_cancel", () => {
 
       const cancelled = yield* lead.link.cancel({ request_id: child.requestId, reason: "Done" });
       expect(cancelled.text).toBe(
-        `status: cancelled\nrequest_id: ${child.requestId}\nstopped: alpha/worker (each stays live and idle)`,
+        `status: cancelled\nrequest_id: ${child.requestId}\nstopped: alpha:worker (each stays live and idle)`,
       );
       yield* fixture.world.drain();
       expect(child.process.interrupts).toBe(1);
@@ -245,15 +245,15 @@ describe("regent_cancel", () => {
       expect(lead.process.prompts).toHaveLength(1);
       expect(yield* fixture.regent.request(child.requestId)).toMatchObject({
         state: "cancelled",
-        endedBy: "alpha/lead",
-        outcome: "Cancelled: alpha/lead stopped alpha/worker: Done.",
+        endedBy: "alpha:lead",
+        outcome: "Cancelled: alpha:lead stopped alpha:worker: Done.",
       });
       const shown = yield* fixture.regent.show("worker");
       expect(shown.recentTurns[0]).toMatchObject({ finalText: "Late answer." });
 
       const again = yield* lead.link.cancel({ request_id: child.requestId });
       expect(again.text).toBe(
-        `status: already cancelled\nrequest_id: ${child.requestId}\nOutcome:\nCancelled: alpha/lead stopped alpha/worker: Done.`,
+        `status: already cancelled\nrequest_id: ${child.requestId}\nOutcome:\nCancelled: alpha:lead stopped alpha:worker: Done.`,
       );
     }).pipe(Effect.scoped),
   );
@@ -336,7 +336,7 @@ describe("archive", () => {
         expect((yield* fixture.regent.request(request)).state).toBe("failed");
       }
       expect((yield* fixture.regent.request(leaf.requestId)).outcome).toContain(
-        "alpha/leaf was archived with alpha/lead, above it, before it replied.",
+        "alpha:leaf was archived with alpha:lead, above it, before it replied.",
       );
     }).pipe(Effect.scoped),
   );
@@ -364,7 +364,7 @@ describe("archive", () => {
       yield* attachRunning(result.thread.id);
       const refused = yield* rejected(regent.archive(lead.id));
       expect(refused.error.message).toMatch(
-        /^Archiving alpha\/\S+ archives the Threads below it, and alpha\/kid is attached\. Close its TUI, then archive it\.$/,
+        /^Archiving alpha:\S+ archives the Threads below it, and alpha:kid is attached\. Close its TUI, then archive it\.$/,
       );
       expect((yield* regent.show(lead.id)).archivedAt).toBeNull();
     }).pipe(Effect.scoped),
@@ -403,7 +403,7 @@ describe("a dead responder fails its Request", () => {
       expect(lead.process.prompts[1]).toContain(`Your Request ${child.requestId}`);
       expect(lead.process.prompts[1]).toContain("failed");
       expect(lead.process.prompts[1]).toContain(
-        "alpha/worker lost its process 4 times within 5 minutes",
+        "alpha:worker lost its process 4 times within 5 minutes",
       );
       expect(lead.process.prompts[1]).toContain("Found the bug in parser.ts.");
       expect((yield* fixture.regent.request(child.requestId)).state).toBe("failed");
@@ -469,7 +469,7 @@ describe("a stop across a daemon crash", () => {
       const parent = yield* next.world.processOf(next.fake, lead.id);
       expect(parent.prompts).toHaveLength(1);
       expect(parent.prompts[0]).toContain("was cancelled.");
-      expect(parent.prompts[0]).toContain("Cancelled: the human stopped alpha/");
+      expect(parent.prompts[0]).toContain("Cancelled: the human stopped alpha:");
       expect(parent.prompts).toHaveLength(1);
       expect(next.fake.processes.filter((p) => p.spec.threadId === result.thread.id)).toHaveLength(
         0,

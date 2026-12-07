@@ -129,7 +129,7 @@ describe("the all wake policy", () => {
         `replied to your Request ${requestIds[0]} ("Task a."). Its Reply follows.]\nResult A.`,
       );
       expect(prompt).toContain(`Your Request ${requestIds[1]} to Thread "b" ("Task b.") failed.`);
-      expect(prompt).toContain("alpha/b was archived before it replied.");
+      expect(prompt).toContain("alpha:b was archived before it replied.");
       expect(prompt).toContain(`replied to your Request ${requestIds[2]}`);
       expect(prompt).toContain("Result C.");
       yield* piTurn(lead.process, "All in.");
@@ -470,11 +470,11 @@ describe("endings of an all batch from elsewhere", () => {
       expect(prompt).toContain(
         `Your Request ${requestIds[0]} to Thread "a" ("Task a.") was cancelled.`,
       );
-      expect(prompt).toContain("Cancelled: the human stopped alpha/a: Not needed.");
+      expect(prompt).toContain("Cancelled: the human stopped alpha:a: Not needed.");
       expect(prompt).toContain(
         `Your Request ${requestIds[1]} to Thread "b" ("Task b.") was cancelled.`,
       );
-      expect(prompt).toContain("Cancelled: alpha/top stopped alpha/b: Too slow.");
+      expect(prompt).toContain("Cancelled: alpha:top stopped alpha:b: Too slow.");
       expect(prompt).toContain("Result C.");
     }).pipe(Effect.scoped),
   );
@@ -515,7 +515,7 @@ describe("endings of an all batch from elsewhere", () => {
       expect(lead.process.prompts).toHaveLength(before + 1);
       const prompt = lead.process.prompts[before]!;
       expect(prompt).toContain(`Your batch ${batchId} is complete`);
-      expect(prompt).toContain("alpha/worker lost its process 4 times within 5 minutes");
+      expect(prompt).toContain("alpha:worker lost its process 4 times within 5 minutes");
       expect(prompt).toContain("Found the bug in parser.ts.");
       expect(prompt).toContain("Result A.");
     }).pipe(Effect.scoped),

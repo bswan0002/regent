@@ -103,17 +103,16 @@ import {
 } from "./shellIdentity.ts";
 
 /**
- * A Thread or project as typed, with the shell's `~` put back: unquoted, `~/name` and `~` reach
- * regent as `$HOME/name` and `$HOME`, which name no Thread or project (ADR-0016).
+ * A Thread or project as typed, with the shell's `~` put back: unquoted, `~` reaches regent as
+ * `$HOME`, which `--project` reads as no project (ADR-0016). `~/name` was the address of a Thread
+ * outside any project before #750; put back, the resolver refuses it and names `:name`.
  */
 const unexpandHome = (env: ShellEnv, value: string): string => {
   const home = env["HOME"];
   if (home === undefined || home === "") return value;
   if (value === home) return NO_PROJECT;
   const rest = value.startsWith(`${home}/`) ? value.slice(home.length + 1) : "";
-  return rest !== "" && !rest.includes("/")
-    ? qualifiedName({ project: NO_PROJECT, name: rest })
-    : value;
+  return rest !== "" ? `${NO_PROJECT}/${rest}` : value;
 };
 
 /** Read through `scopeOf` or `threadRef`, which put back the shell's `~`. */
@@ -124,8 +123,17 @@ export const projectFlag = Flag.String("project").pipe(
 
 /** Read through `threadRef`, which puts back the shell's `~`. */
 export const threadArgument = Argument.String("thread").pipe(
-  Argument.withDescription("Thread name, project/name, ~/name for one outside any project, or id."),
+  Argument.withDescription("Thread name, project:name, :name for one outside any project, or id."),
 );
+
+/** `--branch` (#750): an isolated workspace's branch when it is not the Thread's name. */
+const branchFlag = (whose: string) =>
+  Flag.String("branch").pipe(
+    Flag.withDescription(
+      `${whose} isolated workspace branch, when it differs from the Thread's name, which is the branch otherwise. A branch that exists is checked out, unless a worktree has it, and Regent never deletes it; one that does not is made. Refused with shared isolation.`,
+    ),
+    Flag.optional,
+  );
 
 const rexBlockFlag = Flag.String("rex-block").pipe(
   Flag.withDescription(
@@ -510,6 +518,7 @@ const newCommand = Command.make("new", {
     ),
     Flag.optional,
   ),
+  branch: branchFlag("The Thread's"),
   attach: Flag.Boolean("attach").pipe(
     Flag.withDescription(
       "Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts headless, and its TUI joins it. From an agent's shell, only while the agent is attached itself; otherwise nothing is created. Off by default.",
@@ -541,6 +550,7 @@ const newCommand = Command.make("new", {
             permissionMode: Option.getOrUndefined(flags.permissionMode),
             role: Option.getOrUndefined(flags.role),
             isolation: Option.getOrUndefined(flags.isolation),
+            branch: Option.getOrUndefined(flags.branch),
             message,
             attach: flags.attach ? { origin, ...(flags.here ? { here: true } : {}) } : undefined,
           }),
@@ -1677,7 +1687,7 @@ const delegateCommand = Command.make("delegate", {
   project: projectFlag,
   targets: Flag.String("targets").pipe(
     Flag.withDescription(
-      'A JSON file (or - for stdin) listing targets in regent_delegate\'s shape: [{"task", "role", "name", "isolation", "overrides"}]. The flags and a single task are every target\'s defaults.',
+      'A JSON file (or - for stdin) listing targets in regent_delegate\'s shape: [{"task", "role", "name", "branch", "isolation", "overrides"}]. The flags and a single task are every target\'s defaults.',
     ),
     Flag.optional,
   ),
@@ -1695,7 +1705,7 @@ const delegateCommand = Command.make("delegate", {
   ),
   parent: Flag.String("parent").pipe(
     Flag.withDescription(
-      "A Thread to be the child's parent, in any project or none (name, project/name, ~/name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent.",
+      "A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent.",
     ),
     Flag.optional,
   ),
@@ -1711,6 +1721,7 @@ const delegateCommand = Command.make("delegate", {
     ),
     Flag.optional,
   ),
+  branch: branchFlag("With one target, the child's"),
   harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
     Flag.withDescription(
       "Harness. Defaults to the role's, else the creator's when it is the parent, else the project's.",
@@ -1784,6 +1795,7 @@ const delegateCommand = Command.make("delegate", {
           wake: Option.getOrUndefined(flags.wake),
           role: Option.getOrUndefined(flags.role),
           name: Option.getOrUndefined(flags.name),
+          branch: Option.getOrUndefined(flags.branch),
           isolation: Option.getOrUndefined(flags.isolation),
           overrides: {
             harness: Option.getOrUndefined(flags.harness),

@@ -27,7 +27,7 @@ const agent = (fixture: DelegateFixture, project: string, name: string) =>
 
 /** The notice `lead` gets when `impl` in alpha creates beta's `general-1` under it. */
 const NOTICE = (requestId: string) =>
-  `[regent: Thread "impl" in project "alpha" created your child "general-1" (Request ${requestId}). You are its parent, so its Reply comes to you, not to "alpha/impl". Nothing is needed from you until then.`;
+  `[regent: Thread "impl" in project "alpha" created your child "general-1" (Request ${requestId}). You are its parent, so its Reply comes to you, not to "alpha:impl". Nothing is needed from you until then.`;
 
 /** The Request id in a delegate tool reply. */
 const requestIdOf = (text: string) => /request_id: (\S+)/.exec(text)![1]!;
@@ -40,7 +40,7 @@ describe("the quiet notice to a named parent", () => {
       const impl = yield* agent(fixture, "alpha", "impl");
       const before = yield* fixture.regent.show(lead.thread.id);
 
-      const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
+      const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta:lead" });
       expect(reply.isError, reply.text).toBe(false);
       const requestId = requestIdOf(reply.text);
       yield* fixture.world.drain();
@@ -53,7 +53,7 @@ describe("the quiet notice to a named parent", () => {
       });
 
       // The child's Reply wakes the parent, and the notice comes with it.
-      const child = yield* fixture.regent.show("beta/general-1");
+      const child = yield* fixture.regent.show("beta:general-1");
       const childProcess = yield* fixture.world.processOf(fixture.world.pi, child.id);
       yield* fixture.world.drain();
       expect(childProcess.prompts).toHaveLength(1);
@@ -82,7 +82,7 @@ describe("the quiet notice to a named parent", () => {
       yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       yield* lead.process.startTurn;
-      const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
+      const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta:lead" });
       expect(reply.isError, reply.text).toBe(false);
       yield* lead.process.endTurn("completed", "Kept going.");
       yield* lead.process.handled;
@@ -105,7 +105,7 @@ describe("the quiet notice to a named parent", () => {
         const fixture = yield* setupDelegate({ projects: { beta: BETA } });
         const lead = yield* agent(fixture, "beta", "lead");
         const impl = yield* agent(fixture, "alpha", "impl");
-        const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
+        const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta:lead" });
         expect(reply.isError, reply.text).toBe(false);
 
         // A steer could arrive after the turn ended and run as a turn of its own.
@@ -129,7 +129,7 @@ describe("the quiet notice to a named parent", () => {
       const lead = yield* agent(fixture, "beta", "lead");
       const impl = yield* agent(fixture, "alpha", "impl");
       const reply = yield* impl.link.delegate({
-        parent: "beta/lead",
+        parent: "beta:lead",
         targets: [
           { task: "Part one.", name: "one" },
           { task: "Part two.", name: "two" },
@@ -144,7 +144,7 @@ describe("the quiet notice to a named parent", () => {
       yield* fixture.world.drain();
       expect(lead.process.prompts).toHaveLength(2);
       expect(lead.process.prompts[1]).toContain(
-        `[regent: Thread "impl" in project "alpha" created 2 children under you, in batch ${batchId}. You are their parent, so their Replies come to you, once all 2 have ended, not to "alpha/impl". Nothing is needed from you until then. Their tasks follow.]`,
+        `[regent: Thread "impl" in project "alpha" created 2 children under you, in batch ${batchId}. You are their parent, so their Replies come to you, once all 2 have ended, not to "alpha:impl". Nothing is needed from you until then. Their tasks follow.]`,
       );
       expect(lead.process.prompts[1]).toContain(`[1] "one" (Request ${first}):\nPart one.`);
       expect(lead.process.prompts[1]).toContain(`[2] "two" (Request ${second}):\nPart two.`);
@@ -180,7 +180,7 @@ describe("the quiet notice to a Claude parent", () => {
       yield* leadProcess.result({ outcome: "completed", promptRefs: leadProcess.promptRefs });
       yield* leadProcess.handled;
       const impl = yield* agent(fixture, "alpha", "impl");
-      const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta/lead" });
+      const reply = yield* impl.link.delegate({ task: "Fix the bug.", parent: "beta:lead" });
       expect(reply.isError, reply.text).toBe(false);
       yield* fixture.world.drain();
       expect(leadProcess.prompts).toHaveLength(1);

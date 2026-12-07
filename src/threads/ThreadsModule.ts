@@ -1,6 +1,6 @@
 /**
  * Projects and Thread identity (ticket #3): create, rename, and archive Threads, and read
- * them by `name`, `project/name`, or id.
+ * them by `name`, `project:name`, or id.
  *
  * t3code has no counterpart for unique names or name resolution (prior-art comment on #1,
  * section 5), so those follow #1's "Thread record". Archive follows t3code's order
@@ -190,12 +190,15 @@ import {
   type WakePolicy,
 } from "./operations.ts";
 import {
+  ADDRESS_SYNTAX,
+  branchProblem,
   didYouMean,
   inProject,
   isThreadId,
   nameProblem,
   nameSeenFrom,
   NO_PROJECT,
+  parseAddress,
   PermissionMode,
   qualifiedName,
   suggestionSuffix,
@@ -317,6 +320,9 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
   if (payload.targets !== undefined && list.length > 1 && payload.name !== undefined) {
     return { refused: "name names one child. Give each target its own name instead." };
   }
+  if (payload.targets !== undefined && list.length > 1 && payload.branch !== undefined) {
+    return { refused: "branch is one child's branch. Give each target its own branch instead." };
+  }
   const seen = new Map<string, number>();
   const targets = [];
   for (const [index, target] of list.entries()) {
@@ -341,6 +347,9 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
     targets.push({
       task,
       name: target.name ?? (list.length === 1 ? payload.name : undefined),
+      branch:
+        ("branch" in target ? target.branch : undefined) ??
+        (list.length === 1 ? payload.branch : undefined),
       role: target.role ?? payload.role,
       isolation: target.isolation ?? payload.isolation,
       overrides: { ...payload.overrides, ...target.overrides },
@@ -366,6 +375,8 @@ export const ThreadCreated = eventDefinition("thread.created", {
     parent: Schema.optionalKey(Schema.String),
     workspaceProvider: Schema.optionalKey(Schema.String),
     workspaceBranch: Schema.optionalKey(Schema.String),
+    /** The branch existed before, named by `--branch` (#750): Regent never deletes it. */
+    workspaceBranchExisted: Schema.optionalKey(Schema.Boolean),
     workspaceState: Schema.optionalKey(Schema.Literals(["creating", "ready"])),
     workspaceCheckouts: Schema.optionalKey(Schema.Array(Checkout)),
   }),
@@ -818,11 +829,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       : homeForNewThread(config, { project: parent.project });
 
   /**
-   * Resolves `ref` as an exact id, then `project/name`, then `name` in the current project
-   * (#1, "Thread record"). Names match live Threads only; ids match archived ones too.
-   * A miss fails with near names for the message; it never resolves to one. `~/name` names a
+   * Resolves `ref` as an exact id, then `project:name`, then `name` in the current project
+   * (#1, "Thread record"; #750). Names match live Threads only; ids match archived ones too.
+   * A miss fails with near names for the message; it never resolves to one. `:name` names a
    * Thread outside any project, and a caller outside any project finds a bare name there first
-   * (ADR-0016).
+   * (ADR-0016). The old `~/name` form is refused, and a missed bare name `project/name` whose
+   * first part is a project names the new form.
    */
   const resolve = Effect.fn("ThreadsModule.resolve")(function* (
     config: Config.LoadedConfig,
@@ -834,10 +846,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       if (row === undefined) return yield* reject(`No Thread has id ${ref}.`);
       return row;
     }
-    const slash = ref.indexOf("/");
-    if (slash !== -1) {
-      const project = ref.slice(0, slash);
-      const name = ref.slice(slash + 1);
+    const address = parseAddress(ref);
+    if ("problem" in address) return yield* reject(address.problem);
+    if (address.project !== undefined) {
+      const { project, name } = address;
       if (project !== NO_PROJECT) {
         const known = yield* knownProjects(config);
         if (!known.includes(project)) return yield* unknownProject(config, project);
@@ -851,6 +863,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         )}`,
       );
     }
+    // `project:name` was the address form before #750: name the new one when it misses.
+    const oldForm = Effect.gen(function* () {
+      const slash = ref.indexOf("/");
+      if (slash === -1) return "";
+      const project = ref.slice(0, slash);
+      const known = yield* knownProjects(config);
+      return known.includes(project)
+        ? ` If you meant Thread "${ref.slice(slash + 1)}" in project "${project}", address it as ${project}:${ref.slice(slash + 1)}. ${ADDRESS_SYNTAX}`
+        : "";
+    });
     const current = yield* currentProjectName(config, input);
     if (current !== undefined && current !== NO_PROJECT) {
       const rows = yield* liveInProject(current);
@@ -862,7 +884,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             ref,
             rows.map((candidate) => candidate.name),
           ),
-        )}`,
+        )}${yield* oldForm}`,
       );
     }
     const rows = yield* liveThreads;
@@ -881,7 +903,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           ref,
           rows.flatMap((candidate) => [candidate.name, qualifiedName(candidate)]),
         ),
-      )}`,
+      )}${yield* oldForm}`,
     );
   });
 
@@ -1120,6 +1142,27 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
+   * Why a Thread cannot get the branch it asked for (#750): a name git refuses, or a Thread that
+   * shares a directory, which has no workspace branch of its own. Undefined when it can.
+   */
+  const branchRefusal = (
+    branch: string | undefined,
+    planned: Planned,
+    project: Config.Project | undefined,
+  ): string | undefined => {
+    if (branch === undefined) return undefined;
+    const problem = branchProblem(branch);
+    if (problem !== undefined) return problem;
+    if (project === undefined) {
+      return `${NO_PROVIDER}, so it has no branch of its own. Leave branch out.`;
+    }
+    if (planned.isolation !== "isolated") {
+      return `A Thread with shared isolation works on its parent's branch, so branch ${branch} is for an isolated one. Ask for isolation isolated, or leave branch out.`;
+    }
+    return undefined;
+  };
+
+  /**
    * An isolated workspace for a planned child (#44, "workspace providers"): the project's
    * provider, a free branch, and each repo's start commit, read now; the workspace itself is made
    * by an effect (`workspaces.ts`). A `shared` provider leaves the child in the shared workspace.
@@ -1130,6 +1173,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     readonly planned: Planned;
     /** Branches this command plans for other new Threads. */
     readonly claimedBranches?: ReadonlyArray<string>;
+    /** The branch asked for, when not the Thread's name (#750). */
+    readonly branch?: string | undefined;
   }) {
     const { project, caller, planned } = input;
     const resolved = resolveWorkspaceSettings(project);
@@ -1140,6 +1185,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     }
     const settings = resolved.settings;
     if (settings.provider === "shared") {
+      if (input.branch !== undefined) {
+        return yield* reject(
+          `Project ${project.name} uses workspace_provider = "shared", so a Thread works on the project's own branch, and branch ${input.branch} cannot be checked out for it.`,
+        );
+      }
       return stillShared(
         planned,
         `Project ${project.name} uses workspace_provider = "shared", so the child shares this workspace.`,
@@ -1159,6 +1209,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       project,
       settings,
       thread: planned.created.name,
+      branch: input.branch,
       creatorCheckouts: project.repos.map(
         (repo) => creatorCheckouts.find((checkout) => checkout.repo === repo)?.path ?? repo,
       ),
@@ -1176,12 +1227,17 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       cwd: plan.suggestedPath,
       workspaceProvider: plan.provider,
       workspaceBranch: plan.branch,
+      ...(plan.branchExists === true ? { workspaceBranchExisted: true } : {}),
       workspaceState: "creating" as const,
     };
     const from =
       settings.base === undefined
         ? `${caller === undefined ? "the project's" : "your workspace's"} HEAD commit (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`
         : `${settings.base} (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`;
+    const note =
+      plan.branchExists === true
+        ? `It checks out the existing branch ${plan.branch}, which Regent will not delete.`
+        : `Its branch ${plan.branch} starts from ${from}. Uncommitted edits stay out of it.`;
     return {
       created,
       result: {
@@ -1202,7 +1258,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         provider: plan.provider,
         branch: plan.branch,
         state: "creating",
-        note: `Its branch ${plan.branch} starts from ${from}. Uncommitted edits stay out of it.`,
+        note,
       } satisfies DelegateWorkspace,
     };
   });
@@ -1243,12 +1299,19 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               `${NO_PROVIDER}, so it can only run in this directory. Leave isolation out, or ask for shared.`,
             );
           }
+          const refusal = branchRefusal(payload.branch, planned, home.project);
+          if (refusal !== undefined) return yield* reject(refusal);
           const isolated =
             planned.isolation !== "isolated"
               ? undefined
               : home.project === undefined
                 ? stillShared(planned, `${NO_PROVIDER}, so the Thread runs in this directory.`)
-                : yield* planIsolated({ project: home.project, caller, planned });
+                : yield* planIsolated({
+                    project: home.project,
+                    caller,
+                    planned,
+                    branch: payload.branch,
+                  });
           yield* stage([newEvent(ThreadCreated, isolated?.created ?? planned.created)]);
           return {
             effects: isolated?.effect === undefined ? [] : [isolated.effect],
@@ -1347,6 +1410,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   `${NO_PROVIDER}, so its child can only share its directory. Leave isolation out, or ask for shared.`,
                 );
               }
+              const refusal = branchRefusal(target.branch, planned, home.project);
+              if (refusal !== undefined) return yield* reject(refusal);
               const isolated =
                 planned.isolation !== "isolated"
                   ? undefined
@@ -1358,6 +1423,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                         caller: underParent === undefined ? caller : undefined,
                         planned,
                         claimedBranches,
+                        branch: target.branch,
                       });
               return { task: target.task, planned, isolated };
             });
@@ -1905,7 +1971,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               INSERT INTO threads (
                 thread_id, project, name, harness, model, permission_mode, cwd, created_at,
                 role, layout, launch, role_instructions, creator, parent, workspace_provider,
-                workspace_branch, workspace_state, workspace_checkouts
+                workspace_branch, workspace_branch_created, workspace_state, workspace_checkouts
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model ?? null}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
@@ -1913,7 +1979,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
                 ${created.instructions ?? null}, ${created.creator},
                 ${created.parent ?? null}, ${created.workspaceProvider ?? null},
-                ${created.workspaceBranch ?? null}, ${created.workspaceState ?? null},
+                ${created.workspaceBranch ?? null}, ${created.workspaceBranchExisted === true ? 0 : 1},
+                ${created.workspaceState ?? null},
                 ${created.workspaceCheckouts === undefined ? null : yield* encodeJson(created.workspaceCheckouts)}
               )
             `.pipe(

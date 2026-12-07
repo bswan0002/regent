@@ -82,7 +82,7 @@ describe("The path", () => {
       expect(result.outcome).toBe("woke");
       expect((yield* fixture.regent.show(target.id)).recentMessages[0]).toMatchObject({
         body: "From lead.",
-        sender: "alpha/lead",
+        sender: "alpha:lead",
       });
     }).pipe(Effect.scoped),
   );
@@ -251,7 +251,7 @@ describe("The send verb", () => {
       expect(thread.id).toBe(target.id);
       expect((yield* fixture.regent.show(target.id)).recentMessages[0]).toMatchObject({
         body: "From lead.",
-        sender: "alpha/lead",
+        sender: "alpha:lead",
       });
     }).pipe(Effect.scoped),
   );
@@ -279,7 +279,7 @@ describe("The send verb", () => {
         _tag: "AmbiguousThread",
         reference: "dev",
         message:
-          '"dev" names a Thread in more than one project: alpha/dev, beta/dev. Use project/name.',
+          '"dev" names a Thread in more than one project: alpha:dev, beta:dev. Use project:name.',
       });
     }).pipe(Effect.scoped),
   );
@@ -375,13 +375,13 @@ describe("The stop verb", () => {
       yield* verbs.delegate({ task: "Work.", name: "kid" });
       const asLead = yield* verbs.stop({ thread: { ref: "kid" }, reason: "Not needed." });
       expect(asLead.thread.name).toBe("kid");
-      expect(asLead.stopped.stopped.map((stopped) => stopped.thread)).toEqual(["alpha/kid"]);
+      expect(asLead.stopped.stopped.map((stopped) => stopped.thread)).toEqual(["alpha:kid"]);
       expect(asLead.stopped.cancelled).toHaveLength(1);
 
       const asHuman = yield* fixture.world.verbs.human.stop({
         thread: { ref: "lead", where: { project: "alpha" } },
       });
-      expect(asHuman.stopped.stopped.map((stopped) => stopped.thread)).toContain("alpha/lead");
+      expect(asHuman.stopped.stopped.map((stopped) => stopped.thread)).toContain("alpha:lead");
     }).pipe(Effect.scoped),
   );
 
@@ -518,7 +518,7 @@ describe("The create verb", () => {
         message: expect.stringMatching(/has no harness session yet/),
       });
       // The Thread was made; only its attach failed.
-      expect((yield* world.regent.show("alpha/bare")).name).toBe("bare");
+      expect((yield* world.regent.show("alpha:bare")).name).toBe("bare");
     }).pipe(Effect.scoped),
   );
 });
@@ -656,7 +656,7 @@ describe("The requests verbs", () => {
         name: "x",
       });
       const own = yield* verbs.listRequests();
-      expect(own.requests.map((request) => request.responder)).toEqual(["alpha/kid"]);
+      expect(own.requests.map((request) => request.responder)).toEqual(["alpha:kid"]);
       const all = yield* fixture.world.verbs.human.listRequests({ all: true });
       expect(all.requests).toHaveLength(2);
       const requestId = "requestId" in delegated ? delegated.requestId : "";

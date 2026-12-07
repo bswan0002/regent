@@ -2,7 +2,7 @@
  * A project's workspace settings: the user's project file, then the project root's `.regent.toml` for
  * the keys the user left unset (#44, "workspace providers"; ADR-0011).
  *
- * A `.regent.toml` may choose the provider, the preset, the branch prefix, and the base. It may
+ * A `.regent.toml` may choose the provider, the preset, and the base. It may
  * never define `create`, `remove`, `restore`, or any other command: those live only in the user's config
  * directory, so cloning a repo can never make regent run its code. A command key there is a
  * config error, as is any unknown key. t3code reads its `worktreeLayout` commands from the
@@ -18,11 +18,9 @@ import * as Config from "../config/Config.ts";
 
 const REPO_FILE = ".regent.toml";
 
-/** The default branch prefix: branches are `regent/<thread-name>`. */
-export const DEFAULT_BRANCH_PREFIX = "regent";
-
 /**
  * The commands the `wt` preset runs (#44): wt chooses the path from the user's own template.
+ * Create checks out a branch that exists, one `--branch` named (#750), and makes any other.
  * Remove names the worktree by path, so a checkout whose branch was deleted is still removed
  * (#510). Forced, it leaves out `--force-delete`, which would delete whatever branch is checked
  * out there: Regent deletes the workspace's own branch itself. Restore runs, in the workspace
@@ -35,7 +33,7 @@ export const DEFAULT_BRANCH_PREFIX = "regent";
  */
 const WT_PRESET = {
   create:
-    'wt switch --create "$REGENT_WORKSPACE_BRANCH" --base "$REGENT_WORKSPACE_BASE" --no-cd --yes --format json',
+    'if [ -n "$REGENT_WORKSPACE_BRANCH_EXISTS" ]; then wt switch "$REGENT_WORKSPACE_BRANCH" --no-cd --yes --format json; else wt switch --create "$REGENT_WORKSPACE_BRANCH" --base "$REGENT_WORKSPACE_BASE" --no-cd --yes --format json; fi',
   remove: 'wt remove "$REGENT_WORKSPACE_PATH" --foreground --yes',
   forceRemove: 'wt remove "$REGENT_WORKSPACE_PATH" --foreground --yes --force',
   restore: "wt hook pre-start --yes && wt hook post-start --yes",
@@ -45,7 +43,6 @@ export type WorkspaceSettings =
   | { readonly provider: "shared" }
   | {
       readonly provider: "git-worktree";
-      readonly branchPrefix: string;
       readonly base: string | undefined;
     }
   | {
@@ -57,7 +54,6 @@ export type WorkspaceSettings =
       readonly forceRemove: string | undefined;
       /** What runs in a workspace `regent unarchive` made again (#584); nothing when unset. */
       readonly restore: string | undefined;
-      readonly branchPrefix: string;
       readonly base: string | undefined;
     };
 
@@ -114,9 +110,6 @@ const readRepoFile = (
     keys: {
       ...(value.workspace_provider === undefined ? {} : { provider: value.workspace_provider }),
       ...(value.workspace?.preset === undefined ? {} : { preset: value.workspace.preset }),
-      ...(value.workspace?.branch_prefix === undefined
-        ? {}
-        : { branchPrefix: value.workspace.branch_prefix }),
       ...(value.workspace?.base === undefined ? {} : { base: value.workspace.base }),
     },
   };
@@ -143,7 +136,6 @@ export const resolveWorkspaceSettings = (
     repo.keys.provider ??
     (repo.keys.preset !== undefined ? "command" : "git-worktree");
   const preset = human.preset ?? (human.create === undefined ? repo.keys.preset : undefined);
-  const branchPrefix = human.branchPrefix ?? repo.keys.branchPrefix ?? DEFAULT_BRANCH_PREFIX;
   const base = human.base ?? repo.keys.base;
   const fileProblem = (key: string, problem: string) => ({
     problem: Config.formatProblem({ file: project.file, key, problem }),
@@ -158,7 +150,7 @@ export const resolveWorkspaceSettings = (
           'create, remove, and restore are for workspace_provider = "command"; git-worktree runs git itself',
         );
       }
-      return { settings: { provider, branchPrefix, base } };
+      return { settings: { provider, base } };
     case "command": {
       if (preset !== undefined) {
         if (humanCommands) {
@@ -173,7 +165,7 @@ export const resolveWorkspaceSettings = (
             `the ${preset} preset supports single-repo projects only, and this one has ${project.repos.length} repos. Write create and remove commands instead`,
           );
         }
-        return { settings: { provider, preset, ...WT_PRESET, branchPrefix, base } };
+        return { settings: { provider, preset, ...WT_PRESET, base } };
       }
       if (human.create === undefined || human.remove === undefined) {
         return fileProblem(
@@ -189,7 +181,6 @@ export const resolveWorkspaceSettings = (
           remove: human.remove,
           forceRemove: undefined,
           restore: human.restore,
-          branchPrefix,
           base,
         },
       };

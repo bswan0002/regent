@@ -141,9 +141,15 @@ type WorkspaceProviderName = typeof WorkspaceProviderName.Type;
 export const WorkspacePreset = Schema.Literals(["wt"]);
 export type WorkspacePreset = typeof WorkspacePreset.Type;
 
-/** A branch prefix: git ref name segments, no leading or trailing slash. */
-const BranchPrefix = Schema.String.check(
-  Schema.isPattern(/^[A-Za-z0-9][A-Za-z0-9._-]*(\/[A-Za-z0-9][A-Za-z0-9._-]*)*$/),
+/**
+ * `branch_prefix`, which #750 removed: an isolated workspace's branch is its Thread's name. A
+ * file that still sets it fails and says so, rather than reading as an unknown key.
+ */
+const GoneBranchPrefix = Schema.Unknown.check(
+  Schema.makeFilter(
+    () =>
+      "branch_prefix is gone: an isolated workspace's branch is its Thread's name. Remove the key, and name a Thread after the branch you want, such as feat/login.",
+  ),
 );
 
 /** A project file's `[workspace]` table. */
@@ -155,7 +161,7 @@ const WorkspaceTable = Schema.Struct({
   remove: Schema.optionalKey(NonEmptyString),
   /** A shell command that sets up a workspace `regent unarchive` made again at its old path. */
   restore: Schema.optionalKey(NonEmptyString),
-  branch_prefix: Schema.optionalKey(BranchPrefix),
+  branch_prefix: Schema.optionalKey(GoneBranchPrefix),
   /** The ref an isolated workspace starts from, instead of its creator's HEAD. */
   base: Schema.optionalKey(NonEmptyString),
 });
@@ -166,7 +172,7 @@ export const RepoFile = Schema.Struct({
   workspace: Schema.optionalKey(
     Schema.Struct({
       preset: Schema.optionalKey(WorkspacePreset),
-      branch_prefix: Schema.optionalKey(BranchPrefix),
+      branch_prefix: Schema.optionalKey(GoneBranchPrefix),
       base: Schema.optionalKey(NonEmptyString),
     }),
   ),
@@ -179,7 +185,6 @@ export interface WorkspaceKeys {
   readonly create?: string;
   readonly remove?: string;
   readonly restore?: string;
-  readonly branchPrefix?: string;
   readonly base?: string;
 }
 
@@ -477,9 +482,6 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
       ...(value.workspace?.create === undefined ? {} : { create: value.workspace.create }),
       ...(value.workspace?.remove === undefined ? {} : { remove: value.workspace.remove }),
       ...(value.workspace?.restore === undefined ? {} : { restore: value.workspace.restore }),
-      ...(value.workspace?.branch_prefix === undefined
-        ? {}
-        : { branchPrefix: value.workspace.branch_prefix }),
       ...(value.workspace?.base === undefined ? {} : { base: value.workspace.base }),
     },
   };

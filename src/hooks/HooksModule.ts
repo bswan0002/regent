@@ -123,7 +123,7 @@ const HookRunPayload = Schema.Struct({
   chain: Schema.Array(Schema.String),
   /** The permission mode capping the Threads it creates; absent when the user caused the event. */
   cap: Schema.optionalKey(PermissionMode),
-  /** `project/name`, or `regent` for an event about no Thread. */
+  /** `project:name`, or `regent` for an event about no Thread. */
   label: Schema.String,
   requestId: Schema.optionalKey(Schema.String),
   attention: Schema.optionalKey(Schema.Unknown),
