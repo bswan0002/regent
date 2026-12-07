@@ -501,7 +501,7 @@ describe("regent doctor", () => {
       expect(check(yield* runDoctor(machine.host), "rex")).toMatchObject({
         status: "fail",
         summary: expect.stringMatching(
-          /^Rex is too old for regent: the rex CLI is 0\.1\.0-preview\.22, older than 1\.0\.0\./,
+          /^Rex is too old for regent: the rex CLI is 0\.1\.0-preview\.22, older than 0\.1\.0-preview\.25\./,
         ),
         fix: expect.stringContaining("Upgrade Rex (the app and its server) to 1.0.0 or later"),
       });

@@ -370,6 +370,11 @@ describe("the Rex layout", () => {
         `echo 'Error: session target "block:gone" not found: no open block has ID "block:gone"' >&2; exit 3`,
       );
       expect(yield* makeRexLayout({ rex: missing }).blockOpen("block:gone")).toBe(false);
+      const blockScoped = scriptRex(
+        dir,
+        `echo 'Error: block target "block:gone" not found: session scope: no open block has ID "block:gone"' >&2; exit 3`,
+      );
+      expect(yield* makeRexLayout({ rex: blockScoped }).blockOpen("block:gone")).toBe(false);
 
       // Rex 0.1.0-preview.22, which takes no block ID as a session: not a close.
       const old = scriptRex(
@@ -399,7 +404,7 @@ describe("the Rex layout", () => {
         makeRexLayout({ rex: versions("0.1.0-preview.22", "1.0.1") }).supported,
       );
       expect(oldCli.detail).toMatch(
-        /^Rex is too old for regent: the rex CLI is 0\.1\.0-preview\.22, older than 1\.0\.0\..*Upgrade Rex \(the app and its server\)/,
+        /^Rex is too old for regent: the rex CLI is 0\.1\.0-preview\.22, older than 0\.1\.0-preview\.25\..*Upgrade Rex \(the app and its server\)/,
       );
       const oldServer = yield* Effect.flip(
         makeRexLayout({ rex: versions("1.0.1", "0.1.0-preview.24") }).supported,
@@ -408,7 +413,8 @@ describe("the Rex layout", () => {
         "the Rex server is 0.1.0-preview.24, older than 0.1.0-preview.25",
       );
 
-      const layout = makeRexLayout({ rex: versions("1.0.1", "0.1.0-preview.25") });
+      // The CLI a preview.25 server bundle ships, which a daemon with no `rex` on PATH runs.
+      const layout = makeRexLayout({ rex: versions("0.1.0-preview.25", "0.1.0-preview.25") });
       NodeFS.rmSync(NodePath.join(dir, "calls"));
       yield* layout.supported;
       yield* layout.supported;

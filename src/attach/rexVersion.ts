@@ -4,18 +4,19 @@
  * ("is a block ID, not a session"), so every attach watch read the TUI's open block as closed and
  * closed it. `regent doctor` and attach both check these floors, and say how to upgrade.
  *
- * The CLI floor is 1.0.0, the first release that resolves a block ID as a session target here:
- * no changelog pins an earlier one. The server floor is the oldest server seen serving that with
- * a 1.0 CLI, 0.1.0-preview.25: the `rex` CLI resolves the block, and a server keeps the version
- * it started with until it restarts, so a server older than the app is common.
+ * Both floors are 0.1.0-preview.25, the oldest Rex seen resolving a block ID as a session target:
+ * the live suite passed on its server and on the `rex` CLI its server bundle ships, which is the
+ * one a Rex pane's `REX_BIN_DIR` names and a daemon with no `rex` on PATH runs. No changelog pins
+ * an earlier one. A server keeps the version it started with until it restarts, so a server older
+ * than the app is common.
  */
 import * as Schema from "effect/Schema";
 import { compareVersions } from "../version.ts";
 
-const REX_MIN_CLI = "1.0.0";
+const REX_MIN_CLI = "0.1.0-preview.25";
 const REX_MIN_SERVER = "0.1.0-preview.25";
 
-export const REX_UPGRADE_FIX = `Upgrade Rex (the app and its server) to ${REX_MIN_CLI} or later. A Rex server runs the version it started with: once the app is upgraded, restart the server (\`rex server stop\`, then open the Rex app).`;
+export const REX_UPGRADE_FIX = `Upgrade Rex (the app and its server) to 1.0.0 or later. A Rex server runs the version it started with: once the app is upgraded, restart the server (\`rex server stop\`, then open the Rex app).`;
 
 /** The version `rex version` prints on its first line, `rex 1.0.1`. */
 export const rexCliVersion = (output: string): string | undefined =>

@@ -138,10 +138,12 @@ const COMMAND_TIMEOUT_MS = 30_000;
 /** `rex` exits with this code, and says "not found", when no open block or session has a target. */
 const REX_NOT_FOUND = 3;
 /**
- * What `rex` says when no open block has `block`'s ID. Only this is a closed block: an old Rex also
- * exits 3, "not found", for a block ID it will not take as a session (#755).
+ * What `rex` says when no open block has `block`'s ID, whichever target it names first: Rex 1.0.1
+ * prints `session target "<b>" not found: no open block has ID "<b>"` for `-s`, and `block target
+ * "<b>" not found: session scope: no open block has ID "<b>"` for `-b`. Only this is a closed
+ * block: an old Rex also exits 3, "not found", for a block ID it will not take as a session (#755).
  */
-const noOpenBlock = (block: string) => `not found: no open block has ID ${JSON.stringify(block)}`;
+const noOpenBlock = (block: string) => `no open block has ID ${JSON.stringify(block)}`;
 /** Peek's floating layer, as `[x, y, w, h]` fractions of its window. */
 const PEEK_BOUNDS = [0.05, 0.05, 0.9, 0.9];
 const OUTPUT_TAIL_CHARS = 2_000;
