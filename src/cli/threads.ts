@@ -69,6 +69,7 @@ import {
   type DetachRequestResult,
   whereTuiOpens,
 } from "../attach/operations.ts";
+import type { LayoutFailed, RexTooOld } from "../attach/Layout.ts";
 import { attachHere } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import {
@@ -289,18 +290,30 @@ const textOrStdin = Effect.fn("cli/threads.textOrStdin")(function* (text: string
 const checkDryRun = (
   here: boolean,
   dryRun: boolean,
-): Effect.Effect<void, DryRunWithHere | AgentShellRefused, CliHost> =>
+): Effect.Effect<void, DryRunWithHere | AgentShellRefused | LayoutFailed | RexTooOld, CliHost> =>
   here && dryRun ? Effect.fail(new DryRunWithHere()) : refuseHereInAgentShell(here);
 
-/** `--here` runs a TUI in this terminal, which must not be an agent's tool call. */
+/**
+ * `--here` runs a TUI in this terminal, which must not be an agent's tool call. In a Rex block, the
+ * daemon's watch asks Rex whether the block is open, which an old Rex cannot answer, so an old Rex
+ * is refused before any attach starts (#755). A layout's attach is checked by the daemon.
+ */
 const refuseHereInAgentShell = (here: boolean) =>
-  here ? requireHuman("run a Thread's TUI with --here") : Effect.void;
+  here
+    ? requireHuman("run a Thread's TUI with --here").pipe(
+        Effect.andThen(
+          CliHost.use(({ env, rex }) =>
+            ownBlock(env) === undefined ? Effect.void : rex.supported,
+          ),
+        ),
+      )
+    : Effect.void;
 
 /** `regent new`'s `--here`: it needs `--attach`, and the user's shell. */
 const checkHere = (
   here: boolean,
   attach: boolean,
-): Effect.Effect<void, HereNeedsAttach | AgentShellRefused, CliHost> =>
+): Effect.Effect<void, HereNeedsAttach | AgentShellRefused | LayoutFailed | RexTooOld, CliHost> =>
   here && !attach ? Effect.fail(new HereNeedsAttach()) : refuseHereInAgentShell(here);
 
 /**

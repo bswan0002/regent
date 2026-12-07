@@ -26,8 +26,11 @@ export interface CliHostShape {
    * says so only when written to. A command that runs until stopped, `list --watch`, ends here.
    */
   readonly stdoutClosed: Effect.Effect<void>;
-  /** Rex, for what only it knows: whether a block an attached Thread's TUI runs in is open. */
-  readonly rex: Pick<LayoutExecutor, "blockOpen">;
+  /**
+   * Rex, for what only it knows: whether a block an attached Thread's TUI runs in is open, and
+   * whether it is new enough to say (#755).
+   */
+  readonly rex: Pick<LayoutExecutor, "blockOpen" | "supported">;
 }
 
 export class CliHost extends Context.Service<CliHost, CliHostShape>()("regent/cli/CliHost") {}
@@ -48,12 +51,18 @@ export const make = (
   stdoutClosed: host.stdoutClosed ?? Effect.never,
   rex: host.rex ?? {
     blockOpen: Effect.fn("CliHost.rex.blockOpen")(function* (block) {
-      const rex = rexCommand(hostRexSearch(host.env, yield* HostProcess.Platform));
-      return yield* makeRexLayout({ rex }).blockOpen(block);
+      return yield* (yield* hostRex(host.env)).blockOpen(block);
     }),
+    supported: Effect.flatMap(hostRex(host.env), (rex) => rex.supported),
   },
   paths: statePaths(defaultStateDir(host.env)),
 });
+
+/** The Rex the daemon would find from `env` (`rexCommand`). */
+const hostRex = (env: CliHostShape["env"]) =>
+  Effect.map(HostProcess.Platform, (platform) =>
+    makeRexLayout({ rex: rexCommand(hostRexSearch(env, platform)) }),
+  );
 
 /** Fails with `AgentShellRefused` outside the user's own shell, saying only they can do `what`. */
 export const requireHuman = (what: string) =>

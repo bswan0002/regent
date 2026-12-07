@@ -27,6 +27,12 @@ import * as Option from "effect/Option";
 import packageJson from "../../package.json" with { type: "json" };
 import { describeBuild, orderBuilds } from "../buildIdentity.ts";
 import { findRex } from "../attach/rexInstall.ts";
+import {
+  REX_UPGRADE_FIX,
+  rexCliVersion,
+  rexServerVersion,
+  rexTooOld,
+} from "../attach/rexVersion.ts";
 import * as Connection from "../client/Connection.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import * as Config from "../config/Config.ts";
@@ -138,21 +144,41 @@ const rexCheck = Effect.fn("doctor.rexCheck")(function* (host: DoctorHost, where
       fix: "Run `rex version` to see what is wrong.",
     } satisfies Check;
   }
-  const version = /^rex\s+(\S+)/m.exec(run.output)?.[1] ?? run.output.trim().split("\n")[0];
+  const cli = rexCliVersion(run.output);
+  const version = cli ?? run.output.trim().split("\n")[0];
+  const tooOld = (server?: string) => {
+    const old = rexTooOld({ cli, server });
+    return old === undefined
+      ? undefined
+      : ({ id: "rex", status: "fail", summary: old, fix: REX_UPGRADE_FIX } satisfies Check);
+  };
+  const oldCli = tooOld();
+  if (oldCli !== undefined) return oldCli;
   // `--autostart=false`: doctor reports a stopped server; it does not start one.
-  const server = yield* runCommand(probe, found.path, ["ls", "-q", "--autostart=false"]);
-  if (server._tag !== "Ran" || server.code !== 0) {
+  const reachable = yield* runCommand(probe, found.path, ["ls", "-q", "--autostart=false"]);
+  if (reachable._tag !== "Ran" || reachable.code !== 0) {
     return {
       id: "rex",
       status: "warn",
-      summary: `Rex ${version} is installed, but its server is not reachable (${server._tag === "Missing" ? "rex is gone" : describeRunFailure("rex ls", server)}). Attach fails until it runs.`,
+      summary: `Rex ${version} is installed, but its server is not reachable (${reachable._tag === "Missing" ? "rex is gone" : describeRunFailure("rex ls", reachable)}). Attach fails until it runs.`,
       fix: "Open the Rex app, or run `rex ls` to start its server.",
     } satisfies Check;
   }
+  // The server's own version (#755): one started before an upgrade runs the old Rex.
+  const status = yield* runCommand(probe, found.path, [
+    "server",
+    "status",
+    "--json",
+    "--autostart=false",
+  ]);
+  const server =
+    status._tag === "Ran" && status.code === 0 ? rexServerVersion(status.output) : undefined;
+  const oldServer = tooOld(server);
+  if (oldServer !== undefined) return oldServer;
   return {
     id: "rex",
     status: "ok",
-    summary: `Rex ${version} (${found.path}), on ${where.name}, server reachable.`,
+    summary: `Rex ${version} (${found.path}), on ${where.name}, server reachable${server === undefined ? "" : `, at ${server}`}.`,
   } satisfies Check;
 });
 

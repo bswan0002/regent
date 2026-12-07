@@ -64,6 +64,49 @@ describe("an attach whose layout fails", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("refuses an attach on a Rex too old to say whether its block is open (#755)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const {
+        idleThread,
+        world: { layout, regent, drain },
+      } = fixture;
+      const { thread } = yield* idleThread;
+      layout.rexTooOld = "Rex is too old for regent: the Rex server is 0.1.0-preview.22.";
+      const failed = yield* makeCli(fixture.world).run(["attach", thread.id]);
+      expect(failed.code).toBe(1);
+      expect(failed.stderr).toMatch(
+        /^regent: alpha:pi-1's TUI did not open: Rex is too old for regent: the Rex server is 0\.1\.0-preview\.22\.\. Run `regent doctor`/,
+      );
+      // No layout ran, so no TUI started for the watch to close.
+      expect(layout.opens).toEqual([]);
+      yield* drain();
+      expect((yield* regent.show(thread.id)).mode).toBe("headless");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses `--here` in a Rex block on a Rex too old, before attaching (#755)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const {
+        idleThread,
+        world: { layout, regent, drain },
+      } = fixture;
+      const { thread } = yield* idleThread;
+      layout.rexTooOld = "Rex is too old for regent: the rex CLI is 0.1.0-preview.22.";
+      const failed = yield* makeCli(fixture.world).run(["attach", thread.id, "--here"], {
+        rex: layout.layout,
+        env: { REX_BLOCK: "block:test" },
+      });
+      expect(failed).toMatchObject({
+        code: 1,
+        stderr: "regent: Rex is too old for regent: the rex CLI is 0.1.0-preview.22.\n",
+      });
+      yield* drain();
+      expect(yield* regent.show(thread.id)).toMatchObject({ mode: "headless", attach: null });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("lets `regent attach` exit 0 once the layout has opened the pane", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();

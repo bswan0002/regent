@@ -13,9 +13,20 @@ import type { AttachmentRow } from "./phase.ts";
 export const AttachEnded = eventDefinition("attach.ended", {
   payload: Schema.Struct({ detail: Schema.String, attach: EndedAttach }),
 });
-/** `regent detach`, or an archive (#513), asked the wrapper to close the TUI. */
+/**
+ * `regent detach`, an archive (#513), or the watch that saw the TUI's Rex block closed (#755)
+ * asked the wrapper to close the TUI.
+ */
 export const AttachClosing = eventDefinition("attach.closing", {
   payload: Schema.Struct({ requestedBy: RequestedBy, hook: Schema.optionalKey(HookPrincipal) }),
+});
+
+/**
+ * Rex could not say whether an attached TUI's block is open (#755), so a close in the Rex app goes
+ * unseen until the TUI's own exit. The watch records the first such failure and goes on.
+ */
+export const AttachWatchFailed = eventDefinition("attach.watch-failed", {
+  payload: Schema.Struct({ detail: Schema.String }),
 });
 
 const PrincipalJson = Schema.fromJsonString(HookPrincipal);
