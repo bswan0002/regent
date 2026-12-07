@@ -106,16 +106,20 @@ describe("regent new outside every project's directories", () => {
       const { fixture, outside } = yield* setup({ git: true });
       const worktree = NodePath.join(outside("wt"), "alpha.feature");
       gitIn(fixture.alpha, "worktree", "add", "-q", "-b", "feature", worktree);
-      const created = (yield* fixture.world.verbs.human.create({ where: { cwd: worktree } }))
-        .thread;
-      expect(created).toMatchObject({ project: "alpha" });
       const sub = NodePath.join(worktree, "sub");
       NodeFS.mkdirSync(sub);
+      // A shared Thread there would run in alpha's root, so it is refused (#756).
       expect(
-        (yield* fixture.world.verbs.human.create({ where: { cwd: sub } })).thread,
+        yield* rejected(fixture.world.verbs.human.create({ where: { cwd: sub } })),
       ).toMatchObject({
-        project: "alpha",
+        error: { message: expect.stringContaining("is a worktree of project alpha") },
       });
+      const created = (yield* fixture.world.verbs.human.create({
+        where: { cwd: sub },
+        isolation: "isolated",
+        branch: "feature",
+      })).thread;
+      expect(created).toMatchObject({ project: "alpha" });
       // A disabled project still claims its worktrees, so the command is refused, not widened.
       const file = NodePath.join(fixture.world.configDir, "projects", "alpha.toml");
       const valid = NodeFS.readFileSync(file, "utf8");
