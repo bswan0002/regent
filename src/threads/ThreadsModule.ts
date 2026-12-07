@@ -863,7 +863,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         )}`,
       );
     }
-    // `project:name` was the address form before #750: name the new one when it misses.
+    // `project/name` was the address form before #750: name the new one when it misses.
     const oldForm = Effect.gen(function* () {
       const slash = ref.indexOf("/");
       if (slash === -1) return "";

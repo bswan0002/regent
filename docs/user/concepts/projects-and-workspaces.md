@@ -35,11 +35,11 @@ The Thread's role chooses. `--isolation` on `regent new` or `regent delegate` ov
 
 The project's workspace provider decides how an isolated workspace is made. Set it with `workspace_provider` in the project file, or in a repo's `.regent.toml`:
 
-| Provider                     | What an isolated workspace is                                                                                                   |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `git-worktree` (the default) | A git worktree of each repo, on a new branch from the latest commit of the Thread that created it, or from the project's `base` |
-| `command`                    | Whatever your own `create` and `remove` commands make. `preset = "wt"` uses Worktrunk (`wt`)                                    |
-| `shared`                     | No isolation: every Thread shares the workspace                                                                                 |
+| Provider                     | What an isolated workspace is                                                                                                               |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `git-worktree` (the default) | A git worktree of each repo, on the Thread's branch, new from the latest commit of the Thread that created it, or from the project's `base` |
+| `command`                    | Whatever your own `create` and `remove` commands make. `preset = "wt"` uses Worktrunk (`wt`)                                                |
+| `shared`                     | No isolation: every Thread shares the workspace                                                                                             |
 
 ## When a workspace is made and removed
 
@@ -49,14 +49,14 @@ Archiving a Thread removes its isolated workspace only if nothing would be lost:
 
 ## What you can do
 
-| To                                     | Run                                           |
-| -------------------------------------- | --------------------------------------------- |
-| Act on a project from anywhere         | `regent <command> --project <name>`           |
-| Rename a project and move its Threads  | `regent project rename <name> <new-name>`     |
-| Remove a project once it's archived    | `regent project rm <name>`                    |
-| Give a child its own workspace         | `regent delegate --isolation isolated <task>` |
-| Work on a branch that already exists   | `regent new --branch <branch>`                |
-| Remove a workspace that archiving kept | `regent workspace rm <thread>`                |
-| Remove it even with unsaved work       | `regent workspace rm <thread> --force`        |
+| To                                     | Run                                                 |
+| -------------------------------------- | --------------------------------------------------- |
+| Act on a project from anywhere         | `regent <command> --project <name>`                 |
+| Rename a project and move its Threads  | `regent project rename <name> <new-name>`           |
+| Remove a project once it's archived    | `regent project rm <name>`                          |
+| Give a child its own workspace         | `regent delegate --isolation isolated <task>`       |
+| Work on a branch that already exists   | `regent new --isolation isolated --branch <branch>` |
+| Remove a workspace that archiving kept | `regent workspace rm <thread>`                      |
+| Remove it even with unsaved work       | `regent workspace rm <thread> --force`              |
 
 `--force` deletes uncommitted files and an unmerged branch Regent made for good.

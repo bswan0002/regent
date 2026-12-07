@@ -22,8 +22,9 @@ const REPO_FILE = ".regent.toml";
  * The commands the `wt` preset runs (#44): wt chooses the path from the user's own template.
  * Create checks out a branch that exists, one `--branch` named (#750), and makes any other.
  * Remove names the worktree by path, so a checkout whose branch was deleted is still removed
- * (#510). Forced, it leaves out `--force-delete`, which would delete whatever branch is checked
- * out there: Regent deletes the workspace's own branch itself. Restore runs, in the workspace
+ * (#510). It passes `--no-delete-branch`, since wt deletes a merged branch by default, and forced
+ * it leaves out `--force-delete`: Regent deletes the workspace's own branch itself, and only one it
+ * made (#750). Restore runs, in the workspace
  * `regent unarchive` made again with git (#584), the hooks `wt switch --create` runs for a new
  * worktree: pre-start, which blocks, then post-start, which wt runs in the background. The switch
  * hooks do not run: nothing switches. Worktrunk suggests the same `wt hook pre-start`, in the
@@ -34,8 +35,8 @@ const REPO_FILE = ".regent.toml";
 const WT_PRESET = {
   create:
     'if [ -n "$REGENT_WORKSPACE_BRANCH_EXISTS" ]; then wt switch "$REGENT_WORKSPACE_BRANCH" --no-cd --yes --format json; else wt switch --create "$REGENT_WORKSPACE_BRANCH" --base "$REGENT_WORKSPACE_BASE" --no-cd --yes --format json; fi',
-  remove: 'wt remove "$REGENT_WORKSPACE_PATH" --foreground --yes',
-  forceRemove: 'wt remove "$REGENT_WORKSPACE_PATH" --foreground --yes --force',
+  remove: 'wt remove "$REGENT_WORKSPACE_PATH" --foreground --yes --no-delete-branch',
+  forceRemove: 'wt remove "$REGENT_WORKSPACE_PATH" --foreground --yes --force --no-delete-branch',
   restore: "wt hook pre-start --yes && wt hook post-start --yes",
 } as const;
 

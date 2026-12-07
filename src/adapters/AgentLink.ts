@@ -18,7 +18,7 @@
  * actually delivered. Deviations: regent addresses a Thread by name within the sender's project
  * (or `project:name`), not by id; `human` is a recipient like any Thread, never offline; and the
  * link itself routes `human` to the user's inbox command, where t3code has a separate `send_to_user`
- * tool. A Thread named `human` stays reachable as `project/human`.
+ * tool. A Thread named `human` stays reachable as `project:human`.
  */
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import * as Clock from "effect/Clock";

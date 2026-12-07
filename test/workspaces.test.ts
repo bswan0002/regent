@@ -125,10 +125,16 @@ const fakeWt = (bin: string) =>
       'echo "$@" >> "$(dirname "$0")/wt.log"',
       'if [ "$1" = hook ]; then pwd -P >> "$(dirname "$0")/wt.log"; exit 0; fi',
       "root=$(git rev-parse --show-toplevel)",
-      'if [ "$1" = switch ]; then',
+      'if [ "$1" = switch ] && [ "$2" = --create ]; then',
       '  branch="$3"; base="$5"',
       '  path="$(dirname "$root")/wt/$(basename "$root").$(echo "$branch" | tr / -)"',
       '  git worktree add -q -b "$branch" "$path" "$base" >&2 || exit 1',
+      '  echo "✓ Created" >&2',
+      '  printf \'{"action":"created","branch":"%s","path":"%s"}\\n\' "$branch" "$path"',
+      'elif [ "$1" = switch ]; then',
+      '  branch="$2"',
+      '  path="$(dirname "$root")/wt/$(basename "$root").$(echo "$branch" | tr / -)"',
+      '  git worktree add -q "$path" "$branch" >&2 || exit 1',
       '  echo "✓ Created" >&2',
       '  printf \'{"action":"created","branch":"%s","path":"%s"}\\n\' "$branch" "$path"',
       "else",
@@ -143,6 +149,8 @@ const fakeWt = (bin: string) =>
       '    *--force*) git worktree remove --force "$path" || exit 1;;',
       '    *) git worktree remove "$path" || exit 1;;',
       "  esac",
+      "  # Like wt, it deletes a merged branch unless told to keep it.",
+      '  case "$*" in *--no-delete-branch*) ;; *) [ -z "$branch" ] || git branch -d "$branch" >/dev/null 2>&1;; esac',
       "fi",
     ].join("\n"),
   );
@@ -1181,12 +1189,40 @@ describe("the wt preset", () => {
         expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
         expect(NodeFS.readFileSync(NodePath.join(bin, "wt.log"), "utf8").split("\n")).toEqual([
           `switch --create impl --base ${head} --no-cd --yes --format json`,
-          `remove ${path} --foreground --yes --force`,
+          `remove ${path} --foreground --yes --force --no-delete-branch`,
           "",
         ]);
         expect(NodeFS.existsSync(path)).toBe(false);
         expect(branches(fixture.alpha)).toEqual(["main"]);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("checks out an existing --branch with wt switch, and wt remove keeps it (#750)", () =>
+    Effect.gen(function* () {
+      const bin = yield* tempStateDir;
+      fakeWt(bin);
+      fakeGit(bin, "2.47.1");
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: '[workspace]\npreset = "wt"\n',
+        workspaces: { commandEnv: { PATH: `${bin}:${TEST_PATH}` } },
+      });
+      gitIn(fixture.alpha, "branch", "feat/existing");
+      const { settled } = yield* delegateIsolated(fixture, {
+        name: "impl",
+        branch: "feat/existing",
+      });
+      expect(settled).toMatchObject({ state: "ready", branch: "feat/existing" });
+      // Clean and merged: the archive removes it, and neither wt nor Regent deletes the branch.
+      yield* fixture.world.regent.archive(settled.threadId);
+      expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
+      expect(NodeFS.readFileSync(NodePath.join(bin, "wt.log"), "utf8").split("\n")).toEqual([
+        "switch feat/existing --no-cd --yes --format json",
+        `remove ${settled.path} --foreground --yes --no-delete-branch`,
+        "",
+      ]);
+      expect(branches(fixture.alpha)).toEqual(["feat/existing", "main"]);
+    }).pipe(Effect.scoped),
   );
 
   it.effect("runs wt's creation hooks in a workspace regent unarchive made again (#584)", () =>
@@ -1290,7 +1326,7 @@ describe("a workspace whose branch or checkout is gone (#510)", () => {
       yield* fixture.world.regent.archive(threadId);
       expect(yield* fixture.regent.settled(threadId)).toMatchObject({ state: "removed" });
       yield* fixture.world.drain();
-      expect(wtLog()).toEqual([`remove ${path} --foreground --yes`]);
+      expect(wtLog()).toEqual([`remove ${path} --foreground --yes --no-delete-branch`]);
       expect(NodeFS.existsSync(path)).toBe(false);
       expect(yield* keptItems).toEqual([]);
     }).pipe(Effect.scoped),
