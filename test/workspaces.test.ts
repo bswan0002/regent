@@ -526,6 +526,64 @@ describe("cleanup on archive", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "regent new --branch adopts a worktree already on it, which archive removes once merged (#756)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ git: true });
+        const mine = `${fixture.alpha}-mine`;
+        gitIn(fixture.alpha, "worktree", "add", "-q", "-b", "feat", mine);
+        const path = NodeFS.realpathSync(mine);
+        commitFile(path, "feature.txt", "feature\n");
+        const created = yield* fixture.world.dispatch("thread.create", {
+          cwd: path,
+          name: "impl",
+          isolation: "isolated",
+          branch: "feat",
+        });
+        expect(created.workspaceNote).toContain(`the existing worktree at ${path}`);
+        expect(yield* fixture.regent.settled(created.id)).toMatchObject({
+          state: "ready",
+          path,
+          branch: "feat",
+        });
+        const shown = yield* fixture.regent.show("impl");
+        expect(shown.cwd).toBe(path);
+        expect(shown.workspace).toMatchObject({ path, branch: "feat" });
+
+        gitIn(fixture.alpha, "merge", "-q", "--ff-only", "feat");
+        yield* fixture.world.regent.archive(created.id);
+        expect(yield* fixture.regent.settled(created.id)).toMatchObject({ state: "removed" });
+        expect(NodeFS.existsSync(path)).toBe(false);
+        expect(branches(fixture.alpha)).toEqual(["main"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a shared regent new run from a linked worktree of the project (#756)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ git: true });
+      const mine = `${fixture.alpha}-mine`;
+      gitIn(fixture.alpha, "worktree", "add", "-q", "-b", "feat", mine);
+      NodeFS.mkdirSync(NodePath.join(mine, "sub"));
+      const path = NodeFS.realpathSync(mine);
+      const refused = yield* rejected(
+        fixture.world.dispatch("thread.create", { cwd: NodePath.join(mine, "sub"), name: "x" }),
+      );
+      expect(refused.error.message).toBe(
+        `${path} is a worktree of project alpha, and a shared Thread would run in the project's root, ${NodeFS.realpathSync(fixture.alpha)}, not there. To run in this worktree, give --isolation isolated --branch feat. To run in the root, run regent new from there, or give --project alpha.`,
+      );
+      yield* fixture.world.drain();
+      expect(yield* fixture.regent.list()).toEqual([]);
+      // Naming the project chooses its root.
+      const named = yield* fixture.world.dispatch("thread.create", {
+        cwd: path,
+        project: "alpha",
+        name: "lead",
+      });
+      expect((yield* fixture.regent.show(named.id)).cwd).toBe(NodeFS.realpathSync(fixture.alpha));
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses --branch for a Thread with shared isolation (#750)", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });

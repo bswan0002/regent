@@ -118,7 +118,13 @@ import {
 } from "../roles/Roles.ts";
 import * as Requests from "../requests/requests.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
-import { Checkout, decodeCheckouts, isCheckoutOf, planWorkspace } from "../workspaces/providers.ts";
+import {
+  Checkout,
+  decodeCheckouts,
+  isCheckoutOf,
+  linkedWorktreeAt,
+  planWorkspace,
+} from "../workspaces/providers.ts";
 import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
 import { keptCause, startEffect, unarchiveWorkspace } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
@@ -1232,9 +1238,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         ? `${caller === undefined ? "the project's" : "your workspace's"} HEAD commit (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`
         : `${settings.base} (${plan.bases.map((sha) => sha.slice(0, 12)).join(", ")})`;
     const note =
-      plan.branchExists === true
-        ? `It checks out the existing branch ${plan.branch}.`
-        : `Its branch ${plan.branch} starts from ${from}. Uncommitted edits stay out of it.`;
+      plan.adopted === true
+        ? `It works in the existing worktree at ${plan.suggestedPath}, on branch ${plan.branch}.`
+        : plan.branchExists === true
+          ? `It checks out the existing branch ${plan.branch}.`
+          : `Its branch ${plan.branch} starts from ${from}. Uncommitted edits stay out of it.`;
     return {
       created,
       result: {
@@ -1309,6 +1317,20 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     planned,
                     branch: payload.branch,
                   });
+          // A shared Thread runs in the project's root, not in the worktree the cwd maps to it
+          // from (#756): say so, rather than run it there unasked.
+          const worktree =
+            isolated?.workspace.isolation === "isolated" ||
+            home.project === undefined ||
+            payload.project !== undefined ||
+            payload.cwd === undefined
+              ? undefined
+              : linkedWorktreeAt(home.project.repos, payload.cwd);
+          if (worktree !== undefined) {
+            return yield* reject(
+              `${worktree.path} is a worktree of project ${home.name}, and a shared Thread would run in the project's root, ${home.directory}, not there. To run in this worktree, ${worktree.branch === undefined ? "check a branch out in it, then " : ""}give --isolation isolated --branch ${worktree.branch ?? "<its branch>"}. To run in the root, run regent new from there, or give --project ${home.name}.`,
+            );
+          }
           yield* stage([newEvent(ThreadCreated, isolated?.created ?? planned.created)]);
           return {
             effects: isolated?.effect === undefined ? [] : [isolated.effect],

@@ -8,7 +8,13 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type * as Config from "../src/config/Config.ts";
-import { createWorkspace, planWorkspace, restoreWorkspace } from "../src/workspaces/providers.ts";
+import {
+  createWorkspace,
+  linkedWorktreeAt,
+  planWorkspace,
+  restoreWorkspace,
+  type WorkspacePlan,
+} from "../src/workspaces/providers.ts";
 import {
   resolveWorkspaceSettings,
   type WorkspaceSettings,
@@ -79,7 +85,7 @@ describe("planWorkspace", () => {
   );
 
   it.effect(
-    "checks out an explicit branch that exists, unsuffixed, and refuses one a worktree or Thread holds (#750)",
+    "checks out an explicit branch that exists, unsuffixed, and refuses one the main checkout or a Thread holds (#750)",
     () =>
       Effect.gen(function* () {
         const repo = repoIn(yield* tempStateDir);
@@ -99,7 +105,9 @@ describe("planWorkspace", () => {
         expect(plan("fresh")).toMatchObject({ plan: { branch: "fresh" } });
         expect((plan("fresh") as { plan: object }).plan).not.toHaveProperty("branchExists");
         expect(plan("main")).toEqual({
-          problem: expect.stringContaining(`Branch main is checked out in the worktree at ${repo}`),
+          problem: expect.stringContaining(
+            `Branch main is checked out in ${repo}, the main checkout`,
+          ),
         });
         expect(plan("existing", ["existing"])).toEqual({
           problem: "Branch existing is another Thread's workspace branch.",
@@ -107,6 +115,115 @@ describe("planWorkspace", () => {
         expect(plan("existing/deeper")).toMatchObject({
           problem: expect.stringContaining("beside branch existing"),
         });
+      }),
+  );
+
+  it.effect("adopts a linked worktree already on an explicit branch (#756)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const repo = repoIn(dir);
+      const elsewhere = NodePath.join(dir, "mine");
+      gitIn(repo, "worktree", "add", "-q", "-b", "feat", elsewhere);
+      const planned = planWorkspace({
+        project: projectAt(repo),
+        settings: gitWorktree,
+        thread: "impl",
+        branch: "feat",
+        creatorCheckouts: [repo],
+        claimedBranches: [],
+      });
+      const real = NodeFS.realpathSync(elsewhere);
+      expect(planned).toMatchObject({
+        plan: {
+          branch: "feat",
+          branchExists: true,
+          adopted: true,
+          suggestedPath: real,
+          checkoutPaths: [real],
+        },
+      });
+      const plan = (planned as { plan: WorkspacePlan }).plan;
+      expect(yield* createWorkspace(plan)).toEqual({
+        path: real,
+        checkouts: [{ repo, path: real }],
+      });
+      // A command provider finds the worktree made, as after a restart, and never runs create.
+      const viaCommand = yield* createWorkspace({ ...plan, provider: "command", create: "false" });
+      expect(viaCommand.checkouts).toEqual([{ repo, path: real }]);
+      expect(
+        planWorkspace({
+          project: projectAt(repo),
+          settings: gitWorktree,
+          thread: "impl",
+          branch: "feat",
+          creatorCheckouts: [repo],
+          claimedBranches: ["feat"],
+        }),
+      ).toEqual({ problem: "Branch feat is another Thread's workspace branch." });
+    }),
+  );
+
+  it.effect("a failed adoption leaves the worktree it would have adopted (#756)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const repo = repoIn(dir);
+      const elsewhere = NodePath.join(dir, "mine");
+      gitIn(repo, "worktree", "add", "-q", "-b", "feat", elsewhere);
+      const planned = planWorkspace({
+        project: projectAt(repo),
+        settings: gitWorktree,
+        thread: "impl",
+        branch: "feat",
+        creatorCheckouts: [repo],
+        claimedBranches: [],
+      });
+      const plan = (planned as { plan: WorkspacePlan }).plan;
+      // The worktree is not where the plan has it, as when it moved after planning.
+      const failed = yield* Effect.flip(
+        createWorkspace({ ...plan, checkoutPaths: [`${plan.checkoutPaths[0]}-moved`] }),
+      );
+      expect(failed._tag).toBe("WorkspaceCommandFailed");
+      expect(NodeFS.existsSync(elsewhere)).toBe(true);
+      expect(gitIn(repo, "branch", "--list", "feat")).toContain("feat");
+    }),
+  );
+
+  it.effect(
+    "refuses a branch only some repos have in a worktree, or a crowded container (#756)",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const one = NodePath.join(dir, "one");
+        const two = NodePath.join(dir, "two");
+        NodeFS.mkdirSync(one);
+        NodeFS.mkdirSync(two);
+        const a = repoIn(one);
+        const b = repoIn(two);
+        const project = { ...projectAt(a), root: dir, repos: [a, b] };
+        const container = NodePath.join(dir, "ws");
+        gitIn(a, "worktree", "add", "-q", "-b", "feat", NodePath.join(container, "a"));
+        gitIn(b, "branch", "feat");
+        const plan = () =>
+          planWorkspace({
+            project,
+            settings: gitWorktree,
+            thread: "impl",
+            branch: "feat",
+            creatorCheckouts: [a, b],
+            claimedBranches: [],
+          });
+        expect(plan()).toMatchObject({ problem: expect.stringContaining(`but not in ${b}`) });
+        gitIn(b, "worktree", "add", "-q", NodePath.join(container, "b"), "feat");
+        const real = NodeFS.realpathSync(container);
+        expect(plan()).toMatchObject({
+          plan: {
+            adopted: true,
+            suggestedPath: real,
+            checkoutPaths: [NodePath.join(real, "a"), NodePath.join(real, "b")],
+          },
+        });
+        NodeFS.writeFileSync(NodePath.join(container, "notes.txt"), "");
+        expect(plan()).toMatchObject({ problem: expect.stringContaining("holds more") });
       }),
   );
 
@@ -285,5 +402,29 @@ describe("resolveWorkspaceSettings", () => {
         problem: `${file}: workspace.restore: a repo's .regent.toml cannot define workspace commands, so cloning a repo never makes Regent run its code. Put create, remove, and restore in your project file instead.`,
       });
     }),
+  );
+});
+
+describe("linkedWorktreeAt", () => {
+  it.effect(
+    "finds a linked worktree of a repo, with its branch, and not the repo itself (#756)",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const repo = repoIn(dir);
+        const elsewhere = NodePath.join(dir, "mine");
+        gitIn(repo, "worktree", "add", "-q", "-b", "feat", elsewhere);
+        NodeFS.mkdirSync(NodePath.join(elsewhere, "sub"));
+        const real = NodeFS.realpathSync(elsewhere);
+        expect(linkedWorktreeAt([repo], NodePath.join(elsewhere, "sub"))).toEqual({
+          path: real,
+          branch: "feat",
+        });
+        expect(linkedWorktreeAt([repo], repo)).toBeUndefined();
+        gitIn(elsewhere, "checkout", "-q", "--detach");
+        expect(linkedWorktreeAt([repo], elsewhere)).toEqual({ path: real, branch: undefined });
+        const other = repoIn(NodeFS.mkdtempSync(NodePath.join(dir, "other-")));
+        expect(linkedWorktreeAt([repo], other)).toBeUndefined();
+      }),
   );
 });

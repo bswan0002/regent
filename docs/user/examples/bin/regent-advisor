@@ -10,4 +10,7 @@ if [ "${1-}" = --rex-block ]; then block=${2-}; fi
 # Start where that pane's program is, so the Advisor joins its project.
 dir=$(rex block call -s "$block" -b "$block" process | jq -r '.foreground.cwd // .child.cwd // empty')
 [ -z "$dir" ] || cd "$dir"
+# A shared Thread runs in the project's root, and regent new refuses one from a linked worktree.
+main=$(git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+[ -z "$main" ] || cd "$main"
 exec regent new --role advisor --attach --rex-block "$block"

@@ -28,8 +28,8 @@ Regent never recreates a missing directory: the Thread waits for it, with an [at
 
 A Thread gets one of two workspaces:
 
-- **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory for a Thread with no parent, where each sees the other's changes at once.
-- **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's. The branch is the Thread's name, such as `feat/login`, with `-2` added if that's taken. `--branch` checks out a branch you name instead, including one that already exists.
+- **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory for a Thread with no parent, where each sees the other's changes at once. Run from another worktree of the project without `--project`, `regent new` refuses a shared Thread.
+- **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's. The branch is the Thread's name, such as `feat/login`, with `-2` added if that's taken. `--branch` checks out a branch you name instead, including one that already exists. A worktree already on that branch becomes the Thread's workspace.
 
 The Thread's role chooses. `--isolation` on `regent new` or `regent delegate` overrides it, as far as the role allows an agent to. The built-in `general` role shares.
 
