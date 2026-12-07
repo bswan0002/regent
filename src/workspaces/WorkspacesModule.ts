@@ -263,9 +263,9 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
       branch,
       checkouts,
       force: input.force,
-      // Whoever made it, a branch goes only where it is merged: `--force` drops the checkout,
-      // never commits (#752).
-      deleteBranchIn: inspected.mergedRepos,
+      // Whoever made it, a branch goes only where it is merged, and never with `--force`, which
+      // drops the checkout and keeps the branch (#752).
+      deleteBranches: input.force ? [] : inspected.merged,
       timeoutMs,
       ...commandEnv,
     });

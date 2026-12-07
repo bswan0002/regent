@@ -1974,14 +1974,14 @@ const workspaceRmCommand = Command.make("rm", {
   project: projectFlag,
   force: Flag.Boolean("force").pipe(
     Flag.withDescription(
-      "Remove it even with uncommitted files, which are lost. Its branch is still deleted only if merged. Off by default.",
+      "Remove it even with uncommitted files, which are lost. Its branch is kept, merged or not. Off by default.",
     ),
     Flag.withDefault(false),
   ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays. Its branch is deleted only if merged, even with --force.",
+    "Remove an archived Thread's isolated workspace that archiving kept, and resolve its attention item. Without --force, a workspace with uncommitted files stays, and its branch is deleted in each repo where it is merged.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(

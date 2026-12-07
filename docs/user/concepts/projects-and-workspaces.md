@@ -45,7 +45,7 @@ The project's workspace provider decides how an isolated workspace is made. Set 
 
 `regent new` and an isolated [delegate](../reference/glossary.md#delegate) return once the workspace exists. If it can't be made, they fail. In a [batch](../reference/glossary.md#batch), only that task fails.
 
-Archiving a Thread removes its isolated workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an [attention item](./attention-and-inbox.md). Removing a workspace deletes its branch only once the branch is merged, whoever made it.
+Archiving a Thread removes its isolated workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an [attention item](./attention-and-inbox.md). Removing a workspace deletes its branch in each repo where the branch is merged, whoever made it.
 
 ## What you can do
 
@@ -59,4 +59,4 @@ Archiving a Thread removes its isolated workspace only if nothing would be lost:
 | Remove a workspace that archiving kept | `regent workspace rm <thread>`                      |
 | Remove it even with unsaved work       | `regent workspace rm <thread> --force`              |
 
-`--force` deletes uncommitted files for good, but never an unmerged branch.
+`--force` deletes uncommitted files for good, and keeps the branch.

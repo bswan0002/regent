@@ -328,40 +328,60 @@ describe("git-worktree", () => {
 });
 
 describe("branch deletion", () => {
-  it.effect("workspace rm --force removes an unmerged workspace and keeps its branch (#752)", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ git: true });
-      const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
-      NodeFS.writeFileSync(NodePath.join(settled.path, "feature.txt"), "feature\n");
-      gitIn(settled.path, "add", ".");
-      gitIn(settled.path, "commit", "-q", "-m", "feature");
-      NodeFS.writeFileSync(NodePath.join(settled.path, "scratch.txt"), "unsaved\n");
-
-      yield* fixture.world.regent.archive(settled.threadId);
-      expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("kept");
-      yield* fixture.regent.removeWorkspace(settled.threadId, true);
-      expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "removed" });
-      expect(NodeFS.existsSync(settled.path)).toBe(false);
-      expect(branches(fixture.alpha)).toEqual(["impl", "main"]);
-    }).pipe(Effect.scoped),
+  it.effect(
+    "workspace rm --force removes a dirty checkout and keeps its branch, merged or not (#752)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ git: true });
+        const unmerged = yield* delegateIsolated(fixture, { name: "impl" });
+        commitFile(unmerged.settled.path, "feature.txt", "feature\n");
+        const merged = yield* delegateIsolated(fixture, { name: "done" });
+        for (const { settled } of [unmerged, merged]) {
+          NodeFS.writeFileSync(NodePath.join(settled.path, "scratch.txt"), "unsaved\n");
+          yield* fixture.world.regent.archive(settled.threadId);
+          expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("kept");
+          yield* fixture.regent.removeWorkspace(settled.threadId, true);
+          expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({
+            state: "removed",
+          });
+          expect(NodeFS.existsSync(settled.path)).toBe(false);
+        }
+        expect(branches(fixture.alpha)).toEqual(["done", "impl", "main"]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("each repo's branch is deleted or kept by its own merged state (#752)", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: { repos: ["api", "web"] } });
       const { settled } = yield* delegateIsolated(fixture, { name: "impl" });
-      const web = NodePath.join(settled.path, "web");
-      NodeFS.writeFileSync(NodePath.join(web, "feature.txt"), "feature\n");
-      gitIn(web, "add", ".");
-      gitIn(web, "commit", "-q", "-m", "feature");
+      commitFile(NodePath.join(settled.path, "web"), "feature.txt", "feature\n");
 
       yield* fixture.world.regent.archive(settled.threadId);
       expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("kept");
-      yield* fixture.regent.removeWorkspace(settled.threadId, true);
+      yield* fixture.regent.removeWorkspace(settled.threadId);
       expect(yield* fixture.regent.settled(settled.threadId)).toMatchObject({ state: "removed" });
       expect(NodeFS.existsSync(settled.path)).toBe(false);
       expect(branches(NodePath.join(fixture.alpha, "api"))).toEqual(["main"]);
       expect(branches(NodePath.join(fixture.alpha, "web"))).toEqual(["impl", "main"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a --branch that is the workspace base never counts as merged into itself (#752)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        git: true,
+        project: '[workspace]\nbase = "develop"\n',
+      });
+      gitIn(fixture.alpha, "branch", "develop");
+      const { settled } = yield* delegateIsolated(fixture, { name: "impl", branch: "develop" });
+      commitFile(settled.path, "feature.txt", "feature\n");
+
+      yield* fixture.world.regent.archive(settled.threadId);
+      const kept = yield* fixture.regent.settled(settled.threadId);
+      expect(kept.reason).toContain("its branch develop is neither merged nor pushed");
+      yield* fixture.regent.removeWorkspace(settled.threadId);
+      expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
+      expect(branches(fixture.alpha)).toEqual(["develop", "main"]);
     }).pipe(Effect.scoped),
   );
 });
@@ -434,7 +454,7 @@ describe("cleanup on archive", () => {
           state: "removed",
         });
         expect(NodeFS.existsSync(settled.path)).toBe(false);
-        expect(branches(fixture.alpha)).toEqual(["main"]);
+        expect(branches(fixture.alpha)).toEqual(["impl", "main"]);
         const [item] = (yield* fixture.world.regent.attention(true)).filter(
           (candidate) => candidate.kind === "workspace-kept",
         );
@@ -483,9 +503,7 @@ describe("cleanup on archive", () => {
         expect(settled).toMatchObject({ state: "ready", branch: "existing" });
         expect(started.workspace.note).toBe("It checks out the existing branch existing.");
         expect(gitIn(settled.path, "rev-parse", "--abbrev-ref", "HEAD")).toBe("existing");
-        NodeFS.writeFileSync(NodePath.join(settled.path, "feature.txt"), "feature\n");
-        gitIn(settled.path, "add", ".");
-        gitIn(settled.path, "commit", "-q", "-m", "feature");
+        commitFile(settled.path, "feature.txt", "feature\n");
 
         // Unmerged: archive keeps it, and --force removes the checkout and keeps the branch.
         yield* fixture.world.regent.archive(settled.threadId);
@@ -1244,7 +1262,8 @@ describe("the wt preset", () => {
           "",
         ]);
         expect(NodeFS.existsSync(path)).toBe(false);
-        expect(branches(fixture.alpha)).toEqual(["main"]);
+        // Forced: neither wt nor Regent deletes the branch (#752).
+        expect(branches(fixture.alpha)).toEqual(["impl", "main"]);
       }).pipe(Effect.scoped),
   );
 
