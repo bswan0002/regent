@@ -1553,7 +1553,11 @@ describe("a workspace whose branch or checkout is gone (#510)", () => {
         // As many entries as the TUI header's Inbox count, which counts the open items.
         const listed = (yield* json(["inbox"])) as { readonly items: ReadonlyArray<unknown> };
         expect(listed.items).toEqual([
-          { kind: "message", message: expect.objectContaining({ readAt: null }) },
+          {
+            kind: "message",
+            message: expect.objectContaining({ readAt: null }),
+            item: expect.objectContaining({ kind: "message-to-human" }),
+          },
           { kind: "attention", item: expect.objectContaining({ kind: "workspace-kept" }) },
         ]);
         expect(listed.items).toHaveLength(open.length);

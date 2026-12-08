@@ -6,7 +6,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { formatAttentionItem } from "../src/cli/inbox.ts";
+import { formatAttentionItem, inboxEntries } from "../src/cli/inbox.ts";
 import { partyNamer } from "../src/cli/shellIdentity.ts";
 import { answerRefusal, formatDelegate, formatPeek, formatTurn } from "../src/cli/threads.ts";
 import { NoSuchQuestion } from "../src/client/Verbs.ts";
@@ -85,7 +85,7 @@ describe("naming the human in output", () => {
     expect(formatPeek({ type: "wake-reset", at }, human)).toBe("10:00:00 Wake budget reset");
   });
 
-  it("lists a Message to you in `regent inbox --all` under its kind", () => {
+  it("prints an attention item under its kind, with its resolution once resolved", () => {
     const line = formatAttentionItem({
       id: "a1",
       kind: "message-to-human",
@@ -273,5 +273,46 @@ describe("regent answer's refusals", () => {
       _tag: "CallFailed",
       error: { code: "rejected", message: "No question request-1." },
     });
+  });
+
+  it("lists an unread Message whose item predates `human` as a Message, so reading it marks it read", () => {
+    const item = (
+      id: string,
+      kind: "message-to-human" | "approval-pending" | "workspace-kept",
+    ) => ({
+      id,
+      kind,
+      threadId: "t1",
+      thread: "app:w",
+      summary: "s",
+      hint: "h",
+      createdAt: "2026-12-01T10:00:00.000Z",
+      resolvedAt: null,
+      resolution: null,
+    });
+    const message = {
+      id: "human:c1",
+      from: "app:w",
+      fromThreadId: "t1",
+      body: "hi",
+      createdAt: "2026-12-01T10:00:00.000Z",
+      readAt: null,
+    };
+    const entries = inboxEntries(
+      [
+        item("old:message-to-ben:ben:c1", "message-to-human"),
+        item("x:approval:p1", "approval-pending"),
+        item("x:workspace-kept:t1", "workspace-kept"),
+      ],
+      [message],
+      false,
+    );
+    expect(entries.map(({ group, entry }) => `${group} ${entry.kind}`)).toEqual([
+      "you attention",
+      "you attention",
+      "you message",
+      "problems attention",
+    ]);
+    expect(entries[2]!.entry).toEqual({ kind: "message", message });
   });
 });

@@ -66,6 +66,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
         {
           kind: "message",
           message: expect.objectContaining({ from: ref, body: expect.stringContaining("ping") }),
+          item: expect.objectContaining({ kind: "message-to-human" }),
         },
       ]);
 

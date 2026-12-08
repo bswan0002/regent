@@ -45,12 +45,62 @@ const formatMessage = (message: HumanMessageView): string =>
  * own item is the Message, so each is listed once, as the TUI's Inbox lists it.
  */
 type InboxEntry =
-  | { readonly kind: "message"; readonly message: HumanMessageView }
+  | {
+      readonly kind: "message";
+      readonly message: HumanMessageView;
+      /** Its attention item, while the Message is unread. */
+      readonly item?: AttentionItemView;
+    }
   | { readonly kind: "attention"; readonly item: AttentionItemView };
 
 type Group = InboxGroup | "resolved";
 
 const HEADINGS: Readonly<Record<Group, string>> = { ...GROUP_TITLES, resolved: "Resolved" };
+
+/**
+ * What `regent inbox` lists, in order: the TUI's Inbox rows (`inboxRows`), so the two never
+ * disagree, then with `all` the resolved items the TUI leaves out. An unread Message whose item
+ * id predates `human` (migration 30) names no Message the TUI can find: it is listed as a Message
+ * after the others for you, so reading it still marks it read.
+ */
+export const inboxEntries = (
+  items: ReadonlyArray<AttentionItemView>,
+  messages: ReadonlyArray<HumanMessageView>,
+  all: boolean,
+): ReadonlyArray<{ readonly group: Group; readonly entry: InboxEntry }> => {
+  const rows = inboxRows({
+    attention: items.filter((item) => item.resolvedAt === null),
+    threads: [],
+    details: { ...noDetails, messages },
+    showRead: all,
+    project: null,
+  });
+  const byId = new Map(messages.map((message) => [message.id, message]));
+  const entries = rows.map((row) => {
+    const message = row.messageId === null ? undefined : byId.get(row.messageId);
+    const entry: InboxEntry =
+      message !== undefined
+        ? { kind: "message", message, ...(row.item === null ? {} : { item: row.item }) }
+        : { kind: "attention", item: row.item! };
+    return { group: row.group as Group, entry };
+  });
+  const listed = new Set(rows.flatMap((row) => (row.messageId === null ? [] : [row.messageId])));
+  const unlisted = messages
+    .filter((message) => message.readAt === null && !listed.has(message.id))
+    .map((message) => ({
+      group: "you" as Group,
+      entry: { kind: "message", message } as InboxEntry,
+    }));
+  const forYou = entries.findLastIndex((each) => each.group === "you") + 1;
+  // A resolved Message's item is the read Message, which `all` already lists.
+  const resolved = items
+    .filter((item) => item.resolvedAt !== null && item.kind !== "message-to-human")
+    .map((item) => ({
+      group: "resolved" as Group,
+      entry: { kind: "attention", item } as InboxEntry,
+    }));
+  return [...entries.slice(0, forYou), ...unlisted, ...entries.slice(forYou), ...resolved];
+};
 
 const inboxCommand = Command.make("inbox", {
   all: Flag.Boolean("all").pipe(
@@ -70,31 +120,7 @@ const inboxCommand = Command.make("inbox", {
       const daemon = yield* daemonClient;
       const { items } = yield* daemon.query(AttentionList, { all });
       const { messages } = yield* daemon.query(HumanInbox, { all });
-      // The TUI's own rows, so the two list the same things in the same order.
-      const rows = inboxRows({
-        attention: items.filter((item) => item.resolvedAt === null),
-        threads: [],
-        details: { ...noDetails, messages },
-        showRead: all,
-        project: null,
-      });
-      const entries = rows.map((row): { group: Group; entry: InboxEntry } => {
-        const message =
-          row.messageId === null ? undefined : messages.find((each) => each.id === row.messageId);
-        return {
-          group: row.group,
-          entry:
-            message !== undefined
-              ? { kind: "message", message }
-              : { kind: "attention", item: row.item! },
-        };
-      });
-      // A resolved Message's item is the read Message, already listed.
-      for (const item of items) {
-        if (item.resolvedAt !== null && item.kind !== "message-to-human") {
-          entries.push({ group: "resolved", entry: { kind: "attention", item } });
-        }
-      }
+      const entries = inboxEntries(items, messages, all);
       const unread = entries.flatMap(({ entry }) =>
         entry.kind === "message" && entry.message.readAt === null ? [entry.message.id] : [],
       );

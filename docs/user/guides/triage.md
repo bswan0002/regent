@@ -25,11 +25,11 @@ Problems (1)
   To resolve: Merge or push its branch general-4 and run `regent workspace rm 8d1e…`, or discard it with `regent workspace rm 8d1e… --force`.
 ```
 
-Approvals, questions, and the Messages sent you come first, then problems. Each item names its Thread and the command that resolves it. Listing your Messages marks them read, which clears their [attention items](../reference/glossary.md#attention-item). If it says `Your inbox is empty.`, you're done.
+[Approvals](../reference/glossary.md#approval), [questions](../reference/glossary.md#question), and the Messages sent you come first, then problems. Each other item names its Thread and the command that resolves it. Listing your Messages marks them read, which clears their [attention items](../reference/glossary.md#attention-item). If it says `Your inbox is empty.`, you're done.
 
 ## 2. Answer approvals
 
-An [approval](../reference/glossary.md#approval) blocks its Thread until you answer, and it can expire. Answer these first:
+An approval blocks its Thread until you answer, and it can expire. Answer these first:
 
 ```sh
 regent approve 3f9c2a1b
@@ -40,7 +40,7 @@ Add `--session` to `approve` to allow the same call for the rest of the Thread's
 
 ## 3. Answer questions
 
-A Thread that asked a [question](../reference/glossary.md#question) waits for the answer:
+A Thread that asked a question waits for the answer:
 
 ```sh
 regent answer question-… "No. Only rows that are live today."

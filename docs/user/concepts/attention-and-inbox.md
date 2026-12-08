@@ -12,7 +12,7 @@ An attention item is something only you can unblock, or something you should kno
 
 **Regent acted for you.** An account hit its usage limit, so its Threads wait for the reset; your own Messages still go through. Archiving kept a workspace that held unsaved work. Regent answered a dialog a [headless](../reference/glossary.md#headless) harness opened for a person.
 
-`regent inbox` lists every open item with its Thread, how to resolve it, and the id `approve`, `deny`, or `answer` needs. `regent tui` shows how many are open. Most items resolve themselves when their cause clears: you answer the approval, or you message the Thread. You never dismiss an item by hand.
+`regent inbox` lists every open item with its Thread and the id `approve`, `deny`, or `answer` needs, and each item but a Message with how to resolve it. `regent tui` shows how many are open. Most items resolve themselves when their cause clears: you answer the approval, or you message the Thread. You never dismiss an item by hand.
 
 For a notification when an item opens, add a `post-attention` [hook](../reference/config.md#hooks).
 
