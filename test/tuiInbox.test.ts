@@ -599,7 +599,6 @@ describe("the Inbox's rows", () => {
       })
         .filter((row) => row.group === "read")
         .map((row) => [row.messageId, row.name]);
-    // The Daemon gives a sender as `project:name` (#750, #789).
     expect(READ_MESSAGE.from).toBe("regent:lead");
     expect(readIn("regent")).toEqual([["human:lead-0", "lead"]]);
     expect(readIn("pi-package")).toEqual([["human:other-0", "style-pass"]]);

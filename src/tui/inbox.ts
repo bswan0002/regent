@@ -96,18 +96,16 @@ const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: bool
   other: { glyph: "!", role: "warn" },
 };
 
-/** The sender's address, `project:name`, parsed as every address is (#750). */
-const addressOf = (path: string) => {
-  const address = parseAddress(path);
+const addressOf = (from: string) => {
+  const address = parseAddress(from);
   return "problem" in address ? null : address;
 };
 
 const nameOf = (path: string | null) =>
   path === null ? "Regent" : (addressOf(path)?.name ?? path);
 
-/** Whether the sender is in the project shown; every project is shown when it is null. */
-const fromProject = (path: string, project: string | null) =>
-  project === null || addressOf(path)?.project === project;
+const senderInScope = (from: string, project: string | null) =>
+  project === null || addressOf(from)?.project === project;
 
 const byAge = (a: InboxRow, b: InboxRow) =>
   a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
@@ -157,7 +155,7 @@ export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
           (message) =>
             message.readAt !== null &&
             !unread.has(message.id) &&
-            fromProject(message.from, model.project),
+            senderInScope(message.from, model.project),
         )
         .map((message): InboxRow => ({
           kind: "item",
