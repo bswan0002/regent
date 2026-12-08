@@ -78,6 +78,7 @@ import {
   NO_PROJECT,
   PermissionMode,
   qualifiedName,
+  ReplyTo,
   scopePhrase,
 } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
@@ -363,7 +364,7 @@ export const threadRef = (thread: string, project: Option.Option<string>) =>
     where: scopeIn(host, project),
   }));
 
-/** `--parent`'s word for the human (#761). */
+/** The human, which `--parent` refuses: it names a Thread, and the human is none (#771). */
 const HUMAN_PARENT = "human";
 
 /** `partyNamer` for this shell. */
@@ -423,7 +424,13 @@ export const shellVerbs = Effect.gen(function* () {
   if (identity.kind === "refused") {
     return yield* new ShellRefused({ reason: identity.reason });
   }
-  return Verbs.make(identity.kind === "agent" ? identity.speaker : identity, (hello) =>
+  const speaker: Verbs.Speaker =
+    identity.kind === "agent"
+      ? identity.speaker
+      : identity.kind === "unidentified"
+        ? { kind: "human", unidentifiedAgent: true }
+        : identity;
+  return Verbs.make(speaker, (hello) =>
     connectOrStart(host.paths, { client: "cli", ...hello }, host.launcher),
   );
 });
@@ -1712,13 +1719,13 @@ const delegateCommand = Command.make("delegate", {
   project: projectFlag,
   targets: Flag.String("targets").pipe(
     Flag.withDescription(
-      'A JSON file (or - for stdin) listing targets in regent_delegate\'s shape: [{"task", "role", "name", "branch", "isolation", "overrides"}]. The flags and a single task are every target\'s defaults.',
+      'A JSON file (or - for stdin) listing targets in regent_delegate\'s shape: [{"task", "role", "name", "branch", "isolation", "overrides", "reply"}]. The flags and a single task are every target\'s defaults.',
     ),
     Flag.optional,
   ),
   wake: Flag.Literals("wake", WakePolicy.literals).pipe(
     Flag.withDescription(
-      "How a batch's Replies reach you or the parent: all, together once every child has ended, or each, one at a time as they come. Defaults to all.",
+      "How a batch's Replies reach each recipient: all, together once every child has ended, or each, one at a time as they come. Defaults to all.",
     ),
     Flag.optional,
   ),
@@ -1730,7 +1737,19 @@ const delegateCommand = Command.make("delegate", {
   ),
   parent: Flag.String("parent").pipe(
     Flag.withDescription(
-      "A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. `human`: the child has no parent and its Reply goes to the human's inbox, from an agent's shell too, where the child is created in the agent's project unless --project names one. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent.",
+      "A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory. Without it, the creator is the parent: from an agent's shell the agent, and from yours no Thread.",
+    ),
+    Flag.optional,
+  ),
+  noParent: Flag.Boolean("no-parent").pipe(
+    Flag.withDescription(
+      "The child has no parent, even from an agent's shell, where it is created in the agent's project unless --project names one. Off by default: the creator is the parent.",
+    ),
+    Flag.withDefault(false),
+  ),
+  reply: Flag.String("reply").pipe(
+    Flag.withDescription(
+      "Who receives the child's Reply, comma-separated: any of parent, creator, and human (the human's inbox), or '' for nobody, which leaves it on the child. Defaults to the role's reply, else parent, which is the human's inbox when the child has no parent.",
     ),
     Flag.optional,
   ),
@@ -1768,7 +1787,7 @@ const delegateCommand = Command.make("delegate", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply: to the parent with --parent, to the human's inbox with --parent human, else to your inbox. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself, limited as its parent's own delegate; with --parent human, the child has no parent, so no parent's limits apply.",
+    "Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply, which goes to --reply's recipients: by default its parent, or your inbox when it has none. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself, limited as its parent's own delegate, or with --no-parent as its own.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1806,17 +1825,33 @@ const delegateCommand = Command.make("delegate", {
       const targets =
         listed?.targets ??
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
+      if (flags.noParent && Option.isSome(flags.parent)) {
+        return yield* new InvalidTargets({
+          reason: "--parent names a parent and --no-parent asks for none. Give one of them.",
+        });
+      }
+      if (Option.isSome(flags.parent) && flags.parent.value.trim() === HUMAN_PARENT) {
+        return yield* new InvalidTargets({
+          reason:
+            "--parent names a Thread, and the human is none. To send the child's Reply to the human, give --reply human; for a child with no parent, give --no-parent.",
+        });
+      }
+      const reply = Option.isSome(flags.reply) ? parseReply(flags.reply.value) : undefined;
+      if (reply !== undefined && "problem" in reply) {
+        return yield* new InvalidTargets({ reason: reply.problem });
+      }
       const verbs = yield* shellVerbs;
       // From an agent's shell, the agent delegates as itself: under itself, or under the
       // Thread --parent names in any project, within that parent's limits (#226).
-      const { delegated, parentId } = yield* verbs
+      const { delegated } = yield* verbs
         .delegate({
           where: yield* scopeOf(flags.project),
-          parent: Option.isNone(flags.parent)
-            ? undefined
-            : flags.parent.value === HUMAN_PARENT
-              ? HUMAN_PARENT
+          parent: flags.noParent
+            ? null
+            : Option.isNone(flags.parent)
+              ? undefined
               : yield* threadRef(flags.parent.value, flags.project),
+          ...(reply === undefined ? {} : { reply: reply.reply }),
           task,
           targets,
           wake: Option.getOrUndefined(flags.wake),
@@ -1838,18 +1873,34 @@ const delegateCommand = Command.make("delegate", {
           }),
         );
       if (flags.json) return yield* printJson(delegated);
-      const to =
-        parentId !== undefined ? "parent" : (yield* partyHere)("human") === "you" ? "you" : "human";
-      yield* Console.log(formatDelegate(delegated, to));
+      yield* Console.log(formatDelegate(delegated, (yield* partyHere)("human")));
     }),
   ),
 );
 
+/** `--reply`'s value as its words, or why it is not one. `''` is nobody (#771). */
+const parseReply = (
+  value: string,
+): { readonly reply: ReadonlyArray<string> } | { readonly problem: string } => {
+  const words = value
+    .split(",")
+    .map((word) => word.trim())
+    .filter((word) => word !== "");
+  const unknown = words.filter(
+    (word) => !(ReplyTo.literals as ReadonlyArray<string>).includes(word),
+  );
+  return unknown.length > 0
+    ? {
+        problem: `--reply takes parent, creator, and human, comma-separated, or '' for nobody, not ${unknown.join(", ")}.`,
+      }
+    : { reply: words };
+};
+
 /** `regent delegate`'s text. A batch's failed target says why (#149). */
 export const formatDelegate = (
   result: FinishedDelegate,
-  /** you: the user's inbox, from the user's shell. human: the same inbox, from an agent's. */
-  to: "you" | "human" | "parent",
+  /** How this shell names the human: `you` in the user's, `the human` in an agent's. */
+  human: string,
 ): string => {
   const describe = (child: DelegatedChild) => {
     const thread = child.thread;
@@ -1863,12 +1914,26 @@ export const formatDelegate = (
       ),
     ];
   };
+  // Who receives the Replies (#771): the first child's, as a batch's usually share them.
+  const first = ("children" in result ? result.children : [result]).find(
+    (child): child is DelegatedChild => !("failed" in child),
+  );
+  const recipients = first?.replyTo ?? ["human"];
+  const inbox = human === "you" ? "your inbox" : "the human's inbox";
+  const where = recipients
+    .map((id) => (id === "human" ? `${inbox} (\`regent inbox\`)` : id))
+    .join(" and ");
+  const onlyYou = human === "you" && recipients.length === 1 && recipients[0] === "human";
   const goes =
-    to === "you"
-      ? { one: "comes to", many: "come to", where: "your inbox (`regent inbox`)" }
-      : to === "human"
-        ? { one: "comes to", many: "come to", where: "the human's inbox (`regent inbox`)" }
-        : { one: "goes to", many: "go to", where: "its parent" };
+    recipients.length === 0
+      ? {
+          one: "goes to",
+          many: "go to",
+          where: "nobody: it stays on the child (`regent show`)",
+        }
+      : onlyYou
+        ? { one: "comes to", many: "come to", where }
+        : { one: "goes to", many: "go to", where };
   const lists = "`regent requests` lists open Requests.";
   if (!("children" in result)) {
     return [
@@ -1877,14 +1942,13 @@ export const formatDelegate = (
       `Its Reply ${goes.one} ${goes.where}. ${lists}`,
     ].join("\n");
   }
-  const first = result.children.find((child) => !("failed" in child));
   return [
     `Batch ${result.batchId} (wake ${result.wake}):`,
     ...result.children.flatMap((child) =>
       "failed" in child ? [`Failed: ${child.failed}`] : describe(child),
     ),
     // A batch's children share one parent, and so one project or none.
-    ...(first === undefined || "failed" in first ? [] : noProjectLine(first.thread, "They belong")),
+    ...(first === undefined ? [] : noProjectLine(first.thread, "They belong")),
     result.wake === "all"
       ? `The Replies ${goes.many} ${goes.where} together, once every Request has ended. ${lists}`
       : `Each Reply ${goes.one} ${goes.where} as it comes. ${lists}`,

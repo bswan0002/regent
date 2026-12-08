@@ -249,14 +249,14 @@ describe("regent_cancel with a batch id", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("only the batch's requester may cancel it", () =>
+  it.effect("a Thread that neither sent the batch nor receives its Replies may not cancel it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { batchId, children } = yield* batchOfThree(fixture);
       const other = yield* agent(fixture, "other");
       expect(yield* other.link.cancel({ request_id: batchId })).toEqual({
         isError: true,
-        text: `No batch ${batchId} that you sent. Only a batch's requester may cancel it; regent_request lists yours.`,
+        text: `No batch ${batchId} that you may cancel: only its requester, a recipient of its Reply, or the creator of its responder may. regent_request lists yours.`,
       });
       yield* fixture.world.drain();
       expect(children.map((child) => child.interrupts)).toEqual([0, 0, 0]);

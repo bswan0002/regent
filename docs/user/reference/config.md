@@ -177,6 +177,7 @@ The file name is the role's name. [Write a role](../guides/write-a-role.md) buil
 | `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI. An agent's override must be a script path                   |
 | `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                 |
 | `overridable`     | nothing                                                              | Which of `harness`, `model`, `permission_mode`, `isolation`, and `layout` an agent may change when it delegates |
+| `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the delegate doesn't say: any of `parent`, `creator`, and `human`, or `[]`        |
 
 The `[launch]` table passes extra settings to the harness:
 

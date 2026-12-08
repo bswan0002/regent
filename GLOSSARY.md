@@ -133,11 +133,11 @@ _Avoid_: Adapter (the adapter lives inside the harness; the driver lives in the 
 ## Orchestration
 
 **delegate**:
-To create a **child** thread with only its task and send it a **Request** from its **parent**. The parent is the delegating Thread unless the delegate names another, in any **project**. Then the delegating Thread is only the **creator** and gets no **Reply**. Also the name of the agent tool that does so.
+To create a **child** thread with only its task and send it a **Request**. The delegating Thread is its **creator**. Its **parent** is the creator unless the delegate names another Thread, in any **project**, or none. Who gets its **Reply** is set apart from the parent (ADR-0021). Also the name of the agent tool that does so.
 _Avoid_: Spawn, fork, subagent
 
 **parent**:
-The one **Thread** that supervises another: stopping it stops its children, and its children appear under it. A **delegate**'s child has its parent as its requester, so the parent gets the **Reply**. Parents form a tree, though **Requests** may run between any Threads.
+The one **Thread** that supervises another: stopping it stops its children, and its children appear under it. A **delegate**'s child has its parent as its requester, and by default the parent gets the **Reply**. A child's depth and its parent's live children count against the parent's limits. Parents form a tree, though **Requests** may run between any Threads.
 _Avoid_: Owner, supervisor
 
 **child**:
@@ -145,7 +145,7 @@ A **Thread** with a **parent**. Usually created by its parent through **delegate
 _Avoid_: Subagent, worker
 
 **creator**:
-Who created a **Thread**: the user, another Thread, or a **hook** (`hook:<name>`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). Otherwise the creator is only a record.
+Who created a **Thread**: the user, another Thread, or a **hook** (`hook:<name>`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). A **delegate**'s creator is its default **parent**, may receive its **Reply**, and may cancel its **Request**. A child with no parent counts against the limits of the agent that created it.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send the user Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls the user "the human", and stored ids and `--json` output say `human`.
@@ -155,7 +155,7 @@ A **Message** that expects a **Reply**. It is open until it ends as replied, fai
 _Avoid_: Task, job, ask
 
 **Reply**:
-The answer to one **Request**, delivered to the **Thread** that sent it.
+The answer to one **Request**: a delegate's child's final message. It goes to each of the Request's recipients, any of the child's **parent**, its **creator**, and the human, or to nobody, when it stays on the Request (ADR-0021). The delegate's `reply` picks them, else its role's, else the parent, which is the human for a child with no parent. Each recipient is woken by it; any other Thread is neither woken nor held.
 _Avoid_: Result, response
 
 **batch**:

@@ -118,6 +118,11 @@ export interface EnvelopeRequest {
   readonly concerns?: { readonly request_id: string; readonly task: string };
   /** The `all` batch it was sent in, and how many Requests that batch has (#147). */
   readonly batch?: { readonly batch_id: string; readonly size: number };
+  /**
+   * A delegate's Reply recipients as its responder reads them, when not only its requester (#771):
+   * names in quotes and "the human", possibly none.
+   */
+  readonly replyTo?: ReadonlyArray<string>;
 }
 
 /**
@@ -146,6 +151,12 @@ const batchNotes = (
   });
 };
 
+/** `a`, `a and b`, or `a, b, and c`. */
+const listed = (items: ReadonlyArray<string>) =>
+  items.length <= 2
+    ? items.join(" and ")
+    : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+
 /** The note for a Request or its ending, or undefined for a plain Message. */
 const requestNote = (
   message: EnvelopeMessage,
@@ -170,7 +181,13 @@ const requestNote = (
       : `"${sender === undefined ? message.sender : nameSeenFrom(sender, recipientProject)}"`;
   if (request.kind === "question") return questionNote(message, request, who);
   if (message.request_part === "request") {
-    return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message is sent back to ${back} as your Reply, so make it your answer; do not send it with regent_send. If you can't do the task, call regent_fail with why, instead of replying.]`;
+    const sent =
+      request.replyTo === undefined
+        ? `is sent back to ${back} as your Reply`
+        : request.replyTo.length === 0
+          ? "is your Reply, kept on your Thread and sent to nobody"
+          : `is sent to ${listed(request.replyTo)} as your Reply`;
+    return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message ${sent}, so make it your answer; do not send it with regent_send. If you can't do the task, call regent_fail with why, instead of replying.]`;
   }
   const task = firstLine(request.task);
   switch (request.state) {

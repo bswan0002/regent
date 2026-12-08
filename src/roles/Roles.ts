@@ -40,6 +40,7 @@ import {
   NAME_PATTERN,
   NO_PROJECT,
   PermissionMode,
+  ReplyTo,
 } from "../threads/vocabulary.ts";
 
 export const GENERAL_ROLE = "general";
@@ -65,6 +66,11 @@ const RoleFile = Schema.Struct({
   /** Standing instructions, sent as a `<regent-role>` block ahead of the first Message. */
   instructions: Schema.optionalKey(Schema.String),
   overridable: Schema.optionalKey(Schema.Array(Schema.Literals(OVERRIDABLE_FIELDS))),
+  /**
+   * Who receives a delegate's Reply when the delegate does not say (#771): any of parent, creator,
+   * and human, or none. A delegate's own `reply` beats it, whatever `overridable` lists.
+   */
+  reply: Schema.optionalKey(Schema.Array(ReplyTo)),
   /** Harness-specific: checked against the harness's `roleLaunch` Schema. */
   launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   /** Read entry by entry, and event by event across layers, by `../hooks/hookConfig.ts`. */
@@ -119,6 +125,8 @@ export interface ResolvedRole {
   readonly instructions: string | undefined;
   /** The role's `[launch]` table, checked against its harness. Empty when it sets none. */
   readonly launch: Readonly<Record<string, unknown>>;
+  /** The role's `reply`, or undefined when it sets none (#771). */
+  readonly reply: ReadonlyArray<ReplyTo> | undefined;
 }
 
 /**
@@ -538,6 +546,7 @@ export const resolveRole = (
       layout,
       instructions,
       launch: value<Record<string, unknown>>("launch") ?? {},
+      reply: value<ReadonlyArray<ReplyTo>>("reply"),
     },
   };
 };

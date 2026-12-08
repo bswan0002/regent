@@ -41,7 +41,7 @@ describe("the CLI in an agent's shell", () => {
     ).toEqual({ threadId: "t", token: "k", session: "c" });
   });
 
-  it("refuses, never falling back to human, when it cannot prove its Thread", () => {
+  it("is an unidentified agent, never human, when it cannot show its Thread (#771)", () => {
     for (const env of [
       { REGENT_THREAD: "t", REGENT_TOKEN: "k" },
       { REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" },
@@ -53,11 +53,12 @@ describe("the CLI in an agent's shell", () => {
       // A Codex shell that names only its session, not its thread.
       { REGENT_THREAD: "t", REGENT_TOKEN: "k", CODEX_SESSION_ID: "c" },
     ]) {
-      expect(shellIdentity(env).kind).toBe("refused");
+      expect(shellIdentity(env)).toEqual({ kind: "unidentified" });
+      expect(cliConnectOptions(env)).toEqual({ client: "cli", unidentifiedAgent: true });
     }
   });
 
-  it("refuses a shell of one harness started inside another's (#234)", () => {
+  it("is an unidentified agent in a shell of one harness started inside another's (#234)", () => {
     const agent = { REGENT_THREAD: "t", REGENT_TOKEN: "k" };
     for (const env of [
       // pi inside a Claude agent's shell: pi leaves CLAUDE_CODE_SESSION_ID as it found it.
@@ -68,9 +69,7 @@ describe("the CLI in an agent's shell", () => {
       { ...agent, PI_SESSION_FILE: "/s.jsonl", CODEX_THREAD_ID: "c" },
       { ...agent, CODEX_THREAD_ID: "c", CLAUDE_CODE_SESSION_ID: "s" },
     ]) {
-      const identity = shellIdentity(env);
-      expect(identity.kind).toBe("refused");
-      expect(identity.kind === "refused" && identity.reason).toContain("started inside another");
+      expect(shellIdentity(env)).toEqual({ kind: "unidentified" });
     }
   });
 });

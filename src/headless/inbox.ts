@@ -46,7 +46,12 @@ import { resolveAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
 import { isHookSender, type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { questionConcerns, type RequestPart, type RequestRow } from "../requests/requests.ts";
+import {
+  questionConcerns,
+  recipientsOf,
+  type RequestPart,
+  type RequestRow,
+} from "../requests/requests.ts";
 import {
   DeliveryScheduled,
   HEADLESS_DELIVER_EFFECT,
@@ -71,7 +76,7 @@ import * as Transitions from "./deliveryTransitions.ts";
 import { formatHeadline, formatPrompt } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
 import { isLive, readThreads, type ThreadRow } from "../threads/row.ts";
-import { NO_PROJECT } from "../threads/vocabulary.ts";
+import { NO_PROJECT, nameSeenFrom } from "../threads/vocabulary.ts";
 import { type DeliveryMode, isDeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
 import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
@@ -890,17 +895,35 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
             GROUP BY b.batch_id
           `;
     const batchOf = new Map(batches.map((batch) => [batch.batch_id, batch] as const));
+    const project = recipient?.project ?? "";
+    // A delegate whose Reply goes elsewhere than its requester names where (#771).
+    const elsewhere = requests.filter((request) => {
+      const recipients = recipientsOf(request);
+      return !(recipients.length === 1 && recipients[0] === request.requester);
+    });
+    const recipientRows = yield* readThreads(
+      sql,
+      elsewhere.flatMap((request) => recipientsOf(request).filter((id) => id !== "human")),
+    );
+    const recipientName = (id: string) => {
+      const row = recipientRows.find((candidate) => candidate.thread_id === id);
+      return id === "human"
+        ? "the human"
+        : `"${row === undefined ? id : nameSeenFrom(row, project)}"`;
+    };
     // A question names the Request its asker serves, which it is about (#51).
     const described = yield* Effect.forEach(requests, (request) => {
       const batch = request.batch_id === null ? undefined : batchOf.get(request.batch_id);
-      const named = batch === undefined ? request : { ...request, batch };
+      const withBatch = batch === undefined ? request : { ...request, batch };
+      const named = elsewhere.includes(request)
+        ? { ...withBatch, replyTo: recipientsOf(request).map(recipientName) }
+        : withBatch;
       return request.kind !== "question"
         ? Effect.succeed(named)
         : questionConcerns(sql, request).pipe(
             Effect.map((concerns) => (concerns === undefined ? named : { ...named, concerns })),
           );
     });
-    const project = recipient?.project ?? "";
     const byId = new Map(described.map((request) => [request.request_id, request] as const));
     return {
       prompt: formatPrompt(messages, senders, project, byId),

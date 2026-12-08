@@ -122,6 +122,9 @@ import {
   REQUEST_SEND_EFFECT,
   REQUEST_STALL_WATCH_EFFECT,
   type RequestRow,
+  receives,
+  recipientsColumn,
+  recipientsOf,
   requestById,
 } from "./requests.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
@@ -282,7 +285,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     request: RequestRow,
   ) {
     const batchId = request.batch_id;
-    if (request.requester !== "human" || batchId === null) return {};
+    if (!recipientsOf(request).includes("human") || batchId === null) return {};
     if (!(yield* inAllBatch(sql, request))) return {};
     const batch = yield* batchRequests(sql, batchId);
     if (batch.some((member) => member.state === "open")) return {};
@@ -290,7 +293,11 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     if ((yield* sql`SELECT 1 FROM human_messages WHERE message_id = ${messageId}`).length > 0) {
       return {};
     }
-    const told = batch.filter((member) => member.quiet === 0);
+    // The user hears of the endings they receive: in a batch whose targets set their own `reply`,
+    // maybe not all of them (#771).
+    const told = batch.filter(
+      (member) => member.quiet === 0 && recipientsOf(member).includes("human"),
+    );
     // Nothing they are told of: every ending was their own stop.
     if (told.length === 0) return {};
     const responders = yield* readThreads(
@@ -366,7 +373,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
 
   const views = Effect.fn("RequestsModule.views")(function* (rows: ReadonlyArray<RequestRow>) {
     const now = yield* Clock.currentTimeMillis;
-    const named = yield* labels(rows.flatMap((row) => [row.requester, row.responder]));
+    const named = yield* labels(
+      rows.flatMap((row) => [row.requester, row.responder, ...recipientsOf(row)]),
+    );
     const label = (id: string) => partyLabel(named, id);
     return rows.map((row) => ({
       id: row.request_id,
@@ -375,6 +384,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       requesterId: row.requester === "human" ? null : row.requester,
       responder: label(row.responder),
       responderId: row.responder,
+      recipients: recipientsOf(row).map(label),
       task: row.task,
       firstLine: firstLine(row.task),
       batchId: row.batch_id,
@@ -445,6 +455,30 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     from === undefined
       ? Effect.succeed("human")
       : authenticateAgent(sql, from).pipe(Effect.map((thread) => thread.thread_id));
+
+  /**
+   * Whether `asking` may cancel these Requests (#771): it sent them, receives the Reply of one, or
+   * created the responder of one.
+   */
+  const mayCancel = Effect.fn("RequestsModule.mayCancel")(function* (
+    asking: string,
+    batch: BatchRow | undefined,
+    requests: ReadonlyArray<RequestRow>,
+  ) {
+    if (batch?.requester === asking) return true;
+    if (
+      requests.some(
+        (request) => request.requester === asking || recipientsOf(request).includes(asking),
+      )
+    ) {
+      return true;
+    }
+    const responders = yield* readThreads(
+      sql,
+      requests.map((request) => request.responder),
+    );
+    return responders.some((row) => row.creator === asking);
+  });
 
   /** A Thread and its live subtree: the locks a stop of it takes. */
   const subtreeIds = (threadId: string) =>
@@ -571,10 +605,10 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           Effect.gen(function* () {
             const asking = yield* asker(payload.from);
             const { batch, requests } = yield* cancelTarget(payload.requestId);
-            if ((batch?.requester ?? requests[0]?.requester) !== asking) {
+            if (!(yield* mayCancel(asking, batch, requests))) {
               const what = batch === undefined ? "Request" : "batch";
               return yield* reject(
-                `No ${what} ${payload.requestId} that you sent. Only a ${what}'s requester may cancel it; regent_request lists yours.`,
+                `No ${what} ${payload.requestId} that you may cancel: only its requester, a recipient of its Reply, or the creator of its responder may. regent_request lists yours.`,
               );
             }
             const roots = yield* responders(requests.filter((request) => request.state === "open"));
@@ -646,7 +680,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const part =
             threadId === request.responder && request.state === "open"
               ? ("request" as const)
-              : threadId === request.requester && request.state !== "open"
+              : recipientsOf(request).includes(threadId) && request.state !== "open"
                 ? ("ending" as const)
                 : undefined;
           const question = request.kind === "question" && part === "request";
@@ -667,13 +701,14 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           if (part === undefined) return {};
           // A canceller is never woken by its own cancel (#44, story 57), nor a requester by an
           // ending it is not told of; in an `all` batch, either may still complete the batch.
-          if (
-            part === "ending" &&
-            (request.ended_by === request.requester || request.quiet === 1)
-          ) {
+          if (part === "ending" && (request.ended_by === threadId || request.quiet === 1)) {
             return (yield* inAllBatch(sql, request)) ? { effects: [endingsEffect(commandId)] } : {};
           }
-          const messageId = `${part}:${request.request_id}`;
+          // An ending goes to each recipient (#771): the requester's keeps the id it always had.
+          const messageId =
+            part === "ending" && threadId !== request.requester
+              ? `ending:${request.request_id}:${threadId}`
+              : `${part}:${request.request_id}`;
           const exists = yield* sql`SELECT 1 FROM messages WHERE message_id = ${messageId}`;
           if (exists.length > 0) return {};
           // A question's answer comes from whoever answered it: the parent, or the user.
@@ -736,6 +771,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           const row: RequestRow = {
             request_id: requestId,
             kind: "question",
+            recipients: recipientsColumn([threadId]),
             requester: threadId,
             responder,
             task: text,
@@ -865,10 +901,11 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         const p = event.payload;
         return sql`
           INSERT INTO requests (
-            request_id, kind, requester, responder, task, state, batch_id, created_at
+            request_id, kind, requester, responder, task, state, batch_id, created_at, recipients
           )
           VALUES (${p.requestId}, ${p.kind}, ${p.requester}, ${p.responder}, ${p.task}, 'open',
-            ${p.batchId ?? null}, ${event.occurredAt})
+            ${p.batchId ?? null}, ${event.occurredAt},
+            ${recipientsColumn(p.recipients ?? [p.requester])})
         `.pipe(Effect.asVoid);
       }),
       projector(RequestEnded, (event) => {
@@ -957,8 +994,13 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
                   SELECT * FROM requests WHERE (${all} = 1 OR state = 'open') ORDER BY rowid
                 `
               : yield* sql<RequestRow>`
-                  SELECT * FROM requests
-                  WHERE requester = ${who} AND (${all} = 1 OR state = 'open') ORDER BY rowid
+                  SELECT * FROM requests r
+                  WHERE (r.requester = ${who} OR ${receives(sql, "r.recipients", who)}
+                    OR EXISTS (
+                      SELECT 1 FROM threads t WHERE t.thread_id = r.responder AND t.creator = ${who}
+                    ))
+                    AND (${all} = 1 OR r.state = 'open')
+                  ORDER BY r.rowid
                 `;
           return { requests: yield* views(rows) };
         }),

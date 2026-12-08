@@ -65,7 +65,30 @@ export interface Command<P = unknown> {
   readonly payload: P;
   /** The hook that sent it. Absent for the user, agents, and regent itself: depth 0. */
   readonly hook?: HookPrincipal;
+  /**
+   * Sent from an agent's shell that cannot show which Thread it is (#771): run as the user's,
+   * recorded as `UNIDENTIFIED_AGENT`.
+   */
+  readonly unidentifiedAgent?: true;
 }
+
+/** The principal a command from an agent's shell that cannot show its Thread is recorded under (#771). */
+const UNIDENTIFIED_AGENT = "agent:unidentified";
+
+/**
+ * Who a command is recorded as having run (#765, #771): the agent's Thread, a hook, an agent that
+ * cannot show which Thread it is, or the human.
+ */
+export const actorOf = (
+  command: Pick<Command, "hook" | "unidentifiedAgent">,
+  agent: { readonly thread_id: string } | undefined,
+): string =>
+  agent?.thread_id ??
+  (command.hook !== undefined
+    ? hookSenderOf(command.hook.name)
+    : command.unidentifiedAgent === true
+      ? UNIDENTIFIED_AGENT
+      : "human");
 
 /** Only `newEvent` (`./Event.ts`) builds a `NewEvent`: no event is recorded without a definition. */
 declare const DefinedEvent: unique symbol;
@@ -496,6 +519,8 @@ export function stream(
 export interface DispatchOptions {
   /** The hook sending or asking it, from its credential (see `../hooks/HookRuns.ts`). */
   readonly hook?: HookPrincipal;
+  /** Sent from an agent's shell that cannot show which Thread it is (#771). */
+  readonly unidentifiedAgent?: true;
 }
 
 export interface EngineHandle {

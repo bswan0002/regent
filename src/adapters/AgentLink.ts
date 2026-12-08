@@ -162,6 +162,12 @@ const TARGET_PROPERTIES = {
       layout: { type: "string" },
     },
   },
+  reply: {
+    type: "array",
+    items: { type: "string", enum: ["parent", "creator", "human"] },
+    description:
+      "Who receives the child's final message as its Reply and is woken by it: any of parent, creator (you), and human (the human's inbox), or [] for nobody, which leaves it on the child. Defaults to the role's reply, else [parent]. A Thread not in it is not woken, and its turn is not held.",
+  },
 } as const;
 
 const DELEGATE_INPUT_SCHEMA = {
@@ -181,19 +187,19 @@ const DELEGATE_INPUT_SCHEMA = {
     targets: {
       type: "array",
       description:
-        "Several children at once, one per target, sent as one batch. task, role, isolation, and overrides above are every target's defaults; a target's own value wins.",
+        "Several children at once, one per target, sent as one batch. task, role, isolation, overrides, and reply above are every target's defaults; a target's own value wins.",
       items: { type: "object", properties: TARGET_PROPERTIES },
     },
     wake: {
       type: "string",
       enum: ["all", "each"],
       description:
-        "How a batch's Replies wake its parent (you, by default). all (the default): once, when every child has ended, with every Reply. each: one wake per Reply.",
+        "How a batch's Replies wake each recipient (you, by default). all (the default): once, when every child has ended, with every Reply. each: one wake per Reply.",
     },
     parent: {
-      type: "string",
+      type: ["string", "null"],
       description:
-        "Another Thread to be the child's parent, in any project or none: a name, project:name, :name, or id. The child is created in the parent's project, from its roles, or outside any project in the parent's directory, and its Reply goes to the parent, not to you. \"human\": the child has no parent, is created in your project, and its Reply goes to the human's inbox, not to you. Defaults to you.",
+        "Where the child sits in the tree: another Thread, in any project or none (a name, project:name, :name, or id), or null for no parent, which creates it in your project. A child of another Thread is created in that Thread's project, from its roles, or outside any project in its directory. Defaults to you. Who gets the Reply is reply's: by default the parent.",
     },
     client_request_id: {
       type: "string",
@@ -349,7 +355,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
   {
     name: DELEGATE_TOOL,
     label: "regent delegate",
-    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target. Returns at once; each child's final message comes back as its Reply and wakes you, unless parent names another Thread or "human". ${delegateGuidance(subagentTool)}`,
+    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target. Returns at once; each child's final message comes back as its Reply and wakes you, unless parent or reply sends it elsewhere. ${delegateGuidance(subagentTool)}`,
     promptSnippet: "Hand a task to a new child Thread; its Reply wakes you",
     inputSchema: DELEGATE_INPUT_SCHEMA,
     readOnly: false,
@@ -711,6 +717,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     return ok(describeOutcome(nameSeenFrom(target, scope.value), sent.success.sent));
   });
 
+  /** `parent: "human"` (#761) is gone: the human is no Thread, and `reply` sends to them (#771). */
+  const HUMAN_PARENT_REFUSED =
+    "regent_delegate's parent is a Thread, and the human is none. To send the child's Reply to the human, give reply: [\"human\"]; for a child with no parent, give parent: null.";
+
   const delegate = Effect.fn("AgentLink.delegate")(function* (
     args: Readonly<Record<string, unknown>>,
   ) {
@@ -725,8 +735,11 @@ export const make = (options: AgentLinkOptions): AgentLink => {
       return failed("regent_delegate's wake must be a string.");
     }
     const parentRef = args["parent"];
-    if (parentRef !== undefined && typeof parentRef !== "string") {
-      return failed("regent_delegate's parent must be a string.");
+    if (parentRef !== undefined && parentRef !== null && typeof parentRef !== "string") {
+      return failed("regent_delegate's parent must be a Thread, or null for none.");
+    }
+    if (typeof parentRef === "string" && parentRef.trim() === HUMAN_ADDRESS) {
+      return failed(HUMAN_PARENT_REFUSED);
     }
     const clientRequestId = args["client_request_id"];
     // A named parent is found as regent_send finds a Thread; the delegate is addressed to it (#226).
@@ -736,10 +749,10 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         targets,
         wake,
         parent:
-          parentRef === undefined || parentRef.trim() === ""
-            ? undefined
-            : parentRef.trim() === HUMAN_ADDRESS
-              ? "human"
+          parentRef === null
+            ? null
+            : parentRef === undefined || parentRef.trim() === ""
+              ? undefined
               : { ref: parentRef },
         commandId: `agent:${options.threadId}:delegate:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
       })

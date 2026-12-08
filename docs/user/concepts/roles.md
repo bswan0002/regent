@@ -16,12 +16,13 @@ Each field is optional:
 | `layout`          | The command that places the Thread's TUI in Rex when you [attach](../reference/glossary.md#attach) it                              |
 | `instructions`    | Standing instructions the Thread gets before its first Message                                                                     |
 | `overridable`     | Which of these fields an agent may change when it [delegates](../reference/glossary.md#delegate) with this role                    |
+| `reply`           | Who gets a child's Reply when the delegate doesn't say: any of `parent`, `creator`, and `human`, or `[]` for nobody                |
 | `[launch]`        | Extra arguments and environment for the harness itself                                                                             |
 | `[hooks]`         | [Hooks](./hooks.md) that run only for Threads started from this role                                                               |
 
 When a role leaves out the harness, model, or permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another [project](../reference/glossary.md#project) or under another parent. Then the project's defaults apply. Last come Regent's own harness and permission mode, and the harness's own default model, which the Thread then keeps.
 
-Flags on `regent new` and `regent delegate` override the role's fields. An agent that delegates may change only the fields the role lists as `overridable`. You may change any of them.
+Flags on `regent new` and `regent delegate` override the role's fields. An agent that delegates may change only the fields the role lists as `overridable`. You may change any of them. Anyone may choose the parent and the `reply`, whatever `overridable` lists.
 
 ## The built-in role is `general`
 

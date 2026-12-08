@@ -139,6 +139,8 @@ export const RequestView = Schema.Struct({
   requesterId: Schema.NullOr(Schema.String),
   responder: Schema.String,
   responderId: Schema.String,
+  /** Who receives its ending (#771): `human` and Threads as `project:name`, possibly none. */
+  recipients: Schema.Array(Schema.String),
   task: Schema.String,
   firstLine: Schema.String,
   batchId: Schema.NullOr(Schema.String),

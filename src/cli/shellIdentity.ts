@@ -10,9 +10,11 @@
  *   harness of the same kind started inside the agent's shell names its own session, which the
  *   daemon refuses (#234).
  * - Two harnesses' sessions: one harness started inside another's shell, such as a pi inside a
- *   Claude agent's, where pi leaves `CLAUDE_CODE_SESSION_ID` as it found it. It refuses.
- * - Otherwise (no session, or one variable alone): it cannot prove which Thread it is, so it
- *   refuses rather than fall back to `human`.
+ *   Claude agent's, where pi leaves `CLAUDE_CODE_SESSION_ID` as it found it, cannot show which
+ *   Thread it is either.
+ * - Otherwise (no session, one variable alone, or two harnesses' sessions): it cannot show which
+ *   Thread it is. It runs every command as the user's, and the daemon records each as an
+ *   unidentified agent, never as `human` (#771): identity is for attribution only (ADR-0020).
  * - A hook's shell (ADR-0015) has the run's credential in `REGENT_HOOK_CREDENTIAL` and neither
  *   agent variable: the CLI sends the credential in its `hello`, and the daemon takes its
  *   commands as `hook:<name>`. A shell with the credential and an agent's variables refuses, so an
@@ -74,6 +76,8 @@ export type ShellIdentity =
   /** The agent's speaker, which builds its credentials in Verbs (#641). */
   | { readonly kind: "agent"; readonly speaker: Verbs.AgentSpeaker }
   | { readonly kind: "hook"; readonly credential: string }
+  /** An agent's shell that cannot show which Thread it is (#771): runs as an unidentified agent. */
+  | { readonly kind: "unidentified" }
   | { readonly kind: "refused"; readonly reason: string };
 
 const IN_AGENT_SHELL =
@@ -100,12 +104,8 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
   const present = SHELL_SESSIONS.filter(({ marks }) =>
     marks.some((name) => (env[name] ?? "") !== ""),
   );
-  if (present.length > 1) {
-    return {
-      kind: "refused",
-      reason: `${IN_AGENT_SHELL} It names the sessions of two harnesses, so it belongs to one started inside another, which cannot act for the Thread.`,
-    };
-  }
+  // Two harnesses' sessions: one started inside another, which cannot act for the Thread.
+  if (present.length > 1) return { kind: "unidentified" };
   const session = present[0] === undefined ? "" : (env[present[0].proof] ?? "");
   if (threadId !== "" && token !== "" && session !== "") {
     return {
@@ -113,10 +113,7 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
       speaker: Verbs.agentSpeaker({ threadId, token, session: () => session }),
     };
   }
-  return {
-    kind: "refused",
-    reason: `${IN_AGENT_SHELL} It cannot prove which Thread it is either. Agents send Messages with the regent_send tool.`,
-  };
+  return { kind: "unidentified" };
 };
 
 /**
@@ -135,7 +132,9 @@ export const cliConnectOptions = (env: ShellEnv): ConnectOptions => {
   const identity = shellIdentity(env);
   return identity.kind === "hook"
     ? { client: "cli", hook: { credential: identity.credential } }
-    : { client: "cli" };
+    : identity.kind === "unidentified"
+      ? { client: "cli", unidentifiedAgent: true }
+      : { client: "cli" };
 };
 
 /**

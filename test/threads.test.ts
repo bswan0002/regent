@@ -188,6 +188,8 @@ describe("regent new", () => {
         cwd: fixture.alpha,
         name: "0b6c2f0e-9a9d-4d6e-8d8e-6f1f6e2b3c4d",
       });
+      // `human` names the human where a Thread goes, as in regent_send's `to` (#771).
+      const human = yield* regent.create({ cwd: fixture.alpha, name: "human" });
 
       expect(duplicate).toMatchObject({
         error: { message: expect.stringContaining('already has a live Thread named "dev"') },
@@ -196,6 +198,9 @@ describe("regent new", () => {
       expect(colon).toMatchObject({ error: { message: expect.stringContaining("not a valid") } });
       expect(idShaped).toMatchObject({
         error: { message: expect.stringContaining("looks like a Thread id") },
+      });
+      expect(human).toMatchObject({
+        error: { message: expect.stringContaining('"human" names the human') },
       });
     }).pipe(Effect.scoped),
   );
@@ -445,6 +450,8 @@ describe("regent rename", () => {
       const invalid = refusal(
         yield* regent.dispatch("thread.rename", { name: "bad name" }, other.id),
       );
+      const human = refusal(yield* regent.dispatch("thread.rename", { name: "human" }, other.id));
+      expect(human.error.message).toContain("so it cannot be a Thread name");
 
       expect(refused.error.message).toContain('already has a live Thread named "taken"');
       expect(invalid.error.message).toContain("not a valid Thread name");

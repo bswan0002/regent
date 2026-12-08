@@ -10,7 +10,7 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { batchAwaits } from "../requests/requests.ts";
+import { batchAwaits, receives } from "../requests/requests.ts";
 import { hasPendingWait } from "../waits/waits.ts";
 import type { DeliveryKind, TurnOrigin } from "./decisions.ts";
 import type { FailureClass } from "./turnFailure.ts";
@@ -108,7 +108,7 @@ export interface InboxRow extends MessageRow {
 export const make = (sql: SqlClient.SqlClient) => {
   const inbox = (threadId: string) =>
     sql<InboxRow>`
-      SELECT m.*, CASE WHEN m.request_part = 'ending' AND ${batchAwaits(sql, "m.request_id")}
+      SELECT m.*, CASE WHEN m.request_part = 'ending' AND ${batchAwaits(sql, "m.request_id", "m.thread_id")}
         THEN 1 ELSE 0 END AS awaits_batch,
         (SELECT b.batch_id FROM requests r
           JOIN batches b ON b.batch_id = r.batch_id AND b.wake_policy = 'all'
@@ -182,7 +182,8 @@ export const make = (sql: SqlClient.SqlClient) => {
     const last = (yield* recentTurns(threadId, 1))[0];
     if (last?.status === "interrupted") return "cut-off" as const;
     const outgoing = yield* sql`
-      SELECT 1 FROM requests WHERE requester = ${threadId} AND state = 'open' LIMIT 1
+      SELECT 1 FROM requests
+      WHERE state = 'open' AND ${receives(sql, "requests.recipients", threadId)} LIMIT 1
     `;
     if (outgoing.length > 0) return "waiting" as const;
     return (yield* hasPendingWait(sql, threadId)) ? ("waiting" as const) : ("idle" as const);

@@ -62,6 +62,11 @@ export const Hello = Schema.Struct({
    * connection's commands as the hook's, and refuses the connection once the run has ended.
    */
   hook: Schema.optionalKey(Schema.Struct({ credential: Schema.String })),
+  /**
+   * A CLI in an agent's shell that cannot show which Thread it is (#771): the daemon runs its
+   * commands as the user's and records them as an unidentified agent. Older daemons ignore it.
+   */
+  unidentifiedAgent: Schema.optionalKey(Schema.Literal(true)),
 });
 export type Hello = typeof Hello.Type;
 

@@ -127,6 +127,7 @@ import {
   type Decision,
   again,
   effect,
+  actorOf,
   hookSenderOf,
   type ModuleFactory,
   type NewEffect,
@@ -1773,8 +1774,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // The user or an agent resets the Wake budget by hand; what it held goes out if the Thread is
       // idle. The user's stop still holds the inbox until they speak to the Thread (#117). An
       // agent's reset records its Thread, and the text names it (#765, ADR-0020).
-      [WAKE_BUDGET_RESET]: command(WakeBudgetReset, ({ commandId, threadId, payload }) =>
+      [WAKE_BUDGET_RESET]: command(WakeBudgetReset, (sent) =>
         Effect.gen(function* () {
+          const { commandId, threadId, payload } = sent;
           if (threadId === undefined) return yield* reject("A budget reset needs a Thread.");
           const agent =
             payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
@@ -1785,10 +1787,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           }
           const reset = yield* inbox.resetBudget(
             threadId,
-            agent === undefined
-              ? "You reset the Wake budget."
-              : `${qualifiedName(agent)} reset the Wake budget.`,
-            agent?.thread_id ?? "human",
+            agent !== undefined
+              ? `${qualifiedName(agent)} reset the Wake budget.`
+              : sent.unidentifiedAgent === true
+                ? "An unidentified agent reset the Wake budget."
+                : "You reset the Wake budget.",
+            actorOf(sent, agent),
           );
           yield* stage(reset.events);
           const next = yield* inbox.deliver(commandId, threadId, { cause: "wake-budget-reset" });

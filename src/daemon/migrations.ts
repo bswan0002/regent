@@ -1086,6 +1086,16 @@ const dropWorkspaceBranchCreated = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads DROP COLUMN workspace_branch_created`;
 });
 
+/**
+ * Who receives a Request's ending (#771), as a JSON array of Thread ids and `human`: before, its
+ * requester alone.
+ */
+const requestRecipients = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE requests ADD COLUMN recipients TEXT NOT NULL DEFAULT '[]'`;
+  yield* sql`UPDATE requests SET recipients = json_array(requester)`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1126,4 +1136,5 @@ export const migrations = {
   "37_wait_kill_intent": waitKillIntent,
   "38_workspace_branch_created": workspaceBranchCreated,
   "39_drop_workspace_branch_created": dropWorkspaceBranchCreated,
+  "40_request_recipients": requestRecipients,
 };

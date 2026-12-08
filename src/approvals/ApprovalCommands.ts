@@ -17,6 +17,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
 import {
+  actorOf,
   command,
   CommandRejected,
   effect,
@@ -157,8 +158,9 @@ export const makeApprovalCommands = (deps: {
           }),
       ),
       // Persisted first, then handed to the process (t3code `RuntimeRequestService.ts:66-142`).
-      [APPROVAL_ANSWER]: command(ApprovalAnswer, ({ commandId, threadId, payload }) =>
+      [APPROVAL_ANSWER]: command(ApprovalAnswer, (sent) =>
         Effect.gen(function* () {
+          const { commandId, threadId, payload } = sent;
           const approvalId = normalize(payload.approvalId);
           const row = yield* approvalById(sql, approvalId);
           if (row === undefined || row.thread_id !== threadId) {
@@ -176,13 +178,17 @@ export const makeApprovalCommands = (deps: {
           const resolved = yield* resolveAttention(
             sql,
             { causeKeys: [pendingCause(approvalId)] },
-            agent === undefined ? `You ${verb} it.` : `${qualifiedName(agent)} ${verb} it.`,
+            agent !== undefined
+              ? `${qualifiedName(agent)} ${verb} it.`
+              : sent.unidentifiedAgent === true
+                ? `An unidentified agent ${verb} it.`
+                : `You ${verb} it.`,
           );
           yield* stage([
             newEvent(ApprovalAnswered, {
               approvalId,
               decision: payload.decision,
-              by: agent?.thread_id ?? "human",
+              by: actorOf(sent, agent),
               ...(payload.decision === "allow" ? { scope: payload.scope ?? "once" } : {}),
               ...(payload.decision === "deny" && payload.reason !== undefined
                 ? { reason: payload.reason }
