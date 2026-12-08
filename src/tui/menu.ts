@@ -87,6 +87,12 @@ export interface MenuBox {
   readonly selected: number | null;
 }
 
+/** The item under the pointer (#788): its box, and its index among all that box's items. */
+export interface MenuHover {
+  readonly box: "main" | "sub";
+  readonly index: number;
+}
+
 const height = (box: Pick<MenuBox, "items">) => box.items.length + 2;
 
 const hasSubmenu = (items: ReadonlyArray<MenuItem>) => items.some((item) => "submenu" in item);
@@ -239,8 +245,15 @@ export const menuClick = (menu: Menu, items: ReadonlyArray<MenuItem>, hit: MenuH
   return menuKey({ ...menu, index: hit.index, sub: null }, items, "choose");
 };
 
-/** One box: a rounded border, and its items, the selected one tinted. */
-const MenuBoxView = ({ box }: { readonly box: MenuBox }): ReactElement => {
+/** One box: a rounded border, and its items, the selected one tinted, and the hovered one fainter. */
+const MenuBoxView = ({
+  box,
+  hovered,
+}: {
+  readonly box: MenuBox;
+  /** The index, among all the box's items, of the one under the pointer. */
+  readonly hovered: number | null;
+}): ReactElement => {
   const inner = box.width - 2;
   const marks = hasSubmenu(box.items);
   const rows = [
@@ -249,13 +262,14 @@ const MenuBoxView = ({ box }: { readonly box: MenuBox }): ReactElement => {
       const mark = "submenu" in item ? "▸ " : marks ? "  " : " ";
       const label = padCells(` ${item.label}`, inner - cells(mark)) + mark;
       const selected = at === box.selected;
+      const style = selected
+        ? { role: "selection" as const, bold: true }
+        : box.first + at === hovered
+          ? { role: "hover" as const }
+          : {};
       return h(TextLine, {
         key: at,
-        line: [
-          seg("│", "muted"),
-          { text: label, ...(selected ? { role: "selection" as const, bold: true } : {}) },
-          seg("│", "muted"),
-        ],
+        line: [seg("│", "muted"), { text: label, ...style }, seg("│", "muted")],
         width: box.width,
       });
     }),
@@ -281,12 +295,18 @@ const MenuBoxView = ({ box }: { readonly box: MenuBox }): ReactElement => {
 /** The menu and its open submenu, drawn over the frame. */
 export const MenuView = ({
   boxes,
+  hovered,
 }: {
   readonly boxes: { readonly main: MenuBox; readonly sub: MenuBox | null };
-}): ReactElement =>
-  h(
+  readonly hovered: MenuHover | null;
+}): ReactElement => {
+  const hoveredIndexIn = (box: MenuHover["box"]) => (hovered?.box === box ? hovered.index : null);
+  return h(
     Fragment,
     {},
-    h(MenuBoxView, { key: "main", box: boxes.main }),
-    boxes.sub === null ? null : h(MenuBoxView, { key: "sub", box: boxes.sub }),
+    h(MenuBoxView, { key: "main", box: boxes.main, hovered: hoveredIndexIn("main") }),
+    boxes.sub === null
+      ? null
+      : h(MenuBoxView, { key: "sub", box: boxes.sub, hovered: hoveredIndexIn("sub") }),
   );
+};

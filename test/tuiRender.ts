@@ -96,13 +96,14 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
         app.stdout.emit("resize");
       });
     yield* resize(columns, rows);
-    /** The last frame Ink wrote, not a mouse mode or Rex Program Status written beside it. */
-    const lines = () =>
-      plain(
-        (app.stdout.frames as ReadonlyArray<string>).findLast(
-          (write) => write !== MOUSE_ON && write !== MOUSE_OFF && !write.startsWith(PROGRAM_STATUS),
-        ) ?? "",
+    /** Every frame Ink wrote, not a mouse mode or Rex Program Status written beside them. */
+    const frames = () =>
+      (app.stdout.frames as ReadonlyArray<string>).filter(
+        (write) => write !== MOUSE_ON && write !== MOUSE_OFF && !write.startsWith(PROGRAM_STATUS),
       );
+    /** The last frame, with its styling. */
+    const raw = () => frames().at(-1) ?? "";
+    const lines = () => plain(raw());
     const renders = (what: string, check: () => boolean) =>
       waitOutsideDaemon(`the TUI renders ${what}`, check).pipe(
         // The frame it timed out on, to see what rendered instead.
@@ -117,6 +118,8 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       archived,
       peeked,
       lines,
+      frames,
+      raw,
       resize,
       renders,
       selectedLine,
@@ -133,6 +136,9 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
         Effect.sync(() =>
           app.stdin.write(`\u001B[<${button === "left" ? 0 : 2};${column};${row}M`),
         ),
+      /** The pointer moving to a 1-based cell, no button held, as any-event tracking reports it. */
+      move: (column: number, row: number) =>
+        Effect.sync(() => app.stdin.write(`\u001B[<35;${column};${row}M`)),
       /** Moves the selection with ↓ or ↑ to the Thread, a row a frame. */
       select: (name: string, key: string = KEYS.down) =>
         Effect.gen(function* () {

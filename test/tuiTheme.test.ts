@@ -26,13 +26,14 @@ describe("the TUI's theme", () => {
         "muted",
         "ok",
         "selection",
+        "hover",
         "text",
         "warn",
       ].sort(),
     );
   });
 
-  it("maps the roles to the spec's colours, with a tint for the selection, not inverse video", () => {
+  it("maps the roles to the spec's colours, with tints for the selection and the hover, not inverse video", () => {
     expect(theme).toEqual({
       accent: { color: "blueBright" },
       text: {},
@@ -43,6 +44,8 @@ describe("the TUI's theme", () => {
       warn: { color: "yellowBright" },
       err: { color: "redBright" },
       selection: { backgroundColor: "#2c313a" },
+      // Fainter than the selection's, so both can show at once (#788).
+      hover: { backgroundColor: "#23272e" },
       cursor: { inverse: true },
     });
   });

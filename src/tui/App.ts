@@ -36,6 +36,7 @@ import {
   needsYou,
   nextNeedingYou,
   nextUnsettled,
+  type Row,
   rowKey,
   type SettledRow,
   treeRows,
@@ -50,11 +51,12 @@ import {
   keyOf,
   type FleetSelected,
 } from "./bindings.ts";
-import { Body, ListBody, Pane } from "./body.ts";
+import { Body, hoverKeyOf, ListBody, Pane } from "./body.ts";
 import { Composer, type Composing, composerRows, edited, sendable, withTyped } from "./composer.ts";
 import { detailLayout, paneLines, stripLines } from "./detail.ts";
 import { FOOTER_LINES, Footer } from "./footer.ts";
-import { HEADER_LINES, Header, tabAt, talliesOf } from "./header.ts";
+import { HEADER_LINES, Header, type HeaderView, tabAt, talliesOf } from "./header.ts";
+import { type Hover, type HoverTarget, hoverStep, shownHover } from "./hover.ts";
 import { Help, helpScrollMax } from "./help.ts";
 import {
   emptyInboxLines,
@@ -77,11 +79,12 @@ import {
   menuBoxes,
   menuClick,
   menuHit,
+  type MenuHit,
   menuItems,
   menuKey,
   MenuView,
 } from "./menu.ts";
-import { useClicks } from "./mouse.ts";
+import { useMouse } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
 import type { PendingWait } from "../waits/operations.ts";
@@ -247,6 +250,15 @@ export const App = ({
   const setArchiving = (next: FleetThread | null) => {
     archivingNow.current = next;
     setArchivingState(next);
+  };
+  // The clickable element under the pointer (#788). Set only when it changes, so motion within
+  // one target draws nothing.
+  const [hover, setHoverState] = useState<Hover | null>(null);
+  const hoverNow = useRef(hover);
+  const setHover = (next: Hover | null) => {
+    if (next === hoverNow.current) return;
+    hoverNow.current = next;
+    setHoverState(next);
   };
   const [helpOffset, setHelpOffset] = useState(0);
   const [mode, setMode] = useState<"fleet" | "inbox">("fleet");
@@ -684,6 +696,8 @@ export const App = ({
   const chosen = inInbox ? currentItem : current;
   useInput((input, key) => {
     setStatus(afterKey);
+    // A key may move what is under the pointer, which reports nothing until it moves again.
+    setHover(null);
     const open = composingNow.current;
     if (open !== null) {
       const name = keyOf(input, key);
@@ -766,61 +780,129 @@ export const App = ({
     summary: summaryLine(summaryOf(items)),
   };
 
-  // After `useInput`, so Ink's stdin listener is in place before this one.
-  useClicks(({ row: screenRow, column, button }) => {
-    // While the composer is open, the selection stays on the item it answers.
-    if (help || composingNow.current !== null || archivingNow.current !== null) return;
+  /** What a click or the pointer at a 1-based cell lands on, as the latest key left the menu. */
+  type Target =
+    | { readonly kind: "menu"; readonly hit: NonNullable<MenuHit> }
+    | { readonly kind: "tab"; readonly view: HeaderView }
+    | { readonly kind: "item"; readonly key: string }
+    | { readonly kind: "row"; readonly row: Row }
+    | null;
+  const targetAt = (column: number, screenRow: number): Target => {
     const latest = menuNow.current;
     if (latest !== null && menuThread !== undefined) {
-      const items = menuItems(menuThread, latest.layouts);
       const hit = menuHit(
-        menuBoxes(latest, items, { columns, rows: screenRows }),
+        menuBoxes(latest, menuItems(menuThread, latest.layouts), { columns, rows: screenRows }),
         column,
         screenRow,
       );
-      // Only a left click runs an item; a right click on the menu leaves it as it is.
-      if (hit !== undefined) {
-        if (button === "right") return;
-        const step = menuClick(latest, items, hit);
-        setMenu(step.menu);
-        return runMenu(step.run);
-      }
-      setMenu(null);
-      // A click outside only closes the menu, but a header tab still switches, and a right click
-      // opens the menu again where it lands, below.
-      if (button === "left" && screenRow !== 1) return;
-    }
-    if (button === "right") {
-      if (inInbox || column > listWidth) return;
-      const line = screenRow - 1 - listStart;
-      const row = line < 0 || line >= listHeight ? undefined : rows[firstShown + line];
-      if (row?.kind !== "thread") return;
-      setSelected(rowKey(row));
-      return openMenu(row.thread, { column, row: screenRow });
+      if (hit !== undefined) return { kind: "menu", hit };
     }
     if (screenRow === 1) {
-      const clicked = tabAt(headerModel, columns, column);
-      if (clicked === "fleet") actions.showFleet();
-      if (clicked === "inbox") actions.showInbox(null);
-      return;
+      const view = tabAt(headerModel, columns, column);
+      return view === null ? null : { kind: "tab", view };
     }
-    if (column > listWidth) return;
+    if (column > listWidth) return null;
     const line = screenRow - 1 - listStart;
-    if (line < 0 || line >= listHeight) return;
+    if (line < 0 || line >= listHeight) return null;
     if (inInbox) {
       const key = listed[itemFirstShown + line]?.key;
-      if (key !== null && key !== undefined) setInboxSelected(key);
-      return;
+      return key === null || key === undefined ? null : { kind: "item", key };
     }
     const row = rows[firstShown + line];
-    if (row === undefined) return;
-    if (row.kind === "project") {
-      return setCollapsedProjects((set) => toggled(set, row.project, !row.collapsed));
-    }
-    setSelected(rowKey(row));
-    if (row.kind === "settled") return foldSettled(row, !row.collapsed);
-    // Opening needs the Daemon, as Enter does.
-    if (lost === null) open(row.thread);
+    return row === undefined ? null : { kind: "row", row };
+  };
+  /** Whether clicks are read at all: not under help, the composer, or the archive's question. */
+  const clickable = () => !help && composingNow.current === null && archivingNow.current === null;
+
+  /**
+   * What the screen under the pointer is laid out as: a hover found in one layout is not shown
+   * in another (`hover.ts`), so scrolling, switching view, or opening or closing the menu clears it.
+   */
+  const layoutKey = JSON.stringify([
+    mode,
+    help,
+    composing !== null,
+    archiving !== null,
+    shownMenu,
+    shownItems.map((item) => item.label),
+    // The keys of the lines in sight, so a line moving under the pointer clears the hover.
+    inInbox
+      ? listed.slice(itemFirstShown, itemFirstShown + listHeight).map((line) => line.key)
+      : rows.slice(firstShown, firstShown + listHeight).map(hoverKeyOf),
+    listStart,
+    listWidth,
+    columns,
+    screenRows,
+  ]);
+  const hovered = shownHover(hover, layoutKey);
+  // Cleared, not only hidden, so the old layout coming back does not bring back its hover.
+  if (hover !== null && hovered === null) setHover(null);
+
+  // After `useInput`, so Ink's stdin listener is in place before this one.
+  useMouse({
+    onMotion: ({ column, row: screenRow }) => {
+      const target = clickable() ? targetAt(column, screenRow) : null;
+      const over: HoverTarget | null =
+        target === null
+          ? null
+          : target.kind === "menu"
+            ? target.hit.index === null
+              ? null
+              : { kind: "menu", box: target.hit.box, index: target.hit.index }
+            : target.kind === "tab"
+              ? target
+              : target.kind === "item"
+                ? { kind: "line", key: target.key }
+                : // While the menu is open, a click on a row only closes it.
+                  menuNow.current !== null && menuThread !== undefined
+                  ? null
+                  : { kind: "line", key: hoverKeyOf(target.row) };
+      setHover(hoverStep(hoverNow.current, over, layoutKey));
+    },
+    onClick: ({ row: screenRow, column, button }) => {
+      // While the composer is open, the selection stays on the item it answers.
+      if (!clickable()) return;
+      const target = targetAt(column, screenRow);
+      const latest = menuNow.current;
+      if (latest !== null && menuThread !== undefined) {
+        // Only a left click runs an item; a right click on the menu leaves it as it is.
+        if (target?.kind === "menu") {
+          if (button === "right") return;
+          const step = menuClick(latest, menuItems(menuThread, latest.layouts), target.hit);
+          setMenu(step.menu);
+          return runMenu(step.run);
+        }
+        setMenu(null);
+        // A click outside only closes the menu, but a header tab still switches, and a right
+        // click opens the menu again where it lands, below.
+        if (button === "left" && target?.kind !== "tab") return;
+      }
+      if (button === "right") {
+        if (target?.kind !== "row" || target.row.kind !== "thread") return;
+        setSelected(rowKey(target.row));
+        return openMenu(target.row.thread, { column, row: screenRow });
+      }
+      if (target === null) return;
+      switch (target.kind) {
+        case "tab":
+          return target.view === "fleet" ? actions.showFleet() : actions.showInbox(null);
+        case "item":
+          return setInboxSelected(target.key);
+        case "row": {
+          const row = target.row;
+          if (row.kind === "project") {
+            return setCollapsedProjects((set) => toggled(set, row.project, !row.collapsed));
+          }
+          setSelected(rowKey(row));
+          if (row.kind === "settled") return foldSettled(row, !row.collapsed);
+          // Opening needs the Daemon, as Enter does.
+          if (lost === null) open(row.thread);
+          return;
+        }
+        case "menu":
+          return;
+      }
+    },
   });
 
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
@@ -835,6 +917,12 @@ export const App = ({
     ]);
   const paneSplit = pane === null ? null : { at: listWidth, junction: "┴" as const };
 
+  /** The Inbox line under the pointer, by its index among `lines`. */
+  const hoveredLine = (lines: ReadonlyArray<{ readonly key: string | null }>) => {
+    if (hovered?.kind !== "line") return null;
+    const at = lines.findIndex((line) => line.key === hovered.key);
+    return at === -1 ? null : at;
+  };
   const body = help
     ? h(Help, {
         entries: helpEntries(),
@@ -849,6 +937,7 @@ export const App = ({
           firstShown: itemFirstShown,
           listHeight,
           selected: currentItem?.key ?? null,
+          hovered: hoveredLine(listed),
           columns: listWidth,
           notice: !fleet.loaded
             ? noticeLines({ loaded: false, lost, rows: 0, project })
@@ -864,6 +953,7 @@ export const App = ({
           firstShown,
           listHeight,
           selected: current === undefined ? null : rowKey(current),
+          hovered: hovered?.kind === "line" ? hovered.key : null,
           columns: listWidth,
           now: clock,
           notice: noticeLines({ loaded: fleet.loaded, lost, rows: rows.length, project }),
@@ -880,6 +970,7 @@ export const App = ({
       h(Header, {
         ...headerModel,
         columns,
+        hovered: hovered?.kind === "tab" ? hovered.view : null,
         split: pane === null ? null : { at: listWidth, junction: "┬" },
       }),
       pane === null ? h(DaemonLost, { lost, columns }) : null,
@@ -915,6 +1006,11 @@ export const App = ({
       h(Rule, { width: columns, split: composing === null ? paneSplit : null }),
       h(Footer, { hints, columns }),
     ),
-    boxes === null ? null : h(MenuView, { boxes }),
+    boxes === null
+      ? null
+      : h(MenuView, {
+          boxes,
+          hovered: hovered?.kind === "menu" ? { box: hovered.box, index: hovered.index } : null,
+        }),
   );
 };

@@ -13,6 +13,8 @@ export interface Seg {
   readonly bold?: boolean;
   readonly underline?: boolean;
   readonly italic?: boolean;
+  /** A role under the segment's own, such as the hover's tint on a header tab (#788). */
+  readonly tint?: Role;
 }
 
 export type Line = ReadonlyArray<Seg>;
@@ -227,6 +229,7 @@ export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): 
       h(
         Text,
         {
+          ...(part.tint === undefined ? {} : theme[part.tint]),
           ...(part.role === undefined ? {} : theme[part.role]),
           ...(part.bold === undefined ? {} : { bold: part.bold }),
           ...(part.underline === undefined ? {} : { underline: part.underline }),
