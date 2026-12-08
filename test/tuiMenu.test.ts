@@ -43,6 +43,15 @@ describe("the menu's items", () => {
       "Unsettle",
       "Archive…",
     ]);
+    // The owner of an isolated workspace refreshes its pull requests (#798).
+    expect(labels(menuItems(thread("worker", { branch: "worker" }), LAYOUTS))).toEqual([
+      "Open",
+      "Open in",
+      "Peek",
+      "Settle",
+      "Refresh pull requests",
+      "Archive…",
+    ]);
     const archived = { ...thread("gone"), archivedAt: "2026-12-04T11:00:00.000Z" };
     expect(labels(menuItems(archived, LAYOUTS))).toEqual(["Peek"]);
   });

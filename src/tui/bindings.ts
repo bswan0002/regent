@@ -75,6 +75,8 @@ export interface FleetActions {
   readonly unsettle: (thread: FleetThread) => void;
   /** Cancels the Thread's oldest pending wait (`c`, #718). */
   readonly cancelWait: (thread: FleetThread) => void;
+  /** Refreshes the pull requests of the Thread's workspace now (`R`, #798). */
+  readonly refreshPullRequests: (thread: FleetThread) => void;
   /** Opens the context menu beside the selected Thread's row (`m`, #782). */
   readonly openMenu: (thread: FleetThread) => void;
   /** Moves through the open menu, or runs its item. */
@@ -345,6 +347,21 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     when: hasWait,
     run: (actions, selected) => {
       if (hasWait(selected)) actions.cancelWait(selected.thread);
+    },
+  },
+  {
+    keys: ["R"],
+    hint: "R",
+    label: "refresh PRs",
+    help: {
+      group: "Act on the selected Thread",
+      keys: "R",
+      text: "refresh its pull requests",
+    },
+    view: "fleet",
+    when: (selected) => isThread(selected) && isLive(selected.thread),
+    run: (actions, selected) => {
+      if (isThread(selected)) actions.refreshPullRequests(selected.thread);
     },
   },
   onThread({

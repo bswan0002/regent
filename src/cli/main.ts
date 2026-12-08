@@ -22,6 +22,7 @@ import { errorJson, ExitCode, jsonFlag, jsonRequested, printJson } from "./outpu
 import { approvalCommands } from "./approvals.ts";
 import { inboxCommands } from "./inbox.ts";
 import { cancelCommands } from "./cancel.ts";
+import { pullRequestCommands } from "./pullRequests.ts";
 import { hooksCommand } from "./hooks.ts";
 import { initCommand, projectCommand } from "./project.ts";
 import { threadCommands } from "./threads.ts";
@@ -219,6 +220,7 @@ const cli = Command.make("regent").pipe(
     ...inboxCommands,
     ...approvalCommands,
     projectCommand,
+    ...pullRequestCommands,
     hooksCommand,
     tuiCommand,
     doctorCommand,

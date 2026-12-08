@@ -11,6 +11,7 @@ import type { CommandOperation, QueryOperation, StreamOperation } from "../src/e
 import * as Headless from "../src/headless/operations.ts";
 import * as Hooks from "../src/hooks/operations.ts";
 import * as Projects from "../src/projects/operations.ts";
+import * as PullRequests from "../src/pullRequests/operations.ts";
 import * as Requests from "../src/requests/operations.ts";
 import * as Threads from "../src/threads/operations.ts";
 import * as Waits from "../src/waits/operations.ts";
@@ -76,6 +77,7 @@ const operations = [
   Workspaces.WorkspaceSettled,
   Waits.WaitStart,
   Waits.WaitCancel,
+  PullRequests.PullRequestsRefresh,
 ] as const;
 
 type Operations = (typeof operations)[number];

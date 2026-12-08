@@ -20,6 +20,7 @@ export type MenuAction =
   | { readonly kind: "peek" }
   | { readonly kind: "settle" }
   | { readonly kind: "unsettle" }
+  | { readonly kind: "refresh-pull-requests" }
   | { readonly kind: "archive" };
 
 /** An item: an action, or a submenu of them. */
@@ -32,8 +33,8 @@ const OPEN_IN = "Open in";
 
 /**
  * The Thread's items, in order, each only where it applies: Open (Focus when attached), Open in ▸
- * while it is not attached, Peek, Settle or Unsettle, and Archive. An archived Thread can only be
- * peeked at.
+ * while it is not attached, Peek, Settle or Unsettle, Refresh pull requests on the owner of an
+ * isolated workspace (#798), and Archive. An archived Thread can only be peeked at.
  */
 export const menuItems = (
   thread: FleetThread,
@@ -57,6 +58,9 @@ export const menuItems = (
     { label: "Peek", action: { kind: "peek" } },
     ...(isInPlay(thread) ? [{ label: "Settle", action: { kind: "settle" } } as const] : []),
     ...(isSettled(thread) ? [{ label: "Unsettle", action: { kind: "unsettle" } } as const] : []),
+    ...(thread.workspace.provider === "shared"
+      ? []
+      : [{ label: "Refresh pull requests", action: { kind: "refresh-pull-requests" } } as const]),
     { label: "Archive…", action: { kind: "archive" } },
   ];
 };

@@ -966,7 +966,11 @@ const showCommand = Command.make("show", {
   ),
 );
 
-const resolveThread = (daemon: DaemonClient, thread: string, project: Option.Option<string>) =>
+export const resolveThread = (
+  daemon: DaemonClient,
+  thread: string,
+  project: Option.Option<string>,
+) =>
   Effect.flatMap(threadRef(thread, project), ({ ref, where }) =>
     daemon.query(ThreadResolve, { ...where, ref }),
   );

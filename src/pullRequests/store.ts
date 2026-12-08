@@ -18,6 +18,7 @@ interface PullRequestRow {
   readonly number: number;
   readonly state: PullRequestState;
   readonly url: string;
+  readonly closed_at: string | null;
 }
 
 const storedOf = (row: PullRequestRow): StoredPullRequest => ({
@@ -26,6 +27,7 @@ const storedOf = (row: PullRequestRow): StoredPullRequest => ({
   number: row.number,
   state: row.state,
   url: row.url,
+  ...(row.closed_at === null ? {} : { closedAt: row.closed_at }),
 });
 
 /** Each Thread's stored pull requests, by Thread id, in repo and number order. */
@@ -33,7 +35,7 @@ export const storedPullRequests = (sql: SqlClient.SqlClient, threadIds: Readonly
   (threadIds.length === 0
     ? Effect.succeed([] as ReadonlyArray<PullRequestRow>)
     : sql<PullRequestRow>`
-        SELECT thread_id, host, repo, number, state, url FROM pull_requests
+        SELECT thread_id, host, repo, number, state, url, closed_at FROM pull_requests
         WHERE ${sql.in("thread_id", threadIds)}
       `
   ).pipe(

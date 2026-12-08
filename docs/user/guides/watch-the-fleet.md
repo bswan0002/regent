@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, unsettling, and archiving a Thread, and cancelling a wait, `regent tui` changes only what you answer there, each on a key you press.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, unsettling, and archiving a Thread, cancelling a wait, and refreshing pull requests, `regent tui` changes only what you answer there, each on a key you press.
 
 ## 1. Open the tree
 
@@ -27,15 +27,15 @@ Each project is a tree. A [child](../reference/glossary.md#child) sits under its
 
 Each row leads with what you need most, so it reads at any width:
 
-| Part          | What it shows                                                                                                                                                                                                                                                                                                                                                            |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Mark          | `●` working, `◐` waiting on a Reply or a wait, `○` idle, `◌` cut off, `■` blocked on an [approval](../reference/glossary.md#approval), or `✓` settled. Each state has its own shape, so you can tell them apart without colour                                                                                                                                           |
-| Name          | The Thread's name, in bold when it needs you                                                                                                                                                                                                                                                                                                                             |
-| Pull requests | On a Thread with its own [workspace](../reference/glossary.md#workspace), each pull request on its branch: a glyph for its state (open, draft, merged, or closed), then `#12`. Cmd-click `#12` to open it in your browser. Its shared children don't repeat it. With `--ascii`, the state is a letter instead: `O`, `D`, `M`, or `C`, for a terminal without a Nerd Font |
-| Badges        | `+3` children folded away, `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), and `⏸1` [Messages](../reference/glossary.md#message) held by its [Wake budget](../concepts/messages-and-requests.md#the-wake-budget-stops-runaway-loops)                                                                                  |
-| Request       | The first line of the Request the Thread works on, cut with `…` when it doesn't fit                                                                                                                                                                                                                                                                                      |
-| Role, harness | At the right edge, in a wide pane                                                                                                                                                                                                                                                                                                                                        |
-| Age           | How long ago the Request came                                                                                                                                                                                                                                                                                                                                            |
+| Part          | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Mark          | `●` working, `◐` waiting on a Reply or a wait, `○` idle, `◌` cut off, `■` blocked on an [approval](../reference/glossary.md#approval), or `✓` settled. Each state has its own shape, so you can tell them apart without colour                                                                                                                                                                                                                                                                                                           |
+| Name          | The Thread's name, in bold when it needs you                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Pull requests | On a Thread with its own [workspace](../reference/glossary.md#workspace), each pull request on its branch: a glyph for its state (open, draft, merged, or closed), then `#12`. Cmd-click `#12` to open it in your browser. Its shared children don't repeat it. It updates when a Thread in the workspace ends a turn or runs `gh pr` or `git push`, on its own less often the quieter the pull request is, and at once on `R`. With `--ascii`, the state is a letter instead: `O`, `D`, `M`, or `C`, for a terminal without a Nerd Font |
+| Badges        | `+3` children folded away, `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), and `⏸1` [Messages](../reference/glossary.md#message) held by its [Wake budget](../concepts/messages-and-requests.md#the-wake-budget-stops-runaway-loops)                                                                                                                                                                                                                                                  |
+| Request       | The first line of the Request the Thread works on, cut with `…` when it doesn't fit                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Role, harness | At the right edge, in a wide pane                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| Age           | How long ago the Request came                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 
 As the pane narrows, the role goes first, then the harness, the Request, and the age. Pull requests go next, last one first, before the name is cut too short to read. The mark, name, and the other badges always show. In a pane narrower than 72 columns, such as a side pane beside your orchestrator, the Request is left out.
 
@@ -51,26 +51,27 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 
 ## 2. Move around
 
-| Key         | Action                                                                            |
-| ----------- | --------------------------------------------------------------------------------- |
-| ↑ ↓, or k j | Select the previous or next row                                                   |
-| ←, or h     | Collapse the selected row, or go to its [parent](../reference/glossary.md#parent) |
-| →, or l     | Expand the selected row                                                           |
-| Space       | Collapse or expand the selected row                                               |
-| n, or N     | Select the next or previous Thread that needs you, opening the folds it's behind  |
-| i, or Tab   | Switch to the Inbox tab. On a Thread that needs you, select its oldest item       |
-| g, or G     | Select the first or last row                                                      |
-| s           | Settle the selected Thread and select the next one in play                        |
-| u           | Unsettle the selected Thread                                                      |
-| c           | Cancel the selected Thread's oldest wait, as `regent cancel <wait-id>` does       |
-| m           | Open the selected Thread's menu. See [Act from the menu](#act-from-the-menu)      |
-| X           | Archive the selected Thread, once you answer `y`                                  |
-| p           | Switch between this project and every project                                     |
-| a           | Show or hide the archived Threads that need nothing from you                      |
-| Enter       | Open the selected Thread, or expand a settled line                                |
-| v           | [Peek](../reference/glossary.md#peek) at the selected Thread                      |
-| ?           | Show every key and what each mark means. Press ? or Esc to close it               |
-| q, or Esc   | Quit. Esc closes the help first when it's open                                    |
+| Key         | Action                                                                                             |
+| ----------- | -------------------------------------------------------------------------------------------------- |
+| ↑ ↓, or k j | Select the previous or next row                                                                    |
+| ←, or h     | Collapse the selected row, or go to its [parent](../reference/glossary.md#parent)                  |
+| →, or l     | Expand the selected row                                                                            |
+| Space       | Collapse or expand the selected row                                                                |
+| n, or N     | Select the next or previous Thread that needs you, opening the folds it's behind                   |
+| i, or Tab   | Switch to the Inbox tab. On a Thread that needs you, select its oldest item                        |
+| g, or G     | Select the first or last row                                                                       |
+| s           | Settle the selected Thread and select the next one in play                                         |
+| u           | Unsettle the selected Thread                                                                       |
+| c           | Cancel the selected Thread's oldest wait, as `regent cancel <wait-id>` does                        |
+| R           | Refresh the pull requests of the selected Thread's workspace, as `regent pr refresh <thread>` does |
+| m           | Open the selected Thread's menu. See [Act from the menu](#act-from-the-menu)                       |
+| X           | Archive the selected Thread, once you answer `y`                                                   |
+| p           | Switch between this project and every project                                                      |
+| a           | Show or hide the archived Threads that need nothing from you                                       |
+| Enter       | Open the selected Thread, or expand a settled line                                                 |
+| v           | [Peek](../reference/glossary.md#peek) at the selected Thread                                       |
+| ?           | Show every key and what each mark means. Press ? or Esc to close it                                |
+| q, or Esc   | Quit. Esc closes the help first when it's open                                                     |
 
 You can also click. Whatever you can click is tinted while the pointer is over it. A click on a Thread opens it, as Enter does, and a click on a project or a settled line collapses or expands it, and a click on `Fleet` or `Inbox` in the header switches to that view. A right click on a Thread opens its menu. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
 
@@ -80,7 +81,7 @@ Select a Thread and press Enter, or click it. Its TUI opens through its [layout]
 
 ### Act from the menu
 
-Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Open, Open in ▸, Peek, Settle or Unsettle, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
+Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Open, Open in ▸, Peek, Settle or Unsettle, Refresh pull requests on a Thread with its own workspace, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
 
 Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
 

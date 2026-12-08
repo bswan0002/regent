@@ -44,6 +44,8 @@ import type { CommandOperation, PayloadOf } from "../engine/Operation.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
 import { again, type Again, type EngineHandle } from "../engine/Module.ts";
 import { launchEnv, threadEnv } from "./launchEnv.ts";
+import { PullRequestsRefresh } from "../pullRequests/operations.ts";
+import { ranPullRequestCommand } from "../pullRequests/pullRequests.ts";
 import { isLive, readThread } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
@@ -160,6 +162,8 @@ interface Live {
   readonly exitReported: Deferred.Deferred<void>;
   sessionChanges: number;
   compactions: number;
+  /** How many pull request refreshes its tool calls have asked for (#798). */
+  pullRequestRefreshes: number;
   dialogs: number;
   /** Turn, delivery, and steer bookkeeping: changed only by `track`. */
   tracker: Tracker.State;
@@ -407,18 +411,22 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     );
   });
 
-  /** Keeps the tool calls under way, as `silence.tools` does, with when each started. */
-  const trackTool = (entry: Live, activity: Activity) =>
+  /**
+   * Keeps the tool calls under way, as `silence.tools` does, with when each started. Returns the
+   * call a `tool-ended` ends, if it was under way.
+   */
+  const trackTool = (entry: Live, activity: Activity): Effect.Effect<RunningTool | undefined> =>
     activity.kind === "tool-started"
       ? Clock.currentTimeMillis.pipe(
           Effect.map((startedAt) => {
             entry.tools.push({ tool: activity.tool, summary: activity.summary, startedAt });
+            return undefined;
           }),
         )
       : Effect.sync(() => {
-          if (activity.kind !== "tool-ended") return;
+          if (activity.kind !== "tool-ended") return undefined;
           const at = entry.tools.findLastIndex((running) => running.tool === activity.tool);
-          if (at >= 0) entry.tools.splice(at, 1);
+          return at >= 0 ? entry.tools.splice(at, 1)[0] : undefined;
         });
 
   /**
@@ -598,10 +606,20 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           threadId,
           { generation, requestId: event.requestId },
         );
-      case "activity":
-        yield* trackTool(entry, event.activity);
+      case "activity": {
+        const ended = yield* trackTool(entry, event.activity);
+        // A `gh pr` or `git push` may have opened, pushed to, merged, or closed a pull request.
+        if (ended !== undefined && ranPullRequestCommand(ended.tool, ended.summary)) {
+          yield* report(
+            PullRequestsRefresh,
+            `${generation}:pull-requests:${++entry.pullRequestRefreshes}`,
+            threadId,
+            {},
+          );
+        }
         if (event.activity.kind === "tool-ended") yield* entry.interrupter.toolBoundary;
         return yield* PubSub.publish(yield* hub(threadId), event.activity);
+      }
     }
   });
 
@@ -695,6 +713,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       exitReported: yield* Deferred.make<void>(),
       sessionChanges: 0,
       compactions: 0,
+      pullRequestRefreshes: 0,
       dialogs: 0,
       tracker: Tracker.initial({
         generation,
