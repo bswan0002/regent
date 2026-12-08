@@ -17,6 +17,7 @@ import {
   summaryOf,
 } from "../src/tui/inbox.ts";
 import { cells, type Line } from "../src/tui/line.ts";
+import { NO_PROJECT } from "../src/threads/vocabulary.ts";
 import { KEYS, renderTui, specFrame } from "./tuiRender.ts";
 import {
   APPROVAL,
@@ -583,6 +584,27 @@ describe("the Inbox's rows", () => {
     expect(rows.filter((row) => row.group === "read").map((row) => row.messageId)).toEqual([
       READ_MESSAGE.id,
     ]);
+  });
+
+  it("lists read Messages from the one project shown, and none from others", () => {
+    const elsewhere = { ...READ_MESSAGE, id: "human:other-0", from: "pi-package:style-pass" };
+    const outside = { ...READ_MESSAGE, id: "human:outside-0", from: ":scratch" };
+    const readIn = (project: string | null) =>
+      inboxRows({
+        attention: INBOX_SAMPLE.attention,
+        threads: SAMPLE.threads,
+        details: { ...DETAILS, messages: [READ_MESSAGE, elsewhere, outside, ...MESSAGES] },
+        showRead: true,
+        project,
+      })
+        .filter((row) => row.group === "read")
+        .map((row) => [row.messageId, row.name]);
+    // The Daemon gives a sender as `project:name` (#750, #789).
+    expect(READ_MESSAGE.from).toBe("regent:lead");
+    expect(readIn("regent")).toEqual([["human:lead-0", "lead"]]);
+    expect(readIn("pi-package")).toEqual([["human:other-0", "style-pass"]]);
+    expect(readIn(NO_PROJECT)).toEqual([["human:outside-0", "scratch"]]);
+    expect(readIn(null)).toHaveLength(3);
   });
 
   it("shows the directory an approval's input names, as Codex's do", () => {
