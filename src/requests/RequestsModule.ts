@@ -790,8 +790,12 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           if (threadId !== question.requester) {
             return yield* reject("A question is answered on the Thread that asked it.");
           }
-          // The parent that was asked, the human, or any other agent may answer (ADR-0020).
+          // The parent that was asked, the human, or any other agent may answer (ADR-0020); the
+          // Thread that asked does not answer itself.
           const who = yield* asker(payload.from);
+          if (who === question.requester) {
+            return yield* reject(`A Thread cannot answer its own question ${question.request_id}.`);
+          }
           const named = yield* labels([question.requester, question.ended_by ?? "human"]);
           // Either the human or an agent reads this refusal: the human is "you" only to the human.
           const human = who === "human" ? "you" : "the human";

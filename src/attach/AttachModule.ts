@@ -1022,18 +1022,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (s === undefined) return { result: result("headless") };
           if (Phase.closing(s)) return { result: result("closing") };
           const row = s.attachRow;
-          if (payload.force === true && requestedBy === "agent") {
-            return yield* reject(
-              "An agent cannot force a detach: only the human or a hook can close a TUI that is the human's.",
-            );
-          }
+          // An accident guard, not a limit on reach (ADR-0020): an agent's or a hook's detach
+          // keeps a TUI that is the human's unless it passes --force.
           if (requestedBy !== "human" && payload.force !== true) {
             const reason = yield* whyTuiIsTheHumans(row, thread);
             if (reason !== undefined) {
-              const refusal =
-                requestedBy === "agent"
-                  ? `${reason}, so an agent cannot close it.`
-                  : `${reason}, so a hook cannot close it without --force.`;
+              const refusal = `${reason}, so ${requestedBy === "agent" ? "an agent" : "a hook"} cannot close it without --force.`;
               return { result: result("kept", refusal) } satisfies Decision<DetachRequestResult>;
             }
           }

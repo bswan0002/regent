@@ -199,27 +199,22 @@ describe("stop", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("only the parent chain or the user may stop a Thread", () =>
+  // ADR-0020: any agent may stop any Thread but itself.
+  it.effect("any agent may stop a Thread outside its parent chain, but not itself", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { lead, mid, leaf } = yield* tree(fixture);
+      const { mid, leaf } = yield* tree(fixture);
       const other = yield* agent(fixture, "other");
 
-      const sibling = yield* other.link.stop({ thread: "leaf" });
-      expect(sibling.isError).toBe(true);
-      expect(sibling.text).toBe(
-        "Only the human or a Thread above alpha:leaf in its parent chain may stop it, and you are not above it.",
-      );
-      const upward = yield* leaf.link.stop({ thread: "mid" });
-      expect(upward.isError).toBe(true);
-      expect(upward.text).toContain("you are not above it");
       const self = yield* mid.link.stop({ thread: "mid" });
       expect(self.isError).toBe(true);
       expect(self.text).toContain("cannot stop itself");
-      // Nothing changed.
-      expect((yield* fixture.regent.requests()).map((r) => r.state)).toEqual(["open", "open"]);
       expect(leaf.process.interrupts).toBe(0);
-      expect(lead.process.interrupts).toBe(0);
+
+      const sibling = yield* other.link.stop({ thread: "leaf" });
+      expect(sibling.isError, sibling.text).toBe(false);
+      const upward = yield* leaf.link.stop({ thread: "mid" });
+      expect(upward.isError, upward.text).toBe(false);
     }).pipe(Effect.scoped),
   );
 });

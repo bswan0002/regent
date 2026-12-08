@@ -502,31 +502,31 @@ describe("Delegate refusals", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "refuses an explicit broader permission mode, and steps a role's broader mode down",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* setupDelegate({
-          roles: { wild: 'permission_mode = "bypassPermissions"\n' },
-        });
-        const lead = (yield* fixture.world.verbs.human.create({
-          where: { project: "alpha" },
-          name: "lead",
-          permissionMode: "acceptEdits",
-        })).thread;
-        const process = yield* fixture.world.wake(fixture.world.pi, lead.id);
-        const link = yield* fixture.world.linkOf(process);
-        const refused = yield* link.delegate({
-          task: "Go.",
-          overrides: { permission_mode: "auto" },
-        });
-        expect(refused.isError).toBe(true);
-        expect(refused.text).toContain("auto");
-        const stepped = yield* link.delegate({ task: "Go.", role: "wild" });
-        expect(stepped.isError).toBe(false);
-        expect(field(stepped.text, "role")).toContain("stepped down from bypassPermissions");
-        expect((yield* fixture.regent.show("wild-1")).permissionMode).toBe("acceptEdits");
-      }).pipe(Effect.scoped),
+  // ADR-0020: an agent's mode does not cap the Threads it creates.
+  it.effect("takes an explicit broader permission mode, and a role's broader mode as it is", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        roles: { wild: 'permission_mode = "bypassPermissions"\n' },
+      });
+      const lead = (yield* fixture.world.verbs.human.create({
+        where: { project: "alpha" },
+        name: "lead",
+        permissionMode: "acceptEdits",
+      })).thread;
+      const process = yield* fixture.world.wake(fixture.world.pi, lead.id);
+      const link = yield* fixture.world.linkOf(process);
+      const broader = yield* link.delegate({
+        task: "Go.",
+        name: "broader",
+        overrides: { permission_mode: "auto" },
+      });
+      expect(broader.isError, broader.text).toBe(false);
+      expect((yield* fixture.regent.show("broader")).permissionMode).toBe("auto");
+      const wild = yield* link.delegate({ task: "Go.", role: "wild" });
+      expect(wild.isError, wild.text).toBe(false);
+      expect(field(wild.text, "role")).not.toContain("stepped down");
+      expect((yield* fixture.regent.show("wild-1")).permissionMode).toBe("bypassPermissions");
+    }).pipe(Effect.scoped),
   );
 
   it.effect("refuses an isolated workspace outside a git repo, and creates no Thread", () =>

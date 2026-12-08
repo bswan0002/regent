@@ -194,25 +194,24 @@ describe("an approval", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is answered only from the CLI, never by an agent's adapter or hook", () =>
+  // ADR-0020: an agent answers an approval as the user does; a hook still may not (ADR-0015).
+  it.effect("is answered from an agent's adapter connection, not only the CLI", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
       const { process, approvalId } = yield* fixture.requestApproval(thread.id);
-      for (const client of ["adapter", "hook"] as const) {
-        const agent = yield* connect(fixture.socketPath, { client });
-        const reply = yield* agent.send({
-          commandId: nextCommandId(),
-          type: "approval.answer",
-          threadId: thread.id,
-          payload: { approvalId, decision: "allow" },
-        });
-        expect(reply).toMatchObject({
-          error: { code: "rejected", message: expect.stringContaining("Only the human") },
-        });
-      }
-      expect(process.answers).toEqual([]);
-      expect((yield* fixture.regent.show(thread.id)).turnState).toBe("blocked-on-approval");
+      const agent = yield* connect(fixture.socketPath, { client: "adapter" });
+      const reply = yield* agent.send({
+        commandId: nextCommandId(),
+        type: "approval.answer",
+        threadId: thread.id,
+        payload: { approvalId, decision: "allow" },
+      });
+      expect(reply).toMatchObject({ result: { approvalId, decision: "allow" } });
+      yield* fixture.drain();
+      expect(process.answers).toEqual([
+        { requestId: "toolu_1", answer: { decision: "allow", scope: "once" } },
+      ]);
     }).pipe(Effect.scoped),
   );
 

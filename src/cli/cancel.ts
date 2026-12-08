@@ -7,6 +7,7 @@ import { Argument, Command } from "effect/cli";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import { WaitCancel } from "../waits/operations.ts";
+import { refuseInHookShell } from "./CliHost.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { shellVerbs } from "./threads.ts";
 
@@ -22,17 +23,20 @@ const cancelCommand = Command.make("cancel", {
     "Cancel a Thread's wait: its command stops, and the Thread gets a Message saying the wait was cancelled.",
   ),
   Command.withHandler((flags) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const verbs = yield* shellVerbs;
-        const { result } = yield* verbs.command(WaitCancel, { waitId: flags.waitId });
-        if (flags.json) return yield* printJson(result);
-        yield* Console.log(
-          result.status === "cancelling"
-            ? `Cancelling ${result.waitId}: Regent kills its command, then wakes its Thread.`
-            : `${result.waitId} had already ended.`,
-        );
-      }),
+    Effect.andThen(
+      refuseInHookShell("cancel a wait"),
+      Effect.scoped(
+        Effect.gen(function* () {
+          const verbs = yield* shellVerbs;
+          const { result } = yield* verbs.command(WaitCancel, { waitId: flags.waitId });
+          if (flags.json) return yield* printJson(result);
+          yield* Console.log(
+            result.status === "cancelling"
+              ? `Cancelling ${result.waitId}: Regent kills its command, then wakes its Thread.`
+              : `${result.waitId} had already ended.`,
+          );
+        }),
+      ),
     ),
   ),
 );

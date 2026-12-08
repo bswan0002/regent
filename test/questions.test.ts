@@ -182,27 +182,28 @@ describe("Questions", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("only the parent that was asked may answer with regent_answer", () =>
+  // ADR-0020: any agent may answer, as the user may; the Thread that asked may not answer itself.
+  it.effect("any agent but the asker may answer with regent_answer", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const f = yield* family(fixture);
       const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which port?");
+      const own = yield* f.workerLink.answer({ question_id: asked.id, answer: "2." });
+      expect(own).toEqual({
+        isError: true,
+        text: `A Thread cannot answer its own question ${asked.id}.`,
+      });
+      expect((yield* fixture.regent.request(asked.id)).state).toBe("open");
+
       const other = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "other",
       })).thread;
       const otherProcess = yield* fixture.world.wake(fixture.world.pi, other.id);
       const otherLink = yield* fixture.world.linkOf(otherProcess);
-      const refused = yield* otherLink.answer({ question_id: asked.id, answer: "1." });
-      expect(refused).toMatchObject({ isError: true });
-      expect(refused.text).toContain(`No Request ${asked.id} that you sent or serve`);
-      // Nor may the child answer its own question.
-      const own = yield* f.workerLink.answer({ question_id: asked.id, answer: "2." });
-      expect(own).toEqual({
-        isError: true,
-        text: `Only the parent that was asked, or the human, can answer question ${asked.id}.`,
-      });
-      expect((yield* fixture.regent.request(asked.id)).state).toBe("open");
+      const answered = yield* otherLink.answer({ question_id: asked.id, answer: "1." });
+      expect(answered.isError, answered.text).toBe(false);
+      expect((yield* fixture.regent.request(asked.id)).state).toBe("replied");
     }).pipe(Effect.scoped),
   );
 

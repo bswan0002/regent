@@ -861,9 +861,10 @@ describe("a wait's cancel (#716)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("by another Thread with regent_cancel is refused, and kills nothing", () =>
+  // ADR-0020: any agent may cancel any Thread's wait, and the Thread hears who did.
+  it.effect("by another Thread with regent_cancel cancels it, naming that Thread", () =>
     Effect.gen(function* () {
-      const { world, process, waitId } = yield* waitingAgent;
+      const { world, a, process, waitId, pid } = yield* waitingAgent;
       yield* process.endTurn("completed", "Waiting.");
       yield* process.handled;
       yield* world.drain();
@@ -872,11 +873,13 @@ describe("a wait's cancel (#716)", () => {
       const other = yield* world.wake(world.pi, b.id);
       yield* other.startTurn;
       yield* other.handled;
-      const refused = yield* (yield* world.linkOf(other)).cancel({ request_id: waitId });
-      expect(refused.isError).toBe(true);
-      expect(refused.text).toContain(`${waitId} is not one of your waits`);
+      const cancelled = yield* (yield* world.linkOf(other)).cancel({ request_id: waitId });
+      expect(cancelled.isError, cancelled.text).toBe(false);
       yield* world.drain();
-      expect(world.waits.kills).toEqual([]);
+      expect(world.waits.kills.map((kill) => kill.pid)).toEqual([pid]);
+      expect((yield* world.processOf(world.pi, a.id)).prompts.at(-1)).toContain(
+        "(alpha:b cancelled it)",
+      );
     }).pipe(Effect.scoped),
   );
 

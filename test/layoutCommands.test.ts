@@ -359,14 +359,15 @@ describe("an agent's attach (#160)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a Thread that is not the agent's descendant, saying why", () =>
+  // ADR-0020: an agent has the user's reach, so it attaches any Thread.
+  it.effect("opens a stranger and the agent's parent, beside the agent's block", () =>
     Effect.gen(function* () {
       const {
         lead,
         kid,
         idleThread,
         attachRunning,
-        world: { layout, regent, client },
+        world: { layout, client },
       } = yield* family;
       const { thread: stranger } = yield* idleThread;
       const { wrapper, tui } = yield* attachRunning(kid.thread.id);
@@ -375,30 +376,35 @@ describe("an agent's attach (#160)", () => {
         token: wrapper.env.REGENT_TOKEN,
         session: tui.args[1]!,
       });
-      for (const target of [stranger.id, lead.id, kid.thread.id]) {
-        const refusal = yield* rejected(asKid.attach({ thread: { ref: target } }));
-        expect(refusal.error.message).toMatch(/is not a descendant of .*kid/);
-        expect((yield* regent.show(target)).mode).toBe(
-          target === kid.thread.id ? "attached" : "headless",
+      for (const [index, target] of [stranger.id, lead.id].entries()) {
+        expect((yield* asKid.attach({ thread: { ref: target } })).attached.outcome).toBe(
+          "attaching",
         );
+        yield* layout.opened(index + 2);
+        expect(layout.opens[index + 1]!.request).toMatchObject({
+          thread: { id: target },
+          origin: { block: "block:test" },
+          requestedBy: "agent",
+        });
       }
-      expect(layout.opens).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a headless agent, saying why", () =>
+  it.effect("opens a headless agent's attach as the user's would, with no origin", () =>
     Effect.gen(function* () {
       const {
         leadProcess,
         kid,
-        world: { layout, regent, verbs },
+        world: { layout, verbs },
       } = yield* family;
-      const refusal = yield* rejected(
-        verbs.of(leadProcess).attach({ thread: { ref: kid.thread.id } }),
-      );
-      expect(refusal.error.message).toMatch(/is headless/);
-      expect((yield* regent.show(kid.thread.id)).mode).toBe("headless");
-      expect(layout.opens).toHaveLength(0);
+      const result = yield* verbs.of(leadProcess).attach({ thread: { ref: kid.thread.id } });
+      expect(result.attached.outcome).toBe("attaching");
+      yield* layout.opened(1);
+      expect(layout.opens[0]!.request).toMatchObject({
+        thread: { id: kid.thread.id },
+        requestedBy: "agent",
+        focus: false,
+      });
     }).pipe(Effect.scoped),
   );
 
@@ -434,23 +440,21 @@ describe("an agent's attach (#160)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses a headless agent's create with --attach before creating anything (#593)", () =>
+  it.effect("creates and opens a Thread for a headless agent's create with --attach", () =>
     Effect.gen(function* () {
       const {
         leadProcess,
-        world: { layout, verbs, drain, query },
+        world: { layout, verbs },
       } = yield* family;
-      const list = query("thread.list", { project: "alpha" });
-      const before = (yield* list).threads.length;
-      const refusal = yield* rejected(
-        verbs.of(leadProcess).create({ where: { project: "alpha" }, attach: {} }),
-      );
-      expect(refusal.error.message).toMatch(
-        /is headless, so it cannot attach .*Nothing was created/,
-      );
-      yield* drain();
-      expect((yield* list).threads).toHaveLength(before);
-      expect(layout.opens).toHaveLength(0);
+      const created = yield* verbs
+        .of(leadProcess)
+        .create({ where: { project: "alpha" }, name: "advise", attach: {} });
+      expect(created.attached?.outcome).toBe("attaching");
+      yield* layout.opened(1);
+      expect(layout.opens[0]!.request).toMatchObject({
+        thread: { id: created.thread.id },
+        requestedBy: "agent",
+      });
     }).pipe(Effect.scoped),
   );
 
