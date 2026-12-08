@@ -8,6 +8,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 import { type HoverTarget, hoverStep, shownHover } from "../src/tui/hover.ts";
+import { cells } from "../src/tui/line.ts";
 import { renderTui } from "./tuiRender.ts";
 import { SAMPLE } from "./tuiSample.ts";
 
@@ -58,6 +59,9 @@ describe("hoverStep", () => {
   });
 });
 
+/** The cells on `line` before `text`, as the terminal counts them. */
+const cellsBefore = (line: string, text: string) => cells(line.slice(0, line.indexOf(text)));
+
 /** The SGR background each tint draws: the selection's, and the fainter hover's. */
 const SELECTION = "\u001B[48;2;44;49;58m";
 const HOVER = "\u001B[48;2;35;39;46m";
@@ -68,7 +72,10 @@ describe("hover in regent tui", () => {
     lines.findIndex((line) => line.includes(text)) + 1;
   /** The 1-based cell where `text` starts on its line. */
   const columnOf = (lines: ReadonlyArray<string>, text: string) =>
-    lines.find((line) => line.includes(text))!.indexOf(text) + 1;
+    cellsBefore(
+      lines.find((line) => line.includes(text))!,
+      text,
+    ) + 1;
   /** The raw frame's line at a 1-based screen row, with its styling. */
   const rawLine = (raw: string, row: number) => raw.split("\n")[row - 1] ?? "";
 

@@ -8,7 +8,7 @@ import { MOUSE_OFF, MOUSE_ON, mouseParser } from "../src/tui/mouse.ts";
 const ESC = "\u001B";
 
 /** The presses and motion a fresh parser finds in the chunks, read in order. */
-const clicksIn = (...chunks: ReadonlyArray<string>) => {
+const reportsIn = (...chunks: ReadonlyArray<string>) => {
   const parser = mouseParser();
   return chunks.flatMap((chunk) => parser.push(chunk));
 };
@@ -96,7 +96,7 @@ describe("mouseParser", () => {
       [{ kind: "press", column: 7, row: 9, button: "left" }],
     ],
   ] as const)("%s", (_, chunks, reports) => {
-    expect(clicksIn(...chunks)).toEqual(reports);
+    expect(reportsIn(...chunks)).toEqual(reports);
   });
 });
 

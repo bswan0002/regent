@@ -824,13 +824,19 @@ export const App = ({
     composing !== null,
     archiving !== null,
     shownMenu,
-    inInbox ? itemFirstShown : firstShown,
+    shownItems.map((item) => item.label),
+    // The keys of the lines in sight, so a line moving under the pointer clears the hover.
+    inInbox
+      ? listed.slice(itemFirstShown, itemFirstShown + listHeight).map((line) => line.key)
+      : rows.slice(firstShown, firstShown + listHeight).map(hoverKeyOf),
     listStart,
     listWidth,
     columns,
     screenRows,
   ]);
   const hovered = shownHover(hover, layoutKey);
+  // Cleared, not only hidden, so the old layout coming back does not bring back its hover.
+  if (hover !== null && hovered === null) setHover(null);
 
   // After `useInput`, so Ink's stdin listener is in place before this one.
   useMouse({
@@ -848,7 +854,7 @@ export const App = ({
               : target.kind === "item"
                 ? { kind: "line", key: target.key }
                 : // While the menu is open, a click on a row only closes it.
-                  menuNow.current !== null
+                  menuNow.current !== null && menuThread !== undefined
                   ? null
                   : { kind: "line", key: hoverKeyOf(target.row) };
       setHover(hoverStep(hoverNow.current, over, layoutKey));

@@ -300,11 +300,13 @@ export const MenuView = ({
   readonly boxes: { readonly main: MenuBox; readonly sub: MenuBox | null };
   readonly hovered: MenuHover | null;
 }): ReactElement => {
-  const on = (box: MenuHover["box"]) => (hovered?.box === box ? hovered.index : null);
+  const hoveredIndexIn = (box: MenuHover["box"]) => (hovered?.box === box ? hovered.index : null);
   return h(
     Fragment,
     {},
-    h(MenuBoxView, { key: "main", box: boxes.main, hovered: on("main") }),
-    boxes.sub === null ? null : h(MenuBoxView, { key: "sub", box: boxes.sub, hovered: on("sub") }),
+    h(MenuBoxView, { key: "main", box: boxes.main, hovered: hoveredIndexIn("main") }),
+    boxes.sub === null
+      ? null
+      : h(MenuBoxView, { key: "sub", box: boxes.sub, hovered: hoveredIndexIn("sub") }),
   );
 };

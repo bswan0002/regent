@@ -105,14 +105,17 @@ export const ListBody = ({
         role: "selection",
       });
     }
-    return firstShown + at === hovered
-      ? h(TextLine, { key: id, line: fitLine(line, columns), width: columns, role: "hover" })
-      : h(TextLine, {
-          key: id,
-          line,
-          width: columns,
-          ...(dimmed ? { role: "faint" as const } : {}),
-        });
+    // The hover's tint is under each segment, so a dimmed line stays dimmed.
+    const drawn =
+      firstShown + at === hovered
+        ? fitLine(line, columns).map((part) => ({ ...part, tint: "hover" as const }))
+        : line;
+    return h(TextLine, {
+      key: id,
+      line: drawn,
+      width: columns,
+      ...(dimmed ? { role: "faint" as const } : {}),
+    });
   });
   return h(
     Box,
