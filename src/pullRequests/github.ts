@@ -21,13 +21,13 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import { run } from "../workspaces/git.ts";
-import { GitHubPull, type ReadResult, type RepoId } from "./pullRequests.ts";
+import { GitHubPull, type ReadResult, type RepoId, repoKey } from "./pullRequests.ts";
 
 /** How long a successful read is kept; a failed one is not kept. t3code's figure. */
 const READ_TTL = Duration.seconds(60);
 /** How long one `gh api` call may run. */
 const GH_TIMEOUT_MS = 15_000;
-/** One page of open pull requests: GitHub's largest. A stored one past it is rechecked by number. */
+/** Open pull requests per page: GitHub's largest, so a busy repository takes fewest calls. */
 const PAGE = 100;
 
 export interface GitHubReader {
@@ -54,7 +54,10 @@ const NON_INTERACTIVE: Readonly<Record<string, string>> = {
   NO_COLOR: "1",
 };
 
-const decodePulls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(GitHubPull)));
+/** `--paginate --slurp`'s output: every page, each an array of pull requests. */
+const decodePages = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(Schema.Array(Schema.Array(GitHubPull))),
+);
 const decodePull = Schema.decodeUnknownEffect(Schema.fromJsonString(GitHubPull));
 
 /** Why a read failed, in one line, from `gh`'s error or the decode's. */
@@ -65,8 +68,8 @@ const reasonOf = (error: unknown) =>
 export const ghReader = (options: GhOptions = {}): GitHubReader => {
   const gh = options.gh ?? "gh";
   const env = { ...NON_INTERACTIVE, ...options.env };
-  const api = (host: string, path: string) =>
-    run([gh, "api", "--hostname", host, path], {
+  const api = (host: string, path: string, flags: ReadonlyArray<string> = []) =>
+    run([gh, "api", "--hostname", host, ...flags, path], {
       cwd: "/",
       env,
       timeoutMs: GH_TIMEOUT_MS,
@@ -82,8 +85,12 @@ export const ghReader = (options: GhOptions = {}): GitHubReader => {
   return {
     openPulls: (base) =>
       read(
-        api(base.host, `repos/${base.repo}/pulls?state=open&per_page=${PAGE}`).pipe(
-          Effect.flatMap(decodePulls),
+        api(base.host, `repos/${base.repo}/pulls?state=open&per_page=${PAGE}`, [
+          "--paginate",
+          "--slurp",
+        ]).pipe(
+          Effect.flatMap(decodePages),
+          Effect.map((pages) => pages.flat()),
         ),
       ),
     pull: (base, number) =>
@@ -104,18 +111,16 @@ export const cachedReader = Effect.fn("github.cachedReader")(function* (reader: 
   });
   const pulls = yield* Cache.makeWith(
     (key: string) => {
-      const [repoKey, number] = key.split("#");
-      return reader.pull(repoOfKey(repoKey!), Number(number));
+      const [repo, number] = key.split("#");
+      return reader.pull(repoOfKey(repo!), Number(number));
     },
     { capacity: 1024, timeToLive: keep },
   );
   return {
-    openPulls: (base) => Cache.get(lists, keyOfRepo(base)),
-    pull: (base, number) => Cache.get(pulls, `${keyOfRepo(base)}#${number}`),
+    openPulls: (base) => Cache.get(lists, repoKey(base)),
+    pull: (base, number) => Cache.get(pulls, `${repoKey(base)}#${number}`),
   } satisfies GitHubReader;
 });
-
-const keyOfRepo = (base: RepoId) => `${base.host}/${base.repo.toLowerCase()}`;
 
 const repoOfKey = (key: string): RepoId => {
   const slash = key.indexOf("/");

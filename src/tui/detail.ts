@@ -21,7 +21,7 @@ import {
   seg,
   wrapLine,
 } from "./line.ts";
-import { type GlyphStyle, numberSeg, PR_GLYPHS, PR_ROLES } from "./pullRequestBadge.ts";
+import { type GlyphStyle, linkedSeg, numberSeg, PR_GLYPHS, PR_ROLES } from "./pullRequestBadge.ts";
 import { SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 
 const PANE_FROM = 120;
@@ -318,7 +318,7 @@ const threadPane = (
             // The whole URL, broken across lines rather than cut: the fallback for a link that
             // can't be clicked.
             ...wrapLine(
-              breakingWords([{ ...numberSeg(pull, "muted"), text: pull.url }], room - 2),
+              breakingWords([linkedSeg(pull.url, pull, "muted")], room - 2),
               room - 2,
             ).map((line) => [seg("  "), ...line]),
           ]),

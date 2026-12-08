@@ -55,7 +55,9 @@ export const repoOfRemote = (url: string): RepoId | undefined => {
 export const isPullRequestUrl = (url: string): boolean => {
   try {
     const parsed = new URL(url);
+    // The URL as written is the URL as parsed, so what is checked is what is linked.
     return (
+      parsed.href === url &&
       parsed.protocol === "https:" &&
       parsed.hostname === GITHUB_HOST &&
       parsed.port === "" &&
@@ -139,8 +141,12 @@ const viewOf = (base: RepoId, pull: GitHubPull): StoredPullRequest | undefined =
       }
     : undefined;
 
-const keyOf = (pull: Pick<StoredPullRequest, "host" | "repo" | "number">) =>
-  `${pull.host}/${pull.repo.toLowerCase()}#${pull.number}`;
+/** A repository's key: host and lower-cased `owner/name`, as GitHub compares them. */
+export const repoKey = (base: RepoId) => `${base.host}/${base.repo.toLowerCase()}`;
+
+/** A pull request's key: its repository's, then `#N`. */
+export const keyOf = (pull: Pick<StoredPullRequest, "host" | "repo" | "number">) =>
+  `${repoKey(pull)}#${pull.number}`;
 
 /** Repo, then number: the order a Thread's pull requests are stored and shown in. */
 export const byRepoAndNumber = (a: StoredPullRequest, b: StoredPullRequest) =>
@@ -199,13 +205,28 @@ export const toRecheck = (
   stored.filter((pull) => isOpenState(pull.state) && inList(pull, openLists).kind === "missing");
 
 /**
+ * Whether the workspace's verified identities for `base` all name another head than `pull`'s. With
+ * none verified for `base`, nothing contradicts it.
+ */
+const contradicted = (
+  pull: GitHubPull,
+  base: RepoId,
+  identities: ReadonlyArray<HeadIdentity>,
+): boolean => {
+  const forBase = identities.filter((identity) => repoKey(identity.base) === repoKey(base));
+  return (
+    forBase.length > 0 && forBase.every((identity) => matchesOf(identity, [pull]).length === 0)
+  );
+};
+
+/**
  * A workspace's pull requests after one refresh, from what was stored and what GitHub said.
  *
  * - A checkout whose head matches an open pull request in its base repository's open list gets it.
  * - A stored open pull request still in its list takes the list's state; one missing from it is
  *   rechecked by number (`rechecked`), so a merge or close shows. One whose list or recheck
  *   failed keeps its last-known state, as does a stored merged or closed one: a reopen shows in
- *   the list.
+ *   the list. One a successful read shows on another head than the verified one is dropped.
  */
 export const refreshed = (input: {
   readonly stored: ReadonlyArray<StoredPullRequest>;
@@ -238,6 +259,8 @@ export const refreshed = (input: {
         : again !== undefined && again.ok
           ? again.value
           : undefined;
+    // A read that verifies the workspace's head elsewhere retires the association.
+    if (fresh !== undefined && contradicted(fresh, base, input.identities)) continue;
     found.set(key, (fresh === undefined ? undefined : viewOf(base, fresh)) ?? stored);
   }
   return [...found.values()].sort(byRepoAndNumber);

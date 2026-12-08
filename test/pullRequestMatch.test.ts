@@ -91,6 +91,9 @@ describe("isPullRequestUrl", () => {
     expect(isPullRequestUrl("https://github.com/acme/api/pull/7?x=\u0007")).toBe(false);
     expect(isPullRequestUrl("https://user@github.com/acme/api/pull/7")).toBe(false);
     expect(isPullRequestUrl("not a url")).toBe(false);
+    // What is checked is what is linked: a parser's cleanup doesn't pass a control character.
+    expect(isPullRequestUrl("https://github.com/acme/api/pull/7\u0007")).toBe(false);
+    expect(isPullRequestUrl(" https://github.com/acme/api/pull/7")).toBe(false);
   });
 });
 
@@ -164,14 +167,25 @@ describe("refreshed", () => {
     ).toEqual(before);
   });
 
-  it("keeps a stored pull request still in its list, though its head no longer matches", () => {
-    const after = refreshed({
-      stored: [stored(7, "open")],
-      identities: [identity("acme/api", "renamed")],
-      openLists: () => ok([pull(7, { draft: true })]),
-      rechecked: () => undefined,
-    });
-    expect(after).toEqual([stored(7, "draft")]);
+  it("drops a stored pull request a successful read shows on another head than the verified one", () => {
+    const run = (ref: string) =>
+      refreshed({
+        stored: [stored(7, "open")],
+        identities: [identity("acme/api", ref)],
+        openLists: () => ok([pull(7, { draft: true })]),
+        rechecked: () => undefined,
+      });
+    expect(run("worker")).toEqual([stored(7, "draft")]);
+    expect(run("renamed")).toEqual([]);
+    // Unverified, nothing contradicts it: last known.
+    expect(
+      refreshed({
+        stored: [stored(7, "open")],
+        identities: [],
+        openLists: () => ok([pull(7)]),
+        rechecked: () => undefined,
+      }),
+    ).toEqual([stored(7, "open")]);
   });
 
   it("leaves a merged pull request as it is, and finds no old one by branch", () => {

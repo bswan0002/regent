@@ -31,7 +31,9 @@ const fakeGh = Effect.gen(function* () {
       "#!/bin/sh",
       `echo "$@" >> "${dir}/calls"`,
       `if [ -e "${dir}/fail" ]; then cat "${dir}/fail" >&2; exit 1; fi`,
-      `key=$(printf '%s' "$4" | tr '/?=&' '____')`,
+      // The path is the last argument, after the flags.
+      "for path; do :; done",
+      `key=$(printf '%s' "$path" | tr '/?=&' '____')`,
       `if [ ! -e "${dir}/reply-$key" ]; then echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi`,
       `cat "${dir}/reply-$key"`,
     ].join("\n"),
@@ -41,6 +43,12 @@ const fakeGh = Effect.gen(function* () {
     reader: ghReader({ gh }),
     reply: (path: string, body: unknown) =>
       NodeFS.writeFileSync(NodePath.join(dir, `reply-${keyOf(path)}`), JSON.stringify(body)),
+    /** The open list, as `gh api --paginate --slurp` prints it: one array per page. */
+    replyOpen: (pulls: ReadonlyArray<unknown>) =>
+      NodeFS.writeFileSync(
+        NodePath.join(dir, `reply-${keyOf(OPEN_LIST)}`),
+        JSON.stringify([pulls.slice(0, 2), pulls.slice(2)]),
+      ),
     fail: (line: string | null) =>
       line === null
         ? NodeFS.rmSync(NodePath.join(dir, "fail"), { force: true })
@@ -124,7 +132,7 @@ describe("pull request badges", () => {
     () =>
       Effect.gen(function* () {
         const { gh, worker, helper, refresh, pullRequestsOf } = yield* setup;
-        gh.reply(OPEN_LIST, [
+        gh.replyOpen([
           pull(7),
           // Same branch name, other fork: not this workspace's head.
           pull(8, { headRepo: "someone/widgets" }),
@@ -142,12 +150,12 @@ describe("pull request badges", () => {
         expect(yield* pullRequestsOf("helper")).toBeUndefined();
         expect(helper.parent).toBe(worker.id);
 
-        gh.reply(OPEN_LIST, [pull(7, { draft: true })]);
+        gh.replyOpen([pull(7, { draft: true })]);
         yield* refresh;
         expect((yield* pullRequestsOf("worker"))?.[0]?.state).toBe("draft");
 
         // Gone from the open list: rechecked by number.
-        gh.reply(OPEN_LIST, []);
+        gh.replyOpen([]);
         gh.reply(
           "repos/acme/widgets/pulls/7",
           pull(7, { state: "closed", mergedAt: "2026-12-08T00:00:00Z" }),
@@ -161,9 +169,9 @@ describe("pull request badges", () => {
   it.effect("a closed pull request shows closed", () =>
     Effect.gen(function* () {
       const { gh, refresh, pullRequestsOf } = yield* setup;
-      gh.reply(OPEN_LIST, [pull(7)]);
+      gh.replyOpen([pull(7)]);
       yield* refresh;
-      gh.reply(OPEN_LIST, []);
+      gh.replyOpen([]);
       gh.reply("repos/acme/widgets/pulls/7", pull(7, { state: "closed" }));
       yield* refresh;
       expect((yield* pullRequestsOf("worker"))?.[0]?.state).toBe("closed");
@@ -173,7 +181,7 @@ describe("pull request badges", () => {
   it.effect("a failed read keeps the last-known state, and nothing prompts", () =>
     Effect.gen(function* () {
       const { gh, refresh, pullRequestsOf } = yield* setup;
-      gh.reply(OPEN_LIST, [pull(7)]);
+      gh.replyOpen([pull(7)]);
       yield* refresh;
       gh.fail("error connecting to api.github.com");
       yield* refresh;
@@ -182,7 +190,7 @@ describe("pull request badges", () => {
       expect(yield* pullRequestsOf("worker")).toMatchObject([{ number: 7, state: "open" }]);
       // Back online, the next refresh reads again: a failure was never cached.
       gh.fail(null);
-      gh.reply(OPEN_LIST, [pull(7, { draft: true })]);
+      gh.replyOpen([pull(7, { draft: true })]);
       yield* refresh;
       expect(yield* pullRequestsOf("worker")).toMatchObject([{ number: 7, state: "draft" }]);
     }).pipe(Effect.scoped),
@@ -191,11 +199,11 @@ describe("pull request badges", () => {
   it.effect("a round that changes nothing a badge shows records nothing", () =>
     Effect.gen(function* () {
       const { gh, fixture, worker, refresh } = yield* setup;
-      gh.reply(OPEN_LIST, [pull(7)]);
+      gh.replyOpen([pull(7)]);
       yield* refresh;
       expect(syncedEvents(fixture.world.stateDir, worker.id)).toBe(1);
       // A field no badge shows changed: not a change.
-      gh.reply(OPEN_LIST, [{ ...pull(7), title: "Renamed", updated_at: "later" }]);
+      gh.replyOpen([{ ...pull(7), title: "Renamed", updated_at: "later" }]);
       yield* refresh;
       yield* refresh;
       expect(syncedEvents(fixture.world.stateDir, worker.id)).toBe(1);

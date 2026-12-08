@@ -26,11 +26,15 @@ export const PR_ROLES: Readonly<Record<PullRequestState, Role>> = {
   closed: "prClosed",
 };
 
-/** `#N`, linked when its URL is a github.com pull request's. */
-export const numberSeg = (pull: PullRequestView, role: Role) => {
-  const number = seg(`#${pull.number}`, role);
-  return isPullRequestUrl(pull.url) ? { ...number, link: pull.url } : number;
+/** `text`, linked to the pull request when its URL is a checked github.com one. */
+export const linkedSeg = (text: string, pull: PullRequestView, role: Role) => {
+  const part = seg(text, role);
+  return isPullRequestUrl(pull.url) ? { ...part, link: pull.url } : part;
 };
+
+/** `#N`, linked to the pull request. */
+export const numberSeg = (pull: PullRequestView, role: Role) =>
+  linkedSeg(`#${pull.number}`, pull, role);
 
 /** One pull request's badge: `<glyph> #N`, in its state's role, or `faint` on a faded row. */
 export const pullRequestBadge = (

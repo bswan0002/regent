@@ -1134,7 +1134,6 @@ const pullRequests = Effect.gen(function* () {
       number INTEGER NOT NULL,
       state TEXT NOT NULL CHECK (state IN ('open', 'draft', 'merged', 'closed')),
       url TEXT NOT NULL,
-      synced_at INTEGER NOT NULL,
       PRIMARY KEY (thread_id, host, repo, number)
     )
   `;

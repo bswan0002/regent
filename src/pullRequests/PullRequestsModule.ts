@@ -45,10 +45,12 @@ import { headIdentity } from "./identity.ts";
 import {
   type GitHubPull,
   type HeadIdentity,
+  keyOf,
   PullRequestView,
   type ReadResult,
   type RepoId,
   refreshed,
+  repoKey,
   semanticallyEqual,
   type StoredPullRequest,
   toRecheck,
@@ -96,8 +98,6 @@ export interface PullRequestsModuleOptions {
 }
 
 type Owner = Pick<ThreadRow, "thread_id" | "workspace_branch" | "workspace_checkouts">;
-
-const repoKey = (base: RepoId) => `${base.host}/${base.repo.toLowerCase()}`;
 
 export const makePullRequestsModule: (options: PullRequestsModuleOptions) => ModuleFactory =
   Effect.fn("PullRequestsModule.makePullRequestsModule")(function* (options) {
@@ -183,7 +183,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
             (pull) =>
               github
                 .pull({ host: pull.host, repo: pull.repo }, pull.number)
-                .pipe(Effect.map((read) => [`${repoKey(pull)}#${pull.number}`, read] as const)),
+                .pipe(Effect.map((read) => [keyOf(pull), read] as const)),
             { concurrency: READ_CONCURRENCY },
           ),
         );
@@ -191,7 +191,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
           stored: before,
           identities: identities.get(owner.thread_id) ?? [],
           openLists,
-          rechecked: (pull) => rechecks.get(`${repoKey(pull)}#${pull.number}`),
+          rechecked: (pull) => rechecks.get(keyOf(pull)),
         });
         // Only a change a badge shows is recorded, so the Fleet hears of nothing else.
         if (semanticallyEqual(before, after)) continue;
@@ -249,9 +249,9 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
             yield* sql`DELETE FROM pull_requests WHERE thread_id = ${threadId}`;
             for (const pull of pullRequests as ReadonlyArray<StoredPullRequest>) {
               yield* sql`
-                INSERT INTO pull_requests (thread_id, host, repo, number, state, url, synced_at)
+                INSERT INTO pull_requests (thread_id, host, repo, number, state, url)
                 VALUES (${threadId}, ${pull.host}, ${pull.repo}, ${pull.number}, ${pull.state},
-                        ${pull.url}, ${event.occurredAt})
+                        ${pull.url})
               `;
             }
           }),
