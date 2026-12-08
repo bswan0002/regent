@@ -333,6 +333,45 @@ describe("the detail's lines", () => {
     expect(waitsAt(24)).toEqual([" ◐ lan…64 · 2m of 2h 0m", " ◐ gh run …-status · 5s"]);
   });
 
+  it("lists every pull request with its repo, state, number, and whole URL (#792)", () => {
+    const owner = thread("worker", {
+      branch: "worker",
+      request: { text: "Ship it.", minutes: 2, requester: "human" },
+      pullRequests: [
+        {
+          repo: "acme/api",
+          number: 7,
+          state: "open",
+          url: "https://github.com/acme/api/pull/7",
+        },
+        {
+          repo: "acme/web-frontend-monorepo",
+          number: 1234,
+          state: "merged",
+          url: "https://github.com/acme/web-frontend-monorepo/pull/1234",
+        },
+      ],
+    });
+    const lines = paneLines(threadRow(owner), context(), 40);
+    expect(text(lines).slice(0, 11)).toEqual([
+      " worker  ○ idle",
+      " worker · claude",
+      " headless  ⎇ worker",
+      "",
+      " Pull requests",
+      " \uF407 acme/api #7 open",
+      "   https://github.com/acme/api/pull/7",
+      " \uF419 acme/web-frontend-monorepo #1234",
+      "   merged",
+      "   https://github.com/acme/web-frontend",
+      "   -monorepo/pull/1234",
+    ]);
+    // Each URL links to itself, so a terminal that can open it does.
+    expect(
+      lines.flat().filter((part) => part.link === "https://github.com/acme/api/pull/7"),
+    ).toHaveLength(2);
+  });
+
   it("calls an archived Thread archived, though it keeps its settled time (#688)", () => {
     const settled = { ...thread("gone"), settledAt: "2026-12-03T00:00:00Z" };
     const archived = { ...settled, archivedAt: "2026-12-04T00:00:00Z" };

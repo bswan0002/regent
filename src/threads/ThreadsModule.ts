@@ -100,6 +100,8 @@ import {
 } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
+import type { PullRequestView } from "../pullRequests/pullRequests.ts";
+import { pullRequestViews } from "../pullRequests/store.ts";
 import { type Fleet, fleetStream } from "../fleet/fleetStream.ts";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import { settingsContribution } from "../headless/HeadlessModule.ts";
@@ -494,6 +496,7 @@ interface Runtime {
   readonly attentionKinds: ReadonlyArray<AttentionKind>;
   readonly wakeBudgetLeft: number;
   readonly waits: ReadonlyArray<PendingWait>;
+  readonly pullRequests: ReadonlyArray<PullRequestView>;
 }
 
 /** The attach as `regent show` prints it: its facts, and whether its adapter is there or shared. */
@@ -523,6 +526,7 @@ const fresh = (settings: Config.DaemonSettings): Runtime => ({
   attentionKinds: [],
   wakeBudgetLeft: settings.wakeBudget,
   waits: [],
+  pullRequests: [],
 });
 
 const toView = (
@@ -563,6 +567,7 @@ const toView = (
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
   archivedAt: iso(row.archived_at),
   settledAt: iso(row.settled_at),
+  ...(runtime.pullRequests.length === 0 ? {} : { pullRequests: runtime.pullRequests }),
 });
 
 const RECENT_TURNS = 5;
@@ -666,6 +671,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       attentionKinds: attention.map((row) => row.kind),
       wakeBudgetLeft: yield* WakeBudget.left(sql, threadId, settings.wakeBudget),
       waits: yield* pendingWaits(sql, threadId),
+      pullRequests: yield* pullRequestViews(sql, threadId),
     } satisfies Runtime;
   });
 

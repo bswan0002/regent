@@ -8,6 +8,7 @@ import { createElement as h, type ReactElement, type Ref } from "react";
 import { type FleetThread, type Row, rowKey } from "./fleetModel.ts";
 import type { ListLine } from "./inbox.ts";
 import { fitLine, type Line, seg, TextLine } from "./line.ts";
+import type { GlyphStyle } from "./pullRequestBadge.ts";
 import { rowLines } from "./rows.ts";
 import { theme } from "./theme.ts";
 
@@ -26,6 +27,8 @@ export interface BodyProps {
   readonly columns: number;
   /** Epoch milliseconds, for the served Requests' ages. */
   readonly now: number;
+  /** How a pull request's state is drawn. */
+  readonly glyphs: GlyphStyle;
   /** What the body says in place of the tree (`states.ts`), when it has none to show. */
   readonly notice: ReadonlyArray<Line>;
   /** The tree is the last one before the Daemon was lost, so it is dimmed. */
@@ -45,9 +48,10 @@ export const Body = ({
   hovered,
   columns,
   now,
+  glyphs,
   ...list
 }: BodyProps): ReactElement => {
-  const lines = rowLines(rows, { width: columns, now, selected, threads });
+  const lines = rowLines(rows, { width: columns, now, selected, threads, glyphs });
   const at = hovered === null ? -1 : rows.findIndex((row) => hoverKeyOf(row) === hovered);
   return h(ListBody, {
     ...list,

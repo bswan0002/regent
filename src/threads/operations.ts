@@ -13,6 +13,7 @@ import { HookRunView } from "../hooks/hookHistory.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
 import { AccountPause, TurnState } from "../headless/operations.ts";
 import { FailureView } from "../headless/turnFailure.ts";
+import { PullRequestView } from "../pullRequests/pullRequests.ts";
 import { Isolation } from "../roles/Roles.ts";
 import { PendingWait } from "../waits/operations.ts";
 import { WorkspaceState } from "../workspaces/workspaces.ts";
@@ -139,6 +140,12 @@ const threadViewFields = {
    * it out.
    */
   settledAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /**
+   * The pull requests on its isolated workspace's branch (#792), with their last-known state: only
+   * on the Thread that owns the workspace, never on its shared descendants. Absent when there are
+   * none, and from an older Daemon.
+   */
+  pullRequests: Schema.optionalKey(Schema.Array(PullRequestView)),
 };
 
 /** What `list` prints for each Thread, and the head of what `show` prints. */

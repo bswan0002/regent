@@ -8,6 +8,7 @@ import { Box, type DOMElement } from "ink";
 import { createElement as h, type ReactElement, type Ref } from "react";
 import { HELP_GROUPS, type HelpEntry } from "./bindings.ts";
 import { cells, clipLine, type Line, padCells, seg, TextLine } from "./line.ts";
+import { type GlyphStyle, PR_GLYPHS, PR_ROLES } from "./pullRequestBadge.ts";
 import type { Role } from "./theme.ts";
 
 /** Two columns from this width. */
@@ -33,6 +34,14 @@ const LEGEND: ReadonlyArray<LegendEntry> = [
   { glyph: "?", role: "info", text: "a question for you" },
 ];
 
+/** A pull request's states (#792), drawn as the rows draw them. */
+const pullRequestLegend = (glyphs: GlyphStyle): ReadonlyArray<LegendEntry> =>
+  (["open", "draft", "merged", "closed"] as const).map((state) => ({
+    glyph: PR_GLYPHS[glyphs][state],
+    role: PR_ROLES[state],
+    text: `pull request ${state}`,
+  }));
+
 /** A line of the box before it is wrapped to a column. */
 type Row =
   | { readonly kind: "title"; readonly text: string }
@@ -49,7 +58,7 @@ type Row =
 type Section = ReadonlyArray<Row>;
 
 /** The binding table's groups, then the legend. */
-const sectionsOf = (entries: ReadonlyArray<HelpEntry>) => {
+const sectionsOf = (entries: ReadonlyArray<HelpEntry>, glyphs: GlyphStyle) => {
   const keyWidth = Math.max(0, ...entries.map((each) => cells(each.keys))) + 2;
   const groups = HELP_GROUPS.flatMap((group) => {
     const inGroup = entries.filter((each) => each.group === group);
@@ -66,10 +75,11 @@ const sectionsOf = (entries: ReadonlyArray<HelpEntry>) => {
     ];
     return [{ group, rows }];
   });
-  const glyphWidth = Math.max(...LEGEND.map((each) => cells(each.glyph))) + 1;
+  const entriesOfLegend = [...LEGEND, ...pullRequestLegend(glyphs)];
+  const glyphWidth = Math.max(...entriesOfLegend.map((each) => cells(each.glyph))) + 1;
   const legend: Section = [
     { kind: "title", text: "Legend" },
-    ...LEGEND.map((each): Row => ({
+    ...entriesOfLegend.map((each): Row => ({
       kind: "entry",
       keys: each.glyph,
       role: each.role,
@@ -149,8 +159,9 @@ const COLUMN_GAP = 2;
 export const helpLines = (
   entries: ReadonlyArray<HelpEntry>,
   width: number,
+  glyphs: GlyphStyle = "nerd",
 ): ReadonlyArray<Line> => {
-  const { groups, legend } = sectionsOf(entries);
+  const { groups, legend } = sectionsOf(entries, glyphs);
   // Inside the box: two cells of border and two of padding, and a cell of margin each side.
   const maxInner = Math.max(1, width - 6);
   let inner: number;
@@ -209,6 +220,8 @@ export interface HelpProps {
   readonly height: number;
   /** The overlay's box, which the app measures for its height. */
   readonly boxRef: Ref<DOMElement>;
+  /** How the legend draws a pull request's state. Defaults to its Nerd Font glyph. */
+  readonly glyphs?: GlyphStyle;
 }
 
 /** The furthest the overlay scrolls: its last line at the bottom. */
@@ -216,11 +229,19 @@ export const helpScrollMax = (
   entries: ReadonlyArray<HelpEntry>,
   columns: number,
   height: number,
-): number => Math.max(0, helpLines(entries, columns).length - height);
+  glyphs: GlyphStyle = "nerd",
+): number => Math.max(0, helpLines(entries, columns, glyphs).length - height);
 
 /** The overlay, from `offset` but never past its end, in place of the body. */
-export const Help = ({ entries, columns, offset, height, boxRef }: HelpProps): ReactElement => {
-  const lines = helpLines(entries, columns);
+export const Help = ({
+  entries,
+  columns,
+  offset,
+  height,
+  boxRef,
+  glyphs,
+}: HelpProps): ReactElement => {
+  const lines = helpLines(entries, columns, glyphs);
   // A resize reflows the overlay, so an offset from before it may be past the end.
   const first = Math.min(offset, Math.max(0, lines.length - height));
   return h(

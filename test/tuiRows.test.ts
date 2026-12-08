@@ -6,13 +6,19 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   type FleetState,
+  type FleetThread,
   type Row,
   settledKeyOf,
   type TreeView,
   treeRows,
 } from "../src/tui/fleetModel.ts";
-import { cells, type Line } from "../src/tui/line.ts";
+import { cells, type Line, TextLine } from "../src/tui/line.ts";
 import { rowLines, SETTLED_GLYPH, STATE_GLYPHS } from "../src/tui/rows.ts";
+import type { PullRequestView } from "../src/pullRequests/pullRequests.ts";
+import type { GlyphStyle } from "../src/tui/pullRequestBadge.ts";
+import { theme } from "../src/tui/theme.ts";
+import { renderToString } from "ink";
+import { createElement as h } from "react";
 import { NOW, SAMPLE, thread } from "./tuiSample.ts";
 
 const view = (fields: Partial<TreeView> = {}): TreeView => ({
@@ -275,5 +281,103 @@ describe("rowLines", () => {
       threads: state.threads,
     }).map(text);
     expect(lines).toEqual(["  ○ a-very-l… !1 ⏸2"]);
+  });
+});
+
+const pr = (
+  number: number,
+  state: PullRequestView["state"] = "open",
+  repo = "acme/widgets",
+): PullRequestView => ({
+  repo,
+  number,
+  state,
+  url: `https://github.com/${repo}/pull/${number}`,
+});
+
+/** One Thread's row, as `rowLines` draws it alone at `width`. */
+const rowOf = (owner: FleetThread, width: number, glyphs?: GlyphStyle) => {
+  const state: FleetState = { ...SAMPLE, threads: [owner] };
+  return rowLines(treeRows(state, view()), {
+    width,
+    now: NOW,
+    selected: null,
+    threads: state.threads,
+    ...(glyphs === undefined ? {} : { glyphs }),
+  })[0]!;
+};
+
+describe("pull request badges (#792)", () => {
+  it("draws each state's glyph and #N right after the name, in its state's role", () => {
+    for (const [state, glyph, role] of [
+      ["open", "\uF407", "prOpen"],
+      ["draft", "\uF4DD", "prDraft"],
+      ["merged", "\uF419", "prMerged"],
+      ["closed", "\uF4DC", "prClosed"],
+    ] as const) {
+      const line = rowOf(thread("worker", { pullRequests: [pr(7, state)], attention: 1 }), 60);
+      expect(text(line)).toBe(`  ○ worker ${glyph} #7 !1`);
+      expect(line.find((part) => part.text === glyph)?.role).toBe(role);
+      expect(line.find((part) => part.text === "#7")?.role).toBe(role);
+      expect(theme[role].color).toBeDefined();
+    }
+  });
+
+  it("links only #N, to the pull request's URL", () => {
+    const line = rowOf(thread("worker", { pullRequests: [pr(7)] }), 60);
+    const linked = line.filter((part) => part.link !== undefined);
+    expect(linked).toEqual([
+      expect.objectContaining({ text: "#7", link: "https://github.com/acme/widgets/pull/7" }),
+    ]);
+    // Drawn, the link's escapes wrap #7 alone and take no cells.
+    const drawn = renderToString(h(TextLine, { line, width: 60 }));
+    expect(drawn).toContain(
+      "\u001B]8;;https://github.com/acme/widgets/pull/7\u0007#7\u001B]8;;\u0007",
+    );
+    expect(drawn.match(/\u001B\]8;;https/gu)).toHaveLength(1);
+  });
+
+  it("links no URL that is not a github.com pull request's", () => {
+    const line = rowOf(
+      thread("worker", {
+        pullRequests: [{ ...pr(7), url: "https://example.com/acme/widgets/pull/7" }],
+      }),
+      60,
+    );
+    expect(text(line)).toBe("  ○ worker \uF407 #7");
+    expect(line.some((part) => part.link !== undefined)).toBe(false);
+  });
+
+  it("draws a letter with --ascii", () => {
+    const pulls = [pr(1, "open"), pr(2, "draft"), pr(3, "merged"), pr(4, "closed")];
+    expect(text(rowOf(thread("worker", { pullRequests: pulls }), 80, "ascii"))).toBe(
+      "  ○ worker O #1 D #2 M #3 C #4",
+    );
+  });
+
+  it("gives way whole, last first, before the name is cut short, and never overflows", () => {
+    const owner = thread("inventory-api-worker", {
+      attention: 1,
+      pullRequests: [pr(12), pr(345, "draft", "acme/web")],
+    });
+    expect(text(rowOf(owner, 60))).toBe("  ○ inventory-api-worker \uF407 #12 \uF4DD #345 !1");
+    // Cut a little, the name keeps enough to tell it apart, and both still fit.
+    expect(text(rowOf(owner, 40))).toBe("  ○ inventory-api-work… \uF407 #12 \uF4DD #345 !1");
+    // Room for one: the second gives way, whole.
+    expect(text(rowOf(owner, 30))).toBe("  ○ inventory-api-w… \uF407 #12 !1");
+    // The name would be cut past use: every badge gives way first.
+    expect(text(rowOf(owner, 24))).toBe("  ○ inventory-api-w… !1");
+    for (let width = 10; width <= 80; width++) {
+      const line = rowOf(owner, width);
+      expect(cells(line)).toBeLessThanOrEqual(width - 1);
+      // A badge is whole or absent, and shows only beside 12 cells of the name.
+      const shown = text(line).match(/#\d+/gu) ?? [];
+      expect(shown.every((n) => n === "#12" || n === "#345")).toBe(true);
+      if (shown.length > 0) expect(text(line).indexOf(" \uF407")).toBeGreaterThanOrEqual(4 + 12);
+    }
+  });
+
+  it("puts no badge on a Thread without pull requests", () => {
+    expect(text(rowOf(thread("helper"), 60))).toBe("  ○ helper");
   });
 });

@@ -84,12 +84,18 @@ export const tuiCommand = Command.make("tui", {
     ),
     Flag.withDefault(false),
   ),
+  ascii: Flag.Boolean("ascii").pipe(
+    Flag.withDescription(
+      "Draw a pull request's state as a letter (O open, D draft, M merged, C closed) instead of a Nerd Font glyph, for a terminal without one. Off by default.",
+    ),
+    Flag.withDefault(false),
+  ),
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, and once its TUI opens, the Messages it sent you are read; a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. The detail pane lists the selected Thread's pending waits, and c cancels the oldest, as regent cancel does. n selects the next Thread that needs you, and N the previous. A right click on a Thread, or m, opens its menu: Open, Open in a named layout, Peek, Settle or Unsettle, and Archive. X archives the selected Thread; Archive asks on the status line first, and y archives. i or Tab switches to the Inbox: every open attention item, approvals, questions, and Messages sent you first, then problems. There y allows an approval, Y allows it for the session, and d denies it with an optional reason; r answers a question, replies to a Message, or messages the item's Thread, from a line you type in; x marks a Message read; b resets a spent Wake budget; o opens the item's Thread, v peeks at it, and a shows the Messages you have read. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Besides opening, settling, unsettling, and archiving a Thread, and cancelling a wait, it changes only what you answer in the Inbox and the Messages an open reads; it stops a Thread only by archiving it, once you answer y, and never sends a Message you didn't type.",
+    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, and once its TUI opens, the Messages it sent you are read; a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. A Thread that owns an isolated workspace shows each pull request on its branch after its name, as its state's glyph and #N, which a terminal such as Rex opens on Cmd-click; the detail pane lists each one's repo, state, and URL. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. The detail pane lists the selected Thread's pending waits, and c cancels the oldest, as regent cancel does. n selects the next Thread that needs you, and N the previous. A right click on a Thread, or m, opens its menu: Open, Open in a named layout, Peek, Settle or Unsettle, and Archive. X archives the selected Thread; Archive asks on the status line first, and y archives. i or Tab switches to the Inbox: every open attention item, approvals, questions, and Messages sent you first, then problems. There y allows an approval, Y allows it for the session, and d denies it with an optional reason; r answers a question, replies to a Message, or messages the item's Thread, from a line you type in; x marks a Message read; b resets a spent Wake budget; o opens the item's Thread, v peeks at it, and a shows the Messages you have read. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Besides opening, settling, unsettling, and archiving a Thread, and cancelling a wait, it changes only what you answer in the Inbox and the Messages an open reads; it stops a Thread only by archiving it, once you answer y, and never sends a Message you didn't type.",
   ),
-  Command.withHandler(({ project, all, json }) =>
+  Command.withHandler(({ project, all, ascii, json }) =>
     Effect.gen(function* () {
       // Enter attaches and s settles as whoever runs it: the user, or an agent (ADR-0020). A hook
       // has no terminal to run it in.
@@ -151,6 +157,7 @@ export const tuiCommand = Command.make("tui", {
           home,
           all,
           now: wallClock,
+          glyphs: ascii ? "ascii" : "nerd",
         }),
       );
     }).pipe(Effect.scoped),

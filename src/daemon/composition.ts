@@ -15,6 +15,8 @@ import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
 import { type HookRunner, processHookRunner } from "../hooks/HookRunner.ts";
 import { makeHooksModule } from "../hooks/HooksModule.ts";
 import { makeProjectsModule } from "../projects/ProjectsModule.ts";
+import { type GitHubReader, ghReader } from "../pullRequests/github.ts";
+import { makePullRequestsModule } from "../pullRequests/PullRequestsModule.ts";
 import { makeRequestsModule } from "../requests/RequestsModule.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
 import { makeProcessWaitRunner, type WaitRunner } from "../waits/WaitRunner.ts";
@@ -36,6 +38,8 @@ export interface DaemonPorts {
   readonly waits: WaitRunner;
   /** The workspace command timeout and extra command environment. */
   readonly workspaces?: Omit<WorkspacesModuleOptions, "configDir">;
+  /** Where pull request badges read GitHub (#792). Without it, the Daemon reads nothing there. */
+  readonly github?: GitHubReader;
 }
 
 /** The daemon's modules by name, in the order the engine runs them. */
@@ -50,6 +54,7 @@ export interface DaemonModuleSet {
   readonly hooks: ModuleFactory;
   readonly waits: ModuleFactory;
   readonly projects: ModuleFactory;
+  readonly pullRequests: ModuleFactory;
 }
 
 /**
@@ -77,6 +82,9 @@ export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
     hooks: makeHooksModule({ configDir, runner: ports.hooks }),
     waits: makeWaitsModule({ configDir, harnesses, runner: ports.waits }),
     projects: makeProjectsModule({ configDir }),
+    pullRequests: makePullRequestsModule(
+      ports.github === undefined ? {} : { reader: ports.github },
+    ),
   };
 };
 
@@ -92,11 +100,13 @@ export const moduleList = (set: DaemonModuleSet): ReadonlyArray<ModuleFactory> =
   set.hooks,
   set.waits,
   set.projects,
+  set.pullRequests,
 ];
 
 /**
- * The production ports: Rex, real hook and wait processes, and every built-in driver. A test Daemon, one
- * a test run starts (`runnerWatch.ts`), leaves the person's Rex apps showing what they show (#535).
+ * The production ports: Rex, real hook and wait processes, `gh`, and every built-in driver. A test
+ * Daemon, one a test run starts (`runnerWatch.ts`), leaves the person's Rex apps showing what they
+ * show (#535) and reads no GitHub.
  */
 export const productionPorts = async (configDir: string): Promise<DaemonPorts> => ({
   configDir,
@@ -104,4 +114,6 @@ export const productionPorts = async (configDir: string): Promise<DaemonPorts> =
   layout: makeRexLayout({ apps: testRunnerPid(process.env) === undefined }),
   hooks: processHookRunner,
   waits: makeProcessWaitRunner(),
+  // A test Daemon never reads GitHub: its tests give it a fake `gh` instead.
+  ...(testRunnerPid(process.env) === undefined ? { github: ghReader() } : {}),
 });

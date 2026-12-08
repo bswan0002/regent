@@ -2,8 +2,9 @@
  * The fleet's rows as lines (spec `docs/research/tui-redesign.md`, Rows): pure functions of the
  * tree, the fleet, and a width, so every width is tested without a frame.
  *
- * A Thread's row leads with the selection bar, its tree guides, its state glyph, its name, and its
- * badges, which always show. Optional facts are then added from the right edge while they fit: the
+ * A Thread's row leads with the selection bar, its tree guides, its state glyph, its name, its pull
+ * requests' badges (#792), which give way before the name is cut past use, and its other badges,
+ * which always show. Optional facts are then added from the right edge while they fit: the
  * served Request's age, the harness, and the role. The Request's first line takes the space left,
  * and is the only part of a row that ends in `…`. There is one row for every width, as k9s admits
  * columns by predicate (`internal/ui/table.go`) rather than switching layouts.
@@ -23,6 +24,7 @@ import {
   type ThreadRow,
 } from "./fleetModel.ts";
 import { cells, clipLine, type Line, padCells, type Seg, seg } from "./line.ts";
+import { type GlyphStyle, pullRequestBadge } from "./pullRequestBadge.ts";
 import type { Role } from "./theme.ts";
 
 export const STATE_GLYPHS: Readonly<Record<TurnState, string>> = {
@@ -171,6 +173,33 @@ const badgesOf = (row: ThreadRow, attention: Attention): Line =>
     row.thread.heldCount > 0 ? seg(`⏸${row.thread.heldCount}`, "warn") : null,
   ].flatMap((badge) => (badge === null ? [] : [seg(" "), badge]));
 
+/**
+ * The fewest cells of its name a row keeps before its pull request badges give way: enough to tell
+ * Threads apart. A shorter name keeps all of itself.
+ */
+const NAME_KEEPS = 12;
+
+/**
+ * The pull request badges that fit after the name, each after a space, in `room` cells for the name
+ * and them together. Each is whole or left out, from the last, so the name keeps `NAME_KEEPS`
+ * cells; the detail lists every one.
+ */
+const pullRequestsFit = (
+  thread: FleetThread,
+  room: number,
+  glyphs: GlyphStyle,
+  faded: boolean,
+): Line => {
+  const keep = Math.min(cells(thread.name), NAME_KEEPS);
+  const fitting: Array<Seg> = [];
+  for (const pull of thread.pullRequests ?? []) {
+    const badge = [seg(" "), ...pullRequestBadge(pull, glyphs, faded)];
+    if (keep + cells(fitting) + cells(badge) > room) break;
+    fitting.push(...badge);
+  }
+  return fitting;
+};
+
 const barOf = (selected: boolean): Line =>
   selected ? [seg("▌", "accent"), seg(" ")] : [seg("  ")];
 
@@ -183,6 +212,8 @@ export interface RowsOptions {
   readonly selected: string | null;
   /** The fleet's Threads, for what folds hide. */
   readonly threads: ReadonlyArray<FleetThread>;
+  /** How a pull request's state is drawn: a Nerd Font glyph, or a letter. Defaults to the glyph. */
+  readonly glyphs?: GlyphStyle;
 }
 
 /** The widest harness and role among the Thread rows, which pad to them so they align. */
@@ -192,6 +223,7 @@ const widestOf = (rows: ReadonlyArray<Row>, field: (thread: FleetThread) => stri
 interface Widths {
   /** The list's width. */
   readonly width: number;
+  readonly glyphs: GlyphStyle;
   readonly harness: number;
   readonly role: number;
   readonly age: number;
@@ -220,15 +252,16 @@ const threadLine = (
   const nameRole = settled || archived ? "faint" : undefined;
   const badges = badgesOf(row, attention);
   const fixed = cells(lead) + cells(badges);
+  const pulls = pullRequestsFit(thread, room - fixed, widths.glyphs, settled || archived);
   // A name too long for the row is cut, so glyph and badges still show.
   const name = clipLine(
     [seg(thread.name, nameRole, selected || attention.count > 0)],
-    room - fixed,
+    room - fixed - cells(pulls),
     {
       ellipsis: true,
     },
   );
-  let free = room - fixed - cells(name);
+  let free = room - fixed - cells(pulls) - cells(name);
   const right: Array<Seg> = [];
   const served = thread.servedRequest;
   if (free >= GAP.length + widths.age) {
@@ -250,7 +283,7 @@ const threadLine = (
       : [];
   const middle: Line = request.length === 0 ? [] : [seg(GAP), ...request];
   const filler = " ".repeat(Math.max(0, free - cells(middle)));
-  const line: Line = [...lead, ...name, ...badges, ...middle, seg(filler), ...right];
+  const line: Line = [...lead, ...name, ...pulls, ...badges, ...middle, seg(filler), ...right];
   // Nothing after the last visible text: a row with no facts ends at its badges.
   return trimEnd(line);
 };
@@ -324,6 +357,7 @@ export const rowLines = (rows: ReadonlyArray<Row>, options: RowsOptions): Readon
   const attention = attentionOf(rows, threads);
   const widths = {
     width,
+    glyphs: options.glyphs ?? "nerd",
     harness: widestOf(rows, (thread) => thread.harness),
     role: widestOf(rows, (thread) => thread.role ?? ""),
     age: Math.max(

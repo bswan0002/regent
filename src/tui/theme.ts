@@ -17,7 +17,11 @@ export type Role =
   | "err"
   | "selection"
   | "hover"
-  | "cursor";
+  | "cursor"
+  | "prOpen"
+  | "prDraft"
+  | "prMerged"
+  | "prClosed";
 
 export interface RoleStyle {
   readonly color?: string;
@@ -38,4 +42,10 @@ export const theme: Readonly<Record<Role, RoleStyle>> = {
   selection: { backgroundColor: "#2c313a" },
   hover: { backgroundColor: "#23272e" },
   cursor: { inverse: true },
+  // A pull request's state (#792), as pi's style extension colours its badge: success, muted,
+  // thinkingHigh, and error.
+  prOpen: { color: "greenBright" },
+  prDraft: { color: "gray" },
+  prMerged: { color: "magentaBright" },
+  prClosed: { color: "redBright" },
 };
