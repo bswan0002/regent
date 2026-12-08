@@ -1433,7 +1433,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               }
               return row;
             });
-            // The call's parent is looked up only when a target takes it (#777).
+            // Looked up only when a target takes it (#777), so a missing one blocks nothing.
             let callParentRow: ThreadRow | undefined;
             const callParent = Effect.fn("ThreadsModule.callParent")(function* () {
               if (threadId === undefined) return undefined;
@@ -1538,28 +1538,36 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ),
               );
             }
-            // Names are unique per project: two targets may share one only in different projects.
-            const reservedIn = new Map<string, Set<string>>();
-            const reservedFor = (project: string) => {
-              let names = reservedIn.get(project);
-              if (names === undefined) reservedIn.set(project, (names = new Set()));
-              return names;
+            // Names and branches are unique per project: two targets may share one only in
+            // different projects.
+            const claimsIn = new Map<
+              string,
+              {
+                readonly names: Set<string>;
+                readonly firstNamed: Map<string, number>;
+                readonly branches: Array<string>;
+              }
+            >();
+            const claimsFor = (project: string) => {
+              let claims = claimsIn.get(project);
+              if (claims === undefined) {
+                claims = { names: new Set(), firstNamed: new Map(), branches: [] };
+                claimsIn.set(project, claims);
+              }
+              return claims;
             };
-            const firstNamed = new Map<string, number>();
             for (const [index, target] of targets.list.entries()) {
               if (target.name === undefined) continue;
-              const project = targetPlacements[index]!.home.name;
-              const key = `${project}\0${target.name}`;
-              const first = firstNamed.get(key);
+              const { names, firstNamed } = claimsFor(targetPlacements[index]!.home.name);
+              const first = firstNamed.get(target.name);
               if (first !== undefined) {
                 return yield* reject(
                   `${targetLabel(first, target.name)} and ${targetLabel(index, target.name)} share a name. Give each child its own.`,
                 );
               }
-              firstNamed.set(key, index);
-              reservedFor(project).add(target.name);
+              firstNamed.set(target.name, index);
+              names.add(target.name);
             }
-            const claimedBranches: Array<string> = [];
             const plans: Array<{
               readonly task: string;
               readonly reply: ReadonlyArray<ReplyTo> | undefined;
@@ -1569,7 +1577,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             }> = [];
             for (const [index, target] of targets.list.entries()) {
               const placement = targetPlacements[index]!;
-              const reserved = reservedFor(placement.home.name);
+              const { names: reserved, branches: claimedBranches } = claimsFor(placement.home.name);
               const plan = Effect.gen(function* () {
                 const { parent, home, underParent } = placement;
                 const roleName = target.role ?? home.project?.defaultRole ?? GENERAL_ROLE;
@@ -1685,7 +1693,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ? []
                 : Requests.openBatch({
                     batchId,
-                    // A call parent no target takes is not the batch's requester (#777).
+                    // A call parent no target takes cannot cancel the batch (#777).
                     requester: requesterOf(usesCallParent ? yield* callParent() : undefined),
                     wake,
                   }).events;
