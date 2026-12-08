@@ -748,3 +748,107 @@ describe("an agent's shell that cannot show its Thread (#773)", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+describe("a batch whose targets all name their own parent (#777)", () => {
+  it.effect("does not look up the call's parent, nor make it the batch's requester", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      const lead = yield* agent(fixture, "beta", "lead");
+      // A missing default parent does not block the call: neither the client nor the daemon looks.
+      const missing = yield* fixture.world.verbs.human.delegate({
+        where: { project: "alpha" },
+        task: "Go.",
+        parent: { ref: "ghost" },
+        targets: [
+          { name: "one", parent: "beta:lead" },
+          { name: "two", parent: null },
+        ],
+      });
+      expect(missing.parentId).toBeUndefined();
+      expect((yield* fixture.regent.show("beta:one")).parent).toBe(lead.thread.id);
+      const ghostCall = yield* fixture.world.dispatch(
+        "thread.delegate",
+        {
+          project: "alpha",
+          task: "Go.",
+          targets: [
+            { name: "three", parent: null },
+            { name: "four", parent: null },
+          ],
+        },
+        "no-such-thread",
+      );
+      expect("batchId" in ghostCall).toBe(true);
+      // A live default parent no target takes, given to the Daemon, cannot cancel the batch.
+      const live = yield* fixture.world.dispatch(
+        "thread.delegate",
+        {
+          project: "alpha",
+          task: "Go.",
+          targets: [
+            { name: "five", parent: null },
+            { name: "six", parent: null },
+          ],
+        },
+        lead.thread.id,
+      );
+      const batchId = "batchId" in live ? live.batchId : undefined;
+      expect(batchId).toBeDefined();
+      const cancelled = yield* lead.link.cancel({ request_id: batchId! });
+      expect(cancelled.isError, cancelled.text).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a batch's names, reserved per project (#777)", () => {
+  it.effect("creates review in alpha and review in beta, but not two in one project", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      yield* agent(fixture, "beta", "lead");
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const reply = yield* impl.link.delegate({
+        task: "Review.",
+        targets: [{ name: "review", parent: "beta:lead" }, { name: "review" }],
+      });
+      expect(reply.isError, reply.text).toBe(false);
+      expect((yield* fixture.regent.show("alpha:review")).project).toBe("alpha");
+      expect((yield* fixture.regent.show("beta:review")).project).toBe("beta");
+      const twice = yield* impl.link.delegate({
+        task: "Review.",
+        targets: [
+          { name: "audit", parent: "beta:lead" },
+          { name: "audit" },
+          { name: "audit", parent: "beta:lead" },
+        ],
+      });
+      expect(twice).toEqual({
+        isError: true,
+        text: 'targets[0] ("audit") and targets[2] ("audit") share a name. Give each child its own.',
+      });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a batch's workspace branches, claimed per project (#777)", () => {
+  it.effect("gives review an isolated branch in alpha and in beta", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ git: true, projects: { beta: BETA } });
+      initRepo(NodePath.join(NodePath.dirname(fixture.alpha), "beta"));
+      yield* agent(fixture, "beta", "lead");
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const reply = yield* impl.link.delegate({
+        task: "Review.",
+        isolation: "isolated",
+        targets: [{ name: "review", parent: "beta:lead" }, { name: "review" }],
+      });
+      expect(reply.isError, reply.text).toBe(false);
+      for (const ref of ["alpha:review", "beta:review"]) {
+        const child = yield* fixture.regent.show(ref);
+        expect(yield* fixture.regent.settled(child.id)).toMatchObject({ state: "ready" });
+        expect((yield* fixture.regent.show(child.id)).workspace).toMatchObject({
+          branch: "review",
+        });
+      }
+    }).pipe(Effect.scoped),
+  );
+});

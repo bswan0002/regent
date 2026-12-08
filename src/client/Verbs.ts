@@ -821,10 +821,15 @@ export const make = <E = never, R = never>(
     // An agent's outcome is read against its home project: learn it before anything is created.
     if (speaker.kind === "agent") yield* homeOf(client, speaker.threadId);
     const noParent = parent === null;
+    // A parent no target takes is not looked up, so a missing one blocks nothing (#777).
+    const everyTargetPlaced =
+      targets !== undefined &&
+      targets.length > 0 &&
+      targets.every((target) => target.parent !== undefined);
     const parentId =
       parent === null
         ? undefined
-        : parent !== undefined
+        : parent !== undefined && !everyTargetPlaced
           ? (yield* resolve(client, parent, parent.where?.project === undefined).pipe(
               Effect.mapError((error) => new ParentUnresolved({ reference: parent.ref, error })),
             )).id
