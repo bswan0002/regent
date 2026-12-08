@@ -1326,9 +1326,17 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             payload.cwd === undefined
               ? undefined
               : linkedWorktreeAt(home.project.repos, payload.cwd);
-          if (worktree !== undefined) {
+          if (worktree !== undefined && home.project !== undefined) {
+            // Offer the isolated --branch route only where planIsolated would accept it (#758).
+            const resolved = resolveWorkspaceSettings(home.project);
+            const worktreeAdvice =
+              "problem" in resolved
+                ? `To run in this worktree, fix the project's workspace config first: ${resolved.problem}`
+                : resolved.settings.provider === "shared"
+                  ? `Project ${home.name} uses workspace_provider = "shared", so no Thread can run in this worktree.`
+                  : `To run in this worktree, ${worktree.branch === undefined ? "check a branch out in it, then " : ""}give --isolation isolated --branch ${worktree.branch ?? "<its branch>"}.`;
             return yield* reject(
-              `${worktree.path} is a worktree of project ${home.name}, and a shared Thread would run in the project's root, ${home.directory}, not there. To run in this worktree, ${worktree.branch === undefined ? "check a branch out in it, then " : ""}give --isolation isolated --branch ${worktree.branch ?? "<its branch>"}. To run in the root, run regent new from there, or give --project ${home.name}.`,
+              `${worktree.path} is a worktree of project ${home.name}, and a shared Thread would run in the project's root, ${home.directory}, not there. ${worktreeAdvice} To run in the root, run regent new from there, or give --project ${home.name}.`,
             );
           }
           yield* stage([newEvent(ThreadCreated, isolated?.created ?? planned.created)]);
