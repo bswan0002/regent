@@ -14,6 +14,8 @@ import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { PullRequestsRefresh } from "../src/pullRequests/operations.ts";
@@ -144,7 +146,7 @@ const setup = Effect.gen(function* () {
     yield* fixture.world.drain();
   });
   /** Moves the clock on, and runs the watch rounds that come due. */
-  const after = (duration: string) =>
+  const after = (duration: Duration.Input) =>
     Effect.gen(function* () {
       yield* TestClock.adjust(duration);
       yield* fixture.world.drain();
@@ -358,7 +360,7 @@ describe("pull request badges", () => {
     Effect.gen(function* () {
       const { gh, refresh, after, listReads } = yield* setup;
       const now = yield* Clock.currentTimeMillis;
-      const iso = (at: number) => new Date(at).toISOString();
+      const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
       gh.replyOpen([pull(7, { updatedAt: iso(now) })]);
       yield* refresh;
       // Changed just now: read each minute.
@@ -382,7 +384,7 @@ describe("pull request badges", () => {
       gh.replyOpen([pull(7)]);
       yield* refresh;
       // Closed: read every fifteen minutes, in case it reopens.
-      const closedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
+      const closedAt = DateTime.formatIso(DateTime.makeUnsafe(yield* Clock.currentTimeMillis));
       gh.replyOpen([]);
       gh.reply("repos/acme/widgets/pulls/7", pull(7, { state: "closed", closedAt }));
       yield* refresh;

@@ -5,6 +5,7 @@
  * and which tool calls refresh at once.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import {
   ACTIVE_INTERVAL_MS,
   CLOSED_INTERVAL_MS,
@@ -234,10 +235,11 @@ describe("the cadence", () => {
   });
 
   it("reads a closed one every fifteen minutes for a day, and a merged one never", () => {
-    const closed = (ago: number) => at("closed", new Date(NOW - ago).toISOString());
+    const closed = (ago: number) =>
+      at("closed", DateTime.formatIso(DateTime.makeUnsafe(NOW - ago)));
     expect(intervalOf(closed(minutes(10)), undefined, NOW)).toBe(CLOSED_INTERVAL_MS);
     expect(intervalOf(closed(minutes(24 * 60)), undefined, NOW)).toBeUndefined();
-    // Stored before its close time was kept: old enough to stop.
+    // Without a close time: old enough to stop.
     expect(intervalOf(at("closed"), undefined, NOW)).toBeUndefined();
     expect(intervalOf(at("merged"), undefined, NOW)).toBeUndefined();
   });
@@ -259,6 +261,7 @@ describe("ranPullRequestCommand", () => {
     expect(ranPullRequestCommand("bash", json("vp check && git push -u origin x"))).toBe(true);
     expect(ranPullRequestCommand("Bash", json("cd a\ngit -C b push"))).toBe(true);
     expect(ranPullRequestCommand("command", "/bin/zsh -lc 'gh pr merge 7 --squash'")).toBe(true);
+    expect(ranPullRequestCommand("Bash", json("/opt/homebrew/bin/gh pr view 7"))).toBe(true);
     expect(ranPullRequestCommand("Bash", json("git status"))).toBe(false);
     expect(ranPullRequestCommand("Bash", json("git pushd"))).toBe(false);
     expect(ranPullRequestCommand("Bash", json("ugh pr"))).toBe(false);

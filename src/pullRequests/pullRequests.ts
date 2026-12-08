@@ -308,7 +308,7 @@ export const intervalOf = (
         ? QUIET_INTERVAL_MS
         : ACTIVE_INTERVAL_MS;
     case "closed": {
-      // One stored before #798 has no close time: it is old enough to stop.
+      // Without a close time it is old enough to stop; the migration gave every closed one a time.
       const closedAt = pull.closedAt == null ? Number.NaN : Date.parse(pull.closedAt);
       return now - closedAt < CLOSED_FINAL_AFTER_MS ? CLOSED_INTERVAL_MS : undefined;
     }
@@ -341,7 +341,7 @@ const SHELL_TOOLS = new Set(["bash", "command", "shell", "exec_command"]);
  * t3code's `PUSH_COMMAND` (`PullRequestSyncReactor.ts:77-81`).
  */
 const PULL_REQUEST_COMMAND =
-  /(?:^|[\s;&|({`"']|\\n)(?:gh\s+pr|git(?:\s+-[cC]\s+\S+)*\s+push)(?=$|[\s;&|)`"'\\])/u;
+  /(?:^|[\s;&|({`"']|\\n)(?:[\w./-]*\/)?(?:gh\s+pr|git(?:\s+-[cC]\s+\S+)*\s+push)(?=$|[\s;&|)`"'\\])/u;
 
 /**
  * Whether a tool call ran a command that can open, change, or close a pull request (#798), from

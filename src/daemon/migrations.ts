@@ -1139,10 +1139,17 @@ const pullRequests = Effect.gen(function* () {
   `;
 });
 
-/** When a closed pull request was closed (#798): the cadence watches it for a day, then stops. */
+/**
+ * When a closed pull request was closed (#798): the cadence watches it for a day, then stops. One
+ * already closed gets its day from now, as its close time was never kept.
+ */
 const pullRequestsClosedAt = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ALTER TABLE pull_requests ADD COLUMN closed_at TEXT`;
+  yield* sql`
+    UPDATE pull_requests SET closed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+    WHERE state = 'closed'
+  `;
 });
 
 export const migrations = {

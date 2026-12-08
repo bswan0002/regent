@@ -127,8 +127,11 @@ type Owner = Pick<ThreadRow, "thread_id" | "name" | "workspace_branch" | "worksp
 /** A read the cadence did not ask for, so a refresh keeps what is stored for its repository. */
 const NOT_READ: ReadResult<never> = { ok: false, reason: "not due" };
 
-/** What a round reads: what the cadence says is due, and at once every repo of these workspaces. */
-type Scope = "due" | "all" | ReadonlySet<string>;
+/**
+ * What a round reads: what the cadence says is due, and for a requested round, at once every repo
+ * of the workspaces refreshes asked for.
+ */
+type Round = "due" | "requested";
 
 export const makePullRequestsModule: (options: PullRequestsModuleOptions) => ModuleFactory =
   Effect.fn("PullRequestsModule.makePullRequestsModule")(function* (options) {
@@ -221,14 +224,16 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
     };
 
     /**
-     * One round: read the open list of each repository that is due, and of every repository of
-     * the workspaces in `scope` past the cadence and the cache; then record each workspace's
-     * change. Every workspace on a repository read takes what the read found.
+     * One round: read the open list of each repository that is due, and in a requested round of
+     * every repository of the workspaces asked for, past the cadence and the cache; then record
+     * each workspace's change. Every workspace on a repository read takes what the read found.
      */
     const refresh = Effect.fn("PullRequestsModule.refresh")(function* (
       github: CachedReader,
-      scope: Scope,
+      round: Round,
     ) {
+      // An earlier effect of the same burst took every request: nothing is left to read.
+      if (round === "requested" && !requestedAll && requested.size === 0) return;
       const now = yield* Clock.currentTimeMillis;
       const found = yield* owners;
       if (found.length === 0) return;
@@ -244,6 +249,14 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
           { concurrency: 4 },
         ),
       );
+      // What was asked for, taken only now, so a request that came while the checkouts were read
+      // joins this round's reads instead of queueing another.
+      const scope: "due" | "all" | ReadonlySet<string> =
+        round === "due" ? "due" : requestedAll ? "all" : new Set(requested);
+      if (round === "requested") {
+        requestedAll = false;
+        requested.clear();
+      }
       // Each base repository, with what each workspace on it asks of the cadence.
       const bases = new Map<string, RepoId>();
       const intervals = new Map<string, Array<number | undefined>>();
@@ -340,8 +353,8 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
     });
 
     /** A round that logs its failure: the watch, and each refresh, go on after one. */
-    const refreshOrWarn = (scope: Scope) =>
-      (reader === undefined ? Effect.void : refresh(reader, scope)).pipe(
+    const refreshOrWarn = (round: Round) =>
+      (reader === undefined ? Effect.void : refresh(reader, round)).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not refresh pull requests", { cause: Cause.pretty(cause) }),
         ),
@@ -425,14 +438,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         }),
         [PULL_REQUESTS_REFRESH_EFFECT]: effect(Schema.Struct({}), {
           processBound: false,
-          execute: () =>
-            Effect.suspend(() => {
-              // Everything asked for so far: a later effect of the same burst finds none left.
-              const scope: Scope = requestedAll ? "all" : new Set(requested);
-              requestedAll = false;
-              requested.clear();
-              return scope !== "all" && scope.size === 0 ? Effect.void : refreshOrWarn(scope);
-            }),
+          execute: () => refreshOrWarn("requested"),
         }),
       },
       ...(reader === undefined
