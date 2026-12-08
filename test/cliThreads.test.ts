@@ -92,7 +92,7 @@ describe("regent exit codes", () => {
       } = yield* setupFamily();
       yield* attachRunning(child.id);
       const { run } = makeCli({ root, stateDir });
-      // The parent agent's shell: it may detach its child, but not a TUI the user opened.
+      // The parent agent's shell: it detaches any Thread, but not a TUI the user opened (#566).
       const shell = {
         env: {
           REGENT_THREAD: asParent.threadId,
@@ -102,7 +102,7 @@ describe("regent exit codes", () => {
         cwd: alpha,
       };
       const thread = `alpha:${child.name}`;
-      const reason = `you opened ${thread}'s TUI, so an agent cannot close it.`;
+      const reason = `you opened ${thread}'s TUI, so an agent cannot close it without --force.`;
 
       const asJson = yield* run(["detach", child.id, "--json"], shell);
       expect(asJson).toMatchObject({ code: 2, stderr: "" });

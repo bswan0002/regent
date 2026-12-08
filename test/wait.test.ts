@@ -176,15 +176,18 @@ describe("regent wait", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses in an agent's shell, saying its Replies arrive as Messages", () =>
+  // ADR-0020: an agent's shell waits as the user's does.
+  it.effect("waits in an agent's shell, as in the user's", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { requestId } = yield* delegated(fixture);
       const env = { REGENT_THREAD: "thread-1", REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" };
-      const result = yield* makeCli(fixture.world).run(["wait", requestId], { env });
-      expect(result.code).toBe(1);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("arrives as a Message that wakes you once your turn ends");
+      const wait = yield* makeCli(fixture.world).start(["wait", requestId, "--timeout", "1s"], {
+        env,
+      });
+      expect(yield* wait.next).toEqual(waiting(requestId));
+      yield* TestClock.adjust("1 second");
+      expect(yield* wait.result).toMatchObject({ code: 2 });
     }).pipe(Effect.scoped),
   );
 
