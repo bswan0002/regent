@@ -69,6 +69,7 @@ import type { AdapterHub } from "../adapters/AdapterHub.ts";
 import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import { supersedeApprovals } from "../approvals/approvals.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
+import { readMessagesFrom } from "../attention/AttentionModule.ts";
 import * as Config from "../config/Config.ts";
 import {
   command,
@@ -957,6 +958,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               } satisfies Decision<AttachResult>;
             }
             const { outcome, block } = againOutcome(current.attachRow, focus);
+            // Its TUI is already open, so the user's ask succeeds at once and reads what the
+            // Thread sent them (#784). A pending one reads them when its TUI starts, if it is theirs.
+            if (asked.requestedBy === "human" && outcome !== "pending") {
+              yield* stage(yield* readMessagesFrom(sql, threadId));
+            }
             return {
               effects:
                 outcome === "focused"
@@ -1350,6 +1356,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             { threadId: row.thread_id, kinds: ["attach-failed"] },
             "Its TUI opened.",
           );
+          // The user's own attach reads what the Thread sent them, now that its TUI is open (#784).
+          if (row.requested_by === "human") {
+            failureResolved.push(...(yield* readMessagesFrom(sql, row.thread_id)));
+          }
           // A shared attach has no adapter of its own to wait for: the headless process keeps
           // delivering.
           const watch = watchEffect(row.attach_id);

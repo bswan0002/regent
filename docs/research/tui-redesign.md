@@ -697,7 +697,7 @@ Deny is `d`, never `n`, so "next" muscle memory can't deny a tool call.
 
 `r` opens a **composer**: one line above the footer's rule, `reply to <name> › <text>█`, wrapping as the text grows. `⏎` sends, and `Esc` cancels. While the composer is open, the footer shows only `⏎ send  Esc cancel`. A reply marks the Message read. The status line reports the outcome.
 
-Moving the selection never marks anything read. A Message is read when you reply to it or press `x`.
+Moving the selection never marks anything read. A Message is read when you reply to it or press `x`, or (since #784) when you open its Thread and the TUI opens: your attach, from the TUI or `regent attach`, marks every unread Message that Thread sent you read. An agent's or a hook's attach, a failed open, and peeking with `v` mark nothing.
 
 ### Detail for an item
 

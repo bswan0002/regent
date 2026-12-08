@@ -160,7 +160,7 @@ Deny is `d`, never `n`, so reaching for "next" can't deny a call. The footer sho
 
 Enter sends it, and Esc closes it without sending anything. While it's open, every other key, `q` included, is text, and pasted text never acts as a key. The status line says how it went, such as `✓ Sent your reply to lead, which wakes for it.`
 
-Moving the selection never marks anything read. A Message leaves the Inbox tab when you reply to it with `r`, press `x`, or run `regent inbox`.
+Moving the selection or peeking never marks anything read. A Message leaves the Inbox tab when you reply to it with `r`, press `x`, run `regent inbox`, or open its Thread: once the Thread's TUI opens, every Message it sent you is read.
 
 ## 8. Act on what you see
 

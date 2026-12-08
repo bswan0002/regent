@@ -126,6 +126,28 @@ export const humanReceives = Effect.fn("AttentionModule.humanReceives")(function
   );
 });
 
+/**
+ * Marks read every unread Message `senderThreadId` sent the user, and resolves their items: what
+ * an attach the user asked for commits once its TUI has opened (#784), as opening a Thread reads
+ * what it sent. Returns the events to stage, none when nothing was unread.
+ */
+export const readMessagesFrom = Effect.fn("AttentionModule.readMessagesFrom")(function* (
+  sql: SqlClient.SqlClient,
+  senderThreadId: string,
+) {
+  const unread = (yield* sql<{ readonly message_id: string }>`
+    SELECT message_id FROM human_messages
+    WHERE read_at IS NULL AND sender_thread_id = ${senderThreadId}
+  `).map((row) => row.message_id);
+  if (unread.length === 0) return [];
+  const resolved = yield* resolveAttention(
+    sql,
+    { causeKeys: unread.map(humanMessageCause) },
+    "You opened its TUI.",
+  );
+  return [newEvent(HumanMessagesRead, { messageIds: unread }), ...resolved];
+});
+
 export const attentionModule: ModuleFactory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const engine = yield* DaemonEngine;
