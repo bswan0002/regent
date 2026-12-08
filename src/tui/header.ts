@@ -137,13 +137,65 @@ export const headerLine = (
   return clipLine(brand, width, { ellipsis: true });
 };
 
-/** The tab at a 1-based column of the header's line fitted to `width`, or null off the tabs. */
-export const tabAt = (model: HeaderModel, width: number, column: number): HeaderView | null => {
+/** The most blank cells a tab's hit area takes on each side of its text (#800). */
+const TAB_PADDING = 2;
+
+/** A drawn stretch of the header's line, 1-based and end-exclusive: a tab's, or another part's. */
+interface Span {
+  readonly start: number;
+  readonly end: number;
+  readonly view: HeaderView | null;
+}
+
+/** A tab's segments (Inbox and its count) make one span; other parts' edge blanks are gaps. */
+const spansOf = (line: Line): ReadonlyArray<Span> => {
+  const spans: Array<Span> = [];
   let start = 1;
-  for (const part of headerLine(model, width)) {
+  for (const part of line) {
     const end = start + cells(part.text);
-    if (column >= start && column < end) return TABS.get(part) ?? null;
+    const view = TABS.get(part);
+    const last = spans.at(-1);
+    if (view !== undefined) {
+      if (last?.view === view && last.end === start) spans[spans.length - 1] = { ...last, end };
+      else spans.push({ start, end, view });
+    } else {
+      const lead = cells(part.text) - cells(part.text.trimStart());
+      const trail = cells(part.text) - cells(part.text.trimEnd());
+      if (lead + trail < cells(part.text)) {
+        spans.push({ start: start + lead, end: end - trail, view: null });
+      }
+    }
     start = end;
+  }
+  return spans;
+};
+
+/**
+ * The tab at a 1-based cell of the header fitted to `width`, or null off the tabs. A tab's area
+ * reaches `TAB_PADDING` blank cells past its text on each side, but never past the midpoint of
+ * the gap to its neighbour, and covers the rule below too (row 2): only the text is drawn as it.
+ */
+export const tabAt = (
+  model: HeaderModel,
+  width: number,
+  column: number,
+  row = 1,
+): HeaderView | null => {
+  if (row < 1 || row > HEADER_LINES) return null;
+  const spans = spansOf(headerLine(model, width));
+  for (const [at, span] of spans.entries()) {
+    if (span.view === null) continue;
+    const before = spans[at - 1];
+    const after = spans[at + 1];
+    const left = before === undefined ? span.start - 1 : Math.floor((span.start - before.end) / 2);
+    const right =
+      after === undefined ? width + 1 - span.end : Math.floor((after.start - span.end) / 2);
+    if (
+      column >= span.start - Math.min(TAB_PADDING, left) &&
+      column < span.end + Math.min(TAB_PADDING, right)
+    ) {
+      return span.view;
+    }
   }
   return null;
 };
