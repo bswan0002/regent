@@ -407,7 +407,7 @@ describe("regent new --role", () => {
   );
 });
 
-describe("the permission cap from an agent's shell", () => {
+describe("permission modes from an agent's shell", () => {
   it.effect("general inherits the creating agent's harness, model, and mode", () =>
     Effect.gen(function* () {
       const { create, agent } = yield* setup;
@@ -421,7 +421,9 @@ describe("the permission cap from an agent's shell", () => {
     }),
   );
 
-  it.effect("in another project, takes that project's defaults, capped by the agent's mode", () =>
+  // ADR-0020: the agent's mode caps nothing; elsewhere the project's defaults apply as they would
+  // for the user.
+  it.effect("in another project, takes that project's defaults, uncapped by the agent's mode", () =>
     Effect.gen(function* () {
       const { create, agent, world } = yield* setup;
       world.writeProject(
@@ -434,38 +436,30 @@ describe("the permission cap from an agent's shell", () => {
         permissionMode: "acceptEdits",
       });
       const created = yield* create({ project: "beta", from });
-      // beta's harness and model, not the agent's; beta's mode, stepped down to the agent's: the
-      // cap ThreadsModule computes for a caller elsewhere.
       expect(created).toMatchObject({
         project: "beta",
         name: "claude-1",
         harness: "claude",
         model: "beta-model",
-        permissionMode: "acceptEdits",
-        steppedDownFrom: "bypassPermissions",
+        permissionMode: "bypassPermissions",
         creator: thread.id,
       });
+      expect(created.steppedDownFrom).toBeUndefined();
     }),
   );
 
-  it.effect(
-    "in another project, refuses a mode broader than its default, though the agent's allows it",
-    () =>
-      Effect.gen(function* () {
-        const { create, agent, world } = yield* setup;
-        world.writeProject(
-          "beta",
-          `[defaults]\nharness = "pi"\nmodel = "beta-model"\npermission_mode = "manual"\n`,
-        );
-        const { from } = yield* agent({ name: "parent", permissionMode: "bypassPermissions" });
-        const refused = yield* rejected(create({ project: "beta", from, permissionMode: "auto" }));
-        expect(refused.error.message).toContain(
-          'Permission mode auto is broader than manual, the narrower of your mode (bypassPermissions) and role "general"\'s default (manual), so it is refused.',
-        );
-        expect(yield* create({ project: "beta", from })).toMatchObject({
-          permissionMode: "manual",
-        });
-      }),
+  it.effect("in another project, takes an explicit mode broader than its default", () =>
+    Effect.gen(function* () {
+      const { create, agent, world } = yield* setup;
+      world.writeProject(
+        "beta",
+        `[defaults]\nharness = "pi"\nmodel = "beta-model"\npermission_mode = "manual"\n`,
+      );
+      const { from } = yield* agent({ name: "parent", permissionMode: "manual" });
+      expect(
+        yield* create({ project: "beta", from, permissionMode: "bypassPermissions" }),
+      ).toMatchObject({ permissionMode: "bypassPermissions" });
+    }),
   );
 
   it.effect("refuses an agent's override the role does not allow", () =>

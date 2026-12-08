@@ -24,12 +24,9 @@ import { type RequestView, RequestWait } from "../requests/operations.ts";
 import { CliHost } from "./CliHost.ts";
 import { followDaemon, Resubscribe } from "./follow.ts";
 import { ExitCode, jsonFlag, printJson } from "./output.ts";
-import { AgentShellRefused, partyNamer, shellIdentity } from "./shellIdentity.ts";
+import { partyNamer } from "./shellIdentity.ts";
 
 const WAIT_TIMEOUT_EXIT_CODE = 2;
-
-const IN_AGENT_SHELL =
-  "This shell belongs to a Regent Thread, which does not wait on its Requests: each one's Reply, or why it failed, arrives as a Message that wakes you once your turn ends. End your turn instead of blocking your shell.";
 
 class InvalidTimeout extends Schema.TaggedError<InvalidTimeout>()("InvalidTimeout", {
   value: Schema.String,
@@ -80,17 +77,11 @@ const waitCommand = Command.make("wait", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Wait until a Request ends, or every Request in a batch, printing each ending as it arrives: the Reply, or why it failed or was cancelled. Exits 0 once all have ended, whatever the outcome, and 2 on --timeout. A daemon restart does not end the wait. With --json, prints each ended Request as one JSON object per line. Refused in an agent's shell, whose Replies arrive as Messages.",
+    "Wait until a Request ends, or every Request in a batch, printing each ending as it arrives: the Reply, or why it failed or was cancelled. Exits 0 once all have ended, whatever the outcome, and 2 on --timeout. A daemon restart does not end the wait. With --json, prints each ended Request as one JSON object per line. An agent may run it too, though its own Replies already arrive as Messages that wake it.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
       const { env } = yield* CliHost;
-      const identity = shellIdentity(env);
-      if (identity.kind === "agent")
-        return yield* new AgentShellRefused({ reason: IN_AGENT_SHELL });
-      if (identity.kind === "refused") {
-        return yield* new AgentShellRefused({ reason: identity.reason });
-      }
       const timeout = Option.isSome(flags.timeout)
         ? { value: flags.timeout.value, duration: yield* parseTimeout(flags.timeout.value) }
         : undefined;

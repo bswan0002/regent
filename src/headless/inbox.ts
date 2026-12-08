@@ -44,7 +44,7 @@ import { cancelApprovals, pendingApprovals } from "../approvals/approvals.ts";
 import * as Phase from "../attach/phase.ts";
 import { resolveAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
-import { type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
+import { isHookSender, type NewEffect, type NewEvent, planners } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import { questionConcerns, type RequestPart, type RequestRow } from "../requests/requests.ts";
 import {
@@ -442,13 +442,11 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     }
     if (mode === "interrupt") {
       const messageId = input.extra?.message_id ?? "";
-      // Interrupting withdraws a held call, which would answer the user's approval for them. Only the user
-      // may: their interrupt cancels the approval, as their acting on it.
+      // Interrupting withdraws a held call, and so cancels its approval. The user and any agent
+      // may (ADR-0020), as either may answer it; a hook may not.
       const waiting = (yield* pendingApprovals(sql, threadId)).length > 0;
-      if (waiting && input.extra?.sender !== "human") {
-        return waits(
-          "the Thread waits for the human's approval, which only the human may interrupt",
-        );
+      if (waiting && isHookSender(input.extra?.sender ?? "")) {
+        return waits("the Thread waits for an approval, which a hook may not interrupt");
       }
       return {
         outcome: "interrupt-requested",

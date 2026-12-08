@@ -18,8 +18,8 @@
  *   leaves settled Threads out, and the band drops any that reach it too; a Message that wakes one
  *   unsettles it, and the next list shows it again.
  * - A click runs `regent attach <child> --focus` as the agent: the session's Claude variables
- *   (`$.process.hookEnv`) prove which Thread it is, as in the agent's own shell. Agent attach
- *   reaches only the agent's descendants, while it is attached, from its own block.
+ *   (`$.process.hookEnv`) prove which Thread it is, as in the agent's own shell, so the pane opens
+ *   beside the agent's own block.
  * - Each row shows the child's attach (#500): a dot before an attached child's name, and the
  *   attach's word after its turn state. A click on a child whose attach is under way only says so.
  *

@@ -1,8 +1,8 @@
 /**
  * The parent tree (#44, "Thread record and parents"): a Thread's live descendants, for the stop
- * and archive cascades (#50), and its ancestors, for who may stop, attach, detach, rename, or
- * archive it. Parents are fixed at
- * creation in step 4, so the tree has no cycles. An agent may also attach a Thread it created.
+ * and archive cascades (#50). Parents are fixed at creation in step 4, so the tree has no
+ * cycles. Who may act on a Thread does not depend on the tree: the user and every agent may act
+ * on any (ADR-0020).
  *
  * Prior art, t3code at commit 73c1866: `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`)
  * walks a thread's app-owned subagents recursively, one read per thread. Deviation: regent reads
@@ -10,9 +10,7 @@
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
-import { CommandRejected } from "../engine/Module.ts";
-import { readThread, type ThreadRow } from "./row.ts";
-import { qualifiedName } from "./vocabulary.ts";
+import type { ThreadRow } from "./row.ts";
 
 export type TreeThread = Pick<ThreadRow, "thread_id" | "project" | "name" | "parent">;
 
@@ -52,46 +50,5 @@ export const liveDescendants = Effect.fn("tree.liveDescendants")(function* (
   return ordered;
 });
 
-/** The ids of every Thread above `threadId` in its parent chain, nearest first. */
-export const ancestorsOf = Effect.fn("tree.ancestorsOf")(function* (
-  sql: SqlClient.SqlClient,
-  threadId: string,
-) {
-  const rows = yield* sql<Pick<ThreadRow, "thread_id">>`
-    WITH RECURSIVE above(thread_id, depth) AS (
-      SELECT parent, 1 FROM threads WHERE thread_id = ${threadId} AND parent IS NOT NULL
-      UNION
-      SELECT t.parent, a.depth + 1 FROM threads t JOIN above a ON t.thread_id = a.thread_id
-      WHERE t.parent IS NOT NULL
-    )
-    SELECT thread_id FROM above ORDER BY depth
-  `;
-  return rows.map((row) => row.thread_id);
-});
-
-/** A Thread as a refusal names it. */
+/** A Thread as a sentence names it. */
 export type Named = Pick<ThreadRow, "thread_id" | "project" | "name">;
-
-/**
- * Refuses an agent's `verb` of `target` unless `target` is one of the agent's descendants. An agent
- * may also attach a Thread it created (#593), such as with `regent new --attach` from its shell.
- */
-export const refuseUnlessDescendant = Effect.fn("tree.refuseUnlessDescendant")(function* (
-  sql: SqlClient.SqlClient,
-  agent: Named,
-  target: Named,
-  verb: "attach" | "detach" | "rename" | "archive" | "unarchive" | "settle" | "unsettle",
-) {
-  if ((yield* ancestorsOf(sql, target.thread_id)).includes(agent.thread_id)) return;
-  const orCreated = verb === "attach";
-  if (orCreated) {
-    if ((yield* readThread(sql, target.thread_id))?.creator === agent.thread_id) return;
-  }
-  const asker = qualifiedName(agent);
-  const targetName = qualifiedName(target);
-  return yield* new CommandRejected({
-    reason: orCreated
-      ? `Thread ${targetName} is not a descendant of ${asker}, nor did ${asker} create it, so ${asker} cannot ${verb} it: an agent may ${verb} only the Threads it created, its own children, and their descendants.`
-      : `Thread ${targetName} is not a descendant of ${asker}, so ${asker} cannot ${verb} it: an agent may ${verb} only its own children and their descendants.`,
-  });
-});

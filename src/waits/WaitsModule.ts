@@ -36,6 +36,7 @@ import { hookEnv } from "../env.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { isLive, readThread } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import {
   DEFAULT_WAIT_TIMEOUT_MS,
   WAIT_CANCEL,
@@ -349,21 +350,19 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
       [WAIT_CANCEL]: command(WaitCancel, ({ payload }) =>
         Effect.gen(function* () {
           const row = yield* waitById(sql, payload.waitId);
-          if (payload.from !== undefined) {
-            const asker = yield* authenticateAgent(sql, payload.from);
-            // Another Thread's wait reads as no wait at all.
-            if (row === undefined || row.thread_id !== asker.thread_id) {
-              return yield* reject(
-                `${payload.waitId} is not one of your waits. regent_cancel cancels only waits your own regent_wait started.`,
-              );
-            }
-          } else if (row === undefined) {
-            return yield* reject(`No wait has id ${payload.waitId}.`);
-          }
+          // Any agent may cancel any Thread's wait, as the user may (ADR-0020).
+          const asker =
+            payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
+          if (row === undefined) return yield* reject(`No wait has id ${payload.waitId}.`);
           if (row.ended_at !== null) {
             return { result: { waitId: row.wait_id, status: "already ended" as const } };
           }
-          const why = payload.from === undefined ? "the human cancelled it" : "you cancelled it";
+          const why =
+            asker === undefined
+              ? "the human cancelled it"
+              : asker.thread_id === row.thread_id
+                ? "you cancelled it"
+                : `${qualifiedName(asker)} cancelled it`;
           return {
             effects: [cancelWaitEffect(row, why)],
             result: { waitId: row.wait_id, status: "cancelling" as const },

@@ -92,13 +92,13 @@ import { commandLine, durationText } from "../waits/waits.ts";
 import { type BatchView, type RequestView } from "../requests/operations.ts";
 import { isArchived, isSettled, projectWhere, scopeFleet, type Where } from "../fleet/scope.ts";
 import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
-import { CliHost, type CliHostShape, daemonClient, requireHuman } from "./CliHost.ts";
+import { CliHost, type CliHostShape, daemonClient, refuseInHookShell } from "./CliHost.ts";
 import { followDaemon, Resubscribe } from "./follow.ts";
 import { ExitCode, jsonFlag, localClock, localDate, localTime, printJson } from "./output.ts";
 import {
-  AgentShellRefused,
-  humanOnly,
   partyNamer,
+  refusedInHookShell,
+  ShellRefused,
   type ShellEnv,
   shellIdentity,
 } from "./shellIdentity.ts";
@@ -145,7 +145,7 @@ const rexBlockFlag = Flag.String("rex-block").pipe(
 
 const hereFlag = Flag.Boolean("here").pipe(
   Flag.withDescription(
-    "Run the Thread's TUI in this terminal instead of opening it through its layout. Closing the TUI detaches the Thread. Refused in an agent's shell. Off by default.",
+    "Run the Thread's TUI in this terminal instead of opening it through its layout. Closing the TUI detaches the Thread. Off by default.",
   ),
   Flag.withDefault(false),
 );
@@ -290,17 +290,17 @@ const textOrStdin = Effect.fn("cli/threads.textOrStdin")(function* (text: string
 const checkDryRun = (
   here: boolean,
   dryRun: boolean,
-): Effect.Effect<void, DryRunWithHere | AgentShellRefused | LayoutFailed | RexTooOld, CliHost> =>
-  here && dryRun ? Effect.fail(new DryRunWithHere()) : refuseHereInAgentShell(here);
+): Effect.Effect<void, DryRunWithHere | ShellRefused | LayoutFailed | RexTooOld, CliHost> =>
+  here && dryRun ? Effect.fail(new DryRunWithHere()) : refuseHereInHookShell(here);
 
 /**
- * `--here` runs a TUI in this terminal, which must not be an agent's tool call. In a Rex block, the
+ * `--here` runs a TUI in this terminal, which a hook has none of. In a Rex block, the
  * daemon's watch asks Rex whether the block is open, which an old Rex cannot answer, so an old Rex
  * is refused before any attach starts (#755). A layout's attach is checked by the daemon.
  */
-const refuseHereInAgentShell = (here: boolean) =>
+const refuseHereInHookShell = (here: boolean) =>
   here
-    ? requireHuman("run a Thread's TUI with --here").pipe(
+    ? refuseInHookShell("run a Thread's TUI with --here").pipe(
         Effect.andThen(
           CliHost.use(({ env, rex }) =>
             ownBlock(env) === undefined ? Effect.void : rex.supported,
@@ -309,12 +309,12 @@ const refuseHereInAgentShell = (here: boolean) =>
       )
     : Effect.void;
 
-/** `regent new`'s `--here`: it needs `--attach`, and the user's shell. */
+/** `regent new`'s `--here`: it needs `--attach`, and a shell that is not a hook's. */
 const checkHere = (
   here: boolean,
   attach: boolean,
-): Effect.Effect<void, HereNeedsAttach | AgentShellRefused | LayoutFailed | RexTooOld, CliHost> =>
-  here && !attach ? Effect.fail(new HereNeedsAttach()) : refuseHereInAgentShell(here);
+): Effect.Effect<void, HereNeedsAttach | ShellRefused | LayoutFailed | RexTooOld, CliHost> =>
+  here && !attach ? Effect.fail(new HereNeedsAttach()) : refuseHereInHookShell(here);
 
 /**
  * Runs the TUI of an attach asked for `--here` in this terminal until it exits, or reports that
@@ -418,7 +418,7 @@ export const shellVerbs = Effect.gen(function* () {
   const host = yield* CliHost;
   const identity = shellIdentity(host.env);
   if (identity.kind === "refused") {
-    return yield* new AgentShellRefused({ reason: identity.reason });
+    return yield* new ShellRefused({ reason: identity.reason });
   }
   return Verbs.make(identity.kind === "agent" ? identity.speaker : identity, (hello) =>
     connectOrStart(host.paths, { client: "cli", ...hello }, host.launcher),
@@ -457,13 +457,15 @@ const parentUnresolved = (failure: ParentUnresolved) =>
     : failure.error;
 
 /**
- * The answer verb's own refusals, worded as before it existed: a hook's as any user-only
- * command's in its shell, and a reference to something other than a question as the daemon
- * rejects answering it.
+ * The answer verb's own refusals: a hook's as any hook-forbidden command's in its shell
+ * (ADR-0015), and a reference to something other than a question as the daemon rejects answering
+ * it.
  */
 export const answerRefusal = (env: ShellEnv, error: WrongSpeaker | NoSuchQuestion) =>
   error._tag === "WrongSpeaker"
-    ? new AgentShellRefused({ reason: humanOnly(env, "answer a question") ?? error.message })
+    ? new ShellRefused({
+        reason: refusedInHookShell(env, "answer a question") ?? error.message,
+      })
     : new CallFailed({
         error: { code: "rejected", message: `No question ${error.reference}.` },
       });
@@ -521,7 +523,7 @@ const newCommand = Command.make("new", {
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
     Flag.withDescription(
-      "Permission mode. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's, else auto. From an agent's shell, never broader than that agent's, nor, in another project, than the default.",
+      "Permission mode. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's, else auto.",
     ),
     Flag.optional,
   ),
@@ -534,7 +536,7 @@ const newCommand = Command.make("new", {
   branch: branchFlag("The Thread's"),
   attach: Flag.Boolean("attach").pipe(
     Flag.withDescription(
-      "Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts headless, and its TUI joins it. From an agent's shell, only while the agent is attached itself; otherwise nothing is created. Off by default.",
+      "Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts headless, and its TUI joins it. From an attached agent's shell, the TUI opens beside the agent's own. Off by default.",
     ),
     Flag.withDefault(false),
   ),
@@ -546,7 +548,7 @@ const newCommand = Command.make("new", {
     "Create a Thread in a project, or, outside every project's directories, one with no project that runs in this directory. With a message, the Thread runs its first turn on it, headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
   ),
   Command.withHandler((flags) =>
-    // An agent's shell creates as that agent, so its permission mode caps the new Thread's.
+    // An agent's shell creates as that agent, the Thread's recorded creator (ADR-0020).
     Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(shellVerbs)), (verbs) =>
       Effect.gen(function* () {
         const message = Option.isSome(flags.message)
@@ -867,7 +869,7 @@ const renameCommand = Command.make("rename", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Rename a Thread. The old name stops resolving at once; no redirect is kept. Run from an agent's shell, it renames only that agent's own descendants.",
+    "Rename a Thread. The old name stops resolving at once; no redirect is kept.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -959,7 +961,7 @@ const archiveCommand = Command.make("archive", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Your archive closes an attached Thread's TUI first, as `regent detach` does, and archives nothing if it does not close. Run from an agent's shell, it archives only that agent's own descendants.",
+    "Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Your archive closes an attached Thread's TUI first, as `regent detach` does, and archives nothing if it does not close. An agent's archive closes a TUI only with --force.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -1012,7 +1014,7 @@ const settleCommand = Command.make("settle", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Settle a Thread: mark it done for now, so `regent list` leaves it out. It keeps its name, inbox, Requests, workspace, and any open TUI, and its children stay as they are. A Message that wakes it, your attach, a prompt you type in its TUI, `regent unarchive` once it is archived, or `regent unsettle` puts it back in play. Refused while it is mid-turn, waits for an approval, has undelivered Messages, or has open Requests either way. Settling a settled Thread changes nothing. Run from an agent's shell, it settles only that agent's own descendants.",
+    "Settle a Thread: mark it done for now, so `regent list` leaves it out. It keeps its name, inbox, Requests, workspace, and any open TUI, and its children stay as they are. A Message that wakes it, your attach, a prompt you type in its TUI, `regent unarchive` once it is archived, or `regent unsettle` puts it back in play. Refused while it is mid-turn, waits for an approval, has undelivered Messages, or has open Requests either way. Settling a settled Thread changes nothing.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -1038,7 +1040,7 @@ const unsettleCommand = Command.make("unsettle", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Put a settled Thread back in play, so `regent list` shows it again. Unsettling a Thread that isn't settled changes nothing. Run from an agent's shell, it unsettles only that agent's own descendants.",
+    "Put a settled Thread back in play, so `regent list` shows it again. Unsettling a Thread that isn't settled changes nothing.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -1064,7 +1066,7 @@ const unarchiveCommand = Command.make("unarchive", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing. Run from an agent's shell, it unarchives only that agent's own descendants.",
+    "Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -1103,7 +1105,7 @@ const stopCommand = Command.make("stop", {
     "Stop a Thread and every Thread below it, each child first: interrupt its turn, cancel the Request it serves and those waiting for it, and cancel its waits. Stopped Threads stay live and idle; their inboxes wait until you next message them.",
   ),
   Command.withHandler((flags) =>
-    // From an agent's shell, as that agent: it may stop only Threads below it.
+    // From an agent's shell, as that agent: it may stop any Thread but itself (ADR-0020).
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
       verbs.stop({ thread, reason: Option.getOrUndefined(flags.reason) }).pipe(
         asCommand,
@@ -1136,11 +1138,11 @@ const setCommand = Command.make("set", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Change a Thread's model or permission mode. A running headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.",
+    "Change a Thread's model or permission mode. A running headless Claude process takes them at once; every later launch uses them.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      requireHuman("change a Thread's settings"),
+      refuseInHookShell("change a Thread's settings"),
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
@@ -1239,7 +1241,7 @@ const attachCommand = Command.make("attach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails; from a hook, it returns at once, and a failure raises an attention item. A Thread whose isolated workspace is still being made opens once its workspace is made, and its attach ends if the workspace cannot be made. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an agent's shell, it attaches only the Threads that agent created and its own descendants, only while the agent is attached itself, with the agent's own block as the origin.",
+    "Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails; from a hook, it returns at once, and a failure raises an attention item. A Thread whose isolated workspace is still being made opens once its workspace is made, and its attach ends if the workspace cannot be made. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an attached agent's shell, the agent's own block is the origin.",
   ),
   Command.withHandler((flags) =>
     checkDryRun(flags.here, flags.dryRun).pipe(
@@ -1293,7 +1295,7 @@ const detachCommand = Command.make("detach", {
   thread: threadArgument,
   force: Flag.Boolean("force").pipe(
     Flag.withDescription(
-      `From a hook: close the TUI even when the human opened it or typed in it. Without it, a hook's or an agent's detach of such a TUI leaves it open and exits with code ${DETACH_KEPT_EXIT_CODE}. Refused for agents. Off by default.`,
+      `From a hook or an agent's shell: close the TUI even when the human opened it or typed in it. Without it, a hook's or an agent's detach of such a TUI leaves it open and exits with code ${DETACH_KEPT_EXIT_CODE}. Off by default.`,
     ),
     Flag.withDefault(false),
   ),
@@ -1301,7 +1303,7 @@ const detachCommand = Command.make("detach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Close the Thread's TUI, which detaches it back to headless as closing the TUI would: a turn it cut off continues headless. A headless Thread is left as it is, so the command is safe to repeat. Run from an agent's shell, it detaches only that agent's own descendants.",
+    "Close the Thread's TUI, which detaches it back to headless as closing the TUI would: a turn it cut off continues headless. A headless Thread is left as it is, so the command is safe to repeat.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -1558,7 +1560,7 @@ const budgetCommand = Command.make("budget", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      flags.reset ? requireHuman("reset a Wake budget") : Effect.void,
+      flags.reset ? refuseInHookShell("reset a Wake budget") : Effect.void,
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const target = yield* resolveThread(daemon, flags.thread, flags.project);
@@ -1756,7 +1758,7 @@ const delegateCommand = Command.make("delegate", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply: to the parent with --parent, else to your inbox. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself: capped by its mode and limited as its parent's own delegate.",
+    "Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply: to the parent with --parent, else to your inbox. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself, limited as its parent's own delegate.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1795,7 +1797,7 @@ const delegateCommand = Command.make("delegate", {
         listed?.targets ??
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
       const verbs = yield* shellVerbs;
-      // From an agent's shell, the agent delegates as itself, capped: under itself, or under the
+      // From an agent's shell, the agent delegates as itself: under itself, or under the
       // Thread --parent names in any project, within that parent's limits (#226).
       const { delegated, parentId } = yield* verbs
         .delegate({
@@ -1957,10 +1959,10 @@ const answerCommand = Command.make("answer", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Answer a question a Thread asked with regent_ask. The first answer wins, the parent's or yours; a later one is refused. The answer wakes the Thread that asked.",
+    "Answer a question a Thread asked with regent_ask. The first answer wins, whoever gives it; a later one is refused. The answer wakes the Thread that asked.",
   ),
   Command.withHandler((flags) =>
-    // From an agent's shell, it answers as that agent, which must be the parent asked.
+    // From an agent's shell, it answers as that agent, any but the one that asked (ADR-0020).
     Effect.flatMap(
       Effect.all([textOrStdin(flags.answer, "The answer"), shellVerbs, CliHost]),
       ([answer, verbs, { env }]) =>
@@ -1998,7 +2000,7 @@ const workspaceRmCommand = Command.make("rm", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      requireHuman("remove a workspace"),
+      refuseInHookShell("remove a workspace"),
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const { ref, where } = yield* threadRef(flags.thread, flags.project);

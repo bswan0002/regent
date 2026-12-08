@@ -2,7 +2,7 @@
 
 # regent init
 
-Set up Regent for a first run: declare the project here (as `project add` does, asking for anything no flag gave when run in a terminal), install Regent's Claude plugin if it is missing, then print `regent doctor`'s report and exit as it does. Run again, it keeps a project that already has this root. Only you can run it, not an agent.
+Set up Regent for a first run: declare the project here (as `project add` does, asking for anything no flag gave when run in a terminal), install Regent's Claude plugin if it is missing, then print `regent doctor`'s report and exit as it does. Run again, it keeps a project that already has this root.
 
 ```sh
 regent init [flags] [<dir>]

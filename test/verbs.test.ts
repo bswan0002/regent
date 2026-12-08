@@ -435,7 +435,8 @@ describe("The create verb", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("creates as a named Thread, whose permission mode bounds the new one's", () =>
+  // ADR-0020: the creating Thread's mode does not bound the new one's.
+  it.effect("creates as a named Thread, with a mode broader than its own", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { thread: lead } = yield* fixture.world.verbs.human.create({
@@ -445,14 +446,12 @@ describe("The create verb", () => {
       });
       const process = yield* fixture.world.wake(fixture.world.pi, lead.id);
       yield* piTurn(process, "Ready.");
-      const refused = yield* Effect.flip(
-        fixture.world.verbs.of(process).create({
-          where: { project: "alpha" },
-          name: "made",
-          permissionMode: "bypassPermissions",
-        }),
-      );
-      expect(refused.message).toMatch(/broader than manual, the creating Thread's mode/);
+      const { thread } = yield* fixture.world.verbs.of(process).create({
+        where: { project: "alpha" },
+        name: "made",
+        permissionMode: "bypassPermissions",
+      });
+      expect(thread).toMatchObject({ creator: lead.id, permissionMode: "bypassPermissions" });
     }).pipe(Effect.scoped),
   );
 
@@ -617,7 +616,7 @@ describe("The attach and detach verbs", () => {
 
 describe("The rename and archive verbs", () => {
   it.effect(
-    "as a Thread reach its child by bare name, but not the Thread itself; the user's reach any",
+    "as a Thread reach its child and itself by bare name (ADR-0020); the user's reach any",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
@@ -625,21 +624,18 @@ describe("The rename and archive verbs", () => {
         yield* verbs.delegate({ task: "Work.", name: "kid" });
         const { renamed } = yield* verbs.rename({ thread: { ref: "kid" }, name: "helper" });
         expect(renamed).toMatchObject({ name: "helper", previousName: "kid" });
-        const self = yield* Effect.flip(verbs.rename({ thread: { ref: "lead" }, name: "boss" }));
-        expect(self).toMatchObject({
-          _tag: "CallFailed",
-          error: { message: expect.stringContaining("cannot rename it") },
-        });
+        const self = yield* verbs.rename({ thread: { ref: "lead" }, name: "boss" });
+        expect(self.renamed).toMatchObject({ name: "boss", previousName: "lead" });
         const { thread, archived } = yield* verbs.archive({ thread: { ref: "helper" } });
         expect(thread.name).toBe("helper");
         expect(archived.outcome).toBe("archived");
 
         const where = { project: "alpha" };
-        yield* fixture.world.verbs.human.rename({ thread: { ref: "lead", where }, name: "boss" });
+        yield* fixture.world.verbs.human.rename({ thread: { ref: "boss", where }, name: "chief" });
         const asHuman = yield* fixture.world.verbs.human.archive({
-          thread: { ref: "boss", where },
+          thread: { ref: "chief", where },
         });
-        expect(asHuman.archived.archived.map((view) => view.name)).toEqual(["boss"]);
+        expect(asHuman.archived.archived.map((view) => view.name)).toEqual(["chief"]);
       }).pipe(Effect.scoped),
   );
 });

@@ -1,5 +1,7 @@
 # Regent does not authenticate the human; the permission mode contains the agent
 
+> **Superseded** by [ADR-0020](0020-agents-have-the-users-reach.md) (#762): an agent now has the user's reach, and the agent variables carry identity for attribution only. The rules below no longer hold.
+
 Regent treats a `regent` run with no agent variables (`REGENT_THREAD`, `REGENT_TOKEN`) as the user, and the Daemon takes human-only commands from any connection that says it is the CLI. This guards against a well-behaved agent acting as the user by mistake. It is not a security boundary against one that tries (#490): an agent that unsets its variables is the user. What contains an agent is its harness's permission mode and sandbox, which decide whether the agent's shell can run that command at all:
 
 - Codex, in every mode but `bypassPermissions`: its sandbox keeps the shell off the Daemon's socket.

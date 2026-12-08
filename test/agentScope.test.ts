@@ -1,14 +1,33 @@
 /**
- * An agent's `regent rename` and `regent archive` (#272), at the daemon socket: like stop and
- * detach, they reach only the agent's own descendants.
+ * An agent's `regent rename` and `regent archive` (#272), at the daemon socket: an agent has the
+ * user's reach (ADR-0020), so it renames and archives any Thread, and the archive records the
+ * agent's Thread as who did it.
  */
+// @effect-diagnostics nodeBuiltinImport:off -- Reads the archive's event from the state database.
+import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import { statePaths } from "../src/paths.ts";
 import { setupFamily } from "./attachFixture.ts";
-import { rejected } from "./harness.ts";
+
+/** Who each `thread.archived` of `threadId` names, oldest first. */
+const archivedBy = (stateDir: string, threadId: string) =>
+  Effect.sync(() => {
+    const reader = new NodeSqlite.DatabaseSync(statePaths(stateDir).database, { readOnly: true });
+    try {
+      return reader
+        .prepare(
+          "SELECT payload_json FROM events WHERE thread_id = ? AND event_type = 'thread.archived' ORDER BY sequence",
+        )
+        .all(threadId)
+        .map((row) => (JSON.parse(String(row.payload_json)) as { by?: string }).by);
+    } finally {
+      reader.close();
+    }
+  });
 
 describe("an agent's regent rename and archive", () => {
-  it.effect("reach its descendants, and are refused for its parent, a stranger, and itself", () =>
+  it.effect("reach its parent and a stranger, and the archive names the agent", () =>
     Effect.gen(function* () {
       const {
         idleThread,
@@ -16,35 +35,29 @@ describe("an agent's regent rename and archive", () => {
         child,
         asParent,
         asChild,
-        world: { dispatch, regent },
+        world: { dispatch, regent, stateDir },
       } = yield* setupFamily();
       const { thread: stranger } = yield* idleThread;
-      for (const [from, target] of [
-        [asChild, parent],
-        [asParent, stranger],
-        [asParent, parent],
-      ] as const) {
-        const rename = yield* rejected(
-          dispatch("thread.rename", { name: "renamed", from }, target.id),
-        );
-        expect(rename.error.message).toMatch(
-          /is not a descendant of .*, so .* cannot rename it: an agent may rename only its own children/,
-        );
-        const archive = yield* rejected(dispatch("thread.archive", { from }, target.id));
-        expect(archive.error.message).toMatch(
-          /is not a descendant of .*, so .* cannot archive it: an agent may archive only its own children/,
-        );
-      }
-      expect((yield* regent.show(parent.id)).archivedAt).toBeNull();
-      expect((yield* regent.show(stranger.id)).archivedAt).toBeNull();
 
       expect(
-        yield* dispatch("thread.rename", { name: "reviewer", from: asParent }, child.id),
-      ).toMatchObject({ id: child.id, name: "reviewer", previousName: child.name });
+        yield* dispatch("thread.rename", { name: "boss", from: asChild }, parent.id),
+      ).toMatchObject({ id: parent.id, name: "boss", previousName: parent.name });
+      expect(
+        yield* dispatch("thread.rename", { name: "other", from: asChild }, stranger.id),
+      ).toMatchObject({ id: stranger.id, name: "other" });
+
+      // Neither the child's descendant nor created by it.
+      expect(yield* dispatch("thread.archive", { from: asChild }, stranger.id)).toMatchObject({
+        outcome: "archived",
+        archived: [expect.objectContaining({ id: stranger.id })],
+      });
+      expect((yield* regent.show(stranger.id)).archivedAt).not.toBeNull();
+      expect(yield* archivedBy(stateDir, stranger.id)).toEqual([child.id]);
+
       expect(yield* dispatch("thread.archive", { from: asParent }, child.id)).toMatchObject({
         outcome: "archived",
-        archived: [expect.objectContaining({ id: child.id })],
       });
+      expect(yield* archivedBy(stateDir, child.id)).toEqual([parent.id]);
     }).pipe(Effect.scoped),
   );
 });

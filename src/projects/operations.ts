@@ -2,9 +2,9 @@
 import * as Schema from "effect/Schema";
 import { commandOperation } from "../engine/Operation.ts";
 
-/** `regent project rename <old> <new>`. The user only. */
+/** `regent project rename <old> <new>`. */
 export const PROJECT_RENAME = "project.rename";
-/** `regent project rm <name>`. The user only. */
+/** `regent project rm <name>`. */
 export const PROJECT_REMOVE = "project.remove";
 
 /** A project file for the CLI to move, as the daemon's config directory names it. */
@@ -22,7 +22,7 @@ export const ProjectRename = commandOperation(PROJECT_RENAME, {
     movedThreads: Schema.Number,
     file: Schema.NullOr(FileMove),
   }),
-  humanOnly: true,
+  hookForbidden: true,
 });
 
 /** Checks that a project can go; the CLI then sets `file` aside. Records nothing. */
@@ -34,5 +34,5 @@ export const ProjectRemove = commandOperation(PROJECT_REMOVE, {
     /** How many archived Threads still record the project's name. */
     archivedThreads: Schema.Number,
   }),
-  humanOnly: true,
+  hookForbidden: true,
 });

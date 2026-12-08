@@ -1,7 +1,8 @@
 /**
  * The app's Daemon calls, shared by `regent tui` and its test (#625). Those that carry the sender
- * go through the user's Verbs (#621) by the Thread id the app holds, so none sends a resolve query;
- * the user adds no credentials, so the Daemon gets what the plain client would send.
+ * go through the shell's Verbs (#621) by the Thread id the app holds, so none sends a resolve
+ * query. The user adds no credentials, so the Daemon gets what the plain client would send; an
+ * agent's shell adds its own, so what its TUI does is recorded as its Thread's (ADR-0020).
  */
 import * as Effect from "effect/Effect";
 import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
@@ -27,13 +28,15 @@ export interface TuiDaemonOptions {
   readonly current: () => DaemonClient;
   /** The TUI's own Rex block (`REX_BLOCK`), the origin of its attaches; undefined outside Rex. */
   readonly origin: string | undefined;
+  /** Who the calls speak for: the user unless the TUI runs in an agent's shell. */
+  readonly speaker?: Verbs.Speaker;
 }
 
 export const tuiDaemonCalls = (
   options: TuiDaemonOptions,
 ): Pick<AppProps, "attach" | "settle" | "unsettle" | "cancelWait" | "inbox"> => {
   const { current } = options;
-  const verbs = Verbs.make({ kind: "human" }, () => Effect.sync(current));
+  const verbs = Verbs.make(options.speaker ?? { kind: "human" }, () => Effect.sync(current));
   const result = <A>({ result }: { readonly result: A }) => result;
   const to = (threadId: string) => ({ to: { threadId } });
   return {
@@ -48,7 +51,7 @@ export const tuiDaemonCalls = (
       unsettle: (threadId) =>
         verbs.command(ThreadUnsettle, {}, to(threadId)).pipe(Effect.map(result)),
     }),
-    // What `regent cancel <wait-id>` sends: the human's cancel, of any Thread's wait (#718).
+    // What `regent cancel <wait-id>` sends: a cancel of any Thread's wait (#718).
     cancelWait: (thread, wait) =>
       Effect.runPromise(
         verbs.command(WaitCancel, { waitId: wait.id }).pipe(

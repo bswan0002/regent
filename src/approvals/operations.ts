@@ -4,8 +4,8 @@ import { commandOperation, queryOperation } from "../engine/Operation.ts";
 import { ApprovalView } from "./approvals.ts";
 
 /**
- * The user answers an approval: `regent approve`, `regent deny`, or `regent tui`'s Inbox. Only the CLI may send it. It is
- * addressed to the approval's Thread, so it is decided under that Thread's lock, in order with
+ * The user answers an approval: `regent approve`, `regent deny`, or `regent tui`'s Inbox. The user or an agent may
+ * send it (ADR-0020); a hook may not. It is addressed to the approval's Thread, so it is decided under that Thread's lock, in order with
  * the turn end or exit that would expire it.
  */
 export const APPROVAL_ANSWER = "approval.answer";
@@ -31,7 +31,7 @@ export const ApprovalAnswer = commandOperation(APPROVAL_ANSWER, {
     reason: Schema.optionalKey(Schema.String),
   }),
   result: ApprovalAnswerResult,
-  humanOnly: true,
+  hookForbidden: true,
 });
 
 export const ApprovalGet = queryOperation(APPROVAL_GET, {

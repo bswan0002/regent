@@ -237,7 +237,8 @@ describe("lifecycle hooks", () => {
       yield* fixture.world.drain();
       expect(replies.map(reasonOf)).toEqual(
         ["approval.answer", "question.answer", "wake.budget.reset", "human.inbox.read"].map(
-          (type) => `Hook "meddle" cannot send ${type}: only the human can.`,
+          (type) =>
+            `Hook "meddle" cannot send ${type}: a hook may not answer for the user or lift a guardrail (ADR-0015).`,
         ),
       );
     }).pipe(Effect.scoped),

@@ -16,6 +16,7 @@ import * as Terminal from "effect/Terminal";
 import { pluginStep } from "../src/cli/project.ts";
 import type { DoctorHost } from "../src/doctor/probe.ts";
 import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
+import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { gitIn, initRepo } from "./delegateFixture.ts";
 import { tempStateDir } from "./harness.ts";
@@ -234,16 +235,16 @@ describe("regent project add", () => {
     }),
   );
 
-  it.live("is refused in an agent's shell", () =>
+  // ADR-0020: an agent declares a project as the user does.
+  it.live("runs in an agent's shell", () =>
     Effect.gen(function* () {
       const m = yield* machine;
       const run = yield* m.runAs(["project", "add"], m.dir("x"), {
         REGENT_THREAD: "t",
         REGENT_TOKEN: "k",
       });
-      expect(run.code).toBe(1);
-      expect(run.stderr).toMatch(/Only the human can declare a project/);
-      expect(NodeFS.existsSync(m.projectFile("x"))).toBe(false);
+      expect(run.code, run.stderr).toBe(0);
+      expect(NodeFS.existsSync(m.projectFile("x"))).toBe(true);
     }),
   );
 });
@@ -415,15 +416,15 @@ describe("regent init", () => {
     }),
   );
 
-  it.live("is refused in an agent's shell", () =>
+  // A hook may not (ADR-0015); an agent may (ADR-0020).
+  it.live("is refused in a hook's shell", () =>
     Effect.gen(function* () {
       const m = yield* machine;
       const run = yield* m.runAs(["init"], m.dir("demo"), {
-        REGENT_THREAD: "t",
-        REGENT_TOKEN: "k",
+        [HOOK_CREDENTIAL_VARIABLE]: "stale",
       });
       expect(run.code).toBe(1);
-      expect(run.stderr).toMatch(/Only the human can set up Regent/);
+      expect(run.stderr).toMatch(/A hook cannot set up Regent/);
       expect(m.claudeCalls()).toEqual([]);
     }),
   );

@@ -37,7 +37,7 @@
  * `question_attention_after_seconds`; its delivery to the parent opens that item at once when the
  * parent cannot be woken for it (Wake budget spent, blocked on an approval, archived).
  * `question.answer` runs under the asker's lock too, so of two answers the first wins and the
- * second is refused with who answered. Only the parent asked, or the user, may answer.
+ * second is refused with who answered. The user or any agent but the asker may answer (ADR-0020).
  *
  * `request-stalled` (#44, "Requests"): each Request a Thread serves gets a watch (an outbox
  * effect that runs again, #343) once it is `request_attention_after_seconds` old, and every minute
@@ -76,7 +76,7 @@ import { pendingApprovals } from "../approvals/approvals.ts";
 import { humanReceives } from "../attention/AttentionModule.ts";
 import * as Config from "../config/Config.ts";
 import { isArchived, isLive, readThread, readThreads } from "../threads/row.ts";
-import { ancestorsOf, liveDescendants, type TreeThread } from "../threads/tree.ts";
+import { liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import { stopCascade } from "./stop.ts";
 import {
@@ -517,8 +517,8 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         }),
       ),
       /**
-       * Stops a Thread and its subtree (#44, "Cancel and stop"). The user may stop any Thread; an
-       * agent only one below it in the parent chain (stories 53-54).
+       * Stops a Thread and its subtree (#44, "Cancel and stop"). The user and any agent may stop
+       * any Thread (ADR-0020), except an agent itself, which ends its turn instead.
        */
       [THREAD_STOP]: command(
         ThreadStop,
@@ -534,11 +534,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               );
             }
             const asking = yield* asker(payload.from);
-            if (asking !== "human" && !(yield* ancestorsOf(sql, threadId)).includes(asking)) {
+            if (asking === threadId) {
               return yield* reject(
-                asking === threadId
-                  ? "A Thread cannot stop itself with regent_stop: end your turn instead."
-                  : `Only the human or a Thread above ${targetLabel} in its parent chain may stop it, and you are not above it.`,
+                "A Thread cannot stop itself with regent_stop: end your turn instead.",
               );
             }
             const { cascade, decision } = yield* decideStop(
@@ -792,11 +790,11 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           if (threadId !== question.requester) {
             return yield* reject("A question is answered on the Thread that asked it.");
           }
+          // The parent that was asked, the human, or any other agent may answer (ADR-0020); the
+          // Thread that asked does not answer itself.
           const who = yield* asker(payload.from);
-          if (who !== "human" && who !== question.responder) {
-            return yield* reject(
-              `Only the parent that was asked, or the human, can answer question ${question.request_id}.`,
-            );
+          if (who === question.requester) {
+            return yield* reject(`A Thread cannot answer its own question ${question.request_id}.`);
           }
           const named = yield* labels([question.requester, question.ended_by ?? "human"]);
           // Either the human or an agent reads this refusal: the human is "you" only to the human.
@@ -925,23 +923,12 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     queries: {
       [REQUEST_GET]: query(RequestGet, (input) =>
         Effect.gen(function* () {
-          const who = yield* asker(input.from);
+          // Any agent may read any Request or batch, as the user may (ADR-0020).
+          yield* asker(input.from);
           const batch = yield* batchById(sql, input.requestId);
-          if (batch !== undefined) {
-            if (who !== "human" && batch.requester !== who) {
-              return yield* reject(`No batch ${input.requestId} that you sent.`);
-            }
-            return yield* batchView(batch);
-          }
+          if (batch !== undefined) return yield* batchView(batch);
           const request = yield* requestById(sql, input.requestId);
-          if (
-            request === undefined ||
-            (who !== "human" && request.requester !== who && request.responder !== who)
-          ) {
-            return yield* reject(
-              `No Request ${input.requestId}${who === "human" ? "" : " that you sent or serve"}.`,
-            );
-          }
+          if (request === undefined) return yield* reject(`No Request ${input.requestId}.`);
           return (yield* views([request]))[0]!;
         }),
       ),
@@ -963,8 +950,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const who = yield* asker(input.from);
           const all = input.all === true ? 1 : 0;
+          // An agent's list is its own outgoing Requests; with --all, every Request (ADR-0020).
           const rows =
-            who === "human"
+            who === "human" || all === 1
               ? yield* sql<RequestRow>`
                   SELECT * FROM requests WHERE (${all} = 1 OR state = 'open') ORDER BY rowid
                 `

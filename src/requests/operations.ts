@@ -170,7 +170,7 @@ export const RequestGet = queryOperation(REQUEST_GET, {
   input: Schema.Struct({
     /** A Request id, or a batch id. */
     requestId: Schema.String,
-    /** An agent asking: it sees only Requests it sent or serves, and batches it sent. Absent: the user. */
+    /** An agent asking, which sees every Request and batch, as the user does. Absent: the user. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: Schema.Union([RequestView, BatchView]),

@@ -182,20 +182,14 @@ describe("a delegate with several targets", () => {
           text: 'targets[1]: Role "reviewer" does not let an agent override harness. It allows: model.',
         },
         {
-          target: { name: "wide", overrides: { permission_mode: "auto" } },
-          text: 'targets[1] ("wide"): ',
-          also: "auto",
-        },
-        {
           target: { tsk: "Typo." },
           text: "targets[1] has no field tsk. A target takes task, role, name, branch, isolation, overrides.",
         },
       ];
-      for (const { target, text, also } of refusals) {
+      for (const { target, text } of refusals) {
         const refused = yield* link.delegate({ task: "Go.", targets: [{ task: "Fine." }, target] });
         expect(refused.isError).toBe(true);
         expect(refused.text).toContain(text);
-        if (also !== undefined) expect(refused.text).toContain(also);
       }
       expect((yield* fixture.regent.list()).map((thread) => thread.name)).toEqual(["lead"]);
       expect(yield* fixture.regent.requests()).toEqual([]);

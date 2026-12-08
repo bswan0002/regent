@@ -2,7 +2,7 @@
 
 # regent cancel
 
-Cancel a Thread's wait: its command stops, and the Thread gets a Message saying the wait was cancelled. Only you can run it, not an agent.
+Cancel a Thread's wait: its command stops, and the Thread gets a Message saying the wait was cancelled.
 
 ```sh
 regent cancel [flags] <wait-id>

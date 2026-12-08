@@ -1,30 +1,19 @@
 /**
- * The agent attach rule's second half (#160): an agent attaches only while it is attached itself,
- * so a pane opens only where the human is already looking. Shared by the attach, and by
- * `thread.create` (#593), which checks it before creating a Thread its creator would attach.
+ * Where an agent's attach opens a pane (#160): beside the agent's own TUI when it is attached.
+ * Any agent may attach any Thread (ADR-0020); a headless agent's attach takes the origin it asks
+ * for, as the user's does.
  */
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
-import { CommandRejected } from "../engine/Module.ts";
 import type { Named } from "../threads/tree.ts";
-import { qualifiedName } from "../threads/vocabulary.ts";
 import * as Phase from "./phase.ts";
 
-/**
- * The Rex block `agent`'s own TUI runs in, or a refusal of its attach of `what` (a Thread's
- * `project:name`, or a description), ending with `consequence` when there is one.
- */
-export const attachedAgentBlock = Effect.fn("agentAttach.attachedAgentBlock")(function* (
+/** The Rex block `agent`'s own TUI runs in, or null while it has none. */
+export const agentBlock = Effect.fn("agentAttach.agentBlock")(function* (
   sql: SqlClient.SqlClient,
-  agent: Named,
-  what: string,
-  consequence?: string,
-): Effect.fn.Return<string | null, CommandRejected | SqlError> {
+  agent: Pick<Named, "thread_id">,
+): Effect.fn.Return<string | null, SqlError> {
   const own = yield* Phase.make(sql).snapshot(agent.thread_id);
-  if (own !== undefined && Phase.tuiStarted(own)) return own.attachRow.block;
-  const state = own === undefined ? "is headless" : "is not attached yet";
-  return yield* new CommandRejected({
-    reason: `${qualifiedName(agent)} ${state}, so it cannot attach ${what}: an agent may attach a Thread only while it is attached itself, so a pane opens only where the human is already looking.${consequence === undefined ? "" : ` ${consequence}`}`,
-  });
+  return own !== undefined && Phase.tuiStarted(own) ? own.attachRow.block : null;
 });

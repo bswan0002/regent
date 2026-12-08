@@ -1,9 +1,9 @@
 /**
- * `regent approve <id>` and `regent deny <id> [reason]`: the user answers a pending approval (#12).
+ * `regent approve <id>` and `regent deny <id> [reason]`: answers a pending approval (#12).
  *
  * Each looks the approval up, then dispatches the answer to its Thread, so the daemon decides it
- * in order with the turn end or exit that would expire it. Only the user may answer: the CLI refuses
- * in an agent's shell, and the daemon refuses the answer from any client but the CLI.
+ * in order with the turn end or exit that would expire it. The user or any agent may answer
+ * (ADR-0020); a hook may not (ADR-0015).
  *
  * t3code's counterpart is its approval card, answered with `accept`, `acceptForSession`, or
  * `decline` (`apps/server/src/orchestration-v2/RuntimeRequestService.ts:66-142`, commit
@@ -16,7 +16,7 @@ import * as Option from "effect/Option";
 import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
 import type { PayloadOf } from "../engine/Operation.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { daemonClient, requireHuman } from "./CliHost.ts";
+import { daemonClient, refuseInHookShell } from "./CliHost.ts";
 
 const idArgument = Argument.String("id").pipe(
   Argument.withDescription("The approval's id, as `regent attention` shows it."),
@@ -26,7 +26,7 @@ const answer = Effect.fn("cli/approvals.answer")(function* (
   approvalId: string,
   payload: Omit<PayloadOf<typeof ApprovalAnswer>, "approvalId">,
 ) {
-  yield* requireHuman("answer an approval");
+  yield* refuseInHookShell("answer an approval");
   const daemon = yield* daemonClient;
   const approval = yield* daemon.query(ApprovalGet, { approvalId });
   return yield* daemon.dispatch(
@@ -46,9 +46,7 @@ const approveCommand = Command.make("approve", {
   ),
   json: jsonFlag,
 }).pipe(
-  Command.withDescription(
-    "Approve a pending approval: the Thread's tool call runs. Only you can run it, not an agent.",
-  ),
+  Command.withDescription("Approve a pending approval: the Thread's tool call runs."),
   Command.withHandler(({ id, session, json }) =>
     Effect.gen(function* () {
       const result = yield* answer(id, {
@@ -73,7 +71,7 @@ const denyCommand = Command.make("deny", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Deny a pending approval: the Thread's tool call does not run, and the agent hears why. Only you can run it, not an agent.",
+    "Deny a pending approval: the Thread's tool call does not run, and the agent hears why.",
   ),
   Command.withHandler(({ id, reason, json }) =>
     Effect.gen(function* () {

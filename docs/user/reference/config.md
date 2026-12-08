@@ -236,7 +236,7 @@ When two places set the same thing, the first one in each list wins.
 - **Workspace settings**: the project file, the repository's `.regent.toml`, Regent's default.
 - **Hooks**: none wins; they all run (see [Where hooks come from](#where-hooks-come-from)). Only a role's entry for one event is replaced, by the project's `[roles.<name>.hooks]`.
 
-An agent's child never gets a broader permission mode than the agent has, whatever the role says. See [Delegation](../concepts/delegation.md#delegate-creates-a-child-thread).
+An agent's child gets the mode the role says, as yours does, even one broader than the agent's. See [Delegation](../concepts/delegation.md#delegate-creates-a-child-thread).
 
 ## Environment variables
 

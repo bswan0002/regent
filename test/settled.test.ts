@@ -191,28 +191,18 @@ describe("regent settle", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("reaches an agent's descendants only", () =>
+  // ADR-0020: an agent has the user's reach, its parent included.
+  it.effect("reaches any Thread from an agent, its parent included", () =>
     Effect.gen(function* () {
       const {
         parent,
-        child,
-        asParent,
         asChild,
         world: { dispatch },
       } = yield* setupFamily();
-      for (const verb of ["thread.settle", "thread.unsettle"] as const) {
-        const refused = yield* rejected(dispatch(verb, { from: asChild }, parent.id));
-        const name = verb.slice("thread.".length);
-        expect(refused.error.message).toMatch(
-          new RegExp(
-            `is not a descendant of .*, so .* cannot ${name} it: an agent may ${name} only its own children`,
-          ),
-        );
-      }
-      expect(yield* dispatch("thread.settle", { from: asParent }, child.id)).toMatchObject({
+      expect(yield* dispatch("thread.settle", { from: asChild }, parent.id)).toMatchObject({
         outcome: "settled",
       });
-      expect(yield* dispatch("thread.unsettle", { from: asParent }, child.id)).toMatchObject({
+      expect(yield* dispatch("thread.unsettle", { from: asChild }, parent.id)).toMatchObject({
         outcome: "unsettled",
       });
     }).pipe(Effect.scoped),

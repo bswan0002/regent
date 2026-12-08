@@ -8,7 +8,7 @@ The new Thread is a child, and the Thread it reports to is its parent. Agents de
 
 - The child starts from a [role](./roles.md), which sets its [harness](../reference/glossary.md#harness), model, and [permission mode](../reference/glossary.md#permission-mode).
 - The child shares its parent's workspace or gets an isolated one. See [projects and workspaces](./projects-and-workspaces.md).
-- An agent's child never gets a broader permission mode than the agent has. Yours aren't capped.
+- An agent's child gets the mode its role or flags say, as yours does, even one broader than the agent's.
 - Stopping a parent stops every child below it.
 - Without `--parent`, your child has no parent, and its Reply comes to your inbox.
 

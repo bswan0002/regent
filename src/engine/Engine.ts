@@ -164,8 +164,6 @@ export interface Engine {
    * per Thread (t3code `EventSink.ts:328-355`, commit then publish).
    */
   readonly subscribe: Effect.Effect<Stream.Stream<StoredEvent>, never, Scope.Scope>;
-  /** Whether only the user may send this command (`Operation.ts` `humanOnly`). */
-  readonly humanOnly: (commandType: string) => boolean;
   readonly effectHandler: (effectType: string) => EffectHandler | undefined;
   readonly processBoundEffectTypes: ReadonlyArray<string>;
   readonly outbox: Outbox.Outbox;
@@ -506,7 +504,7 @@ export const make: (
         if (hook !== undefined && handler.operation?.hookForbidden === true) {
           return Effect.fail(
             new CommandRejected({
-              reason: `Hook "${hook.name}" cannot send ${envelope.type}: only the human can.`,
+              reason: `Hook "${hook.name}" cannot send ${envelope.type}: a hook may not answer for the user or lift a guardrail (ADR-0015).`,
             }),
           );
         }
@@ -551,7 +549,6 @@ export const make: (
         },
       ),
     subscribe: PubSub.subscribe(committed).pipe(Effect.map(Stream.fromSubscription)),
-    humanOnly: (commandType) => commands.get(commandType)?.operation?.humanOnly ?? false,
     effectHandler: (effectType) => effects.get(effectType),
     processBoundEffectTypes: [...effects]
       .filter(([, handler]) => handler.processBound)

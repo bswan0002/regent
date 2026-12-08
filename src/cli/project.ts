@@ -40,7 +40,7 @@ import { BUILT_IN_HARNESS_NAMES, BUILT_IN_HARNESSES } from "../harness/builtIn.t
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { ProjectRemove, ProjectRename } from "../projects/operations.ts";
 import { counted, PermissionMode } from "../threads/vocabulary.ts";
-import { CliHost, requireHuman } from "./CliHost.ts";
+import { CliHost, refuseInHookShell } from "./CliHost.ts";
 import { cliDoctorHost, printReport } from "./doctor.ts";
 import { ExitCode, jsonFlag, printJson } from "./output.ts";
 import { table, withDaemon } from "./threads.ts";
@@ -174,11 +174,11 @@ const defaultsOf = (flags: {
 
 const addCommand = Command.make("add", projectFlags).pipe(
   Command.withDescription(
-    "Declare a project: write `projects/<name>.toml` with its root and any defaults given, and print its path. It refuses a name that exists, a root another project already has, and your home directory or `/` as a root. Edit the file for everything else. Only you can run it, not an agent.",
+    "Declare a project: write `projects/<name>.toml` with its root and any defaults given, and print its path. It refuses a name that exists, a root another project already has, and your home directory or `/` as a root. Edit the file for everything else.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      yield* requireHuman("declare a project");
+      yield* refuseInHookShell("declare a project");
       const host = yield* projectHost;
       const root = yield* chosenRoot(host, flags.dir);
       const added = yield* addProject(host, {
@@ -274,7 +274,7 @@ const renameCommand = Command.make("rename", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      requireHuman("rename a project"),
+      refuseInHookShell("rename a project"),
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const renamed = yield* daemon.dispatch(ProjectRename, {
@@ -315,7 +315,7 @@ const rmCommand = Command.make("rm", { project: projectName, json: jsonFlag }).p
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      requireHuman("remove a project"),
+      refuseInHookShell("remove a project"),
       withDaemon((daemon) =>
         Effect.gen(function* () {
           const removed = yield* daemon.dispatch(ProjectRemove, { project: flags.project });
@@ -439,11 +439,11 @@ export const initCommand = Command.make("init", {
   ),
 }).pipe(
   Command.withDescription(
-    "Set up Regent for a first run: declare the project here (as `project add` does, asking for anything no flag gave when run in a terminal), install Regent's Claude plugin if it is missing, then print `regent doctor`'s report and exit as it does. Run again, it keeps a project that already has this root. Only you can run it, not an agent.",
+    "Set up Regent for a first run: declare the project here (as `project add` does, asking for anything no flag gave when run in a terminal), install Regent's Claude plugin if it is missing, then print `regent doctor`'s report and exit as it does. Run again, it keeps a project that already has this root.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
-      yield* requireHuman("set up Regent");
+      yield* refuseInHookShell("set up Regent");
       const host = yield* projectHost;
       const doctorHost = yield* cliDoctorHost;
       const interactive = host.interactive && !flags.yes && !flags.json;

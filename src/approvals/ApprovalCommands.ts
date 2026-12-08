@@ -6,9 +6,9 @@
  * (`apps/server/src/orchestration-v2/RuntimeRequestService.ts:66-142`) persists the answer, then
  * delivers it as an effect after checking the session is live; regent's process-bound
  * `approval.deliver` does the same through the Supervisor. Deviations:
- * - t3code answers from its own UI. regent's answer is a CLI command only the user may send
- *   (`operations.ts` `ApprovalAnswer` is user-only), addressed to the approval's Thread so it is decided in
- *   order with the turn end or exit that would expire it.
+ * - t3code answers from its own UI. regent's answer is a command the user or any agent may send
+ *   (ADR-0020), and no hook, addressed to the approval's Thread so it is decided in order with the
+ *   turn end or exit that would expire it.
  * - An answer that finds the process no longer waiting expires the approval with an attention
  *   item, where t3code marks the request `not_resumable` (`PSM:971-1030`) and shows it in place.
  * - Approvals get short ids the user can type; t3code's are UUIDs behind a card.

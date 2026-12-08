@@ -138,46 +138,38 @@ const SHELLS = {
 
 type Shell = keyof typeof SHELLS;
 
-const onlyTheHuman = (what: string) => `Only the human can ${what}, from their own shell.`;
+const hookCannot = (what: string) => `${HOOK_SHELL} A hook cannot ${what}.`;
 
-/** The refusals of something only the user may do, in every shell but theirs, worded for whose it is. */
-const inEveryOtherShell = (what: string): Record<Shell, string> => ({
-  agent: `${AGENT_SHELL} ${onlyTheHuman(what)}`,
-  unproven: `${AGENT_SHELL} ${onlyTheHuman(what)}`,
-  hook: `${HOOK_SHELL} ${onlyTheHuman(what)}`,
-});
+/**
+ * Commands that once only the user could run (ADR-0018). Every agent runs them now (ADR-0020); a
+ * hook still may not (ADR-0015).
+ */
+const ONCE_HUMAN_ONLY: ReadonlyArray<readonly [ReadonlyArray<string>, string]> = [
+  [["daemon", "stop"], "stop the daemon"],
+  [["daemon", "restart"], "restart the daemon"],
+  [["budget", "lead", "--reset"], "reset a Wake budget"],
+  [["answer", "q-1", "yes"], "answer a question"],
+  [["approve", "abcd1234"], "answer an approval"],
+  [["deny", "abcd1234", "no"], "answer an approval"],
+  [["set", "lead", "--permission-mode", "bypassPermissions"], "change a Thread's settings"],
+  [["cancel", "wait-1"], "cancel a wait"],
+  [["workspace", "rm", "impl", "--force"], "remove a workspace"],
+  [["project", "rm", "demo"], "remove a project"],
+  [["project", "rename", "demo", "web"], "rename a project"],
+  [["attach", "worker", "--here"], "run a Thread's TUI with --here"],
+  [["new", "--attach", "--here"], "run a Thread's TUI with --here"],
+];
 
 /**
  * Every refusal the CLI makes before it reaches for a daemon: `regent <args>`, and its message
  * in each shell that refuses it. A shell a row leaves out is not refused by the CLI.
  */
 const REFUSALS: ReadonlyArray<readonly [ReadonlyArray<string>, Partial<Record<Shell, string>>]> = [
-  // #188: an agent must not take down the daemon every Thread runs in.
-  [["daemon", "stop"], inEveryOtherShell("stop the daemon")],
-  [["daemon", "restart"], inEveryOtherShell("restart the daemon")],
-  // The user speaking resets the Wake budget, so an agent could reset its own.
-  [["budget", "lead", "--reset"], inEveryOtherShell("reset a Wake budget")],
-  // A hook never answers a question (ADR-0015); an agent answers its own through the daemon.
-  [["answer", "q-1", "yes"], { hook: `${HOOK_SHELL} ${onlyTheHuman("answer a question")}` }],
-  [["approve", "abcd1234"], inEveryOtherShell("answer an approval")],
-  [["deny", "abcd1234", "no"], inEveryOtherShell("answer an approval")],
-  [
-    ["set", "lead", "--permission-mode", "bypassPermissions"],
-    inEveryOtherShell("change a Thread's settings"),
-  ],
-  // An agent cancels only its own waits, with regent_cancel (#716).
-  [["cancel", "wait-1"], inEveryOtherShell("cancel a wait")],
-  [["workspace", "rm", "impl", "--force"], inEveryOtherShell("remove a workspace")],
-  // A project bounds where Threads are created and placed: only the user changes the set (#487).
-  [["project", "rm", "demo"], inEveryOtherShell("remove a project")],
-  [["project", "rename", "demo", "web"], inEveryOtherShell("rename a project")],
-  [["tui"], inEveryOtherShell("open Threads from regent tui")],
-  // `--here` runs a TUI in this terminal, which must not be an agent's tool call.
-  [["attach", "worker", "--here"], inEveryOtherShell("run a Thread's TUI with --here")],
-  [["new", "--attach", "--here"], inEveryOtherShell("run a Thread's TUI with --here")],
+  // A hook may not answer for the user or lift a guardrail (ADR-0015).
+  ...ONCE_HUMAN_ONLY.map(([args, what]) => [args, { hook: hookCannot(what) }] as const),
+  [["tui"], { hook: "This shell belongs to a Regent hook, which cannot open regent tui." }],
   // A shell that cannot prove its Thread sends nothing, rather than send as the user.
   [["send", "lead", "hi"], { unproven: UNPROVEN }],
-  // An agent may rename or archive only its descendants (#272), so it must prove which it is.
   [["rename", "lead", "boss"], { unproven: UNPROVEN }],
   [["archive", "lead"], { unproven: UNPROVEN }],
 ];
@@ -218,11 +210,23 @@ describe("regent outside the user's own shell", () => {
   it.effect("prints a refusal as JSON with --json", () =>
     Effect.gen(function* () {
       const { run } = yield* noDaemon;
-      const refused = yield* failure(run, ["daemon", "stop"], { env: SHELLS.agent });
+      const refused = yield* failure(run, ["daemon", "stop"], { env: SHELLS.hook });
       expect(refused.json).toEqual({
-        error: { tag: "AgentShellRefused", message: inEveryOtherShell("stop the daemon").agent },
+        error: { tag: "ShellRefused", message: hookCannot("stop the daemon") },
       });
       expect(refused.stderr).toBe("");
     }).pipe(Effect.scoped),
+  );
+
+  // ADR-0020: an agent's shell has the user's reach, so the CLI refuses none of these in advance.
+  it.effect.each(ONCE_HUMAN_ONLY.map(([args]) => ({ args })))(
+    "runs `$args` in an agent's shell without a refusal",
+    ({ args }) =>
+      Effect.gen(function* () {
+        const { run } = yield* noDaemon;
+        const result = yield* run([...args, "--json"], { env: SHELLS.agent });
+        expect(result.stdout + result.stderr).not.toContain("ShellRefused");
+        expect(result.stdout + result.stderr).not.toContain("belongs to a Regent");
+      }).pipe(Effect.scoped),
   );
 });

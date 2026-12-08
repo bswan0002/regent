@@ -23,7 +23,6 @@ import {
 } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
-import { rejected } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
 
 /**
@@ -340,7 +339,8 @@ describe("a hook's or an agent's regent detach", () => {
 });
 
 describe("an agent's regent detach", () => {
-  it.effect("reaches its descendants, and is refused for its parent, a stranger, and itself", () =>
+  // ADR-0020: an agent has the user's reach, so it detaches any Thread.
+  it.effect("reaches its descendants, its parent, a stranger, and itself", () =>
     Effect.gen(function* () {
       const {
         fake,
@@ -354,7 +354,7 @@ describe("an agent's regent detach", () => {
       expect((yield* asParent.detach({ thread: { ref: child.id } })).detached).toMatchObject({
         outcome: "headless",
       });
-      // Even --force, which is refused on a TUI, is a no-op on its headless descendant.
+      // --force is a no-op on a headless Thread.
       expect(
         (yield* asParent.detach({ thread: { ref: child.id }, force: true })).detached,
       ).toMatchObject({ outcome: "headless" });
@@ -365,15 +365,14 @@ describe("an agent's regent detach", () => {
         [asParent, stranger],
         [asParent, parent],
       ] as const) {
-        const refusal = yield* rejected(from.detach({ thread: { ref: target.id } }));
-        expect(refusal.error.message).toMatch(
-          /is not a descendant of .*, so .* cannot detach it: an agent may detach only its own children/,
-        );
+        expect((yield* from.detach({ thread: { ref: target.id } })).detached).toMatchObject({
+          outcome: "headless",
+        });
       }
     }).pipe(Effect.scoped),
   );
 
-  it.effect("keeps its descendant's TUI that the user opened, and cannot force it", () =>
+  it.effect("keeps a TUI the user opened, and closes it with --force (#566)", () =>
     Effect.gen(function* () {
       const {
         fake,
@@ -383,14 +382,16 @@ describe("an agent's regent detach", () => {
         world: { verbs, processOf, regent },
       } = yield* setupFamily();
       const asParent = verbs.of(yield* processOf(fake, parent.id));
-      yield* attachRunning(child.id);
+      const { wrapper } = yield* attachRunning(child.id);
       expect((yield* asParent.detach({ thread: { ref: child.id } })).detached).toMatchObject({
         outcome: "kept",
-        reason: `you opened alpha:${child.name}'s TUI, so an agent cannot close it.`,
+        reason: `you opened alpha:${child.name}'s TUI, so an agent cannot close it without --force.`,
       });
-      const forced = yield* rejected(asParent.detach({ thread: { ref: child.id }, force: true }));
-      expect(forced.error.message).toMatch(/An agent cannot force a detach/);
       expect((yield* regent.show(child.id)).attach?.status).toBe("running");
+      expect(
+        (yield* asParent.detach({ thread: { ref: child.id }, force: true })).detached,
+      ).toMatchObject({ outcome: "closing" });
+      yield* wrapper.closed;
     }).pipe(Effect.scoped),
   );
 });
