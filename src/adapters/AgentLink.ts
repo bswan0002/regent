@@ -187,8 +187,18 @@ const DELEGATE_INPUT_SCHEMA = {
     targets: {
       type: "array",
       description:
-        "Several children at once, one per target, sent as one batch. task, role, isolation, overrides, and reply above are every target's defaults; a target's own value wins.",
-      items: { type: "object", properties: TARGET_PROPERTIES },
+        "Several children at once, one per target, sent as one batch. task, role, isolation, overrides, reply, and parent above are every target's defaults; a target's own value wins.",
+      items: {
+        type: "object",
+        properties: {
+          ...TARGET_PROPERTIES,
+          parent: {
+            type: ["string", "null"],
+            description:
+              "This child's parent, as parent above: a Thread, or null for none. Defaults to the call's parent.",
+          },
+        },
+      },
     },
     wake: {
       type: "string",

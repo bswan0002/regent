@@ -73,7 +73,7 @@ export interface Command<P = unknown> {
 }
 
 /** The principal a command from an agent's shell that cannot show its Thread is recorded under (#771). */
-const UNIDENTIFIED_AGENT = "agent:unidentified";
+export const UNIDENTIFIED_AGENT = "agent:unidentified";
 
 /**
  * Who a command is recorded as having run (#765, #771): the agent's Thread, a hook, an agent that

@@ -256,7 +256,7 @@ export interface MessageHumanInput {
   readonly commandId?: string | undefined;
 }
 
-export interface DelegateInput extends DelegateTargetInput {
+export interface DelegateInput extends Omit<DelegateTargetInput, "parent"> {
   /** Where a parentless child is created. A child with a parent is created in the parent's project. */
   readonly where?: Where | undefined;
   /**
@@ -831,9 +831,27 @@ export const make = <E = never, R = never>(
           : speaker.kind === "agent"
             ? speaker.threadId
             : undefined;
+    // A target's own parent is found as the call's is, and sent as its id (#773).
+    const resolvedTargets =
+      targets === undefined
+        ? undefined
+        : yield* Effect.forEach(targets, (target) =>
+            typeof target.parent !== "string"
+              ? Effect.succeed(target)
+              : resolve(
+                  client,
+                  { ref: target.parent, ...(where === undefined ? {} : { where }) },
+                  where?.project === undefined,
+                ).pipe(
+                  Effect.map(({ id }) => ({ ...target, parent: id })),
+                  Effect.mapError(
+                    (error) => new ParentUnresolved({ reference: target.parent as string, error }),
+                  ),
+                ),
+          );
     const started = yield* client.dispatch(
       ThreadDelegate,
-      delegatePayload({ ...defaults, where, targets, wake, noParent, ...from }),
+      delegatePayload({ ...defaults, where, targets: resolvedTargets, wake, noParent, ...from }),
       { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
     );
     // An isolated workspace is made after the delegate commits: wait for it, on a connection

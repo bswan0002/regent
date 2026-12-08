@@ -35,7 +35,7 @@
  */
 
 import { firstLine } from "../requests/requests.ts";
-import { hookNameOf, isHookSender } from "../engine/Module.ts";
+import { hookNameOf, isHookSender, UNIDENTIFIED_AGENT } from "../engine/Module.ts";
 import { isWaitSender } from "../waits/waits.ts";
 import { isQuiet } from "./operations.ts";
 import type { ThreadRow } from "../threads/row.ts";
@@ -216,9 +216,9 @@ const questionNote = (message: EnvelopeMessage, question: EnvelopeRequest, who: 
     : `[regent: Your question ${id} ("${task}") was ${question.state}.]`;
 };
 
-const answerWith = (reply: string | undefined) =>
+const answerWith = (reply: string | undefined, noAnswer: string | undefined) =>
   reply === undefined
-    ? "It is a command, not an agent, and reads no answer."
+    ? (noAnswer ?? "It is a command, not an agent, and reads no answer.")
     : `Answer it with regent_send to "${reply}".`;
 
 export type SenderLabel = Pick<ThreadRow, "project" | "name"> & {
@@ -241,6 +241,14 @@ const describeSender = (
   if (isHookSender(message.sender)) {
     const name = hookNameOf(message.sender);
     return { who: `the human's hook "${name}"`, reply: undefined };
+  }
+  // An agent's shell that could not show which Thread it is (#773).
+  if (message.sender === UNIDENTIFIED_AGENT) {
+    return {
+      who: "an agent Regent could not identify",
+      reply: undefined,
+      noAnswer: "Its shell could not show which Thread it is, so it reads no answer.",
+    };
   }
   const sender = senders.get(message.sender);
   if (sender?.self === true) return { self: true as const };
@@ -299,7 +307,7 @@ const formatMessages = (
     if ("self" in sender) {
       return `[regent: You sent yourself this Message earlier, to read now. It is not from the human.]\n\n${message.body}`;
     }
-    return `[regent: ${sender.who} sent this Message, not the human. ${answerWith(sender.reply)}]\n\n${message.body}`;
+    return `[regent: ${sender.who} sent this Message, not the human. ${answerWith(sender.reply, "noAnswer" in sender ? sender.noAnswer : undefined)}]\n\n${message.body}`;
   }
   return [
     `${messages.length} Messages arrived while you were working. Read them all before you answer.`,
@@ -396,9 +404,11 @@ const headlinePart = (
       ? "human"
       : isHookSender(message.sender)
         ? `hook ${hookNameOf(message.sender)}`
-        : sender === undefined
-          ? message.sender
-          : nameSeenFrom(sender, recipientProject);
+        : message.sender === UNIDENTIFIED_AGENT
+          ? "an unidentified agent"
+          : sender === undefined
+            ? message.sender
+            : nameSeenFrom(sender, recipientProject);
   const request = message.request_id == null ? undefined : requests.get(message.request_id);
   if (request !== undefined && message.request_part != null) {
     const task = `"${firstLine(request.task, 60)}"`;

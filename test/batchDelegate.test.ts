@@ -183,7 +183,7 @@ describe("a delegate with several targets", () => {
         },
         {
           target: { tsk: "Typo." },
-          text: "targets[1] has no field tsk. A target takes task, role, name, branch, isolation, overrides, reply.",
+          text: "targets[1] has no field tsk. A target takes task, role, name, branch, isolation, overrides, reply, parent.",
         },
       ];
       for (const { target, text } of refusals) {
