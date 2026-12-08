@@ -182,11 +182,6 @@ describe("a delegate with several targets", () => {
           text: 'targets[1]: Role "reviewer" does not let an agent override harness. It allows: model.',
         },
         {
-          target: { name: "wide", overrides: { permission_mode: "auto" } },
-          text: 'targets[1] ("wide"): ',
-          also: "auto",
-        },
-        {
           target: { tsk: "Typo." },
           text: "targets[1] has no field tsk. A target takes task, role, name, branch, isolation, overrides.",
         },

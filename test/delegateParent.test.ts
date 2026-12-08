@@ -221,7 +221,8 @@ describe("the parent's limits", () => {
 });
 
 describe("the creator under another parent", () => {
-  it.effect("can neither stop the child nor cancel its Request; the parent can", () =>
+  // ADR-0020: any agent may stop the child; cancelling a Request is still its requester's.
+  it.effect("can stop the child but not cancel its Request; the parent can cancel it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
@@ -229,14 +230,14 @@ describe("the creator under another parent", () => {
       const reply = yield* impl.link.delegate({ task: "Fix it.", parent: "beta:lead" });
       const requestId = field(reply.text, "request_id")!;
       yield* childProcess(fixture, "beta:implementor-1");
-      const stop = yield* impl.link.stop({ thread: "beta:implementor-1" });
-      expect(stop.isError, stop.text).toBe(true);
       const cancel = yield* impl.link.cancel({ request_id: requestId });
       expect(cancel.isError, cancel.text).toBe(true);
       expect((yield* fixture.regent.request(requestId)).state).toBe("open");
       const cancelled = yield* lead.link.cancel({ request_id: requestId });
       expect(cancelled.isError, cancelled.text).toBe(false);
       expect((yield* fixture.regent.request(requestId)).state).toBe("cancelled");
+      const stop = yield* impl.link.stop({ thread: "beta:implementor-1" });
+      expect(stop.isError, stop.text).toBe(false);
     }).pipe(Effect.scoped),
   );
 });
