@@ -14,7 +14,7 @@ The new Thread is a child, and the Thread it sits under is its parent. The paren
 
 ## The Reply goes where you say
 
-The child's final message is its Reply. Who receives it is set apart from the parent: any of `parent`, `creator`, and `human` (your inbox), or nobody. By default it goes to the parent, or to your inbox when the child has no parent. A role can set its own default with `reply`, and a delegate's own choice beats it.
+The child's final message is its [Reply](../reference/glossary.md#reply). Who receives it is set apart from the parent: any of `parent`, `creator`, and `human` (your [inbox](../reference/glossary.md#inbox)), or nobody. By default it goes to the parent, or to your inbox when the child has no parent. A role can set its own default with `reply`, and a delegate's own choice beats it.
 
 Each Thread that receives the Reply is woken by it. A Thread that doesn't is never woken or kept busy by the child. With nobody, the Reply stays on the child's Request.
 
@@ -30,7 +30,7 @@ A delegate can also ask for no parent. An agent's child is then created in the a
 
 One delegate can hand out several tasks. Each gets its own child, and their Requests form a batch. Its wake policy decides how the Replies come back:
 
-- `all`, the default, delivers them together once every Request has ended, whether replied, failed, or cancelled. The parent wakes once, or you get one inbox Message.
+- `all`, the default, delivers them together once every Request has ended, whether replied, failed, or cancelled. Each recipient wakes once, or you get one inbox Message.
 - `each` delivers each Reply as it comes.
 
 A Request ends even if its child dies, so an `all` batch doesn't wait on a dead child. A child that goes idle without replying raises an [attention item](./attention-and-inbox.md).

@@ -376,7 +376,13 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
   // Any ending of an `all` batch may be its last, so each recipient's side always hears of it,
   // under its own lock, once this commits: the user's batch included (#147).
   const all = yield* inAllBatch(sql, request);
-  const effects = (all ? recipients : told)
+  // An `all` batch's ending may complete it for a recipient of another member (#771): whose
+  // targets set their own `reply` may route each member elsewhere, so every recipient of the
+  // batch hears of each ending.
+  const batchRecipients = all
+    ? [...new Set((yield* batchRequests(sql, request.batch_id!)).flatMap(recipientsOf))]
+    : [];
+  const effects = (all ? batchRecipients : told)
     .filter((recipient) => recipient !== "human" || all)
     .map((recipient) => sendEffect(request.request_id, "ending", recipient));
   if (all || !told.includes("human")) {

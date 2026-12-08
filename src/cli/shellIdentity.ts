@@ -57,8 +57,8 @@ import type { ShellSession } from "../harness/HarnessDefinition.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../hooks/HookRuns.ts";
 
 /**
- * A command refused before anything reaches the daemon: in a shell that cannot prove which Thread
- * it is, or in a hook's shell. Never for an agent's reach: an agent runs every command (ADR-0020).
+ * A command refused before anything reaches the daemon: in a hook's shell, or in an agent's
+ * shell that also holds a hook's credential. Never for an agent's reach: an agent runs every command (ADR-0020).
  */
 export class ShellRefused extends Schema.TaggedError<ShellRefused>()("ShellRefused", {
   reason: Schema.String,

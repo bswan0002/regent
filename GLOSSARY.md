@@ -145,7 +145,7 @@ A **Thread** with a **parent**. Usually created by its parent through **delegate
 _Avoid_: Subagent, worker
 
 **creator**:
-Who created a **Thread**: the user, another Thread, or a **hook** (`hook:<name>`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). A **delegate**'s creator is its default **parent**, may receive its **Reply**, and may cancel its **Request**. A child with no parent counts against the limits of the agent that created it.
+Who created a **Thread**: the user, another Thread, or a **hook** (`hook:<name>`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). A **delegate**'s creator is its default **parent**, may receive its **Reply**, and may cancel its **Request**. A delegate an agent makes with no parent is no **child**, and counts against the agent's limits as one.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send the user Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls the user "the human", and stored ids and `--json` output say `human`.
@@ -155,7 +155,7 @@ A **Message** that expects a **Reply**. It is open until it ends as replied, fai
 _Avoid_: Task, job, ask
 
 **Reply**:
-The answer to one **Request**: a delegate's child's final message. It goes to each of the Request's recipients, any of the child's **parent**, its **creator**, and the human, or to nobody, when it stays on the Request (ADR-0021). The delegate's `reply` picks them, else its role's, else the parent, which is the human for a child with no parent. Each recipient is woken by it; any other Thread is neither woken nor held.
+The answer to one **Request**: a delegate's child's final message. It goes to each of the Request's recipients, any of the child's **parent**, its **creator**, and the human, or to nobody, when it stays on the Request (ADR-0021). The delegate's `reply` picks them, else its role's, else the parent, or the human when the delegate made no child of a Thread. Each recipient is woken by it; any other Thread is neither woken nor held.
 _Avoid_: Result, response
 
 **batch**:

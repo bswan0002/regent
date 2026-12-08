@@ -285,9 +285,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     request: RequestRow,
   ) {
     const batchId = request.batch_id;
-    if (!recipientsOf(request).includes("human") || batchId === null) return {};
-    if (!(yield* inAllBatch(sql, request))) return {};
+    if (batchId === null || !(yield* inAllBatch(sql, request))) return {};
     const batch = yield* batchRequests(sql, batchId);
+    if (!batch.some((member) => recipientsOf(member).includes("human"))) return {};
     if (batch.some((member) => member.state === "open")) return {};
     const messageId = `batch:${batchId}`;
     if ((yield* sql`SELECT 1 FROM human_messages WHERE message_id = ${messageId}`).length > 0) {
@@ -296,7 +296,8 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
     // The user hears of the endings they receive: in a batch whose targets set their own `reply`,
     // maybe not all of them (#771).
     const told = batch.filter(
-      (member) => member.quiet === 0 && recipientsOf(member).includes("human"),
+      (member) =>
+        member.quiet === 0 && member.ended_by !== "human" && recipientsOf(member).includes("human"),
     );
     // Nothing they are told of: every ending was their own stop.
     if (told.length === 0) return {};
@@ -594,8 +595,8 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         },
       ),
       /**
-       * `regent_cancel` (#44, "Cancel and stop"; #148): only the requester may cancel a Request,
-       * or a batch, and the cancel stops the responder of each Request still open, in one cascade.
+       * `regent_cancel` (#44, "Cancel and stop"; #148): the requester, a recipient of its Reply, or
+       * the creator of its responder may cancel a Request, or a batch (#771), and the cancel stops the responder of each Request still open, in one cascade.
        * A Request that already ended reports how, with its outcome, so a Reply that arrived first
        * is never lost (story 56). The canceller is never woken.
        */
@@ -698,7 +699,12 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             yield* stage(raised.events);
             return {};
           }
-          if (part === undefined) return {};
+          // Another member's ending may complete an `all` batch this Thread receives part of (#771).
+          if (part === undefined) {
+            return request.state !== "open" && (yield* inAllBatch(sql, request))
+              ? { effects: [endingsEffect(commandId)] }
+              : {};
+          }
           // A canceller is never woken by its own cancel (#44, story 57), nor a requester by an
           // ending it is not told of; in an `all` batch, either may still complete the batch.
           if (part === "ending" && (request.ended_by === threadId || request.quiet === 1)) {

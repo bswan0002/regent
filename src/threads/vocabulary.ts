@@ -243,6 +243,12 @@ export const branchProblem = (branch: string): string | undefined => {
   return problem === undefined ? undefined : `"${branch}" is not a valid branch name: ${problem}.`;
 };
 
+/** `a`, `a and b`, or `a, b, and c`. */
+export const listed = (items: ReadonlyArray<string>) =>
+  items.length <= 2
+    ? items.join(" and ")
+    : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
+
 /** `count noun`, with the noun plural unless the count is one. */
 export const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 

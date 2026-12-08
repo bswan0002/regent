@@ -405,7 +405,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: CANCEL_TOOL,
     label: "Regent cancel",
     description:
-      "Cancel a Request you sent and no longer need, or with a batch id every Request still open in that batch. Each responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how each Request had already ended, with its Reply or failure. Cancelling a Request never wakes you. With a wait id, cancels one of your own waits: Regent kills its command, and its end wakes you as any wait's does, saying it was cancelled.",
+      "Cancel a Request you sent, receive the Reply of, or whose child you created, and no longer need; or with a batch id every Request still open in that batch. Each responder is stopped (with every Thread below it) and stays idle. Says cancelled, or how each Request had already ended, with its Reply or failure. Cancelling a Request never wakes you. With a wait id, cancels one of your own waits: Regent kills its command, and its end wakes you as any wait's does, saying it was cancelled.",
     promptSnippet: "Call off a Request or a batch you sent, or one of your waits",
     inputSchema: CANCEL_INPUT_SCHEMA,
     readOnly: false,

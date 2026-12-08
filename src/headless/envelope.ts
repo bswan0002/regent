@@ -39,7 +39,7 @@ import { hookNameOf, isHookSender } from "../engine/Module.ts";
 import { isWaitSender } from "../waits/waits.ts";
 import { isQuiet } from "./operations.ts";
 import type { ThreadRow } from "../threads/row.ts";
-import { nameSeenFrom, threadLabel } from "../threads/vocabulary.ts";
+import { listed, nameSeenFrom, threadLabel } from "../threads/vocabulary.ts";
 
 /** How many bytes of Request endings one prompt inlines (t3code `DELEGATED_RESULT_INLINE_BYTES`). */
 const INLINE_ENDING_BYTES = 16_000;
@@ -150,12 +150,6 @@ const batchNotes = (
     return `[regent: Your batch ${batchId} is complete: all ${size} of its Requests have ended. ${follow}]`;
   });
 };
-
-/** `a`, `a and b`, or `a, b, and c`. */
-const listed = (items: ReadonlyArray<string>) =>
-  items.length <= 2
-    ? items.join(" and ")
-    : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 
 /** The note for a Request or its ending, or undefined for a plain Message. */
 const requestNote = (

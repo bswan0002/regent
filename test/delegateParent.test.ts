@@ -451,6 +451,47 @@ describe("a delegate's Reply recipients (#771)", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each([
+    { order: "human's first", first: "one", last: "two" },
+    { order: "creator's first", first: "two", last: "one" },
+  ])(
+    "an all batch whose targets reply to different recipients completes for each ($order)",
+    ({ first, last }) =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const impl = yield* agent(fixture, "alpha", "impl");
+        const reply = yield* impl.link.delegate({
+          targets: [
+            { task: "One.", name: "one", reply: ["human"] },
+            { task: "Two.", name: "two", reply: ["creator"] },
+            { task: "Three.", name: "three", reply: [] },
+          ],
+        });
+        expect(reply.isError, reply.text).toBe(false);
+        const children = {
+          one: yield* childProcess(fixture, "one"),
+          two: yield* childProcess(fixture, "two"),
+          three: yield* childProcess(fixture, "three"),
+        };
+        yield* piTurn(children[first as "one"].process, "First done.");
+        yield* fixture.world.drain();
+        yield* piTurn(children[last as "one"].process, "Last done.");
+        yield* fixture.world.drain();
+        expect(yield* fixture.regent.inbox()).toHaveLength(0);
+        expect(impl.process.prompts).toHaveLength(1);
+        // The member that replies to nobody ends last, and completes the batch for both.
+        yield* piTurn(children.three.process, "Three done.");
+        yield* fixture.world.drain();
+        const inbox = yield* fixture.regent.inbox();
+        expect(inbox).toHaveLength(1);
+        expect(inbox[0]!.body).toContain(first === "one" ? "First done." : "Last done.");
+        expect(inbox[0]!.body).not.toContain("Three done.");
+        expect(impl.process.prompts).toHaveLength(2);
+        expect(impl.process.prompts[1]).toContain(first === "two" ? "First done." : "Last done.");
+        expect(impl.process.prompts[1]).not.toContain("Three done.");
+      }).pipe(Effect.scoped),
+  );
+
   it.effect('parent "human" is refused with a pointer to reply, from the tool and the CLI', () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();

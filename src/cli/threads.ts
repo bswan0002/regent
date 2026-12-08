@@ -1914,26 +1914,26 @@ export const formatDelegate = (
       ),
     ];
   };
-  // Who receives the Replies (#771): the first child's, as a batch's usually share them.
-  const first = ("children" in result ? result.children : [result]).find(
+  // Who receives each Reply (#771): a batch's targets may set their own.
+  const started = ("children" in result ? result.children : [result]).filter(
     (child): child is DelegatedChild => !("failed" in child),
   );
-  const recipients = first?.replyTo ?? ["human"];
+  const first = started[0];
+  const recipientsOf = (child: DelegatedChild | undefined) => child?.replyTo ?? ["human"];
+  const mixed = started.some((child) => recipientsOf(child).join() !== recipientsOf(first).join());
   const inbox = human === "you" ? "your inbox" : "the human's inbox";
-  const where = recipients
-    .map((id) => (id === "human" ? `${inbox} (\`regent inbox\`)` : id))
-    .join(" and ");
-  const onlyYou = human === "you" && recipients.length === 1 && recipients[0] === "human";
-  const goes =
-    recipients.length === 0
-      ? {
-          one: "goes to",
-          many: "go to",
-          where: "nobody: it stays on the child (`regent show`)",
-        }
+  const routing = (recipients: ReadonlyArray<string>) => {
+    const where = recipients
+      .map((id) => (id === "human" ? `${inbox} (\`regent inbox\`)` : id))
+      .join(" and ");
+    const onlyYou = human === "you" && recipients.length === 1 && recipients[0] === "human";
+    return recipients.length === 0
+      ? { one: "goes to", many: "go to", where: "nobody: it stays on the child (`regent show`)" }
       : onlyYou
         ? { one: "comes to", many: "come to", where }
         : { one: "goes to", many: "go to", where };
+  };
+  const goes = routing(recipientsOf(first));
   const lists = "`regent requests` lists open Requests.";
   if (!("children" in result)) {
     return [
@@ -1944,14 +1944,20 @@ export const formatDelegate = (
   }
   return [
     `Batch ${result.batchId} (wake ${result.wake}):`,
-    ...result.children.flatMap((child) =>
-      "failed" in child ? [`Failed: ${child.failed}`] : describe(child),
-    ),
+    ...result.children.flatMap((child) => {
+      if ("failed" in child) return [`Failed: ${child.failed}`];
+      const own = routing(recipientsOf(child));
+      return [...describe(child), ...(mixed ? [`Its Reply ${own.one} ${own.where}.`] : [])];
+    }),
     // A batch's children share one parent, and so one project or none.
     ...(first === undefined ? [] : noProjectLine(first.thread, "They belong")),
-    result.wake === "all"
-      ? `The Replies ${goes.many} ${goes.where} together, once every Request has ended. ${lists}`
-      : `Each Reply ${goes.one} ${goes.where} as it comes. ${lists}`,
+    mixed
+      ? result.wake === "all"
+        ? `Each recipient gets its Replies together, once every Request has ended. ${lists}`
+        : `Each Reply goes to its recipients as it comes. ${lists}`
+      : result.wake === "all"
+        ? `The Replies ${goes.many} ${goes.where} together, once every Request has ended. ${lists}`
+        : `Each Reply ${goes.one} ${goes.where} as it comes. ${lists}`,
   ].join("\n");
 };
 

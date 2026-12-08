@@ -200,6 +200,7 @@ import {
   didYouMean,
   inProject,
   isThreadId,
+  listed,
   nameProblem,
   nameSeenFrom,
   NO_PROJECT,
@@ -263,12 +264,6 @@ const delegateAllNext = (count: number) =>
   `Their Replies wake you once, when all ${count} have ended. Do not poll or wait. Continue other work, and end your turn when none is left.`;
 
 const ELSEWHERE = "Nothing comes back to you; carry on with your own work.";
-
-/** `a`, `a and b`, or `a, b, and c`. */
-const listed = (items: ReadonlyArray<string>) =>
-  items.length <= 2
-    ? items.join(" and ")
-    : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 
 /**
  * What a delegate whose Replies do not come to its caller tells it (#771): where they go instead,
