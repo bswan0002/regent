@@ -127,7 +127,7 @@ export const makeProjectsModule: (options: ProjectsModuleOptions) => ModuleFacto
           if (live.length > 0) {
             const one = live.length === 1;
             return yield* reject(
-              `Project ${project} has ${counted(live.length, "Thread")} that ${one ? "isn't" : "aren't"} archived: ${live.join(", ")}. Archive ${one ? "it" : "them"} first, with \`regent archive <thread> --project ${project}\`.`,
+              `Project ${project} has ${counted(live.length, "Thread")} that ${one ? "isn't" : "aren't"} archived: ${live.join(", ")}. Archive ${one ? "it" : "them"} first, with \`regent archive ${project}:<thread>\`.`,
             );
           }
           // Only the file holds a `command` provider's `remove`; git-worktree needs no config.
@@ -137,7 +137,7 @@ export const makeProjectsModule: (options: ProjectsModuleOptions) => ModuleFacto
           if (needFile.length > 0) {
             const one = needFile.length === 1;
             return yield* reject(
-              `Archived ${needFile.join(", ")} of project ${project} kept ${one ? "an isolated workspace" : "isolated workspaces"} that only ${file}'s remove command can remove. Remove ${one ? "it" : "them"} first, with \`regent workspace rm <thread> --project ${project}\`.`,
+              `Archived ${needFile.join(", ")} of project ${project} kept ${one ? "an isolated workspace" : "isolated workspaces"} that only ${file}'s remove command can remove. Remove ${one ? "it" : "them"} first, with \`regent workspace rm ${project}:<thread>\`.`,
             );
           }
           return {

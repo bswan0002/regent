@@ -11,7 +11,15 @@ import type { ConfiguredHook, HookProblem } from "../hooks/hookConfig.ts";
 import { HookList, HookTest } from "../hooks/operations.ts";
 import { scopePhrase } from "../threads/vocabulary.ts";
 import { jsonFlag, printJson } from "./output.ts";
-import { projectFlag, scopeOf, table, threadArgument, threadRef, withDaemon } from "./threads.ts";
+import {
+  goneProjectFlag,
+  projectFlag,
+  scopeOf,
+  table,
+  threadArgument,
+  threadRef,
+  withDaemon,
+} from "./threads.ts";
 
 /** An argv as a shell would read it back; a script is its path. */
 const commandLine = (argv: ReadonlyArray<string>) =>
@@ -71,7 +79,7 @@ const testCommand = Command.make("test", {
     Argument.withDescription("The event to test."),
   ),
   thread: threadArgument,
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(

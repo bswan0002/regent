@@ -30,7 +30,6 @@ regent workspace rm [flags] <thread>
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--force` |  | Remove it even with uncommitted files, which are lost. Its branch is kept, merged or not. Off by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 

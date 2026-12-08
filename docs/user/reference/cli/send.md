@@ -21,7 +21,6 @@ regent send [flags] <thread> <text>
 | --- | --- | --- |
 | `--mode` | `queue \| steer \| interrupt` | Delivery mode for a busy Thread. queue (the default) delivers at its next turn; steer delivers into the running turn; interrupt stops the running turn, then delivers. |
 | `--after` | `string` | Hold the Message in the Thread's inbox this long, then send it, such as 30m, 2h or 1h30m. From an agent's shell, it may go to the agent's own Thread, to wake it later. Stopping the Thread holds it with the rest of its inbox; archiving the Thread fails it. |
-| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

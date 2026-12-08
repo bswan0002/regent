@@ -1021,9 +1021,9 @@ describe("Ben sees a Thread's waits (#718)", () => {
         ]);
 
         const { run } = makeCli(world);
-        const json = yield* run(["show", "a", "--project", "alpha", "--json"]);
+        const json = yield* run(["show", "alpha:a", "--json"]);
         expect(JSON.parse(json.stdout).waits).toEqual(shown.waits);
-        const text = (yield* run(["show", "a", "--project", "alpha"])).stdout;
+        const text = (yield* run(["show", "alpha:a"])).stdout;
         expect(text).toContain(
           [
             "  Waits            2; `regent cancel <wait-id>` cancels one",
@@ -1042,9 +1042,7 @@ describe("Ben sees a Thread's waits (#718)", () => {
         expect(
           after.recentMessages.find((message) => message.id === `wait:${first}`),
         ).toMatchObject({ sender: "regent", senderThreadId: null, waitId: first });
-        expect((yield* run(["show", "a", "--project", "alpha"])).stdout).toContain(
-          `from regent, for ${first}`,
-        );
+        expect((yield* run(["show", "alpha:a"])).stdout).toContain(`from regent, for ${first}`);
       }).pipe(Effect.scoped),
   );
 });

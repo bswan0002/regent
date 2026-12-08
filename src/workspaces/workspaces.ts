@@ -103,6 +103,9 @@ export const WORKSPACE_CLEANUP_EFFECT = "workspace.cleanup";
  */
 export const WORKSPACE_RESTORE_EFFECT = "workspace.restore";
 
+/** Renames a workspace's branch in each repo with `git branch -m` (#780), after `regent rename`. */
+export const WORKSPACE_RENAME_BRANCH_EFFECT = "workspace.rename-branch";
+
 /** The create effect's report. */
 export const WORKSPACE_CREATED = "workspace.created";
 /** The cleanup effect's report. */
@@ -140,6 +143,22 @@ export const createEffect = (threadId: string, plan: WorkspacePlan): NewEffect =
   id: `effect:workspace:create:${threadId}`,
   type: WORKSPACE_CREATE_EFFECT,
   payload: { plan },
+});
+
+/** What `thread.rename` enqueues when it renames the workspace branch too (#780). */
+export const renameBranchEffect = (
+  commandId: string,
+  input: {
+    readonly threadId: string;
+    readonly projectRoot: string;
+    readonly repos: ReadonlyArray<string>;
+    readonly from: string;
+    readonly to: string;
+  },
+): NewEffect => ({
+  id: `effect:workspace:rename-branch:${commandId}`,
+  type: WORKSPACE_RENAME_BRANCH_EFFECT,
+  payload: input,
 });
 
 /**

@@ -121,14 +121,21 @@ import {
 import * as Requests from "../requests/requests.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
 import {
+  branchRenameProblem,
   Checkout,
   decodeCheckouts,
   isCheckoutOf,
   linkedWorktreeAt,
   planWorkspace,
+  reposWithUpstream,
 } from "../workspaces/providers.ts";
 import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
-import { keptCause, startEffect, unarchiveWorkspace } from "../workspaces/workspaces.ts";
+import {
+  keptCause,
+  renameBranchEffect,
+  startEffect,
+  unarchiveWorkspace,
+} from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
@@ -418,12 +425,15 @@ export const ThreadCreated = eventDefinition("thread.created", {
     parent: Schema.optionalKey(Schema.String),
     workspaceProvider: Schema.optionalKey(Schema.String),
     workspaceBranch: Schema.optionalKey(Schema.String),
+    /** Regent makes the branch (#780), rather than checking out one that exists. */
+    workspaceBranchMade: Schema.optionalKey(Schema.Boolean),
     workspaceState: Schema.optionalKey(Schema.Literals(["creating", "ready"])),
     workspaceCheckouts: Schema.optionalKey(Schema.Array(Checkout)),
   }),
 });
+/** `branch`: the workspace branch's new name, when the rename renames it too (#780). */
 const ThreadRenamed = eventDefinition("thread.renamed", {
-  payload: Schema.Struct({ name: Schema.String }),
+  payload: Schema.Struct({ name: Schema.String, branch: Schema.optionalKey(Schema.String) }),
 });
 /** `regent unarchive` (#566): the Thread is live again. */
 const ThreadUnarchived = eventDefinition("thread.unarchived", { payload: Schema.Struct({}) });
@@ -1040,6 +1050,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const taken = new Set(live.map((row) => row.name));
     let name = input.name;
     const reserved = input.reserved ?? new Set<string>();
+    let generated: { readonly stem: string; readonly counter: number } | undefined;
     if (name === undefined) {
       // The role's name plus the lowest free counter (#44, story 88). With no role named,
       // the harness's, as before roles.
@@ -1047,6 +1058,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       let counter = 1;
       while (taken.has(`${stem}-${counter}`) || reserved.has(`${stem}-${counter}`)) counter++;
       name = `${stem}-${counter}`;
+      generated = { stem, counter };
     } else {
       const problem = nameProblem(name);
       if (problem !== undefined) return yield* reject(problem);
@@ -1101,6 +1113,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     };
     return {
       created,
+      generated,
+      /** Names another Thread here has, or this command gives another new Thread. */
+      nameTaken: (candidate: string) => taken.has(candidate) || reserved.has(candidate),
       isolation: role.isolation,
       reply: role.reply,
       result: {
@@ -1185,6 +1200,74 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     return row;
   });
 
+  /**
+   * What `regent rename` does with an isolated Thread's branch (#780): renames it with the Thread
+   * when the branch is its name, Regent made it, and no repo has it tracking an upstream; else
+   * keeps it, and says why. Refused when the new name is taken as a branch. Undefined when the
+   * Thread has no branch of its own.
+   */
+  const branchRename = Effect.fn("ThreadsModule.branchRename")(function* (
+    row: ThreadRow,
+    to: string,
+  ) {
+    const from = row.workspace_branch;
+    if (from === null || row.workspace_provider === null || row.workspace_provider === "shared") {
+      return undefined;
+    }
+    const kept = (reason: string) => ({ renamed: false as const, name: from, reason });
+    if (from !== row.name) {
+      return kept(`It keeps branch ${from}, which is not its name.`);
+    }
+    if (row.workspace_branch_made !== 1) {
+      return kept(`It keeps branch ${from}, which Regent checked out rather than made.`);
+    }
+    if (row.workspace_state === "creating") {
+      return yield* reject(
+        `${qualifiedName(row)}'s workspace is being made on branch ${from}. Rename it once that ends.`,
+      );
+    }
+    const checkouts =
+      row.workspace_checkouts === null ? [] : decodeCheckouts(row.workspace_checkouts);
+    const repos = checkouts.map((checkout) => checkout.repo);
+    const tracking = reposWithUpstream(repos, from);
+    if (tracking.length > 0) {
+      return kept(
+        `It keeps branch ${from}, which tracks an upstream in ${tracking.join(", ")}: rename that branch yourself.`,
+      );
+    }
+    const problem = branchRenameProblem(repos, from, to);
+    if (problem !== undefined) {
+      return yield* reject(
+        `${problem} ${qualifiedName(row)}'s branch takes its name, so pick another name.`,
+      );
+    }
+    const claimed = yield* sql<Pick<ThreadRow, "name" | "project">>`
+      SELECT name, project FROM threads
+      WHERE workspace_branch = ${to} AND thread_id <> ${row.thread_id}
+        AND (archived_at IS NULL OR workspace_state IN ('creating', 'ready', 'removing', 'kept'))
+    `;
+    if (claimed[0] !== undefined) {
+      return yield* reject(
+        `Branch ${to} is ${qualifiedName(claimed[0])}'s workspace branch. ${qualifiedName(row)}'s branch takes its name, so pick another name.`,
+      );
+    }
+    const project = (yield* loadValidConfig).config.projects.find(
+      (candidate) => candidate.name === row.project,
+    );
+    return {
+      renamed: true as const,
+      from,
+      to,
+      effect: {
+        threadId: row.thread_id,
+        projectRoot: project?.root ?? row.cwd,
+        repos,
+        from,
+        to,
+      },
+    };
+  });
+
   type Planned = Effect.Success<ReturnType<typeof planThread>>;
 
   /** A child whose role asked for an isolated workspace, left in the shared one, and why. */
@@ -1266,10 +1349,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       WHERE workspace_branch IS NOT NULL
         AND (archived_at IS NULL OR workspace_state IN ('creating', 'ready', 'removing', 'kept'))
     `;
+    const { generated } = planned;
     const outcome = planWorkspace({
       project,
       settings,
       thread: planned.created.name,
+      // A generated name moves to the next free counter, so `worker-1` becomes `worker-2`.
+      ...(generated === undefined
+        ? {}
+        : { nameAt: (attempt: number) => `${generated.stem}-${generated.counter + attempt - 1}` }),
+      takenNames: planned.nameTaken,
       branch: input.branch,
       creatorCheckouts: project.repos.map(
         (repo) => creatorCheckouts.find((checkout) => checkout.repo === repo)?.path ?? repo,
@@ -1283,11 +1372,15 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       return yield* reject(`Cannot create an isolated workspace. ${outcome.problem}`);
     }
     const { plan } = outcome;
+    // A branch taken already suffixes the Thread's name as well (#780): the two stay equal.
+    const name = plan.thread;
     const created = {
       ...planned.created,
+      name,
       cwd: plan.suggestedPath,
       workspaceProvider: plan.provider,
       workspaceBranch: plan.branch,
+      ...(plan.branchExists === true ? {} : { workspaceBranchMade: true }),
       workspaceState: "creating" as const,
     };
     const from =
@@ -1299,11 +1392,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         ? `It works in the existing worktree at ${plan.suggestedPath}, on branch ${plan.branch}.`
         : plan.branchExists === true
           ? `It checks out the existing branch ${plan.branch}.`
-          : `Its branch ${plan.branch} starts from ${from}. Uncommitted edits stay out of it.`;
+          : `Its branch ${plan.branch} starts from ${from}. Uncommitted edits stay out of it.${
+              name === planned.created.name
+                ? ""
+                : ` Branch ${planned.created.name} was taken, so the Thread is named ${name}, as its branch is.`
+            }`;
     return {
       created,
       result: {
         ...planned.result,
+        name,
         cwd: plan.suggestedPath,
         workspace: {
           path: plan.suggestedPath,
@@ -1626,7 +1724,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     Effect.catchTags({ CommandRejected: relabel(index, target.name) }),
                   )
                 : yield* plan;
-              reserved.add(targetPlan.planned.created.name);
+              reserved.add((targetPlan.isolated?.created ?? targetPlan.planned.created).name);
               const branch = targetPlan.isolated?.workspace.branch;
               if (branch !== undefined && branch !== null) claimedBranches.push(branch);
               plans.push(targetPlan);
@@ -1833,7 +1931,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             ]),
         },
       ),
-      [THREAD_RENAME]: command(ThreadRename, ({ threadId, payload }) =>
+      [THREAD_RENAME]: command(ThreadRename, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           const { settings } = yield* loadValidConfig;
           if (threadId === undefined) return yield* reject("Rename needs a Thread.");
@@ -1854,11 +1952,41 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           ) {
             return yield* nameTaken(row.project, payload.name);
           }
-          const view = yield* viewOf({ ...row, name: payload.name }, settings);
-          yield* stage(
-            payload.name === row.name ? [] : [newEvent(ThreadRenamed, { name: payload.name })],
+          const branch =
+            payload.name === row.name ? undefined : yield* branchRename(row, payload.name);
+          const renamed = branch?.renamed === true ? branch.to : undefined;
+          const view = yield* viewOf(
+            {
+              ...row,
+              name: payload.name,
+              ...(renamed === undefined ? {} : { workspace_branch: renamed }),
+            },
+            settings,
           );
-          return { result: { ...view, previousName: row.name } };
+          yield* stage(
+            payload.name === row.name
+              ? []
+              : [
+                  newEvent(ThreadRenamed, {
+                    name: payload.name,
+                    ...(renamed === undefined ? {} : { branch: renamed }),
+                  }),
+                ],
+          );
+          return {
+            effects: branch?.renamed === true ? [renameBranchEffect(commandId, branch.effect)] : [],
+            result: {
+              ...view,
+              previousName: row.name,
+              ...(branch === undefined
+                ? {}
+                : {
+                    branch: branch.renamed
+                      ? { renamed: true as const, from: branch.from, to: branch.to }
+                      : { renamed: false as const, name: branch.name, reason: branch.reason },
+                  }),
+            },
+          };
         }),
       ),
       [HEADLESS_MODEL_REPORTED]: command(HeadlessModelReported, ({ threadId, payload }) =>
@@ -2276,7 +2404,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               INSERT INTO threads (
                 thread_id, project, name, harness, model, permission_mode, cwd, created_at,
                 role, layout, launch, role_instructions, creator, parent, workspace_provider,
-                workspace_branch, workspace_state, workspace_checkouts
+                workspace_branch, workspace_branch_made, workspace_state, workspace_checkouts
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
                 ${created.model ?? null}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
@@ -2284,7 +2412,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
                 ${created.instructions ?? null}, ${created.creator},
                 ${created.parent ?? null}, ${created.workspaceProvider ?? null},
-                ${created.workspaceBranch ?? null},
+                ${created.workspaceBranch ?? null}, ${created.workspaceBranchMade === true ? 1 : 0},
                 ${created.workspaceState ?? null},
                 ${created.workspaceCheckouts === undefined ? null : yield* encodeJson(created.workspaceCheckouts)}
               )
@@ -2299,7 +2427,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const renamed = event.payload;
           const row = yield* threadById(event.threadId!);
           yield* sql`
-              UPDATE threads SET name = ${renamed.name} WHERE thread_id = ${event.threadId!}
+              UPDATE threads SET name = ${renamed.name},
+                workspace_branch = COALESCE(${renamed.branch ?? null}, workspace_branch)
+              WHERE thread_id = ${event.threadId!}
             `.pipe(Effect.catchIf(isLiveNameConflict, () => nameTaken(row!.project, renamed.name)));
         }),
       ),

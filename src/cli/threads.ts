@@ -123,6 +123,21 @@ export const projectFlag = Flag.String("project").pipe(
   Flag.optional,
 );
 
+/**
+ * `--project` on a command that addresses a Thread, gone with #780: `project:name` names its
+ * project. Hidden, and kept only to refuse with the address it meant.
+ */
+export const goneProjectFlag = Flag.String("project").pipe(Flag.withHidden, Flag.optional);
+
+/** `--project` given to a command that addresses a Thread (#780). */
+class ProjectFlagGone extends Schema.TaggedError<ProjectFlagGone>()("ProjectFlagGone", {
+  address: Schema.String,
+}) {
+  override get message(): string {
+    return `--project no longer picks a Thread's project. Address the Thread as ${this.address}.`;
+  }
+}
+
 /** Read through `threadRef`, which puts back the shell's `~`. */
 export const threadArgument = Argument.String("thread").pipe(
   Argument.withDescription("Thread name, project:name, :name for one outside any project, or id."),
@@ -358,11 +373,23 @@ export const scopeOf = (project: Option.Option<string>) =>
   CliHost.useSync((host) => scopeIn(host, project));
 
 /** A Thread as typed, and where the command was run, which a name is resolved in. */
-export const threadRef = (thread: string, project: Option.Option<string>) =>
+const threadIn = (thread: string, project: Option.Option<string>) =>
   CliHost.useSync((host) => ({
     ref: unexpandHome(host.env, thread),
     where: scopeIn(host, project),
   }));
+
+/**
+ * A Thread as typed, and where the command was run, which a bare name is resolved in. `gone` is
+ * the hidden `--project` (#780): given, the command fails with the `project:name` it meant.
+ */
+export const threadRef = (thread: string, gone: Option.Option<string>) =>
+  Option.isSome(gone)
+    ? CliHost.useSync((host) => {
+        const project = unexpandHome(host.env, gone.value);
+        return `${project === NO_PROJECT ? "" : project}:${thread}`;
+      }).pipe(Effect.flatMap((address) => Effect.fail(new ProjectFlagGone({ address }))))
+    : threadIn(thread, Option.none());
 
 /** The human, which `--parent` refuses: it names a Thread, and the human is none (#771). */
 const HUMAN_PARENT = "human";
@@ -746,7 +773,8 @@ const listCommand = Command.make("list", {
             });
             return { list, where: projectWhere(list.project) };
           }
-          const ancestor = yield* resolveThread(daemon, flags.descendantsOf.value, flags.project);
+          const { ref, where } = yield* threadIn(flags.descendantsOf.value, flags.project);
+          const ancestor = yield* daemon.query(ThreadResolve, { ...where, ref });
           const list = yield* daemon.query(ThreadList, {
             all: true,
             archived: flags.archived,
@@ -773,7 +801,7 @@ const waitLines = (wait: PendingWait, now: number) => {
 
 const showCommand = Command.make("show", {
   thread: threadArgument,
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -800,6 +828,12 @@ const showCommand = Command.make("show", {
             ...(thread.role === null ? [] : [`  Role             ${thread.role}`]),
             ...(thread.layout === null ? [] : [`  Layout           ${thread.layout.join(" ")}`]),
             `  cwd              ${thread.cwd}`,
+            // The branch is the Thread's name (ADR-0019), so it is shown only when not (#780).
+            ...(thread.workspace.provider === "shared" ||
+            thread.workspace.branch === null ||
+            thread.workspace.branch === thread.name
+              ? []
+              : [`  Branch           ${thread.workspace.branch}`]),
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,
             ...thread.approvals.map(
@@ -875,11 +909,11 @@ const resolveThread = (daemon: DaemonClient, thread: string, project: Option.Opt
 const renameCommand = Command.make("rename", {
   thread: threadArgument,
   name: Argument.String("new-name").pipe(Argument.withDescription("The new Thread name.")),
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Rename a Thread. The old name stops resolving at once; no redirect is kept.",
+    "Rename a Thread. The old name stops resolving at once; no redirect is kept. An isolated Thread's branch is renamed with it, in each repo, when the branch is its name, Regent made it, and it tracks no upstream; otherwise the branch keeps its name, and the output says so. Refused when the new name is taken as a branch.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -889,7 +923,16 @@ const renameCommand = Command.make("rename", {
           flags.json
             ? printJson(renamed)
             : Console.log(
-                `Renamed ${qualifiedName({ project: renamed.project, name: renamed.previousName })} to ${qualifiedName(renamed)} (${renamed.id}).`,
+                [
+                  `Renamed ${qualifiedName({ project: renamed.project, name: renamed.previousName })} to ${qualifiedName(renamed)} (${renamed.id}).`,
+                  ...(renamed.branch === undefined
+                    ? []
+                    : renamed.branch.renamed
+                      ? [
+                          `Its branch ${renamed.branch.from} is now ${renamed.branch.to}, in each repo.`,
+                        ]
+                      : [renamed.branch.reason]),
+                ].join(" "),
               ),
         ),
       ),
@@ -967,7 +1010,7 @@ const archiveCommand = Command.make("archive", {
     ),
     Flag.withDefault(false),
   ),
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1020,7 +1063,7 @@ const settleCommand = Command.make("settle", {
     ),
     Flag.withDefault(false),
   ),
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1046,7 +1089,7 @@ const settleCommand = Command.make("settle", {
 
 const unsettleCommand = Command.make("unsettle", {
   thread: threadArgument,
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1072,7 +1115,7 @@ const unsettleCommand = Command.make("unsettle", {
 
 const unarchiveCommand = Command.make("unarchive", {
   thread: threadArgument,
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1108,7 +1151,7 @@ const stopCommand = Command.make("stop", {
     Flag.withDescription("Why. The stopped Threads and their requesters are told."),
     Flag.optional,
   ),
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1144,7 +1187,7 @@ const setCommand = Command.make("set", {
     Flag.withDescription("The new permission mode. pi records it but does not enforce it."),
     Flag.optional,
   ),
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1251,7 +1294,7 @@ const attachCommand = Command.make("attach", {
     ),
     Flag.optional,
   ),
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1313,7 +1356,7 @@ const detachCommand = Command.make("detach", {
     ),
     Flag.withDefault(false),
   ),
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1357,7 +1400,7 @@ const sendCommand = Command.make("send", {
     ),
     Flag.optional,
   ),
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1535,7 +1578,7 @@ export const formatPeek = (
 
 const peekCommand = Command.make("peek", {
   thread: threadArgument,
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1566,7 +1609,7 @@ const budgetCommand = Command.make("budget", {
     ),
     Flag.withDefault(false),
   ),
-  project: projectFlag,
+  project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
@@ -1850,7 +1893,7 @@ const delegateCommand = Command.make("delegate", {
             ? null
             : Option.isNone(flags.parent)
               ? undefined
-              : yield* threadRef(flags.parent.value, flags.project),
+              : yield* threadIn(flags.parent.value, flags.project),
           ...(reply === undefined ? {} : { reply: reply.reply }),
           task,
           targets,
@@ -2074,7 +2117,7 @@ const answerCommand = Command.make("answer", {
 
 const workspaceRmCommand = Command.make("rm", {
   thread: threadArgument,
-  project: projectFlag,
+  project: goneProjectFlag,
   force: Flag.Boolean("force").pipe(
     Flag.withDescription(
       "Remove it even with uncommitted files, which are lost. Its branch is kept, merged or not. Off by default.",

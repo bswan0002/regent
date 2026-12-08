@@ -19,7 +19,6 @@ regent budget [flags] <thread>
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--reset` |  | Reset the Wake budget to full and deliver the Messages it held, as messaging the Thread does. Off by default. |
-| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

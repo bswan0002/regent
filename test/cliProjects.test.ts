@@ -148,7 +148,7 @@ describe("regent project rm", () => {
         code: 1,
         stdout: "",
         stderr:
-          "regent: Project demo has 2 Threads that aren't archived: lead, aide. Archive them first, with `regent archive <thread> --project demo`.\n",
+          "regent: Project demo has 2 Threads that aren't archived: lead, aide. Archive them first, with `regent archive demo:<thread>`.\n",
       });
       yield* json(["archive", "lead"], at);
       yield* json(["archive", "aide"], at);

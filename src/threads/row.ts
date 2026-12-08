@@ -45,6 +45,8 @@ export interface ThreadRow {
   readonly pending_note: string | null;
   readonly workspace_provider: string | null;
   readonly workspace_branch: string | null;
+  /** 1 when Regent made the branch (#780), so `regent rename` may rename it; 0 when adopted or unknown. */
+  readonly workspace_branch_made: number;
   readonly workspace_state: WorkspaceState | null;
   readonly workspace_checkouts: string | null;
   readonly workspace_reason: string | null;

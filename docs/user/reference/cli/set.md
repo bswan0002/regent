@@ -20,7 +20,6 @@ regent set [flags] <thread>
 | --- | --- | --- |
 | `--model` | `string` | The new model. |
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | The new permission mode. pi records it but does not enforce it. |
-| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

@@ -22,7 +22,6 @@ regent attach [flags] <thread>
 | `--dry-run` |  | Print the layout request an attach would send now, origin included, and the layout that would get it, without attaching. Off by default. |
 | `--rex-block` | `string` | The Rex block the attach is asked from (its origin), which the layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |
 | `--focus` |  | Whether the layout takes focus, and whether an already attached Thread's TUI is focused. --no-focus leaves the focus where it is. Defaults to --focus in your shell and --no-focus in an agent's or a hook's. |
-| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

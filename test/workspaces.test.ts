@@ -214,6 +214,11 @@ describe("git-worktree", () => {
           state: "creating",
         });
         expect(started.workspace.note).toContain("the project's HEAD commit");
+        // The Thread takes the suffixed name too, so its name and branch stay equal (#780).
+        expect(started.thread.name).toBe("impl-2");
+        expect(started.workspace.note).toContain(
+          "Branch impl was taken, so the Thread is named impl-2, as its branch is.",
+        );
         expect(settled).toMatchObject({ state: "ready", branch: "impl-2" });
         expect(settled.path).toBe(
           NodePath.join(real(NodePath.dirname(fixture.alpha)), "alpha.impl-2"),
@@ -323,6 +328,110 @@ describe("git-worktree", () => {
       for (const repo of ["api", "web"]) {
         expect(branches(NodePath.join(fixture.alpha, repo))).toEqual(["main"]);
       }
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a Thread's name and its branch stay equal (#780)", () => {
+  it.effect("regent new on a taken branch names the Thread as its suffixed branch", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        git: true,
+        roles: { griller: 'isolation = "isolated"\n' },
+      });
+      gitIn(fixture.alpha, "branch", "fix");
+      gitIn(fixture.alpha, "branch", "griller-1");
+      const { run } = makeCli(fixture.world);
+      const made = yield* run([
+        "new",
+        "--project",
+        "alpha",
+        "--name",
+        "fix",
+        "--isolation",
+        "isolated",
+      ]);
+      expect(made.stderr).toBe("");
+      expect(made.stdout).toContain("alpha:fix-2");
+      expect(made.stdout).toContain("(isolated, branch fix-2)");
+      expect((yield* fixture.regent.show("fix-2")).workspace.branch).toBe("fix-2");
+      // A generated name moves to the next free counter, and skips a live Thread's name.
+      yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "griller-2" });
+      expect((yield* run(["new", "--project", "alpha", "--role", "griller"])).stderr).toBe("");
+      expect((yield* fixture.regent.show("griller-3")).workspace.branch).toBe("griller-3");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rename renames a branch Regent made in every repo, and archive then finds it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ git: { repos: ["api", "web"] } });
+      const { settled } = yield* delegateIsolated(fixture, { name: "fix" });
+      const { run } = makeCli(fixture.world);
+      const renamed = yield* run(["rename", "alpha:fix", "login"]);
+      expect(renamed.stderr).toBe("");
+      expect(renamed.stdout).toContain("Its branch fix is now login, in each repo.");
+      yield* fixture.world.drain();
+      for (const repo of ["api", "web"]) {
+        expect(branches(NodePath.join(fixture.alpha, repo))).toEqual(["login", "main"]);
+        expect(gitIn(NodePath.join(settled.path, repo), "branch", "--show-current")).toBe("login");
+      }
+      const shown = yield* fixture.regent.show("login");
+      expect(shown.workspace.branch).toBe("login");
+      expect((yield* run(["show", "alpha:login"])).stdout).not.toContain("Branch ");
+
+      // Merged in api only: archive keeps it for branch login, and workspace rm deletes that
+      // branch where it is merged.
+      commitFile(NodePath.join(settled.path, "web"), "feature.txt", "feature\n");
+      yield* fixture.world.regent.archive(settled.threadId);
+      const kept = yield* fixture.regent.settled(settled.threadId);
+      expect(kept.reason).toContain("its branch login is neither merged nor pushed");
+      yield* fixture.regent.removeWorkspace(settled.threadId);
+      expect((yield* fixture.regent.settled(settled.threadId)).state).toBe("removed");
+      expect(branches(NodePath.join(fixture.alpha, "api"))).toEqual(["main"]);
+      expect(branches(NodePath.join(fixture.alpha, "web"))).toContain("login");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rename keeps a pushed or adopted branch, says so, and show lists it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ git: true });
+      const remote = NodePath.join(NodePath.dirname(fixture.alpha), "remote.git");
+      gitIn(NodePath.dirname(fixture.alpha), "init", "-q", "--bare", remote);
+      gitIn(fixture.alpha, "remote", "add", "origin", remote);
+      const pushed = yield* delegateIsolated(fixture, { name: "fix" });
+      gitIn(pushed.settled.path, "push", "-q", "-u", "origin", "fix");
+      gitIn(fixture.alpha, "branch", "feat/x");
+      yield* delegateIsolated(fixture, { name: "adopt", branch: "feat/x" });
+      const { run } = makeCli(fixture.world);
+
+      const kept = yield* run(["rename", "alpha:fix", "login"]);
+      expect(kept.stderr).toBe("");
+      expect(kept.stdout).toContain(
+        `It keeps branch fix, which tracks an upstream in ${real(fixture.alpha)}: rename that branch yourself.`,
+      );
+      const adopted = yield* run(["rename", "alpha:adopt", "other"]);
+      expect(adopted.stdout).toContain("It keeps branch feat/x, which is not its name.");
+      yield* fixture.world.drain();
+      expect(branches(fixture.alpha)).toEqual(["feat/x", "fix", "main"]);
+      expect((yield* run(["show", "alpha:login"])).stdout).toContain("  Branch           fix\n");
+      expect((yield* fixture.regent.show("other")).workspace.branch).toBe("feat/x");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rename refuses a name taken as a branch, and --project names the address", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ git: true });
+      yield* delegateIsolated(fixture, { name: "fix" });
+      gitIn(fixture.alpha, "branch", "login");
+      const { run } = makeCli(fixture.world);
+      const taken = yield* run(["rename", "alpha:fix", "login"]);
+      expect(taken.code).not.toBe(0);
+      expect(taken.stderr).toContain(`Branch login already exists in ${real(fixture.alpha)}.`);
+      expect((yield* fixture.regent.show("fix")).name).toBe("fix");
+
+      const gone = yield* run(["rename", "--project", "alpha", "fix", "other"]);
+      expect(gone.code).not.toBe(0);
+      expect(gone.stderr).toContain("Address the Thread as alpha:fix.");
     }).pipe(Effect.scoped),
   );
 });
@@ -1083,7 +1192,7 @@ describe("cleanup races and checks", () => {
       const file = NodePath.join(fixture.world.configDir, "projects", "alpha.toml");
 
       expect((yield* run(["project", "rm", "alpha"])).stderr).toBe(
-        `regent: Archived impl of project alpha kept an isolated workspace that only ${file}'s remove command can remove. Remove it first, with \`regent workspace rm <thread> --project alpha\`.\n`,
+        `regent: Archived impl of project alpha kept an isolated workspace that only ${file}'s remove command can remove. Remove it first, with \`regent workspace rm alpha:<thread>\`.\n`,
       );
       expect(NodeFS.existsSync(file)).toBe(true);
     }).pipe(Effect.scoped),

@@ -141,7 +141,8 @@ const checkoutPathsFor = (projectRoot: string, repos: ReadonlyArray<string>, bra
 
 /**
  * Plans an isolated workspace: its branch; each repo's start commit; and its path. The branch is
- * the Thread's name, with `-2`, `-3`… on collision (#750). An explicit `branch` is never suffixed:
+ * the Thread's name, with `-2`, `-3`… on collision (#750), and the Thread takes the suffixed name
+ * too (#780), so the plan's `thread` is the name the Thread gets. An explicit `branch` is never suffixed:
  * one that exists is checked out, or adopted where linked worktrees already have it (#756), and
  * refused when another Thread or a repo's main checkout holds it.
  * Synchronous git reads only, so a decider may call it.
@@ -150,6 +151,13 @@ export const planWorkspace = (input: {
   readonly project: Config.Project;
   readonly settings: Exclude<WorkspaceSettings, { readonly provider: "shared" }>;
   readonly thread: string;
+  /**
+   * The name to try after `thread` collides (#780), for `attempt` 2 and up: `thread-<attempt>` by
+   * default. A generated name such as `worker-3` passes the next counter instead.
+   */
+  readonly nameAt?: (attempt: number) => string;
+  /** Names a suffixed Thread may not take: live Threads' in its project, and this command's others. */
+  readonly takenNames?: (name: string) => boolean;
   /** The branch asked for with `--branch`, when it differs from the Thread's name. */
   readonly branch?: string | undefined;
   /** The creator's checkout of each repo, in `project.repos` order: its HEAD is the base. */
@@ -180,7 +188,11 @@ export const planWorkspace = (input: {
     bases.push(commit);
   }
   const branchNames = repos.map(localBranches);
-  const planFor = (branch: string, branchExists: boolean): WorkspacePlan => {
+  const planFor = (
+    branch: string,
+    branchExists: boolean,
+    thread: string = input.thread,
+  ): WorkspacePlan => {
     const { path, checkoutPaths } = checkoutPathsFor(project.root, repos, branch);
     return {
       provider: settings.provider,
@@ -190,7 +202,7 @@ export const planWorkspace = (input: {
       base: settings.base ?? bases.join("\n"),
       branch,
       ...(branchExists ? { branchExists: true } : {}),
-      thread: input.thread,
+      thread,
       suggestedPath: path,
       checkoutPaths,
       ...(settings.provider === "command"
@@ -204,17 +216,22 @@ export const planWorkspace = (input: {
   if (input.branch !== undefined)
     return planExplicitBranch(input, input.branch, branchNames, planFor);
   const stem = input.thread;
+  const nameAt = input.nameAt ?? ((attempt: number) => `${stem}-${attempt}`);
   for (let attempt = 1; attempt <= BRANCH_NAME_ATTEMPTS; attempt++) {
-    const branch = attempt === 1 ? stem : `${stem}-${attempt}`;
+    // The Thread's own name was checked free when it was planned; a suffixed one is checked here.
+    const branch = attempt === 1 ? stem : nameAt(attempt);
+    if (attempt > 1 && input.takenNames?.(branch) === true) continue;
     const taken =
       branchNames.some((names) => names.some((existing) => collides(existing, branch))) ||
       input.claimedBranches.some((existing) => collides(existing, branch));
     if (taken) continue;
-    const plan = planFor(branch, false);
+    const plan = planFor(branch, false, branch);
     if (settings.provider === "git-worktree" && occupied(plan.suggestedPath)) continue;
     return { plan };
   }
-  return { problem: `No branch name based on "${stem}" is free in every repo.` };
+  return {
+    problem: `No name based on "${stem}" is free as both a Thread name and a branch in every repo.`,
+  };
 };
 
 /**
@@ -299,6 +316,54 @@ const planExplicitBranch = (
   }
   return { plan };
 };
+
+/**
+ * Why a workspace branch cannot be renamed to `to` (#780), or undefined when it can: `to` is taken,
+ * or cannot sit beside a branch, in one of `repos`. The branch being renamed, `from`, does not count.
+ */
+export const branchRenameProblem = (
+  repos: ReadonlyArray<string>,
+  from: string,
+  to: string,
+): string | undefined => {
+  for (const repo of repos) {
+    const clash = localBranches(repo).find(
+      (existing) => existing !== from && collides(existing, to),
+    );
+    if (clash === undefined) continue;
+    return clash === to
+      ? `Branch ${to} already exists in ${repo}.`
+      : `Branch ${to} cannot be made in ${repo}: git cannot hold it beside branch ${clash}.`;
+  }
+  return undefined;
+};
+
+/** The repos among `repos` where `branch` has an upstream: it was pushed or set to track one. */
+export const reposWithUpstream = (repos: ReadonlyArray<string>, branch: string) =>
+  repos.filter(
+    (repo) =>
+      (gitRead(repo, ["for-each-ref", "--format=%(upstream)", `refs/heads/${branch}`]) ?? "") !==
+      "",
+  );
+
+/**
+ * Renames a workspace's branch in each repo (#780), as `git branch -m`, which moves every worktree
+ * on it too. Replay-safe: a repo where `to` exists and `from` does not is done already.
+ */
+export const renameBranch = Effect.fn("providers.renameBranch")(function* (input: {
+  readonly repos: ReadonlyArray<string>;
+  readonly from: string;
+  readonly to: string;
+  readonly timeoutMs?: number;
+}) {
+  const timeoutMs = input.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
+  const has = (repo: string, branch: string) =>
+    gitRead(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]) !== undefined;
+  for (const repo of input.repos) {
+    if (!has(repo, input.from) && has(repo, input.to)) continue;
+    yield* git(repo, ["branch", "-m", input.from, input.to], timeoutMs);
+  }
+});
 
 /** Each repo's worktree on `branch`, or undefined where it has none. */
 const worktreesOn = (repos: ReadonlyArray<string>, branch: string, timeoutMs: number) =>

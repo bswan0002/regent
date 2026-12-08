@@ -596,7 +596,24 @@ export const ThreadRename = commandOperation(THREAD_RENAME, {
     /** An agent's credentials, when an agent asks. */
     from: Schema.optionalKey(AgentCredentials),
   }),
-  result: Schema.Struct({ ...threadViewFields, previousName: Schema.String }),
+  result: Schema.Struct({
+    ...threadViewFields,
+    previousName: Schema.String,
+    /**
+     * What became of its isolated workspace's branch (#780): renamed with it, or kept, and why.
+     * Absent when it has no branch of its own, or the name did not change.
+     */
+    branch: Schema.optionalKey(
+      Schema.Union([
+        Schema.Struct({ renamed: Schema.Literal(true), from: Schema.String, to: Schema.String }),
+        Schema.Struct({
+          renamed: Schema.Literal(false),
+          name: Schema.String,
+          reason: Schema.String,
+        }),
+      ]),
+    ),
+  }),
 });
 
 export const SetResult = Schema.Struct({

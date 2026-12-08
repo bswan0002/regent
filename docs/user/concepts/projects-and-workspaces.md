@@ -12,7 +12,7 @@ Rename a project with `regent project rename`, which moves its Threads too: they
 
 ## Regent finds the project from where you are
 
-Commands that act on a Thread take `--project`. Without it, Regent uses the project whose root or repo holds your current directory. A git worktree of a repo, such as an isolated workspace, counts as that repo's. When projects nest, the deepest one wins. Agents never need it.
+A bare Thread name means a Thread of the project whose root or repo holds your current directory. Address one in another project as `project:name`. A git worktree of a repo, such as an isolated workspace, counts as that repo's. When projects nest, the deepest one wins. Agents never need it.
 
 ## Threads outside any project
 
@@ -29,7 +29,7 @@ Regent never recreates a missing directory: the Thread waits for it, with an [at
 A Thread gets one of two workspaces:
 
 - **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory for a Thread with no parent, where each sees the other's changes at once. Run from another worktree of the project without `--project`, `regent new` refuses a shared Thread.
-- **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's. The branch is the Thread's name, such as `feat/login`, with `-2` added if that's taken. `--branch` checks out a branch you name instead, including one that already exists. A worktree already on that branch becomes the Thread's workspace.
+- **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's. The branch is the Thread's name, such as `feat/login`. If that branch is taken, both get `-2`. Renaming the Thread renames a branch Regent made that you haven't pushed; `regent show` lists a branch that differs from the name. `--branch` checks out a branch you name instead, including one that already exists. A worktree already on that branch becomes the Thread's workspace.
 
 The Thread's role chooses. `--isolation` on `regent new` or `regent delegate` overrides it, as far as the role allows an agent to. The built-in `general` role shares.
 
@@ -51,7 +51,7 @@ Archiving a Thread removes its isolated workspace only if nothing would be lost:
 
 | To                                     | Run                                                 |
 | -------------------------------------- | --------------------------------------------------- |
-| Act on a project from anywhere         | `regent <command> --project <name>`                 |
+| Act on a Thread from anywhere          | `regent <command> <project>:<name>`                 |
 | Rename a project and move its Threads  | `regent project rename <name> <new-name>`           |
 | Remove a project once it's archived    | `regent project rm <name>`                          |
 | Give a child its own workspace         | `regent delegate --isolation isolated <task>`       |

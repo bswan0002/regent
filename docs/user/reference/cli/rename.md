@@ -2,7 +2,7 @@
 
 # regent rename
 
-Rename a Thread. The old name stops resolving at once; no redirect is kept.
+Rename a Thread. The old name stops resolving at once; no redirect is kept. An isolated Thread's branch is renamed with it, in each repo, when the branch is its name, Regent made it, and it tracks no upstream; otherwise the branch keeps its name, and the output says so. Refused when the new name is taken as a branch.
 
 ```sh
 regent rename [flags] <thread> <new-name>
@@ -19,7 +19,6 @@ regent rename [flags] <thread> <new-name>
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).
