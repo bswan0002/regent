@@ -1387,6 +1387,25 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("switches to the tab clicked in the header", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { thread } = yield* fixture.idleThread;
+      const tui = yield* renderTui(fixture.world, { columns: 60 });
+      yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
+      const tabColumn = (label: string) => tui.lines()[0]!.indexOf(label) + 2;
+
+      yield* tui.click(1, tabColumn("Inbox"));
+      yield* tui.renders("the Inbox", () => tui.text().includes("Nothing needs you."));
+      expect(tui.row(thread.name)).toBeUndefined();
+
+      yield* tui.click(1, tabColumn("Fleet"));
+      yield* tui.renders("the Fleet", () => tui.row(thread.name) !== undefined);
+      expect(tui.text()).not.toContain("Nothing needs you.");
+      expect(fixture.world.layout.opens).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("collapses and expands a project when its header is clicked", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
@@ -1581,7 +1600,7 @@ describe("regent tui", () => {
 
       const tui = yield* renderTui(world, { columns: 140 });
       yield* tui.renders("a's waits in its pane", () => tui.text().includes("gh run watch"));
-      expect(tui.text()).toMatch(/WAITS {2}c cancels the oldest/);
+      expect(tui.text()).toMatch(/Waits {2}c cancels the oldest/);
       expect(tui.text()).toMatch(/◐ gh pr checks 12 --watch · \d+[smhd] of 2h 0m/);
       expect(tui.footer()).toMatch(/c cancel/);
 
@@ -1592,7 +1611,7 @@ describe("regent tui", () => {
       yield* world.drain();
       expect(world.waits.kills.map((kill) => kill.waitId)).toEqual([first]);
       yield* tui.renders("only the second wait left", () =>
-        tui.text().includes("WAITS  c to cancel"),
+        tui.text().includes("Waits  c to cancel"),
       );
       expect(tui.text()).not.toContain("gh pr checks 12");
       expect((yield* world.regent.show(a.id)).waits?.map((wait) => wait.id)).toEqual([second]);

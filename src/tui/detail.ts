@@ -11,7 +11,7 @@ import { projectHeading } from "../threads/vocabulary.ts";
 import { commandLine, durationText } from "../waits/waits.ts";
 import type { FleetSelected } from "./bindings.ts";
 import { attachStatusOf, type FleetThread, type SettledRow } from "./fleetModel.ts";
-import { clipLine, flat, type Line, seg, wrapLine } from "./line.ts";
+import { cells, clipLine, clipMiddle, flat, type Line, seg, wrapLine } from "./line.ts";
 import { SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 
 const PANE_FROM = 120;
@@ -185,6 +185,65 @@ const FULL: PaneForm = {
 };
 const COMPACT: PaneForm = { ...FULL, request: 1, item: 1, gaps: false };
 
+/** Shells and runtimes that run a script named after them, so the script is what a wait is on. */
+const INTERPRETERS = new Set([
+  "sh",
+  "bash",
+  "zsh",
+  "dash",
+  "fish",
+  "node",
+  "bun",
+  "deno",
+  "python",
+  "python3",
+  "ruby",
+  "perl",
+]);
+
+const baseName = (word: string) => word.replace(/\/+$/u, "").split("/").at(-1) || word;
+
+/**
+ * What a wait is on, as its pane line names it: `land.sh 764` for `sh /abs/path/land.sh 764`, the
+ * script of `sh -c "<script>"` with its first word's directory dropped, or the program's basename
+ * and its arguments.
+ */
+export const waitLabel = (argv: ReadonlyArray<string>): string => {
+  const [program, ...rest] = argv;
+  if (program === undefined) return "";
+  if (INTERPRETERS.has(baseName(program))) {
+    let at = 0;
+    for (; at < rest.length && rest[at]!.startsWith("-"); at++) {
+      const script = rest[at + 1];
+      if (/^-[a-z]*c$/u.test(rest[at]!) && script !== undefined) {
+        return script
+          .trim()
+          .replaceAll(/\s+/gu, " ")
+          .replace(/^\S*\//u, "");
+      }
+    }
+    const script = rest[at];
+    if (script !== undefined) return commandLine([baseName(script), ...rest.slice(at + 1)]);
+  }
+  return commandLine([baseName(program), ...rest]);
+};
+
+/** A wait's line: its glyph, what it is on, then its age and timeout, which a long command never hides. */
+const waitLine = (
+  wait: NonNullable<FleetThread["waits"]>[number],
+  now: number,
+  room: number,
+): Line => {
+  const glyph = `${STATE_GLYPHS.waiting} `;
+  const age = ` · ${ageOf(wait.startedAt, now)}${wait.timeoutMs === null ? "" : ` of ${durationText(wait.timeoutMs)}`}`;
+  const label = clipMiddle(waitLabel(wait.command), room - cells(glyph) - cells(age));
+  return clipLine(
+    [seg(glyph, STATE_ROLES.waiting), ...(label === "" ? [] : [seg(label)]), seg(age, "muted")],
+    room,
+    { ellipsis: true },
+  );
+};
+
 const threadPane = (
   thread: FleetThread,
   context: DetailContext,
@@ -202,7 +261,7 @@ const threadPane = (
       : [
           ...wrap(
             [
-              ...heading("REQUEST"),
+              ...heading("Request"),
               seg(
                 `  from ${requesterOf(served.requester)} · ${ageOf(served.openedAt, context.now)}`,
                 "muted",
@@ -219,7 +278,7 @@ const threadPane = (
       : [
           ...gap,
           [
-            seg("NEEDS YOU", "warn", true),
+            seg("Needs You", "warn", true),
             seg("  "),
             seg("i", "accent", true),
             seg(" to act", "muted"),
@@ -243,24 +302,12 @@ const threadPane = (
       : [
           ...gap,
           [
-            ...heading("WAITS"),
+            ...heading("Waits"),
             seg("  "),
             seg("c", "accent", true),
             seg(waits.length === 1 ? " to cancel" : " cancels the oldest", "muted"),
           ],
-          ...waits.flatMap((wait) =>
-            wrap(
-              [
-                seg(`${STATE_GLYPHS.waiting} `, STATE_ROLES.waiting),
-                seg(commandLine(wait.command)),
-                seg(
-                  ` · ${ageOf(wait.startedAt, context.now)}${wait.timeoutMs === null ? "" : ` of ${durationText(wait.timeoutMs)}`}`,
-                  "muted",
-                ),
-              ],
-              1,
-            ),
-          ),
+          ...waits.map((wait) => waitLine(wait, context.now, room)),
         ];
   return [
     ...wrap(nameLine(thread), 1),
@@ -273,7 +320,7 @@ const threadPane = (
     ...gap,
     ...wrap(
       [
-        ...heading("UNDELIVERED"),
+        ...heading("Undelivered"),
         seg(
           `  ${plural(thread.inboxCount, "Message")} to it · wake ${thread.wakeBudgetLeft}/${thread.wakeBudget}`,
           "muted",

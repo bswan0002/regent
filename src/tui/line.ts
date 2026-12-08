@@ -60,6 +60,27 @@ const clipText = (text: string, width: number) => {
   return kept;
 };
 
+/**
+ * Plain text cut to at most `width` cells by dropping its middle for `…`, so both ends still
+ * show: a command's program and its last argument.
+ */
+export const clipMiddle = (text: string, width: number): string => {
+  if (stringWidth(text) <= width) return text;
+  if (width <= 0) return "";
+  const parts = [...graphemes.segment(text)].map(({ segment }) => segment);
+  const room = width - 1;
+  const head = clipText(text, Math.ceil(room / 2));
+  let tail = "";
+  let used = 0;
+  for (const part of parts.toReversed()) {
+    const size = stringWidth(part);
+    if (used + size > Math.floor(room / 2)) break;
+    tail = part + tail;
+    used += size;
+  }
+  return `${head}…${tail}`;
+};
+
 export interface ClipOptions {
   /** End a clipped line in `…`, styled as the character before it. */
   readonly ellipsis?: boolean;

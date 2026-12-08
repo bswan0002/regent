@@ -74,8 +74,16 @@ const GAP = 3;
 /** The cells kept free after the tallies, as the line's leading space keeps one before `Regent`. */
 const MARGIN = 1;
 
-const tab = (label: string, active: boolean): Line =>
-  active ? [{ text: label, role: "accent", bold: true, underline: true }] : [seg(label, "muted")];
+/** Each tab's segment, to its view, so a click finds a tab by what is drawn, not by its text. */
+const TABS = new WeakMap<object, HeaderView>();
+
+const tab = (view: HeaderView, label: string, active: boolean): Line => {
+  const part = active
+    ? { text: label, role: "accent" as const, bold: true, underline: true }
+    : seg(label, "muted");
+  TABS.set(part, view);
+  return [part];
+};
 
 /** The header's line, fitted to `width` cells: its groups whole, the tallies at the right margin. */
 export const headerLine = (model: HeaderModel, width: number): Line => {
@@ -88,9 +96,9 @@ export const headerLine = (model: HeaderModel, width: number): Line => {
   const archived: Line = model.archived ? [seg(" +archived", "muted")] : [];
   const tabs: Line = [
     seg("   "),
-    ...tab("Fleet", model.view === "fleet"),
+    ...tab("fleet", "Fleet", model.view === "fleet"),
     seg("  "),
-    ...tab("Inbox", model.view === "inbox"),
+    ...tab("inbox", "Inbox", model.view === "inbox"),
     ...(model.inbox === 0 ? [] : [seg(` ${model.inbox}`, "warn", true)]),
   ];
   const lefts: ReadonlyArray<Line> = [
@@ -113,6 +121,17 @@ export const headerLine = (model: HeaderModel, width: number): Line => {
     if (cells(left) <= width) return left;
   }
   return clipLine(brand, width, { ellipsis: true });
+};
+
+/** The tab at a 1-based column of the header's line fitted to `width`, or null off the tabs. */
+export const tabAt = (model: HeaderModel, width: number, column: number): HeaderView | null => {
+  let start = 1;
+  for (const part of headerLine(model, width)) {
+    const end = start + cells(part.text);
+    if (column >= start && column < end) return TABS.get(part) ?? null;
+    start = end;
+  }
+  return null;
 };
 
 export interface HeaderProps extends HeaderModel {
