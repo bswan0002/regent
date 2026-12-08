@@ -1120,6 +1120,26 @@ const attachmentsShowInApps = Effect.gen(function* () {
   yield* sql`ALTER TABLE attachments ADD COLUMN show_in_apps INTEGER NOT NULL DEFAULT 0`;
 });
 
+/**
+ * Pull requests on isolated workspaces (#792): each workspace owner's verified association with a
+ * pull request, and its last successful state, so a badge outlives a restart or an offline read.
+ */
+const pullRequests = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+    CREATE TABLE pull_requests (
+      thread_id TEXT NOT NULL,
+      host TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('open', 'draft', 'merged', 'closed')),
+      url TEXT NOT NULL,
+      synced_at INTEGER NOT NULL,
+      PRIMARY KEY (thread_id, host, repo, number)
+    )
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1164,4 +1184,5 @@ export const migrations = {
   "41_workspace_branch_made": workspaceBranchMade,
   "42_attachments_layout": attachmentsLayout,
   "43_attachments_show_in_apps": attachmentsShowInApps,
+  "44_pull_requests": pullRequests,
 };

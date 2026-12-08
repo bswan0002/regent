@@ -11,7 +11,17 @@ import { projectHeading } from "../threads/vocabulary.ts";
 import { commandLine, durationText } from "../waits/waits.ts";
 import type { FleetSelected } from "./bindings.ts";
 import { attachStatusOf, type FleetThread, type SettledRow } from "./fleetModel.ts";
-import { cells, clipLine, clipMiddle, flat, type Line, seg, wrapLine } from "./line.ts";
+import {
+  breakingWords,
+  cells,
+  clipLine,
+  clipMiddle,
+  flat,
+  type Line,
+  seg,
+  wrapLine,
+} from "./line.ts";
+import { type GlyphStyle, numberSeg, PR_GLYPHS, PR_ROLES } from "./pullRequestBadge.ts";
 import { SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 
 const PANE_FROM = 120;
@@ -69,6 +79,8 @@ export interface DetailContext {
   readonly attention: ReadonlyArray<AttentionItemView>;
   /** The fleet's Threads, for a fold's parent's name. */
   readonly threads: ReadonlyArray<FleetThread>;
+  /** How a pull request's state is drawn. Defaults to its Nerd Font glyph. */
+  readonly glyphs?: GlyphStyle;
 }
 
 const STATE_WORDS: Readonly<Record<TurnState, string>> = {
@@ -285,6 +297,32 @@ const threadPane = (
             ? wrap([seg(`+${items.length - form.items} more`, "muted")], 1)
             : []),
         ];
+  const pulls = thread.pullRequests ?? [];
+  const pullRequests: ReadonlyArray<Line> =
+    pulls.length === 0
+      ? []
+      : [
+          ...gap,
+          heading("Pull requests"),
+          ...pulls.flatMap((pull) => [
+            ...wrap(
+              [
+                seg(PR_GLYPHS[context.glyphs ?? "nerd"][pull.state], PR_ROLES[pull.state]),
+                seg(` ${pull.repo} `),
+                numberSeg(pull, PR_ROLES[pull.state]),
+                seg(` ${pull.state}`, PR_ROLES[pull.state]),
+              ],
+              2,
+              [seg("  ")],
+            ),
+            // The whole URL, broken across lines rather than cut: the fallback for a link that
+            // can't be clicked.
+            ...wrapLine(
+              breakingWords([{ ...numberSeg(pull, "muted"), text: pull.url }], room - 2),
+              room - 2,
+            ).map((line) => [seg("  "), ...line]),
+          ]),
+        ];
   const waits = thread.waits ?? [];
   const waiting: ReadonlyArray<Line> =
     waits.length === 0
@@ -303,6 +341,7 @@ const threadPane = (
     ...wrap(nameLine(thread), 1),
     ...wrap([seg(joined([thread.role, thread.harness, thread.model]), "muted")], 1),
     ...wrap([...attachOf(thread), ...(branch === null ? [] : [seg(`  ⎇ ${branch}`, "muted")])], 1),
+    ...pullRequests,
     ...gap,
     ...request,
     ...needs,

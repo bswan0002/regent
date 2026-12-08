@@ -100,6 +100,7 @@ describe("the test world", () => {
         "hooks",
         "waits",
         "projects",
+        "pull-requests",
       ]);
       expect(yield* namesOf(world.modules)).toEqual(production);
     }).pipe(Effect.scoped),

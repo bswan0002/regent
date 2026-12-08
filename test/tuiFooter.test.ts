@@ -142,7 +142,8 @@ describe("the footer", () => {
 
 /**
  * The spec's frames, with `r` (#549), which reconnects only while the Daemon is lost, and the
- * Inbox's `a` (#547), which shows the Messages you have read, and ◐ for a wait as well as a Reply (#714).
+ * Inbox's `a` (#547), which shows the Messages you have read, ◐ for a wait as well as a Reply (#714), and
+ * a pull request's states (#792).
  */
 const HELP_80 = `
  ╭─ Keys ────────────────────────────────────────────────────────────────────╮
@@ -173,6 +174,10 @@ const HELP_80 = `
  │                                         !2 items in your inbox            │
  │                                         »  a Message to you               │
  │                                         ?  a question for you             │
+ │                                           pull request open              │
+ │                                           pull request draft             │
+ │                                           pull request merged            │
+ │                                           pull request closed            │
  ╰───────────────────────────────────────────────────────────────────────────╯
    ? or Esc closes`;
 
@@ -227,6 +232,10 @@ const HELP_48 = `
  │ !2 items in your inbox                     │
  │ »  a Message to you                        │
  │ ?  a question for you                      │
+ │   pull request open                       │
+ │   pull request draft                      │
+ │   pull request merged                     │
+ │   pull request closed                     │
  ╰────────────────────────────────────────────╯
    ? or Esc closes`;
 

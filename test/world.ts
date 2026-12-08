@@ -109,6 +109,8 @@ export interface WorldOptions {
    */
   readonly codexHome?: CodexHome;
   readonly workspaces?: DaemonPorts["workspaces"];
+  /** Where pull request badges read GitHub (#792), such as a fake `gh`. Defaults to nowhere. */
+  readonly github?: DaemonPorts["github"];
   /** Reuse a root (config and projects) and state directory, to boot a second daemon on them. */
   readonly root?: string;
   readonly stateDir?: string;
@@ -270,6 +272,7 @@ export const makeWorld = (options: WorldOptions = {}) =>
       hooks: options.hookRunner ?? hooks.runner,
       waits: options.waitRunner ?? waits.runner,
       ...(options.workspaces === undefined ? {} : { workspaces: options.workspaces }),
+      ...(options.github === undefined ? {} : { github: options.github }),
     });
     const modules = [
       ...moduleList(options.instrument?.(composed) ?? composed),

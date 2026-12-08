@@ -894,6 +894,11 @@ const showCommand = Command.make("show", {
             thread.workspace.branch === thread.name
               ? []
               : [`  Branch           ${thread.workspace.branch}`]),
+            // Its isolated workspace's pull requests, with their last-known state (#792).
+            ...(thread.pullRequests ?? []).map(
+              (pull) =>
+                `  Pull request     ${pull.repo} #${pull.number} ${pull.state}  ${pull.url}`,
+            ),
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,
             ...thread.approvals.map(

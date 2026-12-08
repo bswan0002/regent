@@ -15,6 +15,11 @@ export interface Seg {
   readonly italic?: boolean;
   /** A role under the segment's own, such as the hover's tint on a header tab (#788). */
   readonly tint?: Role;
+  /**
+   * A URL the segment links to with OSC 8 (#792), so a terminal such as Rex opens it on Cmd-click.
+   * Only a checked URL: it is written into the escape as it is.
+   */
+  readonly link?: string;
 }
 
 export type Line = ReadonlyArray<Seg>;
@@ -32,6 +37,10 @@ export const cells = (text: string | Line): number =>
     : text.reduce((sum, { text: part }) => sum + stringWidth(part), 0);
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The text wrapped in an OSC 8 hyperlink to `url`, which takes no cells. */
+const hyperlink = (url: string, text: string): string =>
+  `\u001B]8;;${url}\u0007${text}\u001B]8;;\u0007`;
 
 /** CSI and OSC escape sequences, which `string-width` gives no cells. */
 const ESCAPE = /(\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\))/;
@@ -235,7 +244,7 @@ export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): 
           ...(part.underline === undefined ? {} : { underline: part.underline }),
           ...(part.italic === undefined ? {} : { italic: part.italic }),
         },
-        part.text,
+        part.link === undefined || part.text === "" ? part.text : hyperlink(part.link, part.text),
       ),
     ),
   );

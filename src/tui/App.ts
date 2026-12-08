@@ -86,6 +86,7 @@ import {
 } from "./menu.ts";
 import { useMouse } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
+import type { GlyphStyle } from "./pullRequestBadge.ts";
 import type { SettleStatus } from "./settle.ts";
 import type { PendingWait } from "../waits/operations.ts";
 import { DaemonLost, type Lost, lostLines, noticeLines } from "./states.ts";
@@ -154,6 +155,8 @@ export interface AppProps {
   readonly all: boolean;
   /** Epoch milliseconds, for the served Requests' ages. */
   readonly now: () => number;
+  /** How a pull request's state is drawn (#792): a Nerd Font glyph, or with `--ascii` a letter. */
+  readonly glyphs?: GlyphStyle;
   /** How often the ages refresh, in milliseconds; 0 never. */
   readonly refreshMs?: number;
   /** How long the fleet may lag an attach's reply, in milliseconds. */
@@ -216,6 +219,7 @@ export const App = ({
   home,
   all,
   now,
+  glyphs = "nerd",
   refreshMs = 5_000,
   openingGraceMs = 2_000,
 }: AppProps) => {
@@ -570,7 +574,10 @@ export const App = ({
     },
     scrollHelp: (by) =>
       setHelpOffset((offset) =>
-        Math.min(helpScrollMax(helpEntries(), columns, listHeight), Math.max(0, offset + by)),
+        Math.min(
+          helpScrollMax(helpEntries(), columns, listHeight, glyphs),
+          Math.max(0, offset + by),
+        ),
       ),
     nextNeedingYou: (by) => {
       const next = nextNeedingYou(
@@ -723,7 +730,12 @@ export const App = ({
         );
 
   // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
-  const detailContext = { now: clock, attention: fleet.attention, threads: fleet.threads };
+  const detailContext = {
+    now: clock,
+    attention: fleet.attention,
+    threads: fleet.threads,
+    glyphs,
+  };
   const itemContext = { now: clock, details, homeDir };
   const strip = inInbox
     ? currentItem === undefined
@@ -930,6 +942,7 @@ export const App = ({
         offset: helpOffset,
         height: listHeight,
         boxRef: list,
+        glyphs,
       })
     : inInbox
       ? h(ListBody, {
@@ -956,6 +969,7 @@ export const App = ({
           hovered: hovered?.kind === "line" ? hovered.key : null,
           columns: listWidth,
           now: clock,
+          glyphs,
           notice: noticeLines({ loaded: fleet.loaded, lost, rows: rows.length, project }),
           dimmed: lost !== null,
           listRef: list,

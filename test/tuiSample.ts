@@ -6,6 +6,7 @@ import * as DateTime from "effect/DateTime";
 import type { ApprovalView } from "../src/approvals/approvals.ts";
 import type { AttentionItemView } from "../src/attention/attention.ts";
 import type { HumanMessageView } from "../src/attention/operations.ts";
+import type { PullRequestView } from "../src/pullRequests/pullRequests.ts";
 import type { TurnState } from "../src/headless/readModel.ts";
 import type { RequestView } from "../src/requests/operations.ts";
 import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
@@ -41,6 +42,8 @@ export interface Fields {
   readonly settled?: boolean;
   /** Its directory: `/work/<name>` unless set. */
   readonly cwd?: string;
+  /** The pull requests on its isolated workspace's branch (#792). */
+  readonly pullRequests?: ReadonlyArray<PullRequestView>;
 }
 
 export const thread = (name: string, fields: Fields = {}): FleetThread =>
@@ -82,6 +85,7 @@ export const thread = (name: string, fields: Fields = {}): FleetThread =>
     createdAt: `2026-12-04T10:00:${String(created++).padStart(2, "0")}Z`,
     archivedAt: null,
     settledAt: fields.settled === true ? ago(1) : null,
+    ...(fields.pullRequests === undefined ? {} : { pullRequests: fields.pullRequests }),
   }) as unknown as FleetThread;
 
 export const item = (

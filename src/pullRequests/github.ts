@@ -1,0 +1,123 @@
+/**
+ * Reading GitHub for pull request badges (#792): `gh api`, non-interactive, through a short-lived
+ * read cache.
+ *
+ * The Daemon reads each base repository's open pull requests in one call, however many workspaces
+ * target it, and a stored pull request missing from that list by number. `gh` brings the user's
+ * own login and host settings; `GH_PROMPT_DISABLED` keeps it from ever asking, so a missing login
+ * is a failed read, not a prompt.
+ *
+ * Prior art: t3code's `PullRequestReadCache` (`apps/server/src/pullRequest/PullRequestReadCache.ts`,
+ * lines 117-136, commit 73c1866) keeps successful reads for 60 seconds and a failed one not at all
+ * (`timeToLive` is zero for a failure), and shares one read among concurrent callers. regent's
+ * cache does the same with `effect/Cache`, in memory only: the stored association and last-known
+ * state, which outlive a restart, are the Daemon's database's (`PullRequestsModule.ts`).
+ * Deviation: t3code reads GitHub over GraphQL with a token `gh` can supply; regent runs `gh api`
+ * against REST, which needs nothing beyond `gh` and its login.
+ */
+import * as Cache from "effect/Cache";
+import * as Duration from "effect/Duration";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Schema from "effect/Schema";
+import { run } from "../workspaces/git.ts";
+import { GitHubPull, type ReadResult, type RepoId } from "./pullRequests.ts";
+
+/** How long a successful read is kept; a failed one is not kept. t3code's figure. */
+const READ_TTL = Duration.seconds(60);
+/** How long one `gh api` call may run. */
+const GH_TIMEOUT_MS = 15_000;
+/** One page of open pull requests: GitHub's largest. A stored one past it is rechecked by number. */
+const PAGE = 100;
+
+export interface GitHubReader {
+  /** The base repository's open pull requests, drafts included, most recently updated first. */
+  readonly openPulls: (base: RepoId) => Effect.Effect<ReadResult<ReadonlyArray<GitHubPull>>>;
+  /** One pull request by number. */
+  readonly pull: (base: RepoId, number: number) => Effect.Effect<ReadResult<GitHubPull>>;
+}
+
+export interface GhOptions {
+  /** The `gh` to run. Tests put a fake on a path of their own. Defaults to `gh` on PATH. */
+  readonly gh?: string;
+  /** Extra environment, after the variables that keep `gh` from prompting. */
+  readonly env?: Readonly<Record<string, string>>;
+}
+
+/** Keeps `gh` from prompting, paging, colouring, or checking for its own updates. */
+const NON_INTERACTIVE: Readonly<Record<string, string>> = {
+  GH_PROMPT_DISABLED: "1",
+  GH_NO_UPDATE_NOTIFIER: "1",
+  GH_NO_EXTENSION_UPDATE_NOTIFIER: "1",
+  GH_SPINNER_DISABLED: "1",
+  GH_PAGER: "cat",
+  NO_COLOR: "1",
+};
+
+const decodePulls = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(GitHubPull)));
+const decodePull = Schema.decodeUnknownEffect(Schema.fromJsonString(GitHubPull));
+
+/** Why a read failed, in one line, from `gh`'s error or the decode's. */
+const reasonOf = (error: unknown) =>
+  (error instanceof Error ? error.message : String(error)).split("\n")[0]!.slice(0, 300);
+
+/** A reader that runs `gh api`. */
+export const ghReader = (options: GhOptions = {}): GitHubReader => {
+  const gh = options.gh ?? "gh";
+  const env = { ...NON_INTERACTIVE, ...options.env };
+  const api = (host: string, path: string) =>
+    run([gh, "api", "--hostname", host, path], {
+      cwd: "/",
+      env,
+      timeoutMs: GH_TIMEOUT_MS,
+      label: `gh api ${path}`,
+    }).pipe(Effect.map((result) => result.stdout));
+  const read = <A, E>(effect: Effect.Effect<A, E>): Effect.Effect<ReadResult<A>> =>
+    effect.pipe(
+      Effect.map((value): ReadResult<A> => ({ ok: true, value })),
+      Effect.catch((error) =>
+        Effect.succeed<ReadResult<A>>({ ok: false, reason: reasonOf(error) }),
+      ),
+    );
+  return {
+    openPulls: (base) =>
+      read(
+        api(base.host, `repos/${base.repo}/pulls?state=open&per_page=${PAGE}`).pipe(
+          Effect.flatMap(decodePulls),
+        ),
+      ),
+    pull: (base, number) =>
+      read(api(base.host, `repos/${base.repo}/pulls/${number}`).pipe(Effect.flatMap(decodePull))),
+  };
+};
+
+/**
+ * `reader` behind the read cache: each read by its repository and path, shared among concurrent
+ * callers, kept for `READ_TTL` when it succeeded and dropped at once when it failed.
+ */
+export const cachedReader = Effect.fn("github.cachedReader")(function* (reader: GitHubReader) {
+  const keep = (exit: Exit.Exit<ReadResult<unknown>>) =>
+    Exit.isSuccess(exit) && exit.value.ok ? READ_TTL : Duration.zero;
+  const lists = yield* Cache.makeWith((key: string) => reader.openPulls(repoOfKey(key)), {
+    capacity: 256,
+    timeToLive: keep,
+  });
+  const pulls = yield* Cache.makeWith(
+    (key: string) => {
+      const [repoKey, number] = key.split("#");
+      return reader.pull(repoOfKey(repoKey!), Number(number));
+    },
+    { capacity: 1024, timeToLive: keep },
+  );
+  return {
+    openPulls: (base) => Cache.get(lists, keyOfRepo(base)),
+    pull: (base, number) => Cache.get(pulls, `${keyOfRepo(base)}#${number}`),
+  } satisfies GitHubReader;
+});
+
+const keyOfRepo = (base: RepoId) => `${base.host}/${base.repo.toLowerCase()}`;
+
+const repoOfKey = (key: string): RepoId => {
+  const slash = key.indexOf("/");
+  return { host: key.slice(0, slash), repo: key.slice(slash + 1) };
+};

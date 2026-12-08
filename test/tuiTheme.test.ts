@@ -1,5 +1,5 @@
 /**
- * The TUI's theme (#542, #544): the theme module maps each role to an Ink style, and no other TUI module
+ * The TUI's theme (#542, #544, #792): the theme module maps each role to an Ink style, and no other TUI module
  * names a colour, so restyling the TUI changes `theme.ts` alone.
  */
 import { describe, expect, it } from "@effect/vitest";
@@ -29,6 +29,10 @@ describe("the TUI's theme", () => {
         "hover",
         "text",
         "warn",
+        "prOpen",
+        "prDraft",
+        "prMerged",
+        "prClosed",
       ].sort(),
     );
   });
@@ -47,6 +51,11 @@ describe("the TUI's theme", () => {
       // Fainter than the selection's, so both can show at once (#788).
       hover: { backgroundColor: "#23272e" },
       cursor: { inverse: true },
+      // A pull request's states (#792), as pi colours them: success, muted, purple, and error.
+      prOpen: { color: "greenBright" },
+      prDraft: { color: "gray" },
+      prMerged: { color: "magentaBright" },
+      prClosed: { color: "redBright" },
     });
   });
 
