@@ -84,7 +84,7 @@ export interface AttachmentRow {
   /** 1: the layout ran to its end, so its pane is open (#534). */
   readonly layout_opened: number;
   /**
-   * 1: a layout command opened the pane of a focused attach, so regent shows the TUI's block in
+   * 1: a layout command opens the pane of a focused attach, so regent shows the TUI's block in
    * each connected Rex app once the TUI starts (#783).
    */
   readonly show_in_apps: number;

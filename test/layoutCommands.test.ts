@@ -827,7 +827,6 @@ describe("regent attach --here", () => {
 });
 
 describe("a layout command's focused attach (#783)", () => {
-  /** Attaches through `layout`, plays its wrapper in `block`, and returns the blocks shown. */
   const attachThrough = (layoutName: string, focus: boolean | undefined) =>
     Effect.gen(function* () {
       const {

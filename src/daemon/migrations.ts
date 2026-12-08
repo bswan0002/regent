@@ -1112,7 +1112,7 @@ const attachmentsLayout = Effect.gen(function* () {
 });
 
 /**
- * A focused attach whose pane a layout command opened (#783): once its TUI starts, regent has each
+ * A focused attach whose pane a layout command opens (#783): once its TUI starts, regent has each
  * connected Rex app show its block, which the command's own `--focus` does not.
  */
 const attachmentsShowInApps = Effect.gen(function* () {

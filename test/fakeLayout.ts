@@ -25,7 +25,6 @@ export interface FakeLayout {
   readonly focuses: Array<string>;
   /** Each focus's origin, the block it was asked from, in the order of `focuses`. */
   readonly focusOrigins: Array<string | undefined>;
-  /** The blocks each connected Rex app was asked to show (#783). */
   readonly shows: Array<string>;
   /**
    * The blocks Rex no longer has open, as after a close in the Rex app (#493). A focus of one

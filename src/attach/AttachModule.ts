@@ -184,7 +184,6 @@ const ATTACH_OPEN_EFFECT = "attach.open";
 const ATTACH_AFTER_START_EFFECT = "attach.after-start";
 const ATTACH_START_SETTLED = "attach.start-settled";
 const ATTACH_FOCUS_EFFECT = "attach.focus";
-/** Has each connected Rex app show the block a layout command's focused TUI started in (#783). */
 const ATTACH_SHOW_EFFECT = "attach.show";
 /** Gives up an attach that no wrapper has claimed `OPEN_TIMEOUT` after it began to open. */
 const ATTACH_OPEN_TIMEOUT_EFFECT = "attach.open-timeout";
@@ -220,6 +219,11 @@ const AttachRequested = eventDefinition("attach.requested", {
     hook: Schema.optionalKey(HookPrincipal),
     /** The named layout the attach asked for (`--layout`, #782), over the Thread's own. */
     layout: Schema.optionalKey(Schema.String),
+    /**
+     * A layout command opens the pane of this focused attach, so regent switches the Rex apps to
+     * the TUI once it starts (#783): a command's `--focus` moves only the Rex server's focus.
+     */
+    showInApps: Schema.optionalKey(Schema.Literal(true)),
   }),
 });
 /** The headless start an attach waited for made the session: the handoff begins. */
@@ -252,13 +256,8 @@ const AttachServing = eventDefinition("attach.serving", {
 const AttachLayoutFailed = eventDefinition("attach.layout-failed", {
   payload: Schema.Struct({ reason: Schema.String }),
 });
-/**
- * The layout ran to its end: its pane is open, for `attach.opened` (#534). `show`: it was a layout
- * command and the attach asked for focus, so the Rex apps are to show the TUI's block (#783).
- */
-const AttachLayoutOpened = eventDefinition("attach.layout-opened", {
-  payload: Schema.Struct({ show: Schema.optionalKey(Schema.Literal(true)) }),
-});
+/** The layout ran to its end: its pane is open, for `attach.opened` (#534). */
+const AttachLayoutOpened = eventDefinition("attach.layout-opened", { payload: Schema.Struct({}) });
 /** How often the daemon checks that each running attach's TUI is still alive. */
 const PID_WATCH_INTERVAL = Duration.seconds(2);
 
@@ -289,11 +288,7 @@ const AttachWatchRexFailed = commandOperation(ATTACH_WATCH_REX_FAILED, {
   result: NoResult,
 });
 const AttachLayoutRan = commandOperation(ATTACH_LAYOUT_RAN, {
-  payload: Schema.Struct({
-    attachId: Schema.String,
-    /** The layout was a command, and the attach asked for focus (#783). */
-    show: Schema.optionalKey(Schema.Literal(true)),
-  }),
+  payload: AttachIdPayload,
   result: NoResult,
 });
 
@@ -338,17 +333,18 @@ const standDown = (commandId: string, s: Phase.AttachSnapshot): ReadonlyArray<Ne
   Phase.standsDown(s) ? [yieldSignal(commandId, s.attachRow.attach_id, "stand-down")] : [];
 
 /**
- * Has the Rex apps show the block the attach's TUI started in (#783). Not in the Thread's queue,
- * which the layout's open effect may still hold.
+ * Switches the Rex apps to the block the TUI started in, when its attach asks (#783). In no
+ * Thread's queue: a shared attach's layout may still hold its Thread's.
  */
 const showEffect = (row: Phase.AttachmentRow): ReadonlyArray<NewEffect> =>
-  row.block === null
+  row.show_in_apps === 0 || row.block === null
     ? []
     : [
         {
           id: `effect:show:${row.attach_id}`,
           type: ATTACH_SHOW_EFFECT,
           payload: { block: row.block },
+          threadId: null,
         },
       ];
 
@@ -909,10 +905,8 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (threadId === undefined) return {};
           const row = yield* attachmentById(threadId, payload.attachId);
           if (row === undefined || row.layout_opened === 1) return {};
-          const show = payload.show === true;
-          yield* stage([newEvent(AttachLayoutOpened, show ? { show } : {})]);
-          // A TUI that started before its layout exited is shown now; otherwise once it starts.
-          return { effects: show && row.status === "running" ? showEffect(row) : [] };
+          yield* stage([newEvent(AttachLayoutOpened, {})]);
+          return {};
         }),
       ),
       // The human closed the TUI's tab, and Rex holds it so they can undo the close: its TUI runs
@@ -1007,11 +1001,22 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             } satisfies Decision<AttachResult>;
           }
           const { attach, lease, awaitingSession } = yield* attachable(thread, project);
+          const chosen =
+            project === undefined
+              ? undefined
+              : chooseLayout(thread, project, payload.layout ?? null);
+          const showInApps =
+            asked.focus &&
+            payload.here !== true &&
+            chosen !== undefined &&
+            "chosen" in chosen &&
+            Array.isArray(openLayout(chosen.chosen));
           const requested = {
             ...asked,
             here: payload.here === true,
             ...(hook === undefined ? {} : { hook }),
             ...(payload.layout === undefined ? {} : { layout: payload.layout }),
+            ...(showInApps ? { showInApps } : {}),
           };
           // The layout opens its pane at once, while the handoff waits (#501). `--here` opens none.
           const layoutNow = (attachId: string) =>
@@ -1380,11 +1385,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           );
           // A shared attach has no adapter of its own to wait for: the headless process keeps
           // delivering.
-          const watch = watchEffect(row.attach_id);
-          const shown = row.show_in_apps === 1 ? showEffect(row) : [];
+          const started = [watchEffect(row.attach_id), ...showEffect(row)];
           if (row.shared === 1) {
             yield* stage([running, ...failureResolved]);
-            return { effects: [watch, ...shown] };
+            return { effects: started };
           }
           yield* stage([
             attachedLease(row.attach_id, {
@@ -1397,9 +1401,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           ]);
           // The adapter can register before the start is recorded. This is the attach's first
           // go-live, so nothing is under way.
-          if (row.adapter === null) return { effects: [watch, ...shown] };
+          if (row.adapter === null) return { effects: started };
           return {
-            effects: [watch, ...shown, ...(yield* onceLive(commandId, row, "attach-started-live"))],
+            effects: [...started, ...(yield* onceLive(commandId, row, "attach-started-live"))],
           };
         }),
       ),
@@ -1522,14 +1526,14 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         return sql`
           INSERT INTO attachments (
             thread_id, attach_id, status, cut_turn_id, created_at, shared, requested_by, origin,
-            focus, here, hook, awaiting_session, layout
+            focus, here, hook, awaiting_session, layout, show_in_apps
           )
           VALUES (
             ${event.threadId!}, ${p.attachId}, ${shared ? "opening" : "handoff"}, ${p.cutTurnId},
             ${event.occurredAt}, ${shared ? 1 : 0}, ${p.requestedBy}, ${p.origin},
             ${p.focus ? 1 : 0}, ${p.here ? 1 : 0},
             ${p.hook === undefined ? null : encodePrincipal(p.hook)}, ${p.awaitingSession ? 1 : 0},
-            ${p.layout ?? null}
+            ${p.layout ?? null}, ${p.showInApps === true ? 1 : 0}
           )
         `.pipe(Effect.asVoid);
       }),
@@ -1553,11 +1557,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         `.pipe(Effect.asVoid),
       ),
       projector(AttachLayoutOpened, (event) =>
-        sql`
-          UPDATE attachments SET layout_opened = 1,
-            show_in_apps = ${event.payload.show === true ? 1 : 0}
-          WHERE thread_id = ${event.threadId!}
-        `.pipe(Effect.asVoid),
+        sql`UPDATE attachments SET layout_opened = 1 WHERE thread_id = ${event.threadId!}`.pipe(
+          Effect.asVoid,
+        ),
       ),
       projector(AttachHere, (event) =>
         sql`UPDATE attachments SET here = 1 WHERE thread_id = ${event.threadId!}`.pipe(
@@ -1665,23 +1667,18 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               focus: row.focus === 1,
             };
             // An old Rex cannot tell the watch whether the TUI's block is open (#755).
-            const layout = openLayout(chosen.chosen);
             const opened = yield* Effect.result(
               options.layout.supported.pipe(
                 Effect.andThen(
-                  options.layout.open(yield* layoutRequest(thread, project, asked), layout),
+                  options.layout.open(
+                    yield* layoutRequest(thread, project, asked),
+                    openLayout(chosen.chosen),
+                  ),
                 ),
               ),
             );
             if (opened._tag === "Success") {
-              // A layout command's `--focus` moves only the Rex server's focus: regent shows the
-              // TUI in the apps, as the built-in layouts do (#783).
-              const show = asked.focus && Array.isArray(layout);
-              return {
-                type: ATTACH_LAYOUT_RAN,
-                threadId,
-                payload: { attachId: payload.attachId, ...(show ? { show: true as const } : {}) },
-              };
+              return { type: ATTACH_LAYOUT_RAN, threadId, payload: { attachId: payload.attachId } };
             }
             // A wrapper may have claimed it while the layout ran. As before #606, only the lease is
             // read again: a shared attach is judged by its row as read before the layout. The

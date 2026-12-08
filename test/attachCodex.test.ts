@@ -222,7 +222,7 @@ describe("Attach for Codex", () => {
   );
 
   // A shared attach's wrapper need not wait for the layout to exit (#783).
-  it.effect("shows a TUI started before its layout command exited in the Rex apps", () =>
+  it.effect("shows a TUI in the Rex apps once it starts, while its layout command runs on", () =>
     Effect.gen(function* () {
       const {
         idleThread,
@@ -238,7 +238,7 @@ describe("Attach for Codex", () => {
       yield* wrapper.ready("block:side");
       yield* wrapper.started;
       yield* drain({ held: 1 });
-      expect(layout.shows).toEqual([]);
+      expect(layout.shows).toEqual(["block:side"]);
       yield* Deferred.succeed(exit, undefined);
       yield* drain();
       expect(layout.shows).toEqual(["block:side"]);

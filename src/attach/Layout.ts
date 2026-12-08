@@ -431,7 +431,8 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
   });
   /**
    * Has the apps attached to the origin's session, or with no origin every app, show the block's
-   * tab. A block or origin Rex cannot place is logged, not failed: the block is open either way.
+   * tab. A block Rex cannot place is logged, not failed; an origin it cannot place shows the block
+   * in every app.
    */
   const showBlock = Effect.fn("RexLayout.showBlock")(function* (
     block: string,
