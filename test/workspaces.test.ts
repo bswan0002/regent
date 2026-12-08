@@ -584,6 +584,28 @@ describe("cleanup on archive", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "refuses a shared regent new from a worktree without suggesting isolation where the project cannot isolate (#758)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({
+          git: true,
+          project: 'workspace_provider = "shared"',
+        });
+        const mine = `${fixture.alpha}-mine`;
+        gitIn(fixture.alpha, "worktree", "add", "-q", "-b", "feat", mine);
+        const path = NodeFS.realpathSync(mine);
+        const refused = yield* rejected(
+          fixture.world.dispatch("thread.create", { cwd: path, name: "x" }),
+        );
+        expect(refused.error.message).toBe(
+          `${path} is a worktree of project alpha, and a shared Thread would run in the project's root, ${NodeFS.realpathSync(fixture.alpha)}, not there. Project alpha uses workspace_provider = "shared", so no Thread can run in this worktree. To run in the root, run regent new from there, or give --project alpha.`,
+        );
+        yield* fixture.world.drain();
+        expect(yield* fixture.regent.list()).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("refuses --branch for a Thread with shared isolation (#750)", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ git: true });
