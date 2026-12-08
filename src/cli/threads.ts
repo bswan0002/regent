@@ -363,6 +363,9 @@ export const threadRef = (thread: string, project: Option.Option<string>) =>
     where: scopeIn(host, project),
   }));
 
+/** `--parent`'s word for the human, as `regent send` and regent_send name the human (#761). */
+const HUMAN_PARENT = "human";
+
 /** `partyNamer` for this shell. */
 const partyHere = CliHost.useSync(({ env }) => partyNamer(env));
 
@@ -1720,7 +1723,7 @@ const delegateCommand = Command.make("delegate", {
   ),
   parent: Flag.String("parent").pipe(
     Flag.withDescription(
-      "A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent.",
+      "A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. `human`: the child has no parent and its Reply goes to the human's inbox, from an agent's shell too, where the child is created in the agent's project unless --project names one. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent.",
     ),
     Flag.optional,
   ),
@@ -1802,9 +1805,11 @@ const delegateCommand = Command.make("delegate", {
       const { delegated, parentId } = yield* verbs
         .delegate({
           where: yield* scopeOf(flags.project),
-          parent: Option.isSome(flags.parent)
-            ? yield* threadRef(flags.parent.value, flags.project)
-            : undefined,
+          parent: Option.isNone(flags.parent)
+            ? undefined
+            : flags.parent.value === HUMAN_PARENT
+              ? HUMAN_PARENT
+              : yield* threadRef(flags.parent.value, flags.project),
           task,
           targets,
           wake: Option.getOrUndefined(flags.wake),
@@ -1826,13 +1831,19 @@ const delegateCommand = Command.make("delegate", {
           }),
         );
       if (flags.json) return yield* printJson(delegated);
-      yield* Console.log(formatDelegate(delegated, parentId === undefined ? "human" : "parent"));
+      const to =
+        parentId !== undefined ? "parent" : (yield* partyHere)("human") === "you" ? "you" : "human";
+      yield* Console.log(formatDelegate(delegated, to));
     }),
   ),
 );
 
 /** `regent delegate`'s text. A batch's failed target says why (#149). */
-export const formatDelegate = (result: FinishedDelegate, to: "human" | "parent"): string => {
+export const formatDelegate = (
+  result: FinishedDelegate,
+  /** you: the user's inbox, from the user's shell. human: the same inbox, from an agent's. */
+  to: "you" | "human" | "parent",
+): string => {
   const describe = (child: DelegatedChild) => {
     const thread = child.thread;
     return [
@@ -1846,9 +1857,11 @@ export const formatDelegate = (result: FinishedDelegate, to: "human" | "parent")
     ];
   };
   const goes =
-    to === "human"
+    to === "you"
       ? { one: "comes to", many: "come to", where: "your inbox (`regent inbox`)" }
-      : { one: "goes to", many: "go to", where: "its parent" };
+      : to === "human"
+        ? { one: "comes to", many: "come to", where: "the human's inbox (`regent inbox`)" }
+        : { one: "goes to", many: "go to", where: "its parent" };
   const lists = "`regent requests` lists open Requests.";
   if (!("children" in result)) {
     return [

@@ -378,6 +378,11 @@ export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
     /** The batch's wake policy. A single target makes no batch, so it changes nothing there. */
     wake: Schema.optionalKey(WakePolicy),
     /**
+     * `human`: the child has no parent Thread and the human is its requester, so its Reply goes to
+     * the human's inbox, whoever delegates (#761). An agent's child is still its creator's.
+     */
+    parent: Schema.optionalKey(Schema.Literal("human")),
+    /**
      * The delegating agent. Absent: the user, whose delegates are uncapped and unlimited, or a hook,
      * limited as its named parent and capped by its event (#187).
      */
@@ -527,6 +532,7 @@ export const delegatePayload = (
     readonly where?: { readonly cwd?: string; readonly project?: string } | undefined;
     readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
     readonly wake?: string | undefined;
+    readonly toHuman?: boolean | undefined;
     readonly from?: AgentCredentials | undefined;
   },
 ): DelegatePayload =>
@@ -536,6 +542,7 @@ export const delegatePayload = (
     ...targetPayload(input),
     ...(input.targets === undefined ? {} : { targets: input.targets.map(targetPayload) }),
     ...(input.wake === undefined ? {} : { wake: input.wake }),
+    ...(input.toHuman === true ? { parent: "human" } : {}),
     ...(input.from === undefined ? {} : { from: input.from }),
   }) as DelegatePayload;
 

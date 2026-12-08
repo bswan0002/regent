@@ -262,6 +262,14 @@ const delegateAllNext = (count: number) =>
 
 const ELSEWHERE = "Nothing comes back to you; carry on with your own work.";
 
+/** What an agent's delegate to the human tells it (#761): the human gets the Replies. */
+const toHumanNext = (count: number, wake: WakePolicy) =>
+  count === 1
+    ? `Its Reply goes to the human's inbox, not to you. ${ELSEWHERE}`
+    : wake === "all"
+      ? `Their Replies go to the human's inbox once all ${count} have ended, not to you. ${ELSEWHERE}`
+      : `Each of their Replies goes to the human's inbox as it comes, not to you. ${ELSEWHERE}`;
+
 /** What a delegate under another parent tells its caller (#226): the parent gets the Replies. */
 const underParentNext = (parent: string, count: number, wake: WakePolicy) =>
   count === 1
@@ -1350,7 +1358,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           // A delegate runs under its parent's lock: an agent's own, or the Thread it names
           // (#226); the user's or a hook's with no parent, daemon-wide.
           const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
-          if (caller !== undefined && threadId === undefined) {
+          // A delegate to the human makes a child with no parent, whoever asks (#761).
+          const toHuman = payload.parent === "human";
+          if (toHuman && threadId !== undefined) {
+            return yield* reject("A delegate to the human has no parent Thread.");
+          }
+          if (caller !== undefined && threadId === undefined && !toHuman) {
             return yield* reject("An agent's delegate is addressed to its parent's Thread.");
           }
           const parent = threadId === undefined ? undefined : yield* threadById(threadId);
@@ -1369,10 +1382,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               : undefined;
           // A child belongs to its parent's project (#44, story 16), whichever project its caller
           // is in (#226), or to none, beside its parent (ADR-0016).
+          // An agent's child for the human belongs to the agent's project unless it names one.
           const home =
-            parent === undefined
-              ? yield* homeForNewThread(config, payload)
-              : yield* homeOfParent(config, parent);
+            parent !== undefined
+              ? yield* homeOfParent(config, parent)
+              : caller !== undefined && payload.project === undefined
+                ? yield* homeOfParent(config, caller)
+                : yield* homeForNewThread(config, payload);
           const targets = delegateTargets(payload);
           if ("refused" in targets) return yield* reject(targets.refused);
           // A list of one is a single-target delegate (#144, story 7): no batch.
@@ -1535,9 +1551,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             );
           }
           const elsewhere =
-            underParent === undefined
-              ? undefined
-              : underParentNext(qualifiedName(underParent), children.length, wake);
+            underParent !== undefined
+              ? underParentNext(qualifiedName(underParent), children.length, wake)
+              : toHuman && caller !== undefined
+                ? toHumanNext(children.length, wake)
+                : undefined;
           yield* stage(events);
           return {
             effects,

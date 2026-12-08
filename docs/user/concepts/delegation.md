@@ -18,6 +18,8 @@ A delegate can name any live Thread, in any [project](../reference/glossary.md#p
 
 The parent gets a notice naming the child, who delegated it, and its task. The notice never wakes the parent. It comes with the next Message Regent delivers to the parent, or, on Claude and pi, with a turn you start in the parent's TUI.
 
+An agent can also name `human` as the parent. The child is created in the agent's project with no parent, and its Reply comes to your inbox, not to the agent. The agent learns the child started and carries on. To pass the findings back, `regent send` them to the agent.
+
 ## Several tasks make a batch
 
 One delegate can hand out several tasks. Each gets its own child, and their Requests form a batch. Its wake policy decides how the Replies come back:
@@ -37,6 +39,7 @@ A child that needs information asks a question. Its parent or you can answer, an
 | --------------------------------- | ------------------------------------------ |
 | Hand off a task                   | `regent delegate <task>`                   |
 | Give any Thread a child           | `regent delegate --parent <thread> <task>` |
+| From an agent, report to you      | `regent delegate --parent human <task>`    |
 | Hand off several tasks as a batch | `regent delegate <task> <task>…`           |
 | See open Requests and batches     | `regent requests`                          |
 | Block a script until they end     | `regent wait <request or batch>`           |

@@ -193,7 +193,7 @@ const DELEGATE_INPUT_SCHEMA = {
     parent: {
       type: "string",
       description:
-        "Another Thread to be the child's parent, in any project or none: a name, project:name, :name, or id. The child is created in the parent's project, from its roles, or outside any project in the parent's directory, and its Reply goes to the parent, not to you. Defaults to you.",
+        "Another Thread to be the child's parent, in any project or none: a name, project:name, :name, or id. The child is created in the parent's project, from its roles, or outside any project in the parent's directory, and its Reply goes to the parent, not to you. \"human\": the child has no parent, is created in your project, and its Reply goes to the human's inbox, not to you. Defaults to you.",
     },
     client_request_id: {
       type: "string",
@@ -735,7 +735,12 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         ...defaults,
         targets,
         wake,
-        parent: parentRef !== undefined && parentRef.trim() !== "" ? { ref: parentRef } : undefined,
+        parent:
+          parentRef === undefined || parentRef.trim() === ""
+            ? undefined
+            : isHumanAddress(parentRef.trim())
+              ? "human"
+              : { ref: parentRef },
         commandId: `agent:${options.threadId}:delegate:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
       })
       .pipe(Effect.result);
