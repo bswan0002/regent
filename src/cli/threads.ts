@@ -1361,7 +1361,7 @@ const sendCommand = Command.make("send", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Send a Thread a Message from you, which resets its Wake budget. An idle Thread wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.",
+    "Send a Thread a Message from you, which resets its Wake budget. An idle Thread wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, or as an unidentified agent when the shell cannot show its Thread, and resets nothing.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(
@@ -1719,7 +1719,7 @@ const delegateCommand = Command.make("delegate", {
   project: projectFlag,
   targets: Flag.String("targets").pipe(
     Flag.withDescription(
-      'A JSON file (or - for stdin) listing targets in regent_delegate\'s shape: [{"task", "role", "name", "branch", "isolation", "overrides", "reply"}]. The flags and a single task are every target\'s defaults.',
+      'A JSON file (or - for stdin) listing targets in regent_delegate\'s shape: [{"task", "role", "name", "branch", "isolation", "overrides", "reply", "parent"}]. The flags, --parent, and a single task are every target\'s defaults; a target\'s parent is a Thread or null for none.',
     ),
     Flag.optional,
   ),

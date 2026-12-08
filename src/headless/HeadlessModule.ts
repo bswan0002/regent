@@ -128,7 +128,6 @@ import {
   again,
   effect,
   actorOf,
-  hookSenderOf,
   type ModuleFactory,
   type NewEffect,
   type NewEvent,
@@ -1362,15 +1361,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     commands: {
       ...approvals.commands,
       ...attachedRecovery.commands,
-      [MESSAGE_SEND]: command(MessageSend, ({ commandId, threadId, payload, hook }, { now }) =>
+      [MESSAGE_SEND]: command(MessageSend, (command, { now }) =>
         Effect.gen(function* () {
+          const { commandId, threadId, payload } = command;
           if (threadId === undefined) return yield* reject("A Message needs a Thread.");
-          // An agent proves which Thread it speaks for, and a hook is itself (ADR-0015); anything
+          // An agent proves which Thread it speaks for, a hook is itself (ADR-0015), and an
+          // agent's shell that cannot show its Thread is an unidentified agent (#773); anything
           // else is the user.
           const sender =
             payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
-          const hookSender =
-            sender === undefined && hook !== undefined ? hookSenderOf(hook.name) : undefined;
+          const actor = actorOf(command, sender);
           const { afterMs } = payload;
           // Only a delayed Message to itself is a Thread's own later wake (#388).
           if (sender?.thread_id === threadId && afterMs === undefined) {
@@ -1394,8 +1394,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const messageId = SecureRandom.uuidV4Unsafe();
           // A delayed Message of the user's is their speaking to the Thread neither now nor at its time:
           // a stop they make meanwhile still holds it.
-          const fromHuman =
-            sender === undefined && hookSender === undefined && afterMs === undefined;
+          const fromHuman = actor === "human" && afterMs === undefined;
           // The user speaking to the Thread answers the dialogs it could not ask them. Its Messages to
           // them stay open until they read them, so the open items and the unread Messages always agree. Read as
           // the command found them, before anything is staged.
@@ -1430,8 +1429,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const delayed = afterMs === undefined ? undefined : { ms: afterMs, dueAt: now + afterMs };
           const sent = yield* inbox.send(commandId, thread, {
             messageId,
-            sender: sender?.thread_id ?? hookSender ?? "human",
-            senderName: sender === undefined ? (hookSender ?? "human") : qualifiedName(sender),
+            sender: actor,
+            senderName: sender === undefined ? actor : qualifiedName(sender),
             body: payload.body,
             deliveryMode,
             ...(delayed === undefined ? {} : { delayed }),

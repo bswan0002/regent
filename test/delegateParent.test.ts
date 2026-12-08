@@ -603,3 +603,148 @@ describe("a delegate with no parent (#771)", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+describe("a target's own parent (#773)", () => {
+  it.effect(
+    "targets {parent: lead} and {parent: null} make one child under lead and one top-level",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+        const lead = yield* agent(fixture, "beta", "lead");
+        const impl = yield* agent(fixture, "alpha", "impl");
+        const reply = yield* impl.link.delegate({
+          targets: [
+            { task: "One.", name: "one", parent: "beta:lead" },
+            { task: "Two.", name: "two", parent: null },
+            { task: "Three.", name: "three" },
+          ],
+        });
+        expect(reply.isError, reply.text).toBe(false);
+        const one = yield* fixture.regent.show("beta:one");
+        expect(one).toMatchObject({
+          project: "beta",
+          parent: lead.thread.id,
+          creator: impl.thread.id,
+        });
+        const two = yield* fixture.regent.show("alpha:two");
+        expect(two).toMatchObject({ project: "alpha", creator: impl.thread.id });
+        expect(two.parent ?? null).toBeNull();
+        const three = yield* fixture.regent.show("alpha:three");
+        expect(three).toMatchObject({ parent: impl.thread.id });
+        // Each child answers to its own parent, and its Reply goes there by default.
+        const ids = fields(reply.text, "request_id");
+        expect((yield* fixture.regent.request(ids[0]!)).recipients).toEqual(["beta:lead"]);
+        expect((yield* fixture.regent.request(ids[1]!)).recipients).toEqual(["human"]);
+        expect((yield* fixture.regent.request(ids[2]!)).recipients).toEqual(["alpha:impl"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("each target's parent gets its own notice, and the call's parent none", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      const lead = yield* agent(fixture, "beta", "lead");
+      const impl = yield* agent(fixture, "alpha", "impl");
+      // With no call parent, the command is addressed to no Thread: the notice must name its own.
+      const orphanCall = yield* impl.link.delegate({
+        parent: null,
+        targets: [
+          { task: "One.", name: "one", parent: "beta:lead" },
+          { task: "Two.", name: "two" },
+        ],
+      });
+      expect(orphanCall.isError, orphanCall.text).toBe(false);
+      yield* fixture.world.drain();
+      expect(yield* fixture.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 1 });
+      expect(yield* fixture.regent.show(impl.thread.id)).toMatchObject({ inboxCount: 0 });
+      // Under the agent by default, the notice still goes to the target's parent, not the agent.
+      const ownCall = yield* impl.link.delegate({
+        targets: [
+          { task: "Three.", name: "three", parent: "beta:lead" },
+          { task: "Four.", name: "four" },
+        ],
+      });
+      expect(ownCall.isError, ownCall.text).toBe(false);
+      yield* fixture.world.drain();
+      expect(yield* fixture.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 2 });
+      expect(yield* fixture.regent.show(impl.thread.id)).toMatchObject({ inboxCount: 0 });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a target's parent counts its own limits, and a refusal names the target", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        projects: { beta: `max_live_children = 1\n${BETA}` },
+      });
+      yield* agent(fixture, "beta", "lead");
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const reply = yield* impl.link.delegate({
+        targets: [
+          { task: "One.", parent: "beta:lead" },
+          { task: "Two.", parent: "beta:lead" },
+          { task: "Three." },
+        ],
+      });
+      expect(reply.isError).toBe(true);
+      expect(reply.text).toContain(
+        "max_live_children (1) refuses this delegate: beta:lead already has 0 live children, and 2 of its 3 targets would make 2.",
+      );
+      const human = yield* impl.link.delegate({ targets: [{ task: "One.", parent: "human" }] });
+      expect(human.isError).toBe(true);
+      expect(human.text).toContain("targets[0].parent names a Thread, and the human is none.");
+      const threads = yield* fixture.world.query("thread.list", { all: true });
+      expect(threads.threads.map((thread) => thread.name).sort()).toEqual(["impl", "lead"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("an agent's child with no parent in another project (#773)", () => {
+  it.effect("is checked against the creator's own limits, whatever --project names", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        project: "max_live_children = 1",
+        projects: { beta: `max_live_children = 5\n${BETA}` },
+      });
+      const { cli, env } = yield* agentShell(fixture);
+      const delegate = (task: string) =>
+        cli.run(["delegate", "--no-parent", "--project", "beta", task], {
+          env,
+          cwd: fixture.alpha,
+        });
+      const first = yield* delegate("One.");
+      expect(first.stderr).toBe("");
+      expect((yield* fixture.regent.show("beta:implementor-1")).project).toBe("beta");
+      const second = yield* delegate("Two.");
+      expect(second.stderr).toContain(
+        "max_live_children (1) refuses this delegate: you already have 1 live children (implementor-1).",
+      );
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("an agent's shell that cannot show its Thread (#773)", () => {
+  it.effect("regent send and regent delegate are recorded as agent:unidentified", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const peer = yield* agent(fixture, "alpha", "peer");
+      const { cli, env } = yield* agentShell(fixture);
+      // The agent's variables, and no harness session to show which Thread it is.
+      const unidentified = { REGENT_THREAD: env.REGENT_THREAD, REGENT_TOKEN: env.REGENT_TOKEN };
+      const sent = yield* cli.run(["send", "peer", "Look at this."], {
+        env: unidentified,
+        cwd: fixture.alpha,
+      });
+      expect(sent.stderr).toBe("");
+      yield* fixture.world.drain();
+      expect(peer.process.prompts).toHaveLength(2);
+      expect(peer.process.prompts[1]).toContain(
+        "[regent: an agent Regent could not identify sent this Message, not the human. Its shell could not show which Thread it is, so it reads no answer.]",
+      );
+      const delegated = yield* cli.run(["delegate", "Review it."], {
+        env: unidentified,
+        cwd: fixture.alpha,
+      });
+      expect(delegated.stderr).toBe("");
+      expect((yield* fixture.regent.show("general-1")).creator).toBe("agent:unidentified");
+    }).pipe(Effect.scoped),
+  );
+});

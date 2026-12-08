@@ -4,14 +4,14 @@ Regent does not tell its users how to structure their work: everything is config
 
 So a delegate sets them separately:
 
-- **Parent**: the creator by default. A delegate may name any other live Thread, in any Project, or none (`parent: null` on `regent_delegate`, `--no-parent` on `regent delegate`). A child with no parent that an agent created belongs to the agent's Project and counts against the agent's `max_live_children` and depth. The user's own delegates stay uncounted.
+- **Parent**: the creator by default. A delegate may name any other live Thread, in any Project, or none (`parent: null` on `regent_delegate`, `--no-parent` on `regent delegate`). A batch's target may name its own, which beats the batch's (#773). A child with no parent that an agent created belongs to the agent's Project, or the one the delegate names, and counts against the agent's `max_live_children` and depth, under the agent's own Project's limits (#773). The user's own delegates stay uncounted.
 - **Reply recipients**: `reply`, a set of any of `parent`, `creator`, and `human`, possibly empty. These are their own words, never Thread names. `parent` and `creator` that are no Thread mean the human. The default is `[parent]`, so the default delegate is unchanged, and a child with no parent replies to the human. A role may set its own `reply`; a delegate's or a target's own `reply` beats it, whatever the role's `overridable` lists, as does a delegate's parent.
 - Every recipient gets the Reply: a Thread is woken with it, and the human gets an inbox item. A Thread that is no recipient gets only the started result: the open Request neither holds its turn nor wakes it. With no recipients, the outcome stays on the Request. Of an `all` batch, each recipient is woken once, with the endings it receives.
 - The requester stays who the child answers to: its parent, else its creating agent, else the human. Any recipient, the requester, and the responder's creator may cancel the Request. ADR-0020 lets any agent do what the user can; this keeps cancel, which ends another Thread's work, to those the Request is about, as stop is kept to the stopping Thread's reach.
 
 `human` is refused as a Thread name on create and rename, since `regent_send` already reads it as the user. Refusing `parent: "human"` then can never hit a real Thread; the refusal points at `reply: ["human"]`.
 
-ADR-0020 also made identity attribution only. A shell with an agent's variables that cannot show which harness session it is in, such as pi without `PI_SESSION_FILE`, used to be refused outright. It now runs the command as the user's would, and the Daemon records it as `agent:unidentified`, never as `human`.
+ADR-0020 also made identity attribution only. A shell with an agent's variables that cannot show which harness session it is in, such as pi without `PI_SESSION_FILE`, used to be refused outright. It now runs the command as the user's would, and the Daemon records it as `agent:unidentified`, never as `human`: as the actor of what it approves, sets, or archives, as the sender of its Messages, and as the creator of its Threads (#773).
 
 ## Considered Options
 

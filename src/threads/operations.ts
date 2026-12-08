@@ -364,6 +364,11 @@ const DelegateTarget = Schema.Struct({
   name: Schema.optionalKey(Schema.String),
   /** The child's isolated workspace branch, when not its name (#750). */
   branch: Schema.optionalKey(Schema.String),
+  /**
+   * This child's parent, beating the call's (#773): a Thread's id, which the client resolves from
+   * the name the target gives, or null for none. Absent: the call's parent.
+   */
+  parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
 export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
@@ -409,6 +414,11 @@ export interface DelegateTargetInput {
   readonly name?: string | undefined;
   readonly branch?: string | undefined;
   readonly isolation?: string | undefined;
+  /**
+   * A target's own parent (#773): a Thread as `regent_send` names one, or null for none. The
+   * client resolves it to an id before the payload is built. Undefined: the call's parent.
+   */
+  readonly parent?: string | null | undefined;
   readonly overrides?: {
     readonly [K in keyof typeof DelegateOverrides.Encoded]?: string | undefined;
   };
@@ -422,6 +432,7 @@ const TARGET_KEYS: ReadonlyArray<string> = [
   "isolation",
   "overrides",
   "reply",
+  "parent",
 ];
 const OVERRIDE_KEYS = ["harness", "model", "permission_mode", "layout"] as const;
 
@@ -460,6 +471,16 @@ const parseTarget = (
   ) {
     return { problem: `${where}.reply must be a list of parent, creator, and human, or [].` };
   }
+  // The call's own parent is the agent tool's or the CLI's to read: only a target's is read here.
+  const parent = options.strict ? fields["parent"] : undefined;
+  if (parent !== undefined && parent !== null && typeof parent !== "string") {
+    return { problem: `${where}.parent must be a Thread, or null for none.` };
+  }
+  if (typeof parent === "string" && parent.trim() === "human") {
+    return {
+      problem: `${where}.parent names a Thread, and the human is none. To send the child's Reply to the human, give reply: ["human"]; for a child with no parent, give parent: null.`,
+    };
+  }
   const rawOverrides = fields["overrides"];
   if (
     rawOverrides !== undefined &&
@@ -484,6 +505,9 @@ const parseTarget = (
       branch: text(fields["branch"]),
       isolation: text(fields["isolation"]),
       reply: reply as ReadonlyArray<string> | undefined,
+      ...(parent === undefined || (typeof parent === "string" && parent.trim() === "")
+        ? {}
+        : { parent }),
       overrides: {
         harness: text(given["harness"]),
         model: text(given["model"]),
@@ -538,6 +562,7 @@ const targetPayload = (input: DelegateTargetInput) => {
     ...optional("branch", input.branch),
     ...optional("isolation", input.isolation),
     ...(input.reply === undefined ? {} : { reply: input.reply }),
+    ...(input.parent === undefined ? {} : { parent: input.parent }),
     ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
   };
 };

@@ -19,7 +19,7 @@ regent delegate [flags] [<task...>]
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
-| `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "branch", "isolation", "overrides", "reply"}]. The flags and a single task are every target's defaults. |
+| `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "branch", "isolation", "overrides", "reply", "parent"}]. The flags, --parent, and a single task are every target's defaults; a target's parent is a Thread or null for none. |
 | `--wake` | `each \| all` | How a batch's Replies reach each recipient: all, together once every child has ended, or each, one at a time as they come. Defaults to all. |
 | `--role` | `string` | The role to start the child from (`regent roles` lists them). Defaults to the project's default_role, else general. |
 | `--parent` | `string` | A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory. Without it, the creator is the parent: from an agent's shell the agent, and from yours no Thread. |
