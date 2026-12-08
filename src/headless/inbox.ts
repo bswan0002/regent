@@ -495,11 +495,15 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * The user reset the Thread's Wake budget, and its descendants' (#7). Their stop still holds the
-   * inbox (#117): only `humanSpoke` releases that.
+   * The user or `by`, an agent, reset the Thread's Wake budget, and its descendants' (#7). The
+   * user's stop still holds the inbox (#117): only `humanSpoke` releases that.
    */
-  const resetBudget = Effect.fn("inbox.resetBudget")(function* (threadId: string, why: string) {
-    const reset = yield* WakeBudget.humanSpokeTo(sql, threadId, why);
+  const resetBudget = Effect.fn("inbox.resetBudget")(function* (
+    threadId: string,
+    why: string,
+    by?: string,
+  ) {
+    const reset = yield* WakeBudget.humanSpokeTo(sql, threadId, why, by);
     return { ...reset, released: new Set(reset.released) } satisfies Reset;
   });
 

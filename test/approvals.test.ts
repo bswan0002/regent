@@ -10,6 +10,7 @@ import * as Scope from "effect/Scope";
 import type { ApprovalAnswer } from "../src/approvals/operations.ts";
 import type { ThreadSet } from "../src/threads/operations.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
+import { eventsBy } from "./eventActors.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { connect, looseCommand, rejected, tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
@@ -54,7 +55,9 @@ const setup = (
     const requestApproval = (threadId: string, requestId = "toolu_1") =>
       Effect.gen(function* () {
         const process =
-          fake.processes.at(-1)?.exited === false ? fake.latest : yield* wake(threadId);
+          fake.processes.findLast(
+            (each) => each.spec.threadId === threadId && each.exited === false,
+          ) ?? (yield* wake(threadId));
         yield* process.requestApproval({
           requestId,
           tool: "Write",
@@ -80,6 +83,22 @@ const setup = (
       requestApproval,
       socketPath: world.socketPath,
       configDir: world.configDir,
+      stateDir: world.stateDir,
+    };
+  });
+
+/** A second Thread, woken so it has a process, and the agent credentials its shell carries. */
+const otherAgent = (fixture: Effect.Success<ReturnType<typeof setup>>) =>
+  Effect.gen(function* () {
+    const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+    const process = yield* fixture.wake(thread.id);
+    return {
+      thread,
+      from: {
+        threadId: thread.id,
+        token: process.spec.env["REGENT_TOKEN"]!,
+        session: process.sessionRef,
+      },
     };
   });
 
@@ -211,6 +230,42 @@ describe("an approval", () => {
       yield* fixture.drain();
       expect(process.answers).toEqual([
         { requestId: "toolu_1", answer: { decision: "allow", scope: "once" } },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("from an agent records the agent and names it; the user's stays theirs", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+      const agent = yield* otherAgent(fixture);
+      const first = yield* fixture.requestApproval(thread.id, "toolu_1");
+      yield* fixture.regent.answer(first.approvalId, { decision: "allow", from: agent.from });
+      const second = yield* fixture.requestApproval(thread.id, "toolu_2");
+      yield* fixture.regent.answer(second.approvalId, {
+        decision: "deny",
+        reason: "Not that file.",
+        from: agent.from,
+      });
+      const third = yield* fixture.requestApproval(thread.id, "toolu_3");
+      yield* fixture.regent.answer(third.approvalId, { decision: "allow" });
+      yield* fixture.drain();
+      const resolutions = Object.fromEntries(
+        openItems(yield* fixture.regent.attention(true), "approval-pending").map((item) => [
+          item.summary.match(/approval ([0-9a-f]{8})/)![1],
+          item.resolution,
+        ]),
+      );
+      const name = `alpha:${agent.thread.name}`;
+      expect(resolutions).toEqual({
+        [first.approvalId]: `${name} approved it.`,
+        [second.approvalId]: `${name} denied it.`,
+        [third.approvalId]: "You approved it.",
+      });
+      expect(yield* eventsBy(fixture.stateDir, thread.id, "approval.answered")).toEqual([
+        agent.thread.id,
+        agent.thread.id,
+        "human",
       ]);
     }).pipe(Effect.scoped),
   );
@@ -522,6 +577,21 @@ describe("regent set", () => {
       expect(yield* rejected(fixture.regent.set(thread.id, {}))).toMatchObject({
         error: { code: "rejected" },
       });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("records the agent that changed the settings, or the user", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+      const agent = yield* otherAgent(fixture);
+      yield* fixture.regent.set(thread.id, { model: "model-b", from: agent.from });
+      yield* fixture.regent.set(thread.id, { model: "model-c" });
+      yield* fixture.drain();
+      expect(yield* eventsBy(fixture.stateDir, thread.id, "thread.settings-changed")).toEqual([
+        agent.thread.id,
+        "human",
+      ]);
     }).pipe(Effect.scoped),
   );
 

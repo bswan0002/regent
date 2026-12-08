@@ -575,6 +575,8 @@ export const ThreadSet = commandOperation(THREAD_SET, {
   payload: Schema.Struct({
     model: Schema.optionalKey(Schema.String),
     permissionMode: Schema.optionalKey(PermissionMode),
+    /** An agent's credentials, when an agent asks: the change records its Thread (#765). */
+    from: Schema.optionalKey(AgentCredentials),
   }),
   result: SetResult,
   hookForbidden: true,

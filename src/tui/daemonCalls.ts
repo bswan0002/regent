@@ -71,13 +71,14 @@ export const tuiDaemonCalls = (
       request: (requestId) => verbs.query(RequestGet, { requestId }).pipe(Effect.map(result)),
       markRead: (messageIds) => current().dispatch(HumanInboxRead, { messageIds }),
       answerApproval: (threadId, payload) =>
-        current().dispatch(ApprovalAnswer, payload, { threadId }),
+        verbs.command(ApprovalAnswer, payload, to(threadId)).pipe(Effect.map(result)),
       // The generic command, not the answer verb, which reads the Request first.
       answerQuestion: (threadId, payload) =>
         verbs.command(QuestionAnswer, payload, to(threadId)).pipe(Effect.map(result)),
       send: (threadId, body) =>
         verbs.command(MessageSend, { body }, to(threadId)).pipe(Effect.map(result)),
-      resetBudget: (threadId) => current().dispatch(WakeBudgetReset, {}, { threadId }),
+      resetBudget: (threadId) =>
+        verbs.command(WakeBudgetReset, {}, to(threadId)).pipe(Effect.map(result)),
     }),
   };
 };

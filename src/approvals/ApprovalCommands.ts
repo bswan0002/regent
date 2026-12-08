@@ -26,6 +26,7 @@ import {
   type QueryHandler,
   stage,
 } from "../engine/Module.ts";
+import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Reports from "../headless/reports.ts";
 import type * as Supervisor from "../headless/Supervisor.ts";
@@ -166,17 +167,22 @@ export const makeApprovalCommands = (deps: {
           if (row.status !== "pending") {
             return yield* reject(`Approval ${approvalId} is ${STATUS_TEXT[row.status]}.`);
           }
+          // Any agent may answer (ADR-0020); the answer records its Thread, and its text names it.
+          const agent =
+            payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
           const thread = yield* Row.readThread(sql, row.thread_id);
           const label = thread === undefined ? row.thread_id : qualifiedName(thread);
+          const verb = payload.decision === "allow" ? "approved" : "denied";
           const resolved = yield* resolveAttention(
             sql,
             { causeKeys: [pendingCause(approvalId)] },
-            payload.decision === "allow" ? "You approved it." : "You denied it.",
+            agent === undefined ? `You ${verb} it.` : `${qualifiedName(agent)} ${verb} it.`,
           );
           yield* stage([
             newEvent(ApprovalAnswered, {
               approvalId,
               decision: payload.decision,
+              by: agent?.thread_id ?? "human",
               ...(payload.decision === "allow" ? { scope: payload.scope ?? "once" } : {}),
               ...(payload.decision === "deny" && payload.reason !== undefined
                 ? { reason: payload.reason }

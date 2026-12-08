@@ -71,6 +71,18 @@ describe("naming the human in output", () => {
     expect(formatPeek({ type: "turn-started", at, origin: "human" }, partyNamer(HUMAN_SHELL))).toBe(
       "10:00:00 turn started (you)",
     );
+    // #765: who answered an approval or reset the Wake budget.
+    const human = partyNamer(HUMAN_SHELL);
+    expect(
+      formatPeek(
+        { type: "approval-answered", at, approvalId: "ab12cd34", decision: "allow", by: "t2" },
+        human,
+      ),
+    ).toBe("10:00:00 approval ab12cd34 approved by t2");
+    expect(formatPeek({ type: "wake-reset", at, by: "human" }, human)).toBe(
+      "10:00:00 Wake budget reset by you",
+    );
+    expect(formatPeek({ type: "wake-reset", at }, human)).toBe("10:00:00 Wake budget reset");
   });
 
   it("lists a Message to you in `regent attention` under its kind", () => {

@@ -50,6 +50,11 @@ export const ApprovalAnswered = eventDefinition("approval.answered", {
     decision: Schema.Literals(["allow", "deny"]),
     scope: Schema.optionalKey(Schema.Literals(["once", "session"])),
     reason: Schema.optionalKey(Schema.String),
+    /**
+     * Who answered: `human`, or the answering agent's Thread id (#765, ADR-0020); absent in
+     * events written before.
+     */
+    by: Schema.optionalKey(Schema.String),
   }),
 });
 /** The answer reached the process that asked. */

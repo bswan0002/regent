@@ -109,7 +109,10 @@ export type BudgetResetResult = typeof BudgetResetResult.Type;
 
 /** Resets a Thread's Wake budget: the user's or any agent's (ADR-0020). A hook may not lift it. */
 export const WakeBudgetReset = commandOperation(WAKE_BUDGET_RESET, {
-  payload: Schema.Struct({}),
+  payload: Schema.Struct({
+    /** An agent's credentials, when an agent resets it: the reset records its Thread (#765). */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
   result: BudgetResetResult,
   hookForbidden: true,
 });
@@ -298,7 +301,12 @@ export const PeekEvent = Schema.Union([
     ...at,
     count: Schema.optionalKey(Schema.Number),
   }),
-  Schema.Struct({ type: Schema.Literal("wake-reset"), ...at }),
+  Schema.Struct({
+    type: Schema.Literal("wake-reset"),
+    ...at,
+    /** Who ran `regent budget --reset`: `human` or an agent's Thread id (#765). */
+    by: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literal("approval-requested"),
     ...at,
@@ -311,6 +319,8 @@ export const PeekEvent = Schema.Union([
     ...at,
     approvalId: Schema.optionalKey(Schema.String),
     decision: Schema.optionalKey(Schema.Literals(["allow", "deny"])),
+    /** Who answered: `human` or an agent's Thread id (#765). */
+    by: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("approval-expired"),

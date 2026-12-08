@@ -538,14 +538,23 @@ const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
   if (isEvent(WakeBudget.WakeSpent, event)) {
     return { type: "wake-spent", at, count: event.payload.count };
   }
-  if (isEvent(WakeBudget.WakeReset, event)) return { type: "wake-reset", at };
+  if (isEvent(WakeBudget.WakeReset, event)) {
+    const { by } = event.payload;
+    return { type: "wake-reset", at, ...(by === undefined ? {} : { by }) };
+  }
   if (isEvent(ApprovalOpened, event)) {
     const { approvalId, tool, input } = event.payload;
     return { type: "approval-requested", at, approvalId, tool, input };
   }
   if (isEvent(ApprovalAnswered, event)) {
-    const { approvalId, decision } = event.payload;
-    return { type: "approval-answered", at, approvalId, decision };
+    const { approvalId, decision, by } = event.payload;
+    return {
+      type: "approval-answered",
+      at,
+      approvalId,
+      decision,
+      ...(by === undefined ? {} : { by }),
+    };
   }
   if (isEvent(ApprovalExpired, event)) {
     const { approvalId, reason } = event.payload;
@@ -1761,17 +1770,26 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               ...(payload.failure === undefined ? {} : { failure: payload.failure }),
             }),
       ),
-      // The user resets the Wake budget by hand; what it held goes out if the Thread is idle. Theirs
-      // stop still holds the inbox until they speak to the Thread (#117).
-      [WAKE_BUDGET_RESET]: command(WakeBudgetReset, ({ commandId, threadId }) =>
+      // The user or an agent resets the Wake budget by hand; what it held goes out if the Thread is
+      // idle. The user's stop still holds the inbox until they speak to the Thread (#117). An
+      // agent's reset records its Thread, and the text names it (#765, ADR-0020).
+      [WAKE_BUDGET_RESET]: command(WakeBudgetReset, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("A budget reset needs a Thread.");
+          const agent =
+            payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           if (isArchived(thread)) {
             return yield* reject(`Thread ${qualifiedName(thread)} is archived.`);
           }
-          const reset = yield* inbox.resetBudget(threadId, "You reset the Wake budget.");
+          const reset = yield* inbox.resetBudget(
+            threadId,
+            agent === undefined
+              ? "You reset the Wake budget."
+              : `${qualifiedName(agent)} reset the Wake budget.`,
+            agent?.thread_id ?? "human",
+          );
           yield* stage(reset.events);
           const next = yield* inbox.deliver(commandId, threadId, { cause: "wake-budget-reset" });
           yield* stage(next.events);
