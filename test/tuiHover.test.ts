@@ -104,6 +104,10 @@ describe("hover in regent tui", () => {
       yield* tui.renders("the hover cleared", () => !hovered());
       expect(tui.frames().length).toBe(drawn + 1);
 
+      // The rule just left of the Inbox tab: the tab's area, tinted on its text alone (#800).
+      yield* tui.move(columnOf(tui.lines(), "Inbox") - 1, 2);
+      yield* tui.renders("the tab hovered", () => rawLine(tui.raw(), 1).includes(HOVER));
+      expect(rawLine(tui.raw(), 2)).not.toContain(HOVER);
       // The header's Inbox tab.
       yield* tui.move(columnOf(tui.lines(), "Inbox") + 1, 1);
       yield* tui.renders("the tab hovered", () => rawLine(tui.raw(), 1).includes(HOVER));

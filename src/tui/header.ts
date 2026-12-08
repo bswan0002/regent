@@ -147,7 +147,7 @@ interface Span {
   readonly view: HeaderView | null;
 }
 
-/** The line's parts as the cells they draw on: a tab's segments as one, other parts' edge blanks left out. */
+/** A tab's segments (Inbox and its count) make one span; other parts' edge blanks are gaps. */
 const spansOf = (line: Line): ReadonlyArray<Span> => {
   const spans: Array<Span> = [];
   let start = 1;
@@ -159,9 +159,9 @@ const spansOf = (line: Line): ReadonlyArray<Span> => {
       if (last?.view === view && last.end === start) spans[spans.length - 1] = { ...last, end };
       else spans.push({ start, end, view });
     } else {
-      const lead = part.text.length - part.text.trimStart().length;
-      const trail = part.text.length - part.text.trimEnd().length;
-      if (lead + trail < part.text.length) {
+      const lead = cells(part.text) - cells(part.text.trimStart());
+      const trail = cells(part.text) - cells(part.text.trimEnd());
+      if (lead + trail < cells(part.text)) {
         spans.push({ start: start + lead, end: end - trail, view: null });
       }
     }

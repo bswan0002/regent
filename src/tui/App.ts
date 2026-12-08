@@ -55,7 +55,7 @@ import { Body, hoverKeyOf, ListBody, Pane } from "./body.ts";
 import { Composer, type Composing, composerRows, edited, sendable, withTyped } from "./composer.ts";
 import { detailLayout, paneLines, stripLines } from "./detail.ts";
 import { FOOTER_LINES, Footer } from "./footer.ts";
-import { HEADER_LINES, Header, type HeaderView, tabAt, talliesOf } from "./header.ts";
+import { HEADER_LINES, Header, type HeaderView, headerLine, tabAt, talliesOf } from "./header.ts";
 import { type Hover, type HoverTarget, hoverStep, shownHover } from "./hover.ts";
 import { Help, helpScrollMax } from "./help.ts";
 import {
@@ -819,7 +819,6 @@ export const App = ({
       );
       if (hit !== undefined) return { kind: "menu", hit };
     }
-    // The header's line, and its rule below, where the tabs reach too (#800).
     if (screenRow <= HEADER_LINES) {
       const view = tabAt(headerModel, columns, column, screenRow);
       return view === null ? null : { kind: "tab", view };
@@ -852,6 +851,10 @@ export const App = ({
     inInbox
       ? listed.slice(itemFirstShown, itemFirstShown + listHeight).map((line) => line.key)
       : rows.slice(firstShown, firstShown + listHeight).map(hoverKeyOf),
+    // The header's text, since a tab's area depends on the parts beside it (#800).
+    headerLine(headerModel, columns)
+      .map((part) => part.text)
+      .join(""),
     listStart,
     listWidth,
     columns,
