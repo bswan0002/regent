@@ -5,7 +5,8 @@
  * `human` is a real sender and recipient (#1, story 61): a Thread's Message to `human` is stored in
  * the user's inbox and opens an attention item at once, so an agent never sees the user as offline (the
  * relay spike's defect). The item resolves when the user reads the Message with `regent inbox`, or
- * when they send that Thread a Message, which answers it.
+ * when they send that Thread a Message, which answers it, or when their attach opens that Thread's
+ * TUI (#784).
  *
  * t3code's nearest counterpart is `send_to_user` (`apps/server/src/mcp/toolkits/message/tools.ts`,
  * commit 73c1866), which shows the user a message in the caller's own thread. regent has no chat
@@ -124,6 +125,28 @@ export const humanReceives = Effect.fn("AttentionModule.humanReceives")(function
     },
     raised,
   );
+});
+
+/**
+ * Marks read every unread Message `senderThreadId` sent the user, and resolves their items: what
+ * an attach the user asked for commits once its TUI has opened (#784), as opening a Thread reads
+ * what it sent. Returns the events to stage, none when nothing was unread.
+ */
+export const readMessagesFrom = Effect.fn("AttentionModule.readMessagesFrom")(function* (
+  sql: SqlClient.SqlClient,
+  senderThreadId: string,
+) {
+  const unread = (yield* sql<{ readonly message_id: string }>`
+    SELECT message_id FROM human_messages
+    WHERE read_at IS NULL AND sender_thread_id = ${senderThreadId}
+  `).map((row) => row.message_id);
+  if (unread.length === 0) return [];
+  const resolved = yield* resolveAttention(
+    sql,
+    { causeKeys: unread.map(humanMessageCause) },
+    "You opened its TUI.",
+  );
+  return [newEvent(HumanMessagesRead, { messageIds: unread }), ...resolved];
 });
 
 export const attentionModule: ModuleFactory = Effect.gen(function* () {

@@ -697,7 +697,7 @@ Deny is `d`, never `n`, so "next" muscle memory can't deny a tool call.
 
 `r` opens a **composer**: one line above the footer's rule, `reply to <name> › <text>█`, wrapping as the text grows. `⏎` sends, and `Esc` cancels. While the composer is open, the footer shows only `⏎ send  Esc cancel`. A reply marks the Message read. The status line reports the outcome.
 
-Moving the selection never marks anything read. A Message is read when you reply to it or press `x`.
+Moving the selection never marks anything read. A Message is read when you reply to it or press `x`, or (since #784) when you open its Thread and the TUI opens: your attach, from the TUI or `regent attach`, marks every unread Message that Thread sent you read. An agent's or a hook's attach, a failed open, and peeking with `v` mark nothing.
 
 ### Detail for an item
 
@@ -718,14 +718,14 @@ The Daemon already has every operation. The Inbox needs no Daemon change:
 | ------------------------- | ------------------------------------------------------------------------ |
 | Items and count           | The `fleet` stream, already followed                                     |
 | Message bodies            | `HumanInbox`, queried when the view opens and when the item list changes |
-| Mark read                 | `HumanInboxRead`                                                         |
+| Mark read                 | `HumanInboxRead`; opening a Thread reads its Messages in the Daemon      |
 | Approval details          | `ApprovalGet`                                                            |
 | Allow or deny             | `ApprovalAnswer`                                                         |
 | Answer a question         | `QuestionAnswer`                                                         |
 | Reply or message a Thread | `MessageSend`                                                            |
 | Reset a Wake budget       | `WakeBudgetReset`                                                        |
 
-These are answers only you can give. The TUI sends each one only when you press its key on a selected item. It still never stops or archives a Thread, and never sends a Message by itself. This reverses spec #156's read-only rule for these actions only (decision 6).
+These are answers only you can give. The TUI sends each one only when you press its key on a selected item. Opening a Thread also marks read what it sent you (#784). It still never stops or archives a Thread, and never sends a Message by itself. This reverses spec #156's read-only rule for these actions only (decision 6).
 
 **Inbox at 140 columns, an approval selected**
 
