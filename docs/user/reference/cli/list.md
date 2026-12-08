@@ -16,7 +16,7 @@ regent list [flags]
 | `--all` |  | List every project's Threads, even inside a project's directory. Off by default. |
 | `--archived` |  | Include archived Threads. Off by default. |
 | `--settled` |  | Include settled Threads, with `settled` as their mode. Without it, the list leaves them out and ends with a line that counts them. Off by default. |
-| `--descendants-of` | `string` | List only this Thread's children, their children, and so on, in every project. --project picks the project its name is found in. |
+| `--descendants-of` | `string` | List only this Thread's children, their children, and so on, in every project. Name it as project:name to find it in another project. |
 | `--watch` |  | Keep running: print the list, then print it again each time it changes, until stdout closes or Ctrl-C. With --json, each list is one line. A daemon restart does not end it. Off by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 

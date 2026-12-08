@@ -127,15 +127,11 @@ import {
   isCheckoutOf,
   linkedWorktreeAt,
   planWorkspace,
+  renameBranch,
   reposWithUpstream,
 } from "../workspaces/providers.ts";
 import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
-import {
-  keptCause,
-  renameBranchEffect,
-  startEffect,
-  unarchiveWorkspace,
-} from "../workspaces/workspaces.ts";
+import { keptCause, startEffect, unarchiveWorkspace } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
@@ -1243,7 +1239,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     }
     const claimed = yield* sql<Pick<ThreadRow, "name" | "project">>`
       SELECT name, project FROM threads
-      WHERE workspace_branch = ${to} AND thread_id <> ${row.thread_id}
+      WHERE workspace_branch = ${to} AND project = ${row.project} AND thread_id <> ${row.thread_id}
         AND (archived_at IS NULL OR workspace_state IN ('creating', 'ready', 'removing', 'kept'))
     `;
     if (claimed[0] !== undefined) {
@@ -1251,21 +1247,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         `Branch ${to} is ${qualifiedName(claimed[0])}'s workspace branch. ${qualifiedName(row)}'s branch takes its name, so pick another name.`,
       );
     }
-    const project = (yield* loadValidConfig).config.projects.find(
-      (candidate) => candidate.name === row.project,
-    );
-    return {
-      renamed: true as const,
-      from,
-      to,
-      effect: {
-        threadId: row.thread_id,
-        projectRoot: project?.root ?? row.cwd,
-        repos,
-        from,
-        to,
-      },
-    };
+    return { renamed: true as const, from, to, repos };
   });
 
   type Planned = Effect.Success<ReturnType<typeof planThread>>;
@@ -1931,7 +1913,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             ]),
         },
       ),
-      [THREAD_RENAME]: command(ThreadRename, ({ commandId, threadId, payload }) =>
+      [THREAD_RENAME]: command(ThreadRename, ({ threadId, payload }) =>
         Effect.gen(function* () {
           const { settings } = yield* loadValidConfig;
           if (threadId === undefined) return yield* reject("Rename needs a Thread.");
@@ -1963,6 +1945,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             },
             settings,
           );
+          // Last, so nothing after it can refuse: git renames it before the name is recorded.
+          if (branch?.renamed === true) {
+            const failed = renameBranch(branch.repos, branch.from, branch.to);
+            if (failed !== undefined) return yield* reject(failed);
+          }
           yield* stage(
             payload.name === row.name
               ? []
@@ -1974,7 +1961,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ],
           );
           return {
-            effects: branch?.renamed === true ? [renameBranchEffect(commandId, branch.effect)] : [],
             result: {
               ...view,
               previousName: row.name,

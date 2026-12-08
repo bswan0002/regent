@@ -9,7 +9,7 @@ One agent's durable record, owned by the **daemon** and independent of any runni
 _Avoid_: Agent (for the record), session, conversation
 
 **Thread name**:
-The human-facing handle of a **Thread**, unique among the **live** Threads of its **project** (or of those outside any project) and renameable. It follows git's branch-name rules, so it may hold `/` but never `:`, and it is the branch of the Thread's **isolated workspace** (ADR-0019): a taken branch suffixes both, and a rename renames a branch Regent made that tracks no upstream. Agents and the user address Threads by name. A Thread's _qualified name_ is `project:name`, or `:name` for one outside any project.
+The human-facing handle of a **Thread**, unique among the **live** Threads of its **project** (or of those outside any project) and renameable. It follows git's branch-name rules, so it may hold `/` but never `:`, and it is the branch of the Thread's **isolated workspace** unless `--branch` named another (ADR-0019): a taken branch suffixes both, and a rename renames a branch Regent made that tracks no upstream. Agents and the user address Threads by name. A Thread's _qualified name_ is `project:name`, or `:name` for one outside any project.
 _Avoid_: Alias, handle, title
 
 **role**:

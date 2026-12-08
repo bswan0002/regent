@@ -432,6 +432,8 @@ describe("a Thread's name and its branch stay equal (#780)", () => {
       const gone = yield* run(["rename", "--project", "alpha", "fix", "other"]);
       expect(gone.code).not.toBe(0);
       expect(gone.stderr).toContain("Address the Thread as alpha:fix.");
+      const listed = yield* run(["list", "--descendants-of", "fix", "--project", "alpha"]);
+      expect(listed.stderr).toContain("Address the Thread as alpha:fix.");
     }).pipe(Effect.scoped),
   );
 });

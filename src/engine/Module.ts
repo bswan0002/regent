@@ -230,7 +230,9 @@ export interface CommandHandler {
    * dispatches (that would deadlock on the writer). One exception reads more: an isolated
    * delegate plans its workspace with quick synchronous git reads (`workspaces/providers.ts`
    * `planWorkspace`), which block the event loop anyway, so its branch and base are fixed at
-   * commit. Likewise an attach's wrapper-ready asks the harness whether the session exists
+   * commit. `thread.rename` goes further, renaming a workspace branch with a quick `git branch -m`
+   * per repo (#780), last, so the name it records is the branch's, and a refusal leaves both
+   * as they were. Likewise an attach's wrapper-ready asks the harness whether the session exists
    * (`HarnessAttach.sessionExists`, one synchronous stat), so the TUI's command line is fixed at
    * commit. Its events go to `stage`, after it reads the state as the command found it, and its
    * side effects go in `effects`.

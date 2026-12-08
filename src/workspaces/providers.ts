@@ -36,6 +36,7 @@ import type * as Config from "../config/Config.ts";
 import {
   commitOf,
   git,
+  gitChange,
   gitRead,
   localBranches,
   occupied,
@@ -217,15 +218,17 @@ export const planWorkspace = (input: {
     return planExplicitBranch(input, input.branch, branchNames, planFor);
   const stem = input.thread;
   const nameAt = input.nameAt ?? ((attempt: number) => `${stem}-${attempt}`);
-  for (let attempt = 1; attempt <= BRANCH_NAME_ATTEMPTS; attempt++) {
+  // A name a live Thread has costs no attempt, so a generated name always reaches a free one.
+  for (let attempt = 1, tries = 0; tries < BRANCH_NAME_ATTEMPTS; attempt++) {
     // The Thread's own name was checked free when it was planned; a suffixed one is checked here.
     const branch = attempt === 1 ? stem : nameAt(attempt);
     if (attempt > 1 && input.takenNames?.(branch) === true) continue;
+    tries++;
     const taken =
       branchNames.some((names) => names.some((existing) => collides(existing, branch))) ||
       input.claimedBranches.some((existing) => collides(existing, branch));
     if (taken) continue;
-    const plan = planFor(branch, false, branch);
+    const plan = planFor(branch, false, /* thread: */ branch);
     if (settings.provider === "git-worktree" && occupied(plan.suggestedPath)) continue;
     return { plan };
   }
@@ -348,22 +351,26 @@ export const reposWithUpstream = (repos: ReadonlyArray<string>, branch: string) 
 
 /**
  * Renames a workspace's branch in each repo (#780), as `git branch -m`, which moves every worktree
- * on it too. Replay-safe: a repo where `to` exists and `from` does not is done already.
+ * on it too. Synchronous, so `regent rename` renames it before it records the name: a repo that
+ * refuses puts back the repos renamed before it, and the failure says why. Undefined on success.
  */
-export const renameBranch = Effect.fn("providers.renameBranch")(function* (input: {
-  readonly repos: ReadonlyArray<string>;
-  readonly from: string;
-  readonly to: string;
-  readonly timeoutMs?: number;
-}) {
-  const timeoutMs = input.timeoutMs ?? WORKSPACE_TIMEOUT_MS;
-  const has = (repo: string, branch: string) =>
-    gitRead(repo, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`]) !== undefined;
-  for (const repo of input.repos) {
-    if (!has(repo, input.from) && has(repo, input.to)) continue;
-    yield* git(repo, ["branch", "-m", input.from, input.to], timeoutMs);
+export const renameBranch = (
+  repos: ReadonlyArray<string>,
+  from: string,
+  to: string,
+): string | undefined => {
+  const done: Array<string> = [];
+  for (const repo of repos) {
+    const failed = gitChange(repo, ["branch", "-m", from, to]);
+    if (failed === undefined) {
+      done.push(repo);
+      continue;
+    }
+    for (const renamed of done) gitChange(renamed, ["branch", "-m", to, from]);
+    return `git could not rename branch ${from} to ${to} in ${repo}: ${failed}`;
   }
-});
+  return undefined;
+};
 
 /** Each repo's worktree on `branch`, or undefined where it has none. */
 const worktreesOn = (repos: ReadonlyArray<string>, branch: string, timeoutMs: number) =>

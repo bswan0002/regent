@@ -380,13 +380,13 @@ const threadIn = (thread: string, project: Option.Option<string>) =>
   }));
 
 /**
- * A Thread as typed, and where the command was run, which a bare name is resolved in. `gone` is
+ * A Thread as typed, and where the command was run, which a bare name is resolved in. `goneProject` is
  * the hidden `--project` (#780): given, the command fails with the `project:name` it meant.
  */
-export const threadRef = (thread: string, gone: Option.Option<string>) =>
-  Option.isSome(gone)
+export const threadRef = (thread: string, goneProject: Option.Option<string>) =>
+  Option.isSome(goneProject)
     ? CliHost.useSync((host) => {
-        const project = unexpandHome(host.env, gone.value);
+        const project = unexpandHome(host.env, goneProject.value);
         return `${project === NO_PROJECT ? "" : project}:${thread}`;
       }).pipe(Effect.flatMap((address) => Effect.fail(new ProjectFlagGone({ address }))))
     : threadIn(thread, Option.none());
@@ -746,7 +746,7 @@ const listCommand = Command.make("list", {
   ),
   descendantsOf: Flag.String("descendants-of").pipe(
     Flag.withDescription(
-      "List only this Thread's children, their children, and so on, in every project. --project picks the project its name is found in.",
+      "List only this Thread's children, their children, and so on, in every project. Name it as project:name to find it in another project.",
     ),
     Flag.optional,
   ),
@@ -773,7 +773,8 @@ const listCommand = Command.make("list", {
             });
             return { list, where: projectWhere(list.project) };
           }
-          const { ref, where } = yield* threadIn(flags.descendantsOf.value, flags.project);
+          // --project lists a project; the Thread's address names its own (#780).
+          const { ref, where } = yield* threadRef(flags.descendantsOf.value, flags.project);
           const ancestor = yield* daemon.query(ThreadResolve, { ...where, ref });
           const list = yield* daemon.query(ThreadList, {
             all: true,
@@ -1893,7 +1894,7 @@ const delegateCommand = Command.make("delegate", {
             ? null
             : Option.isNone(flags.parent)
               ? undefined
-              : yield* threadIn(flags.parent.value, flags.project),
+              : yield* threadIn(flags.parent.value, Option.none()),
           ...(reply === undefined ? {} : { reply: reply.reply }),
           task,
           targets,

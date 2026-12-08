@@ -55,7 +55,6 @@ import {
   discoverCheckouts,
   inspectWorkspace,
   removeWorkspace,
-  renameBranch,
   restoreWorkspace,
   WORKSPACE_TIMEOUT_MS,
   WorkspacePlan,
@@ -75,7 +74,6 @@ import {
   WORKSPACE_EVENTS,
   WORKSPACE_FIND,
   WORKSPACE_REMOVE,
-  WORKSPACE_RENAME_BRANCH_EFFECT,
   WORKSPACE_RESTORE_EFFECT,
   WORKSPACE_SETTLED,
   WORKSPACE_START_EFFECT,
@@ -542,41 +540,6 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             );
             return { type: WORKSPACE_CREATED, threadId: payload.threadId, payload: reported };
           }),
-        },
-      ),
-      [WORKSPACE_RENAME_BRANCH_EFFECT]: effect(
-        Schema.Struct({
-          threadId: Schema.String,
-          projectRoot: Schema.String,
-          repos: Schema.Array(Schema.String),
-          from: Schema.String,
-          to: Schema.String,
-        }),
-        {
-          processBound: false,
-          outlives: {
-            archive: "The rename recorded the new branch, which the archive's cleanup looks for.",
-          },
-          // The rename checked the new name was free; a failure now leaves the old branch, which
-          // the log names.
-          execute: ({ payload }) =>
-            locks
-              .withLock(
-                payload.projectRoot,
-                renameBranch({
-                  repos: payload.repos,
-                  from: payload.from,
-                  to: payload.to,
-                  timeoutMs,
-                }),
-              )
-              .pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning(
-                    `Could not rename branch ${payload.from} to ${payload.to} for Thread ${payload.threadId}: ${error.detail}`,
-                  ),
-                ),
-              ),
         },
       ),
       [WORKSPACE_CLEANUP_EFFECT]: effect(CleanupEffectPayload, {
