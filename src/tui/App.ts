@@ -819,8 +819,9 @@ export const App = ({
       );
       if (hit !== undefined) return { kind: "menu", hit };
     }
-    if (screenRow === 1) {
-      const view = tabAt(headerModel, columns, column);
+    // The header's line, and its rule below, where the tabs reach too (#800).
+    if (screenRow <= HEADER_LINES) {
+      const view = tabAt(headerModel, columns, column, screenRow);
       return view === null ? null : { kind: "tab", view };
     }
     if (column > listWidth) return null;

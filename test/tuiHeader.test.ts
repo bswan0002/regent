@@ -57,7 +57,98 @@ describe("the TUI's header", () => {
     expect(tabAt(model, 60, column(tabs, "Fleet"))).toBe("fleet");
     expect(tabAt(model, 60, column(tabs, "Inbox") + 4)).toBe("inbox");
     expect(tabAt(model, 60, column(tabs, "3"))).toBe("inbox");
-    expect(tabAt(model, 60, column(tabs, "Inbox") - 1)).toBeNull();
+  });
+
+  describe("each tab's hit area (#800)", () => {
+    // At 60 columns: ` Regent · regent   Fleet  Inbox 3               ●3 ◐1 ◌1 ■1`. Fleet is
+    // columns 20–24, Inbox 3 is 27–33, and the tallies start at 49.
+    const at = (model: HeaderModel, width: number, row: number) => (column: number) =>
+      tabAt(model, width, column, row);
+
+    it("reaches past the text into the blank cells, halving each gap to a neighbour", () => {
+      const header = at(SAMPLE, 60, 1);
+      // Three blanks after `regent`: Fleet takes one, short of the midpoint.
+      expect(header(18)).toBeNull();
+      expect(header(19)).toBe("fleet");
+      expect(header(24)).toBe("fleet");
+      // Two blanks between the tabs: one each, so the areas meet but never overlap.
+      expect(header(25)).toBe("fleet");
+      expect(header(26)).toBe("inbox");
+      // Fifteen blanks before the tallies: Inbox takes its two.
+      expect(header(35)).toBe("inbox");
+      expect(header(36)).toBeNull();
+    });
+
+    it("stops at the midpoint of a narrow gap before the tallies", () => {
+      // At 48 columns the tallies follow Inbox 3 after three blanks, 34–36.
+      const header = at(SAMPLE, 48, 1);
+      expect(header(34)).toBe("inbox");
+      expect(header(35)).toBeNull();
+      expect(header(37)).toBeNull();
+    });
+
+    it("takes its two cells after a tab that ends the line, within the width", () => {
+      // No tallies and no count: the line ends with Inbox, at column 31.
+      const model = { ...SAMPLE, inbox: 0, tallies: {} };
+      expect(at(model, 40, 1)(33)).toBe("inbox");
+      expect(at(model, 40, 1)(34)).toBeNull();
+      expect(at(model, 32, 1)(32)).toBe("inbox");
+      expect(at(model, 32, 1)(33)).toBeNull();
+    });
+
+    it("covers the rule row below, with the same edges, and no row further down", () => {
+      const rule = at(SAMPLE, 60, 2);
+      expect(rule(18)).toBeNull();
+      expect(rule(19)).toBe("fleet");
+      expect(rule(25)).toBe("fleet");
+      expect(rule(26)).toBe("inbox");
+      expect(rule(35)).toBe("inbox");
+      expect(rule(36)).toBeNull();
+      expect(at(SAMPLE, 60, 3)(22)).toBeNull();
+    });
+
+    it("makes no other part of the header clickable", () => {
+      const models: ReadonlyArray<HeaderModel> = [
+        SAMPLE,
+        { ...SAMPLE, archived: true },
+        { ...SAMPLE, project: null, inbox: 0 },
+        { ...SAMPLE, project: "Fleet" },
+        {
+          ...SAMPLE,
+          view: "inbox",
+          summary: summaryLine({ messages: 2, toAnswer: 2, problems: 0 }),
+        },
+        { ...SAMPLE, tallies: {} },
+      ];
+      for (const model of models) {
+        for (let width = 30; width <= 140; width++) {
+          const line = text(headerLine(model, width));
+          // Where each tab's text is, cell by cell: Fleet, then Inbox with its count.
+          const tabCells = (view: "fleet" | "inbox") => {
+            const start = line.indexOf(view === "fleet" ? "  Fleet  " : "  Inbox") + 2;
+            if (start === 1) return [];
+            const length =
+              view === "fleet" ? 5 : model.inbox === 0 ? 5 : 6 + String(model.inbox).length;
+            return Array.from({ length }, (_, i) => start + i + 1);
+          };
+          const texts = { fleet: tabCells("fleet"), inbox: tabCells("inbox") };
+          for (let column = 1; column <= width; column++) {
+            for (const row of [1, 2]) {
+              const view = tabAt(model, width, column, row);
+              const where = `${line} at ${width}, row ${row}, column ${column}`;
+              if (view === null) {
+                if (row === 1) expect(texts.fleet.concat(texts.inbox), where).not.toContain(column);
+                continue;
+              }
+              // Within two cells of its own text, and on a blank cell when off it.
+              const near = texts[view].some((cell) => Math.abs(cell - column) <= 2);
+              expect(near, where).toBe(true);
+              if (!texts[view].includes(column)) expect(line[column - 1] ?? " ", where).toBe(" ");
+            }
+          }
+        }
+      }
+    });
   });
 
   it("keeps to every width from 30 to 140 columns, with each group whole", () => {
