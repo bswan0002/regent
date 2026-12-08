@@ -302,8 +302,9 @@ export const make: (
   const dispatchLocked = Effect.fn("Engine.dispatchLocked")(function* (
     envelope: CommandEnvelope,
     handler: CommandHandler,
-    hook: HookPrincipal | undefined,
+    options: DispatchOptions,
   ) {
+    const { hook } = options;
     const hash = payloadHash(envelope, hook);
     const existing = yield* readReceipt(envelope.commandId);
     if (existing !== undefined) return yield* replay(envelope, hash, existing);
@@ -321,6 +322,7 @@ export const make: (
       threadId: envelope.threadId,
       payload,
       ...(hook === undefined ? {} : { hook }),
+      ...(options.unidentifiedAgent === true ? { unidentifiedAgent: true } : {}),
     };
     const now = yield* Clock.currentTimeMillis;
     const reject = Effect.fn("Engine.reject")(function* (error: CommandRejected) {
@@ -461,7 +463,7 @@ export const make: (
     handler: CommandHandler,
     primary: string,
     lockThreads: NonNullable<CommandHandler["lockThreads"]>,
-    hook: HookPrincipal | undefined,
+    options: DispatchOptions,
   ) {
     const payload = yield* handler
       .decodePayload(envelope.payload)
@@ -486,7 +488,7 @@ export const make: (
           if ([...wanted].some((key) => !held.has(key))) {
             return { done: false as const, keys: new Set([...held, ...wanted]) };
           }
-          return { done: true as const, result: yield* dispatchLocked(envelope, handler, hook) };
+          return { done: true as const, result: yield* dispatchLocked(envelope, handler, options) };
         }),
       );
       if (attempt.done) return attempt.result;
@@ -511,9 +513,9 @@ export const make: (
         const primary = envelope.threadId ?? DAEMON_LOCK_KEY;
         const lockThreads = handler.lockThreads;
         if (lockThreads === undefined) {
-          return lock.withLock(primary, dispatchLocked(envelope, handler, hook));
+          return lock.withLock(primary, dispatchLocked(envelope, handler, options));
         }
-        return dispatchCascade(envelope, handler, primary, lockThreads, hook);
+        return dispatchCascade(envelope, handler, primary, lockThreads, options);
       }),
     query: (name, input, options = {}) =>
       Effect.suspend((): Effect.Effect<unknown, QueryError> => {

@@ -108,6 +108,7 @@ export const listen: (
     const handle = (
       call: Exclude<Call, { readonly type: "subscribe" }>,
       hookCredential: string | undefined,
+      unidentifiedAgent: boolean,
     ): Effect.Effect<
       unknown,
       SqlError | DispatchError | UnknownQuery | InvalidPayload | CommandRejected
@@ -124,7 +125,12 @@ export const listen: (
             })),
           );
         case "dispatch": {
-          if (hookCredential === undefined) return handlers.engine.dispatch(call.command);
+          if (hookCredential === undefined) {
+            return handlers.engine.dispatch(
+              call.command,
+              unidentifiedAgent ? { unidentifiedAgent: true } : {},
+            );
+          }
           // Checked at each command, so a hook's leftover process cannot act once its run ended.
           const hook = handlers.hookRuns.authenticate(hookCredential);
           if (hook === undefined) return Effect.fail(new CommandRejected({ reason: HOOK_ENDED }));
@@ -178,6 +184,7 @@ export const listen: (
       let welcomed = false;
       let client: ClientKind = "cli";
       let hookCredential: string | undefined;
+      let unidentifiedAgent = false;
       socket.on(
         "data",
         makeLineSplitter((line) => {
@@ -196,6 +203,7 @@ export const listen: (
             const { protocol, build, adapter } = hello.value;
             client = hello.value.client;
             hookCredential = hello.value.hook?.credential;
+            unidentifiedAgent = hello.value.unidentifiedAgent === true;
             if (
               hookCredential !== undefined &&
               handlers.hookRuns.authenticate(hookCredential) === undefined
@@ -313,7 +321,7 @@ export const listen: (
             return;
           }
           runFork(
-            Effect.exit(handle(call, hookCredential)).pipe(
+            Effect.exit(handle(call, hookCredential, unidentifiedAgent)).pipe(
               Effect.flatMap((exit) =>
                 Effect.sync(() =>
                   exit._tag === "Success"

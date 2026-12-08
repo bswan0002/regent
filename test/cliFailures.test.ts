@@ -121,17 +121,12 @@ describe("regent --json failures", () => {
   );
 });
 
-const AGENT_SHELL =
-  "This shell belongs to a Regent Thread (REGENT_THREAD or REGENT_TOKEN is set), so Regent will not act for the human from it.";
 const HOOK_SHELL = `This shell belongs to a Regent hook (${HOOK_CREDENTIAL_VARIABLE} is set), so Regent acts for the hook, not the human.`;
-const UNPROVEN = `${AGENT_SHELL} It cannot prove which Thread it is either. Agents send Messages with the regent_send tool.`;
 
 /** The shells that are not the user's, as `shellIdentity` tells them apart. */
 const SHELLS = {
   /** A Claude agent's tool call: it proves its Thread with its session. */
   agent: { REGENT_THREAD: "thread-1", REGENT_TOKEN: "k", CLAUDE_CODE_SESSION_ID: "s" },
-  /** An agent's variables and no session, so it cannot prove which Thread it is. */
-  unproven: { REGENT_THREAD: "thread-1", REGENT_TOKEN: "k" },
   /** A hook's, with a credential from a run whose daemon is gone. */
   hook: { [HOOK_CREDENTIAL_VARIABLE]: "stale" },
 } as const;
@@ -168,10 +163,6 @@ const REFUSALS: ReadonlyArray<readonly [ReadonlyArray<string>, Partial<Record<Sh
   // A hook may not answer for the user or lift a guardrail (ADR-0015).
   ...ONCE_HUMAN_ONLY.map(([args, what]) => [args, { hook: hookCannot(what) }] as const),
   [["tui"], { hook: "This shell belongs to a Regent hook, which cannot open regent tui." }],
-  // A shell that cannot prove its Thread sends nothing, rather than send as the user.
-  [["send", "lead", "hi"], { unproven: UNPROVEN }],
-  [["rename", "lead", "boss"], { unproven: UNPROVEN }],
-  [["archive", "lead"], { unproven: UNPROVEN }],
 ];
 
 describe("regent outside the user's own shell", () => {

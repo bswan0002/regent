@@ -85,6 +85,7 @@ import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import {
   command,
   CommandRejected,
+  actorOf,
   DaemonEngine,
   effect,
   hookSenderOf,
@@ -199,11 +200,13 @@ import {
   didYouMean,
   inProject,
   isThreadId,
+  listed,
   nameProblem,
   nameSeenFrom,
   NO_PROJECT,
   parseAddress,
   PermissionMode,
+  type ReplyTo,
   qualifiedName,
   suggestionSuffix,
   threadLabel,
@@ -263,23 +266,28 @@ const delegateAllNext = (count: number) =>
 const ELSEWHERE = "Nothing comes back to you; carry on with your own work.";
 
 /**
- * What a delegate whose Replies go elsewhere tells its caller: to another parent (#226), or to the
- * human's inbox (#761).
+ * What a delegate whose Replies do not come to its caller tells it (#771): where they go instead,
+ * such as another parent (#226) or the human's inbox, or that they go to nobody.
  */
 const elsewhereNext = (
-  to: { readonly parent: string } | "human",
+  /** Each recipient as the caller reads it, such as `the human's inbox`; empty for none. */
+  to: ReadonlyArray<string>,
   count: number,
   wake: WakePolicy,
 ) => {
-  const [one, many] =
-    to === "human"
-      ? ["to the human's inbox,", "to the human's inbox"]
-      : [`to ${to.parent}, its parent,`, `to ${to.parent}, their parent,`];
+  if (to.length === 0) {
+    return count === 1
+      ? `Its Reply goes to nobody: it stays on the child, where regent_request shows it once it ends. ${ELSEWHERE}`
+      : `Their Replies go to nobody: each stays on its child, where regent_request shows it once it ends. ${ELSEWHERE}`;
+  }
+  const where = listed(to);
+  // An appositive, as in "beta:lead, their parent,", closes with a comma.
+  const close = where.endsWith(" parent") ? "," : "";
   return count === 1
-    ? `Its Reply goes ${one} not to you. ${ELSEWHERE}`
+    ? `Its Reply goes to ${where}, not to you. ${ELSEWHERE}`
     : wake === "all"
-      ? `Their Replies go ${many} once all ${count} have ended, not to you. ${ELSEWHERE}`
-      : `Each of their Replies goes ${many} as it comes, not to you. ${ELSEWHERE}`;
+      ? `Their Replies go to ${where}${close} once all ${count} have ended, not to you. ${ELSEWHERE}`
+      : `Each of their Replies goes to ${where}${close} as it comes, not to you. ${ELSEWHERE}`;
 };
 
 /**
@@ -290,6 +298,11 @@ const elsewhereNext = (
 const parentNotice = (input: {
   readonly creator: Pick<ThreadRow, "project" | "name">;
   readonly parent: Pick<ThreadRow, "project">;
+  /**
+   * Who receives the Replies (#771): whether the parent does, and the others as the parent reads
+   * them, such as the creator's name in quotes or `the human`.
+   */
+  readonly replyTo: { readonly parent: boolean; readonly others: ReadonlyArray<string> };
   readonly batch: { readonly batchId: string; readonly wake: WakePolicy } | undefined;
   readonly children: ReadonlyArray<{
     readonly name: string;
@@ -297,22 +310,39 @@ const parentNotice = (input: {
     readonly task: string;
   }>;
 }) => {
-  const { creator, parent, batch, children } = input;
+  const { creator, parent, batch, children, replyTo } = input;
   const creatorLabel = threadLabel(creator);
   const creatorAddress = `"${nameSeenFrom(creator, parent.project)}"`;
+  const one = batch === undefined;
+  const [its, Reply, comes, goes] = one
+    ? ["its", "Reply", "comes", "goes"]
+    : ["their", "Replies", "come", "go"];
+  const when =
+    batch === undefined
+      ? ""
+      : batch.wake === "all"
+        ? `, once all ${children.length} have ended`
+        : ", each as it comes";
+  const others = listed(replyTo.others);
+  const whose = replyTo.parent
+    ? `so ${its} ${Reply} ${comes} to you${when}${
+        replyTo.others.length === 0
+          ? `, not to ${creatorAddress}. Nothing is needed from you until then.`
+          : `, and to ${others}. Nothing is needed from you until then.`
+      }`
+    : `but ${its} ${Reply} ${replyTo.others.length === 0 ? `${goes} to nobody` : `${goes} to ${others}`}, not to you. Nothing is needed from you.`;
   const note = (text: string, follows: string) =>
-    `[regent: ${creatorLabel} ${text}, not to ${creatorAddress}. Nothing is needed from you until then. ${follows}]`;
+    `[regent: ${creatorLabel} ${text}, ${whose} ${follows}]`;
   if (batch === undefined) {
     const [child] = children as readonly [(typeof children)[number]];
     return `${note(
-      `created your child "${child.name}" (Request ${child.requestId}). You are its parent, so its Reply comes to you`,
+      `created your child "${child.name}" (Request ${child.requestId}). You are its parent`,
       "Its task follows.",
     )}\n\n${child.task}`;
   }
-  const when = batch.wake === "all" ? `once all ${children.length} have ended` : "each as it comes";
   return [
     note(
-      `created ${children.length} children under you, in batch ${batch.batchId}. You are their parent, so their Replies come to you, ${when}`,
+      `created ${children.length} children under you, in batch ${batch.batchId}. You are their parent`,
       "Their tasks follow.",
     ),
     ...children.map(
@@ -369,6 +399,7 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
       role: target.role ?? payload.role,
       isolation: target.isolation ?? payload.isolation,
       overrides: { ...payload.overrides, ...target.overrides },
+      reply: target.reply ?? payload.reply,
     });
   }
   return { list: targets };
@@ -1064,6 +1095,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     return {
       created,
       isolation: role.isolation,
+      reply: role.reply,
       result: {
         ...toView(row, input.settings),
         ...(role.steppedDownFrom === undefined ? {} : { steppedDownFrom: role.steppedDownFrom }),
@@ -1370,12 +1402,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           // A delegate runs under its parent's lock: an agent's own, or the Thread it names
           // (#226); the user's or a hook's with no parent, daemon-wide.
           const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
-          // A delegate to the human makes a child with no parent, whoever asks (#761).
-          const toHuman = payload.parent === "human";
-          if (toHuman && threadId !== undefined) {
-            return yield* reject("A delegate to the human has no parent Thread.");
+          // A child with no parent, whoever asks (#771): its command is addressed to no Thread.
+          const noParent = payload.noParent === true;
+          if (noParent && threadId !== undefined) {
+            return yield* reject("A delegate with no parent is addressed to no Thread.");
           }
-          if (caller !== undefined && threadId === undefined && !toHuman) {
+          if (caller !== undefined && threadId === undefined && !noParent) {
             return yield* reject("An agent's delegate is addressed to its parent's Thread.");
           }
           const parent = threadId === undefined ? undefined : yield* threadById(threadId);
@@ -1386,15 +1418,15 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             return yield* reject(`${qualifiedName(parent)} is archived, so it cannot be a parent.`);
           }
           // An agent naming another Thread as parent (#226). The parent is the child's requester
-          // and its limits apply; the caller is only the creator, which caps the child's mode,
-          // and the parent gets a quiet notice of who delegated (#227).
+          // and its limits apply; the caller is only the creator, whose defaults the child does
+          // not take, and the parent gets a quiet notice of who delegated (#227).
           const underParent =
             caller !== undefined && parent !== undefined && parent.thread_id !== caller.thread_id
               ? parent
               : undefined;
           // A child belongs to its parent's project (#44, story 16), whichever project its caller
           // is in (#226), or to none, beside its parent (ADR-0016).
-          // With no parent, an agent's child still belongs to its creator's project (#761).
+          // With no parent, an agent's child still belongs to its creator's project (#771).
           const home =
             parent !== undefined
               ? yield* homeOfThread(config, parent)
@@ -1409,9 +1441,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const wake = payload.wake ?? "all";
           const limits = { ...settings.limits, ...home.project?.limits };
           // An agent's delegate counts against its parent: itself, or the Thread it names
-          // (#226). A hook's counts against the parent it names, as if that parent had delegated
-          // (#187). The user's, and a hook's with no parent, are unlimited.
-          const limited = caller === undefined ? (hook === undefined ? undefined : parent) : parent;
+          // (#226), or with no parent against the agent itself (#771). A hook's counts against the
+          // parent it names, as if that parent had delegated (#187). The user's, and a hook's
+          // with no parent, are unlimited.
+          const limited =
+            caller === undefined ? (hook === undefined ? undefined : parent) : (parent ?? caller);
           const namedParent =
             limited === undefined || limited.thread_id === caller?.thread_id
               ? undefined
@@ -1430,6 +1464,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const claimedBranches: Array<string> = [];
           const plans: Array<{
             readonly task: string;
+            readonly reply: ReadonlyArray<ReplyTo> | undefined;
             readonly planned: Planned;
             readonly isolated: Effect.Success<ReturnType<typeof planIsolated>> | undefined;
           }> = [];
@@ -1473,7 +1508,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                         claimedBranches,
                         branch: target.branch,
                       });
-              return { task: target.task, planned, isolated };
+              return { task: target.task, reply: target.reply, planned, isolated };
             });
             const targetPlan = batched
               ? yield* plan.pipe(
@@ -1489,10 +1524,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             plans.push(targetPlan);
           }
           if (limited !== undefined) {
-            // A settled child is done for now, so it leaves room (#511).
+            // A settled child is done for now, so it leaves room (#511). A child with no parent
+            // counts against the agent that created it (#771).
             const live = yield* sql<Pick<ThreadRow, "name">>`
               SELECT name FROM threads
-              WHERE parent = ${limited.thread_id} AND archived_at IS NULL AND settled_at IS NULL
+              WHERE (parent = ${limited.thread_id}
+                  OR (parent IS NULL AND creator = ${limited.thread_id}))
+                AND archived_at IS NULL AND settled_at IS NULL
             `;
             if (live.length + plans.length > limits.maxLiveChildren) {
               const asked = batched
@@ -1503,14 +1541,29 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               );
             }
           }
-          // The requester is always the parent: the user without one. So a named parent's batch is
-          // its own, and wakes it by its policy (#226).
-          const requester = parent?.thread_id ?? "human";
+          // The requester is who the child answers to: its parent, else the agent that created it,
+          // else the user. Who receives each Reply is its own: the delegate's `reply`, else the
+          // role's, else the parent, which is the user without one (#771).
+          const requester = parent?.thread_id ?? caller?.thread_id ?? "human";
+          const recipientsFor = (reply: ReadonlyArray<ReplyTo> | undefined) => [
+            ...new Set(
+              (reply ?? ["parent"]).map((to) =>
+                to === "parent"
+                  ? (parent?.thread_id ?? "human")
+                  : to === "creator"
+                    ? (caller?.thread_id ?? "human")
+                    : "human",
+              ),
+            ),
+          ];
           const batchId = batched ? `batch-${SecureRandom.uuidV4Unsafe()}` : undefined;
           const events: Array<NewEvent> =
             batchId === undefined ? [] : Requests.openBatch({ batchId, requester, wake }).events;
           const effects: Array<NewEffect> = [];
-          const children = plans.map(({ task, planned, isolated }) => {
+          const recipientSets = plans.map(({ reply, planned }) =>
+            recipientsFor(reply ?? planned.reply),
+          );
+          const children = plans.map(({ task, planned, isolated }, index) => {
             const created = isolated?.created ?? planned.created;
             const requestId = `request-${SecureRandom.uuidV4Unsafe()}`;
             const opened = Requests.openRequest(
@@ -1519,6 +1572,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 kind: "delegate",
                 requester,
                 responder: created.threadId,
+                recipients: recipientSets[index]!,
                 task,
                 ...(batchId === undefined ? {} : { batchId }),
               },
@@ -1531,6 +1585,15 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             return {
               thread: isolated?.result ?? planned.result,
               requestId,
+              replyTo: recipientSets[index]!.map((id) =>
+                id === "human"
+                  ? "human"
+                  : id === parent?.thread_id
+                    ? qualifiedName(parent)
+                    : caller === undefined
+                      ? id
+                      : qualifiedName(caller),
+              ),
               workspace:
                 isolated?.workspace ??
                 ({
@@ -1542,6 +1605,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 } satisfies DelegateWorkspace),
             } satisfies DelegatedChild;
           });
+          // Every recipient of any child's Reply, in order.
+          const allRecipients = [...new Set(recipientSets.flat())];
           // The parent learns of its new children with its next turn, without a wake (#227).
           if (underParent !== undefined && caller !== undefined) {
             events.push(
@@ -1552,6 +1617,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 body: parentNotice({
                   creator: caller,
                   parent: underParent,
+                  replyTo: {
+                    parent: allRecipients.includes(underParent.thread_id),
+                    others: allRecipients
+                      .filter((id) => id !== underParent.thread_id)
+                      .map((id) =>
+                        id === "human"
+                          ? "the human"
+                          : `"${nameSeenFrom(caller, underParent.project)}"`,
+                      ),
+                  },
                   batch: batchId === undefined ? undefined : { batchId, wake },
                   children: children.map((child, index) => ({
                     name: child.thread.name,
@@ -1562,12 +1637,21 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               }),
             );
           }
+          // An agent none of whose children reply to it hears where their Replies go (#771).
           const elsewhere =
-            underParent !== undefined
-              ? elsewhereNext({ parent: qualifiedName(underParent) }, children.length, wake)
-              : toHuman && caller !== undefined
-                ? elsewhereNext("human", children.length, wake)
-                : undefined;
+            caller === undefined || allRecipients.includes(caller.thread_id)
+              ? undefined
+              : elsewhereNext(
+                  allRecipients.map((id) =>
+                    id === "human"
+                      ? "the human's inbox"
+                      : id === parent?.thread_id
+                        ? `${qualifiedName(parent)}, ${children.length === 1 ? "its" : "their"} parent`
+                        : id,
+                  ),
+                  children.length,
+                  wake,
+                );
           yield* stage(events);
           return {
             effects,
@@ -1625,8 +1709,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           return {};
         }),
       ),
-      [THREAD_SET]: command(ThreadSet, ({ commandId, threadId, payload }) =>
+      [THREAD_SET]: command(ThreadSet, (sent) =>
         Effect.gen(function* () {
+          const { commandId, threadId, payload } = sent;
           const { settings } = yield* loadValidConfig;
           if (threadId === undefined) return yield* reject("Set needs a Thread.");
           if (payload.model === undefined && payload.permissionMode === undefined) {
@@ -1674,7 +1759,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   newEvent(ThreadSettingsChanged, {
                     model,
                     permissionMode,
-                    by: caller?.thread_id ?? "human",
+                    by: actorOf(sent, caller),
                   }),
                 ],
           );
@@ -1698,16 +1783,18 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       // its archive (`Orchestrator.ts:5995-6075`, commit 73c1866): a TUI's exit is not ours.
       [THREAD_ARCHIVE]: command(
         ThreadArchive,
-        ({ commandId, threadId, payload, hook }, { now }) =>
+        (sent, { now }) =>
           Effect.gen(function* () {
+            const { commandId, threadId, payload, hook } = sent;
             const { settings } = yield* loadValidConfig;
             if (threadId === undefined) return yield* reject("Archive needs a Thread.");
             const row = yield* threadById(threadId);
             if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
             // Anyone may archive any Thread (ADR-0020); the event records an agent's Thread.
             const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
+            // An agent that cannot show its Thread is an agent here too (#771).
             const requestedBy: RequestedBy =
-              payload.from !== undefined
+              payload.from !== undefined || sent.unidentifiedAgent === true
                 ? "agent"
                 : hook !== undefined
                   ? hookSenderOf(hook.name)
@@ -1793,7 +1880,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               now,
               order,
               root: row,
-              by: caller?.thread_id ?? (hook === undefined ? "human" : hookSenderOf(hook.name)),
+              by: actorOf(sent, caller),
             });
             return {
               effects: archived.effects,

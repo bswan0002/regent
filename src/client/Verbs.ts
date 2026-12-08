@@ -101,7 +101,11 @@ import { type CallError, type DaemonClient, UnreadableResult } from "./DaemonCli
 
 /** Who a `Verbs` speaks for. */
 export type Speaker =
-  | { readonly kind: "human" }
+  /**
+   * The user, or an agent's shell that cannot show which Thread it is (#771): it runs as the
+   * user's, and the daemon records it as an unidentified agent.
+   */
+  | { readonly kind: "human"; readonly unidentifiedAgent?: true }
   /** A hook's run: its credential travels in the connection's `hello` (ADR-0015). */
   | { readonly kind: "hook"; readonly credential: string }
   /**
@@ -136,9 +140,10 @@ export const agentSpeaker = (agent: {
   },
 });
 
-/** What a speaker's connection says in its `hello`: a hook's credential, or nothing. */
+/** What a speaker's connection says in its `hello`: a hook's credential, an unidentified agent, or nothing. */
 export interface Hello {
   readonly hook?: { readonly credential: string };
+  readonly unidentifiedAgent?: true;
 }
 
 /** Where a bare Thread name is looked up: a project by name, or the one whose directory holds `cwd`. */
@@ -255,11 +260,11 @@ export interface DelegateInput extends DelegateTargetInput {
   /** Where a parentless child is created. A child with a parent is created in the parent's project. */
   readonly where?: Where | undefined;
   /**
-   * The child's parent, in any project. Omitted: an agent is the parent, and the user's or a hook's
-   * child has none. An agent finds a bare name in its own project unless `where` names one (#226).
-   * `human`: no parent Thread, and the Reply goes to the human's inbox, whoever delegates (#761).
+   * The child's parent, in any project. Omitted: the creator, so an agent is the parent, and the
+   * user's or a hook's child has none. An agent finds a bare name in its own project unless `where`
+   * names one (#226). `null`: no parent, whoever delegates (#771).
    */
-  readonly parent?: ThreadReference | "human" | undefined;
+  readonly parent?: ThreadReference | null | undefined;
   /** Several targets as one batch; the fields above are every target's defaults. */
   readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
   readonly wake?: string | undefined;
@@ -667,7 +672,13 @@ export const make = <E = never, R = never>(
   connect: (hello: Hello) => Effect.Effect<DaemonClient, E, R>,
 ): Verbs<E, R> => {
   const daemon = Effect.suspend(() =>
-    connect(speaker.kind === "hook" ? { hook: { credential: speaker.credential } } : {}),
+    connect(
+      speaker.kind === "hook"
+        ? { hook: { credential: speaker.credential } }
+        : speaker.kind === "human" && speaker.unidentifiedAgent === true
+          ? { unidentifiedAgent: true }
+          : {},
+    ),
   );
 
   /** The `from` an agent adds to a payload; the user and a hook add none. */
@@ -809,9 +820,9 @@ export const make = <E = never, R = never>(
     const { from, client } = yield* reach(undefined);
     // An agent's outcome is read against its home project: learn it before anything is created.
     if (speaker.kind === "agent") yield* homeOf(client, speaker.threadId);
-    const toHuman = parent === "human";
+    const noParent = parent === null;
     const parentId =
-      parent === "human"
+      parent === null
         ? undefined
         : parent !== undefined
           ? (yield* resolve(client, parent, parent.where?.project === undefined).pipe(
@@ -822,7 +833,7 @@ export const make = <E = never, R = never>(
             : undefined;
     const started = yield* client.dispatch(
       ThreadDelegate,
-      delegatePayload({ ...defaults, where, targets, wake, toHuman, ...from }),
+      delegatePayload({ ...defaults, where, targets, wake, noParent, ...from }),
       { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
     );
     // An isolated workspace is made after the delegate commits: wait for it, on a connection

@@ -108,6 +108,13 @@ export const capPermissionMode = (options: {
  * `auto`, so headless Threads can work while the user is away. A project or Thread can choose a
  * stricter mode. The user chose this default (review log #20).
  */
+/**
+ * Who receives a delegate's Reply (#771): its parent, its creator, or the human. These are their
+ * own words, never Thread names. A parent or creator that is no Thread is the human.
+ */
+export const ReplyTo = Schema.Literals(["parent", "creator", "human"]);
+export type ReplyTo = typeof ReplyTo.Type;
+
 export const DEFAULT_PERMISSION_MODE: PermissionMode = "auto";
 
 /**
@@ -218,6 +225,10 @@ const branchNameProblem = (name: string): string | undefined => {
 
 /** Why `name` cannot be a Thread name, or undefined when it can. */
 export const nameProblem = (name: string): string | undefined => {
+  // `human` already names the user where a Thread goes, as in regent_send's `to` (#771).
+  if (name === "human") {
+    return '"human" names the human wherever a Thread goes, such as regent_send\'s `to`, so it cannot be a Thread name.';
+  }
   if (isThreadId(name)) return `"${name}" looks like a Thread id, so it cannot be a Thread name.`;
   const problem = branchNameProblem(name);
   if (problem !== undefined) {
@@ -231,6 +242,12 @@ export const branchProblem = (branch: string): string | undefined => {
   const problem = branchNameProblem(branch);
   return problem === undefined ? undefined : `"${branch}" is not a valid branch name: ${problem}.`;
 };
+
+/** `a`, `a and b`, or `a, b, and c`. */
+export const listed = (items: ReadonlyArray<string>) =>
+  items.length <= 2
+    ? items.join(" and ")
+    : `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 
 /** `count noun`, with the noun plural unless the count is one. */
 export const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;

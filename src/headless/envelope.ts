@@ -39,7 +39,7 @@ import { hookNameOf, isHookSender } from "../engine/Module.ts";
 import { isWaitSender } from "../waits/waits.ts";
 import { isQuiet } from "./operations.ts";
 import type { ThreadRow } from "../threads/row.ts";
-import { nameSeenFrom, threadLabel } from "../threads/vocabulary.ts";
+import { listed, nameSeenFrom, threadLabel } from "../threads/vocabulary.ts";
 
 /** How many bytes of Request endings one prompt inlines (t3code `DELEGATED_RESULT_INLINE_BYTES`). */
 const INLINE_ENDING_BYTES = 16_000;
@@ -118,6 +118,11 @@ export interface EnvelopeRequest {
   readonly concerns?: { readonly request_id: string; readonly task: string };
   /** The `all` batch it was sent in, and how many Requests that batch has (#147). */
   readonly batch?: { readonly batch_id: string; readonly size: number };
+  /**
+   * A delegate's Reply recipients as its responder reads them, when not only its requester (#771):
+   * names in quotes and "the human", possibly none.
+   */
+  readonly replyTo?: ReadonlyArray<string>;
 }
 
 /**
@@ -170,7 +175,13 @@ const requestNote = (
       : `"${sender === undefined ? message.sender : nameSeenFrom(sender, recipientProject)}"`;
   if (request.kind === "question") return questionNote(message, request, who);
   if (message.request_part === "request") {
-    return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message is sent back to ${back} as your Reply, so make it your answer; do not send it with regent_send. If you can't do the task, call regent_fail with why, instead of replying.]`;
+    const sent =
+      request.replyTo === undefined
+        ? `is sent back to ${back} as your Reply`
+        : request.replyTo.length === 0
+          ? "is your Reply, kept on your Thread and sent to nobody"
+          : `is sent to ${listed(request.replyTo)} as your Reply`;
+    return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message ${sent}, so make it your answer; do not send it with regent_send. If you can't do the task, call regent_fail with why, instead of replying.]`;
   }
   const task = firstLine(request.task);
   switch (request.state) {

@@ -10,6 +10,7 @@ import * as Scope from "effect/Scope";
 import type { ApprovalAnswer } from "../src/approvals/operations.ts";
 import type { ThreadSet } from "../src/threads/operations.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
+import { makeCli } from "./cliInProcess.ts";
 import { eventsBy } from "./eventActors.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { connect, looseCommand, rejected, tempStateDir } from "./harness.ts";
@@ -84,6 +85,7 @@ const setup = (
       socketPath: world.socketPath,
       configDir: world.configDir,
       stateDir: world.stateDir,
+      cli: makeCli(world),
     };
   });
 
@@ -268,6 +270,33 @@ describe("an approval", () => {
         "human",
       ]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "from an agent's shell that cannot show its Thread runs, recorded as an unidentified agent (#771)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setup();
+        const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+        const { approvalId } = yield* fixture.requestApproval(thread.id, "toolu_1");
+        // pi without PI_SESSION_FILE: the agent's variables and no session.
+        const env = { REGENT_THREAD: thread.id, REGENT_TOKEN: "k" };
+        const approved = yield* fixture.cli.run(["approve", approvalId], { env });
+        expect(approved.stderr).toBe("");
+        expect(approved.code).toBe(0);
+        yield* fixture.drain();
+        expect(yield* eventsBy(fixture.stateDir, thread.id, "approval.answered")).toEqual([
+          "agent:unidentified",
+        ]);
+        const item = openItems(yield* fixture.regent.attention(true), "approval-pending")[0];
+        expect(item?.resolution).toBe("An unidentified agent approved it.");
+        const archived = yield* fixture.cli.run(["archive", thread.id], { env });
+        expect(archived.stderr).toBe("");
+        yield* fixture.drain();
+        expect(yield* eventsBy(fixture.stateDir, thread.id, "thread.archived")).toEqual([
+          "agent:unidentified",
+        ]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("refuses a request from a process that does not hold the lease", () =>

@@ -298,7 +298,7 @@ describe("regent_cancel", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("only the requester may cancel", () =>
+  it.effect("only the requester, a recipient, or the responder's creator may cancel", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const lead = yield* agent(fixture, "lead");
@@ -307,7 +307,9 @@ describe("regent_cancel", () => {
       for (const link of [other.link, child.link]) {
         const refused = yield* link.cancel({ request_id: child.requestId });
         expect(refused.isError).toBe(true);
-        expect(refused.text).toContain("Only a Request's requester may cancel it");
+        expect(refused.text).toContain(
+          "only its requester, a recipient of its Reply, or the creator of its responder may",
+        );
       }
       expect((yield* fixture.regent.request(child.requestId)).state).toBe("open");
     }).pipe(Effect.scoped),

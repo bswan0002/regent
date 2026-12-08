@@ -24,7 +24,13 @@ import { type RoleSource, threadRoleBlock } from "../roles/Roles.ts";
 import { readThread, readThreads } from "../threads/row.ts";
 import { nameSeenFrom } from "../threads/vocabulary.ts";
 import { delegateGuidance } from "./guidance.ts";
-import { batchesWithSize, firstLine, type RequestRow, servedRequests } from "./requests.ts";
+import {
+  batchesWithSize,
+  firstLine,
+  openOutgoing,
+  type RequestRow,
+  servedRequests,
+} from "./requests.ts";
 
 /** Why the context is put back: compaction, a cleared or new session, or a re-seeded lost one. */
 export type ReminderKind = "compact" | "clear" | "reseed";
@@ -61,9 +67,7 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   const thread = yield* readThread(sql, input.threadId);
   if (thread === undefined) return undefined;
   const served = yield* servedRequests(sql, input.threadId);
-  const outgoing = yield* sql<RequestRow>`
-    SELECT * FROM requests WHERE requester = ${input.threadId} AND state = 'open' ORDER BY rowid
-  `;
+  const outgoing = yield* openOutgoing(sql, input.threadId);
   const role = threadRoleBlock(roles, thread);
   if (role === undefined && served.length === 0 && outgoing.length === 0) return undefined;
 

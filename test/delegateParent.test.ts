@@ -1,8 +1,8 @@
 /**
  * A delegate that names its child's parent (#226, spec #225): the child is created in the
  * parent's project, from that project's roles and workspace provider; the parent is its requester,
- * so the Reply wakes the parent and the caller gets nothing. The parent's limits apply, the
- * caller is the recorded creator. Driven over the daemon socket as the adapters drive it,
+ * so by default the Reply wakes the parent and the caller gets nothing. The parent's limits apply,
+ * the caller is the recorded creator. Who receives the Reply is set apart from the parent (#771). Driven over the daemon socket as the adapters drive it,
  * and through the CLI, in-process, from a Claude agent's shell.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Makes the other project a real git repo.
@@ -239,23 +239,23 @@ describe("the parent's limits", () => {
 });
 
 describe("the creator under another parent", () => {
-  // ADR-0020: any agent may stop the child; cancelling a Request is still its requester's.
-  it.effect("can stop the child but not cancel its Request; the parent can cancel it", () =>
+  // ADR-0020: any agent may stop the child. A Request is cancelled by its requester, a recipient
+  // of its Reply, or the creator of its responder (#771); another Thread may not.
+  it.effect("the creator and the parent can cancel its Request; another Thread cannot", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
-      const lead = yield* agent(fixture, "beta", "lead");
+      yield* agent(fixture, "beta", "lead");
       const impl = yield* agent(fixture, "alpha", "impl");
+      const other = yield* agent(fixture, "alpha", "other");
       const reply = yield* impl.link.delegate({ task: "Fix it.", parent: "beta:lead" });
       const requestId = field(reply.text, "request_id")!;
       yield* childProcess(fixture, "beta:implementor-1");
-      const cancel = yield* impl.link.cancel({ request_id: requestId });
-      expect(cancel.isError, cancel.text).toBe(true);
+      const refused = yield* other.link.cancel({ request_id: requestId });
+      expect(refused.isError, refused.text).toBe(true);
       expect((yield* fixture.regent.request(requestId)).state).toBe("open");
-      const cancelled = yield* lead.link.cancel({ request_id: requestId });
+      const cancelled = yield* impl.link.cancel({ request_id: requestId });
       expect(cancelled.isError, cancelled.text).toBe(false);
       expect((yield* fixture.regent.request(requestId)).state).toBe("cancelled");
-      const stop = yield* impl.link.stop({ thread: "beta:implementor-1" });
-      expect(stop.isError, stop.text).toBe(false);
     }).pipe(Effect.scoped),
   );
 });
@@ -313,30 +313,68 @@ describe("regent delegate --parent from an agent's shell", () => {
   );
 });
 
-describe('a delegate with parent "human" (#761)', () => {
+describe("a delegate's Reply recipients (#771)", () => {
   it.effect(
-    "the child has no parent, its Reply reaches the human's inbox, and the caller gets nothing",
+    "parent X with reply [parent, creator]: the child sits under X, and both are woken with the Reply",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const lead = yield* agent(fixture, "alpha", "lead");
+        const impl = yield* agent(fixture, "alpha", "impl");
+        const reply = yield* impl.link.delegate({
+          task: "Fix it.",
+          parent: "lead",
+          reply: ["parent", "creator"],
+        });
+        expect(reply.isError, reply.text).toBe(false);
+        expect(field(reply.text, "next")).toContain("Its Reply will wake you.");
+        const requestId = field(reply.text, "request_id")!;
+        const { child, process } = yield* childProcess(fixture, "general-1");
+        expect(child).toMatchObject({ parent: lead.thread.id, creator: impl.thread.id });
+        expect(process.prompts[0]).toContain(
+          'your final message is sent to "lead" and "impl" as your Reply',
+        );
+        // The parent's notice says the creator gets the Reply too.
+        expect(lead.process.prompts).toHaveLength(1);
+        yield* piTurn(process, "Fixed.");
+        yield* fixture.world.drain();
+        expect(lead.process.prompts).toHaveLength(2);
+        expect(lead.process.prompts[1]).toContain(`replied to your Request ${requestId}`);
+        expect(lead.process.prompts[1]).toContain('and to "impl"');
+        expect(impl.process.prompts).toHaveLength(2);
+        expect(impl.process.prompts[1]).toContain(`replied to your Request ${requestId}`);
+        expect(impl.process.prompts[1]).toContain("Fixed.");
+        expect(yield* fixture.regent.request(requestId)).toMatchObject({
+          state: "replied",
+          requester: "alpha:lead",
+          recipients: ["alpha:lead", "alpha:impl"],
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "reply [human] from an agent: the Reply lands in the inbox, the agent is not woken or held, and the child stays under it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupDelegate();
         const impl = yield* agent(fixture, "alpha", "impl");
-        const reply = yield* impl.link.delegate({ task: "Review it.", parent: "human" });
+        const reply = yield* impl.link.delegate({ task: "Review it.", reply: ["human"] });
         expect(reply.isError, reply.text).toBe(false);
-        expect(field(reply.text, "status")).toBe("started");
-        expect(field(reply.text, "thread")).toBe("general-1");
         expect(field(reply.text, "next")).toBe(
           "Its Reply goes to the human's inbox, not to you. Nothing comes back to you; carry on with your own work.",
         );
         const requestId = field(reply.text, "request_id")!;
         const { child, process } = yield* childProcess(fixture, "general-1");
-        expect(child).toMatchObject({ project: "alpha", creator: impl.thread.id });
-        expect(child.parent ?? null).toBeNull();
+        expect(child).toMatchObject({ parent: impl.thread.id, creator: impl.thread.id });
+        // The open Request holds nothing of the agent's: it is idle, not waiting.
+        expect((yield* fixture.world.regent.show(impl.thread.id)).turnState).toBe("idle");
         const implPrompts = impl.process.prompts.length;
         yield* piTurn(process, "Looks good.");
         yield* fixture.world.drain();
         expect(yield* fixture.regent.request(requestId)).toMatchObject({
           state: "replied",
-          requester: "human",
+          requester: "alpha:impl",
+          recipients: ["human"],
         });
         const inbox = yield* fixture.regent.inbox();
         expect(inbox).toHaveLength(1);
@@ -345,48 +383,223 @@ describe('a delegate with parent "human" (#761)', () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a batch's Replies come to the human's inbox together", () =>
+  it.effect("reply []: nobody is woken, and the Reply stays on the child's Request", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const impl = yield* agent(fixture, "alpha", "impl");
-      const reply = yield* impl.link.delegate({
-        parent: "human",
-        targets: [
-          { task: "Part one.", name: "one" },
-          { task: "Part two.", name: "two" },
-        ],
-      });
+      const reply = yield* impl.link.delegate({ task: "Note it.", reply: [] });
       expect(reply.isError, reply.text).toBe(false);
-      expect(field(reply.text, "next")).toBe(
-        "Their Replies go to the human's inbox once all 2 have ended, not to you. Nothing comes back to you; carry on with your own work.",
+      expect(field(reply.text, "next")).toContain("Its Reply goes to nobody");
+      const requestId = field(reply.text, "request_id")!;
+      const { process } = yield* childProcess(fixture, "general-1");
+      expect(process.prompts[0]).toContain(
+        "your final message is your Reply, kept on your Thread and sent to nobody",
       );
       const implPrompts = impl.process.prompts.length;
-      const one = yield* childProcess(fixture, "one");
-      const two = yield* childProcess(fixture, "two");
-      yield* piTurn(one.process, "One done.");
-      yield* piTurn(two.process, "Two done.");
+      yield* piTurn(process, "Noted.");
       yield* fixture.world.drain();
-      const inbox = yield* fixture.regent.inbox();
-      expect(inbox).toHaveLength(1);
-      expect(inbox[0]!.body).toContain("One done.");
-      expect(inbox[0]!.body).toContain("Two done.");
+      expect(yield* fixture.regent.request(requestId)).toMatchObject({
+        state: "replied",
+        outcome: "Noted.",
+        recipients: [],
+      });
+      expect(yield* fixture.regent.inbox()).toHaveLength(0);
       expect(impl.process.prompts.length).toBe(implPrompts);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("regent delegate --parent human from an agent's shell does the same", () =>
+  it.effect("a role's reply applies when the call sets none, and the call's own beats it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        project:
+          '[roles.reviewer]\ndescription = "Reviews."\noverridable = []\nreply = ["human"]\n',
+      });
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const byRole = yield* impl.link.delegate({ task: "Review.", role: "reviewer" });
+      expect(byRole.isError, byRole.text).toBe(false);
+      expect((yield* fixture.regent.request(field(byRole.text, "request_id")!)).recipients).toEqual(
+        ["human"],
+      );
+      // overridable = [] does not keep a call from setting its own reply.
+      const byCall = yield* impl.link.delegate({
+        task: "Review again.",
+        role: "reviewer",
+        reply: ["creator"],
+      });
+      expect(byCall.isError, byCall.text).toBe(false);
+      expect((yield* fixture.regent.request(field(byCall.text, "request_id")!)).recipients).toEqual(
+        ["alpha:impl"],
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a target's reply beats the batch's", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const { thread, cli, env } = yield* agentShell(fixture);
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const reply = yield* impl.link.delegate({
+        reply: ["human"],
+        targets: [
+          { task: "One.", name: "one" },
+          { task: "Two.", name: "two", reply: ["parent"] },
+        ],
+      });
+      expect(reply.isError, reply.text).toBe(false);
+      const ids = fields(reply.text, "request_id");
+      expect((yield* fixture.regent.request(ids[0]!)).recipients).toEqual(["human"]);
+      expect((yield* fixture.regent.request(ids[1]!)).recipients).toEqual(["alpha:impl"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { order: "human's first", first: "one", last: "two" },
+    { order: "creator's first", first: "two", last: "one" },
+  ])(
+    "an all batch whose targets reply to different recipients completes for each ($order)",
+    ({ first, last }) =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const impl = yield* agent(fixture, "alpha", "impl");
+        const reply = yield* impl.link.delegate({
+          targets: [
+            { task: "One.", name: "one", reply: ["human"] },
+            { task: "Two.", name: "two", reply: ["creator"] },
+            { task: "Three.", name: "three", reply: [] },
+          ],
+        });
+        expect(reply.isError, reply.text).toBe(false);
+        const children = {
+          one: yield* childProcess(fixture, "one"),
+          two: yield* childProcess(fixture, "two"),
+          three: yield* childProcess(fixture, "three"),
+        };
+        yield* piTurn(children[first as "one"].process, "First done.");
+        yield* fixture.world.drain();
+        yield* piTurn(children[last as "one"].process, "Last done.");
+        yield* fixture.world.drain();
+        expect(yield* fixture.regent.inbox()).toHaveLength(0);
+        expect(impl.process.prompts).toHaveLength(1);
+        // The member that replies to nobody ends last, and completes the batch for both.
+        yield* piTurn(children.three.process, "Three done.");
+        yield* fixture.world.drain();
+        const inbox = yield* fixture.regent.inbox();
+        expect(inbox).toHaveLength(1);
+        expect(inbox[0]!.body).toContain(first === "one" ? "First done." : "Last done.");
+        expect(inbox[0]!.body).not.toContain("Three done.");
+        expect(impl.process.prompts).toHaveLength(2);
+        expect(impl.process.prompts[1]).toContain(first === "two" ? "First done." : "Last done.");
+        expect(impl.process.prompts[1]).not.toContain("Three done.");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect('parent "human" is refused with a pointer to reply, from the tool and the CLI', () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const lead = yield* agent(fixture, "alpha", "lead");
+      const refused = yield* lead.link.delegate({ task: "Review it.", parent: "human" });
+      expect(refused.isError).toBe(true);
+      expect(refused.text).toContain('give reply: ["human"]');
+      const { cli, env } = yield* agentShell(fixture);
       const run = yield* cli.run(["delegate", "--parent", "human", "Review it."], {
         env,
         cwd: fixture.alpha,
       });
+      expect(run.stderr).toContain("give --reply human");
+      const threads = yield* fixture.world.query("thread.list", { all: true });
+      expect(threads.threads.map((thread) => thread.name).sort()).toEqual(["impl", "lead"]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a delegate with no parent (#771)", () => {
+  it.effect(
+    "parent: null makes a top-level child in the agent's project whose Reply reaches the human's inbox",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupDelegate();
+        const impl = yield* agent(fixture, "alpha", "impl");
+        const reply = yield* impl.link.delegate({ task: "Review it.", parent: null });
+        expect(reply.isError, reply.text).toBe(false);
+        expect(field(reply.text, "next")).toBe(
+          "Its Reply goes to the human's inbox, not to you. Nothing comes back to you; carry on with your own work.",
+        );
+        const { child, process } = yield* childProcess(fixture, "general-1");
+        expect(child).toMatchObject({ project: "alpha", creator: impl.thread.id });
+        expect(child.parent ?? null).toBeNull();
+        yield* piTurn(process, "Looks good.");
+        yield* fixture.world.drain();
+        const inbox = yield* fixture.regent.inbox();
+        expect(inbox).toHaveLength(1);
+        expect(inbox[0]!.body).toContain("Looks good.");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("with reply [creator], the agent that made it is woken", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const reply = yield* impl.link.delegate({
+        task: "Go.",
+        parent: null,
+        reply: ["creator"],
+      });
+      expect(reply.isError, reply.text).toBe(false);
+      const { process } = yield* childProcess(fixture, "general-1");
+      yield* piTurn(process, "Gone.");
+      yield* fixture.world.drain();
+      expect(impl.process.prompts).toHaveLength(2);
+      expect(impl.process.prompts[1]).toContain("Gone.");
+      expect(yield* fixture.regent.inbox()).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("counts against its creator's max_live_children", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ project: "max_live_children = 1" });
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const first = yield* impl.link.delegate({ task: "One.", parent: null });
+      expect(first.isError, first.text).toBe(false);
+      const second = yield* impl.link.delegate({ task: "Two.", parent: null });
+      expect(second.isError).toBe(true);
+      expect(second.text).toContain(
+        "max_live_children (1) refuses this delegate: you already have 1 live children (general-1).",
+      );
+      const third = yield* impl.link.delegate({ task: "Three." });
+      expect(third.isError).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("regent delegate --no-parent from an agent's shell does the same", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { thread, cli, env } = yield* agentShell(fixture);
+      const run = yield* cli.run(["delegate", "--no-parent", "Review it."], {
+        env,
+        cwd: fixture.alpha,
+      });
       expect(run.stderr).toBe("");
-      expect(run.stdout).toContain("Its Reply comes to the human's inbox (`regent inbox`).");
+      expect(run.stdout).toContain("Its Reply goes to the human's inbox (`regent inbox`).");
       const child = yield* fixture.regent.show("general-1");
       expect(child).toMatchObject({ project: "alpha", creator: thread.id });
       expect(child.parent ?? null).toBeNull();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("regent delegate --reply '' leaves the Reply on the child", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate();
+      const { cli, env } = yield* agentShell(fixture);
+      const run = yield* cli.run(["delegate", "--reply", "", "Note it.", "--json"], {
+        env,
+        cwd: fixture.alpha,
+      });
+      expect(run.stderr).toBe("");
+      expect(JSON.parse(run.stdout)).toMatchObject({ replyTo: [] });
+      const bad = yield* cli.run(["delegate", "--reply", "none", "Note it."], {
+        env,
+        cwd: fixture.alpha,
+      });
+      expect(bad.stderr).toContain("--reply takes parent, creator, and human");
     }).pipe(Effect.scoped),
   );
 });

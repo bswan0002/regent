@@ -74,6 +74,11 @@ export const RequestOpened = eventDefinition("request.opened", {
     responder: Schema.String,
     task: Schema.String,
     batchId: Schema.optionalKey(Schema.String),
+    /**
+     * Who receives its ending (#771): Thread ids and `human`, possibly none. Absent in events
+     * written before, where only the requester did.
+     */
+    recipients: Schema.optionalKey(Schema.Array(Schema.String)),
   }),
 });
 export const BatchOpened = eventDefinition("batch.opened", {
@@ -99,8 +104,13 @@ export type RequestPart = "request" | "ending";
 export interface RequestRow {
   readonly request_id: string;
   readonly kind: RequestKind;
-  /** A Thread id, or `human`. */
+  /**
+   * Who the Request is from, as its responder reads it: a Thread id, or `human`. A delegate's is its
+   * parent, else its creating agent, else the human. Who receives its ending is `recipients`.
+   */
   readonly requester: string;
+  /** Who receives its ending, as a JSON array of Thread ids and `human`, possibly empty (#771). */
+  readonly recipients: string;
   readonly responder: string;
   readonly task: string;
   readonly state: RequestState;
@@ -121,6 +131,19 @@ export interface Planned {
 }
 
 const NOTHING = (): Planned => ({ events: [], effects: [] });
+
+/** Who receives the Request's ending (#771): Thread ids and `human`, possibly none. */
+export const recipientsOf = (request: Pick<RequestRow, "recipients">): ReadonlyArray<string> =>
+  JSON.parse(request.recipients) as ReadonlyArray<string>;
+
+/** The `recipients` column's value for these recipients. */
+export const recipientsColumn = (recipients: ReadonlyArray<string>): string =>
+  JSON.stringify(recipients);
+
+/** SQL: whether `who` receives the ending of the Request whose `recipients` column is `column`. */
+export const receives = (sql: SqlClient.SqlClient, column: string, who: string) => sql`
+  EXISTS (SELECT 1 FROM json_each(${sql.literal(column)}) WHERE value = ${who})
+`;
 
 /** A task's first line, shortened, for envelopes and lists. */
 export const firstLine = (task: string, max = 120): string => {
@@ -170,25 +193,45 @@ export const inAllBatch = (sql: SqlClient.SqlClient, request: RequestRow) =>
 
 /**
  * Whether the ending of the Request in `requestIdColumn` belongs to an `all` batch not yet
- * complete for its requester (#147): a Request in it is open, or an ending it is told of has not
- * reached its inbox (`ending:<id>`, as `REQUEST_DELIVER` names it). The second keeps the batch
- * whole when something delivers the inbox between the last ending's commit and its arrival.
+ * complete for the Thread in `threadIdColumn` (#147): a Request in it is open, or an ending that
+ * Thread receives and is told of has not reached its inbox. The second keeps the batch whole when
+ * something delivers the inbox between the last ending's commit and its arrival. A Thread is
+ * never told of an ending it caused, such as its own cancel.
  */
-export const batchAwaits = (sql: SqlClient.SqlClient, requestIdColumn: string) => sql`
+export const batchAwaits = (
+  sql: SqlClient.SqlClient,
+  requestIdColumn: string,
+  threadIdColumn: string,
+) => sql`
   EXISTS (
     SELECT 1 FROM requests r
     JOIN batches b ON b.batch_id = r.batch_id AND b.wake_policy = 'all'
     JOIN requests o ON o.batch_id = r.batch_id
     WHERE r.request_id = ${sql.literal(requestIdColumn)}
-      AND (o.state = 'open' OR (o.quiet = 0 AND NOT EXISTS (
-        SELECT 1 FROM messages e WHERE e.message_id = 'ending:' || o.request_id
-      )))
+      AND (o.state = 'open' OR (
+        o.quiet = 0
+        AND COALESCE(o.ended_by, '') <> ${sql.literal(threadIdColumn)}
+        AND EXISTS (
+          SELECT 1 FROM json_each(o.recipients) w WHERE w.value = ${sql.literal(threadIdColumn)}
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM messages e
+          WHERE e.request_id = o.request_id AND e.request_part = 'ending'
+            AND e.thread_id = ${sql.literal(threadIdColumn)}
+        )
+      ))
   )
 `;
 
-/** The effect that asks `to` to queue the Request's `part`. Its id makes it once per part. */
+/**
+ * The effect that asks `to` to queue the Request's `part`. Its id makes it once per part and
+ * recipient: an ending goes to each recipient (#771).
+ */
 const sendEffect = (requestId: string, part: RequestPart, to: string): NewEffect => ({
-  id: `effect:request:${part}:${requestId}`,
+  id:
+    part === "request"
+      ? `effect:request:${part}:${requestId}`
+      : `effect:request:${part}:${requestId}:${to}`,
   type: REQUEST_SEND_EFFECT,
   payload: { requestId, to },
 });
@@ -207,6 +250,8 @@ export const openRequest = (
     readonly task: string;
     /** The batch it is sent in, which `openBatch` opened in the same command. */
     readonly batchId?: string;
+    /** Who receives its ending (#771). Absent: its requester. */
+    readonly recipients?: ReadonlyArray<string>;
   },
   options: { readonly deferSend?: boolean } = {},
 ): Planned => ({
@@ -270,8 +315,9 @@ const hookStarted = (sql: SqlClient.SqlClient, request: RequestRow) =>
       );
 
 /**
- * Ends an open Request, and delivers the ending to its requester: to the user's inbox in this same
- * command, or to the requester's Thread through an effect, which never spends its Wake budget.
+ * Ends an open Request, and delivers the ending to each of its recipients (#771): to the user's
+ * inbox in this same command, or to a recipient Thread through an effect, which never spends its
+ * Wake budget. A Request with no recipients ends where it is: its outcome stays on its responder.
  */
 export const endRequest = Effect.fn("requests.endRequest")(function* (
   sql: SqlClient.SqlClient,
@@ -286,6 +332,8 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
     readonly turnId?: string;
     /** Tell nobody: the canceller, or a requester stopped in the same cascade (#50). */
     readonly quiet?: boolean;
+    /** Tell none of these recipients: the canceller and the Threads a stop stops (#50). */
+    readonly quietFor?: ReadonlySet<string>;
   },
 ) {
   const { request } = input;
@@ -311,8 +359,12 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
       : stalledResolved;
   // A hook's delegate made with no parent asks for the user, but its Reply is the hook's business: its
   // `post-request-end` runs. A failure or cancel still reaches them (#187).
-  const quiet =
-    input.quiet === true || (input.state === "replied" && (yield* hookStarted(sql, request)));
+  const recipients = recipientsOf(request);
+  const told =
+    input.quiet === true || (input.state === "replied" && (yield* hookStarted(sql, request)))
+      ? []
+      : recipients.filter((recipient) => input.quietFor?.has(recipient) !== true);
+  const quiet = told.length === 0;
   const ended = newEvent(RequestEnded, {
     requestId: request.request_id,
     state: input.state,
@@ -321,19 +373,24 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
     turnId: input.turnId ?? null,
     ...(quiet ? { quiet: true } : {}),
   });
-  // Any ending of an `all` batch may be its last, so the requester's side always hears of it,
+  // Any ending of an `all` batch may be its last, so each recipient's side always hears of it,
   // under its own lock, once this commits: the user's batch included (#147).
   const all = yield* inAllBatch(sql, request);
-  if (quiet && !all) return { events: [ended, ...resolved], effects: [] } satisfies Planned;
-  if (request.requester !== "human" || all) {
-    return {
-      events: [ended, ...resolved],
-      effects: [sendEffect(request.request_id, "ending", request.requester)],
-    } satisfies Planned;
+  // An `all` batch's ending may complete it for a recipient of another member (#771): whose
+  // targets set their own `reply` may route each member elsewhere, so every recipient of the
+  // batch hears of each ending.
+  const batchRecipients = all
+    ? [...new Set((yield* batchRequests(sql, request.batch_id!)).flatMap(recipientsOf))]
+    : [];
+  const effects = (all ? batchRecipients : told)
+    .filter((recipient) => recipient !== "human" || all)
+    .map((recipient) => sendEffect(request.request_id, "ending", recipient));
+  if (all || !told.includes("human")) {
+    return { events: [ended, ...resolved], effects } satisfies Planned;
   }
   const responder = yield* readThread(sql, request.responder);
   if (responder === undefined) {
-    return { events: [ended, ...resolved], effects: [] } satisfies Planned;
+    return { events: [ended, ...resolved], effects } satisfies Planned;
   }
   const received = yield* humanReceives(sql, commandId, now, {
     messageId: `reply:${request.request_id}`,
@@ -346,7 +403,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
   });
   return {
     events: [ended, ...resolved, ...received.events],
-    effects: [...received.effects],
+    effects: [...effects, ...received.effects],
   } satisfies Planned;
 });
 
@@ -356,10 +413,15 @@ export const endingText = (request: RequestRow, state: RequestState, outcome: st
     ? `Reply to Request ${request.request_id} ("${firstLine(request.task)}"):\n\n${outcome}`
     : `Request ${request.request_id} ("${firstLine(request.task)}") ${state}: ${outcome}`;
 
-/** The open Requests a Thread sent, delegates and questions both. Each holds its own Reply. */
+/**
+ * The open Requests whose ending a Thread receives, delegates and questions both. Each holds its
+ * own Reply. A delegate whose Reply goes elsewhere holds nothing of its creator's (#771).
+ */
 export const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<RequestRow>`
-    SELECT * FROM requests WHERE requester = ${threadId} AND state = 'open' ORDER BY rowid
+    SELECT * FROM requests
+    WHERE state = 'open' AND ${receives(sql, "requests.recipients", threadId)}
+    ORDER BY rowid
   `;
 
 /**
@@ -632,7 +694,7 @@ export const cancelRequestsTo = Effect.fn("requests.cancelRequestsTo")(function*
       state: "cancelled",
       outcome: input.outcome,
       endedBy: input.endedBy,
-      quiet: input.quiet.has(request.requester),
+      quietFor: input.quiet,
     });
     planned.events.push(...ended.events);
     planned.effects.push(...ended.effects);
@@ -709,7 +771,9 @@ export const stalledRequests = (sql: SqlClient.SqlClient, now: number, afterMs: 
         WHERE d.thread_id = r.responder AND d.status IN ('scheduled', 'sent')
       )
       AND NOT EXISTS (
-        SELECT 1 FROM requests o WHERE o.requester = r.responder AND o.state = 'open'
+        SELECT 1 FROM requests o
+        WHERE o.state = 'open'
+          AND EXISTS (SELECT 1 FROM json_each(o.recipients) w WHERE w.value = r.responder)
       )
       AND NOT EXISTS (
         SELECT 1 FROM subagents s WHERE s.thread_id = r.responder AND s.ended_at IS NULL

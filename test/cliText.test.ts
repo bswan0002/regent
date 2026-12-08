@@ -244,14 +244,24 @@ describe("regent delegate's text", () => {
     expect(all[4]).toBe(
       "The Replies come to your inbox (`regent inbox`) together, once every Request has ended. `regent requests` lists open Requests.",
     );
-    expect(formatDelegate(batch("all"), "parent").split("\n")[4]).toBe(
-      "The Replies go to its parent together, once every Request has ended. `regent requests` lists open Requests.",
+    const toLead = (wake: "each" | "all") => {
+      const shown = batch(wake);
+      return {
+        ...shown,
+        children: [
+          { ...(shown.children[0] as DelegatedChild), replyTo: ["app:lead"] },
+          shown.children[1]!,
+        ],
+      };
+    };
+    expect(formatDelegate(toLead("all"), "you").split("\n")[4]).toBe(
+      "The Replies go to app:lead together, once every Request has ended. `regent requests` lists open Requests.",
     );
     expect(formatDelegate(batch("each"), "you").split("\n")[4]).toBe(
       "Each Reply comes to your inbox (`regent inbox`) as it comes. `regent requests` lists open Requests.",
     );
-    expect(formatDelegate(batch("each"), "parent").split("\n")[4]).toBe(
-      "Each Reply goes to its parent as it comes. `regent requests` lists open Requests.",
+    expect(formatDelegate(batch("each"), "the human").split("\n")[4]).toBe(
+      "Each Reply goes to the human's inbox (`regent inbox`) as it comes. `regent requests` lists open Requests.",
     );
   });
 });

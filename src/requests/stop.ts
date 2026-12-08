@@ -39,7 +39,7 @@ import { readThreads } from "../threads/row.ts";
 import { liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import { cancelWaitsOf } from "../waits/waits.ts";
-import { cancelRequestsTo, firstLine, type RequestRow } from "./requests.ts";
+import { cancelRequestsTo, firstLine, recipientsOf, type RequestRow } from "./requests.ts";
 
 /** A Thread was stopped: by whom (`human`, `hook:<name>`, or a Thread id), and why. History only. */
 const ThreadStopped = eventDefinition("thread.stopped", {
@@ -148,7 +148,7 @@ export const stopCascade = Effect.fn("stop.stopCascade")(function* (
           stoppedWith: id === root.thread_id ? "" : ` with ${qualifiedName(root)}, above you`,
           served: ended.cancelled,
           // Its own Requests to Threads below it, cancelled earlier in this same cascade.
-          sent: cancelled.filter((request) => request.requester === id),
+          sent: cancelled.filter((request) => recipientsOf(request).includes(id)),
         })
       : undefined;
     const headless = yield* stopContribution(sql, id, {

@@ -100,6 +100,8 @@ export interface ConnectOptions {
   readonly adapter?: AdapterIdentity;
   /** A hook run's credential, sent in `hello` (`../hooks/HookRuns.ts`). */
   readonly hook?: { readonly credential: string };
+  /** An agent's shell that cannot show which Thread it is, sent in `hello` (#771). */
+  readonly unidentifiedAgent?: true;
 }
 
 const decodeHelloResult = Schema.decodeUnknownExit(Schema.fromJsonString(HelloResult));
@@ -240,6 +242,7 @@ export const connect: (
     client: options.client,
     ...(options.adapter === undefined ? {} : { adapter: options.adapter }),
     ...(options.hook === undefined ? {} : { hook: options.hook }),
+    ...(options.unidentifiedAgent === true ? { unidentifiedAgent: true } : {}),
   });
 
   return {

@@ -16,7 +16,7 @@ import { FailureView } from "../headless/turnFailure.ts";
 import { Isolation } from "../roles/Roles.ts";
 import { PendingWait } from "../waits/operations.ts";
 import { WorkspaceState } from "../workspaces/workspaces.ts";
-import { PermissionMode } from "./vocabulary.ts";
+import { PermissionMode, ReplyTo } from "./vocabulary.ts";
 
 export const THREAD_CREATE = "thread.create";
 export const THREAD_RENAME = "thread.rename";
@@ -307,6 +307,8 @@ const DelegatedChild = Schema.Struct({
   thread: CreateResult,
   requestId: Schema.String,
   workspace: DelegateWorkspace,
+  /** Who receives its Reply (#771): `human`, and Threads as `project:name`, possibly none. */
+  replyTo: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type DelegatedChild = typeof DelegatedChild.Type;
 
@@ -350,6 +352,11 @@ const targetFields = {
   isolation: Schema.optionalKey(Isolation),
   /** Role fields to override: an agent only those its role's `overridable` lists. */
   overrides: Schema.optionalKey(DelegateOverrides),
+  /**
+   * Who receives the child's Reply (#771), possibly nobody: beats the role's `reply`, whatever its
+   * `overridable` lists. Absent: the role's, else the parent, else the human.
+   */
+  reply: Schema.optionalKey(Schema.Array(ReplyTo)),
 };
 
 const DelegateTarget = Schema.Struct({
@@ -378,10 +385,10 @@ export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
     /** The batch's wake policy. A single target makes no batch, so it changes nothing there. */
     wake: Schema.optionalKey(WakePolicy),
     /**
-     * `human`: the child has no parent Thread and the human is its requester, so its Reply goes to
-     * the human's inbox, whoever delegates (#761). An agent's child is still its creator's.
+     * The child has no parent Thread, whoever delegates (#771): the command is addressed to no
+     * Thread. Without it, an agent's command is addressed to the parent, itself by default.
      */
-    parent: Schema.optionalKey(Schema.Literal("human")),
+    noParent: Schema.optionalKey(Schema.Literal(true)),
     /**
      * The delegating agent. Absent: the user, whose delegates are uncapped and unlimited, or a hook,
      * limited as its named parent and capped by its event (#187).
@@ -396,6 +403,8 @@ type DelegatePayload = (typeof ThreadDelegate.payload)["Encoded"];
 /** A target as the CLI and the agent tools take it, before the daemon checks its values. */
 export interface DelegateTargetInput {
   readonly task?: string | undefined;
+  /** Who receives the Reply (#771): any of parent, creator, and human, or none. Checked by the daemon. */
+  readonly reply?: ReadonlyArray<string> | undefined;
   readonly role?: string | undefined;
   readonly name?: string | undefined;
   readonly branch?: string | undefined;
@@ -412,6 +421,7 @@ const TARGET_KEYS: ReadonlyArray<string> = [
   "branch",
   "isolation",
   "overrides",
+  "reply",
 ];
 const OVERRIDE_KEYS = ["harness", "model", "permission_mode", "layout"] as const;
 
@@ -443,6 +453,13 @@ const parseTarget = (
     }
   }
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
+  const reply = fields["reply"];
+  if (
+    reply !== undefined &&
+    (!Array.isArray(reply) || reply.some((entry) => typeof entry !== "string"))
+  ) {
+    return { problem: `${where}.reply must be a list of parent, creator, and human, or [].` };
+  }
   const rawOverrides = fields["overrides"];
   if (
     rawOverrides !== undefined &&
@@ -466,6 +483,7 @@ const parseTarget = (
       name: text(fields["name"]),
       branch: text(fields["branch"]),
       isolation: text(fields["isolation"]),
+      reply: reply as ReadonlyArray<string> | undefined,
       overrides: {
         harness: text(given["harness"]),
         model: text(given["model"]),
@@ -519,6 +537,7 @@ const targetPayload = (input: DelegateTargetInput) => {
     ...optional("name", input.name),
     ...optional("branch", input.branch),
     ...optional("isolation", input.isolation),
+    ...(input.reply === undefined ? {} : { reply: input.reply }),
     ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
   };
 };
@@ -532,7 +551,7 @@ export const delegatePayload = (
     readonly where?: { readonly cwd?: string; readonly project?: string } | undefined;
     readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
     readonly wake?: string | undefined;
-    readonly toHuman?: boolean | undefined;
+    readonly noParent?: boolean | undefined;
     readonly from?: AgentCredentials | undefined;
   },
 ): DelegatePayload =>
@@ -542,7 +561,7 @@ export const delegatePayload = (
     ...targetPayload(input),
     ...(input.targets === undefined ? {} : { targets: input.targets.map(targetPayload) }),
     ...(input.wake === undefined ? {} : { wake: input.wake }),
-    ...(input.toHuman === true ? { parent: "human" } : {}),
+    ...(input.noParent === true ? { noParent: true } : {}),
     ...(input.from === undefined ? {} : { from: input.from }),
   }) as DelegatePayload;
 
