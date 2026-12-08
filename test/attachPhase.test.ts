@@ -56,6 +56,7 @@ const row = (fields: Partial<Phase.AttachmentRow>): Phase.AttachmentRow => ({
   closing_hook: null,
   layout_failed: null,
   layout_opened: 0,
+  show_in_apps: 0,
   root: null,
   ...fields,
 });

@@ -185,6 +185,7 @@ const ATTACH_OPEN_EFFECT = "attach.open";
 const ATTACH_AFTER_START_EFFECT = "attach.after-start";
 const ATTACH_START_SETTLED = "attach.start-settled";
 const ATTACH_FOCUS_EFFECT = "attach.focus";
+const ATTACH_SHOW_EFFECT = "attach.show";
 /** Gives up an attach that no wrapper has claimed `OPEN_TIMEOUT` after it began to open. */
 const ATTACH_OPEN_TIMEOUT_EFFECT = "attach.open-timeout";
 /** Watches a claimed attach's pid, every `PID_WATCH_INTERVAL`, until the attach ends. */
@@ -219,6 +220,11 @@ const AttachRequested = eventDefinition("attach.requested", {
     hook: Schema.optionalKey(HookPrincipal),
     /** The named layout the attach asked for (`--layout`, #782), over the Thread's own. */
     layout: Schema.optionalKey(Schema.String),
+    /**
+     * A layout command opens the pane of this focused attach, so regent switches the Rex apps to
+     * the TUI once it starts (#783): a command's `--focus` moves only the Rex server's focus.
+     */
+    showInApps: Schema.optionalKey(Schema.Literal(true)),
   }),
 });
 /** The headless start an attach waited for made the session: the handoff begins. */
@@ -326,6 +332,22 @@ const yieldSignal = (commandId: string, attachId: string, signal: AttachSignal):
  */
 const standDown = (commandId: string, s: Phase.AttachSnapshot): ReadonlyArray<NewEffect> =>
   Phase.standsDown(s) ? [yieldSignal(commandId, s.attachRow.attach_id, "stand-down")] : [];
+
+/**
+ * Switches the Rex apps to the block the TUI started in, when its attach asks (#783). In no
+ * Thread's queue: a shared attach's layout may still hold its Thread's.
+ */
+const showEffect = (row: Phase.AttachmentRow): ReadonlyArray<NewEffect> =>
+  row.show_in_apps === 0 || row.block === null
+    ? []
+    : [
+        {
+          id: `effect:show:${row.attach_id}`,
+          type: ATTACH_SHOW_EFFECT,
+          payload: { block: row.block },
+          threadId: null,
+        },
+      ];
 
 /** `again`: the watch after the first ended, which needs an id of its own. */
 const watchEffect = (
@@ -985,11 +1007,22 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             } satisfies Decision<AttachResult>;
           }
           const { attach, lease, awaitingSession } = yield* attachable(thread, project);
+          const chosen =
+            project === undefined
+              ? undefined
+              : chooseLayout(thread, project, payload.layout ?? null);
+          const showInApps =
+            asked.focus &&
+            payload.here !== true &&
+            chosen !== undefined &&
+            "chosen" in chosen &&
+            Array.isArray(openLayout(chosen.chosen));
           const requested = {
             ...asked,
             here: payload.here === true,
             ...(hook === undefined ? {} : { hook }),
             ...(payload.layout === undefined ? {} : { layout: payload.layout }),
+            ...(showInApps ? { showInApps } : {}),
           };
           // The layout opens its pane at once, while the handoff waits (#501). `--here` opens none.
           const layoutNow = (attachId: string) =>
@@ -1361,10 +1394,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             row.requested_by === "human" ? yield* readMessagesFrom(sql, row.thread_id) : [];
           // A shared attach has no adapter of its own to wait for: the headless process keeps
           // delivering.
-          const watch = watchEffect(row.attach_id);
+          const started = [watchEffect(row.attach_id), ...showEffect(row)];
           if (row.shared === 1) {
             yield* stage([running, ...failureResolved, ...read]);
-            return { effects: [watch] };
+            return { effects: started };
           }
           yield* stage([
             attachedLease(row.attach_id, {
@@ -1378,8 +1411,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           ]);
           // The adapter can register before the start is recorded. This is the attach's first
           // go-live, so nothing is under way.
-          if (row.adapter === null) return { effects: [watch] };
-          return { effects: [watch, ...(yield* onceLive(commandId, row, "attach-started-live"))] };
+          if (row.adapter === null) return { effects: started };
+          return {
+            effects: [...started, ...(yield* onceLive(commandId, row, "attach-started-live"))],
+          };
         }),
       ),
       [ATTACH_EXITED]: command(AttachExited, ({ commandId, threadId, payload }, { now }) =>
@@ -1501,14 +1536,14 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         return sql`
           INSERT INTO attachments (
             thread_id, attach_id, status, cut_turn_id, created_at, shared, requested_by, origin,
-            focus, here, hook, awaiting_session, layout
+            focus, here, hook, awaiting_session, layout, show_in_apps
           )
           VALUES (
             ${event.threadId!}, ${p.attachId}, ${shared ? "opening" : "handoff"}, ${p.cutTurnId},
             ${event.occurredAt}, ${shared ? 1 : 0}, ${p.requestedBy}, ${p.origin},
             ${p.focus ? 1 : 0}, ${p.here ? 1 : 0},
             ${p.hook === undefined ? null : encodePrincipal(p.hook)}, ${p.awaitingSession ? 1 : 0},
-            ${p.layout ?? null}
+            ${p.layout ?? null}, ${p.showInApps === true ? 1 : 0}
           )
         `.pipe(Effect.asVoid);
       }),
@@ -1768,6 +1803,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             ),
         },
       ),
+      // Replay-safe: an app that shows the tab already shows it again. A block the human closed
+      // since has no tab to show, which `show` logs.
+      [ATTACH_SHOW_EFFECT]: effect(Schema.Struct({ block: Schema.String }), {
+        processBound: false,
+        execute: ({ payload }) => options.layout.show(payload.block),
+      }),
     },
     queries: {
       // Refuses what `thread.attach` refuses, and an attached Thread whose project is gone, for

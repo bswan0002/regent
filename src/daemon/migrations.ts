@@ -1111,6 +1111,15 @@ const attachmentsLayout = Effect.gen(function* () {
   yield* sql`ALTER TABLE attachments ADD COLUMN layout TEXT`;
 });
 
+/**
+ * A focused attach whose pane a layout command opens (#783): once its TUI starts, regent has each
+ * connected Rex app show its block, which the command's own `--focus` does not.
+ */
+const attachmentsShowInApps = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attachments ADD COLUMN show_in_apps INTEGER NOT NULL DEFAULT 0`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1154,4 +1163,5 @@ export const migrations = {
   "40_request_recipients": requestRecipients,
   "41_workspace_branch_made": workspaceBranchMade,
   "42_attachments_layout": attachmentsLayout,
+  "43_attachments_show_in_apps": attachmentsShowInApps,
 };

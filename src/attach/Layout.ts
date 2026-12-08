@@ -15,7 +15,8 @@
  * when the request says to.
  *
  * A Rex app keeps the tab it shows and ignores the server's active window (#535), so a focused
- * tab or block is also shown with each app's own `session.select`. Rex reports only which sessions
+ * tab or block is also shown with each app's own `session.select`, and so is the block a layout
+ * command's focused attach starts its TUI in (#783): a command passes `--focus` alone. Rex reports only which sessions
  * an app is attached to, not what it shows.
  *
  * t3code has no TUI handoff and no terminal multiplexer (ADR-0003); its counterpart of the
@@ -171,6 +172,11 @@ export interface LayoutExecutor {
    * origin's session show it.
    */
   readonly focus: (block: string, origin?: string) => Effect.Effect<void, LayoutFailed>;
+  /**
+   * Has every connected Rex app show the tab of the block, as a focused attach through a layout
+   * command needs (#783): the command moves only the Rex server's focus.
+   */
+  readonly show: (block: string) => Effect.Effect<void, LayoutFailed>;
   /**
    * Whether Rex has the block open: false once Rex finds no open block with its id. A person who
    * closes a tab in the Rex app can undo it for about a minute, and Rex keeps the tab's programs
@@ -424,6 +430,32 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     );
   });
   /**
+   * Has the apps attached to the origin's session, or with no origin every app, show the block's
+   * tab. A block Rex cannot place is logged, not failed; an origin it cannot place shows the block
+   * in every app.
+   */
+  const showBlock = Effect.fn("RexLayout.showBlock")(function* (
+    block: string,
+    origin: string | undefined,
+  ) {
+    if (!apps) return;
+    const place = yield* placeOf(block).pipe(
+      Effect.catch((error) =>
+        Effect.as(
+          Effect.logWarning(`Rex's apps could not be asked to show the block: ${error.detail}`),
+          undefined,
+        ),
+      ),
+    );
+    if (place === undefined) return;
+    // An origin Rex cannot place only widens which apps show it.
+    const originSession =
+      origin === undefined
+        ? undefined
+        : (yield* placeOf(origin).pipe(Effect.orElseSucceed(() => undefined)))?.session_id;
+    yield* show(place.session_id, place.block.window_id, originSession);
+  });
+  /**
    * Opens the tab in the session, right after the window `after` when there is one. Returns the
    * new window, or undefined when Rex printed none the layout can read.
    */
@@ -568,23 +600,9 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
     focus: Effect.fn("RexLayout.focus")(function* (block, origin) {
       // Scoped by the block itself: rex otherwise looks in the caller's own session.
       yield* run(rex, ["focus", "-s", block, block]);
-      if (!apps) return;
-      const place = yield* placeOf(block).pipe(
-        Effect.catch((error) =>
-          Effect.as(
-            Effect.logWarning(`Rex's apps could not be asked to show the block: ${error.detail}`),
-            undefined,
-          ),
-        ),
-      );
-      if (place === undefined) return;
-      // The block is focused: an origin Rex cannot place only widens which apps show it.
-      const originSession =
-        origin === undefined
-          ? undefined
-          : (yield* placeOf(origin).pipe(Effect.orElseSucceed(() => undefined)))?.session_id;
-      yield* show(place.session_id, place.block.window_id, originSession);
+      yield* showBlock(block, origin);
     }),
+    show: (block) => showBlock(block, undefined),
     // `block ls`, not `block inspect`: it is small, and scoping by the block finds it or fails.
     blockOpen: (block) =>
       run(rex, ["block", "ls", "-s", block, "--json"]).pipe(
