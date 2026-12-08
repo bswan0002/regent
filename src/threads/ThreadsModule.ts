@@ -69,8 +69,8 @@
  * them and calls headless's `settingsContribution`, whose effect does the same for Claude.
  * Deviations: pi's process is restarted when idle for a new model instead of calling `set_model`,
  * which needs pi's provider and model split apart; and pi's permission mode is recorded only
- * (#1, "approvals and attention"), so changing it alone never touches the process. Only the user may
- * set them (`operations.ts` `ThreadSet` is user-only), so an agent cannot widen its own mode.
+ * (#1, "approvals and attention"), so changing it alone never touches the process. The user or any
+ * agent may set them (ADR-0020); a hook may not.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -132,11 +132,9 @@ import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import * as Phase from "../attach/phase.ts";
 import type { RequestedBy } from "../attach/operations.ts";
-import { refuseUnlessDescendant } from "./tree.ts";
 import type { PendingWait } from "../waits/operations.ts";
 import { isWaitSender, pendingWaits, waitIdOfSender } from "../waits/waits.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
-import { attachedAgentBlock } from "../attach/agentAttach.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import {
   isArchived,
@@ -961,7 +959,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   }) {
     const { home, caller, parent, hook } = input;
     // Under another parent (#226) or in another project (#233), no project counting as one more
-    // (ADR-0016), the caller only caps: the defaults are the project's.
+    // (ADR-0016), the defaults are the project's, as for the user. No agent is capped (ADR-0020).
     const elsewhere =
       caller !== undefined &&
       ((parent !== undefined && parent.thread_id !== caller.thread_id) ||
@@ -969,7 +967,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     const creator: RoleCreator =
       caller !== undefined
         ? elsewhere
-          ? { elsewhere: true, permissionMode: caller.permission_mode }
+          ? "human"
           : { harness: caller.harness, model: caller.model, permissionMode: caller.permission_mode }
         : hook?.cap !== undefined
           ? { hook: hook.name, permissionMode: hook.cap }
@@ -1108,8 +1106,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * The live Thread a settle or unsettle names (#511). The user and a hook may name any; an agent
-   * only its descendants, as archive's reach is.
+   * The live Thread a settle or unsettle names (#511). The user, a hook, and any agent may name
+   * any (ADR-0020); an agent's credentials are still checked.
    */
   const liveTarget = Effect.fn("ThreadsModule.liveTarget")(function* (
     threadId: string | undefined,
@@ -1119,7 +1117,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     if (threadId === undefined) return yield* reject(`A ${verb} needs a Thread.`);
     const row = yield* threadById(threadId);
     if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-    if (from !== undefined) yield* refuseUnlessDescendant(sql, yield* callerOf(from), row, verb);
+    if (from !== undefined) yield* callerOf(from);
     if (isArchived(row)) {
       return yield* reject(
         `Thread ${qualifiedName(row)} (${row.thread_id}) is archived, so it cannot be ${verb}d.`,
@@ -1276,11 +1274,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const { config, settings } = yield* loadValidConfig;
           const home = yield* homeForNewThread(config, payload);
           const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
-          // The attach that follows would refuse an agent that is not attached: refuse it now,
-          // so nothing is left created and headless (#593).
-          if (payload.attach === true && caller !== undefined) {
-            yield* attachedAgentBlock(sql, caller, "a Thread it creates", "Nothing was created.");
-          }
           const planned = yield* planThread({
             settings,
             home,
@@ -1565,10 +1558,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (threadId === undefined) return yield* reject("Rename needs a Thread.");
           const row = yield* threadById(threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          // The user and a hook send no credentials, and may rename any Thread.
-          if (payload.from !== undefined) {
-            yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "rename");
-          }
+          // Anyone may rename any Thread (ADR-0020); an agent's credentials are still checked.
+          if (payload.from !== undefined) yield* callerOf(payload.from);
           if (isArchived(row)) {
             return yield* reject(
               `Thread ${qualifiedName(row)} (${row.thread_id}) is archived and cannot be renamed.`,
@@ -1667,9 +1658,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             if (threadId === undefined) return yield* reject("Archive needs a Thread.");
             const row = yield* threadById(threadId);
             if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-            if (payload.from !== undefined) {
-              yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "archive");
-            }
+            // Anyone may archive any Thread (ADR-0020); the event records an agent's Thread.
+            const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
             const requestedBy: RequestedBy =
               payload.from !== undefined
                 ? "agent"
@@ -1752,7 +1742,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   : `Archiving ${qualifiedName(row)} archives the Threads below it, and ${names.join(", ")} ${names.length === 1 ? "is" : "are"} attached. Close ${names.length === 1 ? "its TUI" : "their TUIs"}, then archive it.${force}`,
               );
             }
-            const archived = yield* archiveSubtree(sql, { commandId, now, order, root: row });
+            const archived = yield* archiveSubtree(sql, {
+              commandId,
+              now,
+              order,
+              root: row,
+              by: caller?.thread_id ?? (hook === undefined ? "human" : hookSenderOf(hook.name)),
+            });
             return {
               effects: archived.effects,
               cancelPendingEffects: archived.cancel,
@@ -1836,9 +1832,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (threadId === undefined) return yield* reject("Unarchive needs a Thread.");
           const row = yield* threadById(threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (payload.from !== undefined) {
-            yield* refuseUnlessDescendant(sql, yield* callerOf(payload.from), row, "unarchive");
-          }
+          if (payload.from !== undefined) yield* callerOf(payload.from);
           const named = qualifiedName(row);
           if (isLive(row)) {
             return {

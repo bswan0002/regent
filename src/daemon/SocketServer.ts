@@ -107,7 +107,6 @@ export const listen: (
 
     const handle = (
       call: Exclude<Call, { readonly type: "subscribe" }>,
-      client: ClientKind,
       hookCredential: string | undefined,
     ): Effect.Effect<
       unknown,
@@ -125,13 +124,6 @@ export const listen: (
             })),
           );
         case "dispatch": {
-          if (client !== "cli" && handlers.engine.humanOnly(call.command.type)) {
-            return Effect.fail(
-              new CommandRejected({
-                reason: `Only the human can send ${call.command.type}, from the Regent CLI.`,
-              }),
-            );
-          }
           if (hookCredential === undefined) return handlers.engine.dispatch(call.command);
           // Checked at each command, so a hook's leftover process cannot act once its run ended.
           const hook = handlers.hookRuns.authenticate(hookCredential);
@@ -321,7 +313,7 @@ export const listen: (
             return;
           }
           runFork(
-            Effect.exit(handle(call, client, hookCredential)).pipe(
+            Effect.exit(handle(call, hookCredential)).pipe(
               Effect.flatMap((exit) =>
                 Effect.sync(() =>
                   exit._tag === "Success"

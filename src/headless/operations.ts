@@ -107,11 +107,11 @@ const BudgetResetResult = Schema.Struct({
 });
 export type BudgetResetResult = typeof BudgetResetResult.Type;
 
-/** The budget is a guardrail on agents, so none may lift its own. */
+/** Resets a Thread's Wake budget: the user's or any agent's (ADR-0020). A hook may not lift it. */
 export const WakeBudgetReset = commandOperation(WAKE_BUDGET_RESET, {
   payload: Schema.Struct({}),
   result: BudgetResetResult,
-  humanOnly: true,
+  hookForbidden: true,
 });
 
 /** `regent doctor` (#560): the attached Threads with a delivery stuck as sent. */
@@ -150,8 +150,8 @@ export const DeliveriesStuck = queryOperation(DELIVERIES_STUCK, {
 
 /**
  * Settles the Thread's stuck deliveries from its TUI's transcript, as a detach does, and leaves
- * the TUI open: read ones are done, the rest go back to the inbox and out again. Not human-only:
- * an attached agent may unstick itself (#560).
+ * the TUI open: read ones are done, the rest go back to the inbox and out again. An attached
+ * agent may unstick itself (#560).
  */
 export const DeliveriesSettleStuck = commandOperation(DELIVERIES_SETTLE_STUCK, {
   payload: Schema.Struct({}),

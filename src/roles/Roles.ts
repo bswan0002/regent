@@ -38,7 +38,6 @@ import {
   capPermissionMode,
   DEFAULT_PERMISSION_MODE,
   NAME_PATTERN,
-  narrowerMode,
   NO_PROJECT,
   PermissionMode,
 } from "../threads/vocabulary.ts";
@@ -112,7 +111,7 @@ export interface ResolvedRole {
   readonly harness: HarnessName;
   readonly model: string | undefined;
   readonly permissionMode: PermissionMode;
-  /** Set when the role's (or a default) mode was broader than the creator's and stepped down. */
+  /** Set when the role's (or a default) mode was broader than a hook's cap and stepped down. */
   readonly steppedDownFrom?: PermissionMode;
   readonly isolation: Isolation;
   /** The layout command, or undefined for the project's layout. */
@@ -123,10 +122,11 @@ export interface ResolvedRole {
 }
 
 /**
- * Who creates the Thread: the user, uncapped; a Thread, whose settings are the defaults and cap; a
- * hook whose event an agent or regent caused, capped like a Thread but with the user's defaults (#187);
- * or a Thread creating elsewhere, under another parent (#226) or in another project (#233), with
- * the user's defaults and capped by the narrower of its mode and the role's default.
+ * Who creates the Thread: the user, or a Thread creating elsewhere (under another parent, #226,
+ * or in another project, #233), with the user's defaults; a Thread, whose settings are the
+ * defaults; or a hook whose event an agent or regent caused, with the user's defaults and capped
+ * by the mode of the Thread whose event led to it (#187). Only a hook is capped: an agent has the
+ * user's reach (ADR-0020).
  */
 export type RoleCreator =
   | "human"
@@ -135,8 +135,7 @@ export type RoleCreator =
       readonly model: string | null;
       readonly permissionMode: PermissionMode;
     }
-  | { readonly hook: string; readonly permissionMode: PermissionMode }
-  | { readonly elsewhere: true; readonly permissionMode: PermissionMode };
+  | { readonly hook: string; readonly permissionMode: PermissionMode };
 
 /** Per-Thread choices over the role's fields: the user's CLI flags, or an agent's overrides. */
 export interface RoleOverrides {
@@ -415,8 +414,8 @@ const roleRefusal = (problem: RoleProblem) =>
 /**
  * The role `name` resolved for a new Thread created by `creator` with `overrides`, or why it
  * cannot be: an unknown or disabled role, an override the role does not allow an agent, or a
- * mode broader than the creator's. The user's overrides (`overridesBy: "human"`) are not
- * subject to the role's `overridable` list, and the user is uncapped.
+ * mode broader than a hook's cap. The user's overrides (`overridesBy: "human"`) are not
+ * subject to the role's `overridable` list. Only a hook is capped (ADR-0020).
  */
 export const resolveRole = (
   context: RoleContext & {
@@ -488,21 +487,14 @@ export const resolveRole = (
     fromCreator?.permissionMode ??
     project?.defaults.permissionMode ??
     DEFAULT_PERMISSION_MODE;
-  // Elsewhere the role's default caps too: the caller may not widen it (#226, #233).
+  // Only a hook is capped; the user and agents are not (ADR-0020).
   const cap: { readonly mode: PermissionMode | "human"; readonly is?: string } =
-    creator === "human"
-      ? { mode: "human" }
-      : "hook" in creator
-        ? {
-            mode: creator.permissionMode,
-            is: `hook "${creator.hook}"'s cap, set by the Thread whose event led to it`,
-          }
-        : "elsewhere" in creator
-          ? {
-              mode: narrowerMode(inherited, creator.permissionMode),
-              is: `the narrower of your mode (${creator.permissionMode}) and role "${name}"'s default (${inherited})`,
-            }
-          : { mode: creator.permissionMode };
+    creator !== "human" && "hook" in creator
+      ? {
+          mode: creator.permissionMode,
+          is: `hook "${creator.hook}"'s cap, set by the Thread whose event led to it`,
+        }
+      : { mode: "human" };
   const capped = capPermissionMode({
     creator: cap.mode,
     inherited,

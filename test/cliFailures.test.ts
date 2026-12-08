@@ -220,7 +220,7 @@ describe("regent outside the user's own shell", () => {
       const { run } = yield* noDaemon;
       const refused = yield* failure(run, ["daemon", "stop"], { env: SHELLS.agent });
       expect(refused.json).toEqual({
-        error: { tag: "AgentShellRefused", message: inEveryOtherShell("stop the daemon").agent },
+        error: { tag: "ShellRefused", message: inEveryOtherShell("stop the daemon").agent },
       });
       expect(refused.stderr).toBe("");
     }).pipe(Effect.scoped),

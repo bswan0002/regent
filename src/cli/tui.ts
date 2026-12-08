@@ -23,7 +23,7 @@ import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
 import { peekFromTui } from "../tui/peek.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
-import { AgentShellRefused, cliConnectOptions, humanOnly, type ShellEnv } from "./shellIdentity.ts";
+import { ShellRefused, cliConnectOptions, type ShellEnv, shellIdentity } from "./shellIdentity.ts";
 
 /**
  * This regent, as peek's command runs it. Rex starts a block's command in its own environment,
@@ -91,10 +91,18 @@ export const tuiCommand = Command.make("tui", {
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
-      // Enter attaches, s settles, and the Inbox answers, as the user, so only the user's shell may run it.
+      // Enter attaches and s settles as whoever runs it: the user, or an agent (ADR-0020). A hook
+      // has no terminal to run it in.
       const { env, cwd, paths } = yield* CliHost;
-      const refused = json ? undefined : humanOnly(env, "open Threads from regent tui");
-      if (refused !== undefined) return yield* new AgentShellRefused({ reason: refused });
+      const identity = shellIdentity(env);
+      if (!json && identity.kind === "refused") {
+        return yield* new ShellRefused({ reason: identity.reason });
+      }
+      if (!json && identity.kind === "hook") {
+        return yield* new ShellRefused({
+          reason: "This shell belongs to a Regent hook, which cannot open regent tui.",
+        });
+      }
       // The link closes this first connection when a reconnect replaces it.
       const firstScope = yield* Scope.fork(yield* Effect.scope);
       const daemon = yield* daemonClient.pipe(Scope.provide(firstScope));
@@ -125,6 +133,7 @@ export const tuiCommand = Command.make("tui", {
       const { attach, settle, unsettle, cancelWait, inbox } = tuiDaemonCalls({
         current: link.current,
         origin: block,
+        ...(identity.kind === "agent" ? { speaker: identity.speaker } : {}),
       });
       const { createElement, App, runFullScreen } = yield* Effect.promise(loadApp);
       yield* runFullScreen(

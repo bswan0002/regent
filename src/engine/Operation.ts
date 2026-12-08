@@ -1,6 +1,6 @@
 /**
  * An operation the daemon serves: its name, payload or input Schema, result or event Schema, and
- * for a command whether only the user may send it (ADR-0008, #99 amendment). A result or event Schema's
+ * for a command whether a hook may send it (ADR-0008, ADR-0015). A result or event Schema's
  * decoded and encoded forms are the same type, so a client can check a stored result without
  * rewriting it.
  */
@@ -20,15 +20,8 @@ export interface CommandOperation<
   readonly payload: Payload;
   readonly result: Wire<Result>;
   /**
-   * Only the user may send it, so the daemon takes it only from a `cli` connection: an agent's adapter
-   * or hook can never answer an approval (#1, story 90) or change a permission mode. The CLI
-   * refuses these in an agent's shell too (`cli/shellIdentity.ts`). Not authentication: the
-   * harness's permission mode contains an agent that tries (ADR-0018).
-   */
-  readonly humanOnly: boolean;
-  /**
    * A hook may not send it (ADR-0015): it would answer for the user or lift a guardrail on agents.
-   * Every `humanOnly` command is also hook-forbidden.
+   * The user and agents may send every command (ADR-0020).
    */
   readonly hookForbidden: boolean;
 }
@@ -66,7 +59,6 @@ export const commandOperation = <const Name extends string, Payload extends AnyP
   spec: {
     readonly payload: Payload;
     readonly result: Wire<Result>;
-    readonly humanOnly?: boolean;
     readonly hookForbidden?: boolean;
   },
 ): CommandOperation<Name, Payload, Result> => ({
@@ -74,8 +66,7 @@ export const commandOperation = <const Name extends string, Payload extends AnyP
   name,
   payload: spec.payload,
   result: spec.result,
-  humanOnly: spec.humanOnly ?? false,
-  hookForbidden: (spec.humanOnly ?? false) || (spec.hookForbidden ?? false),
+  hookForbidden: spec.hookForbidden ?? false,
 });
 
 export const queryOperation = <const Name extends string, Input extends AnyPayload, Result>(

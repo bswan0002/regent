@@ -542,7 +542,7 @@ export const delegatePayload = (
 export const ThreadRename = commandOperation(THREAD_RENAME, {
   payload: Schema.Struct({
     name: Schema.String,
-    /** An agent's credentials, when an agent asks: it may rename only its descendants. */
+    /** An agent's credentials, when an agent asks. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: Schema.Struct({ ...threadViewFields, previousName: Schema.String }),
@@ -563,14 +563,14 @@ export const SetResult = Schema.Struct({
 });
 export type SetResult = typeof SetResult.Type;
 
-/** Only the user may set them, so an agent cannot widen its own mode. */
+/** A Thread's model and permission mode, set by the user or any agent (ADR-0020). */
 export const ThreadSet = commandOperation(THREAD_SET, {
   payload: Schema.Struct({
     model: Schema.optionalKey(Schema.String),
     permissionMode: Schema.optionalKey(PermissionMode),
   }),
   result: SetResult,
-  humanOnly: true,
+  hookForbidden: true,
 });
 
 const FailedMessage = Schema.Struct({
@@ -668,7 +668,7 @@ export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
      * not refused, since a `post-detach` hook may have archived it meanwhile.
      */
     retry: Schema.optionalKey(Schema.Boolean),
-    /** An agent's credentials, when an agent asks: it may archive only its descendants. */
+    /** An agent's credentials, when an agent asks. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: ArchiveResult,
@@ -694,7 +694,7 @@ export type SettleResult = typeof SettleResult.Type;
 export const ThreadSettle = commandOperation(THREAD_SETTLE, {
   payload: Schema.Struct({
     ifIdle: Schema.optionalKey(Schema.Boolean),
-    /** An agent's credentials, when an agent asks: it may settle only its descendants. */
+    /** An agent's credentials, when an agent asks. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: SettleResult,
@@ -709,7 +709,7 @@ export type UnsettleResult = typeof UnsettleResult.Type;
 
 export const ThreadUnsettle = commandOperation(THREAD_UNSETTLE, {
   payload: Schema.Struct({
-    /** An agent's credentials, when an agent asks: it may unsettle only its descendants. */
+    /** An agent's credentials, when an agent asks. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: UnsettleResult,
@@ -731,7 +731,7 @@ export type UnarchiveResult = typeof UnarchiveResult.Type;
  */
 export const ThreadUnarchive = commandOperation(THREAD_UNARCHIVE, {
   payload: Schema.Struct({
-    /** An agent's credentials, when an agent asks: it may unarchive only its descendants. */
+    /** An agent's credentials, when an agent asks. */
     from: Schema.optionalKey(AgentCredentials),
   }),
   result: UnarchiveResult,

@@ -10,7 +10,12 @@ import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import { connectOrStart, type DaemonLauncher } from "../client/ensureDaemon.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { defaultStateDir, type StatePaths, statePaths } from "../paths.ts";
-import { humanOnly, cliConnectOptions, refuseUnless, type ShellEnv } from "./shellIdentity.ts";
+import {
+  cliConnectOptions,
+  refusedInHookShell,
+  refuseUnless,
+  type ShellEnv,
+} from "./shellIdentity.ts";
 
 export interface CliHostShape {
   readonly env: ShellEnv;
@@ -64,9 +69,9 @@ const hostRex = (env: CliHostShape["env"]) =>
     makeRexLayout({ rex: rexCommand(hostRexSearch(env, platform)) }),
   );
 
-/** Fails with `AgentShellRefused` outside the user's own shell, saying only they can do `what`. */
-export const requireHuman = (what: string) =>
-  CliHost.use(({ env }) => refuseUnless(humanOnly(env, what)));
+/** Fails with `ShellRefused` in a hook's shell, saying a hook cannot do `what` (ADR-0015). */
+export const refuseInHookShell = (what: string) =>
+  CliHost.use(({ env }) => refuseUnless(refusedInHookShell(env, what)));
 
 /**
  * This shell's connection to the daemon, as itself or its hook, starting the daemon if none runs.

@@ -136,19 +136,7 @@ describe("the command catalogue", () => {
       for (const operation of catalogue.operations) {
         expect(served.get(operation.name)).toBe(operation);
       }
-      // Which commands are user-only is read from the operations the daemon registers.
-      const humanOnly = modules.flatMap((module) =>
-        Object.entries(module.commands ?? {}).filter(([, handler]) => handler.operation?.humanOnly),
-      );
-      expect(humanOnly.map(([name]) => name).toSorted()).toEqual([
-        "approval.answer",
-        "project.remove",
-        "project.rename",
-        "thread.set",
-        "wake.budget.reset",
-        "workspace.remove",
-      ]);
-      // A hook may send none of those, nor answer a question or mark the user's inbox read (ADR-0015).
+      // Every command is open to the user and agents (ADR-0020); a hook may not send these (ADR-0015).
       const hookForbidden = modules.flatMap((module) =>
         Object.entries(module.commands ?? {}).filter(
           ([, handler]) => handler.operation?.hookForbidden,

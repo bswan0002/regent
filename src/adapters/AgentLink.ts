@@ -207,8 +207,7 @@ const REQUEST_INPUT_SCHEMA = {
   properties: {
     request_id: {
       type: "string",
-      description:
-        "A Request you sent or serve, or a batch you sent. Without it, lists your open outgoing Requests.",
+      description: "A Request or batch id. Without it, lists your open outgoing Requests.",
     },
   },
 } as const;
@@ -263,7 +262,8 @@ const STOP_INPUT_SCHEMA = {
   properties: {
     thread: {
       type: "string",
-      description: "A Thread below you in the parent chain: your child, or one of its children.",
+      description:
+        "The Thread to stop: a name, project:name, :name, or id. Any Thread but yourself.",
     },
     reason: { type: "string", description: "Optional. Why; the stopped Threads are told." },
     client_request_id: {
@@ -409,8 +409,8 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: STOP_TOOL,
     label: "regent stop",
     description:
-      "Stop a Thread below you in the parent chain: interrupt its turn, cancel the Request it serves and those waiting for it, and stop its children first. Stopped Threads stay live and idle. To call off one Request you sent, use regent_cancel.",
-    promptSnippet: "Stop a Thread below you, and its children",
+      "Stop a Thread: interrupt its turn, cancel the Request it serves and those waiting for it, and stop its children first. Stopped Threads stay live and idle. To call off one Request you sent, use regent_cancel.",
+    promptSnippet: "Stop a Thread, and its children",
     inputSchema: STOP_INPUT_SCHEMA,
     readOnly: false,
     run: (link, args) => link.stop(args),

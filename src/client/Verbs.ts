@@ -545,7 +545,7 @@ export interface Verbs<E, R> extends Path<E, R> {
     StopError | E,
     R
   >;
-  /** Renames a Thread. An agent may rename only its descendants. */
+  /** Renames a Thread. */
   readonly rename: (
     input: RenameInput,
   ) => Effect.Effect<
@@ -553,7 +553,7 @@ export interface Verbs<E, R> extends Path<E, R> {
     RenameError | E,
     R
   >;
-  /** Archives a Thread and every Thread below it. An agent may archive only its descendants. */
+  /** Archives a Thread and every Thread below it. */
   readonly archive: (input: ArchiveInput) => Effect.Effect<
     {
       readonly thread: ThreadView;
@@ -564,7 +564,7 @@ export interface Verbs<E, R> extends Path<E, R> {
     ArchiveError | E,
     R
   >;
-  /** Settles a Thread: done for now (#511). An agent may settle only its descendants. */
+  /** Settles a Thread: done for now (#511). */
   readonly settle: (
     input: SettleInput,
   ) => Effect.Effect<
@@ -574,8 +574,7 @@ export interface Verbs<E, R> extends Path<E, R> {
   >;
   /**
    * Brings an archived Thread back (#566), and waits while its workspace is made again: a
-   * workspace that could not be made is `WorkspaceFailed`, and the Thread is archived again. An
-   * agent may unarchive only its descendants.
+   * workspace that could not be made is `WorkspaceFailed`, and the Thread is archived again.
    */
   readonly unarchive: (input: UnarchiveInput) => Effect.Effect<
     {
@@ -587,7 +586,7 @@ export interface Verbs<E, R> extends Path<E, R> {
     UnarchiveError | E,
     R
   >;
-  /** Puts a settled Thread back in play (#511). An agent may unsettle only its descendants. */
+  /** Puts a settled Thread back in play (#511). */
   readonly unsettle: (
     input: UnsettleInput,
   ) => Effect.Effect<
@@ -624,7 +623,7 @@ export interface Verbs<E, R> extends Path<E, R> {
     AttachError | E,
     R
   >;
-  /** One Request or batch, by id. An agent sees only those it sent or serves. */
+  /** One Request or batch, by id. */
   readonly showRequest: (
     requestId: string,
   ) => Effect.Effect<RequestView | BatchView, RequestsError | E, R>;

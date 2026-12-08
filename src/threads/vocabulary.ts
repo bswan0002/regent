@@ -73,16 +73,12 @@ const PERMISSION_RANK: Record<PermissionMode, number> = {
 export const isNoBroaderThan = (child: PermissionMode, creator: PermissionMode): boolean =>
   child === creator || PERMISSION_RANK[child] < PERMISSION_RANK[creator];
 
-/** The narrower of two permission modes. */
-export const narrowerMode = (a: PermissionMode, b: PermissionMode): PermissionMode =>
-  isNoBroaderThan(a, b) ? a : b;
-
 export type CappedPermissionMode =
   | { readonly mode: PermissionMode; readonly steppedDownFrom?: PermissionMode }
   | { readonly refused: string };
 
 /**
- * A new Thread's permission mode under its creator's cap (#44, "permission modes"), as t3code's
+ * A new Thread's permission mode under a hook's cap (#44, #187; ADR-0020 uncaps agents), as t3code's
  * `resolveRuntimeMode` (`delegatedTaskModes.ts:39-77`): an `explicit` mode broader than the
  * creator's is refused, and an `inherited` one (the role's or the project's default) steps down
  * to the creator's mode. The user is uncapped.

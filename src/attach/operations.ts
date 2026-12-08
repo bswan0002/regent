@@ -25,7 +25,7 @@ export const ATTACH_CANCEL = "attach.cancel";
 export const ADAPTER_DELIVERIES = "adapter.deliveries";
 
 /**
- * Who asked for an attach, or for its end: the user, an agent acting on its own descendant, a hook
+ * Who asked for an attach, or for its end: the user, an agent, a hook
  * by name, or the Daemon, which closes a TUI when a workspace that could not be made archives the
  * Thread under it (#651), and when the attach's watch sees the TUI's Rex block closed (#755).
  */

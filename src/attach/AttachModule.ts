@@ -66,7 +66,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import type { AdapterHub } from "../adapters/AdapterHub.ts";
-import { type AgentThread, authenticateAgent } from "../adapters/agentIdentity.ts";
+import { authenticateAgent } from "../adapters/agentIdentity.ts";
 import { supersedeApprovals } from "../approvals/approvals.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import * as Config from "../config/Config.ts";
@@ -151,8 +151,7 @@ import { isSameProcess } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
 import { unsettle } from "../threads/unsettled.ts";
-import { refuseUnlessDescendant } from "../threads/tree.ts";
-import { attachedAgentBlock } from "./agentAttach.ts";
+import { agentBlock } from "./agentAttach.ts";
 import * as Phase from "./phase.ts";
 import { isArchived, type ThreadRow } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
@@ -567,27 +566,16 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
   });
 
   /**
-   * The agent attach rule (#160): its descendants, and the Threads it created (#593), while it is
-   * attached itself. The agent's own block is the origin, whatever its shell named.
+   * Who asks for an attach, from which origin, and whether it takes focus. Anyone may attach any
+   * Thread (ADR-0020). An attached agent's own block is the origin, whatever its shell named, so
+   * the pane opens beside the agent; otherwise the origin is the one asked for, as the user's is.
    */
-  const authorizeAgentAttach = Effect.fn("AttachModule.authorizeAgentAttach")(function* (
-    agent: AgentThread,
-    target: ThreadRow,
-  ) {
-    yield* refuseUnlessDescendant(sql, agent, target, "attach");
-    return yield* attachedAgentBlock(sql, agent, qualifiedName(target));
-  });
-
-  /** Who asks for an attach of `target`, from which origin, and whether it takes focus. */
   const askFor = Effect.fn("AttachModule.askFor")(function* (
     asker: Effect.Success<ReturnType<typeof askedBy>>,
     payload: AttachAsk,
-    target: ThreadRow,
   ) {
-    const origin =
-      asker.agent === undefined
-        ? (payload.origin ?? null)
-        : yield* authorizeAgentAttach(asker.agent, target);
+    const own = asker.agent === undefined ? null : yield* agentBlock(sql, asker.agent);
+    const origin = own ?? payload.origin ?? null;
     return { requestedBy: asker.requestedBy, origin, focus: asker.focus } satisfies Asked;
   });
 
@@ -879,7 +867,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             );
           }
           const thread = yield* attachTarget(threadId);
-          const asked = yield* askFor(asker, payload, thread);
+          const asked = yield* askFor(asker, payload);
           // The user's own attach puts a settled Thread back in play (#511); an agent's or a
           // hook's does not, as only the user's makes the TUI theirs. A refusal below undoes it.
           if (asked.requestedBy === "human") yield* stage(unsettle(thread, "attach"));
@@ -1020,11 +1008,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [THREAD_DETACH]: command(ThreadDetach, ({ commandId, threadId, payload, hook }) =>
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Detach needs a Thread.");
-          const { requestedBy, agent } = yield* askedBy(payload, hook);
+          const { requestedBy } = yield* askedBy(payload, hook);
           const thread = yield* threadById(threadId);
           if (thread === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          // Only the parent chain may act on a Thread, as for stop; attach (#160) also admits the creator.
-          if (agent !== undefined) yield* refuseUnlessDescendant(sql, agent, thread, "detach");
           const result = (outcome: DetachRequestResult["outcome"], reason?: string) =>
             ({
               outcome,
@@ -1724,7 +1710,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_DRY_RUN]: query(AttachDryRun, ({ threadId, ...payload }, { hook }) =>
         Effect.gen(function* () {
           const thread = yield* attachTarget(threadId);
-          const asked = yield* askFor(yield* askedBy(payload, hook), payload, thread);
+          const asked = yield* askFor(yield* askedBy(payload, hook), payload);
           const current = (yield* phases.snapshot(threadId))?.attachRow;
           const project =
             current === undefined

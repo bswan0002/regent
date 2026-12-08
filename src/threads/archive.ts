@@ -35,8 +35,13 @@ import type { ThreadRow } from "./row.ts";
 import { liveDescendants } from "./tree.ts";
 import { qualifiedName } from "./vocabulary.ts";
 
-/** Staged only by the archive cascade below. */
-export const ThreadArchived = eventDefinition("thread.archived", { payload: Schema.Struct({}) });
+/**
+ * Staged only by the archive cascade below. `by` is who archived it: `human`, `hook:<name>`, or
+ * the archiving agent's Thread id (ADR-0020); absent for the Daemon's own archive and older events.
+ */
+export const ThreadArchived = eventDefinition("thread.archived", {
+  payload: Schema.Struct({ by: Schema.optionalKey(Schema.String) }),
+});
 
 /** The columns the cascade reads of each Thread it archives. */
 export type ArchiveRow = WorkspaceRow & Pick<ThreadRow, "thread_id" | "project" | "name">;
@@ -103,6 +108,7 @@ const archiveOne = Effect.fn("archive.archiveOne")(function* (
     readonly thread: ArchiveRow;
     readonly root: ArchiveRow;
     readonly rootReason: string;
+    readonly by?: string | undefined;
   },
 ) {
   const { commandId, now, thread, root } = input;
@@ -147,7 +153,7 @@ const archiveOne = Effect.fn("archive.archiveOne")(function* (
   const waits = yield* cancelWaitsOf(sql, id, `${qualifiedName(thread)} was archived`);
   yield* stage(
     [
-      newEvent(ThreadArchived, {}),
+      newEvent(ThreadArchived, input.by === undefined ? {} : { by: input.by }),
       ...headless.events,
       ...resolved,
       ...ended.events,
@@ -174,6 +180,8 @@ export const archiveSubtree = Effect.fn("archive.archiveSubtree")(function* (
     readonly order: ReadonlyArray<ArchiveRow>;
     readonly root: ArchiveRow;
     readonly rootReason?: string;
+    /** Who archived it, recorded on each Thread's `thread.archived`. */
+    readonly by?: string;
   },
 ) {
   const readModel = ReadModel.make(sql);

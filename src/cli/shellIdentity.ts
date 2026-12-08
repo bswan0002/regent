@@ -1,7 +1,8 @@
 /**
  * Who the CLI speaks for (ticket #7, from #6's review). A harness's children inherit
- * `REGENT_THREAD` and `REGENT_TOKEN`, so a `regent` run from an agent's shell must never speak
- * as `human`: the user speaking resets the Wake budget, and an agent could reset its own.
+ * `REGENT_THREAD` and `REGENT_TOKEN`, so a `regent` run from an agent's shell speaks as that
+ * Thread, never as `human`: the user speaking resets the Wake budget, and a Message must name its
+ * real sender.
  *
  * - Neither variable set: the user's own shell, so the CLI is `human`.
  * - Both set, and the shell names its harness session (the registry's `shellSession`): the CLI
@@ -23,9 +24,10 @@
  * the agent escalates out of the sandbox, gets here. regent leaves the sandbox closed, because an
  * open socket would also let the agent unset these variables and speak as `human`.
  *
- * This guards the user's own CLI from an agent's shell. It is not authentication (ADR-0018): a
- * process that unsets the agent variables is `human`, and the harness's permission mode is what
- * stops an agent from running one. The proof covers the shells a harness's own tools run. Gaps:
+ * The agent variables carry identity for attribution only (ADR-0020): an agent's shell runs every
+ * command the user's does, recorded as its Thread. It is not authentication: a process that unsets
+ * the agent variables is `human`, and the harness's permission mode is the only gate. The proof
+ * covers the shells a harness's own tools run. Gaps:
  * - A nested harness's other children, such as a pi extension's subprocesses or a Codex hook,
  *   inherit the parent's session variables unchanged.
  * - So do the shells of a harness the registry does not know, or of a package's shell tool that
@@ -52,11 +54,13 @@ import { BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
 import type { ShellSession } from "../harness/HarnessDefinition.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../hooks/HookRuns.ts";
 
-/** A command refused in an agent's shell, before anything reaches the daemon. */
-export class AgentShellRefused extends Schema.TaggedError<AgentShellRefused>()(
-  "AgentShellRefused",
-  { reason: Schema.String },
-) {
+/**
+ * A command refused before anything reaches the daemon: in a shell that cannot prove which Thread
+ * it is, or in a hook's shell. Never for an agent's reach: an agent runs every command (ADR-0020).
+ */
+export class ShellRefused extends Schema.TaggedError<ShellRefused>()("ShellRefused", {
+  reason: Schema.String,
+}) {
   override get message(): string {
     return this.reason;
   }
@@ -115,16 +119,16 @@ export const shellIdentity = (env: ShellEnv): ShellIdentity => {
   };
 };
 
-/** Why a command only the user may run is refused here, or undefined in the user's own shell. */
-export const humanOnly = (env: ShellEnv, what: string): string | undefined => {
-  const kind = shellIdentity(env).kind;
-  if (kind === "human") return undefined;
-  return `${kind === "hook" ? IN_HOOK_SHELL : IN_AGENT_SHELL} Only the human can ${what}, from their own shell.`;
-};
+/**
+ * Why `what` is refused in a hook's shell, or undefined elsewhere. A hook may not answer for the
+ * user or lift a guardrail (ADR-0015); the user and every agent may run every command (ADR-0020).
+ */
+export const refusedInHookShell = (env: ShellEnv, what: string): string | undefined =>
+  shellIdentity(env).kind === "hook" ? `${IN_HOOK_SHELL} A hook cannot ${what}.` : undefined;
 
-/** Fails with `AgentShellRefused` for `reason`, such as `humanOnly`'s, and succeeds without one. */
-export const refuseUnless = (reason: string | undefined): Effect.Effect<void, AgentShellRefused> =>
-  reason === undefined ? Effect.void : Effect.fail(new AgentShellRefused({ reason }));
+/** Fails with `ShellRefused` for `reason`, such as `refusedInHookShell`'s, and succeeds without one. */
+export const refuseUnless = (reason: string | undefined): Effect.Effect<void, ShellRefused> =>
+  reason === undefined ? Effect.void : Effect.fail(new ShellRefused({ reason }));
 
 /** How this shell's CLI connects: as itself, with a hook's credential when it has one. */
 export const cliConnectOptions = (env: ShellEnv): ConnectOptions => {
