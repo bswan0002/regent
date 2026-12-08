@@ -3,7 +3,7 @@
  * and the fleet's tallies, fitted to a width as pure functions of a model, with no frame.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { type HeaderModel, headerLine, talliesOf } from "../src/tui/header.ts";
+import { type HeaderModel, headerLine, tabAt, talliesOf } from "../src/tui/header.ts";
 import { summaryLine } from "../src/tui/inbox.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
 import { cells, type Line } from "../src/tui/line.ts";
@@ -46,6 +46,18 @@ describe("the TUI's header", () => {
     ],
   ] as const)("matches the spec's frame at %i columns", (width, model, frame) => {
     expect(text(headerLine(model, width))).toBe(frame);
+  });
+
+  it("finds the tab at a column, the Inbox's count included, and nothing on a project named Fleet", () => {
+    const model = { ...SAMPLE, project: "Fleet" };
+    const line = text(headerLine(model, 60));
+    const column = (from: number, label: string) => line.indexOf(label, from) + 1;
+    const tabs = line.indexOf("   Fleet");
+    expect(tabAt(model, 60, column(0, "Fleet"))).toBeNull();
+    expect(tabAt(model, 60, column(tabs, "Fleet"))).toBe("fleet");
+    expect(tabAt(model, 60, column(tabs, "Inbox") + 4)).toBe("inbox");
+    expect(tabAt(model, 60, column(tabs, "3"))).toBe("inbox");
+    expect(tabAt(model, 60, column(tabs, "Inbox") - 1)).toBeNull();
   });
 
   it("keeps to every width from 30 to 140 columns, with each group whole", () => {

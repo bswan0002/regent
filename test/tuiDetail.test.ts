@@ -4,8 +4,9 @@
  * detail's lines as pure functions of the selection.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { detailLayout, paneLines, stripLines } from "../src/tui/detail.ts";
+import { detailLayout, paneLines, stripLines, waitLabel } from "../src/tui/detail.ts";
 import type { FleetState, FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
 import { cells, type Line } from "../src/tui/line.ts";
 import { KEYS, renderTui, specFrame } from "./tuiRender.ts";
@@ -57,17 +58,17 @@ const SPEC_140 = specFrame(`
   ● lead ◆ !1                                                                 claude       │ worker · claude · claude-opus-5-5
   ├ ● tui-design  Design task, not a ticket: Ben finds regent tui hideous a…  claude   12m │ headless  ⎇ regent/fix-peek-scroll
   │ ├ ● tui-research-agents  Research for a redesign of a terminal UI (TUI)…  pi        9m │
-  │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow terminals   pi        9m │ REQUEST  from lead · 31m
+  │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow terminals   pi        9m │ Request  from lead · 31m
 ▌ ├ ■ fix-peek-scroll !1  Fix #540: peek loses its scroll position on resize  claude   31m │ Fix #540: peek loses its scroll position on
   │ └ ○ reviewer-1                                                            pi           │ resize
   ├ ◌ band-dots !1  Show attach state in the Claude band                      claude    1h │
-  └ ▸ 2 settled                                                                            │ NEEDS YOU  i to act
+  └ ▸ 2 settled                                                                            │ Needs You  i to act
   ▸ settled · 2                                                                            │ ! Bash wants approval: vp test run
  ▾ pi-package  2  ●1 !3                                                                    │   test/peek.test.ts
   ◐ style-pass !2 ⏸1                                                          pi           │   Approve with regent approve, or deny with
   └ ● footer-fit ◇ !1  Make the footer fit at 50 columns                      pi        3m │   regent deny.
                                                                                            │
-                                                                                           │ UNDELIVERED  1 Message to it · wake 5/5
+                                                                                           │ Undelivered  1 Message to it · wake 5/5
                                                                                            │
                                                                                            │
                                                                                            │
@@ -264,12 +265,72 @@ describe("the detail's lines", () => {
       " worker · claude · gpt-5",
       " headless",
       "",
-      " REQUEST  from you · 2m",
+      " Request  from you · 2m",
       " Look around.",
       "",
-      " UNDELIVERED  0 Messages to it · wake 5/5",
+      " Undelivered  0 Messages to it · wake 5/5",
     ]);
     expect(text(stripLines(threadRow(asked), context(), 80))[1]).toBe(" you · 2m  Look around.");
+  });
+
+  it("names a wait by its script and arguments, and keeps its age and timeout in sight (#766)", () => {
+    expect(waitLabel(["sh", "/Users/ben/Dev/regent/.agents/skills/land/land.sh", "764"])).toBe(
+      "land.sh 764",
+    );
+    expect(waitLabel(["/bin/bash", "-e", "/tmp/x/run.sh"])).toBe("run.sh");
+    expect(waitLabel(["sh", "-c", "/abs/path/land.sh 764 &&  echo done"])).toBe(
+      "land.sh 764 && echo done",
+    );
+    expect(waitLabel(["node", "bin/regent.ts", "wait"])).toBe("regent.ts wait");
+    expect(waitLabel(["gh", "pr", "checks", "12", "--watch"])).toBe("gh pr checks 12 --watch");
+    expect(waitLabel(["/usr/local/bin/gh", "run", "watch"])).toBe("gh run watch");
+    // An option's value is never taken for the script.
+    expect(waitLabel(["zsh", "-o", "errexit", "/tmp/land.sh", "764"])).toBe(
+      "zsh -o errexit /tmp/land.sh 764",
+    );
+    expect(waitLabel(["node", "--require", "/tmp/a.cjs", "/tmp/b.js"])).toBe(
+      "node --require /tmp/a.cjs /tmp/b.js",
+    );
+    expect(waitLabel(["sh", "-c", `"/tmp/land scripts/land.sh" 764`])).toBe(
+      `"/tmp/land scripts/land.sh" 764`,
+    );
+
+    const waiting: FleetThread = {
+      ...thread("lead"),
+      waits: [
+        {
+          id: "wait-1",
+          command: ["sh", "/Users/ben/Dev/regent/.agents/skills/land/land.sh", "764"],
+          startedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW - 2 * 60_000)),
+          timeoutMs: 2 * 3_600_000,
+          logPath: "/tmp/wait-1.log",
+        },
+        {
+          id: "wait-2",
+          command: [
+            "gh",
+            "run",
+            "watch",
+            "1234567890",
+            "--repo",
+            "bswan0002/regent",
+            "--exit-status",
+          ],
+          startedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW - 5_000)),
+          timeoutMs: null,
+          logPath: "/tmp/wait-2.log",
+        },
+      ],
+    };
+    const waitsAt = (width: number) => {
+      const lines = text(paneLines(threadRow(waiting), context(), width));
+      return lines.slice(lines.findIndex((line) => line.startsWith(" Waits")) + 1).slice(0, 2);
+    };
+    expect(waitsAt(48)).toEqual([
+      " ◐ land.sh 764 · 2m of 2h 0m",
+      " ◐ gh run watch 123456…egent --exit-status · 5s",
+    ]);
+    expect(waitsAt(24)).toEqual([" ◐ lan…64 · 2m of 2h 0m", " ◐ gh run …-status · 5s"]);
   });
 
   it("calls an archived Thread archived, though it keeps its settled time (#688)", () => {
@@ -298,18 +359,18 @@ describe("the detail's lines", () => {
       " worker · claude",
       " ◆ attached in Rex",
       "",
-      " REQUEST  from lead · 1d",
+      " Request  from lead · 1d",
       " word word word word word",
       " word word word word word",
       " word word word word word…",
       "",
-      " NEEDS YOU  i to act",
+      " Needs You  i to act",
       " ! summary summary summary",
       "   summary summary summary…",
       "   hint hint hint hint hint",
       "   hint hint hint hint hint…",
       "",
-      " UNDELIVERED  3 Messages to",
+      " Undelivered  3 Messages to",
       " it · wake 0/5",
     ]);
     for (const line of paneLines(threadRow(long), context(state), 30)) {
@@ -337,12 +398,12 @@ describe("the detail's lines", () => {
       " fix-peek-scroll  ■ needs approval",
       " worker · claude · claude-opus-5-5",
       " headless  ⎇ regent/fix-peek-scroll",
-      " REQUEST  from lead · 31m",
+      " Request  from lead · 31m",
       " Fix #540: peek loses its scroll position on…",
-      " NEEDS YOU  i to act",
+      " Needs You  i to act",
       " ! Bash wants approval: vp test run…",
       "   Approve with regent approve, or deny with…",
-      " UNDELIVERED  1 Message to it · wake 5/5",
+      " Undelivered  1 Message to it · wake 5/5",
     ]);
     // Tall enough, it wraps as the spec does.
     expect(paneLines(threadRow(fix), context(), 48, 15)).toHaveLength(15);
@@ -351,9 +412,9 @@ describe("the detail's lines", () => {
   it("drops hints, then items, before the undelivered count, and says how many it left out", () => {
     const fix = SAMPLE.threads.find((each) => each.name === "fix-peek-scroll")!;
     expect(text(paneLines(threadRow(fix), context(), 48, 8)).slice(5)).toEqual([
-      " NEEDS YOU  i to act",
+      " Needs You  i to act",
       " ! Bash wants approval: vp test run…",
-      " UNDELIVERED  1 Message to it · wake 5/5",
+      " Undelivered  1 Message to it · wake 5/5",
     ]);
     const state: FleetState = {
       ...SAMPLE,
@@ -364,9 +425,9 @@ describe("the detail's lines", () => {
       ],
     };
     expect(text(paneLines(threadRow(fix), context(state), 48, 8)).slice(5)).toEqual([
-      " NEEDS YOU  i to act",
+      " Needs You  i to act",
       " +3 more",
-      " UNDELIVERED  1 Message to it · wake 5/5",
+      " Undelivered  1 Message to it · wake 5/5",
     ]);
   });
 

@@ -475,7 +475,7 @@ export const itemPaneLines = (
               [],
               ...wrap(
                 [
-                  seg("FOR", "muted", true),
+                  seg("For", "muted", true),
                   seg(
                     `  ${ageOf(served.openedAt, context.now)} · from ${served.requester === "human" ? "you" : served.requester}`,
                     "muted",

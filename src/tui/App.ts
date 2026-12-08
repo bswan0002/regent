@@ -53,7 +53,7 @@ import { Body, ListBody, Pane } from "./body.ts";
 import { Composer, type Composing, composerRows, edited, sendable, withTyped } from "./composer.ts";
 import { detailLayout, paneLines, stripLines } from "./detail.ts";
 import { FOOTER_LINES, Footer } from "./footer.ts";
-import { HEADER_LINES, Header, talliesOf } from "./header.ts";
+import { HEADER_LINES, Header, tabAt, talliesOf } from "./header.ts";
 import { Help, helpScrollMax } from "./help.ts";
 import {
   emptyInboxLines,
@@ -630,10 +630,27 @@ export const App = ({
   }
   if (itemFirstShown !== lastItemShown) setItemShown(itemFirstShown);
 
+  const attentionCount = shown.attention.length;
+  const headerModel = {
+    project,
+    archived,
+    view: mode,
+    inbox: attentionCount,
+    tallies: talliesOf(shown.threads),
+    summary: summaryLine(summaryOf(items)),
+  };
+
   // After `useInput`, so Ink's stdin listener is in place before this one.
   useClicks(({ row: screenRow, column }) => {
     // While the composer is open, the selection stays on the item it answers.
-    if (help || composingNow.current !== null || column > listWidth) return;
+    if (help || composingNow.current !== null) return;
+    if (screenRow === 1) {
+      const clicked = tabAt(headerModel, columns, column);
+      if (clicked === "fleet") actions.showFleet();
+      if (clicked === "inbox") actions.showInbox(null);
+      return;
+    }
+    if (column > listWidth) return;
     const line = screenRow - 1 - listStart;
     if (line < 0 || line >= listHeight) return;
     if (inInbox) {
@@ -652,7 +669,6 @@ export const App = ({
     if (lost === null) open(row.thread);
   });
 
-  const attentionCount = shown.attention.length;
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
   const hints = hintsFor(view, chosen, context);
   // The selected item's own keys, which its pane lists after it, the composer open or not.
@@ -708,12 +724,7 @@ export const App = ({
       Box,
       { flexDirection: "column", flexShrink: 0 },
       h(Header, {
-        project,
-        archived,
-        view: mode,
-        inbox: attentionCount,
-        tallies: talliesOf(shown.threads),
-        summary: summaryLine(summaryOf(items)),
+        ...headerModel,
         columns,
         split: pane === null ? null : { at: listWidth, junction: "┬" },
       }),

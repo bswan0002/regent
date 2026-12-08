@@ -42,7 +42,7 @@ const SPEC_140 = specFrame(`
   »  lead             Opened PR #541 for the peek fix. CI is green and the reviewer …   4m │ vp test run test/peek.test.ts
   »  footer-fit       The footer fits at 50 columns now: the right group wraps onto …   2m │ in ~/wt/regent.fix-peek-scroll
                                                                                            │
- Problems · 2                                                                              │ FOR  31m · from lead
+ Problems · 2                                                                              │ For  31m · from lead
   ⏸  style-pass       Wake budget spent: 1 Message is held                             55m │ Fix #540: peek loses its scroll position on
   ✗  band-dots        A delivery failed after every retry: claude exited 1             20m │ resize
                                                                                            │
