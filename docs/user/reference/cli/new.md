@@ -28,6 +28,7 @@ regent new [flags] [<message>]
 | `--branch` | `string` | The Thread's isolated workspace branch, when it differs from the Thread's name, which is the branch otherwise. A branch that exists is checked out; one a worktree already has is taken as the workspace, which archiving removes like any other; one that does not exist is made. Refused with shared isolation, and when another Thread or the main checkout has the branch. |
 | `--attach` |  | Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts headless, and its TUI joins it. From an attached agent's shell, the TUI opens beside the agent's own. Off by default. |
 | `--here` |  | Run the Thread's TUI in this terminal instead of opening it through its layout. Closing the TUI detaches the Thread. Off by default. |
+| `--layout` | `string` | Open the TUI through this named layout for this attach, instead of the Thread's own or its project's: tab, a new Rex tab beside the origin's; float, a large floating layer over the origin's window; or a name from config.toml's [layouts], which may replace either. Not with --here. Defaults to the Thread's layout. |
 | `--rex-block` | `string` | The Rex block the attach is asked from (its origin), which the layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 

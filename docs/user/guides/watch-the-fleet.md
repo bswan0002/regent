@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, and unsettling a Thread, and cancelling a wait, `regent tui` changes only what you answer there, each on a key you press.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, unsettling, and archiving a Thread, and cancelling a wait, `regent tui` changes only what you answer there, each on a key you press.
 
 ## 1. Open the tree
 
@@ -62,6 +62,8 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | s           | Settle the selected Thread and select the next one in play                        |
 | u           | Unsettle the selected Thread                                                      |
 | c           | Cancel the selected Thread's oldest wait, as `regent cancel <wait-id>` does       |
+| m           | Open the selected Thread's menu. See [Act from the menu](#act-from-the-menu)      |
+| X           | Archive the selected Thread, once you answer `y`                                  |
 | p           | Switch between this project and every project                                     |
 | a           | Show or hide the archived Threads that need nothing from you                      |
 | Enter       | Open the selected Thread, or expand a settled line                                |
@@ -69,11 +71,17 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | ?           | Show every key and what each mark means. Press ? or Esc to close it               |
 | q, or Esc   | Quit. Esc closes the help first when it's open                                    |
 
-You can also click. A click on a Thread opens it, as Enter does, and a click on a project or a settled line collapses or expands it, and a click on `Fleet` or `Inbox` in the header switches to that view. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
+You can also click. A click on a Thread opens it, as Enter does, and a click on a project or a settled line collapses or expands it, and a click on `Fleet` or `Inbox` in the header switches to that view. A right click on a Thread opens its menu. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
 
 ## 3. Open a Thread
 
 Select a Thread and press Enter, or click it. Its TUI opens through its [layout](../reference/config.md#layouts), by default in a new Rex tab after the tree's tab, and takes the focus. If it's already open, it gets the focus instead. The status line above the footer shows `◌` while the Thread opens, `✓` once it's open, or `✗` and why it didn't open. A failure stays until your next action, and any other message clears at your next key. Close the Thread's TUI and it goes back to [headless](../reference/glossary.md#headless).
+
+### Act from the menu
+
+Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Open, Open in ▸, Peek, Settle or Unsettle, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
+
+Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and the Threads below it, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
 
 ## 4. Peek at a Thread
 
@@ -156,7 +164,7 @@ Moving the selection never marks anything read. A Message leaves the Inbox tab w
 
 ## 8. Act on what you see
 
-The TUI never stops or archives a Thread, and never sends a Message you didn't type. Do the rest from another pane, or from the Thread's own TUI:
+The TUI never stops a Thread, archives one only once you answer `y`, and never sends a Message you didn't type. Do the rest from another pane, or from the Thread's own TUI:
 
 - A `!` badge or a `■` mark means a Thread needs you. Press `i` on it to answer from the Inbox tab, or read the detail, which says what the Thread needs and the command that resolves it. To work through everything, see [Triage after being away](./triage.md).
 - To message a Thread with nothing open, run `regent send <thread> <text>`.

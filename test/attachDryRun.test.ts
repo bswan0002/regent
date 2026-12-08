@@ -295,6 +295,18 @@ describe("regent attach --dry-run", () => {
         expect(both.code).not.toBe(0);
         expect(both.stderr).toMatch(/--here opens no layout/);
 
+        // --layout names the layout, and says where it was set (#782).
+        const floated = yield* run(["attach", thread.id, "--dry-run", "--layout", "float"], shell);
+        expect(floated.stdout.split("\n")[0]).toBe(
+          "Layout: float (Regent's built-in floating layer over the origin's window), named by --layout.",
+        );
+        const unknown = yield* run(["attach", thread.id, "--dry-run", "--layout", "nope"], shell);
+        expect(unknown.code).not.toBe(0);
+        expect(unknown.stderr).toMatch(/No layout is named "nope". The layouts are tab, float/);
+        const loose = yield* run(["new", "--layout", "float"], shell);
+        expect(loose.code).not.toBe(0);
+        expect(loose.stderr).toMatch(/--layout .* needs --attach/);
+
         expect(layout.opens).toHaveLength(0);
         expect((yield* regent.show(thread.id)).attach).toBeNull();
       }).pipe(Effect.scoped),

@@ -242,7 +242,7 @@ _Avoid_: Worktree strategy
 ## Rex
 
 **layout**:
-The command that places a **Thread**'s TUI in Rex when it is **attached**, told the Thread, its **origin**, and its **parent**. Rex does the placing; Regent's only built-in layout opens a new tab beside the origin.
+The command that places a **Thread**'s TUI in Rex when it is **attached**, told the Thread, its **origin**, and its **parent**. Rex does the placing. A layout can be named: `config.toml`'s `[layouts]` names commands, and Regent has two built in, `tab`, a new tab beside the origin and the default, and `float`, a floating layer over the origin's window. `regent attach --layout <name>` or a role's `layout` picks one by name.
 _Avoid_: Workspace, arrangement, template, preset
 
 **origin**:

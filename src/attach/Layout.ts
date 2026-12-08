@@ -59,7 +59,7 @@ export type LayoutCommand = ReadonlyArray<string>;
  * after the Thread; `float` a large floating layer over the origin's window, as peek opens. A
  * `[layouts]` entry of the same name replaces one.
  */
-export const BUILTIN_LAYOUTS = ["tab", "float"] as const;
+const BUILTIN_LAYOUTS = ["tab", "float"] as const;
 export type BuiltinLayout = (typeof BUILTIN_LAYOUTS)[number];
 
 /** What the executor opens: a user command, `float`, or undefined for the default, `tab`. */

@@ -28,7 +28,7 @@ export type MenuItem =
   | { readonly label: string; readonly submenu: ReadonlyArray<MenuItem> };
 
 /** The label of the item that opens the layouts' submenu. */
-export const OPEN_IN = "Open in";
+const OPEN_IN = "Open in";
 
 /**
  * The Thread's items, in order, each only where it applies: Open (Focus when attached), Open in ▸
