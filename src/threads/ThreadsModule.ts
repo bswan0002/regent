@@ -373,7 +373,6 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
   if (payload.targets !== undefined && list.length > 1 && payload.branch !== undefined) {
     return { refused: "branch is one child's branch. Give each target its own branch instead." };
   }
-  const seen = new Map<string, number>();
   const targets = [];
   for (const [index, target] of list.entries()) {
     const task = (target.task ?? payload.task ?? "").trim();
@@ -384,15 +383,6 @@ const delegateTargets = (payload: (typeof ThreadDelegate.payload)["Type"]) => {
             ? "The task is empty."
             : `${targetLabel(index, target.name)} has no task, and the call gives none for every target.`,
       };
-    }
-    if (target.name !== undefined) {
-      const first = seen.get(target.name);
-      if (first !== undefined) {
-        return {
-          refused: `${targetLabel(first, target.name)} and ${targetLabel(index, target.name)} share a name. Give each child its own.`,
-        };
-      }
-      seen.set(target.name, index);
     }
     targets.push({
       task,
@@ -1443,7 +1433,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               }
               return row;
             });
-            const callParent = threadId === undefined ? undefined : yield* parentRow(threadId);
+            // The call's parent is looked up only when a target takes it (#777).
+            let callParentRow: ThreadRow | undefined;
+            const callParent = Effect.fn("ThreadsModule.callParent")(function* () {
+              if (threadId === undefined) return undefined;
+              callParentRow ??= yield* parentRow(threadId);
+              return callParentRow;
+            });
             const targets = delegateTargets(payload);
             if ("refused" in targets) return yield* reject(targets.refused);
             // A list of one is a single-target delegate (#144, story 7): no batch.
@@ -1519,13 +1515,50 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               placements.set(key, placement);
               return placement;
             });
+            const usesCallParent = targets.list.some((target) => target.parent === undefined);
             // The call's own placement is checked first, when any target takes it.
-            if (targets.list.some((target) => target.parent === undefined)) {
-              yield* placed(callParent);
-            }
+            if (usesCallParent) yield* placed(yield* callParent());
+            /** A batch's refusal names the target it is about. */
+            const relabel = (index: number, name: string | undefined) => (error: CommandRejected) =>
+              reject(`${targetLabel(index, name)}: ${error.reason}`);
             // Every target is checked before anything is created: one refusal refuses the call.
-            const explicit = new Set(targets.list.flatMap((target) => target.name ?? []));
-            const reserved = new Set(explicit);
+            // Each is placed first, so its name is reserved in its own project (#777).
+            const targetPlacements: Array<Placement> = [];
+            for (const [index, target] of targets.list.entries()) {
+              targetPlacements.push(
+                yield* Effect.gen(function* () {
+                  if (target.parent === undefined) return yield* placed(yield* callParent());
+                  return yield* placed(
+                    target.parent === null ? undefined : yield* parentRow(target.parent),
+                  );
+                }).pipe(
+                  batched
+                    ? Effect.catchTags({ CommandRejected: relabel(index, target.name) })
+                    : (effect) => effect,
+                ),
+              );
+            }
+            // Names are unique per project: two targets may share one only in different projects.
+            const reservedIn = new Map<string, Set<string>>();
+            const reservedFor = (project: string) => {
+              let names = reservedIn.get(project);
+              if (names === undefined) reservedIn.set(project, (names = new Set()));
+              return names;
+            };
+            const firstNamed = new Map<string, number>();
+            for (const [index, target] of targets.list.entries()) {
+              if (target.name === undefined) continue;
+              const project = targetPlacements[index]!.home.name;
+              const key = `${project}\0${target.name}`;
+              const first = firstNamed.get(key);
+              if (first !== undefined) {
+                return yield* reject(
+                  `${targetLabel(first, target.name)} and ${targetLabel(index, target.name)} share a name. Give each child its own.`,
+                );
+              }
+              firstNamed.set(key, index);
+              reservedFor(project).add(target.name);
+            }
             const claimedBranches: Array<string> = [];
             const plans: Array<{
               readonly task: string;
@@ -1535,13 +1568,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               readonly isolated: Effect.Success<ReturnType<typeof planIsolated>> | undefined;
             }> = [];
             for (const [index, target] of targets.list.entries()) {
+              const placement = targetPlacements[index]!;
+              const reserved = reservedFor(placement.home.name);
               const plan = Effect.gen(function* () {
-                const placement =
-                  target.parent === undefined
-                    ? yield* placed(callParent)
-                    : yield* placed(
-                        target.parent === null ? undefined : yield* parentRow(target.parent),
-                      );
                 const { parent, home, underParent } = placement;
                 const roleName = target.role ?? home.project?.defaultRole ?? GENERAL_ROLE;
                 const planned = yield* planThread({
@@ -1586,10 +1615,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               });
               const targetPlan = batched
                 ? yield* plan.pipe(
-                    Effect.catchTags({
-                      CommandRejected: (error) =>
-                        reject(`${targetLabel(index, target.name)}: ${error.reason}`),
-                    }),
+                    Effect.catchTags({ CommandRejected: relabel(index, target.name) }),
                   )
                 : yield* plan;
               reserved.add(targetPlan.planned.created.name);
@@ -1659,7 +1685,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 ? []
                 : Requests.openBatch({
                     batchId,
-                    requester: requesterOf(callParent),
+                    // A call parent no target takes is not the batch's requester (#777).
+                    requester: requesterOf(usesCallParent ? yield* callParent() : undefined),
                     wake,
                   }).events;
             const effects: Array<NewEffect> = [];
