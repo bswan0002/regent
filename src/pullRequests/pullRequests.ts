@@ -79,6 +79,10 @@ export const GitHubPull = Schema.Struct({
   state: Schema.String,
   draft: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
   merged_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** When it was closed or merged, ISO 8601: a closed one is watched for a day (#798). */
+  closed_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  /** When anyone last changed it, ISO 8601: a quiet one is read less often (#798). */
+  updated_at: Schema.optionalKey(Schema.NullOr(Schema.String)),
   head: Schema.Struct({
     ref: Schema.String,
     /** Null once a fork's repository is deleted. */
@@ -128,18 +132,22 @@ export const matchesOf = (
 /** A stored association: a Thread's workspace and one pull request, with its last-known state. */
 export interface StoredPullRequest extends PullRequestView {
   readonly host: string;
+  /** When a closed one was closed, ISO 8601, for the cadence (#798); absent while open. */
+  readonly closedAt?: string | null;
 }
 
-const viewOf = (base: RepoId, pull: GitHubPull): StoredPullRequest | undefined =>
-  isPullRequestUrl(pull.html_url)
-    ? {
-        host: base.host,
-        repo: pull.base.repo.full_name,
-        number: pull.number,
-        state: stateOf(pull),
-        url: pull.html_url,
-      }
-    : undefined;
+const viewOf = (base: RepoId, pull: GitHubPull): StoredPullRequest | undefined => {
+  if (!isPullRequestUrl(pull.html_url)) return undefined;
+  const state = stateOf(pull);
+  return {
+    host: base.host,
+    repo: pull.base.repo.full_name,
+    number: pull.number,
+    state,
+    url: pull.html_url,
+    ...(state === "closed" && pull.closed_at != null ? { closedAt: pull.closed_at } : {}),
+  };
+};
 
 /** A repository's key: host and lower-cased `owner/name`, as GitHub compares them. */
 export const repoKey = (base: RepoId) => `${base.host}/${base.repo.toLowerCase()}`;
@@ -265,3 +273,79 @@ export const refreshed = (input: {
   }
   return [...found.values()].sort(byRepoAndNumber);
 };
+
+/**
+ * The adaptive cadence (#798), after t3code's `PullRequestSyncReactor.ts` (commit 73c1866,
+ * lines 46-56 and `isDue` at 460-485): an open pull request someone changed in the last
+ * `QUIET_AFTER_MS` is read each minute, a quiet one every five; a closed one every fifteen for a
+ * day in case it reopens, then no more; a merged one never. A Thread's turn end, its `gh pr` or
+ * `git push`, and a manual refresh read at once, whatever the cadence says.
+ *
+ * Deviation: regent reads a base repository's open list, not each pull request, so the cadence is
+ * the repository's: the shortest interval any of its watched pull requests asks for. A workspace
+ * on the repository with no pull request there yet asks for `DISCOVERY_INTERVAL_MS`, so one opened
+ * outside an agent's turn still shows; t3code learns of new pull requests from commands only.
+ */
+export const ACTIVE_INTERVAL_MS = 60 * 1000;
+const QUIET_AFTER_MS = 30 * 60 * 1000;
+export const QUIET_INTERVAL_MS = 5 * 60 * 1000;
+export const CLOSED_INTERVAL_MS = 15 * 60 * 1000;
+const CLOSED_FINAL_AFTER_MS = 24 * 60 * 60 * 1000;
+export const DISCOVERY_INTERVAL_MS = 5 * 60 * 1000;
+
+/** What a watched pull request asks of its repository's cadence. */
+export const intervalOf = (
+  pull: StoredPullRequest,
+  /** When GitHub says it last changed, epoch milliseconds, if a read has said. */
+  updatedAt: number | undefined,
+  now: number,
+): number | undefined => {
+  switch (pull.state) {
+    case "open":
+    case "draft":
+      // Unknown, as after a restart, counts as recent until a read says otherwise.
+      return updatedAt !== undefined && now - updatedAt >= QUIET_AFTER_MS
+        ? QUIET_INTERVAL_MS
+        : ACTIVE_INTERVAL_MS;
+    case "closed": {
+      // One stored before #798 has no close time: it is old enough to stop.
+      const closedAt = pull.closedAt == null ? Number.NaN : Date.parse(pull.closedAt);
+      return now - closedAt < CLOSED_FINAL_AFTER_MS ? CLOSED_INTERVAL_MS : undefined;
+    }
+    case "merged":
+      return undefined;
+  }
+};
+
+/**
+ * Whether a repository is due a read: it has an interval, from its pull requests or a workspace
+ * still waiting for one, and that long has passed since its last read.
+ */
+export const isDue = (input: {
+  readonly intervals: ReadonlyArray<number | undefined>;
+  readonly lastReadAt: number | undefined;
+  readonly now: number;
+}): boolean => {
+  const asked = input.intervals.filter((each): each is number => each !== undefined);
+  if (asked.length === 0) return false;
+  return input.lastReadAt === undefined || input.now - input.lastReadAt >= Math.min(...asked);
+};
+
+/** The shell tools whose input is a command line: Claude's, pi's, and Codex's. */
+const SHELL_TOOLS = new Set(["bash", "command", "shell", "exec_command"]);
+
+/**
+ * `gh pr …` or `git push` where a shell starts a command: at the start, after a separator, or
+ * after a quote or a JSON-escaped newline, as a tool's input carries a command in JSON or Codex's
+ * `sh -lc '…'`. After
+ * t3code's `PUSH_COMMAND` (`PullRequestSyncReactor.ts:77-81`).
+ */
+const PULL_REQUEST_COMMAND =
+  /(?:^|[\s;&|({`"']|\\n)(?:gh\s+pr|git(?:\s+-[cC]\s+\S+)*\s+push)(?=$|[\s;&|)`"'\\])/u;
+
+/**
+ * Whether a tool call ran a command that can open, change, or close a pull request (#798), from
+ * its tool's name and the summary of its input a driver reports.
+ */
+export const ranPullRequestCommand = (tool: string, summary: string): boolean =>
+  SHELL_TOOLS.has(tool.toLowerCase()) && PULL_REQUEST_COMMAND.test(summary);

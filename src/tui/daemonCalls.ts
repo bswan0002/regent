@@ -11,6 +11,7 @@ import { HumanInbox, HumanInboxRead } from "../attention/operations.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
 import { MessageSend, WakeBudgetReset } from "../headless/operations.ts";
+import { PullRequestsRefresh } from "../pullRequests/operations.ts";
 import { QuestionAnswer, RequestGet } from "../requests/operations.ts";
 import { ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
 import { WaitCancel } from "../waits/operations.ts";
@@ -34,7 +35,10 @@ export interface TuiDaemonOptions {
 
 export const tuiDaemonCalls = (
   options: TuiDaemonOptions,
-): Pick<AppProps, "attach" | "archive" | "settle" | "unsettle" | "cancelWait" | "inbox"> => {
+): Pick<
+  AppProps,
+  "attach" | "archive" | "settle" | "unsettle" | "cancelWait" | "refreshPullRequests" | "inbox"
+> => {
   const { current } = options;
   const verbs = Verbs.make(options.speaker ?? { kind: "human" }, () => Effect.sync(current));
   const result = <A>({ result }: { readonly result: A }) => result;
@@ -83,6 +87,31 @@ export const tuiDaemonCalls = (
             Effect.succeed(err(`Couldn't cancel ${thread.name}'s wait: ${error.message}`)),
           ),
         ),
+      ),
+    // What `regent pr refresh <thread>` sends (#798).
+    refreshPullRequests: (thread) =>
+      Effect.runPromise(
+        // It carries no sender: what it does is the same whoever asks.
+        current()
+          .dispatch(PullRequestsRefresh, {}, { threadId: thread.id })
+          .pipe(
+            Effect.map((result) => {
+              const [owner] = result.workspaces;
+              if (owner === undefined) {
+                return err(`${thread.name} has no isolated workspace to refresh.`);
+              }
+              return ok(
+                owner.threadId === thread.id
+                  ? `Refreshing ${thread.name}'s pull requests.`
+                  : `Refreshing the pull requests of ${owner.name}'s workspace.`,
+              );
+            }),
+            Effect.catch((error) =>
+              Effect.succeed(
+                err(`Couldn't refresh ${thread.name}'s pull requests: ${error.message}`),
+              ),
+            ),
+          ),
       ),
     inbox: inboxFromTui({
       messages: (all) => current().query(HumanInbox, { all }),

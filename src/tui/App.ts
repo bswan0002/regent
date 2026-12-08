@@ -143,6 +143,11 @@ export interface AppProps {
   readonly settle: (thread: FleetThread) => Promise<SettleStatus>;
   /** Unsettles the Thread, resolving with what the status line says (`u`). */
   readonly unsettle: (thread: FleetThread) => Promise<SettleStatus>;
+  /**
+   * Refreshes the pull requests of the Thread's workspace now, resolving with what the status line
+   * says (`R`, #798).
+   */
+  readonly refreshPullRequests: (thread: FleetThread) => Promise<Status>;
   /** Cancels one of the Thread's waits, resolving with what the status line says (`c`, #718). */
   readonly cancelWait: (thread: FleetThread, wait: PendingWait) => Promise<Status>;
   /** The user's inbox, and what its items are about, over the Daemon socket. */
@@ -214,6 +219,7 @@ export const App = ({
   settle,
   unsettle,
   cancelWait,
+  refreshPullRequests,
   inbox,
   homeDir,
   home,
@@ -516,6 +522,8 @@ export const App = ({
         return actions.settle(menuThread);
       case "unsettle":
         return actions.unsettle(menuThread);
+      case "refresh-pull-requests":
+        return actions.refreshPullRequests(menuThread);
       case "archive":
         return actions.askArchive(menuThread);
     }
@@ -647,6 +655,8 @@ export const App = ({
       if (oldest === undefined) return;
       writing(`Cancelling ${thread.name}'s wait ${oldest.id}…`, () => cancelWait(thread, oldest));
     },
+    refreshPullRequests: (thread) =>
+      writing(`Refreshing ${thread.name}'s pull requests…`, () => refreshPullRequests(thread)),
     openMenu: (thread) => {
       // Beside the selected row: under it, a little in from the left.
       const at = rows.findIndex((row) => row.kind === "thread" && row.thread.id === thread.id);

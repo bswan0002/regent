@@ -1,14 +1,21 @@
 /**
  * Pull request association (#792) as pure functions: remotes read as GitHub repositories, URLs
  * checked before they are linked, a pull request matched by its verified head repository and ref,
- * and what one refresh keeps when a read fails.
+ * and what one refresh keeps when a read fails. The cadence (#798): how often each state is read,
+ * and which tool calls refresh at once.
  */
 import { describe, expect, it } from "@effect/vitest";
 import {
+  ACTIVE_INTERVAL_MS,
+  CLOSED_INTERVAL_MS,
   type GitHubPull,
   type HeadIdentity,
+  intervalOf,
+  isDue,
   isPullRequestUrl,
   matchesOf,
+  QUIET_INTERVAL_MS,
+  ranPullRequestCommand,
   type ReadResult,
   refreshed,
   repoOfRemote,
@@ -208,5 +215,54 @@ describe("semanticallyEqual", () => {
     expect(
       semanticallyEqual(a, [{ ...a[0]!, url: "https://github.com/acme/api/pull/9" }, a[1]!]),
     ).toBe(false);
+  });
+});
+
+describe("the cadence", () => {
+  const NOW = Date.parse("2026-12-08T12:00:00Z");
+  const minutes = (count: number) => count * 60 * 1000;
+  const at = (state: StoredPullRequest["state"], closedAt?: string | null) => ({
+    ...stored(7, state),
+    ...(closedAt === undefined ? {} : { closedAt }),
+  });
+
+  it("reads an open pull request each minute until it is quiet for half an hour", () => {
+    expect(intervalOf(at("open"), NOW - minutes(29), NOW)).toBe(ACTIVE_INTERVAL_MS);
+    expect(intervalOf(at("draft"), NOW - minutes(30), NOW)).toBe(QUIET_INTERVAL_MS);
+    // Unknown until a read says, as after a restart: recent.
+    expect(intervalOf(at("open"), undefined, NOW)).toBe(ACTIVE_INTERVAL_MS);
+  });
+
+  it("reads a closed one every fifteen minutes for a day, and a merged one never", () => {
+    const closed = (ago: number) => at("closed", new Date(NOW - ago).toISOString());
+    expect(intervalOf(closed(minutes(10)), undefined, NOW)).toBe(CLOSED_INTERVAL_MS);
+    expect(intervalOf(closed(minutes(24 * 60)), undefined, NOW)).toBeUndefined();
+    // Stored before its close time was kept: old enough to stop.
+    expect(intervalOf(at("closed"), undefined, NOW)).toBeUndefined();
+    expect(intervalOf(at("merged"), undefined, NOW)).toBeUndefined();
+  });
+
+  it("is due once the shortest interval asked for has passed since the last read", () => {
+    const due = (intervals: ReadonlyArray<number | undefined>, lastReadAt?: number) =>
+      isDue({ intervals, lastReadAt, now: NOW });
+    expect(due([QUIET_INTERVAL_MS, ACTIVE_INTERVAL_MS], NOW - minutes(1))).toBe(true);
+    expect(due([QUIET_INTERVAL_MS, undefined], NOW - minutes(4))).toBe(false);
+    expect(due([QUIET_INTERVAL_MS])).toBe(true);
+    expect(due([undefined, undefined])).toBe(false);
+  });
+});
+
+describe("ranPullRequestCommand", () => {
+  it("knows gh pr and git push in a shell tool's command, as each harness reports it", () => {
+    const json = (command: string) => JSON.stringify({ command });
+    expect(ranPullRequestCommand("Bash", json("gh pr create --fill"))).toBe(true);
+    expect(ranPullRequestCommand("bash", json("vp check && git push -u origin x"))).toBe(true);
+    expect(ranPullRequestCommand("Bash", json("cd a\ngit -C b push"))).toBe(true);
+    expect(ranPullRequestCommand("command", "/bin/zsh -lc 'gh pr merge 7 --squash'")).toBe(true);
+    expect(ranPullRequestCommand("Bash", json("git status"))).toBe(false);
+    expect(ranPullRequestCommand("Bash", json("git pushd"))).toBe(false);
+    expect(ranPullRequestCommand("Bash", json("ugh pr"))).toBe(false);
+    // Not a shell: a file that mentions it ran nothing.
+    expect(ranPullRequestCommand("Write", json("gh pr create"))).toBe(false);
   });
 });

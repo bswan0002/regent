@@ -78,6 +78,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
             settle: () => Promise.resolve({ message: "", done: true }),
             unsettle: () => Promise.resolve({ message: "", done: true }),
             cancelWait: () => Promise.resolve(err("unused")),
+            refreshPullRequests: () => Promise.resolve(err("unused")),
             inbox: options.inbox ?? NO_INBOX,
             homeDir: HOME_DIR,
             home: "regent",

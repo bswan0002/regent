@@ -93,6 +93,7 @@ const press = (
     settle: record("settle"),
     unsettle: record("unsettle"),
     cancelWait: record("cancelWait"),
+    refreshPullRequests: record("refreshPullRequests"),
     openMenu: record("openMenu"),
     menuKey: record("menuKey"),
     closeMenu: record("closeMenu"),
@@ -216,6 +217,8 @@ describe("the binding table", () => {
     expect(press("v", row)).toEqual(["peek worker"]);
     expect(press("s", row)).toEqual(["settle worker"]);
     expect(press("u", row)).toEqual(["unsettle worker"]);
+    // Its workspace's pull requests, now (#798); a shared child's go through its owner.
+    expect(press("R", row)).toEqual(["refreshPullRequests worker"]);
   });
 
   it("folds a Thread, or goes to its parent", () => {
@@ -295,6 +298,7 @@ describe("the binding table", () => {
       "fleet s: 2",
       "fleet u: 1",
       "fleet c: 2",
+      "fleet R: undefined",
       "fleet m: undefined",
       "fleet X: undefined",
       "menu ↑↓: undefined",
@@ -424,7 +428,7 @@ describe("the help's entries", () => {
       ),
     ).toEqual([
       "Move: ↑↓ jk: ←→ hl: n  N: g  G",
-      "Act on the selected Thread: ⏎: v: s: u: c: m: X",
+      "Act on the selected Thread: ⏎: v: s: u: c: R: m: X",
       "Menu: ↑↓ jk: ⏎: → ←: Esc",
       "View: p: a: r: ?: q Esc",
       "Inbox: i Tab: y  Y: d: r: x: b: o: a",

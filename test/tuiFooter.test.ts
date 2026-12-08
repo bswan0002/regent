@@ -159,16 +159,16 @@ const HELP_80 = `
  │ s      settle; select the next in play  d      deny, with a reason        │
  │ u      unsettle                         r      reply, or answer           │
  │ c      cancel its oldest wait           x      mark a Message read        │
- │ m      menu (or right-click a row)      b      reset the Wake budget      │
- │ X      archive, once you confirm        o      open its Thread            │
- │                                         a      show read Messages         │
- │ View                                                                      │
- │ p      this project / all projects      Legend                            │
- │ a      show archived Threads            ●  working                        │
- │ r      reconnect to a lost Daemon now   ◐  waiting on a Reply or a wait   │
- │ ?      this help                        ○  idle                           │
- │ q Esc  quit                             ◌  cut off                        │
- │                                         ■  needs approval                 │
+ │ R      refresh its pull requests        b      reset the Wake budget      │
+ │ m      menu (or right-click a row)      o      open its Thread            │
+ │ X      archive, once you confirm        a      show read Messages         │
+ │                                                                           │
+ │ View                                    Legend                            │
+ │ p      this project / all projects      ●  working                        │
+ │ a      show archived Threads            ◐  waiting on a Reply or a wait   │
+ │ r      reconnect to a lost Daemon now   ○  idle                           │
+ │ ?      this help                        ◌  cut off                        │
+ │ q Esc  quit                             ■  needs approval                 │
  │                                         ✓  settled                        │
  │                                         ◆  attached in Rex                │
  │                                         !2 items in your inbox            │
@@ -195,6 +195,7 @@ const HELP_48 = `
  │ s      settle; select the next in play     │
  │ u      unsettle                            │
  │ c      cancel its oldest wait              │
+ │ R      refresh its pull requests           │
  │ m      menu (or right-click a row)         │
  │ X      archive, once you confirm           │
  │                                            │

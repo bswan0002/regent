@@ -98,9 +98,23 @@ export const ghReader = (options: GhOptions = {}): GitHubReader => {
   };
 };
 
+/** A read through the cache, or with `fresh` past it: a refresh an event asked for (#798). */
+export interface CachedReader {
+  readonly openPulls: (
+    base: RepoId,
+    fresh: boolean,
+  ) => Effect.Effect<ReadResult<ReadonlyArray<GitHubPull>>>;
+  readonly pull: (
+    base: RepoId,
+    number: number,
+    fresh: boolean,
+  ) => Effect.Effect<ReadResult<GitHubPull>>;
+}
+
 /**
  * `reader` behind the read cache: each read by its repository and path, shared among concurrent
- * callers, kept for `READ_TTL` when it succeeded and dropped at once when it failed.
+ * callers, kept for `READ_TTL` when it succeeded and dropped at once when it failed. A fresh read
+ * drops what is kept first, so it asks GitHub, and the cache keeps its answer.
  */
 export const cachedReader = Effect.fn("github.cachedReader")(function* (reader: GitHubReader) {
   const keep = (exit: Exit.Exit<ReadResult<unknown>>) =>
@@ -116,10 +130,14 @@ export const cachedReader = Effect.fn("github.cachedReader")(function* (reader: 
     },
     { capacity: 1024, timeToLive: keep },
   );
+  const get = <A>(cache: Cache.Cache<string, A>, key: string, fresh: boolean) =>
+    fresh
+      ? Effect.andThen(Cache.invalidate(cache, key), Cache.get(cache, key))
+      : Cache.get(cache, key);
   return {
-    openPulls: (base) => Cache.get(lists, repoKey(base)),
-    pull: (base, number) => Cache.get(pulls, `${repoKey(base)}#${number}`),
-  } satisfies GitHubReader;
+    openPulls: (base, fresh) => get(lists, repoKey(base), fresh),
+    pull: (base, number, fresh) => get(pulls, `${repoKey(base)}#${number}`, fresh),
+  } satisfies CachedReader;
 });
 
 const repoOfKey = (key: string): RepoId => {
