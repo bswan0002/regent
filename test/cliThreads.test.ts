@@ -331,13 +331,12 @@ describe("regent text given as -", () => {
   );
 });
 
-describe("regent attention and inbox", () => {
+describe("regent inbox", () => {
   it.effect("show nothing needs the user on a new daemon", () =>
     Effect.gen(function* () {
       const { run, json } = makeCli(yield* makeWorld());
-      expect(yield* json(["attention"])).toEqual({ items: [] });
-      expect((yield* run(["attention"])).stdout).toBe("Nothing needs your attention.\n");
-      expect(yield* json(["inbox"])).toEqual({ messages: [] });
+      expect(yield* json(["inbox"])).toEqual({ items: [] });
+      expect((yield* run(["attention"])).code).not.toBe(0);
       expect((yield* run(["inbox"])).stdout).toBe("Your inbox is empty.\n");
     }).pipe(Effect.scoped),
   );

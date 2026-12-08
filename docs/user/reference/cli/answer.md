@@ -12,7 +12,7 @@ regent answer [flags] <question> <answer>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `question` | `string` | The question's id, as `regent requests` or `regent attention` shows it. |
+| `question` | `string` | The question's id, as `regent requests` or `regent inbox` shows it. |
 | `answer` | `string` | The answer, sent to the child, or - to read it from stdin. |
 
 ## Flags

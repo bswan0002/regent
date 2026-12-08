@@ -6,7 +6,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
-import { formatAttentionItem } from "../src/cli/attention.ts";
+import { formatAttentionItem } from "../src/cli/inbox.ts";
 import { partyNamer } from "../src/cli/shellIdentity.ts";
 import { answerRefusal, formatDelegate, formatPeek, formatTurn } from "../src/cli/threads.ts";
 import { NoSuchQuestion } from "../src/client/Verbs.ts";
@@ -85,7 +85,7 @@ describe("naming the human in output", () => {
     expect(formatPeek({ type: "wake-reset", at }, human)).toBe("10:00:00 Wake budget reset");
   });
 
-  it("lists a Message to you in `regent attention` under its kind", () => {
+  it("lists a Message to you in `regent inbox --all` under its kind", () => {
     const line = formatAttentionItem({
       id: "a1",
       kind: "message-to-human",

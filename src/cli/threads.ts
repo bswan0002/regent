@@ -2039,9 +2039,7 @@ const requestsCommand = Command.make("requests", {
 
 const answerCommand = Command.make("answer", {
   question: Argument.String("question").pipe(
-    Argument.withDescription(
-      "The question's id, as `regent requests` or `regent attention` shows it.",
-    ),
+    Argument.withDescription("The question's id, as `regent requests` or `regent inbox` shows it."),
   ),
   answer: Argument.String("answer").pipe(
     Argument.withDescription("The answer, sent to the child, or - to read it from stdin."),

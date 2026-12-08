@@ -1397,7 +1397,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const fromHuman =
             sender === undefined && hookSender === undefined && afterMs === undefined;
           // The user speaking to the Thread answers the dialogs it could not ask them. Its Messages to
-          // them stay open until they read them, so `attention` and `inbox` always agree. Read as
+          // them stay open until they read them, so the open items and the unread Messages always agree. Read as
           // the command found them, before anything is staged.
           const answered = fromHuman
             ? [

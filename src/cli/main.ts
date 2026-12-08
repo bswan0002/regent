@@ -20,7 +20,7 @@ import { CliHost, daemonClient, refuseInHookShell } from "./CliHost.ts";
 import { doctorCommand } from "./doctor.ts";
 import { errorJson, ExitCode, jsonFlag, jsonRequested, printJson } from "./output.ts";
 import { approvalCommands } from "./approvals.ts";
-import { attentionCommands } from "./attention.ts";
+import { inboxCommands } from "./inbox.ts";
 import { cancelCommands } from "./cancel.ts";
 import { hooksCommand } from "./hooks.ts";
 import { initCommand, projectCommand } from "./project.ts";
@@ -216,7 +216,7 @@ const cli = Command.make("regent").pipe(
     ...threadCommands,
     ...waitCommands,
     ...cancelCommands,
-    ...attentionCommands,
+    ...inboxCommands,
     ...approvalCommands,
     projectCommand,
     hooksCommand,

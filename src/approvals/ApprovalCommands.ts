@@ -67,7 +67,7 @@ const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
 const normalize = (approvalId: string) => approvalId.trim().toLowerCase();
 
 const noSuchApproval = (approvalId: string) =>
-  `No approval has id ${approvalId}. \`regent attention\` lists the pending ones.`;
+  `No approval has id ${approvalId}. \`regent inbox\` lists the pending ones.`;
 
 const STATUS_TEXT = {
   approved: "already approved",

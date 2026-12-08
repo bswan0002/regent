@@ -20,7 +20,7 @@ import { daemonClient, refuseInHookShell } from "./CliHost.ts";
 import { shellVerbs } from "./threads.ts";
 
 const idArgument = Argument.String("id").pipe(
-  Argument.withDescription("The approval's id, as `regent attention` shows it."),
+  Argument.withDescription("The approval's id, as `regent inbox` shows it."),
 );
 
 const answer = Effect.fn("cli/approvals.answer")(function* (

@@ -235,7 +235,7 @@ class DelegateUnfinished extends Schema.TaggedError<DelegateUnfinished>()("Deleg
 }
 
 export interface AnswerInput {
-  /** The question's id, as `regent requests` or `regent attention` shows it. */
+  /** The question's id, as `regent requests` or `regent inbox` shows it. */
   readonly questionId: string;
   readonly answer: string;
   /** Stable across retries of the same answer. Defaults to a fresh id. */

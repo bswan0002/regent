@@ -37,7 +37,7 @@ A Request ends even if its child dies, so an `all` batch doesn't wait on a dead 
 
 ## A child can ask a question
 
-A child that needs information asks a question. Its parent or you can answer, and the first answer wins. A Thread with no parent asks you. Answer with `regent answer`, using the id that `regent requests` or `regent attention` shows.
+A child that needs information asks a question. Its parent or you can answer, and the first answer wins. A Thread with no parent asks you. Answer with `regent answer`, using the id that `regent requests` or `regent inbox` shows.
 
 ## What you can do
 

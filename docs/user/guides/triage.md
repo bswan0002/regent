@@ -5,22 +5,27 @@ Clear everything that waits on you, most urgent first. [Attention, approvals, an
 ## 1. List what needs you
 
 ```sh
-regent attention
+regent inbox
 ```
 
 ```text
+For you (3)
 2026-12-01 09:12:44  approval-pending  demo:general-2
   demo:general-2 waits for your approval 3f9c2a1b to run Bash: pnpm add zod.
   To resolve: Run `regent approve 3f9c2a1b` (add --session to allow it for the rest of the session) or `regent deny 3f9c2a1b [reason]`.
 2026-12-01 09:40:02  question-unanswered  demo:general-3
   demo:general-3 asked you a question (question-…) that is still unanswered, because it was asked of you: Should the export include archived rows?
   To resolve: Read it with `regent requests`, and answer it with `regent answer question-… "..."`.
-2026-12-01 10:05:19  message-to-human  demo:general-1
-  demo:general-1 replied to your Request request-…: Reply to Request request-… ("Add tests for the date parser…
-  To resolve: Read it with `regent inbox`, or answer with `regent send demo:general-1 "..."`.
+2026-12-01 10:05:19  from demo:general-1
+  Reply to Request request-… ("Add tests for the date parser"): Added 12 cases; all pass.
+
+Problems (1)
+2026-12-01 10:20:31  workspace-kept  demo:general-4
+  Kept /Users/you/wt/demo.general-4 because it has uncommitted or untracked files.
+  To resolve: Merge or push its branch general-4 and run `regent workspace rm 8d1e…`, or discard it with `regent workspace rm 8d1e… --force`.
 ```
 
-Each item names its Thread and the command that resolves it. If the list says `Nothing needs your attention.`, you're done.
+Approvals, questions, and the Messages sent you come first, then problems. Each item names its Thread and the command that resolves it. Listing your Messages marks them read, which clears their [attention items](../reference/glossary.md#attention-item). If it says `Your inbox is empty.`, you're done.
 
 ## 2. Answer approvals
 
@@ -43,15 +48,7 @@ regent answer question-… "No. Only rows that are live today."
 
 The answer wakes the Thread. If the Thread's [parent](../reference/glossary.md#parent) answered first, Regent refuses yours.
 
-## 4. Read your inbox
-
-```sh
-regent inbox
-```
-
-Reading your Messages and Replies clears their [attention items](../reference/glossary.md#attention-item).
-
-## 5. Resolve what's left
+## 4. Resolve what's left
 
 Run the command in each item's **To resolve** line. The common cases:
 
@@ -68,7 +65,7 @@ Run the command in each item's **To resolve** line. The common cases:
 | `turn-failed`       | Fix the Thread's model or [role](../reference/glossary.md#role), or [attach](../reference/glossary.md#attach) and `/compact` its session. The item clears when it next completes a turn |
 | `usage-limit-loop`  | Check the account's usage, then send the Thread a Message with `regent send <thread> <text>`                                                                                            |
 
-## 6. Attach where you need a conversation
+## 5. Attach where you need a conversation
 
 When a Thread needs more than a one-line answer, open it in its TUI:
 
@@ -78,6 +75,6 @@ regent attach general-3
 
 Close the TUI when you're done, and the Thread goes back to [headless](../reference/glossary.md#headless).
 
-## 7. Check again
+## 6. Check again
 
-Run `regent attention` once more. An empty list means nothing waits on you.
+Run `regent inbox` once more. An empty list means nothing waits on you.

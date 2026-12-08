@@ -36,8 +36,7 @@ Run `regent <command> --help` for the same text in your terminal.
 - [`regent answer`](./answer): Answer a question a Thread asked with regent_ask. The first answer wins, whoever gives it; a later one is refused. The answer wakes the Thread that asked.
 - [`regent wait`](./wait): Wait until a Request ends, or every Request in a batch, printing each ending as it arrives: the Reply, or why it failed or was cancelled. Exits 0 once all have ended, whatever the outcome, and 2 on --timeout. A daemon restart does not end the wait. With --json, prints each ended Request as one JSON object per line. An agent may run it too, though its own Replies already arrive as Messages that wake it.
 - [`regent cancel`](./cancel): Cancel a Thread's wait: its command stops, and the Thread gets a Message saying the wait was cancelled.
-- [`regent attention`](./attention): List what needs you: every open attention item, with how to resolve it. Items resolve themselves when their cause clears.
-- [`regent inbox`](./inbox): Read the Messages Threads sent you, oldest first, and mark them read.
+- [`regent inbox`](./inbox): List everything that needs you, as the TUI's Inbox does: approvals, questions, and the Messages Threads sent you, then every other open attention item, each with how to resolve it and the id `approve`, `deny`, or `answer` needs. Marks the Messages it shows read. Items resolve themselves when their cause clears.
 - [`regent approve`](./approve): Approve a pending approval: the Thread's tool call runs.
 - [`regent deny`](./deny): Deny a pending approval: the Thread's tool call does not run, and the agent hears why.
 - [`regent project`](./project): Declare, list, remove, and rename projects.
