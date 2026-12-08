@@ -191,6 +191,46 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
+  // #765: an agent may reset another Thread's budget (ADR-0020); the reset names the agent.
+  it.effect("an agent's `budget --reset` names the agent where the user's says you", () =>
+    Effect.gen(function* () {
+      const { regent, a, b, processA, fromA, finishTurn, dispatch, drain, fromAWoken } =
+        yield* pair;
+      const spend = Effect.gen(function* () {
+        for (const body of ["one", "two"]) {
+          yield* fromAWoken(body);
+          yield* finishTurn;
+        }
+        yield* fromA("held");
+      });
+      const spentItems = regent
+        .attention(true)
+        .pipe(Effect.map((items) => items.filter((item) => item.kind === "wake-budget-spent")));
+      yield* spend;
+      const asA = {
+        threadId: a.id,
+        token: processA.spec.env["REGENT_TOKEN"]!,
+        session: processA.sessionRef,
+      };
+      expect(yield* dispatch("wake.budget.reset", { from: asA }, b.id)).toEqual({
+        left: 2,
+        released: 1,
+      });
+      yield* drain();
+      yield* finishTurn;
+      expect(yield* spentItems).toEqual([
+        expect.objectContaining({ resolution: "alpha:a reset the Wake budget." }),
+      ]);
+
+      yield* spend;
+      yield* dispatch("wake.budget.reset", {}, b.id);
+      yield* drain();
+      expect((yield* spentItems).map((item) => item.resolution)).toEqual(
+        expect.arrayContaining(["alpha:a reset the Wake budget.", "You reset the Wake budget."]),
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("a reset leaves a stopped Thread's inbox held until the user speaks to it (#117)", () =>
     Effect.gen(function* () {
       const { regent, b, processB, fromA, dispatch, drain } = yield* pair;

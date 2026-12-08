@@ -1143,10 +1143,10 @@ const setCommand = Command.make("set", {
   Command.withHandler((flags) =>
     Effect.andThen(
       refuseInHookShell("change a Thread's settings"),
-      withDaemon((daemon) =>
-        Effect.gen(function* () {
-          const target = yield* resolveThread(daemon, flags.thread, flags.project);
-          const result = yield* daemon.dispatch(
+      // As this shell's speaker, so an agent's change records its Thread (#765).
+      Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
+        asCommand(
+          verbs.command(
             ThreadSet,
             {
               ...Option.match(flags.model, {
@@ -1158,22 +1158,27 @@ const setCommand = Command.make("set", {
                 onSome: (permissionMode) => ({ permissionMode }),
               }),
             },
-            { threadId: target.id },
-          );
-          if (flags.json) return yield* printJson(result);
-          const name = qualifiedName(result.thread);
-          yield* Console.log(
-            result.changed.length === 0
-              ? `${name} already has those settings.`
-              : result.changed
-                  .map(
-                    (change) =>
-                      `${name}: ${change.setting === "model" ? "model" : "permission mode"} ${change.from ?? modelLabel(null, result.thread.harness)} -> ${change.to}.`,
-                  )
-                  .join("\n"),
-          );
-          if (result.note !== undefined) yield* Console.log(result.note);
-        }),
+            { to: { reference: thread } },
+          ),
+        ).pipe(
+          Effect.flatMap(({ result }) =>
+            Effect.gen(function* () {
+              if (flags.json) return yield* printJson(result);
+              const name = qualifiedName(result.thread);
+              yield* Console.log(
+                result.changed.length === 0
+                  ? `${name} already has those settings.`
+                  : result.changed
+                      .map(
+                        (change) =>
+                          `${name}: ${change.setting === "model" ? "model" : "permission mode"} ${change.from ?? modelLabel(null, result.thread.harness)} -> ${change.to}.`,
+                      )
+                      .join("\n"),
+              );
+              if (result.note !== undefined) yield* Console.log(result.note);
+            }),
+          ),
+        ),
       ),
     ),
   ),
@@ -1579,7 +1584,11 @@ const budgetCommand = Command.make("budget", {
                   `${name}: Wake budget ${budget.left} of ${budget.budget} left, ${budget.held} Message(s) held.${budget.held === 0 ? "" : ` \`regent budget ${name} --reset\` releases them.`}`,
                 );
           }
-          const reset = yield* daemon.dispatch(WakeBudgetReset, {}, { threadId: target.id });
+          // As this shell's speaker, so an agent's reset records its Thread (#765).
+          const verbs = yield* shellVerbs;
+          const { result: reset } = yield* verbs
+            .command(WakeBudgetReset, {}, { to: { threadId: target.id } })
+            .pipe(Effect.scoped);
           yield* flags.json
             ? printJson({ thread: name, threadId: target.id, ...reset })
             : Console.log(

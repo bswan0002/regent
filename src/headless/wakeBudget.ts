@@ -59,8 +59,15 @@ export const WakeSpent = eventDefinition("wake.spent", {
   }),
 });
 /** The user spoke: the budgets of `threadIds` are full again, and what they held is released. */
+/**
+ * `by` is who reset it with `regent budget --reset`: `human`, or the resetting agent's Thread id
+ * (#765, ADR-0020). Absent when the user spoke to a Thread, and in events written before.
+ */
 export const WakeReset = eventDefinition("wake.reset", {
-  payload: Schema.Struct({ threadIds: Schema.Array(Schema.String) }),
+  payload: Schema.Struct({
+    threadIds: Schema.Array(Schema.String),
+    by: Schema.optionalKey(Schema.String),
+  }),
 });
 export const MessagesHeld = eventDefinition("messages.held", {
   payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
@@ -198,12 +205,14 @@ export const hold = Effect.fn("wakeBudget.hold")(function* (
 /**
  * The user spoke to `threadId`: reset the budget of every Thread that reaches, release the Messages
  * it held, and resolve the spent-budget attention items. `released` are the Messages this puts
- * back in the inbox, by Thread, for the caller to deliver when the Thread is idle.
+ * back in the inbox, by Thread, for the caller to deliver when the Thread is idle. `by` is who
+ * reset it by hand, recorded on the event.
  */
 export const humanSpokeTo = Effect.fn("wakeBudget.humanSpokeTo")(function* (
   sql: SqlClient.SqlClient,
   threadId: string,
   resolution: string,
+  by?: string,
 ) {
   const threadIds = yield* reachedBy(sql, threadId);
   const held = yield* sql<{ readonly message_id: string; readonly thread_id: string }>`
@@ -220,7 +229,9 @@ export const humanSpokeTo = Effect.fn("wakeBudget.humanSpokeTo")(function* (
     );
   }
   const events: Array<NewEvent> =
-    held.length === 0 && spentRows.length === 0 ? [] : [newEvent(WakeReset, { threadIds })];
+    held.length === 0 && spentRows.length === 0
+      ? []
+      : [newEvent(WakeReset, by === undefined ? { threadIds } : { threadIds, by })];
   // The caller delivers its own Thread's; each descendant's go out under its own lock.
   const descendants = new Map<string, string>();
   for (const row of held) {

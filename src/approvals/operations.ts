@@ -1,5 +1,6 @@
 /** The approval operations that clients call (`engine/Operation.ts`). */
 import * as Schema from "effect/Schema";
+import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { commandOperation, queryOperation } from "../engine/Operation.ts";
 import { ApprovalView } from "./approvals.ts";
 
@@ -29,6 +30,8 @@ export const ApprovalAnswer = commandOperation(APPROVAL_ANSWER, {
     scope: Schema.optionalKey(Schema.Literals(["once", "session"])),
     /** For `deny`: told to the agent. */
     reason: Schema.optionalKey(Schema.String),
+    /** An agent's credentials, when an agent answers: the answer records its Thread (#765). */
+    from: Schema.optionalKey(AgentCredentials),
   }),
   result: ApprovalAnswerResult,
   hookForbidden: true,

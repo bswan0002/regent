@@ -390,8 +390,16 @@ const ThreadRenamed = eventDefinition("thread.renamed", {
 const ThreadUnarchived = eventDefinition("thread.unarchived", { payload: Schema.Struct({}) });
 /** `regent settle` (#511): the Thread is done for now, and the default views leave it out. */
 export const ThreadSettled = eventDefinition("thread.settled", { payload: Schema.Struct({}) });
+/**
+ * `by` is who changed them: `human`, or the changing agent's Thread id (#765, ADR-0020); absent in
+ * events written before.
+ */
 const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
-  payload: Schema.Struct({ model: Schema.NullOr(Schema.String), permissionMode: PermissionMode }),
+  payload: Schema.Struct({
+    model: Schema.NullOr(Schema.String),
+    permissionMode: PermissionMode,
+    by: Schema.optionalKey(Schema.String),
+  }),
 });
 const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
@@ -1605,6 +1613,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           if (payload.model !== undefined && payload.model.trim() === "") {
             return yield* reject("The model cannot be empty.");
           }
+          // Anyone may set any Thread's (ADR-0020); the event records an agent's Thread (#765).
+          const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
           const row = yield* threadById(threadId);
           if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
           if (isArchived(row)) {
@@ -1638,7 +1648,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           yield* stage(
             changed.length === 0
               ? []
-              : [newEvent(ThreadSettingsChanged, { model, permissionMode })],
+              : [
+                  newEvent(ThreadSettingsChanged, {
+                    model,
+                    permissionMode,
+                    by: caller?.thread_id ?? "human",
+                  }),
+                ],
           );
           return {
             effects: Object.keys(live).length === 0 ? [] : settingsContribution(commandId, live),

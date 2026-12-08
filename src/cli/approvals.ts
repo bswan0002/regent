@@ -17,6 +17,7 @@ import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
 import type { PayloadOf } from "../engine/Operation.ts";
 import { jsonFlag, printJson } from "./output.ts";
 import { daemonClient, refuseInHookShell } from "./CliHost.ts";
+import { shellVerbs } from "./threads.ts";
 
 const idArgument = Argument.String("id").pipe(
   Argument.withDescription("The approval's id, as `regent attention` shows it."),
@@ -24,16 +25,19 @@ const idArgument = Argument.String("id").pipe(
 
 const answer = Effect.fn("cli/approvals.answer")(function* (
   approvalId: string,
-  payload: Omit<PayloadOf<typeof ApprovalAnswer>, "approvalId">,
+  payload: Omit<PayloadOf<typeof ApprovalAnswer>, "approvalId" | "from">,
 ) {
   yield* refuseInHookShell("answer an approval");
   const daemon = yield* daemonClient;
   const approval = yield* daemon.query(ApprovalGet, { approvalId });
-  return yield* daemon.dispatch(
+  // As this shell's speaker, so an agent's answer records its Thread (#765).
+  const verbs = yield* shellVerbs;
+  const { result } = yield* verbs.command(
     ApprovalAnswer,
     { approvalId: approval.id, ...payload },
-    { threadId: approval.threadId },
+    { to: { threadId: approval.threadId } },
   );
+  return result;
 }, Effect.scoped);
 
 const approveCommand = Command.make("approve", {
