@@ -71,7 +71,7 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | ?           | Show every key and what each mark means. Press ? or Esc to close it               |
 | q, or Esc   | Quit. Esc closes the help first when it's open                                    |
 
-You can also click. A click on a Thread opens it, as Enter does, and a click on a project or a settled line collapses or expands it, and a click on `Fleet` or `Inbox` in the header switches to that view. A right click on a Thread opens its menu. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
+You can also click. Whatever you can click is tinted while the pointer is over it. A click on a Thread opens it, as Enter does, and a click on a project or a settled line collapses or expands it, and a click on `Fleet` or `Inbox` in the header switches to that view. A right click on a Thread opens its menu. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
 
 ## 3. Open a Thread
 

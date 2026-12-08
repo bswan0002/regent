@@ -21,6 +21,8 @@ export interface BodyProps {
   readonly listHeight: number;
   /** The selected row's key, from `rowKey`. */
   readonly selected: string | null;
+  /** The key, from `hoverKeyOf`, of the row under the pointer (#788). */
+  readonly hovered: string | null;
   readonly columns: number;
   /** Epoch milliseconds, for the served Requests' ages. */
   readonly now: number;
@@ -32,15 +34,21 @@ export interface BodyProps {
   readonly listRef: Ref<DOMElement>;
 }
 
+/** A row's key for the hover: `rowKey`, or a project heading's, which a click folds. */
+export const hoverKeyOf = (row: Row): string =>
+  row.kind === "project" ? `project:${row.project}` : rowKey(row);
+
 export const Body = ({
   rows,
   threads,
   selected,
+  hovered,
   columns,
   now,
   ...list
 }: BodyProps): ReactElement => {
   const lines = rowLines(rows, { width: columns, now, selected, threads });
+  const at = hovered === null ? -1 : rows.findIndex((row) => hoverKeyOf(row) === hovered);
   return h(ListBody, {
     ...list,
     lines: rows.map((row, at) => ({
@@ -48,6 +56,7 @@ export const Body = ({
       line: lines[at]!,
     })),
     selected,
+    hovered: at === -1 ? null : at,
     columns,
   });
 };
@@ -59,6 +68,8 @@ export interface ListBodyProps {
   readonly listHeight: number;
   /** The selected line's key. */
   readonly selected: string | null;
+  /** The index, among `lines`, of the line under the pointer (#788). */
+  readonly hovered: number | null;
   readonly columns: number;
   /** What the body says in place of the list, when it has nothing to show. */
   readonly notice: ReadonlyArray<Line>;
@@ -69,13 +80,15 @@ export interface ListBodyProps {
 
 /**
  * A body's list, the Fleet's tree or the Inbox's groups: the lines that fit, the selected one
- * tinted across the list's width.
+ * tinted across the list's width, and the one under the pointer, when another, in the fainter
+ * hover tint.
  */
 export const ListBody = ({
   lines,
   firstShown,
   listHeight,
   selected,
+  hovered,
   columns,
   notice,
   dimmed,
@@ -84,8 +97,16 @@ export const ListBody = ({
   const shown = lines.slice(firstShown, firstShown + listHeight).map(({ key, line }, at) => {
     const id = key ?? `heading:${firstShown + at}`;
     // The tint spans the list's width, so the selected line is padded to it.
-    return key !== null && key === selected
-      ? h(TextLine, { key: id, line: fitLine(line, columns), width: columns, role: "selection" })
+    if (key !== null && key === selected) {
+      return h(TextLine, {
+        key: id,
+        line: fitLine(line, columns),
+        width: columns,
+        role: "selection",
+      });
+    }
+    return firstShown + at === hovered
+      ? h(TextLine, { key: id, line: fitLine(line, columns), width: columns, role: "hover" })
       : h(TextLine, {
           key: id,
           line,

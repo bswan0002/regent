@@ -77,20 +77,29 @@ const MARGIN = 1;
 /** Each tab's segment, to its view, so a click finds a tab by what is drawn, not by its text. */
 const TABS = new WeakMap<object, HeaderView>();
 
-const onTab = (view: HeaderView, part: Seg): Seg => {
-  TABS.set(part, view);
-  return part;
+/** A tab's segment, tinted while the pointer is over its tab (#788). */
+const onTab = (view: HeaderView, part: Seg, hovered: HeaderView | null): Seg => {
+  const drawn: Seg = view === hovered ? { ...part, tint: "hover" } : part;
+  TABS.set(drawn, view);
+  return drawn;
 };
 
-const tab = (view: HeaderView, label: string, active: boolean): Line => [
-  onTab(
-    view,
-    active ? { text: label, role: "accent", bold: true, underline: true } : seg(label, "muted"),
-  ),
-];
-
-/** The header's line, fitted to `width` cells: its groups whole, the tallies at the right margin. */
-export const headerLine = (model: HeaderModel, width: number): Line => {
+/**
+ * The header's line, fitted to `width` cells: its groups whole, the tallies at the right margin.
+ * The tab under the pointer, `hovered`, is tinted; it takes no more cells.
+ */
+export const headerLine = (
+  model: HeaderModel,
+  width: number,
+  hovered: HeaderView | null = null,
+): Line => {
+  const tab = (view: HeaderView, label: string, active: boolean): Line => [
+    onTab(
+      view,
+      active ? { text: label, role: "accent", bold: true, underline: true } : seg(label, "muted"),
+      hovered,
+    ),
+  ];
   const brand: Line = [
     seg(" "),
     seg("Regent", "accent", true),
@@ -104,7 +113,7 @@ export const headerLine = (model: HeaderModel, width: number): Line => {
     seg("  "),
     ...tab("inbox", "Inbox", model.view === "inbox"),
     // Its count is part of the tab, for a click.
-    ...(model.inbox === 0 ? [] : [onTab("inbox", seg(` ${model.inbox}`, "warn", true))]),
+    ...(model.inbox === 0 ? [] : [onTab("inbox", seg(` ${model.inbox}`, "warn", true), hovered)]),
   ];
   const lefts: ReadonlyArray<Line> = [
     [...brand, ...archived, ...tabs],
@@ -143,12 +152,14 @@ export interface HeaderProps extends HeaderModel {
   readonly columns: number;
   /** Where the body's split meets the rule, with the detail pane shown. */
   readonly split?: Split | null;
+  /** The tab under the pointer (#788). */
+  readonly hovered?: HeaderView | null;
 }
 
-export const Header = ({ columns, split, ...model }: HeaderProps): ReactElement =>
+export const Header = ({ columns, split, hovered, ...model }: HeaderProps): ReactElement =>
   h(
     Fragment,
     {},
-    h(TextLine, { line: headerLine(model, columns), width: columns }),
+    h(TextLine, { line: headerLine(model, columns, hovered ?? null), width: columns }),
     h(Rule, { width: columns, split: split ?? null }),
   );
