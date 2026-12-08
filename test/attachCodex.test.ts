@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { setupAttach, tuiCommand } from "./attachFixture.ts";
@@ -217,6 +218,30 @@ describe("Attach for Codex", () => {
       yield* drain();
       expect(layout.focuses).toEqual(["block:test"]);
       expect(layout.opens).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  // A shared attach's wrapper need not wait for the layout to exit (#783).
+  it.effect("shows a TUI started before its layout command exited in the Rex apps", () =>
+    Effect.gen(function* () {
+      const {
+        idleThread,
+        wrapperFor,
+        world: { layout, verbs, drain },
+      } = yield* setupAttach({ harness: "codex", config: `[layouts]\nside = ["rex-side"]\n` });
+      const { thread } = yield* idleThread;
+      const exit = yield* Deferred.make<void>();
+      layout.whileOpen = () => Deferred.await(exit);
+      yield* verbs.human.attach({ thread: { ref: thread.id }, layout: "side" });
+      yield* layout.opened(1);
+      const wrapper = wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready("block:side");
+      yield* wrapper.started;
+      yield* drain({ held: 1 });
+      expect(layout.shows).toEqual([]);
+      yield* Deferred.succeed(exit, undefined);
+      yield* drain();
+      expect(layout.shows).toEqual(["block:side"]);
     }).pipe(Effect.scoped),
   );
 

@@ -825,3 +825,48 @@ describe("regent attach --here", () => {
     }).pipe(Effect.scoped),
   );
 });
+
+describe("a layout command's focused attach (#783)", () => {
+  /** Attaches through `layout`, plays its wrapper in `block`, and returns the blocks shown. */
+  const attachThrough = (layoutName: string, focus: boolean | undefined) =>
+    Effect.gen(function* () {
+      const {
+        idleThread,
+        here,
+        world: { layout, verbs, drain },
+      } = yield* setupAttach({ config: `[layouts]\nside = ["rex-side", "--right"]\n` });
+      const { thread } = yield* idleThread;
+      yield* verbs.human.attach({
+        thread: { ref: thread.id },
+        layout: layoutName,
+        ...(focus === undefined ? {} : { focus }),
+      });
+      yield* layout.opened(1);
+      const wrapper = here(thread.id);
+      yield* wrapper.ready("block:side");
+      yield* drain();
+      // Not before the TUI starts.
+      expect(layout.shows).toEqual([]);
+      yield* wrapper.started;
+      yield* drain();
+      return layout.shows;
+    });
+
+  it.effect("has the Rex apps show the TUI's block once it starts", () =>
+    Effect.gen(function* () {
+      expect(yield* attachThrough("side", undefined)).toEqual(["block:side"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows nothing for an attach that asks for no focus", () =>
+    Effect.gen(function* () {
+      expect(yield* attachThrough("side", false)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves the built-in layouts to show their own tab", () =>
+    Effect.gen(function* () {
+      expect(yield* attachThrough("tab", undefined)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});

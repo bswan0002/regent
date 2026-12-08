@@ -376,6 +376,25 @@ describe("the Rex layout", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("has every app show a block a layout command opened, focusing nothing (#783)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const rex = fakeRex(
+        dir,
+        ["alpha-rex"],
+        { "block:side": { session: "alpha-rex", window: "window:side" } },
+        { clients: FAKE_CLIENTS },
+      );
+      yield* makeRexLayout({ rex: rex.path, apps: true }).show("block:side");
+      expect(rex.calls()).toEqual([
+        "block inspect -s block:side block:side --json",
+        "client ls --json",
+        "-C client:mac do session.select session_id=session:alpha-rex window_id=window:side",
+        "-C client:ipad do session.select session_id=session:alpha-rex window_id=window:side",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("leaves the Rex apps alone unless made to show in them, as a test Daemon's does", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;
@@ -391,6 +410,7 @@ describe("the Rex layout", () => {
       const layout = makeRexLayout({ rex: rex.path });
       yield* layout.open(request, undefined);
       yield* layout.focus("block:tui", "block:origin");
+      yield* layout.show("block:tui");
       expect(
         rex.calls().filter((call) => call.startsWith("client") || call.startsWith("-C")),
       ).toEqual([]);
