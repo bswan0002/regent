@@ -2,7 +2,7 @@
 
 # regent set
 
-Change a Thread's model or permission mode. A running headless Claude process takes them at once; every later launch uses them. Only you can run it, not an agent.
+Change a Thread's model or permission mode. A running headless Claude process takes them at once; every later launch uses them.
 
 ```sh
 regent set [flags] <thread>

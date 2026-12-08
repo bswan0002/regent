@@ -127,20 +127,15 @@ describe("regent_request with a batch id", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is refused for an agent that did not send the batch", () =>
+  // ADR-0020: any agent reads any Request or batch, as the user does.
+  it.effect("is shown to an agent that did not send the batch", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
       const { batchId } = yield* batchOfThree(fixture);
       const other = yield* agent(fixture, "other");
-      expect(yield* other.link.request({ request_id: batchId })).toEqual({
-        isError: true,
-        text: `No batch ${batchId} that you sent.`,
-      });
-      // Not even a child serving one of its Requests.
-      const child = yield* fixture.regent.show("a");
-      const process = yield* fixture.world.processOf(fixture.world.pi, child.id);
-      const childLink = yield* fixture.world.linkOf(process);
-      expect((yield* childLink.request({ request_id: batchId })).isError).toBe(true);
+      const shown = yield* other.link.request({ request_id: batchId });
+      expect(shown.isError, shown.text).toBe(false);
+      expect(shown.text).toContain(batchId);
     }).pipe(Effect.scoped),
   );
 

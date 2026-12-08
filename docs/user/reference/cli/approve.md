@@ -2,7 +2,7 @@
 
 # regent approve
 
-Approve a pending approval: the Thread's tool call runs. Only you can run it, not an agent.
+Approve a pending approval: the Thread's tool call runs.
 
 ```sh
 regent approve [flags] <id>

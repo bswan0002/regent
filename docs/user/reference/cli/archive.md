@@ -2,7 +2,7 @@
 
 # regent archive
 
-Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Your archive closes an attached Thread's TUI first, as `regent detach` does, and archives nothing if it does not close. Run from an agent's shell, it archives only that agent's own descendants.
+Archive a Thread and every Thread below it. It is never deleted: `regent show <id>` still reads it, and its name is free. Your archive closes an attached Thread's TUI first, as `regent detach` does, and archives nothing if it does not close. An agent's archive closes a TUI only with --force.
 
 ```sh
 regent archive [flags] <thread>

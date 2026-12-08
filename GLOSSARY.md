@@ -68,7 +68,7 @@ The **mode** in which the harness's native TUI runs in a Rex tab with an **adapt
 _Avoid_: Interactive, foreground
 
 **attach**:
-Moving a **Thread** from **headless** to **attached**, at the request of the user, an agent attaching its own descendant or a Thread it created, or a **hook**. Who asked is recorded: only the user's attach makes the TUI theirs.
+Moving a **Thread** from **headless** to **attached**, at the request of the user, any agent, or a **hook**. Who asked is recorded: only the user's attach makes the TUI theirs.
 _Avoid_: Open, take over
 
 **peek**:
@@ -178,7 +178,7 @@ A command Regent runs for a **Thread** until it exits, or until Regent kills it 
 _Avoid_: Watch, errand, background job, task
 
 **Wake budget**:
-How many times unsolicited **Messages** (anything but **Replies** and the ends of **waits**) may **wake** a **Thread** before the user next speaks to it or to a Thread above it in its **parent** chain. Each **wake** counts once, however many Messages it delivers. Once it is spent, they wait in the **inbox** and the user gets an **attention item**.
+How many times unsolicited **Messages** (anything but **Replies** and the ends of **waits**) may **wake** a **Thread** before the user next speaks to it or to a Thread above it in its **parent** chain, or someone resets it with `regent budget --reset`. Each **wake** counts once, however many Messages it delivers. Once it is spent, they wait in the **inbox** and the user gets an **attention item**.
 _Avoid_: Hop limit, rate limit
 
 **inbox**:
@@ -204,8 +204,12 @@ The set of actions a **Thread** may take without asking. A new Thread's is never
 _Avoid_: Policy, trust level
 
 **approval**:
-A pending request from a **headless** **Thread** to act outside its **permission mode**. The Thread is blocked until the user answers it. Agents never answer approvals. An approval that can no longer be answered (its turn ended, its process exited, or the daemon restarted) expires: the action did not run, and Regent does not continue the Thread on its own until the user next speaks to it. Dialogs a harness opens for a person (Claude's AskUserQuestion or proposed plan, an MCP elicitation, a pi extension dialog, Codex's `request_user_input`) are not approvals; headless, they are answered at once and become **attention items**, except that a **child**'s AskUserQuestion or `request_user_input` is answered by pointing it to `regent_ask`, so it asks a **question** instead.
+A pending request from a **headless** **Thread** to act outside its **permission mode**. The Thread is blocked until the user, or any agent, answers it; a **hook** never does. An approval that can no longer be answered (its turn ended, its process exited, or the daemon restarted) expires: the action did not run, and Regent does not continue the Thread on its own until the user next speaks to it. Dialogs a harness opens for a person (Claude's AskUserQuestion or proposed plan, an MCP elicitation, a pi extension dialog, Codex's `request_user_input`) are not approvals; headless, they are answered at once and become **attention items**, except that a **child**'s AskUserQuestion or `request_user_input` is answered by pointing it to `regent_ask`, so it asks a **question** instead.
 _Avoid_: Permission prompt, confirmation
+
+**agent variables**:
+`REGENT_THREAD` and `REGENT_TOKEN`, which Regent sets in an agent's shell. They name the **Thread** a `regent` command there speaks as, for attribution only: an agent runs every command the user can, on any Thread, and its **harness**'s **permission mode** is the only gate (ADR-0020).
+_Avoid_: Agent scope, agent permissions
 
 **attention item**:
 Something only the user can unblock or should know, surfaced rather than left silent: a pending or expired **approval**, an unanswered **question**, a spent **Wake budget**, a long-open **Request**, a Message to the user, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a **paused account**, an **account** whose credentials or billing failed, a turn the **harness** refused, a turn the **harness** has gone quiet in for too long, a Thread outside any project whose directory is missing, a session whose **transcript tip** shows another writer, or a **hook** that failed or ran past its depth limit.

@@ -2,7 +2,7 @@
 
 # regent unsettle
 
-Put a settled Thread back in play, so `regent list` shows it again. Unsettling a Thread that isn't settled changes nothing. Run from an agent's shell, it unsettles only that agent's own descendants.
+Put a settled Thread back in play, so `regent list` shows it again. Unsettling a Thread that isn't settled changes nothing.
 
 ```sh
 regent unsettle [flags] <thread>

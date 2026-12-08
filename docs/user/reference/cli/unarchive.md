@@ -2,7 +2,7 @@
 
 # regent unarchive
 
-Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing. Run from an agent's shell, it unarchives only that agent's own descendants.
+Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing.
 
 ```sh
 regent unarchive [flags] <thread>

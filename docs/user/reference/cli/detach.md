@@ -2,7 +2,7 @@
 
 # regent detach
 
-Close the Thread's TUI, which detaches it back to headless as closing the TUI would: a turn it cut off continues headless. A headless Thread is left as it is, so the command is safe to repeat. Run from an agent's shell, it detaches only that agent's own descendants.
+Close the Thread's TUI, which detaches it back to headless as closing the TUI would: a turn it cut off continues headless. A headless Thread is left as it is, so the command is safe to repeat.
 
 ```sh
 regent detach [flags] <thread>

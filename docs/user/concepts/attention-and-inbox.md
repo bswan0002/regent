@@ -18,7 +18,7 @@ For a notification when an item opens, add a `post-attention` [hook](../referenc
 
 ## Approvals stop a headless Thread
 
-An approval is a headless Thread asking to do something outside its [permission mode](../reference/glossary.md#permission-mode). It's blocked until you answer. Only you can answer an approval. An agent can't, even a [parent](../reference/glossary.md#parent). Regent stops an agent from acting as you by mistake, not on purpose: its permission mode is what contains it. An agent whose mode lets it run any command, such as `bypassPermissions` or any [pi Thread](./harnesses.md#pi-has-no-permission-prompts), can do anything you can.
+An approval is a headless Thread asking to do something outside its [permission mode](../reference/glossary.md#permission-mode). It's blocked until someone answers. You usually do, but an agent can too: an agent runs every `regent` command you can, on any Thread, and its own permission mode decides whether it may run that command at all. An agent whose mode lets it run any command, such as `bypassPermissions` or any [pi Thread](./harnesses.md#pi-has-no-permission-prompts), runs them without asking you. Regent records which agent did it.
 
 - `regent approve <id>` lets the call run. Add `--session` to allow it for the rest of the session.
 - `regent deny <id> [reason]` refuses it. The agent hears your reason.

@@ -2,7 +2,7 @@
 
 # regent rename
 
-Rename a Thread. The old name stops resolving at once; no redirect is kept. Run from an agent's shell, it renames only that agent's own descendants.
+Rename a Thread. The old name stops resolving at once; no redirect is kept.
 
 ```sh
 regent rename [flags] <thread> <new-name>
