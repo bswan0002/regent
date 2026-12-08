@@ -2,7 +2,7 @@
 
 # regent send
 
-Send a Thread a Message from you, which resets its Wake budget. An idle Thread wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, and resets nothing.
+Send a Thread a Message from you, which resets its Wake budget. An idle Thread wakes; a busy one gets it as --mode says. Reports the initial outcome; `show` and `peek` show later changes. Run from an agent's shell, it sends as that agent's Thread instead, or as an unidentified agent when the shell cannot show its Thread, and resets nothing.
 
 ```sh
 regent send [flags] <thread> <text>

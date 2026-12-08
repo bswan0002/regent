@@ -639,6 +639,37 @@ describe("a target's own parent (#773)", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("each target's parent gets its own notice, and the call's parent none", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      const lead = yield* agent(fixture, "beta", "lead");
+      const impl = yield* agent(fixture, "alpha", "impl");
+      // With no call parent, the command is addressed to no Thread: the notice must name its own.
+      const orphanCall = yield* impl.link.delegate({
+        parent: null,
+        targets: [
+          { task: "One.", name: "one", parent: "beta:lead" },
+          { task: "Two.", name: "two" },
+        ],
+      });
+      expect(orphanCall.isError, orphanCall.text).toBe(false);
+      yield* fixture.world.drain();
+      expect(yield* fixture.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 1 });
+      expect(yield* fixture.regent.show(impl.thread.id)).toMatchObject({ inboxCount: 0 });
+      // Under the agent by default, the notice still goes to the target's parent, not the agent.
+      const ownCall = yield* impl.link.delegate({
+        targets: [
+          { task: "Three.", name: "three", parent: "beta:lead" },
+          { task: "Four.", name: "four" },
+        ],
+      });
+      expect(ownCall.isError, ownCall.text).toBe(false);
+      yield* fixture.world.drain();
+      expect(yield* fixture.regent.show(lead.thread.id)).toMatchObject({ inboxCount: 2 });
+      expect(yield* fixture.regent.show(impl.thread.id)).toMatchObject({ inboxCount: 0 });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("a target's parent counts its own limits, and a refusal names the target", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({

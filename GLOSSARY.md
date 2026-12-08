@@ -145,7 +145,7 @@ A **Thread** with a **parent**. Usually created by its parent through **delegate
 _Avoid_: Subagent, worker
 
 **creator**:
-Who created a **Thread**: the user, another Thread, or a **hook** (`hook:<name>`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). A **delegate**'s creator is its default **parent**, may receive its **Reply**, and may cancel its **Request**. A delegate an agent makes with no parent is no **child**, and counts against the agent's limits as one.
+Who created a **Thread**: the user, another Thread, a **hook** (`hook:<name>`), or an agent whose shell cannot show its Thread (`agent:unidentified`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). A **delegate**'s creator is its default **parent**, may receive its **Reply**, and may cancel its **Request**. A delegate an agent makes with no parent is no **child**, and counts against the agent's limits as one.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send the user Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls the user "the human", and stored ids and `--json` output say `human`.

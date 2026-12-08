@@ -86,6 +86,7 @@ import {
   command,
   CommandRejected,
   actorOf,
+  UNIDENTIFIED_AGENT,
   DaemonEngine,
   effect,
   hookSenderOf,
@@ -303,7 +304,10 @@ const parentNotice = (input: {
    * them, such as the creator's name in quotes or `the human`.
    */
   readonly replyTo: { readonly parent: boolean; readonly others: ReadonlyArray<string> };
-  readonly batch: { readonly batchId: string; readonly wake: WakePolicy } | undefined;
+  /** `size` counts the whole batch, which may hold children under other parents (#773). */
+  readonly batch:
+    | { readonly batchId: string; readonly wake: WakePolicy; readonly size: number }
+    | undefined;
   readonly children: ReadonlyArray<{
     readonly name: string;
     readonly requestId: string;
@@ -321,7 +325,7 @@ const parentNotice = (input: {
     batch === undefined
       ? ""
       : batch.wake === "all"
-        ? `, once all ${children.length} have ended`
+        ? `, once all ${batch.size}${batch.size === children.length ? "" : " in the batch"} have ended`
         : ", each as it comes";
   const others = listed(replyTo.others);
   const whose = replyTo.parent
@@ -706,7 +710,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         ? { sender: "regent", senderThreadId: null, waitId: waitIdOfSender(message.sender) }
         : {
             sender: senders.get(message.sender) ?? message.sender,
-            senderThreadId: message.sender === "human" ? null : message.sender,
+            senderThreadId:
+              message.sender === "human" || message.sender === UNIDENTIFIED_AGENT
+                ? null
+                : message.sender,
           }),
       body: message.body,
       deliveryMode: message.requested_mode,
@@ -1710,8 +1717,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 plan.placement.underParent?.thread_id === underParent.thread_id ? [index] : [],
               );
               const theirs = [...new Set(mine.flatMap((index) => recipientSets[index]!))];
-              events.push(
-                Inbox.quiet({
+              events.push({
+                // Addressed to its parent, which the delegate locks (#773).
+                threadId: underParent.thread_id,
+                ...Inbox.quiet({
                   messageId: `notice:${batchId ?? children[0]!.requestId}${underParents.length > 1 ? `:${underParent.thread_id}` : ""}`,
                   sender: caller.thread_id,
                   senderName: qualifiedName(caller),
@@ -1728,7 +1737,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                             : `"${nameSeenFrom(caller, underParent.project)}"`,
                         ),
                     },
-                    batch: batchId === undefined ? undefined : { batchId, wake },
+                    batch:
+                      batchId === undefined ? undefined : { batchId, wake, size: children.length },
                     children: mine.map((index) => ({
                       name: children[index]!.thread.name,
                       requestId: children[index]!.requestId,
@@ -1736,7 +1746,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     })),
                   }),
                 }),
-              );
+              });
             }
             // An agent none of whose children reply to it hears where their Replies go (#771).
             const parents = new Set(plans.map((plan) => plan.placement.parent?.thread_id));

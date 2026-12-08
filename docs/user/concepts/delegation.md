@@ -24,7 +24,7 @@ A delegate can name any live Thread, in any [project](../reference/glossary.md#p
 
 The parent gets a notice naming the child, who delegated it, and its task. The notice never wakes the parent. It comes with the next Message Regent delivers to the parent, or, on Claude and pi, with a turn you start in the parent's TUI.
 
-A delegate can also ask for no parent. An agent's child is then created in the agent's project, or the one it names, and still counts against the agent's own limits.
+A delegate can also ask for no parent. An agent's child then counts against the agent's own limits, in whatever project it is created.
 
 ## Several tasks make a batch
 
