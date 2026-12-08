@@ -37,7 +37,7 @@
  * `question_attention_after_seconds`; its delivery to the parent opens that item at once when the
  * parent cannot be woken for it (Wake budget spent, blocked on an approval, archived).
  * `question.answer` runs under the asker's lock too, so of two answers the first wins and the
- * second is refused with who answered. Only the parent asked, or the user, may answer.
+ * second is refused with who answered. The user or any agent but the asker may answer (ADR-0020).
  *
  * `request-stalled` (#44, "Requests"): each Request a Thread serves gets a watch (an outbox
  * effect that runs again, #343) once it is `request_attention_after_seconds` old, and every minute
@@ -950,8 +950,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const who = yield* asker(input.from);
           const all = input.all === true ? 1 : 0;
+          // An agent's list is its own outgoing Requests; with --all, every Request (ADR-0020).
           const rows =
-            who === "human"
+            who === "human" || all === 1
               ? yield* sql<RequestRow>`
                   SELECT * FROM requests WHERE (${all} = 1 OR state = 'open') ORDER BY rowid
                 `

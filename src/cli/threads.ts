@@ -548,7 +548,7 @@ const newCommand = Command.make("new", {
     "Create a Thread in a project, or, outside every project's directories, one with no project that runs in this directory. With a message, the Thread runs its first turn on it, headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
   ),
   Command.withHandler((flags) =>
-    // An agent's shell creates as that agent, so its permission mode caps the new Thread's.
+    // An agent's shell creates as that agent, the Thread's recorded creator (ADR-0020).
     Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(shellVerbs)), (verbs) =>
       Effect.gen(function* () {
         const message = Option.isSome(flags.message)
@@ -1105,7 +1105,7 @@ const stopCommand = Command.make("stop", {
     "Stop a Thread and every Thread below it, each child first: interrupt its turn, cancel the Request it serves and those waiting for it, and cancel its waits. Stopped Threads stay live and idle; their inboxes wait until you next message them.",
   ),
   Command.withHandler((flags) =>
-    // From an agent's shell, as that agent: it may stop only Threads below it.
+    // From an agent's shell, as that agent: it may stop any Thread but itself (ADR-0020).
     Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
       verbs.stop({ thread, reason: Option.getOrUndefined(flags.reason) }).pipe(
         asCommand,
@@ -1295,7 +1295,7 @@ const detachCommand = Command.make("detach", {
   thread: threadArgument,
   force: Flag.Boolean("force").pipe(
     Flag.withDescription(
-      `From a hook: close the TUI even when the human opened it or typed in it. Without it, a hook's or an agent's detach of such a TUI leaves it open and exits with code ${DETACH_KEPT_EXIT_CODE}. Refused for agents. Off by default.`,
+      `From a hook or an agent's shell: close the TUI even when the human opened it or typed in it. Without it, a hook's or an agent's detach of such a TUI leaves it open and exits with code ${DETACH_KEPT_EXIT_CODE}. Off by default.`,
     ),
     Flag.withDefault(false),
   ),
@@ -1758,7 +1758,7 @@ const delegateCommand = Command.make("delegate", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply: to the parent with --parent, else to your inbox. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself: capped by its mode and limited as its parent's own delegate.",
+    "Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply: to the parent with --parent, else to your inbox. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself, limited as its parent's own delegate.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1797,7 +1797,7 @@ const delegateCommand = Command.make("delegate", {
         listed?.targets ??
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
       const verbs = yield* shellVerbs;
-      // From an agent's shell, the agent delegates as itself, capped: under itself, or under the
+      // From an agent's shell, the agent delegates as itself: under itself, or under the
       // Thread --parent names in any project, within that parent's limits (#226).
       const { delegated, parentId } = yield* verbs
         .delegate({
@@ -1959,10 +1959,10 @@ const answerCommand = Command.make("answer", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Answer a question a Thread asked with regent_ask. The first answer wins, the parent's or yours; a later one is refused. The answer wakes the Thread that asked.",
+    "Answer a question a Thread asked with regent_ask. The first answer wins, whoever gives it; a later one is refused. The answer wakes the Thread that asked.",
   ),
   Command.withHandler((flags) =>
-    // From an agent's shell, it answers as that agent, which must be the parent asked.
+    // From an agent's shell, it answers as that agent, any but the one that asked (ADR-0020).
     Effect.flatMap(
       Effect.all([textOrStdin(flags.answer, "The answer"), shellVerbs, CliHost]),
       ([answer, verbs, { env }]) =>

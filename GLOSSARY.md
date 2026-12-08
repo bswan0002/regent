@@ -145,7 +145,7 @@ A **Thread** with a **parent**. Usually created by its parent through **delegate
 _Avoid_: Subagent, worker
 
 **creator**:
-Who created a **Thread**: the user, another Thread, or a **hook** (`hook:<name>`). A Thread caps the new Thread's **permission mode**, at the narrower of its own and the **role**'s default when it creates the Thread under another **parent** or in another **project**. A hook passes on the cap of the event that ran it. A Thread that created another may also **attach** it. Otherwise the creator is only a record.
+Who created a **Thread**: the user, another Thread, or a **hook** (`hook:<name>`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). Otherwise the creator is only a record.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send the user Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls the user "the human", and stored ids and `--json` output say `human`.
@@ -200,7 +200,7 @@ How a **Message** reaches a **Thread** that is mid-turn: queued for its next tur
 How a **Message** was actually delivered, as recorded on it. A send returns the first outcome: woke, queued, steer-requested, interrupt-requested, held, or delayed. A delayed Message waits in the **inbox** until its time, then goes as a send then would; a **Thread** may send itself one, to **wake** later. A steer becomes steered only when the **harness** reads it into the running turn; one it drops, or that arrives after the turn ends, is queued again. An interrupt-requested Message becomes interrupted once the turn stops for it.
 
 **permission mode**:
-The set of actions a **Thread** may take without asking. A new Thread's is never broader than its **creator**'s.
+The set of actions a **Thread** may take without asking. A new Thread's is never broader than its **hook** **creator**'s cap.
 _Avoid_: Policy, trust level
 
 **approval**:

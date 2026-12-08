@@ -21,7 +21,7 @@ import { setupAttach, tuiCommand } from "./attachFixture.ts";
 import * as Deferred from "effect/Deferred";
 import { FAKE_CLIENTS } from "./defaultLayoutCases.ts";
 import { fakeRex } from "./fakeRex.ts";
-import { rejected, tempStateDir } from "./harness.ts";
+import { tempStateDir } from "./harness.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { single } from "./delegateFixture.ts";
@@ -711,18 +711,18 @@ describe("regent attach --here", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is refused for an agent", () =>
+  // ADR-0020: an agent may run a TUI in its own terminal, as the user may.
+  it.effect("is not refused for an agent", () =>
     Effect.gen(function* () {
       const {
         idleThread,
-        world: { regent, verbs },
+        world: { verbs },
       } = yield* setupAttach();
       const { thread, process } = yield* idleThread;
-      const refusal = yield* rejected(
-        verbs.of(process).attach({ thread: { ref: thread.id }, here: true }),
-      );
-      expect(refusal.error.message).toMatch(/an agent cannot ask for it/);
-      expect((yield* regent.show(thread.id)).mode).toBe("headless");
+      const { thread: other } = yield* idleThread;
+      const result = yield* verbs.of(process).attach({ thread: { ref: other.id }, here: true });
+      expect(result.attached).toMatchObject({ thread: `alpha:${other.name}` });
+      expect(thread.id).not.toBe(other.id);
     }).pipe(Effect.scoped),
   );
 });

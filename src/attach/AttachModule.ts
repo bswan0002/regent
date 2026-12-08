@@ -861,9 +861,10 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         Effect.gen(function* () {
           if (threadId === undefined) return yield* reject("Attach needs a Thread.");
           const asker = yield* askedBy(payload, hook);
-          if (payload.here === true && asker.requestedBy !== "human") {
+          // A hook has no terminal for --here; the user and any agent do (ADR-0020).
+          if (payload.here === true && hook !== undefined) {
             return yield* reject(
-              "regent attach --here runs a TUI in the caller's terminal, so an agent cannot ask for it.",
+              "regent attach --here runs a TUI in the caller's terminal, so a hook cannot ask for it.",
             );
           }
           const thread = yield* attachTarget(threadId);

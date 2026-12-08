@@ -20,7 +20,7 @@ Hooks come from `config.toml` for every Thread, a [project](../reference/glossar
 
 ## A hook acts as itself
 
-A hook's `regent` commands act as `hook:<name>`, not as you or an agent. A hook can attach, [detach](../reference/glossary.md#detach), archive, send, [delegate](../reference/glossary.md#delegate), and stop. It can't answer an [approval](../reference/glossary.md#approval) or a [question](../reference/glossary.md#question), or reset a Wake budget, though you and your agents can. Its Messages use up the receiving Thread's Wake budget, as an agent's do.
+A hook's `regent` commands act as `hook:<name>`, not as you or an agent. A hook can attach, [detach](../reference/glossary.md#detach), archive, send, [delegate](../reference/glossary.md#delegate), and stop. It can't answer an [approval](../reference/glossary.md#approval) or a [question](../reference/glossary.md#question), or reset a Wake budget. Its Messages use up the receiving Thread's Wake budget, as an agent's do.
 
 A Thread a hook creates gets a [permission mode](../reference/glossary.md#permission-mode) no broader than that of the Thread whose event ran the hook, so an agent can't gain a mode through a hook. Your own events, such as your attach, leave it uncapped. A hook's delegate counts toward its parent's limits. Without a parent, only its failure or cancel reaches your [inbox](../reference/glossary.md#inbox).
 

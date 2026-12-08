@@ -209,6 +209,7 @@ describe("stop", () => {
       const self = yield* mid.link.stop({ thread: "mid" });
       expect(self.isError).toBe(true);
       expect(self.text).toContain("cannot stop itself");
+      yield* fixture.world.drain();
       expect(leaf.process.interrupts).toBe(0);
 
       const sibling = yield* other.link.stop({ thread: "leaf" });
