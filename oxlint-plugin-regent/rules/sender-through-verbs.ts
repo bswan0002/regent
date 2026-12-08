@@ -12,6 +12,7 @@ import { getPropertyName, unwrapExpression } from "../utils.ts";
 export const SENDER_OPERATIONS: ReadonlySet<string> = new Set([
   "AdapterDeliveries",
   "AdapterEventReport",
+  "ApprovalAnswer",
   "AttachDryRun",
   "HumanReceive",
   "LegacyHumanReceive",
@@ -29,12 +30,14 @@ export const SENDER_OPERATIONS: ReadonlySet<string> = new Set([
   "ThreadDelegate",
   "ThreadDetach",
   "ThreadRename",
+  "ThreadSet",
   "ThreadSettle",
   "ThreadStop",
   "ThreadUnarchive",
   "ThreadUnsettle",
   "WaitStart",
   "WaitCancel",
+  "WakeBudgetReset",
 ]);
 
 /** The typed client's calls (`src/client/DaemonClient.ts`). Verbs' path is `command` and `query`. */
