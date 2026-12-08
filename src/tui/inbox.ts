@@ -17,6 +17,7 @@ import { type AttentionItemView, type AttentionKind, causeIdOf } from "../attent
 import type { HumanMessageView } from "../attention/operations.ts";
 import { ageOf } from "../fleet/age.ts";
 import type { RequestView } from "../requests/operations.ts";
+import { parseAddress } from "../threads/vocabulary.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import { cells, clipLine, flat, type Line, padCells, seg, wrapLine } from "./line.ts";
 import type { Role } from "./theme.ts";
@@ -95,8 +96,16 @@ const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: bool
   other: { glyph: "!", role: "warn" },
 };
 
+const addressOf = (from: string) => {
+  const address = parseAddress(from);
+  return "problem" in address ? null : address;
+};
+
 const nameOf = (path: string | null) =>
-  path === null ? "Regent" : path.slice(path.indexOf(":") + 1);
+  path === null ? "Regent" : (addressOf(path)?.name ?? path);
+
+const senderInScope = (from: string, project: string | null) =>
+  project === null || addressOf(from)?.project === project;
 
 const byAge = (a: InboxRow, b: InboxRow) =>
   a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
@@ -146,7 +155,7 @@ export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
           (message) =>
             message.readAt !== null &&
             !unread.has(message.id) &&
-            (model.project === null || message.from.startsWith(`${model.project}/`)),
+            senderInScope(message.from, model.project),
         )
         .map((message): InboxRow => ({
           kind: "item",
