@@ -1393,7 +1393,11 @@ describe("regent tui", () => {
       const { thread } = yield* fixture.idleThread;
       const tui = yield* renderTui(fixture.world, { columns: 60 });
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
-      const tabColumn = (label: string) => tui.lines()[0]!.indexOf(label) + 2;
+      // The 1-based column of the label's second cell, inside it.
+      const tabColumn = (label: string) => {
+        const header = tui.lines()[0]!;
+        return cells(header.slice(0, header.indexOf(label))) + 2;
+      };
 
       yield* tui.click(1, tabColumn("Inbox"));
       yield* tui.renders("the Inbox", () => tui.text().includes("Nothing needs you."));
@@ -1402,6 +1406,7 @@ describe("regent tui", () => {
       yield* tui.click(1, tabColumn("Fleet"));
       yield* tui.renders("the Fleet", () => tui.row(thread.name) !== undefined);
       expect(tui.text()).not.toContain("Nothing needs you.");
+      yield* fixture.world.drain();
       expect(fixture.world.layout.opens).toHaveLength(0);
     }).pipe(Effect.scoped),
   );

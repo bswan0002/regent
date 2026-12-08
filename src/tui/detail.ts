@@ -185,47 +185,37 @@ const FULL: PaneForm = {
 };
 const COMPACT: PaneForm = { ...FULL, request: 1, item: 1, gaps: false };
 
-/** Shells and runtimes that run a script named after them, so the script is what a wait is on. */
-const INTERPRETERS = new Set([
-  "sh",
-  "bash",
-  "zsh",
-  "dash",
-  "fish",
-  "node",
-  "bun",
-  "deno",
-  "python",
-  "python3",
-  "ruby",
-  "perl",
-]);
+/** Shells, whose single-letter flags take no value but `-o`'s, and whose `-c` runs a script. */
+const SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
+/** Runtimes recognised only as `<runtime> <script> [args]`; any option before the script and the
+ * command reads as it is. */
+const RUNTIMES = new Set(["node", "bun", "python", "python3", "ruby", "perl"]);
 
 const baseName = (word: string) => word.replace(/\/+$/u, "").split("/").at(-1) || word;
 
 /**
  * What a wait is on, as its pane line names it: `land.sh 764` for `sh /abs/path/land.sh 764`, the
- * script of `sh -c "<script>"` with its first word's directory dropped, or the program's basename
- * and its arguments.
+ * script of `sh -c "<script>"` with its leading absolute path's directory dropped, or the
+ * program's basename and its arguments. An invocation it doesn't recognise keeps its arguments.
  */
 export const waitLabel = (argv: ReadonlyArray<string>): string => {
   const [program, ...rest] = argv;
   if (program === undefined) return "";
-  if (INTERPRETERS.has(baseName(program))) {
-    let at = 0;
-    for (; at < rest.length && rest[at]!.startsWith("-"); at++) {
+  const name = baseName(program);
+  let at = 0;
+  if (SHELLS.has(name)) {
+    for (; at < rest.length && /^-[a-np-z]+$/u.test(rest[at]!); at++) {
       const script = rest[at + 1];
-      if (/^-[a-z]*c$/u.test(rest[at]!) && script !== undefined) {
-        return script
-          .trim()
-          .replaceAll(/\s+/gu, " ")
-          .replace(/^\S*\//u, "");
+      if (rest[at]!.endsWith("c") && script !== undefined) {
+        return flat(script).replace(/^\/\S*\//u, "");
       }
     }
-    const script = rest[at];
-    if (script !== undefined) return commandLine([baseName(script), ...rest.slice(at + 1)]);
   }
-  return commandLine([baseName(program), ...rest]);
+  const script = rest[at];
+  if ((SHELLS.has(name) || RUNTIMES.has(name)) && script !== undefined && !script.startsWith("-")) {
+    return commandLine([baseName(script), ...rest.slice(at + 1)]);
+  }
+  return commandLine([name, ...rest]);
 };
 
 /** A wait's line: its glyph, what it is on, then its age and timeout, which a long command never hides. */

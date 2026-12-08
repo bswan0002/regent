@@ -53,7 +53,7 @@ import { Body, ListBody, Pane } from "./body.ts";
 import { Composer, type Composing, composerRows, edited, sendable, withTyped } from "./composer.ts";
 import { detailLayout, paneLines, stripLines } from "./detail.ts";
 import { FOOTER_LINES, Footer } from "./footer.ts";
-import { HEADER_LINES, Header, type HeaderModel, tabAt, talliesOf } from "./header.ts";
+import { HEADER_LINES, Header, tabAt, talliesOf } from "./header.ts";
 import { Help, helpScrollMax } from "./help.ts";
 import {
   emptyInboxLines,
@@ -631,7 +631,7 @@ export const App = ({
   if (itemFirstShown !== lastItemShown) setItemShown(itemFirstShown);
 
   const attentionCount = shown.attention.length;
-  const headerModel: HeaderModel = {
+  const headerModel = {
     project,
     archived,
     view: mode,

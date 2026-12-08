@@ -284,6 +284,16 @@ describe("the detail's lines", () => {
     expect(waitLabel(["node", "bin/regent.ts", "wait"])).toBe("regent.ts wait");
     expect(waitLabel(["gh", "pr", "checks", "12", "--watch"])).toBe("gh pr checks 12 --watch");
     expect(waitLabel(["/usr/local/bin/gh", "run", "watch"])).toBe("gh run watch");
+    // An option's value is never taken for the script.
+    expect(waitLabel(["zsh", "-o", "errexit", "/tmp/land.sh", "764"])).toBe(
+      "zsh -o errexit /tmp/land.sh 764",
+    );
+    expect(waitLabel(["node", "--require", "/tmp/a.cjs", "/tmp/b.js"])).toBe(
+      "node --require /tmp/a.cjs /tmp/b.js",
+    );
+    expect(waitLabel(["sh", "-c", `"/tmp/land scripts/land.sh" 764`])).toBe(
+      `"/tmp/land scripts/land.sh" 764`,
+    );
 
     const waiting: FleetThread = {
       ...thread("lead"),
@@ -320,7 +330,6 @@ describe("the detail's lines", () => {
       " ◐ land.sh 764 · 2m of 2h 0m",
       " ◐ gh run watch 123456…egent --exit-status · 5s",
     ]);
-    // Narrow, the command's middle goes first; the age stays.
     expect(waitsAt(24)).toEqual([" ◐ lan…64 · 2m of 2h 0m", " ◐ gh run …-status · 5s"]);
   });
 

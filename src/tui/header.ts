@@ -10,7 +10,7 @@ import { isInPlay } from "../fleet/scope.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 import type { FleetThread } from "./fleetModel.ts";
-import { cells, clipLine, type Line, Rule, seg, type Split, TextLine } from "./line.ts";
+import { cells, clipLine, type Line, Rule, type Seg, seg, type Split, TextLine } from "./line.ts";
 
 /** The header's line, then its rule. */
 export const HEADER_LINES = 2;
@@ -77,13 +77,17 @@ const MARGIN = 1;
 /** Each tab's segment, to its view, so a click finds a tab by what is drawn, not by its text. */
 const TABS = new WeakMap<object, HeaderView>();
 
-const tab = (view: HeaderView, label: string, active: boolean): Line => {
-  const part = active
-    ? { text: label, role: "accent" as const, bold: true, underline: true }
-    : seg(label, "muted");
+const onTab = (view: HeaderView, part: Seg): Seg => {
   TABS.set(part, view);
-  return [part];
+  return part;
 };
+
+const tab = (view: HeaderView, label: string, active: boolean): Line => [
+  onTab(
+    view,
+    active ? { text: label, role: "accent", bold: true, underline: true } : seg(label, "muted"),
+  ),
+];
 
 /** The header's line, fitted to `width` cells: its groups whole, the tallies at the right margin. */
 export const headerLine = (model: HeaderModel, width: number): Line => {
@@ -99,7 +103,8 @@ export const headerLine = (model: HeaderModel, width: number): Line => {
     ...tab("fleet", "Fleet", model.view === "fleet"),
     seg("  "),
     ...tab("inbox", "Inbox", model.view === "inbox"),
-    ...(model.inbox === 0 ? [] : [seg(` ${model.inbox}`, "warn", true)]),
+    // Its count is part of the tab, for a click.
+    ...(model.inbox === 0 ? [] : [onTab("inbox", seg(` ${model.inbox}`, "warn", true))]),
   ];
   const lefts: ReadonlyArray<Line> = [
     [...brand, ...archived, ...tabs],
