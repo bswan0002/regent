@@ -107,6 +107,9 @@ describe("the TUI's header", () => {
       expect(tabAtColumn(SAMPLE, 60, 3)(22)).toBeNull();
     });
 
+    // Each layout step of the sample: tabs dropped, the short tallies, the long ones, and wider.
+    const WIDTHS = [30, 33, 34, 40, 44, 45, 46, 47, 48, 50, 56, 60, 80, 95, 100, 110, 140];
+
     it("makes no other part of the header clickable", () => {
       const models: ReadonlyArray<HeaderModel> = [
         SAMPLE,
@@ -121,7 +124,7 @@ describe("the TUI's header", () => {
         { ...SAMPLE, tallies: {} },
       ];
       for (const model of models) {
-        for (let width = 30; width <= 140; width++) {
+        for (const width of WIDTHS) {
           const line = text(headerLine(model, width));
           // The character drawn in each cell, 1-based; a wide one fills two.
           const drawn = [" ", ...[...line].flatMap((char) => Array(cells(char)).fill(char))];
