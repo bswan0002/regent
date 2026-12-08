@@ -10,4 +10,4 @@ regent does not model where a pane goes. `regent attach <thread> --here` runs a 
 
 ## Consequences
 
-ADR-0001's "regent ships default layouts" now means one default; the float, split, and tab-after-Origin Layouts ship as documented examples. A Layout command that never starts `attach --here` leaves its Attach pending until the existing open timeout fails it.
+#782 amends this: regent also ships a built-in `float` (a floating layer over the Origin's window, as peek's), and a `[layouts]` table names Layout commands, so `regent attach --layout <name>` and the TUI's Open in ▸ can pick one per attach. `float` is the one preset, kept because peek already floats this way; a `[layouts]` entry named `float` replaces it. ADR-0001's "regent ships default layouts" otherwise means one default; the float, split, and tab-after-Origin Layouts ship as documented examples. A Layout command that never starts `attach --here` leaves its Attach pending until the existing open timeout fails it.

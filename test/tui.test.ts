@@ -1343,7 +1343,9 @@ describe("regent tui", () => {
         yield* tui.press("\u001B");
         yield* tui.renders("the menu closed", () => !tui.text().includes("│ Archive…"));
         yield* tui.press("X");
-        yield* tui.renders("the question", () => tui.text().includes(`Archive ${other.name} and`));
+        yield* tui.renders("the question", () =>
+          tui.text().includes(`Archive ${other.name}? It stops`),
+        );
         yield* tui.press("y");
         yield* tui.renders("the archive", () => tui.text().includes(`Archived ${other.name}.`));
         yield* drain();

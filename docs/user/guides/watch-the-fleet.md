@@ -81,7 +81,7 @@ Select a Thread and press Enter, or click it. Its TUI opens through its [layout]
 
 Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Open, Open in ▸, Peek, Settle or Unsettle, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
 
-Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and the Threads below it, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
+Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
 
 ## 4. Peek at a Thread
 
@@ -164,7 +164,7 @@ Moving the selection never marks anything read. A Message leaves the Inbox tab w
 
 ## 8. Act on what you see
 
-The TUI never stops a Thread, archives one only once you answer `y`, and never sends a Message you didn't type. Do the rest from another pane, or from the Thread's own TUI:
+The TUI stops a Thread only by archiving it, once you answer `y`, and never sends a Message you didn't type. Do the rest from another pane, or from the Thread's own TUI:
 
 - A `!` badge or a `■` mark means a Thread needs you. Press `i` on it to answer from the Inbox tab, or read the detail, which says what the Thread needs and the command that resolves it. To work through everything, see [Triage after being away](./triage.md).
 - To message a Thread with nothing open, run `regent send <thread> <text>`.

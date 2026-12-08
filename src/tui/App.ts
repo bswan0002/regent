@@ -3,8 +3,8 @@
  * user's Inbox. It is a pure client of the daemon socket: everything it shows comes from the
  * `fleet` stream (`feed.ts`) and the Inbox's queries (`inboxSource.ts`). Besides attaching,
  * settling, unsettling, and archiving once the user confirms (#782), it changes only what the user
- * answers in the Inbox, each on a key pressed on a selected item; it never stops a Thread, or sends
- * a Message by itself (spec #156, reversing #44; decision 6). The frame fills the screen
+ * answers in the Inbox, each on a key pressed on a selected item; it stops a Thread only by
+ * archiving it, and never sends a Message by itself (spec #156, reversing #44; decision 6). The frame fills the screen
  * (`screen.ts`), so a click's screen row is a frame line, and the context menu (`menu.ts`) is drawn
  * over it.
  *
@@ -705,7 +705,7 @@ export const App = ({
     archiving === null
       ? status
       : ask(
-          `Archive ${archiving.name} and every Thread below it? Archiving stops them and fails the Messages and Requests waiting on them. y archives, n keeps.`,
+          `Archive ${archiving.name}? It stops it and its children, and fails what waits on them. y/n`,
         );
 
   // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
@@ -778,13 +778,17 @@ export const App = ({
         column,
         screenRow,
       );
-      // A right click away from the menu opens it again where it lands, below.
-      if (hit !== undefined || button === "left") {
+      // Only a left click runs an item; a right click on the menu leaves it as it is.
+      if (hit !== undefined) {
+        if (button === "right") return;
         const step = menuClick(latest, items, hit);
         setMenu(step.menu);
         return runMenu(step.run);
       }
       setMenu(null);
+      // A click outside only closes the menu, but a header tab still switches, and a right click
+      // opens the menu again where it lands, below.
+      if (button === "left" && screenRow !== 1) return;
     }
     if (button === "right") {
       if (inInbox || column > listWidth) return;

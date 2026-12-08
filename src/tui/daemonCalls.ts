@@ -50,6 +50,9 @@ export const tuiDaemonCalls = (
       Effect.runPromise(
         verbs.archive({ thread: { ref: thread.id } }).pipe(
           Effect.map(({ archived }) => {
+            if (archived.outcome === "already-archived") {
+              return ok(`${thread.name} was already archived.`);
+            }
             const below = archived.archived.length - 1;
             const failed = archived.failedMessages.length;
             return ok(

@@ -79,8 +79,11 @@ export interface MenuBox {
   readonly left: number;
   readonly top: number;
   readonly width: number;
+  /** The items shown: those from `first` that fit on the screen. */
   readonly items: ReadonlyArray<MenuItem>;
-  /** The item selected in it, or null. */
+  /** The index, among all its items, of the first shown. */
+  readonly first: number;
+  /** The item selected in it, among those shown, or null. */
   readonly selected: number | null;
 }
 
@@ -96,6 +99,20 @@ const widthOf = (items: ReadonlyArray<MenuItem>) =>
 const fit = (at: number, size: number, room: number) => Math.max(0, Math.min(at, room - size));
 
 /**
+ * The items a box of at most `rows` screen rows shows, its border included: all that fit, from
+ * the first that keeps `selected` in sight.
+ */
+const shownOf = (items: ReadonlyArray<MenuItem>, selected: number, rows: number) => {
+  const room = Math.max(1, rows - 2);
+  const first = Math.max(0, Math.min(selected - room + 1, items.length - room));
+  return {
+    items: items.slice(first, first + room),
+    first,
+    selected: selected - first,
+  };
+};
+
+/**
  * Where the menu and its open submenu are drawn on a screen of `columns` by `rows`: the menu at
  * its anchor, moved to stay on the screen; the submenu beside the item that opens it, on the
  * right unless only the left has room.
@@ -106,12 +123,12 @@ export const menuBoxes = (
   screen: { readonly columns: number; readonly rows: number },
 ): { readonly main: MenuBox; readonly sub: MenuBox | null } => {
   const width = widthOf(items);
+  const shown = shownOf(items, menu.index, screen.rows);
   const main: MenuBox = {
     left: fit(menu.anchor.column - 1, width, screen.columns),
-    top: fit(menu.anchor.row - 1, items.length + 2, screen.rows),
+    top: fit(menu.anchor.row - 1, shown.items.length + 2, screen.rows),
     width,
-    items,
-    selected: menu.index,
+    ...shown,
   };
   const opener = items[menu.index];
   if (menu.sub === null || opener === undefined || !("submenu" in opener)) {
@@ -121,14 +138,14 @@ export const menuBoxes = (
   const subWidth = widthOf(subItems);
   const right = main.left + main.width;
   const left = right + subWidth <= screen.columns ? right : Math.max(0, main.left - subWidth);
+  const subShown = shownOf(subItems, menu.sub, screen.rows);
   return {
     main,
     sub: {
       left,
-      top: fit(main.top + menu.index, subItems.length + 2, screen.rows),
+      top: fit(main.top + menu.index - main.first, subShown.items.length + 2, screen.rows),
       width: subWidth,
-      items: subItems,
-      selected: menu.sub,
+      ...subShown,
     },
   };
 };
@@ -155,7 +172,10 @@ export const menuHit = (
     if (x < box.left || x >= box.left + box.width) continue;
     if (y < box.top || y >= box.top + height(box)) continue;
     const index = y - box.top - 1;
-    return { box: name, index: index >= 0 && index < box.items.length ? index : null };
+    return {
+      box: name,
+      index: index >= 0 && index < box.items.length ? box.first + index : null,
+    };
   }
   return undefined;
 };

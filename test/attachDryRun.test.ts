@@ -303,6 +303,10 @@ describe("regent attach --dry-run", () => {
         const unknown = yield* run(["attach", thread.id, "--dry-run", "--layout", "nope"], shell);
         expect(unknown.code).not.toBe(0);
         expect(unknown.stderr).toMatch(/No layout is named "nope". The layouts are tab, float/);
+        const typo = yield* run(["new", "--attach", "--layout", "flaot", "Do it."], shell);
+        expect(typo.code).not.toBe(0);
+        expect(typo.stderr).toMatch(/No layout is named "flaot"/);
+        expect(typo.stdout).not.toContain("Created Thread");
         const loose = yield* run(["new", "--layout", "float"], shell);
         expect(loose.code).not.toBe(0);
         expect(loose.stderr).toMatch(/--layout .* needs --attach/);

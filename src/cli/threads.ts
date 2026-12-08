@@ -69,7 +69,8 @@ import {
   type DetachRequestResult,
   whereTuiOpens,
 } from "../attach/operations.ts";
-import type { LayoutFailed, RexTooOld } from "../attach/Layout.ts";
+import { type LayoutFailed, layoutNamesIn, type RexTooOld } from "../attach/Layout.ts";
+import { defaultConfigDir } from "../config/Config.ts";
 import { attachHere } from "../attach/wrapper.ts";
 import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
 import {
@@ -198,6 +199,16 @@ class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAt
 class LayoutNeedsAttach extends Schema.TaggedError<LayoutNeedsAttach>()("LayoutNeedsAttach", {}) {
   override get message(): string {
     return "--layout names the layout --attach opens the new Thread's TUI through, so it needs --attach.";
+  }
+}
+
+/** `regent new --layout` names no layout, so the Thread is not created (#782). */
+class UnknownLayout extends Schema.TaggedError<UnknownLayout>()("UnknownLayout", {
+  layout: Schema.String,
+  names: Schema.Array(Schema.String),
+}) {
+  override get message(): string {
+    return `No layout is named "${this.layout}". The layouts are ${this.names.join(", ")}; config.toml's [layouts] names more.`;
   }
 }
 
@@ -619,6 +630,13 @@ const newCommand = Command.make("new", {
       ),
       (verbs) =>
         Effect.gen(function* () {
+          // Checked before the Thread exists, as the attach after it would refuse the name.
+          if (Option.isSome(flags.layout)) {
+            const names = layoutNamesIn(defaultConfigDir((yield* CliHost).env));
+            if (!names.includes(flags.layout.value)) {
+              return yield* new UnknownLayout({ layout: flags.layout.value, names });
+            }
+          }
           const message = Option.isSome(flags.message)
             ? yield* textOrStdin(flags.message.value, "The Message")
             : undefined;

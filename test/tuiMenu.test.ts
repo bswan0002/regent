@@ -79,6 +79,20 @@ describe("the menu's boxes", () => {
     expect(atEdge.sub!.left + atEdge.sub!.width).toBe(atEdge.main.left);
   });
 
+  it("show as many layouts as fit, scrolled to keep the selected one in sight", () => {
+    const many = Array.from({ length: 27 }, (_, at) => `layout-${at}`);
+    const long = menuItems(thread("worker"), many);
+    const boxes = menuBoxes(menu({ layouts: many, index: 1, sub: 26 }), long, {
+      columns: 80,
+      rows: 24,
+    });
+    expect(boxes.sub).toMatchObject({ top: 0, first: 5, selected: 21 });
+    expect(boxes.sub!.items).toHaveLength(22);
+    expect(boxes.sub!.items.at(-1)!.label).toBe("layout-26");
+    // A click on the last row shown hits the last layout.
+    expect(menuHit(boxes, boxes.sub!.left + 2, 23)).toEqual({ box: "sub", index: 26 });
+  });
+
   it("are hit by item, border, or not at all", () => {
     const boxes = menuBoxes(menu({ index: 1, sub: 0 }), items, { columns: 80, rows: 24 });
     // The menu's first item is on the row under its top border.
@@ -193,7 +207,7 @@ describe("the menu in regent tui", () => {
       yield* tui.renders("the question", () =>
         tui
           .lines()
-          .some((line) => line.includes("? Archive tui-design and every Thread below it?")),
+          .some((line) => line.includes("? Archive tui-design? It stops it and its children")),
       );
       // Keys other than y and n leave it asking.
       yield* tui.press("j");

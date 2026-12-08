@@ -11,7 +11,7 @@ Regent reads TOML files from its config directory, `~/.config/regent`. It reads 
 
 Each error names the file, the key, and the problem. Every file is optional.
 
-A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-outside-any-project) reads only `config.toml` and the global role files. With no project's `[defaults]`, give it a model with `--model` or a role's `model`. A role's `layout` there must be absolute or start with `~/`, since no project root anchors a relative path. Its [children](glossary.md#child) are always `shared`.
+A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-outside-any-project) reads only `config.toml` and the global role files. With no project's `[defaults]`, give it a model with `--model` or a role's `model`. A role's `layout` there must be absolute, start with `~/`, or name a [named layout](#named-layouts), since no project root anchors a relative path. Its [children](glossary.md#child) are always `shared`.
 
 ## `config.toml`
 
@@ -225,7 +225,7 @@ To see the request without attaching, run `regent attach <thread> --dry-run`. It
 - `tab`: a new tab, as without a layout.
 - `float`: a large floating layer over the window you asked from. Close the TUI to [detach](glossary.md#detach), as anywhere else.
 
-Name your own in `config.toml`'s `[layouts]` table, each written as a `layout` is, a path relative to the config directory. An entry named `tab` or `float` replaces that built-in.
+Name your own in `config.toml`'s `[layouts]` table, each written as a `layout` is: a script path, relative to the config directory, or an argv. An entry named `tab` or `float` replaces that built-in.
 
 ```toml
 [layouts]
