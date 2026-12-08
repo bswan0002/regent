@@ -196,9 +196,15 @@ describe("regent settle", () => {
     Effect.gen(function* () {
       const {
         parent,
+        parentProcess,
         asChild,
-        world: { dispatch },
+        world: { dispatch, drain },
       } = yield* setupFamily();
+      // The child's Reply woke the parent: let that turn end first.
+      yield* parentProcess.startTurn;
+      yield* parentProcess.endTurn("completed", "Read it.");
+      yield* parentProcess.handled;
+      yield* drain();
       expect(yield* dispatch("thread.settle", { from: asChild }, parent.id)).toMatchObject({
         outcome: "settled",
       });

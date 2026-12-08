@@ -502,6 +502,8 @@ export const setupFamily = (options: AttachSetupOptions = {}) =>
     yield* childProcess.startTurn;
     yield* childProcess.endTurn("completed", "Reviewed.");
     yield* childProcess.handled;
+    // The Reply reaches the parent through an effect: drain, so the family starts settled.
+    yield* world.drain();
     const agentOf = (process: typeof parentProcess) => ({
       threadId: process.spec.threadId,
       token: process.spec.env["REGENT_TOKEN"]!,
@@ -510,6 +512,7 @@ export const setupFamily = (options: AttachSetupOptions = {}) =>
     return {
       ...fixture,
       parent,
+      parentProcess,
       child: delegated.thread,
       asParent: agentOf(parentProcess),
       asChild: agentOf(childProcess),
