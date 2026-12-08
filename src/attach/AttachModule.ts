@@ -161,9 +161,13 @@ import {
   type LayoutExecutor,
   type LayoutFailed,
   type LayoutRequest,
+  namedLayout,
+  type NamedLayouts,
   NO_PROJECT_REX_SESSION,
+  type OpenLayout,
   projectFor,
   requestProject,
+  unknownLayout,
 } from "./Layout.ts";
 
 /** The headless process has exited for the attach: the headless module's yield reports it. */
@@ -212,6 +216,8 @@ const AttachRequested = eventDefinition("attach.requested", {
     focus: Schema.Boolean,
     here: Schema.Boolean,
     hook: Schema.optionalKey(HookPrincipal),
+    /** The named layout the attach asked for (`--layout`, #782), over the Thread's own. */
+    layout: Schema.optionalKey(Schema.String),
   }),
 });
 /** The headless start an attach waited for made the session: the handoff begins. */
@@ -692,13 +698,20 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
    * What the `attach-failed` item for a layout that failed or never started the TUI says. The
    * default layout's failure is Rex's, which `regent doctor` checks (#534).
    */
-  const layoutFailedItem = (thread: ThreadRow, reason: string) => {
+  const layoutFailedItem = (thread: ThreadRow, reason: string, asked: string | null) => {
     const project = projectOf(thread);
-    const own = project !== undefined && chosenLayout(thread, project).kind !== "default";
+    const chosen = project === undefined ? undefined : chooseLayout(thread, project, asked);
+    const kind = chosen === undefined || "refused" in chosen ? undefined : chosen.chosen.kind;
     const name = qualifiedName(thread);
+    const fix =
+      asked !== null
+        ? `Fix the layout named ${asked}, or leave out --layout`
+        : kind === "thread" || kind === "project" || kind === "named"
+          ? "Fix the Thread's layout (its role's or project's `layout`)"
+          : "Run `regent doctor` to check Rex";
     return {
       summary: `${name}'s TUI did not open: ${reason}.`,
-      hint: `${own ? "Fix the Thread's layout (its role's or project's `layout`)" : "Run `regent doctor` to check Rex"}, then run \`regent attach ${name}\` again. \`regent attach ${name} --here\` opens it in your terminal meanwhile.`,
+      hint: `${fix}, then run \`regent attach ${name}\` again. \`regent attach ${name} --here\` opens it in your terminal meanwhile.`,
     };
   };
 
@@ -711,7 +724,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     reason: string,
   ) =>
     attachFailed(commandId, now, row, {
-      ...layoutFailedItem(thread, reason),
+      ...layoutFailedItem(thread, reason, row.layout),
       replacedBecause: "The layout failed again.",
     });
 
@@ -733,14 +746,57 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     return newEvent(Decisions.SessionChanged, { sessionRef, previous: null });
   });
 
-  /** The layout an attach runs: a role's wins over the project's (#44, story 91). */
-  const chosenLayout = (thread: ThreadRow, project: Config.Project | null): ChosenLayout => {
+  /** The `[layouts]` table as `config.toml` holds it now: none while the file is invalid. */
+  const namedLayoutsNow = (): NamedLayouts => {
+    const settings = Config.load(options.configDir).settings;
+    return "problem" in settings ? {} : settings.layouts;
+  };
+
+  /**
+   * The layout an attach runs: one it names (`--layout`, #782), else a role's, which wins over the
+   * project's (#44, story 91). A name is read against `[layouts]` now, and refused when it names
+   * none.
+   */
+  const chooseLayout = (
+    thread: ThreadRow,
+    project: Config.Project | null,
+    asked: string | null,
+  ): { readonly chosen: ChosenLayout } | { readonly refused: string } => {
     const own = decodeLayout(thread.layout);
-    if (own !== undefined) return { kind: "thread", argv: own, role: thread.role };
-    if (project !== null && project.layout !== undefined) {
-      return { kind: "project", argv: project.layout, file: project.file };
+    const name = asked ?? (typeof own === "string" ? own : undefined);
+    if (name !== undefined) {
+      const layouts = namedLayoutsNow();
+      const named = namedLayout(name, layouts);
+      if (named === undefined) return { refused: unknownLayout(name, layouts) };
+      return {
+        chosen: {
+          kind: "named",
+          name,
+          ...(asked === null ? { from: "thread", role: thread.role } : { from: "attach" }),
+          ...(named.argv === undefined ? {} : { argv: named.argv }),
+        },
+      };
     }
-    return { kind: "default" };
+    if (own !== undefined && typeof own !== "string") {
+      return { chosen: { kind: "thread", argv: own, role: thread.role } };
+    }
+    if (project !== null && project.layout !== undefined) {
+      return { chosen: { kind: "project", argv: project.layout, file: project.file } };
+    }
+    return { chosen: { kind: "default" } };
+  };
+
+  /** What the executor runs for a chosen layout. */
+  const openLayout = (chosen: ChosenLayout): OpenLayout => {
+    switch (chosen.kind) {
+      case "default":
+        return undefined;
+      case "named":
+        return chosen.argv ?? (chosen.name === "float" ? "float" : undefined);
+      case "thread":
+      case "project":
+        return chosen.argv;
+    }
   };
 
   /** What the Thread's layout is told (ADR-0013). */
@@ -867,8 +923,17 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               "regent attach --here runs a TUI in the caller's terminal, so a hook cannot ask for it.",
             );
           }
+          if (payload.here === true && payload.layout !== undefined) {
+            return yield* reject(
+              "regent attach --here runs the TUI in the caller's terminal, so it opens no layout. Leave out --layout.",
+            );
+          }
           const thread = yield* attachTarget(threadId);
           const asked = yield* askFor(asker, payload);
+          if (payload.layout !== undefined) {
+            const chosen = chooseLayout(thread, projectOf(thread) ?? null, payload.layout);
+            if ("refused" in chosen) return yield* reject(chosen.refused);
+          }
           // The user's own attach puts a settled Thread back in play (#511); an agent's or a
           // hook's does not, as only the user's makes the TUI theirs. A refusal below undoes it.
           if (asked.requestedBy === "human") yield* stage(unsettle(thread, "attach"));
@@ -918,6 +983,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             ...asked,
             here: payload.here === true,
             ...(hook === undefined ? {} : { hook }),
+            ...(payload.layout === undefined ? {} : { layout: payload.layout }),
           };
           // The layout opens its pane at once, while the handoff waits (#501). `--here` opens none.
           const layoutNow = (attachId: string) =>
@@ -1425,13 +1491,14 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         return sql`
           INSERT INTO attachments (
             thread_id, attach_id, status, cut_turn_id, created_at, shared, requested_by, origin,
-            focus, here, hook, awaiting_session
+            focus, here, hook, awaiting_session, layout
           )
           VALUES (
             ${event.threadId!}, ${p.attachId}, ${shared ? "opening" : "handoff"}, ${p.cutTurnId},
             ${event.occurredAt}, ${shared ? 1 : 0}, ${p.requestedBy}, ${p.origin},
             ${p.focus ? 1 : 0}, ${p.here ? 1 : 0},
-            ${p.hook === undefined ? null : encodePrincipal(p.hook)}, ${p.awaitingSession ? 1 : 0}
+            ${p.hook === undefined ? null : encodePrincipal(p.hook)}, ${p.awaitingSession ? 1 : 0},
+            ${p.layout ?? null}
           )
         `.pipe(Effect.asVoid);
       }),
@@ -1556,7 +1623,9 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 `Project "${thread.project}" is no longer declared, so no layout could open the TUI`,
               );
             }
-            const layout = chosenLayout(thread, project);
+            const chosen = chooseLayout(thread, project, row.layout);
+            // `[layouts]` changed since the attach was asked.
+            if ("refused" in chosen) return abort(chosen.refused);
             const asked = {
               requestedBy: row.requested_by,
               origin: row.origin,
@@ -1568,7 +1637,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
                 Effect.andThen(
                   options.layout.open(
                     yield* layoutRequest(thread, project, asked),
-                    layout.kind === "default" ? undefined : layout.argv,
+                    openLayout(chosen.chosen),
                   ),
                 ),
               ),
@@ -1713,9 +1782,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               : projectOf(thread);
           if (project === undefined) return yield* reject(undeclared(thread));
           const again = current === undefined ? undefined : againOutcome(current, asked.focus);
+          const chosen = chooseLayout(thread, project, payload.layout ?? null);
+          if ("refused" in chosen) return yield* reject(chosen.refused);
           return {
             thread: qualifiedName(thread),
-            layout: chosenLayout(thread, project),
+            layout: chosen.chosen,
             request: yield* layoutRequest(thread, project, asked),
             ...(again === undefined
               ? {}
@@ -1789,7 +1860,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               const thread = (yield* threadById(threadId))!;
               return {
                 state: "failed",
-                ...layoutFailedItem(thread, row.layout_failed),
+                ...layoutFailedItem(thread, row.layout_failed, row.layout),
               } satisfies Outcome;
             }
             return Phase.opened(s) ? ({ state: "opened" } satisfies Outcome) : undefined;

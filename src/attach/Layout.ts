@@ -6,7 +6,8 @@
  *
  * A layout is a command (ADR-0013): a role's or project's `layout`, an argv or a script path. It
  * gets the layout request as JSON on stdin and must start `command` in some Rex block, in `cwd`.
- * Without one, the default layout opens a new Rex tab named after the Thread, right after the
+ * A layout may also be named (#782): `regent attach --layout <name>` or a role's `layout` names a
+ * `[layouts]` command or a built-in, `tab` (the default) or `float`. Without one, the default layout opens a new Rex tab named after the Thread, right after the
  * origin's tab when the origin is in the project's Rex session (#159), otherwise at the end of the
  * project's session, creating the session if it does not exist. A Thread outside any project has
  * no session of its own: its tab goes right after the origin's, in the origin's session, or with
@@ -53,12 +54,70 @@ export const requestProject = (project: Project | null): LayoutRequest["project"
 /** A user layout: an argv, a script path being a one-element argv. */
 export type LayoutCommand = ReadonlyArray<string>;
 
+/**
+ * The named layouts Regent has built in (#782): `tab` is the default layout, a new Rex tab named
+ * after the Thread; `float` a large floating layer over the origin's window, as peek opens. A
+ * `[layouts]` entry of the same name replaces one.
+ */
+export const BUILTIN_LAYOUTS = ["tab", "float"] as const;
+export type BuiltinLayout = (typeof BUILTIN_LAYOUTS)[number];
+
+/** What the executor opens: a user command, `float`, or undefined for the default, `tab`. */
+export type OpenLayout = LayoutCommand | "float" | undefined;
+
+/** The `[layouts]` table, name to argv (`DaemonSettings.layouts`). */
+export type NamedLayouts = Readonly<Record<string, LayoutCommand>>;
+
+/** A named layout: a `[layouts]` command, or a built-in. */
+export type NamedLayout =
+  | { readonly name: string; readonly argv: LayoutCommand }
+  | { readonly name: BuiltinLayout; readonly argv?: undefined };
+
+const isBuiltin = (name: string): name is BuiltinLayout =>
+  (BUILTIN_LAYOUTS as ReadonlyArray<string>).includes(name);
+
+/** Every layout name: the built-ins, then the `[layouts]` table's in its order. */
+export const layoutNames = (layouts: NamedLayouts): ReadonlyArray<string> => [
+  ...BUILTIN_LAYOUTS,
+  ...Object.keys(layouts).filter((name) => !isBuiltin(name)),
+];
+
+/** The layout a name names, a `[layouts]` entry before a built-in, or undefined for none. */
+export const namedLayout = (name: string, layouts: NamedLayouts): NamedLayout | undefined => {
+  const argv = Object.hasOwn(layouts, name) ? layouts[name] : undefined;
+  if (argv !== undefined) return { name, argv };
+  return isBuiltin(name) ? { name } : undefined;
+};
+
+/** Why a name names no layout, listing those that are. */
+export const unknownLayout = (name: string, layouts: NamedLayouts): string =>
+  `No layout is named "${name}". The layouts are ${layoutNames(layouts).join(", ")}; config.toml's [layouts] names more.`;
+
+/**
+ * Whether a `layout` as written names a layout rather than a script: a bare word, with no `/` and
+ * no leading `~`, that names one.
+ */
+export const isLayoutName = (
+  value: string | ReadonlyArray<string>,
+  layouts: NamedLayouts,
+): value is string =>
+  typeof value === "string" &&
+  !value.includes("/") &&
+  !value.startsWith("~") &&
+  namedLayout(value, layouts) !== undefined;
+
+/** A Thread's own layout: its role's command, or the name of a layout, read at each attach. */
+export type ThreadLayout = LayoutCommand | string;
+
 const decodeStoredLayout = Schema.decodeUnknownSync(
-  Schema.fromJsonString(Schema.Array(Schema.String)),
+  Schema.fromJsonString(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
 );
 
-/** A Thread's stored layout (`threads.layout`, a JSON argv), or undefined for none. */
-export const decodeLayout = (stored: string | null): LayoutCommand | undefined =>
+/**
+ * A Thread's stored layout (`threads.layout`: a JSON argv, or a JSON string naming a layout), or
+ * undefined for none.
+ */
+export const decodeLayout = (stored: string | null): ThreadLayout | undefined =>
   stored === null ? undefined : decodeStoredLayout(stored);
 
 /** @public Part of the `LayoutExecutor` port, so fakes can name it. */
@@ -97,13 +156,10 @@ export interface PeekRequest extends Pick<
 
 export interface LayoutExecutor {
   /**
-   * Runs the layout to its exit. `layout`: the Thread's role's or project's layout, or undefined
-   * for the default.
+   * Runs the layout to its exit. `layout`: a layout command, `float` for a large floating layer
+   * over the origin's window, or undefined for the default, a new tab.
    */
-  readonly open: (
-    request: LayoutRequest,
-    layout: LayoutCommand | undefined,
-  ) => Effect.Effect<void, LayoutFailed>;
+  readonly open: (request: LayoutRequest, layout: OpenLayout) => Effect.Effect<void, LayoutFailed>;
   /**
    * Focuses the Rex block an attached Thread's TUI runs in, and has the Rex apps attached to the
    * origin's session show it.
@@ -144,7 +200,7 @@ const REX_NOT_FOUND = 3;
  * block: an old Rex also exits 3, "not found", for a block ID it will not take as a session (#755).
  */
 const noOpenBlock = (block: string) => `no open block has ID ${JSON.stringify(block)}`;
-/** Peek's floating layer, as `[x, y, w, h]` fractions of its window. */
+/** Peek's floating layer, and the `float` layout's, as `[x, y, w, h]` fractions of its window. */
 const PEEK_BOUNDS = [0.05, 0.05, 0.9, 0.9];
 const OUTPUT_TAIL_CHARS = 2_000;
 /** `rex block inspect --json` prints its block's API, about 100 KB. */
@@ -417,8 +473,49 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
           : Effect.void,
       ),
     );
+  /**
+   * Starts `command` in a large floating layer over the window of the block `block`, which Rex
+   * closes when the command exits.
+   */
+  const floatOver = Effect.fn("RexLayout.floatOver")(function* (
+    block: string,
+    label: string,
+    command: ReadonlyArray<string>,
+    cwd: string,
+    focus: boolean,
+  ) {
+    const place = yield* placeOf(block);
+    const input = yield* encodeJson({
+      window_id: place.block.window_id,
+      bounds: PEEK_BOUNDS,
+      layout: {
+        block: {
+          flavor: "com.superlogical.terminal.shell",
+          label,
+          options: { command, cwd, shell: "none" },
+        },
+      },
+      focus,
+    }).pipe(Effect.orDie);
+    yield* run(rex, ["api", "call", "-s", block, "session.new_layer", "-"], input);
+  });
   return {
     open: Effect.fn("RexLayout.open")(function* (request, layout) {
+      if (layout === "float") {
+        if (request.origin === null) {
+          return yield* new LayoutFailed({
+            detail:
+              "The float layout floats over the Rex block the attach was asked from, and this attach names none. Attach from a Rex terminal, or pass --rex-block.",
+          });
+        }
+        return yield* floatOver(
+          request.origin.block,
+          request.thread.name,
+          request.command,
+          request.cwd,
+          request.focus,
+        );
+      }
       if (layout !== undefined) return yield* runCommand(layout, request);
       const place = request.origin === null ? undefined : yield* originPlace(request.origin.block);
       // Outside any project, the origin's own session holds the tab.
@@ -504,21 +601,13 @@ export const makeRexLayout = (options: RexLayoutOptions = {}): LayoutExecutor =>
       if (request.origin === null) {
         return yield* new LayoutFailed({ detail: "Peek has no Rex block to float over." });
       }
-      const { block } = request.origin;
-      const place = yield* placeOf(block);
-      const input = yield* encodeJson({
-        window_id: place.block.window_id,
-        bounds: PEEK_BOUNDS,
-        layout: {
-          block: {
-            flavor: "com.superlogical.terminal.shell",
-            label: `peek ${request.thread.name}`,
-            options: { command: request.command, cwd: request.cwd, shell: "none" },
-          },
-        },
-        focus: true,
-      }).pipe(Effect.orDie);
-      yield* run(rex, ["api", "call", "-s", block, "session.new_layer", "-"], input);
+      yield* floatOver(
+        request.origin.block,
+        `peek ${request.thread.name}`,
+        request.command,
+        request.cwd,
+        true,
+      );
     }),
   };
 };

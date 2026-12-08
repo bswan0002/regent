@@ -155,6 +155,105 @@ describe("the layout request", () => {
   );
 });
 
+describe("a named layout (#782)", () => {
+  it.effect("opens one attach through --layout: float, tab, or a [layouts] entry", () =>
+    Effect.gen(function* () {
+      const {
+        idleThread,
+        here,
+        world: { layout, verbs, drain },
+      } = yield* setupAttach({
+        config: `[layouts]\nside = ["rex-side", "--right"]\n`,
+        projectKeys: `layout = ["rex-project"]\n`,
+      });
+      const { thread } = yield* idleThread;
+      const attachThrough = (name: string, count: number) =>
+        Effect.gen(function* () {
+          yield* verbs.human.attach({ thread: { ref: thread.id }, layout: name });
+          yield* layout.opened(count);
+          const wrapper = here(thread.id);
+          yield* wrapper.ready(`block:${name}`);
+          yield* wrapper.started;
+          yield* wrapper.exited();
+          yield* drain();
+          return layout.opens[count - 1]!.layout;
+        });
+      expect(yield* attachThrough("float", 1)).toBe("float");
+      // tab is the default layout, over the project's own.
+      expect(yield* attachThrough("tab", 2)).toBeUndefined();
+      expect(yield* attachThrough("side", 3)).toEqual(["rex-side", "--right"]);
+      // Without --layout, the project's layout again.
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
+      yield* layout.opened(4);
+      expect(layout.opens[3]!.layout).toEqual(["rex-project"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("lets a [layouts] entry replace a built-in of its name", () =>
+    Effect.gen(function* () {
+      const {
+        idleThread,
+        world: { layout, verbs },
+      } = yield* setupAttach({ config: `[layouts]\nfloat = ["my-float"]\n` });
+      const { thread } = yield* idleThread;
+      yield* verbs.human.attach({ thread: { ref: thread.id }, layout: "float" });
+      yield* layout.opened(1);
+      expect(layout.opens[0]!.layout).toEqual(["my-float"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a name that names no layout, listing those that do, and --here with one", () =>
+    Effect.gen(function* () {
+      const {
+        idleThread,
+        world: { layout, verbs, drain },
+      } = yield* setupAttach({ config: `[layouts]\nside = ["rex-side"]\n` });
+      const { thread } = yield* idleThread;
+      const unknown = yield* Effect.flip(
+        verbs.human.attach({ thread: { ref: thread.id }, layout: "sidecar" }),
+      );
+      expect(unknown.message).toContain(
+        'No layout is named "sidecar". The layouts are tab, float, side',
+      );
+      const withHere = yield* Effect.flip(
+        verbs.human.attach({ thread: { ref: thread.id }, layout: "float", here: true }),
+      );
+      expect(withHere.message).toContain("Leave out --layout");
+      yield* drain();
+      expect(layout.opens).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("lets a role's layout name one, read at each attach", () =>
+    Effect.gen(function* () {
+      const {
+        fake,
+        world: { layout, regent, verbs, drain, query },
+      } = yield* setupAttach({ projectToml: `[roles.floater]\nlayout = "float"\n` });
+      const thread = (yield* verbs.human.create({ where: { project: "alpha" }, role: "floater" }))
+        .thread;
+      yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
+      yield* drain();
+      yield* fake.latest.startTurn;
+      yield* fake.latest.endTurn("completed", "Done.");
+      yield* fake.latest.handled;
+      expect((yield* regent.show(thread.id)).layout).toBe("float");
+      expect((yield* query("attach.dry-run", { threadId: thread.id })).layout).toEqual({
+        kind: "named",
+        name: "float",
+        from: "thread",
+        role: "floater",
+      });
+      expect(
+        (yield* query("attach.dry-run", { threadId: thread.id, layout: "tab" })).layout,
+      ).toEqual({ kind: "named", name: "tab", from: "attach" });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
+      yield* layout.opened(1);
+      expect(layout.opens[0]!.layout).toBe("float");
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("the default layout", () => {
   /**
    * An attach fixture whose fake layout runs the real default layout against a fake `rex`.

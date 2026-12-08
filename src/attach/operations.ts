@@ -127,6 +127,11 @@ const AttachAsk = {
   focus: Schema.optionalKey(Schema.Boolean),
   /** An agent's credentials, when an agent asks (`../adapters/agentIdentity.ts`). */
   from: Schema.optionalKey(AgentCredentials),
+  /**
+   * `regent attach --layout` (#782): the named layout this attach opens the TUI through, a
+   * `[layouts]` entry or a built-in, over the Thread's own and its project's.
+   */
+  layout: Schema.optionalKey(Schema.String),
 };
 export type AttachAsk = Schema.Struct<typeof AttachAsk>["Type"];
 
@@ -166,9 +171,22 @@ export const ThreadDetach = commandOperation(THREAD_DETACH, {
   result: DetachRequestResult,
 });
 
-/** Which layout an attach runs: the Thread's own (set from its role), its project's, or the default. */
+/**
+ * Which layout an attach runs: one it names, the Thread's own (set from its role), its project's,
+ * or the default. A named one is `named`, with where it was named.
+ */
 export const ChosenLayout = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("default") }),
+  Schema.Struct({
+    kind: Schema.Literal("named"),
+    name: Schema.String,
+    /** `attach`: `--layout`. `thread`: the Thread's own layout, from its role. */
+    from: Schema.Literals(["attach", "thread"]),
+    /** The Thread's role, when the Thread's own layout names it. */
+    role: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    /** Its `[layouts]` command; absent for a built-in. */
+    argv: Schema.optionalKey(Schema.Array(Schema.String)),
+  }),
   Schema.Struct({
     kind: Schema.Literal("thread"),
     argv: Schema.Array(Schema.String),

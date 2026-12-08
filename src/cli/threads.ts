@@ -166,6 +166,13 @@ const hereFlag = Flag.Boolean("here").pipe(
   Flag.withDefault(false),
 );
 
+const layoutFlag = Flag.String("layout").pipe(
+  Flag.withDescription(
+    "Open the TUI through this named layout for this attach, instead of the Thread's own or its project's: tab, a new Rex tab beside the origin's; float, a large floating layer over the origin's window; or a name from config.toml's [layouts], which may replace either. Not with --here. Defaults to the Thread's layout.",
+  ),
+  Flag.optional,
+);
+
 const dryRunFlag = Flag.Boolean("dry-run").pipe(
   Flag.withDescription(
     "Print the layout request an attach would send now, origin included, and the layout that would get it, without attaching. Off by default.",
@@ -184,6 +191,13 @@ const originOf = (rexBlock: Option.Option<string>) =>
 class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAttach", {}) {
   override get message(): string {
     return "--here opens the new Thread's TUI in this terminal, so it needs --attach.";
+  }
+}
+
+/** `--layout` without `--attach` on `regent new`. */
+class LayoutNeedsAttach extends Schema.TaggedError<LayoutNeedsAttach>()("LayoutNeedsAttach", {}) {
+  override get message(): string {
+    return "--layout names the layout --attach opens the new Thread's TUI through, so it needs --attach.";
   }
 }
 
@@ -325,12 +339,24 @@ const refuseHereInHookShell = (here: boolean) =>
       )
     : Effect.void;
 
-/** `regent new`'s `--here`: it needs `--attach`, and a shell that is not a hook's. */
+/**
+ * `regent new`'s `--here`: it needs `--attach`, and a shell that is not a hook's. `--layout` needs
+ * `--attach` too.
+ */
 const checkHere = (
   here: boolean,
   attach: boolean,
-): Effect.Effect<void, HereNeedsAttach | ShellRefused | LayoutFailed | RexTooOld, CliHost> =>
-  here && !attach ? Effect.fail(new HereNeedsAttach()) : refuseHereInHookShell(here);
+  layout: boolean,
+): Effect.Effect<
+  void,
+  HereNeedsAttach | LayoutNeedsAttach | ShellRefused | LayoutFailed | RexTooOld,
+  CliHost
+> =>
+  here && !attach
+    ? Effect.fail(new HereNeedsAttach())
+    : layout && !attach
+      ? Effect.fail(new LayoutNeedsAttach())
+      : refuseHereInHookShell(here);
 
 /**
  * Runs the TUI of an attach asked for `--here` in this terminal until it exits, or reports that
@@ -578,6 +604,7 @@ const newCommand = Command.make("new", {
     Flag.withDefault(false),
   ),
   here: hereFlag,
+  layout: layoutFlag,
   rexBlock: rexBlockFlag,
   json: jsonFlag,
 }).pipe(
@@ -586,54 +613,64 @@ const newCommand = Command.make("new", {
   ),
   Command.withHandler((flags) =>
     // An agent's shell creates as that agent, the Thread's recorded creator (ADR-0020).
-    Effect.flatMap(checkHere(flags.here, flags.attach).pipe(Effect.andThen(shellVerbs)), (verbs) =>
-      Effect.gen(function* () {
-        const message = Option.isSome(flags.message)
-          ? yield* textOrStdin(flags.message.value, "The Message")
-          : undefined;
-        const origin = yield* originOf(flags.rexBlock);
-        // Its connection closes before `--here` runs the TUI on one of its own.
-        const { thread, sent, attached } = yield* Effect.scoped(
-          verbs.create({
-            where: yield* scopeOf(flags.project),
-            name: Option.getOrUndefined(flags.name),
-            harness: Option.getOrUndefined(flags.harness),
-            model: Option.getOrUndefined(flags.model),
-            permissionMode: Option.getOrUndefined(flags.permissionMode),
-            role: Option.getOrUndefined(flags.role),
-            isolation: Option.getOrUndefined(flags.isolation),
-            branch: Option.getOrUndefined(flags.branch),
-            message,
-            attach: flags.attach ? { origin, ...(flags.here ? { here: true } : {}) } : undefined,
-          }),
-        );
-        if (flags.json) {
-          yield* printJson({
-            ...thread,
-            ...(sent === undefined ? {} : { sent }),
-            ...(attached === undefined ? {} : { attach: attached }),
-          });
-          if (attached !== undefined && flags.here) {
-            yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, true));
-          } else if (attached !== undefined) {
-            // The Thread exists whatever its layout does, so it is printed first.
-            yield* awaitLayout(thread.id, attached);
+    Effect.flatMap(
+      checkHere(flags.here, flags.attach, Option.isSome(flags.layout)).pipe(
+        Effect.andThen(shellVerbs),
+      ),
+      (verbs) =>
+        Effect.gen(function* () {
+          const message = Option.isSome(flags.message)
+            ? yield* textOrStdin(flags.message.value, "The Message")
+            : undefined;
+          const origin = yield* originOf(flags.rexBlock);
+          // Its connection closes before `--here` runs the TUI on one of its own.
+          const { thread, sent, attached } = yield* Effect.scoped(
+            verbs.create({
+              where: yield* scopeOf(flags.project),
+              name: Option.getOrUndefined(flags.name),
+              harness: Option.getOrUndefined(flags.harness),
+              model: Option.getOrUndefined(flags.model),
+              permissionMode: Option.getOrUndefined(flags.permissionMode),
+              role: Option.getOrUndefined(flags.role),
+              isolation: Option.getOrUndefined(flags.isolation),
+              branch: Option.getOrUndefined(flags.branch),
+              message,
+              attach: flags.attach
+                ? {
+                    origin,
+                    ...(flags.here ? { here: true } : {}),
+                    layout: Option.getOrUndefined(flags.layout),
+                  }
+                : undefined,
+            }),
+          );
+          if (flags.json) {
+            yield* printJson({
+              ...thread,
+              ...(sent === undefined ? {} : { sent }),
+              ...(attached === undefined ? {} : { attach: attached }),
+            });
+            if (attached !== undefined && flags.here) {
+              yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, true));
+            } else if (attached !== undefined) {
+              // The Thread exists whatever its layout does, so it is printed first.
+              yield* awaitLayout(thread.id, attached);
+            }
+            return;
           }
-          return;
-        }
-        yield* Console.log(
-          `Created Thread ${qualifiedName(thread)} (${thread.id}) from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
-        );
-        for (const line of workspaceLines(thread)) yield* Console.log(line);
-        if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
-        if (attached !== undefined && flags.here) {
-          return yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, false));
-        }
-        if (attached !== undefined) {
-          yield* awaitLayout(thread.id, attached);
-          yield* Console.log(describeAttach(attached));
-        }
-      }),
+          yield* Console.log(
+            `Created Thread ${qualifiedName(thread)} (${thread.id}) from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
+          );
+          for (const line of workspaceLines(thread)) yield* Console.log(line);
+          if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
+          if (attached !== undefined && flags.here) {
+            return yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, false));
+          }
+          if (attached !== undefined) {
+            yield* awaitLayout(thread.id, attached);
+            yield* Console.log(describeAttach(attached));
+          }
+        }),
     ),
   ),
 );
@@ -827,7 +864,11 @@ const showCommand = Command.make("show", {
             `  model            ${modelLabel(thread.model, thread.harness)}`,
             `  Permission mode  ${thread.permissionMode}`,
             ...(thread.role === null ? [] : [`  Role             ${thread.role}`]),
-            ...(thread.layout === null ? [] : [`  Layout           ${thread.layout.join(" ")}`]),
+            ...(thread.layout === null
+              ? []
+              : [
+                  `  Layout           ${typeof thread.layout === "string" ? thread.layout : thread.layout.join(" ")}`,
+                ]),
             `  cwd              ${thread.cwd}`,
             // The branch is the Thread's name (ADR-0019), so it is shown only when not (#780).
             ...(thread.workspace.provider === "shared" ||
@@ -1262,6 +1303,19 @@ const describeLayout = (layout: ChosenLayout): string => {
       return `Layout: ${layout.argv.join(" ")}, the Thread's own${layout.role === null ? "" : `, from role ${layout.role}`}.`;
     case "project":
       return `Layout: ${layout.argv.join(" ")}, from ${layout.file}.`;
+    case "named": {
+      const what =
+        layout.argv !== undefined
+          ? `${layout.argv.join(" ")}, from config.toml's [layouts]`
+          : layout.name === "float"
+            ? "Regent's built-in floating layer over the origin's window"
+            : "Regent's built-in default, a new Rex tab beside the origin's";
+      const where =
+        layout.from === "attach"
+          ? "named by --layout"
+          : `named by the Thread's own layout${layout.role === undefined || layout.role === null ? "" : `, from role ${layout.role}`}`;
+      return `Layout: ${layout.name} (${what}), ${where}.`;
+    }
   }
 };
 
@@ -1287,6 +1341,7 @@ const describeDryRun = (dryRun: typeof AttachDryRun.result.Type): string => {
 const attachCommand = Command.make("attach", {
   thread: threadArgument,
   here: hereFlag,
+  layout: layoutFlag,
   dryRun: dryRunFlag,
   rexBlock: rexBlockFlag,
   focus: Flag.Boolean("focus").pipe(
@@ -1309,18 +1364,21 @@ const attachCommand = Command.make("attach", {
           const thread = yield* threadRef(flags.thread, flags.project);
           const origin = yield* originOf(flags.rexBlock);
           const focus = Option.getOrUndefined(flags.focus);
+          const layout = Option.getOrUndefined(flags.layout);
           if (flags.dryRun) {
-            const { dryRun } = yield* asCommand(verbs.attachDryRun({ thread, origin, focus }));
+            const { dryRun } = yield* asCommand(
+              verbs.attachDryRun({ thread, origin, focus, layout }),
+            );
             return yield* flags.json ? printJson(dryRun) : Console.log(describeDryRun(dryRun));
           }
           if (flags.here) {
             const { thread: target, attached } = yield* asCommand(
-              verbs.attach({ thread, origin, here: true }),
+              verbs.attach({ thread, origin, here: true, layout }),
             );
             return yield* withDaemon((daemon) => runHere(daemon, target.id, attached, flags.json));
           }
           const { thread: target, attached } = yield* asCommand(
-            verbs.attach({ thread, origin, focus }),
+            verbs.attach({ thread, origin, focus, layout }),
           );
           yield* refuseClosedBlock(attached);
           yield* awaitLayout(target.id, attached);

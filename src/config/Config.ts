@@ -67,6 +67,7 @@ const SettingsFile = Schema.Struct({
   headless_idle_timeout_seconds: Schema.optionalKey(NonNegativeInt),
   hooks: Schema.optionalKey(Schema.Unknown),
   peek_layout: Schema.optionalKey(LayoutValue),
+  layouts: Schema.optionalKey(Schema.Record(NonEmptyString, LayoutValue)),
   max_delegate_depth: Schema.optionalKey(PositiveInt),
   max_live_children: Schema.optionalKey(PositiveInt),
   question_attention_after_seconds: Schema.optionalKey(PositiveInt),
@@ -89,6 +90,11 @@ export interface DaemonSettings {
   readonly hooks: unknown;
   /** The command that places peek for `regent tui` (#164), or undefined for a floating layer. */
   readonly peekLayout: ReadonlyArray<string> | undefined;
+  /**
+   * The `[layouts]` table (#782): named layout commands, as argvs, which `regent attach --layout`
+   * and a role's `layout` name. An entry named `tab` or `float` replaces that built-in layout.
+   */
+  readonly layouts: Readonly<Record<string, ReadonlyArray<string>>>;
   /** Delegation limits, unless a project sets its own (#44, "delegation limits"). */
   readonly limits: DelegationLimits;
   /** How long a question waits unanswered before it becomes an attention item. */
@@ -124,6 +130,7 @@ export const DEFAULT_SETTINGS: DaemonSettings = {
   headlessIdleTimeoutSeconds: 120,
   hooks: undefined,
   peekLayout: undefined,
+  layouts: {},
   limits: { maxDelegateDepth: 4, maxLiveChildren: 8 },
   questionAttentionAfterSeconds: 600,
   requestAttentionAfterSeconds: 1800,
@@ -364,6 +371,12 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
       decoded.value.peek_layout === undefined
         ? undefined
         : commandArgv(decoded.value.peek_layout, configDir),
+    layouts: Object.fromEntries(
+      Object.entries(decoded.value.layouts ?? {}).map(([name, value]) => [
+        name,
+        commandArgv(value, configDir),
+      ]),
+    ),
     limits: {
       maxDelegateDepth:
         decoded.value.max_delegate_depth ?? DEFAULT_SETTINGS.limits.maxDelegateDepth,
