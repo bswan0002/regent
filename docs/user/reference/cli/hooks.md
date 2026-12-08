@@ -38,7 +38,6 @@ regent hooks test [flags] <event> <thread>
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

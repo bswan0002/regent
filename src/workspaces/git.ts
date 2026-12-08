@@ -67,6 +67,25 @@ export const gitRead = (cwd: string, args: ReadonlyArray<string>): string | unde
 };
 
 /**
+ * Runs git for a decider that must change a ref before it commits (#780): undefined when it
+ * succeeds, else git's stderr. Quick ref updates only, as `gitRead`'s reads are.
+ */
+export const gitChange = (cwd: string, args: ReadonlyArray<string>): string | undefined => {
+  try {
+    NodeChildProcess.execFileSync("git", ["-C", cwd, ...args], {
+      encoding: "utf8",
+      env: cleanEnv(),
+      stdio: ["ignore", "ignore", "pipe"],
+      timeout: 30_000,
+    });
+    return undefined;
+  } catch (error) {
+    const stderr = (error as { readonly stderr?: unknown }).stderr;
+    return tail(typeof stderr === "string" && stderr.trim() !== "" ? stderr : String(error));
+  }
+};
+
+/**
  * git's exit status and raw stdout, given `input` on stdin, or undefined when git could not run
  * to an exit (not found, killed, timed out). Bytes, not text: a diff need not be UTF-8.
  */

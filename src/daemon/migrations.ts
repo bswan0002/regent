@@ -1096,6 +1096,15 @@ const requestRecipients = Effect.gen(function* () {
   yield* sql`UPDATE requests SET recipients = json_array(requester)`;
 });
 
+/**
+ * Whether Regent made a Thread's workspace branch (#780): `regent rename` renames only such a branch,
+ * never one `--branch` checked out. Unknown for a Thread from before, so its branch keeps its name.
+ */
+const workspaceBranchMade = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads ADD COLUMN workspace_branch_made INTEGER NOT NULL DEFAULT 0`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1137,4 +1146,5 @@ export const migrations = {
   "38_workspace_branch_created": workspaceBranchCreated,
   "39_drop_workspace_branch_created": dropWorkspaceBranchCreated,
   "40_request_recipients": requestRecipients,
+  "41_workspace_branch_made": workspaceBranchMade,
 };

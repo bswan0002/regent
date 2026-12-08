@@ -19,7 +19,6 @@ regent detach [flags] <thread>
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--force` |  | From a hook or an agent's shell: close the TUI even when the human opened it or typed in it. Without it, a hook's or an agent's detach of such a TUI leaves it open and exits with code 2. Off by default. |
-| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

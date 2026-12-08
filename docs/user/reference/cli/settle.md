@@ -19,7 +19,6 @@ regent settle [flags] <thread>
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--if-idle` |  | If the Thread has work outstanding, change nothing, say why, and exit with code 2 instead of failing. Off by default. |
-| `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).
