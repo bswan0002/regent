@@ -7,7 +7,7 @@ So Regent drops every rule that limited an agent's reach. ADR-0018 listed three,
 - Human-only commands: `approve`, `deny`, `set`, `budget --reset`, `cancel`, `daemon stop` and `restart`, `attach --here`, `wait`, `tui`, `init`, `project add`, `rename` and `rm`, and `workspace rm`. The Daemon no longer takes some commands only from the CLI.
 - The descendant scope: an agent may rename, archive, unarchive, settle, unsettle, attach, detach, and stop any Thread, not only its descendants, and an attach no longer needs the agent to be attached itself. An attached agent's attach still opens beside its own block.
 - The permission cap: a Thread an agent creates gets the mode its role, flags, or Project say, as the user's does, even one broader than the agent's.
-- An agent answers any question, reads any Request, and cancels any Thread's wait.
+- An agent answers any question, reads and lists any Request, cancels any Thread's wait, and interrupts a Thread that waits for an approval.
 
 What stays is what guards against accidents, whoever runs the command: a TUI the user typed in lately, or opened, is not closed without `--force` (#566); delegation limits count every agent's Threads (#600); a Thread does not stop itself or answer its own question. A role's `overridable` list stays too: it is the user's own config, not Regent's rule. Hooks keep their limits (ADR-0015): a hook still may not answer for the user or lift a guardrail, and a Thread a hook creates is still capped by the Thread whose event ran it.
 
