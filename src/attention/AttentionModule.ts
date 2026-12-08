@@ -5,7 +5,8 @@
  * `human` is a real sender and recipient (#1, story 61): a Thread's Message to `human` is stored in
  * the user's inbox and opens an attention item at once, so an agent never sees the user as offline (the
  * relay spike's defect). The item resolves when the user reads the Message with `regent inbox`, or
- * when they send that Thread a Message, which answers it.
+ * when they send that Thread a Message, which answers it, or when their attach opens that Thread's
+ * TUI (#784).
  *
  * t3code's nearest counterpart is `send_to_user` (`apps/server/src/mcp/toolkits/message/tools.ts`,
  * commit 73c1866), which shows the user a message in the caller's own thread. regent has no chat

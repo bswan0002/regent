@@ -5,7 +5,6 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HumanReceive } from "../src/attention/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 
@@ -13,32 +12,11 @@ type Fixture = Effect.Success<ReturnType<typeof setupAttach>>;
 
 /** The process's Thread sends the user a Message, as its adapter does. */
 const tellHuman = (fixture: Fixture, process: FakeProcess, body: string) =>
-  fixture.world.dispatch(
-    HumanReceive,
-    {
-      from: {
-        threadId: process.spec.threadId,
-        token: process.spec.env["REGENT_TOKEN"]!,
-        session: process.sessionRef,
-      },
-      body,
-    },
-    process.spec.threadId,
-  );
+  fixture.world.verbs.of(process).messageHuman({ body });
 
 /** The opener's Thread attaches `threadId`, as `regent attach` from an agent's shell does. */
 const agentAttach = (fixture: Fixture, opener: FakeProcess, threadId: string) =>
-  fixture.world.dispatch(
-    "thread.attach",
-    {
-      from: {
-        threadId: opener.spec.threadId,
-        token: opener.spec.env["REGENT_TOKEN"]!,
-        session: opener.sessionRef,
-      },
-    },
-    threadId,
-  );
+  fixture.world.verbs.of(opener).attach({ thread: { ref: threadId } });
 
 const unreadBodies = (fixture: Fixture) =>
   fixture.world

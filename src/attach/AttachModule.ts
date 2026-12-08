@@ -1357,14 +1357,13 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             "Its TUI opened.",
           );
           // The user's own attach reads what the Thread sent them, now that its TUI is open (#784).
-          if (row.requested_by === "human") {
-            failureResolved.push(...(yield* readMessagesFrom(sql, row.thread_id)));
-          }
+          const read =
+            row.requested_by === "human" ? yield* readMessagesFrom(sql, row.thread_id) : [];
           // A shared attach has no adapter of its own to wait for: the headless process keeps
           // delivering.
           const watch = watchEffect(row.attach_id);
           if (row.shared === 1) {
-            yield* stage([running, ...failureResolved]);
+            yield* stage([running, ...failureResolved, ...read]);
             return { effects: [watch] };
           }
           yield* stage([
@@ -1375,6 +1374,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             }),
             running,
             ...failureResolved,
+            ...read,
           ]);
           // The adapter can register before the start is recorded. This is the attach's first
           // go-live, so nothing is under way.

@@ -718,14 +718,14 @@ The Daemon already has every operation. The Inbox needs no Daemon change:
 | ------------------------- | ------------------------------------------------------------------------ |
 | Items and count           | The `fleet` stream, already followed                                     |
 | Message bodies            | `HumanInbox`, queried when the view opens and when the item list changes |
-| Mark read                 | `HumanInboxRead`                                                         |
+| Mark read                 | `HumanInboxRead`; opening a Thread reads its Messages in the Daemon      |
 | Approval details          | `ApprovalGet`                                                            |
 | Allow or deny             | `ApprovalAnswer`                                                         |
 | Answer a question         | `QuestionAnswer`                                                         |
 | Reply or message a Thread | `MessageSend`                                                            |
 | Reset a Wake budget       | `WakeBudgetReset`                                                        |
 
-These are answers only you can give. The TUI sends each one only when you press its key on a selected item. It still never stops or archives a Thread, and never sends a Message by itself. This reverses spec #156's read-only rule for these actions only (decision 6).
+These are answers only you can give. The TUI sends each one only when you press its key on a selected item. Opening a Thread also marks read what it sent you (#784). It still never stops or archives a Thread, and never sends a Message by itself. This reverses spec #156's read-only rule for these actions only (decision 6).
 
 **Inbox at 140 columns, an approval selected**
 
