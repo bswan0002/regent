@@ -257,8 +257,9 @@ export interface DelegateInput extends DelegateTargetInput {
   /**
    * The child's parent, in any project. Omitted: an agent is the parent, and the user's or a hook's
    * child has none. An agent finds a bare name in its own project unless `where` names one (#226).
+   * `human`: no parent Thread, and the Reply goes to the human's inbox, whoever delegates (#761).
    */
-  readonly parent?: ThreadReference | undefined;
+  readonly parent?: ThreadReference | "human" | undefined;
   /** Several targets as one batch; the fields above are every target's defaults. */
   readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
   readonly wake?: string | undefined;
@@ -808,17 +809,20 @@ export const make = <E = never, R = never>(
     const { from, client } = yield* reach(undefined);
     // An agent's outcome is read against its home project: learn it before anything is created.
     if (speaker.kind === "agent") yield* homeOf(client, speaker.threadId);
+    const toHuman = parent === "human";
     const parentId =
-      parent !== undefined
-        ? (yield* resolve(client, parent, parent.where?.project === undefined).pipe(
-            Effect.mapError((error) => new ParentUnresolved({ reference: parent.ref, error })),
-          )).id
-        : speaker.kind === "agent"
-          ? speaker.threadId
-          : undefined;
+      parent === "human"
+        ? undefined
+        : parent !== undefined
+          ? (yield* resolve(client, parent, parent.where?.project === undefined).pipe(
+              Effect.mapError((error) => new ParentUnresolved({ reference: parent.ref, error })),
+            )).id
+          : speaker.kind === "agent"
+            ? speaker.threadId
+            : undefined;
     const started = yield* client.dispatch(
       ThreadDelegate,
-      delegatePayload({ ...defaults, where, targets, wake, ...from }),
+      delegatePayload({ ...defaults, where, targets, wake, toHuman, ...from }),
       { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
     );
     // An isolated workspace is made after the delegate commits: wait for it, on a connection

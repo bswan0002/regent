@@ -4,7 +4,7 @@ Threads hand each other work. To delegate is to create a new Thread with only it
 
 ## Delegate creates a child Thread
 
-The new Thread is a child, and the Thread it reports to is its parent. Agents delegate with a tool Regent gives them, and you with `regent delegate`.
+The new Thread is a child, and the Thread it reports to is its parent. A child with no parent reports to you. Agents delegate with a tool Regent gives them, and you with `regent delegate`.
 
 - The child starts from a [role](./roles.md), which sets its [harness](../reference/glossary.md#harness), model, and [permission mode](../reference/glossary.md#permission-mode).
 - The child shares its parent's workspace or gets an isolated one. See [projects and workspaces](./projects-and-workspaces.md).
@@ -17,6 +17,8 @@ The new Thread is a child, and the Thread it reports to is its parent. Agents de
 A delegate can name any live Thread, in any [project](../reference/glossary.md#project), as the child's parent. The child is created in the parent's project, under its [roles](../reference/glossary.md#role) and limits. Its Reply goes to the parent, not to the Thread that delegated. When an agent delegates this way, the child gets the narrower of the agent's permission mode and the default of the child's role.
 
 The parent gets a notice naming the child, who delegated it, and its task. The notice never wakes the parent. It comes with the next Message Regent delivers to the parent, or, on Claude and pi, with a turn you start in the parent's TUI.
+
+An agent can also name [`human`](../reference/glossary.md#human) as the parent. The child is created in the agent's project with no parent, and its Reply comes to your inbox, not to the agent. The agent learns the child started and carries on. To pass the findings back, `regent send` them to the agent.
 
 ## Several tasks make a batch
 
@@ -37,6 +39,7 @@ A child that needs information asks a question. Its parent or you can answer, an
 | --------------------------------- | ------------------------------------------ |
 | Hand off a task                   | `regent delegate <task>`                   |
 | Give any Thread a child           | `regent delegate --parent <thread> <task>` |
+| From an agent, report to you      | `regent delegate --parent human <task>`    |
 | Hand off several tasks as a batch | `regent delegate <task> <task>…`           |
 | See open Requests and batches     | `regent requests`                          |
 | Block a script until they end     | `regent wait <request or batch>`           |

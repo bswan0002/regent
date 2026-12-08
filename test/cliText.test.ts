@@ -225,7 +225,7 @@ describe("regent delegate's text", () => {
   });
 
   it("lists every target, a failed one with why, and says how each policy's Replies come", () => {
-    const all = formatDelegate(batch("all"), "human").split("\n");
+    const all = formatDelegate(batch("all"), "you").split("\n");
     expect(all[0]).toBe("Batch batch-1 (wake all):");
     expect(all[1]).toContain("Delegated Request request-a to app:a");
     expect(all[3]).toBe("Failed: Could not create the workspace for app:b: no disk.");
@@ -235,7 +235,7 @@ describe("regent delegate's text", () => {
     expect(formatDelegate(batch("all"), "parent").split("\n")[4]).toBe(
       "The Replies go to its parent together, once every Request has ended. `regent requests` lists open Requests.",
     );
-    expect(formatDelegate(batch("each"), "human").split("\n")[4]).toBe(
+    expect(formatDelegate(batch("each"), "you").split("\n")[4]).toBe(
       "Each Reply comes to your inbox (`regent inbox`) as it comes. `regent requests` lists open Requests.",
     );
     expect(formatDelegate(batch("each"), "parent").split("\n")[4]).toBe(

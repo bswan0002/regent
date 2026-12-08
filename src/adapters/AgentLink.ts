@@ -193,7 +193,7 @@ const DELEGATE_INPUT_SCHEMA = {
     parent: {
       type: "string",
       description:
-        "Another Thread to be the child's parent, in any project or none: a name, project:name, :name, or id. The child is created in the parent's project, from its roles, or outside any project in the parent's directory, and its Reply goes to the parent, not to you. Defaults to you.",
+        "Another Thread to be the child's parent, in any project or none: a name, project:name, :name, or id. The child is created in the parent's project, from its roles, or outside any project in the parent's directory, and its Reply goes to the parent, not to you. \"human\": the child has no parent, is created in your project, and its Reply goes to the human's inbox, not to you. Defaults to you.",
     },
     client_request_id: {
       type: "string",
@@ -349,7 +349,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
   {
     name: DELEGATE_TOOL,
     label: "regent delegate",
-    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target. Returns at once; each child's final message comes back as its Reply and wakes you. ${delegateGuidance(subagentTool)}`,
+    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target. Returns at once; each child's final message comes back as its Reply and wakes you, unless parent names another Thread or "human". ${delegateGuidance(subagentTool)}`,
     promptSnippet: "Hand a task to a new child Thread; its Reply wakes you",
     inputSchema: DELEGATE_INPUT_SCHEMA,
     readOnly: false,
@@ -735,7 +735,12 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         ...defaults,
         targets,
         wake,
-        parent: parentRef !== undefined && parentRef.trim() !== "" ? { ref: parentRef } : undefined,
+        parent:
+          parentRef === undefined || parentRef.trim() === ""
+            ? undefined
+            : parentRef.trim() === HUMAN_ADDRESS
+              ? "human"
+              : { ref: parentRef },
         commandId: `agent:${options.threadId}:delegate:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
       })
       .pipe(Effect.result);

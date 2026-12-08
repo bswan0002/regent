@@ -2,7 +2,7 @@
 
 # regent delegate
 
-Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply: to the parent with --parent, else to your inbox. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself, limited as its parent's own delegate.
+Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply: to the parent with --parent, to the human's inbox with --parent human, else to your inbox. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself, limited as its parent's own delegate; with --parent human, the child has no parent, so no parent's limits apply.
 
 ```sh
 regent delegate [flags] [<task...>]
@@ -22,7 +22,7 @@ regent delegate [flags] [<task...>]
 | `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_delegate's shape: [{"task", "role", "name", "branch", "isolation", "overrides"}]. The flags and a single task are every target's defaults. |
 | `--wake` | `each \| all` | How a batch's Replies reach you or the parent: all, together once every child has ended, or each, one at a time as they come. Defaults to all. |
 | `--role` | `string` | The role to start the child from (`regent roles` lists them). Defaults to the project's default_role, else general. |
-| `--parent` | `string` | A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent. |
+| `--parent` | `string` | A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory, and the parent gets the Reply. `human`: the child has no parent and its Reply goes to the human's inbox, from an agent's shell too, where the child is created in the agent's project unless --project names one. Without it, the child has no parent and its Reply comes to your inbox; from an agent's shell, the agent is the parent. |
 | `--name` | `string` | The child's name, with one target only. Defaults to the role name plus a counter. |
 | `--isolation` | `shared \| isolated` | shared: the parent's workspace (the project's directory without --parent). isolated: its own, from the project's workspace provider (git-worktree unless configured); outside any project, refused. Defaults to the role's. |
 | `--branch` | `string` | With one target, the child's isolated workspace branch, when it differs from the Thread's name, which is the branch otherwise. A branch that exists is checked out; one a worktree already has is taken as the workspace, which archiving removes like any other; one that does not exist is made. Refused with shared isolation, and when another Thread or the main checkout has the branch. |
