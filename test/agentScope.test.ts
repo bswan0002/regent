@@ -3,28 +3,13 @@
  * user's reach (ADR-0020), so it renames and archives any Thread, and the archive records the
  * agent's Thread as who did it.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Reads the archive's event from the state database.
-import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { statePaths } from "../src/paths.ts";
+import { eventsBy } from "./eventActors.ts";
 import { setupFamily } from "./attachFixture.ts";
 
-/** Who each `thread.archived` of `threadId` names, oldest first. */
 const archivedBy = (stateDir: string, threadId: string) =>
-  Effect.sync(() => {
-    const reader = new NodeSqlite.DatabaseSync(statePaths(stateDir).database, { readOnly: true });
-    try {
-      return reader
-        .prepare(
-          "SELECT payload_json FROM events WHERE thread_id = ? AND event_type = 'thread.archived' ORDER BY sequence",
-        )
-        .all(threadId)
-        .map((row) => (JSON.parse(String(row.payload_json)) as { by?: string }).by);
-    } finally {
-      reader.close();
-    }
-  });
+  eventsBy(stateDir, threadId, "thread.archived");
 
 describe("an agent's regent rename and archive", () => {
   it.effect("reach its parent and a stranger, and the archive names the agent", () =>

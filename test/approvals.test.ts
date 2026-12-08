@@ -3,8 +3,6 @@
  * driver plays `canUseTool`: it holds a tool call, reports it, and records the answer it gets.
  * The adapter plugin's real hook script reports turn ends.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- Reads the answer's event from the state database.
-import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -12,7 +10,7 @@ import * as Scope from "effect/Scope";
 import type { ApprovalAnswer } from "../src/approvals/operations.ts";
 import type { ThreadSet } from "../src/threads/operations.ts";
 import type { PayloadOf } from "../src/engine/Operation.ts";
-import { statePaths } from "../src/paths.ts";
+import { eventsBy } from "./eventActors.ts";
 import type { FakeDriverOptions, FakeProcess } from "./fakeDriver.ts";
 import { connect, looseCommand, rejected, tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
@@ -87,22 +85,6 @@ const setup = (
       configDir: world.configDir,
       stateDir: world.stateDir,
     };
-  });
-
-/** Who each `eventType` event of `threadId` names as its actor, oldest first (#765). */
-const eventsBy = (stateDir: string, threadId: string, eventType: string) =>
-  Effect.sync(() => {
-    const reader = new NodeSqlite.DatabaseSync(statePaths(stateDir).database, { readOnly: true });
-    try {
-      return reader
-        .prepare(
-          "SELECT payload_json FROM events WHERE thread_id = ? AND event_type = ? ORDER BY sequence",
-        )
-        .all(threadId, eventType)
-        .map((row) => (JSON.parse(String(row.payload_json)) as { by?: string }).by);
-    } finally {
-      reader.close();
-    }
   });
 
 /** A second Thread, woken so it has a process, and the agent credentials its shell carries. */
@@ -252,7 +234,6 @@ describe("an approval", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #765: an agent's answer records its Thread, and the item's resolution names it.
   it.effect("from an agent records the agent and names it; the user's stays theirs", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();
@@ -599,7 +580,6 @@ describe("regent set", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #765: an agent's change records its Thread; the user's records `human`.
   it.effect("records the agent that changed the settings, or the user", () =>
     Effect.gen(function* () {
       const fixture = yield* setup();

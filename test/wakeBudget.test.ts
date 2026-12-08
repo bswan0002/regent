@@ -191,7 +191,6 @@ describe("the Wake budget", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #765: an agent may reset another Thread's budget (ADR-0020); the reset names the agent.
   it.effect("an agent's `budget --reset` names the agent where the user's says you", () =>
     Effect.gen(function* () {
       const { regent, a, b, processA, fromA, finishTurn, dispatch, drain, fromAWoken } =

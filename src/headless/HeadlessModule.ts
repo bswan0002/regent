@@ -538,14 +538,23 @@ const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
   if (isEvent(WakeBudget.WakeSpent, event)) {
     return { type: "wake-spent", at, count: event.payload.count };
   }
-  if (isEvent(WakeBudget.WakeReset, event)) return { type: "wake-reset", at };
+  if (isEvent(WakeBudget.WakeReset, event)) {
+    const { by } = event.payload;
+    return { type: "wake-reset", at, ...(by === undefined ? {} : { by }) };
+  }
   if (isEvent(ApprovalOpened, event)) {
     const { approvalId, tool, input } = event.payload;
     return { type: "approval-requested", at, approvalId, tool, input };
   }
   if (isEvent(ApprovalAnswered, event)) {
-    const { approvalId, decision } = event.payload;
-    return { type: "approval-answered", at, approvalId, decision };
+    const { approvalId, decision, by } = event.payload;
+    return {
+      type: "approval-answered",
+      at,
+      approvalId,
+      decision,
+      ...(by === undefined ? {} : { by }),
+    };
   }
   if (isEvent(ApprovalExpired, event)) {
     const { approvalId, reason } = event.payload;

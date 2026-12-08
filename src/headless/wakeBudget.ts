@@ -17,8 +17,9 @@
  * - Known gaps, both rare: a steer that arrives late, and an interrupt-mode Message whose turn
  *   ends after the budget ran out. The late steer is already in the harness, so it spends even
  *   past the budget. The interrupt's Message is held after its turn was stopped.
- * - the user speaking (a `human` Message, a turn the user typed, or `regent budget --reset`) resets it to
- *   full and releases what it held. Released Messages go out free: the user let them through, so
+ * - the user speaking (a `human` Message or a turn the user typed), or anyone's `regent budget
+ *   --reset` (ADR-0020), resets it to full and releases what it held. Released Messages go out
+ *   free: whoever reset it let them through, so
  *   they do not use up the budget they just restored. Self-started turns, subagent hand-backs, and turns regent
  *   delivered never do.
  *
@@ -203,10 +204,10 @@ export const hold = Effect.fn("wakeBudget.hold")(function* (
 });
 
 /**
- * The user spoke to `threadId`: reset the budget of every Thread that reaches, release the Messages
- * it held, and resolve the spent-budget attention items. `released` are the Messages this puts
- * back in the inbox, by Thread, for the caller to deliver when the Thread is idle. `by` is who
- * reset it by hand, recorded on the event.
+ * The user spoke to `threadId`, or `by` reset its budget by hand: reset the budget of every Thread
+ * that reaches, release the Messages it held, and resolve the spent-budget attention items with
+ * `resolution`. `released` are the Messages this puts back in the inbox, by Thread, for the caller
+ * to deliver when the Thread is idle.
  */
 export const humanSpokeTo = Effect.fn("wakeBudget.humanSpokeTo")(function* (
   sql: SqlClient.SqlClient,

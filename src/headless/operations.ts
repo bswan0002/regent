@@ -301,7 +301,12 @@ export const PeekEvent = Schema.Union([
     ...at,
     count: Schema.optionalKey(Schema.Number),
   }),
-  Schema.Struct({ type: Schema.Literal("wake-reset"), ...at }),
+  Schema.Struct({
+    type: Schema.Literal("wake-reset"),
+    ...at,
+    /** Who ran `regent budget --reset`: `human` or an agent's Thread id (#765). */
+    by: Schema.optionalKey(Schema.String),
+  }),
   Schema.Struct({
     type: Schema.Literal("approval-requested"),
     ...at,
@@ -314,6 +319,8 @@ export const PeekEvent = Schema.Union([
     ...at,
     approvalId: Schema.optionalKey(Schema.String),
     decision: Schema.optionalKey(Schema.Literals(["allow", "deny"])),
+    /** Who answered: `human` or an agent's Thread id (#765). */
+    by: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({
     type: Schema.Literal("approval-expired"),

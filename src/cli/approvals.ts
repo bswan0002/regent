@@ -30,7 +30,6 @@ const answer = Effect.fn("cli/approvals.answer")(function* (
   yield* refuseInHookShell("answer an approval");
   const daemon = yield* daemonClient;
   const approval = yield* daemon.query(ApprovalGet, { approvalId });
-  // As this shell's speaker, so an agent's answer records its Thread (#765).
   const verbs = yield* shellVerbs;
   const { result } = yield* verbs.command(
     ApprovalAnswer,
