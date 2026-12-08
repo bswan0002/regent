@@ -156,6 +156,48 @@ describe("the Rex layout", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "opens the float layout in a large floating layer over the origin's window (#782)",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const rex = fakeRex(dir, ["alpha-rex"], {
+          "block:origin": { session: "alpha-rex", window: "window:origin" },
+        });
+        yield* makeRexLayout({ rex: rex.path, apps: true }).open(
+          { ...request, focus: false },
+          "float",
+        );
+        expect(rex.calls()).toEqual([
+          "block inspect -s block:origin block:origin --json",
+          "api call -s block:origin session.new_layer -",
+        ]);
+        expect(rex.inputs()).toEqual([
+          {
+            window_id: "window:origin",
+            bounds: [0.05, 0.05, 0.9, 0.9],
+            layout: {
+              block: {
+                flavor: "com.superlogical.terminal.shell",
+                label: "worker",
+                options: { command: request.command, cwd: "/tmp/alpha", shell: "none" },
+              },
+            },
+            focus: false,
+          },
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails the float layout when the attach names no origin to float over", () =>
+    Effect.gen(function* () {
+      const failed = yield* makeRexLayout({ rex: "/nonexistent/rex" })
+        .open({ ...request, origin: null }, "float")
+        .pipe(Effect.flip);
+      expect(failed.message).toContain("--rex-block");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("fails peek with Rex's error when the block it came from is gone", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;

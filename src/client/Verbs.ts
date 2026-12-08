@@ -354,6 +354,8 @@ export interface AttachAsk {
    * (`attach/wrapper.ts`). The daemon refuses it from anyone but the user.
    */
   readonly here?: boolean | undefined;
+  /** A named layout for this attach (#782), over the Thread's own and its project's. */
+  readonly layout?: string | undefined;
 }
 
 export interface CreateInput {
@@ -1017,7 +1019,7 @@ export const make = <E = never, R = never>(
 
   /** An attach's payload: only what was asked, so the daemon applies its own defaults. */
   const attachAsk = (ask: AttachAsk) =>
-    defined({ origin: ask.origin, focus: ask.focus, here: ask.here });
+    defined({ origin: ask.origin, focus: ask.focus, here: ask.here, layout: ask.layout });
 
   const madeWorkspace = Effect.fn("Verbs.madeWorkspace")(function* (
     client: DaemonClient,

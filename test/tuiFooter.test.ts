@@ -145,30 +145,36 @@ describe("the footer", () => {
  * Inbox's `a` (#547), which shows the Messages you have read, and ◐ for a wait as well as a Reply (#714).
  */
 const HELP_80 = `
-  ╭─ Keys ──────────────────────────────────────────────────────────────────╮
-  │ Move                                    Inbox                           │
-  │ ↑↓ jk  previous / next row              i Tab  fleet ⇄ inbox            │
-  │ ←→ hl  fold / unfold, or to parent      y  Y   allow / for the session  │
-  │ n  N   next / previous that needs you   d      deny, with a reason      │
-  │ g  G   first / last row                 r      reply, or answer         │
-  │                                         x      mark a Message read      │
-  │ Act on the selected Thread              b      reset the Wake budget    │
-  │ ⏎      open its TUI (focus if open)     o      open its Thread          │
-  │ v      peek at its live turns           a      show read Messages       │
-  │ s      settle; select the next in play                                  │
-  │ u      unsettle                         Legend                          │
-  │ c      cancel its oldest wait           ●  working                      │
-  │                                         ◐  waiting on a Reply or a wait │
-  │ View                                    ○  idle                         │
-  │ p      this project / all projects      ◌  cut off                      │
-  │ a      show archived Threads            ■  needs approval               │
-  │ r      reconnect to a lost Daemon now   ✓  settled                      │
-  │ ?      this help                        ◆  attached in Rex              │
-  │ q Esc  quit                             !2 items in your inbox          │
-  │                                         »  a Message to you             │
-  │                                         ?  a question for you           │
-  ╰─────────────────────────────────────────────────────────────────────────╯
-    ? or Esc closes`;
+ ╭─ Keys ────────────────────────────────────────────────────────────────────╮
+ │ Move                                    Menu                              │
+ │ ↑↓ jk  previous / next row              ↑↓ jk  previous / next item       │
+ │ ←→ hl  fold / unfold, or to parent      ⏎      run it, as a click does    │
+ │ n  N   next / previous that needs you   → ←    open / close Open in ▸     │
+ │ g  G   first / last row                 Esc    close it, or click outside │
+ │                                                                           │
+ │ Act on the selected Thread              Inbox                             │
+ │ ⏎      open its TUI (focus if open)     i Tab  fleet ⇄ inbox              │
+ │ v      peek at its live turns           y  Y   allow / for the session    │
+ │ s      settle; select the next in play  d      deny, with a reason        │
+ │ u      unsettle                         r      reply, or answer           │
+ │ c      cancel its oldest wait           x      mark a Message read        │
+ │ m      menu (or right-click a row)      b      reset the Wake budget      │
+ │ X      archive, once you confirm        o      open its Thread            │
+ │                                         a      show read Messages         │
+ │ View                                                                      │
+ │ p      this project / all projects      Legend                            │
+ │ a      show archived Threads            ●  working                        │
+ │ r      reconnect to a lost Daemon now   ◐  waiting on a Reply or a wait   │
+ │ ?      this help                        ○  idle                           │
+ │ q Esc  quit                             ◌  cut off                        │
+ │                                         ■  needs approval                 │
+ │                                         ✓  settled                        │
+ │                                         ◆  attached in Rex                │
+ │                                         !2 items in your inbox            │
+ │                                         »  a Message to you               │
+ │                                         ?  a question for you             │
+ ╰───────────────────────────────────────────────────────────────────────────╯
+   ? or Esc closes`;
 
 const HELP_48 = `
  ╭─ Keys ─────────────────────────────────────╮
@@ -184,6 +190,14 @@ const HELP_48 = `
  │ s      settle; select the next in play     │
  │ u      unsettle                            │
  │ c      cancel its oldest wait              │
+ │ m      menu (or right-click a row)         │
+ │ X      archive, once you confirm           │
+ │                                            │
+ │ Menu                                       │
+ │ ↑↓ jk  previous / next item                │
+ │ ⏎      run it, as a click does             │
+ │ → ←    open / close Open in ▸              │
+ │ Esc    close it, or click outside          │
  │                                            │
  │ View                                       │
  │ p      this project / all projects         │
@@ -240,7 +254,7 @@ describe("the help overlay", () => {
         const lines = helpLines(entries, width);
         for (const line of lines)
           expect(cells(line), `${width}: ${text(line)}`).toBeLessThanOrEqual(width);
-        const twoColumns = lines.some((line) => /Move +(Inbox|Legend)/.test(text(line)));
+        const twoColumns = lines.some((line) => /Move +(Menu|Inbox|Legend)/.test(text(line)));
         expect(twoColumns, `${width}`).toBe(width >= 64);
         // Wrapped, not cut: every word of every entry is still there.
         const words = new Set(lines.flatMap((line) => text(line).split(/[\s│]+/)));

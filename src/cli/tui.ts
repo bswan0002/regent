@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { makeRexLayout } from "../attach/Layout.ts";
+import { layoutNamesIn, makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
@@ -87,7 +87,7 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. The detail pane lists the selected Thread's pending waits, and c cancels the oldest, as regent cancel does. n selects the next Thread that needs you, and N the previous. i or Tab switches to the Inbox: every open attention item, approvals, questions, and Messages sent you first, then problems. There y allows an approval, Y allows it for the session, and d denies it with an optional reason; r answers a question, replies to a Message, or messages the item's Thread, from a line you type in; x marks a Message read; b resets a spent Wake budget; o opens the item's Thread, v peeks at it, and a shows the Messages you have read. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Besides opening, settling, and unsettling a Thread, and cancelling a wait, it changes only what you answer in the Inbox; it never stops or archives a Thread, or sends a Message you didn't type.",
+    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. The detail pane lists the selected Thread's pending waits, and c cancels the oldest, as regent cancel does. n selects the next Thread that needs you, and N the previous. A right click on a Thread, or m, opens its menu: Open, Open in a named layout, Peek, Settle or Unsettle, and Archive. X archives the selected Thread; Archive asks on the status line first, and y archives. i or Tab switches to the Inbox: every open attention item, approvals, questions, and Messages sent you first, then problems. There y allows an approval, Y allows it for the session, and d denies it with an optional reason; r answers a question, replies to a Message, or messages the item's Thread, from a line you type in; x marks a Message read; b resets a spent Wake budget; o opens the item's Thread, v peeks at it, and a shows the Messages you have read. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Besides opening, settling, unsettling, and archiving a Thread, and cancelling a wait, it changes only what you answer in the Inbox; it stops a Thread only by archiving it, once you answer y, and never sends a Message you didn't type.",
   ),
   Command.withHandler(({ project, all, json }) =>
     Effect.gen(function* () {
@@ -130,7 +130,7 @@ export const tuiCommand = Command.make("tui", {
         regent: regentCommand(env, paths.stateDir),
         configDir: defaultConfigDir(env),
       });
-      const { attach, settle, unsettle, cancelWait, inbox } = tuiDaemonCalls({
+      const { attach, archive, settle, unsettle, cancelWait, inbox } = tuiDaemonCalls({
         current: link.current,
         origin: block,
         ...(identity.kind === "agent" ? { speaker: identity.speaker } : {}),
@@ -140,6 +140,8 @@ export const tuiCommand = Command.make("tui", {
         createElement(App, {
           feed: yield* connectionFeed(link),
           attach,
+          archive,
+          layouts: () => layoutNamesIn(defaultConfigDir(env)),
           peek,
           settle,
           unsettle,

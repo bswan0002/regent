@@ -66,6 +66,8 @@ NodeRuntime.runMain(
     createElement(App, {
       feed: { follow: () => ({ stop: () => {}, retry: () => {} }) },
       attach: () => new Promise<never>(() => {}),
+      archive: () => new Promise<never>(() => {}),
+      layouts: () => [],
       peek: () => new Promise<never>(() => {}),
       settle: () => new Promise<never>(() => {}),
       unsettle: () => new Promise<never>(() => {}),

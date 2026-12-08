@@ -101,6 +101,8 @@ const renderStates = (
           createElement(App, {
             feed,
             attach: options.attach ?? (() => Promise.resolve(err("unused"))),
+            archive: () => Promise.resolve(err("unused")),
+            layouts: () => [],
             peek: () => peekResult(),
             settle: () => Promise.resolve({ message: "", done: true }),
             unsettle: () => Promise.resolve({ message: "", done: true }),

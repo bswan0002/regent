@@ -414,7 +414,8 @@ export const ThreadCreated = eventDefinition("thread.created", {
     permissionMode: PermissionMode,
     cwd: Schema.String,
     role: Schema.String,
-    layout: Schema.optionalKey(Schema.Array(Schema.String)),
+    /** An argv, or the name of a layout (#782). */
+    layout: Schema.optionalKey(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
     launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
     instructions: Schema.optionalKey(Schema.String),
     creator: Schema.String,
@@ -449,8 +450,8 @@ const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
 const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
 
-/** A created Thread's layout as `threads.layout` keeps it: a JSON argv. */
-const layoutJson = (layout: ReadonlyArray<string> | undefined) =>
+/** A created Thread's layout as `threads.layout` keeps it: a JSON argv, or a JSON string naming one. */
+const layoutJson = (layout: ReadonlyArray<string> | string | undefined) =>
   layout === undefined ? null : JSON.stringify(layout);
 
 /** The columns a Thread's view reads. A Thread planned before its insert has only these. */

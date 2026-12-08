@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import {
   type LayoutCommand,
   type LayoutExecutor,
+  type OpenLayout,
   LayoutFailed,
   RexTooOld,
   type LayoutRequest,
@@ -14,7 +15,7 @@ export interface FakeLayout {
   readonly layout: LayoutExecutor;
   readonly opens: Array<{
     readonly request: LayoutRequest;
-    readonly layout: LayoutCommand | undefined;
+    readonly layout: OpenLayout;
   }>;
   /**
    * Resolves once `opens` holds at least `count` opens. An attach's open effect runs until its

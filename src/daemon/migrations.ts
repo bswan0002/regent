@@ -1105,6 +1105,12 @@ const workspaceBranchMade = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads ADD COLUMN workspace_branch_made INTEGER NOT NULL DEFAULT 0`;
 });
 
+/** The named layout an attach asked for (`regent attach --layout`, #782). */
+const attachmentsLayout = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attachments ADD COLUMN layout TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1147,4 +1153,5 @@ export const migrations = {
   "39_drop_workspace_branch_created": dropWorkspaceBranchCreated,
   "40_request_recipients": requestRecipients,
   "41_workspace_branch_made": workspaceBranchMade,
+  "42_attachments_layout": attachmentsLayout,
 };

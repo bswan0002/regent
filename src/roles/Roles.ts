@@ -25,6 +25,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Schema from "effect/Schema";
+import { isLayoutName, layoutNames } from "../attach/Layout.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { ThreadRow } from "../threads/row.ts";
@@ -120,8 +121,11 @@ export interface ResolvedRole {
   /** Set when the role's (or a default) mode was broader than a hook's cap and stepped down. */
   readonly steppedDownFrom?: PermissionMode;
   readonly isolation: Isolation;
-  /** The layout command, or undefined for the project's layout. */
-  readonly layout: ReadonlyArray<string> | undefined;
+  /**
+   * The layout command, the name of a layout (`tab`, `float`, or a `[layouts]` entry, #782), or
+   * undefined for the project's layout.
+   */
+  readonly layout: ReadonlyArray<string> | string | undefined;
   readonly instructions: string | undefined;
   /** The role's `[launch]` table, checked against its harness. Empty when it sets none. */
   readonly launch: Readonly<Record<string, unknown>>;
@@ -513,8 +517,13 @@ export const resolveRole = (
 
   // An override is a script path only: an agent's override must not name a command line.
   const layoutValue = overrides.layout ?? value<string | ReadonlyArray<string>>("layout");
-  let layout: ReadonlyArray<string> | undefined;
-  if (layoutValue !== undefined) {
+  let layout: ReadonlyArray<string> | string | undefined;
+  const settings = layoutValue === undefined ? undefined : Config.load(context.configDir).settings;
+  const layouts = settings === undefined || "problem" in settings ? {} : settings.layouts;
+  // A bare word that names a layout is that layout, read at each attach.
+  if (layoutValue !== undefined && isLayoutName(layoutValue, layouts)) {
+    layout = layoutValue;
+  } else if (layoutValue !== undefined) {
     const path = Config.layoutPath(layoutValue);
     if (path !== undefined && !NodePath.isAbsolute(path) && project === undefined) {
       return {
@@ -524,11 +533,16 @@ export const resolveRole = (
     const resolved = Config.resolveLayout(layoutValue, project?.root ?? "/");
     if ("problem" in resolved) {
       const where = merged.layout;
+      // A bare word may have been meant as a layout's name.
+      const problem =
+        typeof layoutValue === "string" && !/[/~]/.test(layoutValue)
+          ? `${resolved.problem}, and no layout is named ${layoutValue} (the layouts are ${layoutNames(layouts).join(", ")})`
+          : resolved.problem;
       return {
         refused:
           overrides.layout === undefined && where !== undefined
-            ? roleRefusal(problemAt(name, where, resolved.problem))
-            : `The layout ${resolved.problem}.`,
+            ? roleRefusal(problemAt(name, where, problem))
+            : `The layout ${problem}.`,
       };
     }
     layout = resolved.argv;

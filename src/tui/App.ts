@@ -2,10 +2,11 @@
  * `regent tui` (#54, #161; spec `docs/research/tui-redesign.md`): the live fleet tree and the
  * user's Inbox. It is a pure client of the daemon socket: everything it shows comes from the
  * `fleet` stream (`feed.ts`) and the Inbox's queries (`inboxSource.ts`). Besides attaching,
- * settling, and unsettling, it changes only what the user answers in the Inbox, each on a key
- * pressed on a selected item; it never stops or archives a Thread, or sends a Message by itself
- * (spec #156, reversing #44; decision 6). The frame fills the screen (`screen.ts`), so a click's
- * screen row is a frame line.
+ * settling, unsettling, and archiving once the user confirms (#782), it changes only what the user
+ * answers in the Inbox, each on a key pressed on a selected item; it stops a Thread only by
+ * archiving it, and never sends a Message by itself (spec #156, reversing #44; decision 6). The frame fills the screen
+ * (`screen.ts`), so a click's screen row is a frame line, and the context menu (`menu.ts`) is drawn
+ * over it.
  *
  * The app holds the state and lays out the sections, each in its own module (header, body, strip,
  * detail, status line, composer, footer). Keys dispatch through the one binding table
@@ -70,12 +71,31 @@ import {
 } from "./inbox.ts";
 import type { InboxSource } from "./inboxSource.ts";
 import { type Line, Rule, seg } from "./line.ts";
+import {
+  type Menu,
+  type MenuAction,
+  menuBoxes,
+  menuClick,
+  menuHit,
+  menuItems,
+  menuKey,
+  MenuView,
+} from "./menu.ts";
 import { useClicks } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { SettleStatus } from "./settle.ts";
 import type { PendingWait } from "../waits/operations.ts";
 import { DaemonLost, type Lost, lostLines, noticeLines } from "./states.ts";
-import { afterKey, busy, err, ok, type Status, StatusLine, statusLines } from "./statusLine.ts";
+import {
+  afterKey,
+  ask,
+  busy,
+  err,
+  ok,
+  type Status,
+  StatusLine,
+  statusLines,
+} from "./statusLine.ts";
 import { Strip } from "./strip.ts";
 
 /** What the app hears from the `fleet` stream. */
@@ -104,8 +124,15 @@ export interface FleetFeed {
 
 export interface AppProps {
   readonly feed: FleetFeed;
-  /** Attaches the Thread, resolving with what the status line says: busy while it opens. */
-  readonly attach: (thread: FleetThread) => Promise<Status>;
+  /**
+   * Attaches the Thread, through the named layout when given one (#782), resolving with what the
+   * status line says: busy while it opens.
+   */
+  readonly attach: (thread: FleetThread, layout?: string) => Promise<Status>;
+  /** Archives the Thread and every Thread below it, resolving with what the status line says. */
+  readonly archive: (thread: FleetThread) => Promise<Status>;
+  /** The named layouts the menu's **Open in ▸** lists, read from config at each menu (#782). */
+  readonly layouts: () => ReadonlyArray<string>;
   /** Opens peek on the Thread. Resolves with a status line, or rejects with why it did not. */
   readonly peek: (thread: FleetThread) => Promise<string>;
   /** Settles the Thread unless it is busy, resolving with what the status line says (`s`). */
@@ -175,6 +202,8 @@ const attachPhaseOf = (thread: FleetThread | undefined) => {
 export const App = ({
   feed,
   attach,
+  archive,
+  layouts,
   peek,
   settle,
   unsettle,
@@ -205,6 +234,20 @@ export const App = ({
   const [clock, setClock] = useState(now);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [help, setHelp] = useState(false);
+  const [menu, setMenuState] = useState<Menu | null>(null);
+  // The menu as the latest key left it: keys typed faster than a render each see the last.
+  const menuNow = useRef(menu);
+  const setMenu = (next: Menu | null) => {
+    menuNow.current = next;
+    setMenuState(next);
+  };
+  // The Thread the status line asks about archiving, until the next key answers.
+  const [archiving, setArchivingState] = useState<FleetThread | null>(null);
+  const archivingNow = useRef(archiving);
+  const setArchiving = (next: FleetThread | null) => {
+    archivingNow.current = next;
+    setArchivingState(next);
+  };
   const [helpOffset, setHelpOffset] = useState(0);
   const [mode, setMode] = useState<"fleet" | "inbox">("fleet");
   const [showRead, setShowRead] = useState(false);
@@ -402,12 +445,12 @@ export const App = ({
   const foldSettled = (row: SettledRow, collapse: boolean) =>
     setExpandedSettled((set) => toggled(set, row.key, !collapse));
 
-  const open = (thread: FleetThread) => {
+  const open = (thread: FleetThread, layout?: string) => {
     setOpening(null);
-    const asked = busy(`Opening ${thread.name}…`);
+    const asked = busy(`Opening ${thread.name}${layout === undefined ? "" : ` in ${layout}`}…`);
     setStatus(asked);
     const earlierFailures = new Set(attachFailures(fleet, thread.id));
-    void attach(thread).then((replied) => {
+    void (layout === undefined ? attach(thread) : attach(thread, layout)).then((replied) => {
       follow(asked, replied);
       if (replied.kind === "busy") {
         setOpening({
@@ -422,6 +465,45 @@ export const App = ({
   };
 
   const treeView = { collapsed, collapsedProjects, expandedSettled, project };
+
+  /** The menu's Thread, as the fleet has it now; undefined once it is gone. */
+  const menuThread =
+    menu === null ? undefined : fleet.threads.find((thread) => thread.id === menu.threadId);
+  const shownMenu = menuThread === undefined ? null : menu;
+  const shownItems =
+    shownMenu === null || menuThread === undefined ? [] : menuItems(menuThread, shownMenu.layouts);
+  const boxes =
+    shownMenu === null ? null : menuBoxes(shownMenu, shownItems, { columns, rows: screenRows });
+
+  /** Opens the menu on the Thread, at a click or beside its row. */
+  const openMenu = (thread: FleetThread, anchor: Menu["anchor"]) => {
+    let names: ReadonlyArray<string> = [];
+    try {
+      names = layouts();
+    } catch {
+      // Config that cannot be read leaves Open in ▸ out.
+    }
+    setMenu({ threadId: thread.id, layouts: names, anchor, index: 0, sub: null });
+  };
+
+  /** Runs a menu item on the menu's Thread. */
+  const runMenu = (action: MenuAction | undefined) => {
+    if (action === undefined || menuThread === undefined) return;
+    switch (action.kind) {
+      case "open":
+        return open(menuThread);
+      case "open-in":
+        return open(menuThread, action.layout);
+      case "peek":
+        return actions.peek(menuThread);
+      case "settle":
+        return actions.settle(menuThread);
+      case "unsettle":
+        return actions.unsettle(menuThread);
+      case "archive":
+        return actions.askArchive(menuThread);
+    }
+  };
 
   const actions: FleetActions = {
     quit: () => exit(),
@@ -546,6 +628,31 @@ export const App = ({
       if (oldest === undefined) return;
       writing(`Cancelling ${thread.name}'s wait ${oldest.id}…`, () => cancelWait(thread, oldest));
     },
+    openMenu: (thread) => {
+      // Beside the selected row: under it, a little in from the left.
+      const at = rows.findIndex((row) => row.kind === "thread" && row.thread.id === thread.id);
+      const line = Math.max(0, at - firstShown);
+      openMenu(thread, { column: 4, row: listStart + line + 2 });
+    },
+    menuKey: (key) => {
+      const latest = menuNow.current;
+      if (latest === null || menuThread === undefined) return setMenu(null);
+      const step = menuKey(latest, menuItems(menuThread, latest.layouts), key);
+      setMenu(step.menu);
+      runMenu(step.run);
+    },
+    closeMenu: () => setMenu(null),
+    askArchive: (thread) => {
+      setMenu(null);
+      setArchiving(thread);
+    },
+    answerArchive: (yes) => {
+      const thread = archivingNow.current;
+      setArchiving(null);
+      if (thread === null) return;
+      if (!yes) return setStatus(ok(`Kept ${thread.name}.`));
+      writing(`Archiving ${thread.name}…`, () => archive(thread));
+    },
     peek: (thread) => {
       const asked = busy(`Opening peek on ${thread.name}…`);
       setStatus(asked);
@@ -562,7 +669,18 @@ export const App = ({
 
   const inInbox = mode === "inbox";
   // The composer takes every key its bindings don't as text, so it comes before help.
-  const view = composing !== null ? "compose" : help ? "help" : mode;
+  /** The view keys go to, from the menu and the question as the latest key left them. */
+  const viewNow = () =>
+    composing !== null
+      ? "compose"
+      : archivingNow.current !== null
+        ? "confirm"
+        : menuNow.current !== null && menuThread !== undefined
+          ? "menu"
+          : help
+            ? "help"
+            : mode;
+  const view = viewNow();
   const chosen = inInbox ? currentItem : current;
   useInput((input, key) => {
     setStatus(afterKey);
@@ -574,13 +692,21 @@ export const App = ({
       if (binding !== undefined) return binding.run(actions, open.row, name!);
       return setComposing({ ...open, text: edited(open.text, input, key) });
     }
-    dispatch(view, keyOf(input, key), actions, chosen, context);
+    dispatch(viewNow(), keyOf(input, key), actions, chosen, context);
   });
   // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
   usePaste((pasted) => {
     const open = composingNow.current;
     if (open !== null) setComposing({ ...open, text: withTyped(open.text, pasted) });
   });
+
+  // The archive's question holds the status line until the next key answers it.
+  const shownStatus =
+    archiving === null
+      ? status
+      : ask(
+          `Archive ${archiving.name}? It stops it and its children, and fails what waits on them. y/n`,
+        );
 
   // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
   const detailContext = { now: clock, attention: fleet.attention, threads: fleet.threads };
@@ -602,7 +728,7 @@ export const App = ({
       ? ({ kind: "none" } as const)
       : detailLayout({
           columns,
-          rowsAt: (width) => middleRows - lostLines(lost) - statusLines(status, width).length,
+          rowsAt: (width) => middleRows - lostLines(lost) - statusLines(shownStatus, width).length,
           stripLines: strip.length + 1,
           ...(inInbox ? { stripFrom: 0 } : {}),
         });
@@ -641,9 +767,37 @@ export const App = ({
   };
 
   // After `useInput`, so Ink's stdin listener is in place before this one.
-  useClicks(({ row: screenRow, column }) => {
+  useClicks(({ row: screenRow, column, button }) => {
     // While the composer is open, the selection stays on the item it answers.
-    if (help || composingNow.current !== null) return;
+    if (help || composingNow.current !== null || archivingNow.current !== null) return;
+    const latest = menuNow.current;
+    if (latest !== null && menuThread !== undefined) {
+      const items = menuItems(menuThread, latest.layouts);
+      const hit = menuHit(
+        menuBoxes(latest, items, { columns, rows: screenRows }),
+        column,
+        screenRow,
+      );
+      // Only a left click runs an item; a right click on the menu leaves it as it is.
+      if (hit !== undefined) {
+        if (button === "right") return;
+        const step = menuClick(latest, items, hit);
+        setMenu(step.menu);
+        return runMenu(step.run);
+      }
+      setMenu(null);
+      // A click outside only closes the menu, but a header tab still switches, and a right click
+      // opens the menu again where it lands, below.
+      if (button === "left" && screenRow !== 1) return;
+    }
+    if (button === "right") {
+      if (inInbox || column > listWidth) return;
+      const line = screenRow - 1 - listStart;
+      const row = line < 0 || line >= listHeight ? undefined : rows[firstShown + line];
+      if (row?.kind !== "thread") return;
+      setSelected(rowKey(row));
+      return openMenu(row.thread, { column, row: screenRow });
+    }
     if (screenRow === 1) {
       const clicked = tabAt(headerModel, columns, column);
       if (clicked === "fleet") actions.showFleet();
@@ -740,7 +894,7 @@ export const App = ({
             { flexDirection: "column", width: listWidth, flexShrink: 0 },
             h(DaemonLost, { lost, columns: listWidth }),
             body,
-            h(StatusLine, { status, columns: listWidth }),
+            h(StatusLine, { status: shownStatus, columns: listWidth }),
           ),
           h(Pane, {
             lines:
@@ -754,12 +908,13 @@ export const App = ({
     h(
       Box,
       { flexDirection: "column", flexShrink: 0 },
-      pane === null ? h(StatusLine, { status, columns }) : null,
+      pane === null ? h(StatusLine, { status: shownStatus, columns }) : null,
       composing === null
         ? null
         : h(Composer, { composing, columns, maxLines: composerMax, split: paneSplit }),
       h(Rule, { width: columns, split: composing === null ? paneSplit : null }),
       h(Footer, { hints, columns }),
     ),
+    boxes === null ? null : h(MenuView, { boxes }),
   );
 };

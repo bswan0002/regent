@@ -11,7 +11,7 @@ Regent reads TOML files from its config directory, `~/.config/regent`. It reads 
 
 Each error names the file, the key, and the problem. Every file is optional.
 
-A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-outside-any-project) reads only `config.toml` and the global role files. With no project's `[defaults]`, give it a model with `--model` or a role's `model`. A role's `layout` there must be absolute or start with `~/`, since no project root anchors a relative path. Its [children](glossary.md#child) are always `shared`.
+A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-outside-any-project) reads only `config.toml` and the global role files. With no project's `[defaults]`, give it a model with `--model` or a role's `model`. A role's `layout` there must be absolute, start with `~/`, or name a [named layout](#named-layouts), since no project root anchors a relative path. Its [children](glossary.md#child) are always `shared`.
 
 ## `config.toml`
 
@@ -28,6 +28,7 @@ A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-ou
 | `resume_after_usage_limit`         | `true`  | Whether a Thread cut off by its account's usage limit continues by itself once the limit resets                                                         |
 | `usage_limit_fallback_seconds`     | `1800`  | How long an account waits at its usage limit when its harness gives no reset time. It grows if the limit holds                                          |
 | `peek_layout`                      | a float | The command that places [peek](glossary.md#peek) when you press `v` in `regent tui`. See [peek](#peek)                                                  |
+| `[layouts]`                        | none    | Named layouts, which `regent attach --layout` and a role's `layout` name. See [Named layouts](#named-layouts)                                           |
 
 The two delegation limits apply to agents' delegates only. Your own delegates aren't limited.
 
@@ -167,17 +168,17 @@ A `[roles.<name>]` table defines or overrides a role for this project. It takes 
 
 The file name is the role's name. [Write a role](../guides/write-a-role.md) builds one step by step.
 
-| Key               | When the role leaves it out                                          | What it sets                                                                                                    |
-| ----------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `description`     | none                                                                 | One line on what the role is for                                                                                |
-| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, or `codex`                                                                                      |
-| `model`           | the creating Thread's if the harness is the same, else the project's | The model                                                                                                       |
-| `permission_mode` | the creating Thread's, then the project's                            | What the Thread may do without asking                                                                           |
-| `isolation`       | `shared`                                                             | `shared` or `isolated` workspace for a child                                                                    |
-| `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI. An agent's override must be a script path                   |
-| `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                 |
-| `overridable`     | nothing                                                              | Which of `harness`, `model`, `permission_mode`, `isolation`, and `layout` an agent may change when it delegates |
-| `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the delegate doesn't say: any of `parent`, `creator`, and `human`, or `[]`        |
+| Key               | When the role leaves it out                                          | What it sets                                                                                                                                 |
+| ----------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`     | none                                                                 | One line on what the role is for                                                                                                             |
+| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, or `codex`                                                                                                                   |
+| `model`           | the creating Thread's if the harness is the same, else the project's | The model                                                                                                                                    |
+| `permission_mode` | the creating Thread's, then the project's                            | What the Thread may do without asking                                                                                                        |
+| `isolation`       | `shared`                                                             | `shared` or `isolated` workspace for a child                                                                                                 |
+| `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI, or a [named layout](#named-layouts). An agent's override must be a script path or a name |
+| `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                                              |
+| `overridable`     | nothing                                                              | Which of `harness`, `model`, `permission_mode`, `isolation`, and `layout` an agent may change when it delegates                              |
+| `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the delegate doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                     |
 
 The `[launch]` table passes extra settings to the harness:
 
@@ -216,6 +217,23 @@ Regent runs the layout with the layout request, one line of JSON, on stdin:
 Start `command` in the block you choose, passing each element as its own argument, not as one shell line. A Rex app keeps showing its own tab, so with `focus`, switch it to yours with `rex -C <client> do session.select session_id=<session> window_id=<tab>`. The block needs no PATH, and its PATH is ignored. The TUI gets the environment the Thread has headless: the daemon's, whose PATH is your login shell's, plus Rex's own directory when `rex` isn't on it, with the role's `[launch] env` over it and the role's PATH first. The block adds only its terminal's own variables, such as `TERM` and Rex's `REX_*`. If the layout exits with an error, or never starts `command`, the attach fails and an attention item shows why. [Compose workflows](../guides/compose-workflows.md#example-layouts) has four example layouts.
 
 To see the request without attaching, run `regent attach <thread> --dry-run`. It names the layout that would run and where it's set, and prints the request. To test a script with it, pipe the request in: `regent attach <thread> --dry-run --json | jq .request | ./float.sh`.
+
+### Named layouts
+
+`regent attach <thread> --layout <name>` opens the TUI through a named layout for that attach only, over the role's and the project's. `regent new --attach --layout <name>` does the same. Regent has two built in:
+
+- `tab`: a new tab, as without a layout.
+- `float`: a large floating layer over the window you asked from. Close the TUI to [detach](glossary.md#detach), as anywhere else.
+
+Name your own in `config.toml`'s `[layouts]` table, each written as a `layout` is: a script path, relative to the config directory, or an argv. An entry named `tab` or `float` replaces that built-in.
+
+```toml
+[layouts]
+side = ["rex-side", "--right"]
+float = "layouts/float.sh"
+```
+
+A role's `layout` can name one too: `layout = "float"`. A name that names no layout fails, and the message lists the names. In `regent tui`, Open in ▸ in a Thread's menu lists them all.
 
 ### Peek
 

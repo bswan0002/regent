@@ -19,6 +19,7 @@ regent attach [flags] <thread>
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--here` |  | Run the Thread's TUI in this terminal instead of opening it through its layout. Closing the TUI detaches the Thread. Off by default. |
+| `--layout` | `string` | Open the TUI through this named layout for this attach, instead of the Thread's own or its project's: tab, a new Rex tab beside the origin's; float, a large floating layer over the origin's window; or a name from config.toml's [layouts], which may replace either. Not with --here. Defaults to the Thread's layout. |
 | `--dry-run` |  | Print the layout request an attach would send now, origin included, and the layout that would get it, without attaching. Off by default. |
 | `--rex-block` | `string` | The Rex block the attach is asked from (its origin), which the layout may place the TUI beside. Defaults to this terminal's block (REX_BLOCK). A Rex action passes the block that had focus. |
 | `--focus` |  | Whether the layout takes focus, and whether an already attached Thread's TUI is focused. --no-focus leaves the focus where it is. Defaults to --focus in your shell and --no-focus in an agent's or a hook's. |

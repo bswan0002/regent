@@ -70,6 +70,8 @@ export interface AttachmentRow {
   readonly here: number;
   /** The hook that asked for the attach, as a JSON principal, so its depth carries on. */
   readonly hook: string | null;
+  /** The named layout the attach asked for (`--layout`, #782), or null for the Thread's own. */
+  readonly layout: string | null;
   /** Who asked `regent detach` to close the TUI, once one has. */
   readonly closing_by: RequestedBy | null;
   /** The hook that asked to close it, as a JSON principal. */

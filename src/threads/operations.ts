@@ -77,8 +77,11 @@ const threadViewFields = {
   cwd: Schema.String,
   /** The role it was created from, or null for a Thread from before roles. */
   role: Schema.NullOr(Schema.String),
-  /** Its role's layout command, which attach runs, or null for the project's layout. */
-  layout: Schema.NullOr(Schema.Array(Schema.String)),
+  /**
+   * Its role's layout: a command, or the name of a layout (#782), which attach runs; null for the
+   * project's layout.
+   */
+  layout: Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   /** Its parent's id, or null for a Thread with no parent. */
   parent: Schema.NullOr(Schema.String),
   /** The Thread that created it, or `human`; null for a Thread from before delegate. */
