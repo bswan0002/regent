@@ -62,8 +62,12 @@ describe.skipIf(!LIVE)("pi, live", () => {
       const session: string = (await live.show(ref)).session.current;
       // Headless, the extension reached the socket: the agent found the human address on its own.
       const inbox = await live.regent("inbox");
-      expect(inbox.messages, JSON.stringify(inbox)).toEqual([
-        expect.objectContaining({ from: ref, body: expect.stringContaining("ping") }),
+      expect(inbox.items, JSON.stringify(inbox)).toEqual([
+        {
+          kind: "message",
+          message: expect.objectContaining({ from: ref, body: expect.stringContaining("ping") }),
+          item: expect.objectContaining({ kind: "message-to-human" }),
+        },
       ]);
 
       await live.steerAndInterrupt(ref, sleepTurn);

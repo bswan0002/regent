@@ -2,7 +2,7 @@
 
 # regent inbox
 
-Read the Messages Threads sent you, oldest first, and mark them read.
+List everything that needs you, as the TUI's Inbox does: approvals, questions, and the Messages Threads sent you, then every other open attention item, each with how to resolve it and the id `approve`, `deny`, or `answer` needs. Marks the Messages it shows read. Items resolve themselves when their cause clears.
 
 ```sh
 regent inbox [flags]
@@ -12,7 +12,7 @@ regent inbox [flags]
 
 | Flag | Value | Description |
 | --- | --- | --- |
-| `--all` |  | Include Messages you already read. Off by default. |
+| `--all` |  | Also list the Messages you already read and the attention items that resolved. Off by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

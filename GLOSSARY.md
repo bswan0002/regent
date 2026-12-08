@@ -186,7 +186,7 @@ The **Messages** addressed to a **Thread** that it has not yet received. Beside 
 _Avoid_: Queue, mailbox
 
 **user's inbox**:
-The **Messages** **Threads** sent the user. Each is an **attention item** until the user reads it.
+Everything that needs the user: the open **attention items**, among them each unread **Message** a **Thread** sent them. `regent inbox` and the TUI's Inbox list it, approvals, questions, and Messages first.
 _Avoid_: Human inbox, Ben's inbox
 
 **delivery**:

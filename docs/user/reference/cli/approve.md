@@ -12,7 +12,7 @@ regent approve [flags] <id>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `id` | `string` | The approval's id, as `regent attention` shows it. |
+| `id` | `string` | The approval's id, as `regent inbox` shows it. |
 
 ## Flags
 

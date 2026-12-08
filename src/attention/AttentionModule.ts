@@ -1,6 +1,6 @@
 /**
  * Attention items and the user's inbox (ticket #6): the read models, `human` as a real recipient, and
- * the queries behind `regent attention` and `regent inbox`.
+ * the queries behind `regent inbox`.
  *
  * `human` is a real sender and recipient (#1, story 61): a Thread's Message to `human` is stored in
  * the user's inbox and opens an attention item at once, so an agent never sees the user as offline (the

@@ -226,7 +226,7 @@ export const joinedItemView = (row: AttentionRow & JoinedThreadName): AttentionI
   toItemView(row, row.project === null ? null : qualifiedName(row));
 
 /**
- * Every open item, or with `all` every item, oldest first: what `regent attention` lists and the
+ * Every open item, or with `all` every item, oldest first: what `regent inbox` lists and the
  * fleet's footer counts.
  */
 export const listItems = (sql: SqlClient.SqlClient, all = false) =>

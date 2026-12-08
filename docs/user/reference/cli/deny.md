@@ -12,7 +12,7 @@ regent deny [flags] <id> [<reason>]
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `id` | `string` | The approval's id, as `regent attention` shows it. |
+| `id` | `string` | The approval's id, as `regent inbox` shows it. |
 | `reason` | `string, optional` | Why, told to the agent. |
 
 ## Flags

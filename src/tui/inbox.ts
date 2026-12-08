@@ -226,7 +226,8 @@ export const summaryLine = (summary: InboxSummary): Line => {
   return parts.length === 0 ? [] : [seg(parts.join(" · "), "muted")];
 };
 
-const GROUP_TITLES: Readonly<Record<InboxGroup, string>> = {
+/** Each group's heading, which `regent inbox` prints too. */
+export const GROUP_TITLES: Readonly<Record<InboxGroup, string>> = {
   you: "For you",
   problems: "Problems",
   read: "Read",

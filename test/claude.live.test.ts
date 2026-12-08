@@ -267,8 +267,13 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       );
       const ref = `untrusted:${created.name}`;
       await expect.poll(async () => (await live.latestTurn(ref))?.status, POLL).toBe("completed");
-      const items = (await live.regent("attention")).items as Array<{ thread: string | null }>;
-      expect(items.filter((item) => item.thread === ref)).toEqual([]);
+      const items = (await live.regent("inbox")).items as Array<{
+        readonly item?: { readonly thread: string | null };
+        readonly message?: { readonly from: string };
+      }>;
+      expect(
+        items.filter((entry) => entry.item?.thread === ref || entry.message?.from === ref),
+      ).toEqual([]);
       expect(rexSessionsFor(created.id)).toEqual([]);
     },
     SCENARIO_TIMEOUT,

@@ -1534,6 +1534,49 @@ describe("a workspace whose branch or checkout is gone (#510)", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "regent inbox lists what the TUI's Inbox lists: the Message first, then the kept workspace with how to resolve it (#774)",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, path, threadId } = yield* wtWorkspace;
+        deleteBranch(fixture, path);
+        NodeFS.writeFileSync(NodePath.join(path, "scratch.txt"), "unsaved\n");
+        yield* fixture.world.regent.archive(threadId);
+        expect((yield* fixture.regent.settled(threadId)).state).toBe("kept");
+        const { run, json } = makeCli(fixture.world);
+        const open = yield* fixture.world.regent.attention();
+        expect(open.map((item) => item.kind).sort()).toEqual([
+          "message-to-human",
+          "workspace-kept",
+        ]);
+
+        // As many entries as the TUI header's Inbox count, which counts the open items.
+        const listed = (yield* json(["inbox"])) as { readonly items: ReadonlyArray<unknown> };
+        expect(listed.items).toEqual([
+          {
+            kind: "message",
+            message: expect.objectContaining({ readAt: null }),
+            item: expect.objectContaining({ kind: "message-to-human" }),
+          },
+          { kind: "attention", item: expect.objectContaining({ kind: "workspace-kept" }) },
+        ]);
+        expect(listed.items).toHaveLength(open.length);
+
+        // The Message was read; the kept workspace stays until its cause clears.
+        const shown = yield* run(["inbox"]);
+        expect(shown.code).toBe(0);
+        expect(shown.stdout).toMatch(/^Problems \(1\)\n.*workspace-kept/);
+        expect(shown.stdout).toContain("To resolve:");
+        expect(shown.stdout).not.toContain("Your inbox is empty.");
+        expect(yield* fixture.world.regent.attention()).toHaveLength(1);
+
+        // --all adds the read Message, not its resolved item, after what is open.
+        const everything = (yield* run(["inbox", "--all"])).stdout;
+        expect(everything.indexOf("Problems (1)")).toBeLessThan(everything.indexOf("Read (1)"));
+        expect(everything).not.toContain("message-to-human");
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("workspace rm removes a gone checkout whose provider is no longer configured", () =>
     Effect.gen(function* () {
       const { fixture, path, threadId, wtLog, keptItems } = yield* wtWorkspace;
