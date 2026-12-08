@@ -10,7 +10,7 @@ import { App, type FleetFeed } from "../src/tui/App.ts";
 import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
-import { err } from "../src/tui/statusLine.ts";
+import { err, ok } from "../src/tui/statusLine.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { HOME_DIR, NO_INBOX, NOW } from "./tuiSample.ts";
 
@@ -56,15 +56,21 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
     };
     const attached: Array<string> = [];
     const peeked: Array<string> = [];
+    const archived: Array<string> = [];
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
           createElement(App, {
             feed,
-            attach: (thread) => {
-              attached.push(thread.name);
+            attach: (thread, layout) => {
+              attached.push(layout === undefined ? thread.name : `${thread.name} in ${layout}`);
               return Promise.resolve(err(options.failure ?? "unused"));
             },
+            archive: (thread) => {
+              archived.push(thread.name);
+              return Promise.resolve(ok(`Archived ${thread.name}.`));
+            },
+            layouts: () => ["tab", "float"],
             peek: (thread) => {
               peeked.push(thread.name);
               return Promise.resolve("Opened peek.");
@@ -108,6 +114,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
     yield* renders("connecting", () => lines().join("\n").includes("Connecting"));
     return {
       attached,
+      archived,
       peeked,
       lines,
       resize,
@@ -121,6 +128,11 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
           yield* renders("the tree", () => selectedLine() !== undefined);
         }),
       press: (key: string) => Effect.sync(() => app.stdin.write(key)),
+      /** A mouse press at a 1-based cell, as SGR mouse reporting writes it to stdin. */
+      click: (column: number, row: number, button: "left" | "right" = "left") =>
+        Effect.sync(() =>
+          app.stdin.write(`\u001B[<${button === "left" ? 0 : 2};${column};${row}M`),
+        ),
       /** Moves the selection with ↓ or ↑ to the Thread, a row a frame. */
       select: (name: string, key: string = KEYS.down) =>
         Effect.gen(function* () {

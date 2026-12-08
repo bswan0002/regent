@@ -9,7 +9,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { makeRexLayout } from "../attach/Layout.ts";
+import { layoutNamesIn, makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import { defaultConfigDir } from "../config/Config.ts";
@@ -130,7 +130,7 @@ export const tuiCommand = Command.make("tui", {
         regent: regentCommand(env, paths.stateDir),
         configDir: defaultConfigDir(env),
       });
-      const { attach, settle, unsettle, cancelWait, inbox } = tuiDaemonCalls({
+      const { attach, archive, settle, unsettle, cancelWait, inbox } = tuiDaemonCalls({
         current: link.current,
         origin: block,
         ...(identity.kind === "agent" ? { speaker: identity.speaker } : {}),
@@ -140,6 +140,8 @@ export const tuiCommand = Command.make("tui", {
         createElement(App, {
           feed: yield* connectionFeed(link),
           attach,
+          archive,
+          layouts: () => layoutNamesIn(defaultConfigDir(env)),
           peek,
           settle,
           unsettle,

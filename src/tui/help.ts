@@ -1,6 +1,6 @@
 /**
  * The TUI's help overlay (`?`, spec `docs/research/tui-redesign.md`, Help): a key map in place of
- * the body, read from the binding table and grouped into Move, Act on the selected Thread, View,
+ * the body, read from the binding table and grouped into Move, Act on the selected Thread, Menu, View,
  * and Inbox, with a legend of every glyph. It takes two columns from 64 columns and one below, as
  * Gemini CLI's shortcuts help reflows (`ShortcutsHelp.tsx`). Taller than the body, it scrolls.
  */
@@ -156,10 +156,11 @@ export const helpLines = (
   let inner: number;
   let body: ReadonlyArray<Line>;
   if (width >= TWO_COLUMNS_FROM) {
-    // Move, Act, and View on the left; Inbox and the legend on the right.
-    const left = stack(groups.filter((each) => each.group !== "Inbox").map((each) => each.rows));
+    // Move, Act, and View on the left; Menu, Inbox, and the legend on the right.
+    const onRight = (group: string) => group === "Menu" || group === "Inbox";
+    const left = stack(groups.filter((each) => !onRight(each.group)).map((each) => each.rows));
     const right = stack([
-      ...groups.filter((each) => each.group === "Inbox").map((each) => each.rows),
+      ...groups.filter((each) => onRight(each.group)).map((each) => each.rows),
       legend,
     ]);
     const leftNatural = widest(left) + COLUMN_GAP;

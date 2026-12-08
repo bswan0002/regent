@@ -11,7 +11,7 @@ export interface AttachFromTuiOptions {
   /** Dispatches `thread.attach` on the Thread over the daemon socket. */
   readonly dispatch: (
     threadId: string,
-    payload: { readonly origin?: string; readonly focus: boolean },
+    payload: { readonly origin?: string; readonly focus: boolean; readonly layout?: string },
   ) => Effect.Effect<AttachResult, { readonly message: string }>;
   /** The TUI's own Rex block (`REX_BLOCK`), or undefined outside Rex. */
   readonly origin: string | undefined;
@@ -31,15 +31,19 @@ const statusOf = (thread: FleetThread, result: AttachResult): Status => {
   }
 };
 
-/** Attaches the Thread, resolving with what the status line says; never rejects. */
+/**
+ * Attaches the Thread, through the named layout when given one (`Open in ▸`, #782), resolving with
+ * what the status line says; never rejects.
+ */
 export const attachFromTui =
   (options: AttachFromTuiOptions) =>
-  (thread: FleetThread): Promise<Status> =>
+  (thread: FleetThread, layout?: string): Promise<Status> =>
     Effect.runPromise(
       options
         .dispatch(thread.id, {
           ...(options.origin === undefined ? {} : { origin: options.origin }),
           focus: true,
+          ...(layout === undefined ? {} : { layout }),
         })
         .pipe(
           Effect.map((result) => statusOf(thread, result)),

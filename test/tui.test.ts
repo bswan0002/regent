@@ -20,6 +20,7 @@ import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
+import { layoutNamesIn } from "../src/attach/Layout.ts";
 import { field, piTurn, setupDelegate, single } from "./delegateFixture.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { makeWorld } from "./world.ts";
@@ -111,6 +112,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
           createElement(App, {
             feed,
             ...calls,
+            layouts: () => layoutNamesIn(world.configDir),
             peek: peekFromTui({
               rex: rex.layout,
               origin: block,
@@ -1305,6 +1307,50 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "opens a Thread in the float layout from its menu, and archives one once asked (#782)",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupAttach();
+        const {
+          idleThread,
+          world: { layout, regent, drain },
+        } = fixture;
+        const { thread } = yield* idleThread;
+        const { thread: other } = yield* idleThread;
+        const tui = yield* renderTui(fixture.world);
+        yield* tui.renders("the Threads' rows", () => tui.row(other.name) !== undefined);
+
+        // A right click on the row opens the menu there; Open in ▸ lists the layouts.
+        yield* tui.press(`\u001B[<2;10;${tui.rowOf(thread.name)}M`);
+        yield* tui.renders("the menu", () => tui.text().includes("│ Open in"));
+        yield* tui.press("j");
+        yield* tui.press("l");
+        yield* tui.renders("the layouts", () => tui.text().includes("│ float"));
+        yield* tui.press("j");
+        yield* tui.press("\r");
+        yield* layout.opened(1);
+        expect(layout.opens[0]!.layout).toBe("float");
+        expect(layout.opens[0]!.request).toMatchObject({
+          thread: { id: thread.id },
+          origin: { block: "block:tui" },
+          focus: true,
+        });
+
+        // A right click selects the other's row; Esc closes its menu; X asks on the status line.
+        yield* tui.press(`\u001B[<2;10;${tui.rowOf(other.name)}M`);
+        yield* tui.renders("the menu", () => tui.text().includes("│ Archive…"));
+        yield* tui.press("\u001B");
+        yield* tui.renders("the menu closed", () => !tui.text().includes("│ Archive…"));
+        yield* tui.press("X");
+        yield* tui.renders("the question", () => tui.text().includes(`Archive ${other.name} and`));
+        yield* tui.press("y");
+        yield* tui.renders("the archive", () => tui.text().includes(`Archived ${other.name}.`));
+        yield* drain();
+        expect((yield* regent.show(other.id)).archivedAt).not.toBeNull();
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("Attaches a clicked Thread with focus, in the narrow and the wide layout", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
@@ -1317,9 +1363,9 @@ describe("regent tui", () => {
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
       expect(tui.written()).toContain(MOUSE_ON);
 
-      // The wheel, motion, a release, and the other buttons never open the row they are on.
+      // The wheel, motion, a release, and the middle button never open the row they are on.
       const at = tui.rowOf(thread.name);
-      for (const button of [64, 65, 32, 35, 1, 2]) {
+      for (const button of [64, 65, 32, 35, 1]) {
         yield* tui.press(`\u001B[<${button};3;${at}M`);
       }
       yield* tui.press(`\u001B[<0;3;${at}m`);

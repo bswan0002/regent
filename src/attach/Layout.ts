@@ -28,7 +28,7 @@
 import * as NodeChildProcess from "node:child_process";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import type { LoadedConfig, Project } from "../config/Config.ts";
+import { type LoadedConfig, load, type Project } from "../config/Config.ts";
 import { NO_PROJECT } from "../threads/vocabulary.ts";
 import type { LayoutRequest } from "./operations.ts";
 import { REX_UPGRADE_FIX, rexCliVersion, rexServerVersion, rexTooOld } from "./rexVersion.ts";
@@ -81,6 +81,12 @@ export const layoutNames = (layouts: NamedLayouts): ReadonlyArray<string> => [
   ...BUILTIN_LAYOUTS,
   ...Object.keys(layouts).filter((name) => !isBuiltin(name)),
 ];
+
+/** Every layout name as `config.toml` in `configDir` holds them now: the built-ins alone while it is invalid. */
+export const layoutNamesIn = (configDir: string): ReadonlyArray<string> => {
+  const settings = load(configDir).settings;
+  return layoutNames("problem" in settings ? {} : settings.layouts);
+};
 
 /** The layout a name names, a `[layouts]` entry before a built-in, or undefined for none. */
 export const namedLayout = (name: string, layouts: NamedLayouts): NamedLayout | undefined => {

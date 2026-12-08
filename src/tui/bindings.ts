@@ -3,11 +3,12 @@
  * handling dispatches through it, the footer reads its hints from it, and help its entries.
  */
 import type { Key } from "ink";
-import { isInPlay, isSettled } from "../fleet/scope.ts";
+import { isInPlay, isLive, isSettled } from "../fleet/scope.ts";
 import { type ComposePurpose, replyPurpose } from "./composer.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "./fleetModel.ts";
 import { type InboxRow, unreadMessage } from "./inbox.ts";
 import type { ApprovalChoice } from "./inboxSource.ts";
+import type { MenuKey } from "./menu.ts";
 import type { Role } from "./theme.ts";
 
 /**
@@ -44,10 +45,11 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
 };
 
 /**
- * The view a binding belongs to: the fleet, the Inbox (#547), the help overlay over either, or the
- * Inbox's composer (#548), which takes every other key as text.
+ * The view a binding belongs to: the fleet, the Inbox (#547), the help overlay over either, the
+ * Inbox's composer (#548), which takes every other key as text, the Fleet's context menu (#782),
+ * or the status line's question before an archive.
  */
-export type View = "fleet" | "inbox" | "help" | "compose";
+export type View = "fleet" | "inbox" | "help" | "compose" | "menu" | "confirm";
 
 /** The row the selection is on in the Fleet view: a Thread, or a settled fold line. */
 export type FleetSelected = ThreadRow | SettledRow;
@@ -73,6 +75,15 @@ export interface FleetActions {
   readonly unsettle: (thread: FleetThread) => void;
   /** Cancels the Thread's oldest pending wait (`c`, #718). */
   readonly cancelWait: (thread: FleetThread) => void;
+  /** Opens the context menu beside the selected Thread's row (`m`, #782). */
+  readonly openMenu: (thread: FleetThread) => void;
+  /** Moves through the open menu, or runs its item. */
+  readonly menuKey: (key: MenuKey) => void;
+  readonly closeMenu: () => void;
+  /** Asks on the status line before archiving the Thread (`X`, #782). */
+  readonly askArchive: (thread: FleetThread) => void;
+  /** Answers the status line's question: true archives, false keeps the Thread. */
+  readonly answerArchive: (archive: boolean) => void;
   /** Opens the help overlay, or closes it. */
   readonly toggleHelp: () => void;
   /** Scrolls the help overlay by `by` lines. */
@@ -120,7 +131,7 @@ export interface BindingContext {
 type Label = string | ((selected: Selected | undefined, context: BindingContext) => string);
 
 /** The help overlay's groups, in its order. */
-export const HELP_GROUPS = ["Move", "Act on the selected Thread", "View", "Inbox"] as const;
+export const HELP_GROUPS = ["Move", "Act on the selected Thread", "Menu", "View", "Inbox"] as const;
 
 /** A group of the help overlay. */
 export type HelpGroup = (typeof HELP_GROUPS)[number];
@@ -335,6 +346,108 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     run: (actions, selected) => {
       if (hasWait(selected)) actions.cancelWait(selected.thread);
     },
+  },
+  onThread({
+    keys: ["m"],
+    hint: "m",
+    label: "menu",
+    help: {
+      group: "Act on the selected Thread",
+      keys: "m",
+      text: "menu (or right-click a row)",
+    },
+    view: "fleet",
+    run: (actions, row) => actions.openMenu(row.thread),
+  }),
+  {
+    keys: ["X"],
+    hint: "X",
+    label: "archive",
+    help: { group: "Act on the selected Thread", keys: "X", text: "archive, once you confirm" },
+    view: "fleet",
+    when: (selected) => isThread(selected) && isLive(selected.thread),
+    run: (actions, selected) => {
+      if (isThread(selected)) actions.askArchive(selected.thread);
+    },
+  },
+  {
+    keys: UP_DOWN,
+    hint: "↑↓",
+    label: "move",
+    help: { group: "Menu", keys: "↑↓ jk", text: "previous / next item" },
+    view: "menu",
+    whileLost: "run",
+    when: always,
+    run: (actions, _selected, key) => actions.menuKey(direction(key) < 0 ? "up" : "down"),
+  },
+  {
+    keys: ["return"],
+    hint: "⏎",
+    label: "choose",
+    priority: 0,
+    help: { group: "Menu", keys: "⏎", text: "run it, as a click does" },
+    view: "menu",
+    when: always,
+    run: (actions) => actions.menuKey("choose"),
+  },
+  {
+    keys: ["right", "l"],
+    hint: "→",
+    label: "open in",
+    priority: 1,
+    help: { group: "Menu", keys: "→ ←", text: "open / close Open in ▸" },
+    view: "menu",
+    whileLost: "run",
+    when: always,
+    run: (actions) => actions.menuKey("into"),
+  },
+  {
+    keys: ["left", "h"],
+    hint: "←",
+    label: "back",
+    view: "menu",
+    whileLost: "run",
+    when: always,
+    run: (actions) => actions.menuKey("back"),
+  },
+  {
+    keys: ["escape", "q", "m"],
+    hint: "Esc",
+    label: "close",
+    priority: 0,
+    help: { group: "Menu", keys: "Esc", text: "close it, or click outside" },
+    view: "menu",
+    whileLost: "hint",
+    when: always,
+    run: (actions) => actions.closeMenu(),
+  },
+  {
+    keys: ["y"],
+    hint: "y",
+    label: "archive",
+    priority: 0,
+    view: "confirm",
+    when: always,
+    run: (actions) => actions.answerArchive(true),
+  },
+  {
+    keys: ["n", "escape"],
+    hint: "n",
+    label: "keep it",
+    priority: 0,
+    view: "confirm",
+    whileLost: "hint",
+    when: always,
+    run: (actions) => actions.answerArchive(false),
+  },
+  {
+    keys: ["ctrl+c"],
+    hint: "q",
+    label: "quit",
+    view: ["menu", "confirm"],
+    whileLost: "run",
+    when: always,
+    run: (actions) => actions.quit(),
   },
   {
     keys: UP_DOWN,

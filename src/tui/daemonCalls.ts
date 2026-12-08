@@ -34,7 +34,7 @@ export interface TuiDaemonOptions {
 
 export const tuiDaemonCalls = (
   options: TuiDaemonOptions,
-): Pick<AppProps, "attach" | "settle" | "unsettle" | "cancelWait" | "inbox"> => {
+): Pick<AppProps, "attach" | "archive" | "settle" | "unsettle" | "cancelWait" | "inbox"> => {
   const { current } = options;
   const verbs = Verbs.make(options.speaker ?? { kind: "human" }, () => Effect.sync(current));
   const result = <A>({ result }: { readonly result: A }) => result;
@@ -45,6 +45,22 @@ export const tuiDaemonCalls = (
         verbs.command(ThreadAttach, payload, to(threadId)).pipe(Effect.map(result)),
       origin: options.origin,
     }),
+    // What `regent archive` sends, the TUIs of attached Threads closed first (#782).
+    archive: (thread) =>
+      Effect.runPromise(
+        verbs.archive({ thread: { ref: thread.id } }).pipe(
+          Effect.map(({ archived }) => {
+            const below = archived.archived.length - 1;
+            const failed = archived.failedMessages.length;
+            return ok(
+              `Archived ${thread.name}${below > 0 ? ` and ${below} Thread${below === 1 ? "" : "s"} below it` : ""}.${failed > 0 ? ` ${failed} undelivered Message${failed === 1 ? "" : "s"} failed.` : ""}`,
+            );
+          }),
+          Effect.catch((error) =>
+            Effect.succeed(err(`Couldn't archive ${thread.name}: ${error.message}`)),
+          ),
+        ),
+      ),
     ...settleFromTui({
       settle: (threadId, payload) =>
         verbs.command(ThreadSettle, payload, to(threadId)).pipe(Effect.map(result)),
