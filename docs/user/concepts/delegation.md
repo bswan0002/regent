@@ -4,7 +4,7 @@ Threads hand each other work. To delegate is to create a new Thread with only it
 
 ## Delegate creates a child Thread
 
-The new Thread is a child, and the Thread it reports to is its parent. Agents delegate with a tool Regent gives them, and you with `regent delegate`.
+The new Thread is a child, and the Thread it reports to is its parent. A child with no parent reports to you. Agents delegate with a tool Regent gives them, and you with `regent delegate`.
 
 - The child starts from a [role](./roles.md), which sets its [harness](../reference/glossary.md#harness), model, and [permission mode](../reference/glossary.md#permission-mode).
 - The child shares its parent's workspace or gets an isolated one. See [projects and workspaces](./projects-and-workspaces.md).
@@ -18,7 +18,7 @@ A delegate can name any live Thread, in any [project](../reference/glossary.md#p
 
 The parent gets a notice naming the child, who delegated it, and its task. The notice never wakes the parent. It comes with the next Message Regent delivers to the parent, or, on Claude and pi, with a turn you start in the parent's TUI.
 
-An agent can also name `human` as the parent. The child is created in the agent's project with no parent, and its Reply comes to your inbox, not to the agent. The agent learns the child started and carries on. To pass the findings back, `regent send` them to the agent.
+An agent can also name [`human`](../reference/glossary.md#human) as the parent. The child is created in the agent's project with no parent, and its Reply comes to your inbox, not to the agent. The agent learns the child started and carries on. To pass the findings back, `regent send` them to the agent.
 
 ## Several tasks make a batch
 

@@ -349,7 +349,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
   {
     name: DELEGATE_TOOL,
     label: "regent delegate",
-    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target. Returns at once; each child's final message comes back as its Reply and wakes you. ${delegateGuidance(subagentTool)}`,
+    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target. Returns at once; each child's final message comes back as its Reply and wakes you, unless parent names another Thread or "human". ${delegateGuidance(subagentTool)}`,
     promptSnippet: "Hand a task to a new child Thread; its Reply wakes you",
     inputSchema: DELEGATE_INPUT_SCHEMA,
     readOnly: false,
@@ -738,7 +738,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         parent:
           parentRef === undefined || parentRef.trim() === ""
             ? undefined
-            : isHumanAddress(parentRef.trim())
+            : parentRef.trim() === HUMAN_ADDRESS
               ? "human"
               : { ref: parentRef },
         commandId: `agent:${options.threadId}:delegate:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,

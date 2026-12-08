@@ -41,6 +41,24 @@ const agent = (
     return { thread, process, link };
   });
 
+/** A Claude Thread "impl" in alpha, and the CLI run from its shell. */
+const agentShell = (fixture: DelegateFixture) =>
+  Effect.gen(function* () {
+    const thread = yield* fixture.world.dispatch("thread.create", {
+      project: "alpha",
+      name: "impl",
+      harness: "claude",
+      model: "claude-haiku-5-5",
+    });
+    const process = yield* fixture.world.wake(fixture.world.claude, thread.id);
+    const env = {
+      REGENT_THREAD: process.spec.env["REGENT_THREAD"]!,
+      REGENT_TOKEN: process.spec.env["REGENT_TOKEN"]!,
+      CLAUDE_CODE_SESSION_ID: process.sessionRef,
+    };
+    return { thread, cli: makeCli(fixture.world), env };
+  });
+
 /** A child's fake pi process once its Request reached it. */
 const childProcess = (fixture: DelegateFixture, ref: string) =>
   Effect.gen(function* () {
@@ -268,19 +286,7 @@ describe("regent delegate --parent from an agent's shell", () => {
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({ projects: { beta: BETA } });
       const lead = yield* agent(fixture, "beta", "lead");
-      const thread = yield* fixture.world.dispatch("thread.create", {
-        project: "alpha",
-        name: "impl",
-        harness: "claude",
-        model: "claude-haiku-5-5",
-      });
-      const process = yield* fixture.world.wake(fixture.world.claude, thread.id);
-      const cli = makeCli(fixture.world);
-      const env = {
-        REGENT_THREAD: process.spec.env["REGENT_THREAD"]!,
-        REGENT_TOKEN: process.spec.env["REGENT_TOKEN"]!,
-        CLAUDE_CODE_SESSION_ID: process.sessionRef,
-      };
+      const { thread, cli, env } = yield* agentShell(fixture);
       const run = yield* cli.run(["delegate", "--parent", "beta:lead", "Fix the bug.", "--json"], {
         env,
         cwd: fixture.alpha,
@@ -371,19 +377,7 @@ describe('a delegate with parent "human" (#761)', () => {
   it.effect("regent delegate --parent human from an agent's shell does the same", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate();
-      const thread = yield* fixture.world.dispatch("thread.create", {
-        project: "alpha",
-        name: "impl",
-        harness: "claude",
-        model: "claude-haiku-5-5",
-      });
-      const process = yield* fixture.world.wake(fixture.world.claude, thread.id);
-      const cli = makeCli(fixture.world);
-      const env = {
-        REGENT_THREAD: process.spec.env["REGENT_THREAD"]!,
-        REGENT_TOKEN: process.spec.env["REGENT_TOKEN"]!,
-        CLAUDE_CODE_SESSION_ID: process.sessionRef,
-      };
+      const { thread, cli, env } = yield* agentShell(fixture);
       const run = yield* cli.run(["delegate", "--parent", "human", "Review it."], {
         env,
         cwd: fixture.alpha,
