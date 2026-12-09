@@ -323,6 +323,7 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
     };
     child.once("close", settle);
     child.once("exit", (code, signal) => {
+      // @effect-diagnostics-next-line globalTimers:off -- Wall-clock, like the child it waits on, and cleared on settle or interrupt.
       drain = setTimeout(() => settle(code, signal), STDIO_DRAIN_MS);
     });
     child.stdin.end(input ?? "");
