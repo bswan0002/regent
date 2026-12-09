@@ -865,7 +865,7 @@ export const App = ({
     inInbox
       ? listed.slice(itemFirstShown, itemFirstShown + listHeight).map((line) => line.key)
       : rows.slice(firstShown, firstShown + listHeight).map(hoverKeyOf),
-    // The header's text, since a tab's area depends on the parts beside it (#800).
+    // The header's text, since a tab's button depends on the cells beside it (#822).
     headerLine(headerModel, columns)
       .map((part) => part.text)
       .join(""),

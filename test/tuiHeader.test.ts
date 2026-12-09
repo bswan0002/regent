@@ -3,7 +3,13 @@
  * and the fleet's tallies, fitted to a width as pure functions of a model, with no frame.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { type HeaderModel, headerLine, tabAt, talliesOf } from "../src/tui/header.ts";
+import {
+  type HeaderModel,
+  type HeaderView,
+  headerLine,
+  tabAt,
+  talliesOf,
+} from "../src/tui/header.ts";
 import { summaryLine } from "../src/tui/inbox.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
 import { cells, type Line } from "../src/tui/line.ts";
@@ -59,63 +65,67 @@ describe("the TUI's header", () => {
     expect(tabAt(model, 60, column(tabs, "3"))).toBe("inbox");
   });
 
-  describe("each tab's hit area (#800)", () => {
+  describe("each tab is a button (#822)", () => {
     // At 60 columns: ` Regent · regent   Fleet  Inbox 3               ●3 ◐1 ◌1 ■1`. Fleet is
     // columns 20–24, Inbox 3 is 27–33, and the tallies start at 49.
     const tabAtColumn = (model: HeaderModel, width: number, row: number) => (column: number) =>
       tabAt(model, width, column, row);
+    /** The 1-based cells a hovered tab tints. */
+    const tintedCells = (model: HeaderModel, width: number, view: HeaderView) =>
+      headerLine(model, width, view)
+        .flatMap((part) => Array<boolean>(cells(part.text)).fill(part.tint === "hover"))
+        .flatMap((tint, cell) => (tint ? [cell + 1] : []));
+    /** The 1-based cells of the tab row that click to `view`. */
+    const clickableCells = (model: HeaderModel, width: number, view: HeaderView) =>
+      Array.from({ length: width }, (_, i) => i + 1).filter(
+        (column) => tabAt(model, width, column) === view,
+      );
+    const range = (from: number, to: number) =>
+      Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
-    it("reaches past the text into the blank cells, halving each gap to a neighbour", () => {
+    it("is the label and one blank cell on each side, clicked and tinted alike", () => {
       const header = tabAtColumn(SAMPLE, 60, 1);
-      // Three blanks after `regent`: Fleet takes one, short of the midpoint.
       expect(header(18)).toBeNull();
       expect(header(19)).toBe("fleet");
-      expect(header(24)).toBe("fleet");
-      // Two blanks between the tabs: one each, so the areas meet but never overlap.
       expect(header(25)).toBe("fleet");
       expect(header(26)).toBe("inbox");
-      // Fifteen blanks before the tallies: Inbox takes its two.
-      expect(header(35)).toBe("inbox");
-      expect(header(36)).toBeNull();
-    });
-
-    it("stops at the midpoint of a narrow gap before the tallies", () => {
-      // At 48 columns the tallies follow Inbox 3 after three blanks, 34–36.
-      const header = tabAtColumn(SAMPLE, 48, 1);
       expect(header(34)).toBe("inbox");
       expect(header(35)).toBeNull();
-      expect(header(37)).toBeNull();
+      expect(clickableCells(SAMPLE, 60, "fleet")).toEqual(range(19, 25));
+      expect(tintedCells(SAMPLE, 60, "fleet")).toEqual(range(19, 25));
+      expect(clickableCells(SAMPLE, 60, "inbox")).toEqual(range(26, 34));
+      expect(tintedCells(SAMPLE, 60, "inbox")).toEqual(range(26, 34));
+      // The hover draws no other text: only the tint changes.
+      expect(text(headerLine(SAMPLE, 60, "inbox"))).toBe(text(headerLine(SAMPLE, 60)));
     });
 
-    it("takes its two cells after a tab that ends the line, within the width", () => {
+    it("pads past a tab that ends the line, within the width only", () => {
       // No tallies and no count: the line ends with Inbox, at column 31.
       const model = { ...SAMPLE, inbox: 0, tallies: {} };
-      expect(tabAtColumn(model, 40, 1)(33)).toBe("inbox");
-      expect(tabAtColumn(model, 40, 1)(34)).toBeNull();
-      expect(tabAtColumn(model, 32, 1)(32)).toBe("inbox");
-      expect(tabAtColumn(model, 32, 1)(33)).toBeNull();
+      expect(clickableCells(model, 40, "inbox")).toEqual(range(26, 32));
+      expect(tintedCells(model, 40, "inbox")).toEqual(range(26, 32));
+      expect(clickableCells(model, 31, "inbox")).toEqual(range(26, 31));
+      expect(tintedCells(model, 31, "inbox")).toEqual(range(26, 31));
     });
 
-    it("covers the rule row below, with the same edges, and no row further down", () => {
-      const rule = tabAtColumn(SAMPLE, 60, 2);
-      expect(rule(18)).toBeNull();
-      expect(rule(19)).toBe("fleet");
-      expect(rule(25)).toBe("fleet");
-      expect(rule(26)).toBe("inbox");
-      expect(rule(35)).toBe("inbox");
-      expect(rule(36)).toBeNull();
-      expect(tabAtColumn(SAMPLE, 60, 3)(22)).toBeNull();
+    it("has no cell on the rule row or below", () => {
+      for (const row of [0, 2, 3]) {
+        for (let column = 1; column <= 60; column++) {
+          expect(tabAtColumn(SAMPLE, 60, row)(column)).toBeNull();
+        }
+      }
     });
 
     // Each layout step of the sample: tabs dropped, the short tallies, the long ones, and wider.
-    const WIDTHS = [30, 33, 34, 40, 44, 45, 46, 47, 48, 50, 56, 60, 80, 95, 100, 110, 140];
+    const WIDTHS = [30, 33, 34, 40, 44, 45, 46, 47, 48, 50, 56, 60, 80, 95, 100, 110, 120, 140];
 
-    it("makes no other part of the header clickable", () => {
+    it("tints exactly the cells it clicks, which are exactly its button, at every layout", () => {
       const models: ReadonlyArray<HeaderModel> = [
         SAMPLE,
         { ...SAMPLE, archived: true },
         { ...SAMPLE, project: null, inbox: 0 },
         { ...SAMPLE, project: "Fleet" },
+        { ...SAMPLE, project: "日本語" },
         {
           ...SAMPLE,
           view: "inbox",
@@ -126,39 +136,20 @@ describe("the TUI's header", () => {
       for (const model of models) {
         for (const width of WIDTHS) {
           const line = text(headerLine(model, width));
-          // The character drawn in each cell, 1-based; a wide one fills two.
-          const drawn = [" ", ...[...line].flatMap((char) => Array(cells(char)).fill(char))];
           const tabs = line.match(/ {3}(Fleet) {2}(Inbox(?: \d+)?)/);
-          const extent = (label: string | undefined, from: number) =>
-            label === undefined ? [] : Array.from({ length: cells(label) }, (_, i) => from + i + 1);
+          // The button: one blank cell before the label, the label, and one after within the width.
+          const button = (label: string | undefined, from: number) =>
+            label === undefined ? [] : range(from, Math.min(width, from + cells(label) + 1));
           const fleetAt = tabs === null ? 0 : cells(line.slice(0, tabs.index! + 3));
-          const texts = {
-            fleet: extent(tabs?.[1], fleetAt),
-            inbox: extent(tabs?.[2], fleetAt + 7),
+          const buttons = {
+            fleet: button(tabs?.[1], fleetAt),
+            inbox: button(tabs?.[2], fleetAt + 7),
           };
-          for (let column = 1; column <= width; column++) {
-            for (const row of [1, 2]) {
-              const view = tabAt(model, width, column, row);
-              const where = `${line} at ${width}, row ${row}, column ${column}`;
-              if (view === null) {
-                if (row === 1) expect(texts.fleet.concat(texts.inbox), where).not.toContain(column);
-                continue;
-              }
-              // Within two cells of its own text, and on a blank cell when off it.
-              const near = texts[view].some((cell) => Math.abs(cell - column) <= 2);
-              expect(near, where).toBe(true);
-              if (!texts[view].includes(column)) expect(drawn[column] ?? " ", where).toBe(" ");
-            }
-          }
-          // A hovered tab's tint covers exactly its text (#819), not the wider click area.
           for (const view of ["fleet", "inbox"] as const) {
-            const tinted = headerLine(model, width, view).flatMap((part) =>
-              Array<boolean>(cells(part.text)).fill(part.tint === "hover"),
-            );
-            expect(
-              tinted.flatMap((tint, cell) => (tint ? [cell + 1] : [])),
-              `${line} at ${width}, ${view}`,
-            ).toEqual(texts[view]);
+            const where = `${line} at ${width}, ${view}`;
+            expect(clickableCells(model, width, view), where).toEqual(buttons[view]);
+            expect(tintedCells(model, width, view), where).toEqual(buttons[view]);
+            expect(text(headerLine(model, width, view)).trimEnd(), where).toBe(line);
           }
         }
       }

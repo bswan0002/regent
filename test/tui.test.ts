@@ -1455,8 +1455,8 @@ describe("regent tui", () => {
       yield* tui.renders("the Fleet", () => tui.row(thread.name) !== undefined);
       expect(tui.text()).not.toContain("Nothing needs you.");
 
-      // On the rule below, a blank cell past the label still lands on its tab (#800).
-      yield* tui.click(2, tabColumn("Inbox") - 2);
+      // The blank cell just left of the label is the button's padding (#822).
+      yield* tui.click(1, tabColumn("Inbox") - 2);
       yield* tui.renders("the Inbox", () => tui.text().includes("Nothing needs you."));
       yield* fixture.world.drain();
       expect(fixture.world.layout.opens).toHaveLength(0);
