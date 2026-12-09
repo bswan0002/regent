@@ -3,7 +3,7 @@
  * and the fleet's tallies, fitted to a width as pure functions of a model, with no frame.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { type HeaderModel, headerLine, tabArea, tabAt, talliesOf } from "../src/tui/header.ts";
+import { type HeaderModel, headerLine, tabAt, talliesOf } from "../src/tui/header.ts";
 import { summaryLine } from "../src/tui/inbox.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
 import { cells, type Line } from "../src/tui/line.ts";
@@ -150,25 +150,15 @@ describe("the TUI's header", () => {
               if (!texts[view].includes(column)) expect(drawn[column] ?? " ", where).toBe(" ");
             }
           }
-          // A hovered tab's tint covers exactly its area (#817): every cell a click hits, no other.
+          // A hovered tab's tint covers exactly its text (#819), not the wider click area.
           for (const view of ["fleet", "inbox"] as const) {
             const tinted = headerLine(model, width, view).flatMap((part) =>
               Array<boolean>(cells(part.text)).fill(part.tint === "hover"),
             );
-            const hits = Array.from(
-              { length: width },
-              (_, cell) => tabAt(model, width, cell + 1) === view,
-            );
             expect(
-              tinted.concat(Array(width - tinted.length).fill(false)),
+              tinted.flatMap((tint, cell) => (tint ? [cell + 1] : [])),
               `${line} at ${width}, ${view}`,
-            ).toEqual(hits);
-            const area = tabArea(model, width, view);
-            expect(
-              area === null
-                ? []
-                : Array.from({ length: area.end - area.start }, (_, i) => area.start + i),
-            ).toEqual(hits.flatMap((hit, cell) => (hit ? [cell + 1] : [])));
+            ).toEqual(texts[view]);
           }
         }
       }
