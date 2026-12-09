@@ -254,6 +254,6 @@ export const Header = ({ columns, split, hovered, ...model }: HeaderProps): Reac
     h(Rule, {
       width: columns,
       split: split ?? null,
-      tinted: hovered == null ? null : tabArea(model, columns, hovered),
+      hoverSpan: hovered == null ? null : tabArea(model, columns, hovered),
     }),
   );

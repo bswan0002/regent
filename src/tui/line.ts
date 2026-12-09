@@ -130,7 +130,8 @@ export interface CellSpan {
 
 /**
  * The line with `tint` under the cells in `span`, splitting the segments it starts or ends in.
- * A wide character the span's edge falls inside is tinted whole.
+ * A wide character the span's edge falls inside is tinted whole. For plain segment text: a
+ * segment the span cuts must hold no escape sequence, which this walk would count as cells.
  */
 export const tintCells = (line: Line, span: CellSpan, tint: Role): Line => {
   const out: Array<Seg> = [];
@@ -296,12 +297,12 @@ export interface Split {
 export const Rule = ({
   width,
   split,
-  tinted,
+  hoverSpan,
 }: {
   readonly width: number;
   readonly split?: Split | null;
   /** Cells drawn with the hover's tint under them, such as a header tab's area (#817). */
-  readonly tinted?: CellSpan | null;
+  readonly hoverSpan?: CellSpan | null;
 }): ReactElement => {
   const all = Math.max(0, width);
   const text =
@@ -309,5 +310,8 @@ export const Rule = ({
       ? "─".repeat(all)
       : `${"─".repeat(split.at)}${split.junction}${"─".repeat(all - split.at - 1)}`;
   const line: Line = [seg(text, "faint")];
-  return h(TextLine, { line: tinted == null ? line : tintCells(line, tinted, "hover"), width });
+  return h(TextLine, {
+    line: hoverSpan == null ? line : tintCells(line, hoverSpan, "hover"),
+    width,
+  });
 };

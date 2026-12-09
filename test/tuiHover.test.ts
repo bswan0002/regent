@@ -66,6 +66,27 @@ const cellsBefore = (line: string, text: string) => cells(line.slice(0, line.ind
 const SELECTION = "\u001B[48;2;44;49;58m";
 const HOVER = "\u001B[48;2;35;39;46m";
 
+/** The 1-based cells of a raw frame line drawn on the hover's background. */
+const hoverColumns = (raw: string): ReadonlyArray<number> => {
+  const tinted: Array<number> = [];
+  let on = false;
+  let column = 1;
+  for (const piece of raw.split(/(\u001B\[[0-9;]*m)/)) {
+    if (piece.startsWith("\u001B[")) {
+      if (piece === HOVER) on = true;
+      else if (/^\u001B\[(?:0|49)?m$/.test(piece) || piece.includes("[48;")) on = false;
+      continue;
+    }
+    for (const char of piece) {
+      for (let cell = 0; cell < cells(char); cell++) {
+        if (on) tinted.push(column);
+        column++;
+      }
+    }
+  }
+  return tinted;
+};
+
 describe("hover in regent tui", () => {
   /** The 1-based screen row of the line that holds `text`. */
   const rowWith = (lines: ReadonlyArray<string>, text: string) =>
@@ -107,7 +128,13 @@ describe("hover in regent tui", () => {
       // The rule just left of the Inbox tab: the tab's area (#800), tinted on both rows (#817).
       yield* tui.move(columnOf(tui.lines(), "Inbox") - 1, 2);
       yield* tui.renders("the tab hovered", () => rawLine(tui.raw(), 1).includes(HOVER));
-      expect(rawLine(tui.raw(), 2)).toContain(HOVER);
+      // Exactly the area on each row: one cell into the two-cell gap after Fleet, two after the
+      // tab, and the rest of the rule untinted.
+      const inbox = tui.lines()[0]!.match(/Inbox(?: \d+)?/)![0];
+      const from = columnOf(tui.lines(), "Inbox") - 1;
+      const area = Array.from({ length: cells(inbox) + 3 }, (_, i) => from + i);
+      expect(hoverColumns(rawLine(tui.raw(), 1))).toEqual(area);
+      expect(hoverColumns(rawLine(tui.raw(), 2))).toEqual(area);
       // The header's Inbox tab.
       yield* tui.move(columnOf(tui.lines(), "Inbox") + 1, 1);
       yield* tui.renders("the tab hovered", () => rawLine(tui.raw(), 1).includes(HOVER));
