@@ -86,7 +86,7 @@ const onTab = (view: HeaderView, part: Seg): Seg => {
 /**
  * The header's line, fitted to `width` cells: its groups whole, the tallies at the right margin.
  * The tab under the pointer, `hovered`, is tinted as a button (#822): its label and one blank cell
- * on each side, the same span `tabAt` clicks (`buttonsOf`). It takes no more cells.
+ * on each side, the same span `tabAt` clicks (`buttonsOf`). The line still fits `width`.
  */
 export const headerLine = (
   model: HeaderModel,
@@ -94,6 +94,7 @@ export const headerLine = (
   hovered: HeaderView | null = null,
 ): Line => {
   const line = fittedLine(model, width);
+  if (hovered === null) return line;
   const button = buttonsOf(line, width).find(({ view }) => view === hovered);
   return button === undefined ? line : tinted(line, button);
 };
@@ -174,21 +175,22 @@ const drawnCells = (line: Line): ReadonlyArray<string> => [
  * source of a tab's click area and of its hover tint.
  */
 const buttonsOf = (line: Line, width: number): ReadonlyArray<Button> => {
-  const labels: Array<Button> = [];
+  const labelSpans: Array<Button> = [];
   let start = 1;
   for (const part of line) {
     const end = start + cells(part.text);
     const view = TABS.get(part);
-    const last = labels.at(-1);
+    const last = labelSpans.at(-1);
     if (view !== undefined) {
-      if (last?.view === view && last.end === start) labels[labels.length - 1] = { ...last, end };
-      else labels.push({ start, end, view });
+      if (last?.view === view && last.end === start)
+        labelSpans[labelSpans.length - 1] = { ...last, end };
+      else labelSpans.push({ start, end, view });
     }
     start = end;
   }
   const drawn = drawnCells(line);
   const blank = (cell: number) => cell >= 1 && cell <= width && (drawn[cell] ?? " ") === " ";
-  return labels.map((label) => {
+  return labelSpans.map((label) => {
     let { start: from, end: to } = label;
     for (let pad = 0; pad < TAB_PADDING && blank(from - 1); pad++) from--;
     for (let pad = 0; pad < TAB_PADDING && blank(to); pad++) to++;
@@ -203,18 +205,18 @@ const tinted = (line: Line, span: Span): Line => {
   for (const part of line) {
     // Split the part at the span's edges, which fall between graphemes.
     let piece = "";
-    let pieceIn: boolean | null = null;
+    let pieceTinted: boolean | null = null;
     const flush = () => {
       if (piece !== "")
         out.push(
-          pieceIn === true ? { ...part, text: piece, tint: "hover" } : { ...part, text: piece },
+          pieceTinted === true ? { ...part, text: piece, tint: "hover" } : { ...part, text: piece },
         );
       piece = "";
     };
     for (const { segment } of graphemes.segment(part.text)) {
       const inside = start >= span.start && start < span.end;
-      if (pieceIn !== null && inside !== pieceIn) flush();
-      pieceIn = inside;
+      if (pieceTinted !== null && inside !== pieceTinted) flush();
+      pieceTinted = inside;
       piece += segment;
       start += cells(segment);
     }
