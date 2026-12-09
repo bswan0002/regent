@@ -270,7 +270,9 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
   /**
    * At daemon start (#717), takes up each pending wait again without starting its command: a
    * wait with a pid is watched, and the watch reads its status file or polls the pid. A wait
-   * whose spawn is still in the outbox is left to the spawn's replay. One with neither ends lost.
+   * whose spawn is still in the outbox is left to the spawn's replay. One with neither ends lost,
+   * recorded here rather than in a fork (#816): the daemon is ready only once recovery is done,
+   * so the end and the wake it queues are in the outbox before anything can look for them.
    */
   const recover = Effect.gen(function* () {
     const rows = yield* sql<WaitRow & { readonly spawn_status: EffectStatus | null }>`
@@ -285,7 +287,7 @@ export const makeWaitsModule: (options: WaitsModuleOptions) => ModuleFactory = E
         yield* report(row)({
           ending: { kind: "lost", detail: "Regent lost it before it recorded its process." },
           tail: "",
-        }).pipe(Effect.forkIn(scope));
+        });
       }
     }
   }).pipe(Effect.orDie);
