@@ -128,6 +128,9 @@ echo "smoke: Claude channel: $claude"
 codex=$(machine "$thread_env" node -e "$MCP_PROBE" node "$package/src/adapters/codex/main.js")
 echo "smoke: Codex Adapter: $codex"
 [[ $codex == "regent "* ]] || fail "the Codex Adapter did not start: $codex"
+opencode=$(machine "$thread_env" node -e "$MCP_PROBE" node "$package/src/adapters/opencode/main.js")
+echo "smoke: OpenCode Adapter: $opencode"
+[[ $opencode == "regent "* ]] || fail "the OpenCode Adapter did not start: $opencode"
 pi=$(machine "$thread_env" node --input-type=module \
   -e 'console.log(typeof (await import(process.argv[1])).default)' \
   "$package/src/adapters/pi/extension.js")
@@ -141,6 +144,7 @@ fake_cli() {
 fake_cli claude "2.1.336 (Claude Code)"
 fake_cli pi 0.84.4
 fake_cli codex "codex-cli 0.172.0"
+fake_cli opencode "opencode v2.4.6"
 doctor=$(regent doctor --json) || true
 fix=$(doctor_field claude-plugin fix)
 [ "$fix" = "claude plugin marketplace add \"$package\" && claude plugin install regent@regent" ] ||

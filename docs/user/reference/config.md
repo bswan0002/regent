@@ -130,7 +130,7 @@ The `[defaults]` table sets what a new Thread uses when its role and its creator
 
 | Key               | Default  | What it sets                                                               |
 | ----------------- | -------- | -------------------------------------------------------------------------- |
-| `harness`         | `claude` | `claude`, `pi`, or `codex`                                                 |
+| `harness`         | `claude` | `claude`, `pi`, `codex`, or `opencode`                                     |
 | `model`           | none     | The model. With no model anywhere, the harness runs its own default        |
 | `permission_mode` | `auto`   | `manual`, `acceptEdits`, `auto`, `plan`, `dontAsk`, or `bypassPermissions` |
 
@@ -171,7 +171,7 @@ The file name is the role's name. [Write a role](../guides/write-a-role.md) buil
 | Key               | When the role leaves it out                                          | What it sets                                                                                                                                 |
 | ----------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `description`     | none                                                                 | One line on what the role is for                                                                                                             |
-| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, or `codex`                                                                                                                   |
+| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, `codex`, or `opencode`                                                                                                       |
 | `model`           | the creating Thread's if the harness is the same, else the project's | The model                                                                                                                                    |
 | `permission_mode` | the creating Thread's, then the project's                            | What the Thread may do without asking                                                                                                        |
 | `isolation`       | `shared`                                                             | `shared` or `isolated` workspace for a child                                                                                                 |
@@ -206,7 +206,7 @@ Regent runs the layout with the layout request, one line of JSON, on stdin:
 | `version`     | `1`                                                                                              |
 | `thread`      | The Thread's `id` and `name`                                                                     |
 | `project`     | The project's `name`, `root`, and `rexSession`, or `null` for a Thread outside any project       |
-| `harness`     | `claude`, `pi`, or `codex`                                                                       |
+| `harness`     | `claude`, `pi`, `codex`, or `opencode`                                                           |
 | `cwd`         | The directory to start `command` in                                                              |
 | `origin`      | The Rex `block` the attach was asked from, or `null`                                             |
 | `parent`      | The parent's `id`, `name`, and `block` (`null` unless it's attached), or `null` for no parent    |

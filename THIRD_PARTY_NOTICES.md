@@ -4,7 +4,7 @@ regent includes or adapts material from the projects below, each under its own l
 
 ## t3code
 
-regent's orchestration engine and harness drivers are adapted from t3code (https://github.com/pingdotgg/t3code). regent is an independent project and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The t3code license covers its source code only; regent uses none of T3 Tools' names, logos, or other branding as its own.
+regent's orchestration engine and harness drivers are adapted from t3code (https://github.com/pingdotgg/t3code). The OpenCode driver (`src/opencode/`) and its test server (`test/scriptedOpenCode.ts`) adapt its OpenCode v2 provider (`packages/provider-opencode/src/server/`) and its recorded `opencode2_*` event fixtures, at commit 73c1866. regent is an independent project and is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The t3code license covers its source code only; regent uses none of T3 Tools' names, logos, or other branding as its own.
 
 ```
 MIT License

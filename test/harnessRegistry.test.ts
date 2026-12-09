@@ -24,7 +24,7 @@ const decodes = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
 
 describe("the built-in harness registry", () => {
   it("lists each harness once, Claude first as the default", () => {
-    expect(BUILT_IN_HARNESS_NAMES).toEqual(["claude", "pi", "codex"]);
+    expect(BUILT_IN_HARNESS_NAMES).toEqual(["claude", "pi", "codex", "opencode"]);
     expect(makeHarnessRegistry().default.name).toBe("claude");
   });
 
@@ -173,7 +173,9 @@ describe("an unknown harness", () => {
     Effect.gen(function* () {
       const { create } = yield* setup;
       expect(yield* rejected(create({ harness: "gemini" }))).toMatchObject({
-        error: { message: 'Unknown harness "gemini". Regent knows: claude, pi, codex, fake.' },
+        error: {
+          message: 'Unknown harness "gemini". Regent knows: claude, pi, codex, opencode, fake.',
+        },
       });
     }).pipe(Effect.scoped),
   );
@@ -187,7 +189,7 @@ describe("an unknown harness", () => {
       );
       expect((yield* list).problems).toEqual([
         expect.stringContaining(
-          'defaults.harness: Expected a harness Regent knows (claude, pi, codex), got "gemini"',
+          'defaults.harness: Expected a harness Regent knows (claude, pi, codex, opencode), got "gemini"',
         ),
       ]);
     }).pipe(Effect.scoped),

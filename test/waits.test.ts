@@ -17,6 +17,7 @@ import { MAX_EFFECT_ATTEMPTS } from "../src/engine/Worker.ts";
 import { agentTools } from "../src/adapters/AgentLink.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
 import { CODEX_HARNESS } from "../src/codex/harness.ts";
+import { OPENCODE_HARNESS } from "../src/opencode/harness.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
 import { WaitCancel } from "../src/waits/operations.ts";
 import type { WaitRunner } from "../src/waits/WaitRunner.ts";
@@ -27,7 +28,7 @@ import { tempStateDir } from "./harness.ts";
 
 describe("the regent_wait tool", () => {
   it("is in the one agent tool catalog every harness registers, with the same inputs", () => {
-    const waitTools = [CLAUDE_HARNESS, CODEX_HARNESS, PI_HARNESS].map((harness) =>
+    const waitTools = [CLAUDE_HARNESS, CODEX_HARNESS, PI_HARNESS, OPENCODE_HARNESS].map((harness) =>
       agentTools(harness.subagentTool).find((tool) => tool.name === "regent_wait"),
     );
     for (const tool of waitTools) {

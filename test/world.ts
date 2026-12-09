@@ -20,6 +20,7 @@ import {
 import type { ModuleFactory } from "../src/engine/Module.ts";
 import { makeClaudeHarness } from "../src/claude/harness.ts";
 import { makeCodexHarness } from "../src/codex/harness.ts";
+import { makeOpenCodeHarness } from "../src/opencode/harness.ts";
 import type {
   DeliveryVerdict,
   HarnessDefinition,
@@ -41,7 +42,13 @@ import type {
 } from "../src/engine/Operation.ts";
 import type { Versions } from "../src/protocol.ts";
 import type { ThreadArchive } from "../src/threads/operations.ts";
-import { CLAUDE_FACTS, CODEX_FACTS, fakeTraits, PI_FACTS } from "./driverContract.ts";
+import {
+  CLAUDE_FACTS,
+  CODEX_FACTS,
+  fakeTraits,
+  OPENCODE_FACTS,
+  PI_FACTS,
+} from "./driverContract.ts";
 import { type FakeDriverOptions, type FakeProcess, makeFakeDriver } from "./fakeDriver.ts";
 import { makeFakeHookRunner } from "./fakeHookRunner.ts";
 import { makeFakeWaitRunner } from "./fakeWaitRunner.ts";
@@ -49,6 +56,7 @@ import { makeFakeNotifier } from "./fakeNotifier.ts";
 import { makeFakeLayout } from "./fakeLayout.ts";
 import { catalogue } from "./catalogue.ts";
 import { type CodexHome, makeCodexHome, makeScriptedAppServers } from "./scriptedCodex.ts";
+import { makeScriptedOpenCodeServers } from "./scriptedOpenCode.ts";
 import { bootDaemon, connect, isRejection, type Rejection, tempStateDir } from "./harness.ts";
 
 export type FakeDriver = ReturnType<typeof makeFakeDriver>;
@@ -57,6 +65,7 @@ export interface WorldFakes {
   readonly pi: FakeDriver;
   readonly claude: FakeDriver;
   readonly codex: FakeDriver;
+  readonly opencode: FakeDriver;
 }
 
 /**
@@ -81,6 +90,7 @@ export interface WorldOptions {
   readonly pi?: FakeDriverOptions;
   readonly claude?: FakeDriverOptions;
   readonly codex?: FakeDriverOptions;
+  readonly opencode?: FakeDriverOptions;
   /** The drivers the registry runs, picked from the fakes. Defaults to each harness's own fake. */
   readonly drivers?: (fakes: WorldFakes) => Readonly<Record<HarnessName, HeadlessDriver>>;
   /**
@@ -159,6 +169,7 @@ const testMachineHarnesses = (
       }),
   }),
   makeCodexHarness({ appServer: makeScriptedAppServers(codexHome).factory }),
+  makeOpenCodeHarness({ server: makeScriptedOpenCodeServers().factory }),
 ];
 
 let counter = 0;
@@ -217,11 +228,13 @@ export const makeWorld = (options: WorldOptions = {}) =>
       pi: makeFakeDriver({ ...fakeTraits(PI_FACTS), ...options.pi }),
       claude: makeFakeDriver({ ...fakeTraits(CLAUDE_FACTS), ...options.claude }),
       codex: makeFakeDriver({ ...fakeTraits(CODEX_FACTS), ...options.codex }),
+      opencode: makeFakeDriver({ ...fakeTraits(OPENCODE_FACTS), ...options.opencode }),
     };
     const drivers = options.drivers?.(fakes) ?? {
       pi: fakes.pi.driver,
       claude: fakes.claude.driver,
       codex: fakes.codex.driver,
+      opencode: fakes.opencode.driver,
     };
     /**
      * When each session's transcript last had an entry, as the test sets it: the fake processes

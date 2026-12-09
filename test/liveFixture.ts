@@ -269,7 +269,10 @@ export interface LiveFixture {
   readonly project: (
     name: string,
     /** No model: the harness runs its own default (#245). */
-    defaults: { readonly harness: "claude" | "pi" | "codex"; readonly model?: string },
+    defaults: {
+      readonly harness: "claude" | "pi" | "codex" | "opencode";
+      readonly model?: string;
+    },
     parent?: string,
   ) => string;
   /**

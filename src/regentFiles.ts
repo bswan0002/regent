@@ -30,6 +30,8 @@ export const ENTRIES = {
   claudeChannel: "src/adapters/claude/main",
   /** A stdio MCP server, which Codex runs. */
   codexAdapter: "src/adapters/codex/main",
+  /** A stdio MCP server, which OpenCode runs. */
+  opencodeAdapter: "src/adapters/opencode/main",
   /** pi loads its default export. */
   piExtension: "src/adapters/pi/extension",
 } as const;

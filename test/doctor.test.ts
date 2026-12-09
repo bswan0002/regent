@@ -101,6 +101,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
   write(NodePath.join(repo, "src", "adapters", "claude", "main.ts"), "");
   write(NodePath.join(repo, "src", "adapters", "pi", "extension.ts"), "");
   write(NodePath.join(repo, "src", "adapters", "codex", "main.ts"), "");
+  write(NodePath.join(repo, "src", "adapters", "opencode", "main.ts"), "");
 
   // Claude's records of the marketplace, the install, and the enabled plugin.
   writeJson(NodePath.join(claudeDir, "plugins", "known_marketplaces.json"), {
@@ -132,6 +133,7 @@ const healthyMachine: Effect.Effect<Machine, never, Scope.Scope> = Effect.gen(fu
   command("claude", "2.1.333 (Claude Code)");
   command("pi", "0.84.4");
   command("codex", "codex-cli 0.172.0");
+  command("opencode", "opencode v2.4.6");
   write(NodePath.join(bin, "rex"), rexScript("1.0.1", "1.0.1"), 0o755);
   command("perl", "");
   command("git", "git version 2.47.1");
@@ -236,6 +238,8 @@ describe("regent doctor", () => {
         "pi-extension",
         "codex",
         "codex-adapter",
+        "opencode",
+        "opencode-adapter",
         "rex",
         "git",
         "daemon",
@@ -398,6 +402,18 @@ describe("regent doctor", () => {
     }),
   );
 
+  it.live("fails opencode older than 2.4.6", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      expect(check(yield* runDoctor(machine.host), "opencode").summary).toBe("OpenCode 2.4.6.");
+
+      machine.command("opencode", "opencode v2.3.9");
+      const old = check(yield* runDoctor(machine.host), "opencode");
+      expect(old.status).toBe("fail");
+      expect(old.fix).toContain("2.4.6");
+    }),
+  );
+
   it.live("warns about a missing harness no project defaults to, and skips its other checks", () =>
     Effect.gen(function* () {
       const machine = yield* healthyMachine;
@@ -461,6 +477,17 @@ describe("regent doctor", () => {
         expect(report.checks.map((c) => c.id)).not.toContain("claude-plugin");
         expect(report.ok).toBe(true);
       }),
+  );
+
+  it.live("fails a missing OpenCode adapter", () =>
+    Effect.gen(function* () {
+      const machine = yield* healthyMachine;
+      NodeFS.rmSync(NodePath.join(machine.repo, "src", "adapters", "opencode", "main.ts"));
+      expect(check(yield* runDoctor(machine.host), "opencode-adapter")).toMatchObject({
+        status: "fail",
+        fix: expect.stringContaining('checkout -- "src/adapters/opencode/main.ts"'),
+      });
+    }),
   );
 
   it.live("fails a missing Codex adapter", () =>
@@ -879,7 +906,14 @@ describe("regent doctor from an install", () => {
     Effect.gen(function* () {
       const machine = yield* installedMachine;
       const report = yield* runDoctor(machine.host);
-      for (const id of ["claude-plugin", "adapter", "channel", "pi-extension", "codex-adapter"]) {
+      for (const id of [
+        "claude-plugin",
+        "adapter",
+        "channel",
+        "pi-extension",
+        "codex-adapter",
+        "opencode-adapter",
+      ]) {
         expect(check(report, id).status, JSON.stringify(check(report, id))).toBe("ok");
       }
       expect(check(report, "adapter").summary).toContain("from this install");
@@ -1046,6 +1080,7 @@ describe("regent doctor with a managed install (#555)", () => {
           "channel",
           "pi-extension",
           "codex-adapter",
+          "opencode-adapter",
           "daemon",
         ]) {
           expect(check(report, id).status, JSON.stringify(check(report, id))).toBe("ok");

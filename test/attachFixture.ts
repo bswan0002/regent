@@ -41,6 +41,7 @@ import { makeWorld, type WorldOptions } from "./world.ts";
 const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
 const CODEX_MODEL = "gpt-6-luna@low";
+const OPENCODE_MODEL = "openai/gpt-6-luna";
 
 /**
  * A fake pi API that regent's real extension loads into, as pi loads it, running `model`
@@ -280,13 +281,13 @@ export const recordingConnection = (
  */
 export interface AttachSetupOptions extends Omit<
   WorldOptions,
-  "projects" | "drivers" | "pi" | "claude" | "codex"
+  "projects" | "drivers" | "pi" | "claude" | "codex" | "opencode"
 > {
   /**
-   * The project's harness. Defaults to pi. Claude's Turn ledger comes from hooks. Codex's TUI
-   * shares the headless process (#60).
+   * The project's harness. Defaults to pi. Claude's Turn ledger comes from hooks. Codex's and
+   * OpenCode's TUIs share the headless process (#60, ADR-0022).
    */
-  readonly harness?: "pi" | "claude" | "codex";
+  readonly harness?: "pi" | "claude" | "codex" | "opencode";
   /** Options for the project's harness's fake driver. */
   readonly driver?: FakeDriverOptions;
   /**
@@ -319,7 +320,14 @@ export const setupAttach = ({
   ...options
 }: AttachSetupOptions = {}) =>
   Effect.gen(function* () {
-    const model = harness === "claude" ? CLAUDE_MODEL : harness === "codex" ? CODEX_MODEL : MODEL;
+    const model =
+      harness === "claude"
+        ? CLAUDE_MODEL
+        : harness === "codex"
+          ? CODEX_MODEL
+          : harness === "opencode"
+            ? OPENCODE_MODEL
+            : MODEL;
     const world = yield* makeWorld({
       ...options,
       projects: {

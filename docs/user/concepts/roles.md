@@ -9,7 +9,7 @@ Each field is optional:
 | Field             | What it sets                                                                                                                       |
 | ----------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `description`     | One line that tells you and your agents what the role is for                                                                       |
-| `harness`         | Claude Code, pi, or Codex                                                                                                          |
+| `harness`         | Claude Code, pi, Codex, or OpenCode                                                                                                |
 | `model`           | The model the [harness](../reference/glossary.md#harness) runs                                                                     |
 | `permission_mode` | What the Thread may do without asking                                                                                              |
 | `isolation`       | Whether a [child](../reference/glossary.md#child) shares its [parent](../reference/glossary.md#parent)'s workspace or gets its own |

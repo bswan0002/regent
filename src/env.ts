@@ -40,6 +40,11 @@ const CLAUDE_HOST_SESSION_VARIABLES: ReadonlyArray<string> = [
   // that session's shell would otherwise read as part of it.
   "PI_SESSION_ID",
   "PI_SESSION_FILE",
+  // An OpenCode shell's marks: OpenCode's own, and the session regent's driver sets there
+  // (ADR-0022). As with pi's: an OpenCode launched from that shell would otherwise read as part
+  // of it.
+  "OPENCODE_TERMINAL",
+  "REGENT_OPENCODE_SESSION",
 ];
 
 /**

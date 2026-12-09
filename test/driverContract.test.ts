@@ -17,6 +17,7 @@ import {
   CODEX_FACTS,
   delivering,
   type DriverEntry,
+  OPENCODE_FACTS,
   PI_FACTS,
   type HarnessFacts,
   scriptFake,
@@ -25,6 +26,7 @@ import {
 import { scriptClaude } from "./scriptedClaude.ts";
 import { scriptPi } from "./scriptedPi.ts";
 import { scriptCodex } from "./scriptedCodex.ts";
+import { scriptOpenCode } from "./scriptedOpenCode.ts";
 
 /** The fake driver with none of a harness's traits, as the daemon tests make it by default. */
 const FAKE_DEFAULTS: HarnessFacts = {
@@ -61,6 +63,18 @@ const ENTRIES: ReadonlyArray<DriverEntry> = [
     facts: CODEX_FACTS,
     roleArgs: ["-c", "model_verbosity=low"],
     script: scriptFake(CODEX_FACTS),
+  },
+  {
+    name: "the OpenCode driver",
+    facts: OPENCODE_FACTS,
+    roleArgs: ["--log-level", "DEBUG"],
+    script: scriptOpenCode,
+  },
+  {
+    name: "the fake driver as OpenCode",
+    facts: OPENCODE_FACTS,
+    roleArgs: ["--log-level", "DEBUG"],
+    script: scriptFake(OPENCODE_FACTS),
   },
   {
     name: "the pi driver",

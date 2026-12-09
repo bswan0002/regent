@@ -28,7 +28,7 @@ regent delegate [flags] [<task...>]
 | `--name` | `string` | The child's name, with one target only. Defaults to the role name plus a counter. |
 | `--isolation` | `shared \| isolated` | shared: the parent's workspace (the project's directory without --parent). isolated: its own, from the project's workspace provider (git-worktree unless configured); outside any project, refused. Defaults to the role's. |
 | `--branch` | `string` | With one target, the child's isolated workspace branch, when it differs from the Thread's name, which is the branch otherwise. A branch that exists is checked out; one a worktree already has is taken as the workspace, which archiving removes like any other; one that does not exist is made. Refused with shared isolation, and when another Thread or the main checkout has the branch. |
-| `--harness` | `claude \| pi \| codex` | Harness. Defaults to the role's, else the creator's when it is the parent, else the project's. |
+| `--harness` | `claude \| pi \| codex \| opencode` | Harness. Defaults to the role's, else the creator's when it is the parent, else the project's. |
 | `--model` | `string` | Model. Defaults to the role's, else the creator's when it is the parent, else the project's, else the harness's own. |
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | Permission mode. Defaults to the role's, else the creator's when it is the parent, else the project's. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |

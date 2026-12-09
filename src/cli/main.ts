@@ -179,7 +179,7 @@ const restartCommand = Command.make("restart", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Stop the daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: headless turns it cuts are continued for free, and Claude and pi TUIs stay attached. It refuses while a Codex TUI is attached or an attach is starting, since the restart would end it. Afterwards it gives each attached TUI's deliveries time to settle, lists as `stuck` each Message still delivering to a Thread whose adapter is gone or whose turn is not running, and exits nonzero if there is one or it cannot check. A hook cannot run it.",
+    "Stop the daemon as `stop` does, then start this CLI's version, as after a `git pull` or an upgrade. It first checks that this version can open the state database, and says which Threads the restart affects: headless turns it cuts are continued for free, and Claude and pi TUIs stay attached. It refuses while a Codex or OpenCode TUI is attached or an attach is starting, since the restart would end it. Afterwards it gives each attached TUI's deliveries time to settle, lists as `stuck` each Message still delivering to a Thread whose adapter is gone or whose turn is not running, and exits nonzero if there is one or it cannot check. A hook cannot run it.",
   ),
   Command.withHandler(({ downgrade, json }) =>
     Effect.gen(function* () {
