@@ -125,13 +125,17 @@ describe("hover in regent tui", () => {
       yield* tui.renders("the hover cleared", () => !hovered());
       expect(tui.frames().length).toBe(drawn + 1);
 
-      // The blank cell just left of the Inbox tab: its button's padding (#822). The tint covers
-      // the whole button, the label and one blank cell on each side, and never the rule.
+      // The blank cell just left of the Inbox tab is not the tab (#824): it draws no hover, so
+      // the tab's is the first frame after it.
+      const unhovered = tui.frames().length;
       yield* tui.move(columnOf(tui.lines(), "Inbox") - 1, 1);
+      // The tint covers the label's text, its count included, and never the rule.
+      yield* tui.move(columnOf(tui.lines(), "Inbox"), 1);
       yield* tui.renders("the tab hovered", () => rawLine(tui.raw(), 1).includes(HOVER));
+      expect(tui.frames().length).toBe(unhovered + 1);
       const inbox = tui.lines()[0]!.match(/Inbox(?: \d+)?/)![0];
-      const from = columnOf(tui.lines(), "Inbox") - 1;
-      const columns = Array.from({ length: cells(inbox) + 2 }, (_, i) => from + i);
+      const from = columnOf(tui.lines(), "Inbox");
+      const columns = Array.from({ length: cells(inbox) }, (_, i) => from + i);
       expect(hoverColumns(rawLine(tui.raw(), 1))).toEqual(columns);
       expect(hoverColumns(rawLine(tui.raw(), 2))).toEqual([]);
       // The rule below the button is not part of it: moving onto it clears the tint.

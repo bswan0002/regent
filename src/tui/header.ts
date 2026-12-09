@@ -85,8 +85,8 @@ const onTab = (view: HeaderView, part: Seg): Seg => {
 
 /**
  * The header's line, fitted to `width` cells: its groups whole, the tallies at the right margin.
- * The tab under the pointer, `hovered`, is tinted as a button (#822): its label and one blank cell
- * on each side, the same span `tabAt` clicks (`buttonsOf`). The line still fits `width`.
+ * The tab under the pointer, `hovered`, is tinted as a button: its label's text, the same span
+ * `tabAt` clicks (`buttonsOf`).
  */
 export const headerLine = (
   model: HeaderModel,
@@ -95,7 +95,7 @@ export const headerLine = (
 ): Line => {
   const line = fittedLine(model, width);
   if (hovered === null) return line;
-  const button = buttonsOf(line, width).find(({ view }) => view === hovered);
+  const button = buttonsOf(line).find(({ view }) => view === hovered);
   return button === undefined ? line : tinted(line, button);
 };
 
@@ -143,9 +143,6 @@ const fittedLine = (model: HeaderModel, width: number): Line => {
   return clipLine(brand, width, { ellipsis: true });
 };
 
-/** The blank cells a tab's button takes on each side of its label (#822). */
-const TAB_PADDING = 1;
-
 /** A stretch of the header's row, in 1-based cells, end-exclusive. */
 interface Span {
   readonly start: number;
@@ -159,46 +156,27 @@ interface Button extends Span {
 
 const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-/** The character drawn in each cell of a line, 1-based; a wide one fills two. */
-const drawnCells = (line: Line): ReadonlyArray<string> => [
-  "",
-  ...line.flatMap((part) =>
-    [...graphemes.segment(part.text)].flatMap(({ segment }) =>
-      Array<string>(cells(segment)).fill(segment),
-    ),
-  ),
-];
-
 /**
- * Each tab's button on a fitted line (#822): its label (Inbox's count included), and up to
- * `TAB_PADDING` cells on each side that are blank, or past the line's end within `width`. The one
+ * Each tab's button on a fitted line: its label's text, Inbox's count included (#824). The one
  * source of a tab's click area and of its hover tint.
  */
-const buttonsOf = (line: Line, width: number): ReadonlyArray<Button> => {
-  const labelSpans: Array<Button> = [];
+const buttonsOf = (line: Line): ReadonlyArray<Button> => {
+  const buttons: Array<Button> = [];
   let start = 1;
   for (const part of line) {
     const end = start + cells(part.text);
     const view = TABS.get(part);
-    const last = labelSpans.at(-1);
+    const last = buttons.at(-1);
     if (view !== undefined) {
-      if (last?.view === view && last.end === start)
-        labelSpans[labelSpans.length - 1] = { ...last, end };
-      else labelSpans.push({ start, end, view });
+      if (last?.view === view && last.end === start) buttons[buttons.length - 1] = { ...last, end };
+      else buttons.push({ start, end, view });
     }
     start = end;
   }
-  const drawn = drawnCells(line);
-  const blank = (cell: number) => cell >= 1 && cell <= width && (drawn[cell] ?? " ") === " ";
-  return labelSpans.map((label) => {
-    let { start: from, end: to } = label;
-    for (let pad = 0; pad < TAB_PADDING && blank(from - 1); pad++) from--;
-    for (let pad = 0; pad < TAB_PADDING && blank(to); pad++) to++;
-    return { ...label, start: from, end: to };
-  });
+  return buttons;
 };
 
-/** The line with the cells of `span` tinted as hovered, past its end too. */
+/** The line with the cells of `span` tinted as hovered. */
 const tinted = (line: Line, span: Span): Line => {
   const out: Array<Seg> = [];
   let start = 1;
@@ -222,7 +200,6 @@ const tinted = (line: Line, span: Span): Line => {
     }
     flush();
   }
-  if (span.end > start) out.push({ text: " ".repeat(span.end - start), tint: "hover" });
   return out;
 };
 
@@ -237,7 +214,7 @@ export const tabAt = (
   row = 1,
 ): HeaderView | null => {
   if (row !== 1) return null;
-  const button = buttonsOf(fittedLine(model, width), width).find(
+  const button = buttonsOf(fittedLine(model, width)).find(
     ({ start, end }) => column >= start && column < end,
   );
   return button?.view ?? null;
