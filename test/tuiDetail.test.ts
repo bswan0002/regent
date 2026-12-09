@@ -68,7 +68,7 @@ const SPEC_140 = specFrame(`
   ◐ style-pass !2 ⏸1                                                          pi           │   Approve with regent approve, or deny with
   └ ● footer-fit ◇ !1  Make the footer fit at 50 columns                      pi        3m │   regent deny.
                                                                                            │
-                                                                                           │ Undelivered  1 Message to it · wake 5/5
+                                                                                           │
                                                                                            │
                                                                                            │
                                                                                            │
@@ -248,14 +248,17 @@ const context = (state: FleetState = SAMPLE) => ({
 });
 
 describe("the detail's lines", () => {
-  it("says what a Thread with no Request does, and names the human as you", () => {
+  it("shows only what is present, and names the human as you (#805)", () => {
     const idle = thread("scout");
     expect(text(stripLines(threadRow(idle), context(), 80))).toEqual([
       " scout  ○ idle  worker · claude",
-      " No Request. Idle until a Message wakes it.",
     ]);
-    const working = thread("boss", { state: "working", attach: "running" });
-    expect(text(stripLines(threadRow(working), context(), 80))[1]).toBe(" No Request.");
+    // No Request, an empty inbox, and an unspent Wake budget take no lines.
+    expect(text(paneLines(threadRow(idle), context(), 48))).toEqual([
+      " scout  ○ idle",
+      " worker · claude",
+      " headless",
+    ]);
     const asked = thread("helper", {
       model: "gpt-5",
       request: { text: "Look around.", minutes: 2, requester: "human" },
@@ -267,8 +270,6 @@ describe("the detail's lines", () => {
       "",
       " Request  from you · 2m",
       " Look around.",
-      "",
-      " Undelivered  0 Messages to it · wake 5/5",
     ]);
     expect(text(stripLines(threadRow(asked), context(), 80))[1]).toBe(" you · 2m  Look around.");
   });
@@ -408,9 +409,6 @@ describe("the detail's lines", () => {
       "   summary summary summary…",
       "   hint hint hint hint hint",
       "   hint hint hint hint hint…",
-      "",
-      " Undelivered  3 Messages to",
-      " it · wake 0/5",
     ]);
     for (const line of paneLines(threadRow(long), context(state), 30)) {
       expect(cells(line)).toBeLessThanOrEqual(29);
@@ -433,7 +431,7 @@ describe("the detail's lines", () => {
 
   it("takes one line a part when the spec's wrapping is too tall, so what needs you shows", () => {
     const fix = SAMPLE.threads.find((each) => each.name === "fix-peek-scroll")!;
-    expect(text(paneLines(threadRow(fix), context(), 48, 9))).toEqual([
+    expect(text(paneLines(threadRow(fix), context(), 48, 8))).toEqual([
       " fix-peek-scroll  ■ needs approval",
       " worker · claude · claude-opus-5-5",
       " headless  ⎇ regent/fix-peek-scroll",
@@ -442,18 +440,16 @@ describe("the detail's lines", () => {
       " Needs You  i to act",
       " ! Bash wants approval: vp test run…",
       "   Approve with regent approve, or deny with…",
-      " Undelivered  1 Message to it · wake 5/5",
     ]);
     // Tall enough, it wraps as the spec does.
-    expect(paneLines(threadRow(fix), context(), 48, 15)).toHaveLength(15);
+    expect(paneLines(threadRow(fix), context(), 48, 13)).toHaveLength(13);
   });
 
-  it("drops hints, then items, before the undelivered count, and says how many it left out", () => {
+  it("drops hints, then items, and says how many it left out", () => {
     const fix = SAMPLE.threads.find((each) => each.name === "fix-peek-scroll")!;
-    expect(text(paneLines(threadRow(fix), context(), 48, 8)).slice(5)).toEqual([
+    expect(text(paneLines(threadRow(fix), context(), 48, 7)).slice(5)).toEqual([
       " Needs You  i to act",
       " ! Bash wants approval: vp test run…",
-      " Undelivered  1 Message to it · wake 5/5",
     ]);
     const state: FleetState = {
       ...SAMPLE,
@@ -463,10 +459,9 @@ describe("the detail's lines", () => {
         item(fix, "A third item", "Its hint."),
       ],
     };
-    expect(text(paneLines(threadRow(fix), context(state), 48, 8)).slice(5)).toEqual([
+    expect(text(paneLines(threadRow(fix), context(state), 48, 7)).slice(5)).toEqual([
       " Needs You  i to act",
       " +3 more",
-      " Undelivered  1 Message to it · wake 5/5",
     ]);
   });
 
