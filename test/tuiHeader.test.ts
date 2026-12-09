@@ -65,7 +65,7 @@ describe("the TUI's header", () => {
     expect(tabAt(model, 60, column(tabs, "3"))).toBe("inbox");
   });
 
-  describe("each tab is a button (#822)", () => {
+  describe("each tab is a button, its label's text (#824)", () => {
     // At 60 columns: ` Regent · regent   Fleet  Inbox 3               ●3 ◐1 ◌1 ■1`. Fleet is
     // columns 20–24, Inbox 3 is 27–33, and the tallies start at 49.
     const tabAtColumn = (model: HeaderModel, width: number, row: number) => (column: number) =>
@@ -83,29 +83,29 @@ describe("the TUI's header", () => {
     const range = (from: number, to: number) =>
       Array.from({ length: to - from + 1 }, (_, i) => from + i);
 
-    it("is the label and one blank cell on each side, clicked and tinted alike", () => {
+    it("is the label's text only, clicked and tinted alike", () => {
       const header = tabAtColumn(SAMPLE, 60, 1);
-      expect(header(18)).toBeNull();
-      expect(header(19)).toBe("fleet");
-      expect(header(25)).toBe("fleet");
-      expect(header(26)).toBe("inbox");
-      expect(header(34)).toBe("inbox");
-      expect(header(35)).toBeNull();
-      expect(clickableCells(SAMPLE, 60, "fleet")).toEqual(range(19, 25));
-      expect(tintedCells(SAMPLE, 60, "fleet")).toEqual(range(19, 25));
-      expect(clickableCells(SAMPLE, 60, "inbox")).toEqual(range(26, 34));
-      expect(tintedCells(SAMPLE, 60, "inbox")).toEqual(range(26, 34));
+      expect(header(19)).toBeNull();
+      expect(header(20)).toBe("fleet");
+      expect(header(24)).toBe("fleet");
+      expect(header(25)).toBeNull();
+      expect(header(26)).toBeNull();
+      expect(header(27)).toBe("inbox");
+      expect(header(33)).toBe("inbox");
+      expect(header(34)).toBeNull();
+      expect(clickableCells(SAMPLE, 60, "fleet")).toEqual(range(20, 24));
+      expect(tintedCells(SAMPLE, 60, "fleet")).toEqual(range(20, 24));
+      expect(clickableCells(SAMPLE, 60, "inbox")).toEqual(range(27, 33));
+      expect(tintedCells(SAMPLE, 60, "inbox")).toEqual(range(27, 33));
       // The hover draws no other text: only the tint changes.
       expect(text(headerLine(SAMPLE, 60, "inbox"))).toBe(text(headerLine(SAMPLE, 60)));
     });
 
-    it("pads past a tab that ends the line, within the width only", () => {
+    it("stops at the text of a tab that ends the line", () => {
       // No tallies and no count: the line ends with Inbox, at column 31.
       const model = { ...SAMPLE, inbox: 0, tallies: {} };
-      expect(clickableCells(model, 40, "inbox")).toEqual(range(26, 32));
-      expect(tintedCells(model, 40, "inbox")).toEqual(range(26, 32));
-      expect(clickableCells(model, 31, "inbox")).toEqual(range(26, 31));
-      expect(tintedCells(model, 31, "inbox")).toEqual(range(26, 31));
+      expect(clickableCells(model, 40, "inbox")).toEqual(range(27, 31));
+      expect(tintedCells(model, 40, "inbox")).toEqual(range(27, 31));
     });
 
     it("has no cell on the rule row or below", () => {
@@ -119,7 +119,7 @@ describe("the TUI's header", () => {
     // Each layout step of the sample: tabs dropped, the short tallies, the long ones, and wider.
     const WIDTHS = [30, 33, 34, 40, 44, 45, 46, 47, 48, 50, 56, 60, 80, 95, 100, 110, 120, 140];
 
-    it("tints exactly the cells it clicks, which are exactly its button, at every layout", () => {
+    it("tints exactly the cells it clicks, which are exactly its text, at every layout", () => {
       const models: ReadonlyArray<HeaderModel> = [
         SAMPLE,
         { ...SAMPLE, archived: true },
@@ -137,10 +137,10 @@ describe("the TUI's header", () => {
         for (const width of WIDTHS) {
           const line = text(headerLine(model, width));
           const tabs = line.match(/ {3}(Fleet) {2}(Inbox(?: \d+)?)/);
-          // The button: one blank cell before the label, the label, and one after within the width.
+          // The button: the label's text, from its 1-based first cell.
           const button = (label: string | undefined, from: number) =>
-            label === undefined ? [] : range(from, Math.min(width, from + cells(label) + 1));
-          const fleetAt = tabs === null ? 0 : cells(line.slice(0, tabs.index! + 3));
+            label === undefined ? [] : range(from, from + cells(label) - 1);
+          const fleetAt = tabs === null ? 0 : cells(line.slice(0, tabs.index! + 3)) + 1;
           const buttons = {
             fleet: button(tabs?.[1], fleetAt),
             inbox: button(tabs?.[2], fleetAt + 7),
@@ -149,7 +149,7 @@ describe("the TUI's header", () => {
             const where = `${line} at ${width}, ${view}`;
             expect(clickableCells(model, width, view), where).toEqual(buttons[view]);
             expect(tintedCells(model, width, view), where).toEqual(buttons[view]);
-            expect(text(headerLine(model, width, view)).trimEnd(), where).toBe(line);
+            expect(text(headerLine(model, width, view)), where).toBe(line);
           }
         }
       }

@@ -1455,10 +1455,10 @@ describe("regent tui", () => {
       yield* tui.renders("the Fleet", () => tui.row(thread.name) !== undefined);
       expect(tui.text()).not.toContain("Nothing needs you.");
 
-      // The blank cell just left of the label is the button's padding (#822).
+      // The blank cell just left of the label is not the tab (#824).
       yield* tui.click(1, tabColumn("Inbox") - 2);
-      yield* tui.renders("the Inbox", () => tui.text().includes("Nothing needs you."));
       yield* fixture.world.drain();
+      expect(tui.text()).not.toContain("Nothing needs you.");
       expect(fixture.world.layout.opens).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
