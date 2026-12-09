@@ -51,7 +51,6 @@ describe("the built-in harness registry", () => {
         expect(decodes(harness.roleLaunch, { args: ["--verbose"], env: { A: "b" } })).toBe(true);
         expect(decodes(harness.roleLaunch, { args: "--verbose" })).toBe(false);
         expect(typeof harness.doctor.checks).toBe("function");
-        // Its levels are its own words, or undefined to pass any through (#808).
         expect(harness.effort.levels === undefined || harness.effort.levels.length > 0).toBe(true);
         expect(Array.isArray(harness.effort.launchFlags)).toBe(true);
 

@@ -16,12 +16,12 @@ All three run headless and [attach](../reference/glossary.md#attach) to their na
 | `regent set --model` while headless                                    | Applies at once          | When it is next idle          | When it is next idle                   |
 | `regent set --permission-mode` while headless                          | Applies at once          | Recorded only                 | When it is next idle                   |
 | `regent set --effort` while headless                                   | Applies at once          | Applies at once               | From its next turn                     |
-| `regent set --clear-effort` while headless                             | When it is next idle     | When it is next idle          | When it is next idle                   |
+| `regent set --clear-effort` while headless                             | When it is next idle     | Applies at once               | When it is next idle                   |
 | Effort levels                                                          | `low` to `max`           | `off` to `max`                | Any level its model has                |
 | `steer` and `interrupt` while attached                                 | Queued for the next turn | Yes                           | Yes                                    |
 | Warns when something outside Regent wrote to the session               | Yes                      | Yes                           | No                                     |
 
-"When it is next idle" means Regent restarts the Thread's process with the new setting once the Thread is idle. You don't need to do anything.
+"When it is next idle" means Regent restarts the Thread's process with the new setting once the Thread is idle. You don't need to do anything. A Claude Code Thread whose role sets `CLAUDE_CODE_EFFORT_LEVEL` in its `[launch]` env takes a new effort when it is next idle, too.
 
 ## A new session starts headless
 

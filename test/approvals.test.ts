@@ -681,6 +681,7 @@ describe("regent set", () => {
         thread: { effort: null },
         changed: [{ setting: "effort", from: "high", to: null }],
       });
+      yield* fixture.drain();
       yield* process.released;
       expect(process.settings).toEqual([{ effort: "high" }]);
       expect(yield* fixture.regent.show(thread.id)).toMatchObject({ effort: null });
@@ -697,7 +698,7 @@ describe("regent set", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("restarts pi when idle for a cleared effort, which it cannot take live (#808)", () =>
+  it.effect("restarts when idle for a cleared effort its driver cannot take live (#808)", () =>
     Effect.gen(function* () {
       const fixture = yield* setup({ harness: "pi", driver: { liveSettings: ["effort"] } });
       const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
@@ -705,13 +706,14 @@ describe("regent set", () => {
       yield* first.startTurn;
       yield* first.endTurn("completed", "Done.");
       yield* first.handled;
-      // A new effort applies live: pi keeps running.
+      // A new effort applies live: the process keeps running.
       yield* fixture.regent.set(thread.id, { effort: "high" });
       yield* fixture.drain();
       expect(first.settings).toEqual([{ effort: "high" }]);
       expect(first.exited).toBe(false);
       // A cleared one stops the idle process, and the next launch names none.
       yield* fixture.regent.set(thread.id, { effort: null });
+      yield* fixture.drain();
       yield* first.released;
       expect(first.exited).toBe(true);
       yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
@@ -730,6 +732,7 @@ describe("regent set", () => {
       yield* first.endTurn("completed", "Done.");
       yield* first.handled;
       yield* fixture.regent.set(thread.id, { effort: "minimal" });
+      yield* fixture.drain();
       yield* first.released;
       yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
       yield* fixture.drain();

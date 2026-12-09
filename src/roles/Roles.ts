@@ -30,7 +30,7 @@ import { isLayoutName, layoutNames } from "../attach/Layout.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { ThreadRow } from "../threads/row.ts";
-import { effortLaunchClash, effortRefusal } from "../harness/effort.ts";
+import { effortProblem } from "../harness/effort.ts";
 import { type HarnessRegistry, unknownHarness } from "../harness/HarnessRegistry.ts";
 import {
   launchTableEnv,
@@ -523,14 +523,13 @@ export const resolveRole = (
     undefined,
   ];
   if (effort !== undefined) {
-    const definition = harnesses.get(harness)!;
-    const refusal =
-      effortRefusal(definition, effort, effortSource) ??
-      effortLaunchClash(
-        definition,
-        (value<Record<string, unknown>>("launch")?.["args"] as ReadonlyArray<string> | undefined) ??
-          [],
-      );
+    const refusal = effortProblem(
+      harnesses.get(harness),
+      effort,
+      (value<Record<string, unknown>>("launch")?.["args"] as ReadonlyArray<string> | undefined) ??
+        [],
+      effortSource,
+    );
     if (refusal !== undefined) return { refused: refusal };
   }
 

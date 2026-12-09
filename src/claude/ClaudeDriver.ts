@@ -960,6 +960,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
             ? Effect.succeed(false)
             : Deferred.succeed(pending.answer, answer);
         }),
+      // A cleared effort restarts: a live clear would fall back to the model's default, not the
+      // user's settings (t3code restarts for it, `ClaudeAdapterV2.ts:2418-2427`, commit 73c1866).
       applySettings: (settings) =>
         Effect.suspend(() => {
           const problem =

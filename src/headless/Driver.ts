@@ -219,25 +219,34 @@ export interface LiveSettings {
   readonly permissionMode?: PermissionMode;
 }
 
+/** A setting a driver can change in a running process; `clearEffort` is a null effort. */
+export type LiveSetting = keyof LiveSettings | "clearEffort";
+
 /**
- * Why a driver cannot apply `settings` live, or undefined when it can: a cleared effort (#808), or
- * a setting outside `live`. The driver fails `applySettings` with it, so the Supervisor restarts
- * the process when idle, and the next launch reads the Thread. A cleared effort needs a launch
- * that names none: no harness takes "your default" mid-session (t3code restarts Claude for it,
- * `ClaudeAdapterV2.ts:2418-2427`, commit 73c1866).
+ * Why a driver cannot apply `settings` live, or undefined when it can: a setting outside `live`.
+ * The driver fails `applySettings` with it, so the Supervisor restarts the process when idle, and
+ * the next launch reads the Thread.
  */
 export const notLive = (
   settings: LiveSettings,
-  live: ReadonlyArray<keyof LiveSettings>,
+  live: ReadonlyArray<LiveSetting>,
 ): DriverError | undefined => {
-  const needsLaunch = (Object.keys(settings) as Array<keyof LiveSettings>).filter(
-    (key) => settings[key] !== undefined && (!live.includes(key) || settings[key] === null),
+  const needsLaunch = (Object.keys(settings) as Array<keyof LiveSettings>).flatMap((key) =>
+    settings[key] === undefined
+      ? []
+      : key === "effort" && settings.effort === null
+        ? live.includes("clearEffort")
+          ? []
+          : ["a cleared effort"]
+        : live.includes(key)
+          ? []
+          : [key],
   );
   return needsLaunch.length === 0
     ? undefined
     : new DriverError({
         operation: "apply settings",
-        detail: `${needsLaunch.map((key) => (key === "effort" && settings.effort === null ? "a cleared effort" : key)).join(", ")} takes a new launch`,
+        detail: `${needsLaunch.join(", ")} takes a new launch`,
       });
 };
 

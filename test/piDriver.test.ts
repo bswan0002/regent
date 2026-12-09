@@ -119,17 +119,51 @@ describe("the pi driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("sets a new effort live with set_thinking_level, and restarts for the rest", () =>
+  it.effect("sets a new effort live with set_thinking_level, and restarts for a new model", () =>
     Effect.gen(function* () {
       const { process, pi } = yield* start({ effort: "low" });
       yield* process.applySettings!({ effort: "high" });
       expect(pi.commands.filter((command) => command["type"] === "set_thinking_level")).toEqual([
         { type: "set_thinking_level", level: "high" },
       ]);
-      const cleared = yield* Effect.flip(process.applySettings!({ effort: null }));
-      expect(cleared.detail).toBe("a cleared effort takes a new launch");
       const model = yield* Effect.flip(process.applySettings!({ model: "openai/gpt-6" }));
       expect(model.detail).toBe("model takes a new launch");
+    }).pipe(Effect.scoped),
+  );
+
+  // A resume without `--thinking` keeps the session's level, so a clear sets pi's default live.
+  it.effect("clears an effort to the level pi gives a new session on the running model", () =>
+    Effect.gen(function* () {
+      const scripted = yield* scriptPiWith({});
+      const agentDir = NodePath.join(scripted.dir, "agent");
+      const projectDir = NodePath.join(scripted.dir, ".pi");
+      const write = (dir: string, settings: object) =>
+        Effect.sync(() => {
+          NodeFS.mkdirSync(dir, { recursive: true });
+          NodeFS.writeFileSync(NodePath.join(dir, "settings.json"), JSON.stringify(settings));
+        });
+      const process = yield* scripted.start({
+        effort: "xhigh",
+        env: { REGENT_THREAD: "thread-1", PI_CODING_AGENT_DIR: agentDir },
+      });
+      const clearTo = Effect.gen(function* () {
+        yield* process.applySettings!({ effort: null });
+        return scripted.pi.commands
+          .filter((command) => command["type"] === "set_thinking_level")
+          .at(-1)?.["level"];
+      });
+
+      expect(yield* clearTo).toBe("medium");
+      yield* write(agentDir, {
+        defaultThinkingLevel: "low",
+        modelThinkingLevels: { "fake/model-1": "high" },
+      });
+      expect(yield* clearTo).toBe("high");
+      yield* write(projectDir, { modelThinkingLevels: { "fake/model-1": "minimal" } });
+      expect(yield* clearTo).toBe("minimal");
+      yield* write(projectDir, {});
+      yield* write(agentDir, { defaultThinkingLevel: "low" });
+      expect(yield* clearTo).toBe("low");
     }).pipe(Effect.scoped),
   );
 

@@ -23,6 +23,7 @@ import {
   type DriverEvent,
   type HeadlessDriver,
   InputRefused,
+  type LiveSetting,
   type LiveSettings,
   notLive,
   type ProcessExit,
@@ -162,10 +163,10 @@ export interface FakeDriverOptions {
   /** No live settings at all, so `regent set` restarts the process. */
   readonly noLiveSettings?: boolean;
   /**
-   * The settings it applies live, as a real driver does (`notLive`): any other, or a cleared
-   * effort, fails, so `regent set` restarts the process. Absent: it records every setting.
+   * The settings it applies live, as a real driver does (`notLive`): any other fails, so
+   * `regent set` restarts the process. Absent: it records every setting.
    */
-  readonly liveSettings?: ReadonlyArray<keyof LiveSettings>;
+  readonly liveSettings?: ReadonlyArray<LiveSetting>;
   /** When set, `start` waits for `releaseStarts`, so a delivery's effect stays running. */
   readonly holdStarts?: boolean;
   /**

@@ -73,9 +73,11 @@ import {
 import { type LayoutFailed, layoutNamesIn, type RexTooOld } from "../attach/Layout.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import { attachHere } from "../attach/wrapper.ts";
-import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
+import { BUILT_IN_HARNESS_NAMES, BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
+import { effortLevelsHelp } from "../harness/effort.ts";
 import {
   modeLabel,
+  effortLabel,
   modelLabel,
   NO_PROJECT,
   PermissionMode,
@@ -213,20 +215,21 @@ class UnknownLayout extends Schema.TaggedError<UnknownLayout>()("UnknownLayout",
   }
 }
 
-/** `--dry-run` with `--here`, which opens no layout. */
-class EffortTwice extends Schema.TaggedError<EffortTwice>()("EffortTwice", {}) {
+/** `regent set` with both `--effort` and `--clear-effort`. */
+class EffortConflict extends Schema.TaggedError<EffortConflict>()("EffortConflict", {}) {
   override get message(): string {
     return "Pass --effort or --clear-effort, not both.";
   }
 }
 
-const refuseEffortTwice = (twice: boolean): Effect.Effect<void, EffortTwice> =>
-  twice ? Effect.fail(new EffortTwice()) : Effect.void;
+const refuseEffortConflict = (conflict: boolean): Effect.Effect<void, EffortConflict> =>
+  conflict ? Effect.fail(new EffortConflict()) : Effect.void;
 
 /** A Thread's effort as a confirmation shows it: only when it has one (#808). */
-const effortPart = (effort: string | null | undefined): string =>
+const effortPart = (effort: string | null | undefined) =>
   effort == null ? "" : `, effort ${effort}`;
 
+/** `--dry-run` with `--here`, which opens no layout. */
 class DryRunWithHere extends Schema.TaggedError<DryRunWithHere>()("DryRunWithHere", {}) {
   override get message(): string {
     return "--here opens no layout, so --dry-run has no layout request to show. Leave out --here.";
@@ -611,7 +614,7 @@ const newCommand = Command.make("new", {
   ),
   effort: Flag.String("effort").pipe(
     Flag.withDescription(
-      "Effort, in the harness's own words: claude takes low, medium, high, xhigh, or max; pi takes off, minimal, low, medium, high, xhigh, or max; codex takes any level its model has. Defaults to the role's, else, from an agent's shell in its own project on the same harness, the agent's, else the project's defaults.effort, else the harness's own.",
+      `Effort, in the harness's own words: ${effortLevelsHelp(BUILT_IN_HARNESSES)}. Defaults to the role's, else, from an agent's shell in its own project on the same harness, the agent's, else the project's defaults.effort, else the harness's own.`,
     ),
     Flag.optional,
   ),
@@ -1271,7 +1274,6 @@ const stopCommand = Command.make("stop", {
   ),
 );
 
-/** How `regent set` names each setting it changed. */
 const SETTING_LABEL: Readonly<Record<SetResult["changed"][number]["setting"], string>> = {
   model: "model",
   effort: "effort",
@@ -1283,7 +1285,7 @@ const setCommand = Command.make("set", {
   model: Flag.String("model").pipe(Flag.withDescription("The new model."), Flag.optional),
   effort: Flag.String("effort").pipe(
     Flag.withDescription(
-      "The new effort, in the harness's own words: claude takes low, medium, high, xhigh, or max; pi takes off, minimal, low, medium, high, xhigh, or max; codex takes any level its model has.",
+      `The new effort, in the harness's own words: ${effortLevelsHelp(BUILT_IN_HARNESSES)}.`,
     ),
     Flag.optional,
   ),
@@ -1305,7 +1307,7 @@ const setCommand = Command.make("set", {
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      refuseEffortTwice(Option.isSome(flags.effort) && flags.clearEffort).pipe(
+      refuseEffortConflict(Option.isSome(flags.effort) && flags.clearEffort).pipe(
         Effect.andThen(refuseInHookShell("change a Thread's settings")),
       ),
       Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
@@ -1337,10 +1339,10 @@ const setCommand = Command.make("set", {
                 result.changed.length === 0
                   ? `${name} already has those settings.`
                   : result.changed
-                      .map(
-                        (change) =>
-                          `${name}: ${SETTING_LABEL[change.setting]} ${change.from ?? modelLabel(null, result.thread.harness)} -> ${change.to ?? modelLabel(null, result.thread.harness)}.`,
-                      )
+                      .map((change) => {
+                        const label = change.setting === "effort" ? effortLabel : modelLabel;
+                        return `${name}: ${SETTING_LABEL[change.setting]} ${label(change.from, result.thread.harness)} -> ${label(change.to, result.thread.harness)}.`;
+                      })
                       .join("\n"),
               );
               if (result.note !== undefined) yield* Console.log(result.note);

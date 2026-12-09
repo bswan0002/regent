@@ -13,7 +13,7 @@ import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import { codexPromptId } from "../src/codex/CodexDriver.ts";
 import type {
   DriverError,
-  LiveSettings,
+  LiveSetting,
   DriverEvent,
   HeadlessProcess,
   PromptInput,
@@ -32,10 +32,10 @@ export interface HarnessFacts {
   /** A TUI joins the headless process at its `attachEndpoint` (Codex, ADR-0012). */
   readonly sharesProcess: boolean;
   /**
-   * The settings `regent set` changes on the running process; the Supervisor restarts it for any
-   * other, and for a cleared effort (#808).
+   * The settings `regent set` changes on the running process (`clearEffort` for a cleared
+   * effort, #808); the Supervisor restarts it for any other.
    */
-  readonly liveSettings: ReadonlyArray<keyof LiveSettings>;
+  readonly liveSettings: ReadonlyArray<LiveSetting>;
   /**
    * A child's own question (Claude's AskUserQuestion, Codex's `request_user_input`) is answered
    * by pointing it to `regent_ask` (#51). pi has no native question: its extension dialogs are
@@ -84,7 +84,7 @@ export const CODEX_FACTS: HarnessFacts = {
 export const PI_FACTS: HarnessFacts = {
   turnStartsOnPrompt: false,
   sharesProcess: false,
-  liveSettings: ["effort"],
+  liveSettings: ["effort", "clearEffort"],
   redirectsChildQuestions: false,
   dropsQueuedPromptsOnInterrupt: true,
   promptId: undefined,

@@ -158,11 +158,7 @@ const TARGET_PROPERTIES = {
     properties: {
       harness: { type: "string" },
       model: { type: "string" },
-      effort: {
-        type: "string",
-        description:
-          "In the harness's own words: claude takes low, medium, high, xhigh, or max; pi takes off, minimal, low, medium, high, xhigh, or max; codex takes any level its model has.",
-      },
+      effort: { type: "string" },
       permission_mode: { type: "string" },
       layout: { type: "string" },
     },

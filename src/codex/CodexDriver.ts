@@ -956,7 +956,6 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           const unannounced = [...waiting.values()].filter((entry) => !entry.announced);
           return Effect.forEach(unannounced, (entry) => entry.goHeadless, { discard: true });
         }),
-      // Background terminals, and input in Codex's queue, whoever queued it.
       // Only a new effort, on the next `turn/start`: a cleared one needs a resume that names none.
       applySettings: (settings) =>
         Effect.suspend(() => {
@@ -965,6 +964,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           if (typeof settings.effort === "string") effort = settings.effort;
           return Effect.void;
         }),
+      // Background terminals, and input in Codex's queue, whoever queued it.
       pendingWork: Effect.gen(function* () {
         if (regentQueued.size > 0) return true;
         if ((yield* listed("thread/queue/list")) > 0) return true;

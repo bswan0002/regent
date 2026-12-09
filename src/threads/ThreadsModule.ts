@@ -143,7 +143,7 @@ import type { PendingWait } from "../waits/operations.ts";
 import { isWaitSender, pendingWaits, waitIdOfSender } from "../waits/waits.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
-import { effortLaunchClash, effortRefusal } from "../harness/effort.ts";
+import { effortProblem } from "../harness/effort.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import {
   isArchived,
@@ -2034,13 +2034,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }
           const definition = harnesses.get(row.harness);
           if (typeof payload.effort === "string") {
-            const refusal =
-              definition === undefined
-                ? payload.effort.trim() === ""
-                  ? "The effort cannot be empty."
-                  : undefined
-                : (effortRefusal(definition, payload.effort) ??
-                  effortLaunchClash(definition, roleLaunchSettings(row.launch).args));
+            const refusal = effortProblem(
+              definition,
+              payload.effort,
+              roleLaunchSettings(row.launch).args,
+            );
             if (refusal !== undefined) return yield* reject(refusal);
           }
           const newModel =

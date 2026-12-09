@@ -31,36 +31,84 @@ const resolvePath = (path: string, cwd: string, home: string) =>
     path === "~" ? home : path.startsWith("~/") ? NodePath.join(home, path.slice(2)) : path,
   );
 
-/** A settings file's `sessionDir`, if it sets one pi could read. An empty one clears it. */
-const settingsSessionDir = (file: string): string | undefined => {
+/** A pi settings file's JSON object, or undefined when pi would find none there. */
+const readSettings = (file: string): Readonly<Record<string, unknown>> | undefined => {
   try {
-    const text = NodeFS.readFileSync(file, "utf8").replace(/^\uFEFF/, "");
-    const dir = (JSON.parse(text) as { readonly sessionDir?: unknown } | null)?.sessionDir;
-    return typeof dir === "string" ? dir : undefined;
+    const value: unknown = JSON.parse(NodeFS.readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
+    return typeof value === "object" && value !== null
+      ? (value as Readonly<Record<string, unknown>>)
+      : undefined;
   } catch {
     return undefined;
   }
 };
 
+/** A settings file's string at `path`, if it sets one. */
+const settingsString = (file: string, ...path: ReadonlyArray<string>): string | undefined => {
+  let value: unknown = readSettings(file);
+  for (const key of path) {
+    value =
+      typeof value === "object" && value !== null
+        ? (value as Readonly<Record<string, unknown>>)[key]
+        : undefined;
+  }
+  return typeof value === "string" ? value : undefined;
+};
+
+/** The launch facts pi resolves its directories from. */
+type PiLaunchPlace = Pick<NewSessionSpec, "cwd" | "env" | "launchArgs">;
+
+const homeOf = (input: PiLaunchPlace) => input.env["HOME"] || NodeOS.homedir();
+
+/** pi's agent directory for this launch, which holds its global `settings.json`. */
+const piAgentDir = (input: PiLaunchPlace): string => {
+  const home = homeOf(input);
+  return resolvePath(
+    flagValue(input.launchArgs, "--agent-dir") ??
+      (input.env["PI_CODING_AGENT_DIR"] || NodePath.join(home, ".pi", "agent")),
+    input.cwd,
+    home,
+  );
+};
+
+/** pi's settings files for this launch, project first, as pi's deep merge ranks them. */
+const settingsFiles = (input: PiLaunchPlace) => [
+  NodePath.join(input.cwd, ".pi", "settings.json"),
+  NodePath.join(piAgentDir(input), "settings.json"),
+];
+
+/**
+ * The thinking level pi gives a new session on `model` (`provider/id`), which is the level a
+ * cleared effort returns a running pi to (#808): the model's `modelThinkingLevels` entry, then
+ * `defaultThinkingLevel`, then pi's `medium` (pi 1.8 `dist/core/sdk.js` `createAgentSession`,
+ * `dist/core/defaults.js`). pi clamps it to what the model supports. Deviation: like the session
+ * directory above, it reads project settings without asking whether pi trusts the project.
+ */
+export const piDefaultThinking = (input: PiLaunchPlace, model: string | undefined): string => {
+  const files = settingsFiles(input);
+  const first = (...path: ReadonlyArray<string>) =>
+    files.map((file) => settingsString(file, ...path)).find((value) => value !== undefined);
+  return (
+    (model === undefined ? undefined : first("modelThinkingLevels", model)) ??
+    first("defaultThinkingLevel") ??
+    "medium"
+  );
+};
+
 /** Where pi keeps a new session for this launch. */
 const piSessionDir = (input: NewSessionSpec): string => {
-  const home = input.env["HOME"] || NodeOS.homedir();
-  const resolve = (path: string) => resolvePath(path, input.cwd, home);
+  const resolve = (path: string) => resolvePath(path, input.cwd, homeOf(input));
   const flagDir = flagValue(input.launchArgs, "--session-dir");
   if (flagDir !== undefined) return resolve(flagDir);
   const envDir = input.env["PI_CODING_AGENT_SESSION_DIR"];
   if (envDir) return resolve(envDir);
-  const agentDir = resolve(
-    flagValue(input.launchArgs, "--agent-dir") ??
-      (input.env["PI_CODING_AGENT_DIR"] || NodePath.join(home, ".pi", "agent")),
-  );
-  const settingsDir =
-    settingsSessionDir(NodePath.join(input.cwd, ".pi", "settings.json")) ??
-    settingsSessionDir(NodePath.join(agentDir, "settings.json"));
+  const settingsDir = settingsFiles(input)
+    .map((file) => settingsString(file, "sessionDir"))
+    .find((dir) => dir !== undefined);
   if (settingsDir) return resolve(settingsDir);
   const cwd = NodePath.resolve(input.cwd);
   const safe = `--${cwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
-  return NodePath.join(agentDir, "sessions", safe);
+  return NodePath.join(piAgentDir(input), "sessions", safe);
 };
 
 /** The file a pi Thread born in its TUI starts its session in. */

@@ -456,19 +456,21 @@ describe.each(ENTRIES)("$name", (entry) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect(`applies ${entry.facts.liveSettings.join(", ")} to the running process`, () =>
-    Effect.gen(function* () {
-      const process = yield* (yield* entry.script).start();
-      expect(process.applySettings !== undefined).toBe(entry.facts.liveSettings.length > 0);
-    }).pipe(Effect.scoped),
+  it.effect(
+    `has applySettings when it changes a setting live: ${entry.facts.liveSettings.length > 0}`,
+    () =>
+      Effect.gen(function* () {
+        const process = yield* (yield* entry.script).start();
+        expect(process.applySettings !== undefined).toBe(entry.facts.liveSettings.length > 0);
+      }).pipe(Effect.scoped),
   );
 
-  // A cleared effort takes a launch that names none (#808): no harness clears it mid-session.
-  it.effect("restarts for a cleared effort", () =>
+  const clearsLive = entry.facts.liveSettings.includes("clearEffort");
+  it.effect(`clears an effort live: ${clearsLive}`, () =>
     Effect.gen(function* () {
       const process = yield* (yield* entry.script).start({ effort: "high" });
-      const failed = yield* Effect.flip(process.applySettings!({ effort: null }));
-      expect(failed._tag).toBe("DriverError");
+      const cleared = yield* Effect.exit(process.applySettings!({ effort: null }));
+      expect(cleared._tag).toBe(clearsLive ? "Success" : "Failure");
     }).pipe(Effect.scoped),
   );
 });
