@@ -88,48 +88,48 @@ export const tuiDaemonCalls = (
           ),
         ),
       ),
-    // What `regent pr refresh [<thread>]` sends (#798), or for `R` with the project shown.
-    refreshPullRequests: (scope) =>
-      Effect.runPromise(
+    // What `regent pr refresh [<thread>]` sends (#798), or for `R` with the project shown (#803).
+    refreshPullRequests: (scope) => {
+      const thread = scope.kind === "thread" ? scope.thread : undefined;
+      const workspacesOf = (names: ReadonlyArray<string>) =>
+        names.length === 1
+          ? `Refreshing the pull requests of ${names[0]}'s workspace.`
+          : `Refreshing the pull requests of ${names.length} workspaces.`;
+      return Effect.runPromise(
         // It carries no sender: what it does is the same whoever asks.
-        (scope.kind === "thread"
-          ? current().dispatch(PullRequestsRefresh, {}, { threadId: scope.thread.id })
-          : current().dispatch(
-              PullRequestsRefresh,
-              scope.project === null ? {} : { project: scope.project },
-            )
-        ).pipe(
-          Effect.map(({ workspaces }) => {
-            if (scope.kind === "project") {
-              const [only] = workspaces;
+        current()
+          .dispatch(
+            PullRequestsRefresh,
+            scope.kind === "project" && scope.project !== null ? { project: scope.project } : {},
+            thread === undefined ? {} : { threadId: thread.id },
+          )
+          .pipe(
+            Effect.map(({ workspaces }) => {
+              const names = workspaces.map((workspace) => workspace.name);
+              if (thread === undefined) {
+                return ok(
+                  names.length === 0 ? "No isolated workspace to refresh." : workspacesOf(names),
+                );
+              }
+              if (names.length === 0) {
+                return err(`${thread.name} has no isolated workspace to refresh.`);
+              }
               return ok(
-                only === undefined
-                  ? "No isolated workspace to refresh."
-                  : workspaces.length === 1
-                    ? `Refreshing the pull requests of ${only.name}'s workspace.`
-                    : `Refreshing the pull requests of ${workspaces.length} workspaces.`,
+                workspaces[0]!.threadId === thread.id
+                  ? `Refreshing ${thread.name}'s pull requests.`
+                  : workspacesOf(names),
               );
-            }
-            const { thread } = scope;
-            const [owner] = workspaces;
-            if (owner === undefined) {
-              return err(`${thread.name} has no isolated workspace to refresh.`);
-            }
-            return ok(
-              owner.threadId === thread.id
-                ? `Refreshing ${thread.name}'s pull requests.`
-                : `Refreshing the pull requests of ${owner.name}'s workspace.`,
-            );
-          }),
-          Effect.catch((error) =>
-            Effect.succeed(
-              err(
-                `Couldn't refresh ${scope.kind === "thread" ? `${scope.thread.name}'s ` : ""}pull requests: ${error.message}`,
+            }),
+            Effect.catch((error) =>
+              Effect.succeed(
+                err(
+                  `Couldn't refresh ${thread === undefined ? "" : `${thread.name}'s `}pull requests: ${error.message}`,
+                ),
               ),
             ),
           ),
-        ),
-      ),
+      );
+    },
     inbox: inboxFromTui({
       messages: (all) => current().query(HumanInbox, { all }),
       approval: (approvalId) => current().query(ApprovalGet, { approvalId }),

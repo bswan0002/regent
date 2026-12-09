@@ -386,11 +386,11 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
                 ? row.thread_id === owner
                 : payload.project === undefined || row.project === payload.project,
             );
-            const asked =
+            const targets =
               threadId === undefined && payload.project === undefined
                 ? "all"
                 : chosen.map((row) => row.thread_id);
-            const effects = chosen.length === 0 ? [] : yield* askRefresh(asked, commandId);
+            const effects = chosen.length === 0 ? [] : yield* askRefresh(targets, commandId);
             return {
               effects,
               result: {
