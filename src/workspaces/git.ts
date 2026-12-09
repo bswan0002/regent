@@ -225,6 +225,38 @@ export const run = (
 export const git = (cwd: string, args: ReadonlyArray<string>, timeoutMs: number) =>
   run(["git", "-C", cwd, ...args], { cwd, timeoutMs, label: `git ${args.join(" ")}` });
 
+/**
+ * Runs git in `cwd` to an exit, whatever its status, for a read whose status says something (an
+ * unset config key, a commit that is not an ancestor). Fails only when git could not run or ran
+ * past `timeoutMs`.
+ */
+export const gitExit = (
+  cwd: string,
+  args: ReadonlyArray<string>,
+  timeoutMs: number,
+): Effect.Effect<{ readonly exitCode: number; readonly stdout: string }, WorkspaceCommandFailed> =>
+  Effect.callback<{ readonly exitCode: number; readonly stdout: string }, WorkspaceCommandFailed>(
+    (resume) => {
+      const child = NodeChildProcess.execFile(
+        "git",
+        ["-C", cwd, ...args],
+        { cwd, env: cleanEnv(), timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 },
+        (error, stdout) => {
+          if (error === null) return resume(Effect.succeed({ exitCode: 0, stdout }));
+          const code = (error as { readonly code?: unknown }).code;
+          resume(
+            typeof code === "number" && !error.killed
+              ? Effect.succeed({ exitCode: code, stdout })
+              : Effect.fail(
+                  new WorkspaceCommandFailed({ detail: `git ${args.join(" ")}: ${error.message}` }),
+                ),
+          );
+        },
+      );
+      return Effect.sync(() => child.kill("SIGKILL"));
+    },
+  );
+
 /** One worktree as `git worktree list --porcelain` reports it. */
 export interface WorktreeEntry {
   readonly path: string;

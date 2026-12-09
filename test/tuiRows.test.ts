@@ -337,10 +337,19 @@ describe("pull request badges (#792)", () => {
     expect(drawn.match(/\u001B\]8;;https/gu)).toHaveLength(1);
   });
 
-  it("links no URL that is not a github.com pull request's", () => {
+  it("links a pull request on a GitHub Enterprise host, and no URL that is not a pull request's", () => {
+    const enterprise = rowOf(
+      thread("worker", {
+        pullRequests: [{ ...pr(7), url: "https://code.acme.test/acme/widgets/pull/7" }],
+      }),
+      60,
+    );
+    expect(enterprise).toContainEqual(
+      expect.objectContaining({ text: "#7", link: "https://code.acme.test/acme/widgets/pull/7" }),
+    );
     const line = rowOf(
       thread("worker", {
-        pullRequests: [{ ...pr(7), url: "https://example.com/acme/widgets/pull/7" }],
+        pullRequests: [{ ...pr(7), url: "https://user@example.com/acme/widgets/issues/7" }],
       }),
       60,
     );
