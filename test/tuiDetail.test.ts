@@ -73,7 +73,7 @@ const SPEC_140 = specFrame(`
                                                                                            │
                                                                                            │
 ───────────────────────────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────
- ⏎ open  i inbox 6  v peek  s settle  ←→ fold  n next needing you  p this project  a archived  q quit                                ? help
+ ⏎ open  i inbox 6  v peek  s settle  ←→ fold  n next needing you  p this project  a archived  R refresh PRs  q quit                 ? help
 `);
 
 /**

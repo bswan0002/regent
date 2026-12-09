@@ -82,8 +82,13 @@ describe("the footer", () => {
   });
 
   it.each([
-    [140, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p all projects  a archived  q quit"],
-    [100, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p all projects  a archived  q quit"],
+    [
+      140,
+      " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p all projects  a archived  R refresh PRs  q quit",
+    ],
+    [100, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p scope  a archived  R refresh  q quit"],
+    // R goes first.
+    [90, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p scope  a archived  q quit"],
     [80, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p scope  q quit"],
     [64, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  q quit"],
     [52, " ⏎ open  i inbox 3  v peek  s settle"],
@@ -125,7 +130,7 @@ describe("the footer", () => {
 
   it("hints i inbox N second, while any item is open", () => {
     expect(text(fitHints(tableHints, 100)).trimEnd()).toBe(
-      " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p all projects  a archived  q quit            ? help",
+      " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p scope  a archived  R refresh  q quit        ? help",
     );
     expect(text(fitHints(tableHints, 30)).trimEnd()).toBe(" ⏎ i v                 ? help");
     expect(hintsFor("fleet", selected, { ...CONTEXT, inbox: 0 }).map((hint) => hint.key)).toEqual([
@@ -135,6 +140,7 @@ describe("the footer", () => {
       "←→",
       "p",
       "a",
+      "R",
       "q",
     ]);
   });
@@ -142,8 +148,8 @@ describe("the footer", () => {
 
 /**
  * The spec's frames, with `r` (#549), which reconnects only while the Daemon is lost, and the
- * Inbox's `a` (#547), which shows the Messages you have read, ◐ for a wait as well as a Reply (#714), and
- * a pull request's states (#792).
+ * Inbox's `a` (#547), which shows the Messages you have read, ◐ for a wait as well as a Reply (#714),
+ * a pull request's states (#792), and `R` (#803), which refreshes the pull requests of every Thread in view.
  */
 const HELP_80 = `
  ╭─ Keys ────────────────────────────────────────────────────────────────────╮
@@ -159,13 +165,13 @@ const HELP_80 = `
  │ s      settle; select the next in play  d      deny, with a reason        │
  │ u      unsettle                         r      reply, or answer           │
  │ c      cancel its oldest wait           x      mark a Message read        │
- │ R      refresh its pull requests        b      reset the Wake budget      │
- │ m      menu (or right-click a row)      o      open its Thread            │
- │ X      archive, once you confirm        a      show read Messages         │
- │                                                                           │
- │ View                                    Legend                            │
- │ p      this project / all projects      ●  working                        │
- │ a      show archived Threads            ◐  waiting on a Reply or a wait   │
+ │ m      menu (or right-click a row)      b      reset the Wake budget      │
+ │ X      archive, once you confirm        o      open its Thread            │
+ │                                         a      show read Messages         │
+ │ View                                                                      │
+ │ p      this project / all projects      Legend                            │
+ │ a      show archived Threads            ●  working                        │
+ │ R      refresh pull requests in view    ◐  waiting on a Reply or a wait   │
  │ r      reconnect to a lost Daemon now   ○  idle                           │
  │ ?      this help                        ◌  cut off                        │
  │ q Esc  quit                             ■  needs approval                 │
@@ -195,7 +201,6 @@ const HELP_48 = `
  │ s      settle; select the next in play     │
  │ u      unsettle                            │
  │ c      cancel its oldest wait              │
- │ R      refresh its pull requests           │
  │ m      menu (or right-click a row)         │
  │ X      archive, once you confirm           │
  │                                            │
@@ -208,6 +213,7 @@ const HELP_48 = `
  │ View                                       │
  │ p      this project / all projects         │
  │ a      show archived Threads               │
+ │ R      refresh pull requests in view       │
  │ r      reconnect to a lost Daemon now      │
  │ ?      this help                           │
  │ q Esc  quit                                │

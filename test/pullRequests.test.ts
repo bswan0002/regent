@@ -321,17 +321,26 @@ describe("pull request badges", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("a refresh names the workspace it refreshes, through a shared child's owner", () =>
-    Effect.gen(function* () {
-      const { fixture, worker, helper } = yield* setup;
-      const owner = [{ threadId: worker.id, name: "worker" }];
-      expect(yield* fixture.world.dispatch(PullRequestsRefresh, {}, helper.id)).toEqual({
-        workspaces: owner,
-      });
-      expect(yield* fixture.world.dispatch(PullRequestsRefresh, {})).toEqual({
-        workspaces: owner,
-      });
-    }).pipe(Effect.scoped),
+  it.effect(
+    "a refresh names the workspaces it refreshes: a shared child's owner, or a project's",
+    () =>
+      Effect.gen(function* () {
+        const { fixture, worker, helper } = yield* setup;
+        const owner = [{ threadId: worker.id, name: "worker" }];
+        expect(yield* fixture.world.dispatch(PullRequestsRefresh, {}, helper.id)).toEqual({
+          workspaces: owner,
+        });
+        expect(yield* fixture.world.dispatch(PullRequestsRefresh, {})).toEqual({
+          workspaces: owner,
+        });
+        // The TUI's R, in one project: that project's workspaces only.
+        expect(yield* fixture.world.dispatch(PullRequestsRefresh, { project: "alpha" })).toEqual({
+          workspaces: owner,
+        });
+        expect(yield* fixture.world.dispatch(PullRequestsRefresh, { project: "beta" })).toEqual({
+          workspaces: [],
+        });
+      }).pipe(Effect.scoped),
   );
 
   it.effect("regent pr refresh refreshes a Thread's workspace, or every one, at once", () =>
