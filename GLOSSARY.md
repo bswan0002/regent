@@ -20,6 +20,10 @@ _Avoid_: Profile, agent type, persona
 The agent program a **Thread** runs in, such as Claude Code, pi, or Codex.
 _Avoid_: Provider, backend, runtime
 
+**effort**:
+How hard a **Thread**'s model reasons, in its **harness**'s own words (Claude's effort level, Codex's reasoning effort, pi's thinking level). A Thread with none runs at whatever its harness would choose.
+_Avoid_: Reasoning level, thinking budget
+
 **harness session**:
 The harness's own conversation, identified by a Claude session id, a pi session file, or a Codex thread id, that a **Thread** continues across **modes**.
 _Avoid_: Transcript (that is its stored form)
