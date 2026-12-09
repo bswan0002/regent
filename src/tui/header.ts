@@ -85,9 +85,8 @@ const onTab = (view: HeaderView, part: Seg): Seg => {
 
 /**
  * The header's line, fitted to `width` cells: its groups whole, the tallies at the right margin.
- * The text of the tab under the pointer, `hovered`, is tinted (#788); it takes no more cells. Its
- * click area is wider than the tint (#801), as a padded target's usually is: a tint over the whole
- * area, on both header rows, read as a box hanging from the header (#819).
+ * The tab under the pointer, `hovered`, is tinted as a button (#822): its label and one blank cell
+ * on each side, the same span `tabAt` clicks (`buttonsOf`). It takes no more cells.
  */
 export const headerLine = (
   model: HeaderModel,
@@ -95,8 +94,8 @@ export const headerLine = (
   hovered: HeaderView | null = null,
 ): Line => {
   const line = fittedLine(model, width);
-  if (hovered === null) return line;
-  return line.map((part) => (TABS.get(part) === hovered ? { ...part, tint: "hover" } : part));
+  const button = buttonsOf(line, width).find(({ view }) => view === hovered);
+  return button === undefined ? line : tinted(line, button);
 };
 
 const fittedLine = (model: HeaderModel, width: number): Line => {
@@ -143,66 +142,91 @@ const fittedLine = (model: HeaderModel, width: number): Line => {
   return clipLine(brand, width, { ellipsis: true });
 };
 
-/** The most blank cells a tab's hit area takes on each side of its text (#800). */
-const TAB_PADDING = 2;
+/** The blank cells a tab's button takes on each side of its label (#822). */
+const TAB_PADDING = 1;
 
-/** A drawn stretch of the header's line, 1-based and end-exclusive: a tab's, or another part's. */
+/** A stretch of the header's row, in 1-based cells, end-exclusive. */
 interface Span {
   readonly start: number;
   readonly end: number;
-  readonly view: HeaderView | null;
 }
 
-/** A tab's segments (Inbox and its count) make one span; other parts' edge blanks are gaps. */
-const spansOf = (line: Line): ReadonlyArray<Span> => {
-  const spans: Array<Span> = [];
+/** A tab drawn as a button: the stretch both its click and its hover tint cover. */
+interface Button extends Span {
+  readonly view: HeaderView;
+}
+
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** The character drawn in each cell of a line, 1-based; a wide one fills two. */
+const drawnCells = (line: Line): ReadonlyArray<string> => [
+  "",
+  ...line.flatMap((part) =>
+    [...graphemes.segment(part.text)].flatMap(({ segment }) =>
+      Array<string>(cells(segment)).fill(segment),
+    ),
+  ),
+];
+
+/**
+ * Each tab's button on a fitted line (#822): its label (Inbox's count included), and up to
+ * `TAB_PADDING` cells on each side that are blank, or past the line's end within `width`. The one
+ * source of a tab's click area and of its hover tint.
+ */
+const buttonsOf = (line: Line, width: number): ReadonlyArray<Button> => {
+  const labels: Array<Button> = [];
   let start = 1;
   for (const part of line) {
     const end = start + cells(part.text);
     const view = TABS.get(part);
-    const last = spans.at(-1);
+    const last = labels.at(-1);
     if (view !== undefined) {
-      if (last?.view === view && last.end === start) spans[spans.length - 1] = { ...last, end };
-      else spans.push({ start, end, view });
-    } else {
-      const lead = cells(part.text) - cells(part.text.trimStart());
-      const trail = cells(part.text) - cells(part.text.trimEnd());
-      if (lead + trail < cells(part.text)) {
-        spans.push({ start: start + lead, end: end - trail, view: null });
-      }
+      if (last?.view === view && last.end === start) labels[labels.length - 1] = { ...last, end };
+      else labels.push({ start, end, view });
     }
     start = end;
   }
-  return spans;
-};
-
-/** Each tab's area on a fitted line: its text, and up to `TAB_PADDING` blanks on each side. */
-const areasOf = (
-  line: Line,
-  width: number,
-): ReadonlyArray<Span & { readonly view: HeaderView }> => {
-  const spans = spansOf(line);
-  return spans.flatMap((span, at) => {
-    if (span.view === null) return [];
-    const before = spans[at - 1];
-    const after = spans[at + 1];
-    const left = before === undefined ? span.start - 1 : Math.floor((span.start - before.end) / 2);
-    const right =
-      after === undefined ? width + 1 - span.end : Math.floor((after.start - span.end) / 2);
-    return [
-      {
-        view: span.view,
-        start: span.start - Math.min(TAB_PADDING, left),
-        end: span.end + Math.min(TAB_PADDING, right),
-      },
-    ];
+  const drawn = drawnCells(line);
+  const blank = (cell: number) => cell >= 1 && cell <= width && (drawn[cell] ?? " ") === " ";
+  return labels.map((label) => {
+    let { start: from, end: to } = label;
+    for (let pad = 0; pad < TAB_PADDING && blank(from - 1); pad++) from--;
+    for (let pad = 0; pad < TAB_PADDING && blank(to); pad++) to++;
+    return { ...label, start: from, end: to };
   });
 };
 
+/** The line with the cells of `span` tinted as hovered, past its end too. */
+const tinted = (line: Line, span: Span): Line => {
+  const out: Array<Seg> = [];
+  let start = 1;
+  for (const part of line) {
+    // Split the part at the span's edges, which fall between graphemes.
+    let piece = "";
+    let pieceIn: boolean | null = null;
+    const flush = () => {
+      if (piece !== "")
+        out.push(
+          pieceIn === true ? { ...part, text: piece, tint: "hover" } : { ...part, text: piece },
+        );
+      piece = "";
+    };
+    for (const { segment } of graphemes.segment(part.text)) {
+      const inside = start >= span.start && start < span.end;
+      if (pieceIn !== null && inside !== pieceIn) flush();
+      pieceIn = inside;
+      piece += segment;
+      start += cells(segment);
+    }
+    flush();
+  }
+  if (span.end > start) out.push({ text: " ".repeat(span.end - start), tint: "hover" });
+  return out;
+};
+
 /**
- * The tab at a 1-based cell of the header fitted to `width`, or null off the tabs. A tab's area
- * reaches `TAB_PADDING` blank cells past its text on each side, but never past the midpoint of
- * the gap to its neighbour, and covers the rule below too (row 2): only the text is drawn as it.
+ * The tab whose button is at a 1-based cell of the header fitted to `width`, or null off the
+ * buttons. Only the tab row (row 1) has buttons; the rule below it has none (#822).
  */
 export const tabAt = (
   model: HeaderModel,
@@ -210,11 +234,11 @@ export const tabAt = (
   column: number,
   row = 1,
 ): HeaderView | null => {
-  if (row < 1 || row > HEADER_LINES) return null;
-  const area = areasOf(fittedLine(model, width), width).find(
+  if (row !== 1) return null;
+  const button = buttonsOf(fittedLine(model, width), width).find(
     ({ start, end }) => column >= start && column < end,
   );
-  return area?.view ?? null;
+  return button?.view ?? null;
 };
 
 export interface HeaderProps extends HeaderModel {
