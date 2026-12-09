@@ -122,7 +122,10 @@ export interface PullRequestsModuleOptions {
   readonly reader?: GitHubReader;
 }
 
-type Owner = Pick<ThreadRow, "thread_id" | "name" | "workspace_branch" | "workspace_checkouts">;
+type Owner = Pick<
+  ThreadRow,
+  "thread_id" | "name" | "project" | "workspace_branch" | "workspace_checkouts"
+>;
 
 /** A read the cadence did not ask for, so a refresh keeps what is stored for its repository. */
 const NOT_READ: ReadResult<never> = { ok: false, reason: "not due" };
@@ -163,16 +166,16 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
     });
 
     /**
-     * Asks for a refresh of the workspace `owner` owns, or of every one: a refresh effect, unless
-     * one that has not yet started will take the request with its set.
+     * Asks for a refresh of the workspaces `owners` own, or of every one: a refresh effect,
+     * unless one that has not yet started will take the request with its set.
      */
     const askRefresh = Effect.fn("PullRequestsModule.askRefresh")(function* (
-      owner: string | "all",
+      owners: ReadonlyArray<string> | "all",
       id: string,
     ) {
       if (reader === undefined) return [];
-      if (owner === "all") requestedAll = true;
-      else requested.add(owner);
+      if (owners === "all") requestedAll = true;
+      else for (const owner of owners) requested.add(owner);
       const waiting = yield* sql<{ readonly effect_id: string }>`
         SELECT effect_id FROM effect_outbox
         WHERE effect_type = ${PULL_REQUESTS_REFRESH_EFFECT} AND status = 'pending'
@@ -200,7 +203,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
 
     /** Live, ready isolated workspaces with a branch: the Threads that own them. */
     const owners = sql<Owner>`
-      SELECT thread_id, name, workspace_branch, workspace_checkouts FROM threads
+      SELECT thread_id, name, project, workspace_branch, workspace_checkouts FROM threads
       WHERE archived_at IS NULL AND workspace_provider IS NOT NULL
         AND workspace_provider != 'shared' AND workspace_state = 'ready'
         AND workspace_branch IS NOT NULL AND workspace_checkouts IS NOT NULL
@@ -374,12 +377,20 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
             return { effects: running.length === 0 ? [watchEffect(commandId)] : [] };
           }),
         ),
-        [PULL_REQUESTS_REFRESH]: command(PullRequestsRefresh, ({ commandId, threadId }) =>
+        [PULL_REQUESTS_REFRESH]: command(PullRequestsRefresh, ({ commandId, threadId, payload }) =>
           Effect.gen(function* () {
             const live = yield* owners;
-            const owner = threadId === undefined ? "all" : yield* ownerOf(threadId);
-            const chosen = live.filter((row) => owner === "all" || row.thread_id === owner);
-            const effects = chosen.length === 0 ? [] : yield* askRefresh(owner ?? "all", commandId);
+            const owner = threadId === undefined ? undefined : yield* ownerOf(threadId);
+            const chosen = live.filter((row) =>
+              threadId !== undefined
+                ? row.thread_id === owner
+                : payload.project === undefined || row.project === payload.project,
+            );
+            const targets =
+              threadId === undefined && payload.project === undefined
+                ? "all"
+                : chosen.map((row) => row.thread_id);
+            const effects = chosen.length === 0 ? [] : yield* askRefresh(targets, commandId);
             return {
               effects,
               result: {
@@ -411,7 +422,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
             if (reader === undefined || event.threadId === undefined) return [];
             const owner = yield* ownerOf(event.threadId);
             if (owner === undefined) return [];
-            return yield* askRefresh(owner, `${event.commandId}:${event.sequence}`);
+            return yield* askRefresh([owner], `${event.commandId}:${event.sequence}`);
           }),
         ),
       ],

@@ -126,6 +126,11 @@ export interface FleetFeed {
   readonly follow: (archived: boolean, listener: FeedListener) => Following;
 }
 
+/** Whose pull requests to refresh: a Thread's workspace, or every one in a project or, null, all. */
+export type PullRequestScope =
+  | { readonly kind: "thread"; readonly thread: FleetThread }
+  | { readonly kind: "project"; readonly project: string | null };
+
 export interface AppProps {
   readonly feed: FleetFeed;
   /**
@@ -144,10 +149,10 @@ export interface AppProps {
   /** Unsettles the Thread, resolving with what the status line says (`u`). */
   readonly unsettle: (thread: FleetThread) => Promise<SettleStatus>;
   /**
-   * Refreshes the pull requests of the Thread's workspace now, resolving with what the status line
-   * says (`R`, #798).
+   * Refreshes pull requests now, resolving with what the status line says (#798): the workspace of
+   * a Thread, from its menu, or with `R` every workspace in a project, or with null in every one.
    */
-  readonly refreshPullRequests: (thread: FleetThread) => Promise<Status>;
+  readonly refreshPullRequests: (scope: PullRequestScope) => Promise<Status>;
   /** Cancels one of the Thread's waits, resolving with what the status line says (`c`, #718). */
   readonly cancelWait: (thread: FleetThread, wait: PendingWait) => Promise<Status>;
   /** The user's inbox, and what its items are about, over the Daemon socket. */
@@ -171,8 +176,13 @@ export interface AppProps {
 /**
  * The first list row shown: the last one unless the selection has left the `height` rows shown
  * from it, and never so far down that rows go unused.
+ *
+ * A pane too short for any list row measures the list at 0 rows. That counts as one row here:
+ * with none, no first row holds the selection, so each render would move it and set it again,
+ * until React stops the loop with "Too many re-renders".
  */
-const firstShownFor = (last: number, selected: number, height: number, count: number) => {
+const firstShownFor = (last: number, selected: number, rows: number, count: number) => {
+  const height = Math.max(1, rows);
   const first = Math.min(last, Math.max(0, count - height));
   if (selected < first) return Math.max(0, selected);
   if (selected >= first + height) return selected - height + 1;
@@ -656,7 +666,11 @@ export const App = ({
       writing(`Cancelling ${thread.name}'s wait ${oldest.id}…`, () => cancelWait(thread, oldest));
     },
     refreshPullRequests: (thread) =>
-      writing(`Refreshing ${thread.name}'s pull requests…`, () => refreshPullRequests(thread)),
+      writing(`Refreshing ${thread.name}'s pull requests…`, () =>
+        refreshPullRequests({ kind: "thread", thread }),
+      ),
+    refreshShownPullRequests: () =>
+      writing("Refreshing pull requests…", () => refreshPullRequests({ kind: "project", project })),
     openMenu: (thread) => {
       // Beside the selected row: under it, a little in from the left.
       const at = rows.findIndex((row) => row.kind === "thread" && row.thread.id === thread.id);

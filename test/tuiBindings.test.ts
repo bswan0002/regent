@@ -94,6 +94,7 @@ const press = (
     unsettle: record("unsettle"),
     cancelWait: record("cancelWait"),
     refreshPullRequests: record("refreshPullRequests"),
+    refreshShownPullRequests: record("refreshShownPullRequests"),
     openMenu: record("openMenu"),
     menuKey: record("menuKey"),
     closeMenu: record("closeMenu"),
@@ -217,8 +218,10 @@ describe("the binding table", () => {
     expect(press("v", row)).toEqual(["peek worker"]);
     expect(press("s", row)).toEqual(["settle worker"]);
     expect(press("u", row)).toEqual(["unsettle worker"]);
-    // Its workspace's pull requests, now (#798); a shared child's go through its owner.
-    expect(press("R", row)).toEqual(["refreshPullRequests worker"]);
+    // Every workspace's pull requests in the Fleet's scope, now, whatever row is selected.
+    expect(press("R", row)).toEqual(["refreshShownPullRequests"]);
+    expect(press("R", settledRow())).toEqual(["refreshShownPullRequests"]);
+    expect(press("R", undefined)).toEqual(["refreshShownPullRequests"]);
   });
 
   it("folds a Thread, or goes to its parent", () => {
@@ -298,7 +301,6 @@ describe("the binding table", () => {
       "fleet s: 2",
       "fleet u: 1",
       "fleet c: 2",
-      "fleet R: undefined",
       "fleet m: undefined",
       "fleet X: undefined",
       "menu ↑↓: undefined",
@@ -315,6 +317,7 @@ describe("the binding table", () => {
       "fleet,inbox g: undefined",
       "fleet p: 5",
       "fleet a: 6",
+      "fleet R: 7",
       "inbox y: 1",
       "inbox Y: 1",
       "inbox d: 1",
@@ -346,7 +349,7 @@ const hints = (selected: Selected | undefined, everyProject = false, context = C
 describe("the footer's hints", () => {
   it("are those for the selected Thread, in table order", () => {
     expect(hints(threadRow())).toBe(
-      "⏎ open  v peek  s settle  ←→ fold  p all projects (scope)  a archived  q quit",
+      "⏎ open  v peek  s settle  ←→ fold  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
   });
 
@@ -364,20 +367,20 @@ describe("the footer's hints", () => {
       thread: { ...thread("worker", "lead"), settledAt: "2026-01-01T00:00:00Z" } as FleetThread,
     });
     expect(hints(settled)).toBe(
-      "⏎ open  v peek  u unsettle  p all projects (scope)  a archived  q quit",
+      "⏎ open  v peek  u unsettle  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
   });
 
   it("offer show or hide on a fold line", () => {
     expect(hints(settledRow())).toBe(
-      "⏎ show settled (show)  ←→ fold  p all projects (scope)  a archived  q quit",
+      "⏎ show settled (show)  ←→ fold  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
     expect(hints(settledRow({ collapsed: false }))).toContain("⏎ hide settled (hide)");
   });
 
   it("offer n while a Thread needs you, short next !", () => {
     expect(hints(threadRow(), false, { ...CALM, needsYou: true })).toBe(
-      "⏎ open  v peek  s settle  ←→ fold  n next needing you (next !)  p all projects (scope)  a archived  q quit",
+      "⏎ open  v peek  s settle  ←→ fold  n next needing you (next !)  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
   });
 
@@ -386,7 +389,9 @@ describe("the footer's hints", () => {
   });
 
   it("with nothing selected, offer what needs no row", () => {
-    expect(hints(undefined)).toBe("p all projects (scope)  a archived  q quit");
+    expect(hints(undefined)).toBe(
+      "p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
+    );
   });
 
   it("in help, offer closing it", () => {
@@ -428,9 +433,9 @@ describe("the help's entries", () => {
       ),
     ).toEqual([
       "Move: ↑↓ jk: ←→ hl: n  N: g  G",
-      "Act on the selected Thread: ⏎: v: s: u: c: R: m: X",
+      "Act on the selected Thread: ⏎: v: s: u: c: m: X",
       "Menu: ↑↓ jk: ⏎: → ←: Esc",
-      "View: p: a: r: ?: q Esc",
+      "View: p: a: R: r: ?: q Esc",
       "Inbox: i Tab: y  Y: d: r: x: b: o: a",
     ]);
   });
