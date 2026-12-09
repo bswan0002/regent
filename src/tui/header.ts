@@ -10,7 +10,18 @@ import { isInPlay } from "../fleet/scope.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 import type { FleetThread } from "./fleetModel.ts";
-import { cells, clipLine, type Line, Rule, type Seg, seg, type Split, TextLine } from "./line.ts";
+import {
+  type CellSpan,
+  cells,
+  clipLine,
+  type Line,
+  Rule,
+  type Seg,
+  seg,
+  type Split,
+  TextLine,
+  tintCells,
+} from "./line.ts";
 
 /** The header's line, then its rule. */
 export const HEADER_LINES = 2;
@@ -77,27 +88,35 @@ const MARGIN = 1;
 /** Each tab's segment, to its view, so a click finds a tab by what is drawn, not by its text. */
 const TABS = new WeakMap<object, HeaderView>();
 
-/** A tab's segment, tinted while the pointer is over its tab (#788). */
-const onTab = (view: HeaderView, part: Seg, hovered: HeaderView | null): Seg => {
-  const drawn: Seg = view === hovered ? { ...part, tint: "hover" } : part;
-  TABS.set(drawn, view);
-  return drawn;
+/** A tab's segment, marked as its view's. */
+const onTab = (view: HeaderView, part: Seg): Seg => {
+  TABS.set(part, view);
+  return part;
 };
 
 /**
  * The header's line, fitted to `width` cells: its groups whole, the tallies at the right margin.
- * The tab under the pointer, `hovered`, is tinted; it takes no more cells.
+ * The tab under the pointer, `hovered`, is tinted over its whole area (`tabArea`, #817); it takes
+ * no more cells.
  */
 export const headerLine = (
   model: HeaderModel,
   width: number,
   hovered: HeaderView | null = null,
 ): Line => {
+  const line = fittedLine(model, width);
+  const area = hovered === null ? null : areaIn(line, width, hovered);
+  if (area === null) return line;
+  // A tab that ends the line has an area past its last cell: blanks drawn there take the tint.
+  const room = area.end - 1 - cells(line);
+  return tintCells(room > 0 ? [...line, seg(" ".repeat(room))] : line, area, "hover");
+};
+
+const fittedLine = (model: HeaderModel, width: number): Line => {
   const tab = (view: HeaderView, label: string, active: boolean): Line => [
     onTab(
       view,
       active ? { text: label, role: "accent", bold: true, underline: true } : seg(label, "muted"),
-      hovered,
     ),
   ];
   const brand: Line = [
@@ -113,7 +132,7 @@ export const headerLine = (
     seg("  "),
     ...tab("inbox", "Inbox", model.view === "inbox"),
     // Its count is part of the tab, for a click.
-    ...(model.inbox === 0 ? [] : [onTab("inbox", seg(` ${model.inbox}`, "warn", true), hovered)]),
+    ...(model.inbox === 0 ? [] : [onTab("inbox", seg(` ${model.inbox}`, "warn", true))]),
   ];
   const lefts: ReadonlyArray<Line> = [
     [...brand, ...archived, ...tabs],
@@ -170,11 +189,42 @@ const spansOf = (line: Line): ReadonlyArray<Span> => {
   return spans;
 };
 
+/** Each tab's area on a fitted line: its text, and up to `TAB_PADDING` blanks on each side. */
+const areasOf = (
+  line: Line,
+  width: number,
+): ReadonlyArray<CellSpan & { readonly view: HeaderView }> => {
+  const spans = spansOf(line);
+  return spans.flatMap((span, at) => {
+    if (span.view === null) return [];
+    const before = spans[at - 1];
+    const after = spans[at + 1];
+    const left = before === undefined ? span.start - 1 : Math.floor((span.start - before.end) / 2);
+    const right =
+      after === undefined ? width + 1 - span.end : Math.floor((after.start - span.end) / 2);
+    return [
+      {
+        view: span.view,
+        start: span.start - Math.min(TAB_PADDING, left),
+        end: span.end + Math.min(TAB_PADDING, right),
+      },
+    ];
+  });
+};
+
+const areaIn = (line: Line, width: number, view: HeaderView): CellSpan | null =>
+  areasOf(line, width).find((area) => area.view === view) ?? null;
+
 /**
- * The tab at a 1-based cell of the header fitted to `width`, or null off the tabs. A tab's area
- * reaches `TAB_PADDING` blank cells past its text on each side, but never past the midpoint of
- * the gap to its neighbour, and covers the rule below too (row 2): only the text is drawn as it.
+ * A tab's area on the header fitted to `width`, 1-based and end-exclusive, or null while the tab
+ * is not drawn: the cells a click on either header row hits it at (#800), and the cells its hover
+ * tints on both (#817). It reaches `TAB_PADDING` blank cells past the tab's text on each side, but
+ * never past the midpoint of the gap to its neighbour.
  */
+export const tabArea = (model: HeaderModel, width: number, view: HeaderView): CellSpan | null =>
+  areaIn(fittedLine(model, width), width, view);
+
+/** The tab at a 1-based cell of the header fitted to `width`, or null off the tabs' areas. */
 export const tabAt = (
   model: HeaderModel,
   width: number,
@@ -182,22 +232,10 @@ export const tabAt = (
   row = 1,
 ): HeaderView | null => {
   if (row < 1 || row > HEADER_LINES) return null;
-  const spans = spansOf(headerLine(model, width));
-  for (const [at, span] of spans.entries()) {
-    if (span.view === null) continue;
-    const before = spans[at - 1];
-    const after = spans[at + 1];
-    const left = before === undefined ? span.start - 1 : Math.floor((span.start - before.end) / 2);
-    const right =
-      after === undefined ? width + 1 - span.end : Math.floor((after.start - span.end) / 2);
-    if (
-      column >= span.start - Math.min(TAB_PADDING, left) &&
-      column < span.end + Math.min(TAB_PADDING, right)
-    ) {
-      return span.view;
-    }
-  }
-  return null;
+  const area = areasOf(fittedLine(model, width), width).find(
+    ({ start, end }) => column >= start && column < end,
+  );
+  return area?.view ?? null;
 };
 
 export interface HeaderProps extends HeaderModel {
@@ -213,5 +251,9 @@ export const Header = ({ columns, split, hovered, ...model }: HeaderProps): Reac
     Fragment,
     {},
     h(TextLine, { line: headerLine(model, columns, hovered ?? null), width: columns }),
-    h(Rule, { width: columns, split: split ?? null }),
+    h(Rule, {
+      width: columns,
+      split: split ?? null,
+      tinted: hovered == null ? null : tabArea(model, columns, hovered),
+    }),
   );
