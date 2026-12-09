@@ -203,6 +203,8 @@ export interface LayoutExecutor {
 export const NO_PROJECT_REX_SESSION = "regent";
 
 const COMMAND_TIMEOUT_MS = 30_000;
+/** How long `run` waits, after a command exits, for its output to close. */
+const STDIO_DRAIN_MS = 1_000;
 /** `rex` exits with this code, and says "not found", when no open block or session has a target. */
 const REX_NOT_FOUND = 3;
 /**
@@ -263,11 +265,18 @@ const decodeClients = Schema.decodeUnknownEffect(
 const unexpectedJson = (command: string) => (error: { readonly message: string }) =>
   new LayoutFailed({ detail: `${command} printed unexpected JSON: ${error.message}` });
 
-/** Runs a command to its exit, with optional stdin, and returns its stdout. */
+/**
+ * Runs a command to its exit, with optional stdin, and returns its stdout. It settles once the
+ * command's output has closed, not when it exits: Node can emit `exit` before it has read the last
+ * of stdout, and the cut JSON read as an origin Rex cannot place (#811). A process the command
+ * started can keep its output open, so the wait after `exit` is bounded by STDIO_DRAIN_MS.
+ */
 const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
   Effect.callback<string, LayoutFailed>((resume) => {
     let stdout = "";
     let stderr = "";
+    let settled = false;
+    let drain: ReturnType<typeof setTimeout> | undefined;
     const child = NodeChildProcess.spawn(command, args, {
       stdio: ["pipe", "pipe", "pipe"],
       timeout: COMMAND_TIMEOUT_MS,
@@ -279,8 +288,14 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
       stderr = (stderr + text).slice(-OUTPUT_TAIL_CHARS);
     });
     child.stdin.on("error", () => {});
+    const finish = (result: Effect.Effect<string, LayoutFailed>) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(drain);
+      resume(result);
+    };
     child.once("error", (error: NodeJS.ErrnoException) =>
-      resume(
+      finish(
         Effect.fail(
           error.code === "ENOENT"
             ? new LayoutFailed({
@@ -293,11 +308,11 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
         ),
       ),
     );
-    child.once("exit", (code, signal) => {
-      if (code === 0) return resume(Effect.succeed(stdout));
+    const settle = (code: number | null, signal: NodeJS.Signals | null) => {
+      if (code === 0) return finish(Effect.succeed(stdout));
       const how = signal !== null ? `was killed by ${signal}` : `exited with code ${code}`;
       const tail = stderr.trim();
-      resume(
+      finish(
         Effect.fail(
           new LayoutFailed({
             detail: `${[command, ...args.slice(0, 3)].join(" ")} ${how}${tail === "" ? "" : `: ${tail}`}`,
@@ -305,9 +320,16 @@ const run = (command: string, args: ReadonlyArray<string>, input?: string) =>
           }),
         ),
       );
+    };
+    child.once("close", settle);
+    child.once("exit", (code, signal) => {
+      drain = setTimeout(() => settle(code, signal), STDIO_DRAIN_MS);
     });
     child.stdin.end(input ?? "");
-    return Effect.sync(() => child.kill("SIGKILL"));
+    return Effect.sync(() => {
+      clearTimeout(drain);
+      child.kill("SIGKILL");
+    });
   });
 
 export interface RexLayoutOptions {
