@@ -6,6 +6,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
 import { DEFAULT_LAYOUT_CASES, FAKE_CLIENTS } from "./defaultLayoutCases.ts";
@@ -302,6 +303,43 @@ describe("the Rex layout", () => {
           looseNew("session:other"),
           "window move -s session:other window:new --after window:origin",
           "client ls --json",
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("places the origin from output Rex finishes printing after it exits (#811)", () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const rex = fakeRex(
+          dir,
+          ["other", "regent"],
+          { "block:origin": { session: "other", window: "window:origin" } },
+          { inspectOutput: "late" },
+        );
+        yield* makeRexLayout({ rex: rex.path }).open(loose, undefined);
+        expect(rex.calls()).toEqual([
+          "block inspect -s block:origin block:origin --json",
+          looseNew("session:other"),
+          "window move -s session:other window:new --after window:origin",
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    // Live: it times the layout on the wall clock.
+    it.live("stops waiting for Rex's output a second after it exits", () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        const rex = fakeRex(
+          dir,
+          ["other", "regent"],
+          { "block:origin": { session: "other", window: "window:origin" } },
+          { inspectOutput: "held" },
+        );
+        const [took] = yield* Effect.timed(makeRexLayout({ rex: rex.path }).open(loose, undefined));
+        expect(Duration.toMillis(took)).toBeLessThan(4_000);
+        expect(rex.calls().slice(1)).toEqual([
+          looseNew("session:other"),
+          "window move -s session:other window:new --after window:origin",
         ]);
       }).pipe(Effect.scoped),
     );
