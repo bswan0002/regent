@@ -352,15 +352,20 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         return failure;
       }
       const { pr, head } = read.success;
-      if (scheduled) rechecks.record(group.key, now, pr !== null);
+      // Recorded as found only when a pull request is kept: one refused below stays on the
+      // no-pull-request budget.
+      const settle = (found: boolean) => {
+        if (scheduled) rechecks.record(group.key, now, found);
+        return finishBackfill(owner);
+      };
       missing.delete(group.key);
       lastSyncedAt.set(group.key, now);
       if (pr !== null) {
         const project = yield* lookup!.repositoryKey(group.checkout);
-        if (project === null || pr.repositoryKey !== project) return finishBackfill(owner);
+        if (project === null || pr.repositoryKey !== project) return settle(false);
       }
       let next = pr === null ? undefined : snapshotOf(group.checkout, pr, head);
-      if (pr !== null && next === undefined) return finishBackfill(owner);
+      if (pr !== null && next === undefined) return settle(false);
       // Only a new association is refused: a workspace keeps a pull request it already saved.
       if (
         next !== undefined &&
@@ -368,7 +373,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         !samePullRequest(stored, next)
       )
         next = undefined;
-      if (snapshotsEqual(stored, next)) return finishBackfill(owner);
+      if (snapshotsEqual(stored, next)) return settle(next !== undefined);
       // A found pull request is confirmed against git as it is now before it is saved.
       if (pr !== null && next !== undefined) {
         const current = yield* Effect.result(lookup!.branchPullRequest(input));
@@ -381,11 +386,13 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
           confirmed.state !== pr.state ||
           confirmed.repositoryKey !== pr.repositoryKey ||
           confirmed.repositoryKey !== project
-        )
+        ) {
+          if (scheduled) rechecks.record(group.key, now, false);
           return failBackfill(owner);
+        }
       }
       yield* dispatchSync(group, stored, next);
-      return finishBackfill(owner);
+      return settle(next !== undefined);
     });
 
     /**

@@ -20,8 +20,8 @@
  * Deviations (ADR-0022): regent calls GitHub through `gh api --include`, which answers with the
  * status line and headers t3code's own HTTP client reads, instead of fetching with a token `gh`
  * hands over. `GH_PROMPT_DISABLED` keeps `gh` from ever asking, so a missing login is a failed read,
- * not a prompt. Whether `gh` knows a host is asked with `gh auth status --hostname`, which prints
- * no token, instead of `gh auth token`.
+ * not a prompt. Whether `gh` knows a host is asked, as in t3code, with `gh auth token --hostname`,
+ * whose exit status alone is read.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- gh runs as a child process, as git does in workspaces/git.ts.
 import * as NodeChildProcess from "node:child_process";
@@ -80,6 +80,22 @@ const NON_INTERACTIVE: Readonly<Record<string, string>> = {
   GH_DEBUG: "",
 };
 
+/**
+ * `gh`'s environment for one call. gh sends the Enterprise token to any host but github.com, so it
+ * is kept only for `GH_HOST`, as t3code's `environmentToken` restricts it: a host read from a
+ * remote URL never gets it. The host probe never sees it either, as in t3code's `fromGh`.
+ */
+const environmentFor = (
+  args: ReadonlyArray<string>,
+  env: Readonly<Record<string, string | undefined>>,
+): Record<string, string | undefined> => {
+  const at = args.indexOf("--hostname");
+  const host = at === -1 ? undefined : args[at + 1]?.toLowerCase();
+  const keep =
+    args[0] !== "auth" && host !== undefined && env["GH_HOST"]?.trim().toLowerCase() === host;
+  return keep ? { ...env } : { ...env, GH_ENTERPRISE_TOKEN: "", GITHUB_ENTERPRISE_TOKEN: "" };
+};
+
 /** A runner that spawns `gh`, killed with its process group past `GH_TIMEOUT_MS`. */
 export const ghRunner =
   (options: GhOptions = {}): GhRunner =>
@@ -95,7 +111,7 @@ export const ghRunner =
       };
       const child = NodeChildProcess.spawn(options.gh ?? "gh", [...args], {
         cwd: "/",
-        env: { ...process.env, ...NON_INTERACTIVE, ...options.env },
+        env: environmentFor(args, { ...process.env, ...NON_INTERACTIVE, ...options.env }),
         stdio: ["ignore", "pipe", "pipe"],
         // Its own process group, so a timeout kills whatever gh started too.
         detached: true,
@@ -169,6 +185,8 @@ export const isUnavailable = (failure: GitHubFailure) =>
   failure.reason === "missing-tool" || failure.reason === "unauthenticated";
 
 const PULL_REQUEST_NOT_FOUND = "Pull request not found. Check the PR number or URL and try again.";
+const MISSING_TOOL =
+  "No GitHub credential for regent's Daemon. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`.";
 const RATE_LIMITED = "GitHub API rate limit exceeded. Requests resume when the limit resets.";
 
 const failure = (
@@ -356,9 +374,11 @@ const toPullRequestRecord = (node: unknown): PullRequestRecord | null => {
 /** Reshapes a REST pull request into the GraphQL node so both decode the same way. */
 const restPullRequestNode = (entry: unknown): unknown => {
   if (typeof entry !== "object" || entry === null) return null;
+  // A REST record reshaped field by field; `toPullRequestRecord` validates every field it reads.
   const pr = entry as Record<string, any>;
   if (typeof pr["state"] !== "string" || typeof pr["head"] !== "object" || pr["head"] === null)
     return null;
+  // As above: whatever the head repository holds is checked by `toPullRequestRecord`.
   const headRepo = pr["head"]["repo"] as Record<string, any> | null | undefined;
   return {
     number: pr["number"],
@@ -398,7 +418,7 @@ export interface GitHubApi {
     ints: Readonly<Record<string, number>>,
   ) => Effect.Effect<unknown, GitHubFailure>;
   /** Whether `gh` has a login for `host`, so a remote there is GitHub's. */
-  readonly knowsHost: (host: string) => Effect.Effect<boolean>;
+  readonly knowsHost: (host: string) => Effect.Effect<boolean, GitHubFailure>;
   /**
    * A head's pull requests in `locator`, newest first: `owner:ref` through REST, which filters by
    * owner, and a bare ref through GraphQL.
@@ -446,11 +466,7 @@ export const makeGitHubApi = Effect.fn("github.makeGitHubApi")(function* (runner
       .pipe(
         Effect.mapError((error) =>
           error.kind === "missing"
-            ? failure(
-                host,
-                "missing-tool",
-                "No GitHub credential for regent's Daemon. Set GH_TOKEN, or install the GitHub CLI and run `gh auth login`.",
-              )
+            ? failure(host, "missing-tool", MISSING_TOOL)
             : failure(host, "failed", `Could not reach GitHub at ${host}.`),
         ),
       );
@@ -496,7 +512,10 @@ export const makeGitHubApi = Effect.fn("github.makeGitHubApi")(function* (runner
           : `GitHub returned HTTP ${answer.status}.`,
       );
     }
-    pauses.set(host, { retryAt: 0, attempt: 0 });
+    // A late answer must not lift a pause another request set meanwhile (t3code's lease check).
+    const current = pauses.get(host);
+    if (current === undefined || current.retryAt <= now)
+      pauses.set(host, { retryAt: 0, attempt: 0 });
     return body;
   });
 
@@ -532,10 +551,16 @@ export const makeGitHubApi = Effect.fn("github.makeGitHubApi")(function* (runner
     );
 
   const hosts = yield* Cache.makeWith(
+    // t3code's `fromGh`: `gh auth token` exits nonzero when gh has no login for the host. Its
+    // output is dropped unread. A probe that could not run is a failed read, never "not GitHub".
     (host: string) =>
-      runner(["auth", "status", "--hostname", host]).pipe(
+      runner(["auth", "token", "--hostname", host]).pipe(
         Effect.map((output) => output.exitCode === 0),
-        Effect.orElseSucceed(() => false),
+        Effect.mapError((error) =>
+          error.kind === "missing"
+            ? failure(host, "missing-tool", MISSING_TOOL)
+            : failure(host, "failed", `Could not ask gh about ${host}.`),
+        ),
       ),
     {
       capacity: 32,
@@ -585,7 +610,14 @@ export const makeGitHubApi = Effect.fn("github.makeGitHubApi")(function* (runner
     if (data.repository == null)
       return yield* failure(locator.host, "not-found", PULL_REQUEST_NOT_FOUND);
     const nodes = data.repository.pullRequests?.nodes;
-    return (Array.isArray(nodes) ? nodes : []).flatMap((node) => {
+    // A malformed answer is a failed read, which keeps the badge, never an empty list.
+    if (!Array.isArray(nodes))
+      return yield* failure(
+        locator.host,
+        "failed",
+        "GitHub returned an invalid change request list.",
+      );
+    return nodes.flatMap((node) => {
       const record = toPullRequestRecord(node);
       return record === null ? [] : [record];
     });

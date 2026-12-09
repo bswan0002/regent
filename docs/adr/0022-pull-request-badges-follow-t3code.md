@@ -16,7 +16,7 @@ What regent takes from t3code, file by file, is in each ported file's doc commen
 
 The three differences #807 decided:
 
-- **Transport**: regent calls GitHub through `gh api --include`, which prints the status line and headers t3code's HTTP client reads, instead of fetching with a token `gh` hands over. Only the by-head lookups are ported: a stored pull request is read again by looking up its branch, not by number. Whether `gh` knows a host is asked with `gh auth status --hostname`, which prints no token, instead of `gh auth token`.
+- **Transport**: regent calls GitHub through `gh api --include`, which prints the status line and headers t3code's HTTP client reads, instead of fetching with a token `gh` hands over. Only the by-head lookups are ported: a stored pull request is read again by looking up its branch, not by number. The Enterprise token stays restricted to `GH_HOST`, as t3code restricts it.
 - **Glyphs**: a badge is a Nerd Font glyph and `#N`, or a letter with `--ascii`, in a terminal row.
 - **Ownership**: a badge belongs to the rootmost Thread of an isolated workspace, and its shared descendants don't repeat it. Each checkout of the workspace's repositories is looked up apart, so a multi-repository workspace can show one pull request per repository.
 
@@ -24,7 +24,8 @@ What follows from regent's shape:
 
 - **One sweep**: t3code runs discovery and link sync as two loops over two records, a branch's pull request and a Thread's links. regent has only the branch's, so one sweep applies the link cadence to a branch that has a pull request and `noPullRequestRechecks` to one that has none.
 - **No client gate**: regent sweeps whether or not a client is connected, as its Fleet is read by the TUI, the CLI, and the Claude band alike. t3code pauses background reads with no client.
-- **Settled Threads**: a settled Thread is not swept, as t3code sweeps only Threads in play; its settle reads it once, and the start's backfill covers the most recently active.
+- **Settled Threads**: a settled Thread is not swept, as t3code sweeps only Threads in play; its settle reads it once, and the start's backfill covers the 64 most recently active. After migration 46, a settled Thread past those 64 shows its badge again on its next unsettle or turn, or on `R`.
+- **Repository check**: the project's repository is resolved from the workspace's checkout, which shares the project repository's remotes, rather than from the project root. A `GH_REPO` override applies to both alike.
 - **Activity**: a Thread's activity time, which spaces its rechecks and orders the backfill, is its latest event.
 - **Git state**: git is read fresh for each lookup. t3code memoizes git state between reads and rechecks a settled Thread's state; regent's lookups are few enough not to need it.
 - **No t3code-only state**: no `t3-merge-base` or `t3-pull-request` git config (only `gh-merge-base`), no checked-out pull request, no merged-in-head-repository probe, and no t3code branch-name rule when a branch tracks a fork's head. No stacks, watches, tracked folders, or links made from a shell command's output.

@@ -5,7 +5,9 @@
  * how GitHub's answers map to errors, with a host's rate-limit pause.
  */
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
 import {
   lastKnownApplies,
@@ -429,6 +431,45 @@ describe("GitHub errors", () => {
       yield* TestClock.adjust("1 second");
       yield* Effect.flip(read);
       expect(gh.calls()).toBe(3);
+    }),
+  );
+  it.effect("a late answer does not lift a pause another request set meanwhile", () =>
+    Effect.gen(function* () {
+      const release = yield* Deferred.make<void>();
+      let calls = 0;
+      const api = yield* makeGitHubApi(() =>
+        Effect.suspend(() => {
+          calls++;
+          return calls === 1
+            ? Deferred.await(release).pipe(Effect.as(http(200, [])))
+            : Effect.succeed(http(429, {}, { "retry-after": "120" }));
+        }),
+      );
+      const slow = yield* Effect.forkChild(list(api, "github.com"));
+      yield* Effect.yieldNow;
+      expect((yield* Effect.flip(list(api, "github.com"))).reason).toBe("rate-limited");
+      yield* Deferred.succeed(release, undefined);
+      expect(yield* Fiber.join(slow)).toEqual([]);
+      // Still paused: refused without asking.
+      expect((yield* Effect.flip(list(api, "github.com"))).reason).toBe("rate-limited");
+      expect(calls).toBe(2);
+    }),
+  );
+
+  it.effect("a malformed GraphQL answer is a failed read, not an empty list", () =>
+    Effect.gen(function* () {
+      const api = yield* makeGitHubApi(() =>
+        Effect.succeed(http(200, { data: { repository: {} } })),
+      );
+      const failure = yield* Effect.flip(
+        api.listByHead({
+          locator: { host: "github.com", owner: "acme", name: "api" },
+          headSelector: "worker",
+          state: "all",
+          limit: 100,
+        }),
+      );
+      expect(failure.reason).toBe("failed");
     }),
   );
 });
