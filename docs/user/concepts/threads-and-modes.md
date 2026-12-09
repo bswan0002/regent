@@ -4,7 +4,7 @@ A Thread is one agent that keeps working after you close its window. Regent's da
 
 ## A Thread outlives any one process
 
-Each Thread runs in one [harness](./harnesses.md) (Claude Code, pi, or Codex) and continues one harness session, which is the harness's own conversation. Its process can stop, crash, or restart, and the Thread stays. Only one process holds the session at a time, and `regent show` names it as the lease holder.
+Each Thread runs in one [harness](./harnesses.md) (Claude Code, pi, Codex, or OpenCode) and continues one harness session, which is the harness's own conversation. Its process can stop, crash, or restart, and the Thread stays. Only one process holds the session at a time, and `regent show` names it as the lease holder.
 
 A Thread's name is unique within its [project](./projects-and-workspaces.md), or among [Threads outside any project](./projects-and-workspaces.md#threads-outside-any-project). It follows git's branch-name rules, so `feat/login` is a valid name, but `:` isn't. Address a Thread by that name, by `project:name`, by `:name` for one outside any project, or by its id. `regent rename` changes the name, and the old name stops working at once.
 
@@ -23,7 +23,7 @@ Moving between them has three verbs:
 
 ## When a turn is cut off
 
-Attaching a Claude Code or pi Thread mid-turn cuts the turn off, and it resumes in the TUI. So does closing the TUI mid-turn, or a crash. Regent tells the Thread where it stopped. A Codex TUI joins the running turn instead, so nothing is cut off.
+Attaching a Claude Code or pi Thread mid-turn cuts the turn off, and it resumes in the TUI. So does closing the TUI mid-turn, or a crash. Regent tells the Thread where it stopped. A Codex or OpenCode TUI joins the running turn instead, so nothing is cut off.
 
 The attach's tab opens at once. Mid-turn, it shows the command the Thread is running, and the TUI starts when that command ends. Press Ctrl-C in the tab to stop the command now, or close the tab to call the attach off and leave the turn running headless.
 

@@ -20,7 +20,12 @@ export const setupMessagingWith = (
       ...dirs,
       projects: { alpha: PROJECT, beta: PROJECT },
       pi: piOptions,
-      drivers: ({ pi }) => ({ pi: pi.driver, claude: pi.driver, codex: pi.driver }),
+      drivers: ({ pi }) => ({
+        pi: pi.driver,
+        claude: pi.driver,
+        codex: pi.driver,
+        opencode: pi.driver,
+      }),
     });
     const fake = world.pi;
     const { dispatch, query } = world;

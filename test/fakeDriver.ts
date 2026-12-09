@@ -175,7 +175,7 @@ export interface FakeDriverOptions {
    * `killSurvivors` ends the ones still running.
    */
   readonly realProcesses?: boolean;
-  /** As Codex's process: a TUI joins it at its `attachEndpoint` (#60). */
+  /** As Codex's and OpenCode's processes: a TUI joins it at its `attachEndpoint` (#60). */
   readonly sharesProcess?: boolean;
   /**
    * As pi's process: a child's own question is cancelled and reported, as anyone else's is.

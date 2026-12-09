@@ -387,6 +387,9 @@ const dialogText = (payload: typeof Reports.DialogCancelledPayload.Type): string
     // Codex's question (#346): it gets no answers, so regent tells it nothing.
     case "item/tool/requestUserInput":
       return `asked you a question${title}${detail}\nregent cancelled the request.`;
+    // OpenCode's question tool (ADR-0022): its form is cancelled, with a note the model reads.
+    case "question":
+      return `asked you a question${title}${detail}\nregent dismissed it and told it no one could answer now.`;
     case "ExitPlanMode":
       return `proposed a plan and waits for your go-ahead${detail}`;
     case "MCP elicitation":

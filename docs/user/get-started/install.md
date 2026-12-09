@@ -4,7 +4,7 @@ Before you install Regent, you need these:
 
 - Node 24.15 or later, with npm.
 - [Rex](https://superlogical.com/rex) 1.0.0 or later, the terminal multiplexer that your agents' TUIs open in.
-- At least one [harness](../reference/glossary.md#harness): Claude Code, pi, or Codex.
+- At least one [harness](../reference/glossary.md#harness): Claude Code, pi, Codex, or OpenCode.
 
 Install Regent from its latest release:
 

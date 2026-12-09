@@ -69,7 +69,7 @@ const fixFlag = Flag.Boolean("fix").pipe(
 
 export const doctorCommand = Command.make("doctor", { json: jsonFlag, fix: fixFlag }).pipe(
   Command.withDescription(
-    "Check Regent's setup: Node, Claude Code, pi, Codex, Rex, the adapters, the daemon, and Claude trust for each project, and that no attached Thread's queue is stuck. Prints the fix for each problem; changes nothing, except that --fix settles stuck deliveries.",
+    "Check Regent's setup: Node, Claude Code, pi, Codex, OpenCode, Rex, the adapters, the daemon, and Claude trust for each project, and that no attached Thread's queue is stuck. Prints the fix for each problem; changes nothing, except that --fix settles stuck deliveries.",
   ),
   Command.withHandler(({ json, fix }) =>
     Effect.gen(function* () {

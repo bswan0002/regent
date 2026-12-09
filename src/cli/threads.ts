@@ -633,7 +633,7 @@ const newCommand = Command.make("new", {
   branch: branchFlag("The Thread's"),
   attach: Flag.Boolean("attach").pipe(
     Flag.withDescription(
-      "Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex Thread starts headless, and its TUI joins it. From an attached agent's shell, the TUI opens beside the agent's own. Off by default.",
+      "Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex or OpenCode Thread starts headless, and its TUI joins it. From an attached agent's shell, the TUI opens beside the agent's own. Off by default.",
     ),
     Flag.withDefault(false),
   ),
@@ -1303,7 +1303,7 @@ const setCommand = Command.make("set", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Change a Thread's model, effort, or permission mode. A running headless process takes what its harness can change live (Claude all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them.",
+    "Change a Thread's model, effort, or permission mode. A running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
@@ -1430,7 +1430,7 @@ const attachCommand = Command.make("attach", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails; from a hook, it returns at once, and a failure raises an attention item. A Thread whose isolated workspace is still being made opens once its workspace is made, and its attach ends if the workspace cannot be made. Once its TUI opens, your attach marks read the Messages the Thread sent you; an agent's or a hook's marks nothing. Closing the TUI detaches it back to headless. A Codex TUI joins the Thread's running headless process instead of stopping it. Run from an attached agent's shell, the agent's own block is the origin.",
+    "Open the Thread's native TUI through its layout, or with --here in this terminal. It returns once the layout has opened the TUI's pane, and exits non-zero with why when the layout fails; from a hook, it returns at once, and a failure raises an attention item. A Thread whose isolated workspace is still being made opens once its workspace is made, and its attach ends if the workspace cannot be made. Once its TUI opens, your attach marks read the Messages the Thread sent you; an agent's or a hook's marks nothing. Closing the TUI detaches it back to headless. A Codex or OpenCode TUI joins the Thread's running headless process instead of stopping it. Run from an attached agent's shell, the agent's own block is the origin.",
   ),
   Command.withHandler((flags) =>
     checkDryRun(flags.here, flags.dryRun).pipe(

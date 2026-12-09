@@ -11,6 +11,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import { codexPromptId } from "../src/codex/CodexDriver.ts";
+import { openCodePromptRef } from "../src/opencode/OpenCodeDriver.ts";
 import type {
   DriverError,
   LiveSetting,
@@ -78,6 +79,16 @@ export const CODEX_FACTS: HarnessFacts = {
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: true,
   promptId: codexPromptId,
+  answersWrites: true,
+};
+
+export const OPENCODE_FACTS: HarnessFacts = {
+  turnStartsOnPrompt: false,
+  sharesProcess: true,
+  liveSettings: ["model", "permissionMode", "effort", "clearEffort"],
+  redirectsChildQuestions: true,
+  dropsQueuedPromptsOnInterrupt: true,
+  promptId: openCodePromptRef,
   answersWrites: true,
 };
 

@@ -130,7 +130,7 @@ The `[defaults]` table sets what a new Thread uses when its role and its creator
 
 | Key               | Default  | What it sets                                                               |
 | ----------------- | -------- | -------------------------------------------------------------------------- |
-| `harness`         | `claude` | `claude`, `pi`, or `codex`                                                 |
+| `harness`         | `claude` | `claude`, `pi`, `codex`, or `opencode`                                     |
 | `model`           | none     | The model. With no model anywhere, the harness runs its own default        |
 | `effort`          | none     | The effort. With no effort anywhere, the harness runs its own default      |
 | `permission_mode` | `auto`   | `manual`, `acceptEdits`, `auto`, `plan`, `dontAsk`, or `bypassPermissions` |
@@ -169,18 +169,18 @@ A `[roles.<name>]` table defines or overrides a role for this project. It takes 
 
 The file name is the role's name. [Write a role](../guides/write-a-role.md) builds one step by step.
 
-| Key               | When the role leaves it out                                          | What it sets                                                                                                                                                                          |
-| ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `description`     | none                                                                 | One line on what the role is for                                                                                                                                                      |
-| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, or `codex`                                                                                                                                                            |
-| `model`           | the creating Thread's if the harness is the same, else the project's | The model                                                                                                                                                                             |
-| `effort`          | the creating Thread's if the harness is the same, else the project's | The effort: `claude` takes `low`, `medium`, `high`, `xhigh`, or `max`; `pi` takes `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`; `codex` takes any level its model has |
-| `permission_mode` | the creating Thread's, then the project's                            | What the Thread may do without asking                                                                                                                                                 |
-| `isolation`       | `shared`                                                             | `shared` or `isolated` workspace for a child                                                                                                                                          |
-| `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI, or a [named layout](#named-layouts). An agent's override must be a script path or a name                                          |
-| `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                                                                                       |
-| `overridable`     | nothing                                                              | Which of `harness`, `model`, `effort`, `permission_mode`, `isolation`, and `layout` an agent may change when it delegates                                                             |
-| `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the delegate doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                                                              |
+| Key               | When the role leaves it out                                          | What it sets                                                                                                                                                                                                                      |
+| ----------------- | -------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`     | none                                                                 | One line on what the role is for                                                                                                                                                                                                  |
+| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, `codex`, or `opencode`                                                                                                                                                                                            |
+| `model`           | the creating Thread's if the harness is the same, else the project's | The model                                                                                                                                                                                                                         |
+| `effort`          | the creating Thread's if the harness is the same, else the project's | The effort: `claude` takes `low`, `medium`, `high`, `xhigh`, or `max`; `pi` takes `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`; `codex` takes any level its model has; `opencode` takes any variant its model has |
+| `permission_mode` | the creating Thread's, then the project's                            | What the Thread may do without asking                                                                                                                                                                                             |
+| `isolation`       | `shared`                                                             | `shared` or `isolated` workspace for a child                                                                                                                                                                                      |
+| `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI, or a [named layout](#named-layouts). An agent's override must be a script path or a name                                                                                      |
+| `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                                                                                                                                   |
+| `overridable`     | nothing                                                              | Which of `harness`, `model`, `effort`, `permission_mode`, `isolation`, and `layout` an agent may change when it delegates                                                                                                         |
+| `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the delegate doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                                                                                                          |
 
 The `[launch]` table passes extra settings to the harness:
 
@@ -208,7 +208,7 @@ Regent runs the layout with the layout request, one line of JSON, on stdin:
 | `version`     | `1`                                                                                              |
 | `thread`      | The Thread's `id` and `name`                                                                     |
 | `project`     | The project's `name`, `root`, and `rexSession`, or `null` for a Thread outside any project       |
-| `harness`     | `claude`, `pi`, or `codex`                                                                       |
+| `harness`     | `claude`, `pi`, `codex`, or `opencode`                                                           |
 | `cwd`         | The directory to start `command` in                                                              |
 | `origin`      | The Rex `block` the attach was asked from, or `null`                                             |
 | `parent`      | The parent's `id`, `name`, and `block` (`null` unless it's attached), or `null` for no parent    |

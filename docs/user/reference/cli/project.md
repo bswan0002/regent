@@ -34,7 +34,7 @@ regent project add [flags] [<dir>]
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--name` | `string` | The project's name. Defaults to the directory's name. |
-| `--harness` | `claude \| pi \| codex` | The harness new Threads use, as `defaults.harness`. Not set by default. |
+| `--harness` | `claude \| pi \| codex \| opencode` | The harness new Threads use, as `defaults.harness`. Not set by default. |
 | `--model` | `string` | The model new Threads use, as `defaults.model`. Not set by default. |
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | The permission mode new Threads use, as `defaults.permission_mode`. Not set by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |

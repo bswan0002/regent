@@ -16,7 +16,7 @@ For anything deeper, let your coding agent read the source. Clone the repository
 
 ```text
 You're in a clone of regent, an orchestrator that runs coding agents
-(Claude Code, pi, Codex) as durable Threads, headless or attached in Rex.
+(Claude Code, pi, Codex, OpenCode) as durable Threads, headless or attached in Rex.
 Help me understand how it works. Start with README.md, GLOSSARY.md for
 the vocabulary, and docs/adr/ for the design decisions. The code is in
 src/: the CLI in src/cli, the daemon in src/daemon, and one directory

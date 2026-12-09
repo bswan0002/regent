@@ -17,7 +17,7 @@ A named preset that a **Thread** starts from: its **harness** and launch setting
 _Avoid_: Profile, agent type, persona
 
 **harness**:
-The agent program a **Thread** runs in, such as Claude Code, pi, or Codex.
+The agent program a **Thread** runs in, such as Claude Code, pi, Codex, or OpenCode.
 _Avoid_: Provider, backend, runtime
 
 **effort**:
@@ -25,7 +25,7 @@ How hard a **Thread**'s model reasons, in its **harness**'s own words (Claude's 
 _Avoid_: Reasoning level, thinking budget
 
 **harness session**:
-The harness's own conversation, identified by a Claude session id, a pi session file, or a Codex thread id, that a **Thread** continues across **modes**.
+The harness's own conversation, identified by a Claude session id, a pi session file, a Codex thread id, or an OpenCode session id, that a **Thread** continues across **modes**.
 _Avoid_: Transcript (that is its stored form)
 
 **lost session**:
@@ -84,7 +84,7 @@ Moving a **Thread** from **attached** back to **headless**, triggered by the TUI
 _Avoid_: Close, release
 
 **phase** (of an attach):
-Where an **attach** stands between being asked for and its TUI's exit: _handoff_ until it takes the **lease** from the **headless** process, waiting first, if it must, for its headless start's session or its **workspace**; _opening_ once it holds the lease and its TUI has not started; _running_ once the TUI has started; and _closing_ once the TUI has been asked to close, from any of the others. A TUI that shares the headless process (Codex) takes no lease, so its attach is _opening_ until the TUI starts. What an attach permits, such as taking a **delivery** or being claimed, follows from its phase and the facts beside it.
+Where an **attach** stands between being asked for and its TUI's exit: _handoff_ until it takes the **lease** from the **headless** process, waiting first, if it must, for its headless start's session or its **workspace**; _opening_ once it holds the lease and its TUI has not started; _running_ once the TUI has started; and _closing_ once the TUI has been asked to close, from any of the others. A TUI that shares the headless process (Codex, OpenCode) takes no lease, so its attach is _opening_ until the TUI starts. What an attach permits, such as taking a **delivery** or being claimed, follows from its phase and the facts beside it.
 _Avoid_: Status, state, stage
 
 **continuation**:
@@ -127,7 +127,7 @@ The exclusive claim one process holds on a **harness session**, so that no two p
 _Avoid_: Lock
 
 **adapter**:
-The Regent component loaded inside an **attached** harness that delivers messages and exposes Regent's tools: a channel in Claude Code, an extension in pi, an MCP server in Codex.
+The Regent component loaded inside an **attached** harness that delivers messages and exposes Regent's tools: a channel in Claude Code, an extension in pi, an MCP server in Codex and OpenCode.
 _Avoid_: Plugin, bridge, relay
 
 **driver**:
