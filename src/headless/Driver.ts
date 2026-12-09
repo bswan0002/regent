@@ -79,6 +79,11 @@ export interface StartSpec {
   readonly cwd: string;
   /** Undefined: nothing named one, so the harness runs its own default (#245). */
   readonly model: string | undefined;
+  /**
+   * In the harness's own words (#808), checked against its registry entry's levels. Undefined:
+   * nothing named one, so the harness runs its own default.
+   */
+  readonly effort?: string | undefined;
   readonly permissionMode: PermissionMode;
   /** The harness session to resume, or undefined to create one. */
   readonly sessionRef: string | undefined;
@@ -203,11 +208,47 @@ export type ApprovalAnswer =
   | { readonly decision: "allow"; readonly scope: "once" | "session" }
   | { readonly decision: "deny"; readonly reason?: string };
 
-/** What `regent set` changes on a running process. */
+/**
+ * What `regent set` changes on a running process. A driver fails `applySettings` for one it
+ * cannot apply live, and the Supervisor restarts the process when idle to apply it.
+ */
 export interface LiveSettings {
   readonly model?: string;
+  /** Null clears it back to the harness's default (#808). */
+  readonly effort?: string | null;
   readonly permissionMode?: PermissionMode;
 }
+
+/** A setting a driver can change in a running process; `clearEffort` is a null effort. */
+export type LiveSetting = keyof LiveSettings | "clearEffort";
+
+/**
+ * Why a driver cannot apply `settings` live, or undefined when it can: a setting outside `live`.
+ * The driver fails `applySettings` with it, so the Supervisor restarts the process when idle, and
+ * the next launch reads the Thread.
+ */
+export const notLive = (
+  settings: LiveSettings,
+  live: ReadonlyArray<LiveSetting>,
+): DriverError | undefined => {
+  const needsLaunch = (Object.keys(settings) as Array<keyof LiveSettings>).flatMap((key) =>
+    settings[key] === undefined
+      ? []
+      : key === "effort" && settings.effort === null
+        ? live.includes("clearEffort")
+          ? []
+          : ["a cleared effort"]
+        : live.includes(key)
+          ? []
+          : [key],
+  );
+  return needsLaunch.length === 0
+    ? undefined
+    : new DriverError({
+        operation: "apply settings",
+        detail: `${needsLaunch.join(", ")} takes a new launch`,
+      });
+};
 
 export interface ProcessExit {
   readonly code: number | undefined;

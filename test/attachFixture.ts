@@ -40,7 +40,7 @@ import { makeWorld, type WorldOptions } from "./world.ts";
 
 const MODEL = "openai-codex/gpt-6.2-sol";
 const CLAUDE_MODEL = "claude-haiku-5-5";
-const CODEX_MODEL = "gpt-6-luna@low";
+const CODEX_MODEL = "gpt-6-luna";
 
 /**
  * A fake pi API that regent's real extension loads into, as pi loads it, running `model`
@@ -323,7 +323,7 @@ export const setupAttach = ({
     const world = yield* makeWorld({
       ...options,
       projects: {
-        alpha: `rex_session = "alpha-rex"\n${projectKeys ?? ""}[defaults]\nharness = "${harness}"\n${noModel === true ? "" : `model = "${model}"\n`}${projectToml ?? ""}`,
+        alpha: `rex_session = "alpha-rex"\n${projectKeys ?? ""}[defaults]\nharness = "${harness}"\n${noModel === true ? "" : `model = "${model}"\n`}${harness === "codex" ? `effort = "low"\n` : ""}${projectToml ?? ""}`,
       },
       ...(driver === undefined ? {} : { [harness]: driver }),
       drivers: (fakes) => ({ [harness]: fakes[harness].driver }),

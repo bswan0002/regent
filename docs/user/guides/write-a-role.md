@@ -31,7 +31,7 @@ The file name is the role's name. The fields in this example do the following:
 
 ## 2. Pass your harness's own settings
 
-Regent passes `model` to the [harness](../reference/glossary.md#harness) unchanged. Write it as your harness takes it, with any provider prefix or reasoning suffix your setup uses. Put every other harness setting in a `[launch]` table, shaped like this:
+Regent passes `model` to the [harness](../reference/glossary.md#harness) unchanged. Write it as your harness takes it, with any provider prefix your setup uses. Set how hard the model reasons with `effort`, in the harness's own words, such as `effort = "high"`. Put every other harness setting in a `[launch]` table, shaped like this:
 
 ```toml
 [launch]
@@ -39,10 +39,10 @@ args = ["--some-flag", "some-value"]
 env = { SOME_VARIABLE = "1" }
 ```
 
-- `args` adds flags to the harness's command line. Regent refuses a flag it sets itself, such as the model or the session, and a value with no flag before it.
+- `args` adds flags to the harness's command line. Regent refuses a flag it sets itself, such as the model or the session, and a value with no flag before it. It also refuses Claude Code's `--effort` or pi's `--thinking` on a Thread with an effort, so the effort has one source.
 - `env` adds environment variables, headless and attached alike. A `PATH` goes before your login shell's PATH. Regent refuses names that start with `REGENT_`. The role's existing Threads pick up an edit at their next launch.
 
-So a provider, a reasoning level, or an extension's switch reaches the harness without Regent knowing about it. Your harness's own docs list its flags and variables.
+So a provider or an extension's switch reaches the harness without Regent knowing about it. Your harness's own docs list its flags and variables.
 
 ## 3. React to events with hooks
 
@@ -66,7 +66,7 @@ regent roles
 ```text
 Roles in project demo:
 
-general (default): The creator's harness, model, and permission mode in its own project, else the project's, in a shared workspace. The default role.
+general (default): The creator's harness, model, effort, and permission mode in its own project, else the project's, in a shared workspace. The default role.
   …
 
 reviewer: Reviews a change and reports problems. Edits nothing.

@@ -309,7 +309,7 @@ describe("a Codex Thread", () => {
         (yield* fixture.world.verbs.human.delegate({
           where: { project: "alpha" },
           task: "Port the parser.",
-          overrides: { harness: "codex", model: "gpt-6-luna@low" },
+          overrides: { harness: "codex", model: "gpt-6-luna", effort: "low" },
           parent: { ref: lead.id },
         })).delegated,
       );

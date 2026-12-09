@@ -699,6 +699,7 @@ export const STOP_CANCELS_EFFECTS: ReadonlyArray<string> = [
 
 const ApplySettingsPayload = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
+  effort: Schema.optionalKey(Schema.NullOr(Schema.String)),
   permissionMode: Schema.optionalKey(PermissionMode),
 });
 

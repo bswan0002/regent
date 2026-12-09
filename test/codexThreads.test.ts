@@ -18,7 +18,7 @@ import { setupMessaging } from "./messagingFixture.ts";
 
 const ADAPTER = NodePath.resolve(import.meta.dirname, "../src/adapters/codex/main.ts");
 
-const CODEX = { harness: "codex", model: "gpt-6-luna@low" };
+const CODEX = { harness: "codex", model: "gpt-6-luna", effort: "low" };
 
 /** The env the Codex driver puts in the thread's `mcp_servers.regent` config. */
 const adapterEnv = (socketPath: string, process: FakeProcess): Record<string, string> => ({
@@ -79,10 +79,14 @@ describe("a headless Codex Thread", () => {
         name: "cx",
         ...CODEX,
       })).thread;
-      expect(created).toMatchObject({ harness: "codex", model: "gpt-6-luna@low" });
+      expect(created).toMatchObject({ harness: "codex", model: "gpt-6-luna", effort: "low" });
 
       const process = yield* wake(created.id);
-      expect(process.spec).toMatchObject({ model: "gpt-6-luna@low", permissionMode: "auto" });
+      expect(process.spec).toMatchObject({
+        model: "gpt-6-luna",
+        effort: "low",
+        permissionMode: "auto",
+      });
       expect(process.prompts[0]).toContain("Start.");
     }).pipe(Effect.scoped),
   );

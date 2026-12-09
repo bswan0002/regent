@@ -52,6 +52,8 @@ import {
   type HeadlessDriver,
   type HeadlessProcess,
   InputRefused,
+  type LiveSettings,
+  notLive,
   type ProcessExit,
   type PromptInput,
   SessionLost,
@@ -59,6 +61,7 @@ import {
 import { processStart } from "../headless/processIdentity.ts";
 import { piFailure } from "./failure.ts";
 import { buildPiRpcLaunch, PI_ADAPTER_EXTENSION } from "./launch.ts";
+import { piDefaultThinking } from "./sessionFile.ts";
 import {
   makePiRpcConnection,
   piRecordField,
@@ -76,6 +79,7 @@ const SETTLE_PROBE_ATTEMPTS = 3;
 const SETTLE_PROBE_TIMEOUT_MS = 2_000;
 const START_STATE_TIMEOUT_MS = 30_000;
 const CLEAR_QUEUE_TIMEOUT_MS = 2_000;
+const SET_THINKING_TIMEOUT_MS = 10_000;
 /** Long: the Supervisor's acknowledgement timeout decides when pi has taken too long. */
 const ABORT_TIMEOUT_MS = 120_000;
 const TOOL_SUMMARY_MAX_CHARS = 200;
@@ -164,6 +168,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       args: buildPiRpcLaunch({
         sessionPath: spec.sessionRef,
         model: spec.model,
+        effort: spec.effort,
         launchArgs: spec.launchArgs,
         extensionPath: options.extensionPath ?? PI_ADAPTER_EXTENSION,
       }),
@@ -186,12 +191,18 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
     const out = yield* Queue.unbounded<DriverEvent, Cause.Done>();
     const emit = (event: DriverEvent) => Queue.offer(out, event);
     // pi's `--model` takes `provider/id`, so the Thread records it that way (#245).
-    const model = piRecordField(initial, "model");
-    const provider = piRecordString(model, "provider");
-    const id = piRecordString(model, "id");
-    if (provider !== undefined && id !== undefined) {
-      yield* emit({ type: "model-reported", model: `${provider}/${id}` });
-    }
+    const modelOf = (state: unknown): string | undefined => {
+      const model = piRecordField(state, "model");
+      const provider = piRecordString(model, "provider");
+      const id = piRecordString(model, "id");
+      return provider === undefined || id === undefined ? undefined : `${provider}/${id}`;
+    };
+    const reported = modelOf(initial);
+    if (reported !== undefined) yield* emit({ type: "model-reported", model: reported });
+    const runningModel = (timeout: number) =>
+      connection
+        .request({ type: "get_state" }, timeout)
+        .pipe(Effect.map(modelOf), Effect.mapError(toDriverError("read pi's model")));
 
     let inRun = false;
     let aborted = false;
@@ -403,6 +414,20 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
           .pipe(Effect.mapError(toDriverError("interrupt")));
         // The abort answers once pi is idle; an abort that found no run must not mark the next.
         if (!inRun) abortRequested = false;
+      }),
+      // An effort through `set_thinking_level` (#808), as t3code's adapter changes it
+      // (`adapter.ts:3387`, commit 73c1866). pi has no RPC that clears a level, and a resume
+      // without `--thinking` keeps the session's, so a clear sets the level pi gives a new session
+      // on the running model. A new model needs `--model`, so it restarts pi when idle.
+      applySettings: Effect.fn("applySettings")(function* (settings: LiveSettings) {
+        const problem = notLive(settings, ["effort", "clearEffort"]);
+        if (problem !== undefined) return yield* problem;
+        if (settings.effort === undefined) return;
+        const level =
+          settings.effort ?? piDefaultThinking(spec, yield* runningModel(SET_THINKING_TIMEOUT_MS));
+        yield* connection
+          .request({ type: "set_thinking_level", level }, SET_THINKING_TIMEOUT_MS)
+          .pipe(Effect.mapError(toDriverError("set the thinking level")));
       }),
       events: Stream.fromQueue(out),
       exited,

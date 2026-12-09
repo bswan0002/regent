@@ -424,6 +424,50 @@ describe("36_wait_timeouts", () => {
   );
 });
 
+describe("47_thread_effort", () => {
+  it.live("splits a Codex model's @effort into model and effort, and leaves other models", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(46));
+        const threads: ReadonlyArray<readonly [string, string, string | null]> = [
+          ["suffixed", "codex", "gpt-6-luna@low"],
+          ["last-at", "codex", "org@gpt-6@high"],
+          ["plain", "codex", "gpt-6-luna"],
+          ["leading", "codex", "@low"],
+          ["trailing", "codex", "gpt-6-luna@"],
+          ["none", "codex", null],
+          ["claude", "claude", "claude@x"],
+        ];
+        for (const [id, harness, model] of threads) {
+          yield* sql`
+            INSERT INTO threads (thread_id, project, name, harness, model, permission_mode, cwd,
+              created_at)
+            VALUES (${id}, 'p', ${id}, ${harness}, ${model}, 'auto', '/w', 0)
+          `;
+        }
+
+        yield* run(migrations);
+
+        expect(yield* sql`SELECT thread_id, model, effort FROM threads ORDER BY thread_id`).toEqual(
+          [
+            { thread_id: "claude", model: "claude@x", effort: null },
+            { thread_id: "last-at", model: "org@gpt-6", effort: "high" },
+            { thread_id: "leading", model: "@low", effort: null },
+            { thread_id: "none", model: null, effort: null },
+            { thread_id: "plain", model: "gpt-6-luna", effort: null },
+            { thread_id: "suffixed", model: "gpt-6-luna", effort: "low" },
+            { thread_id: "trailing", model: "gpt-6-luna@", effort: null },
+          ],
+        );
+      }),
+    ),
+  );
+});
+
 describe("the migration order check", () => {
   it("reads every migration key from the manifest's source", () => {
     const source = NodeFS.readFileSync(

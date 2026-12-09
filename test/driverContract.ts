@@ -13,6 +13,7 @@ import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import { codexPromptId } from "../src/codex/CodexDriver.ts";
 import type {
   DriverError,
+  LiveSetting,
   DriverEvent,
   HeadlessProcess,
   PromptInput,
@@ -30,8 +31,11 @@ export interface HarnessFacts {
   readonly turnStartsOnPrompt: boolean;
   /** A TUI joins the headless process at its `attachEndpoint` (Codex, ADR-0012). */
   readonly sharesProcess: boolean;
-  /** `regent set` reaches the running process; without it the Supervisor restarts it (not pi). */
-  readonly liveSettings: boolean;
+  /**
+   * The settings `regent set` changes on the running process (`clearEffort` for a cleared
+   * effort, #808); the Supervisor restarts it for any other.
+   */
+  readonly liveSettings: ReadonlyArray<LiveSetting>;
   /**
    * A child's own question (Claude's AskUserQuestion, Codex's `request_user_input`) is answered
    * by pointing it to `regent_ask` (#51). pi has no native question: its extension dialogs are
@@ -60,7 +64,7 @@ export interface HarnessFacts {
 export const CLAUDE_FACTS: HarnessFacts = {
   turnStartsOnPrompt: true,
   sharesProcess: false,
-  liveSettings: true,
+  liveSettings: ["model", "permissionMode", "effort"],
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: false,
   promptId: claudePromptUuid,
@@ -70,7 +74,7 @@ export const CLAUDE_FACTS: HarnessFacts = {
 export const CODEX_FACTS: HarnessFacts = {
   turnStartsOnPrompt: false,
   sharesProcess: true,
-  liveSettings: false,
+  liveSettings: ["effort"],
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: true,
   promptId: codexPromptId,
@@ -80,7 +84,7 @@ export const CODEX_FACTS: HarnessFacts = {
 export const PI_FACTS: HarnessFacts = {
   turnStartsOnPrompt: false,
   sharesProcess: false,
-  liveSettings: false,
+  liveSettings: ["effort", "clearEffort"],
   redirectsChildQuestions: false,
   dropsQueuedPromptsOnInterrupt: true,
   promptId: undefined,
@@ -104,7 +108,7 @@ export const delivering = (
 export const fakeTraits = (facts: HarnessFacts): FakeDriverOptions => ({
   startsTurnOnPrompt: facts.turnStartsOnPrompt,
   sharesProcess: facts.sharesProcess,
-  noLiveSettings: !facts.liveSettings,
+  liveSettings: facts.liveSettings,
   noAskRedirect: !facts.redirectsChildQuestions,
   dropsQueuedPromptsOnInterrupt: facts.dropsQueuedPromptsOnInterrupt,
   ...(facts.promptId === undefined ? {} : { promptId: facts.promptId }),

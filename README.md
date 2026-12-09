@@ -39,7 +39,7 @@ A `git pull` in this checkout should not change the Regent you work with. Run th
 
 ### Run the live tests
 
-`vp run test:live` sets `REGENT_LIVE=1` and runs every `*.live.test.ts` file. `vp run test` skips these files. They drive the real CLI, daemon, Rex, and harnesses: Claude Code on Haiku, pi on your default pi model, and Codex on `gpt-6-luna@low`. They take several minutes and spend real tokens.
+`vp run test:live` sets `REGENT_LIVE=1` and runs every `*.live.test.ts` file. `vp run test` skips these files. They drive the real CLI, daemon, Rex, and harnesses: Claude Code on Haiku, pi on your default pi model, and Codex on `gpt-6-luna` at low effort. They take several minutes and spend real tokens.
 
 Before you run them, set up your machine:
 

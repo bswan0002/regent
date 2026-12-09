@@ -1235,7 +1235,7 @@ describe("an attach while the workspace is being made (#581)", () => {
         name: "impl",
         isolation: "isolated",
         ...(options.harness === "codex"
-          ? { overrides: { harness: "codex", model: "gpt-6-luna@low" } }
+          ? { overrides: { harness: "codex", model: "gpt-6-luna", effort: "low" } }
           : {}),
       });
       // The create script holds the workspace's effect until `release`, so a drain would hang.

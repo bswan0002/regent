@@ -210,6 +210,41 @@ describe("Attach", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("gives an attached Claude TUI the Thread's effort over the role's env (#808)", () =>
+    Effect.gen(function* () {
+      const {
+        wrapperFor,
+        world: { layout, verbs },
+      } = yield* setupAttach({
+        harness: "claude",
+        projectToml: `[roles.launcher.launch]\nenv = { CLAUDE_CODE_EFFORT_LEVEL = "low", ROLE_VAR = "yes" }\n`,
+      });
+      // Attached before its first turn, so the TUI is the Thread's first launch.
+      const attachedEnv = (effort: string | undefined) =>
+        Effect.gen(function* () {
+          const thread = (yield* verbs.human.create({
+            where: { project: "alpha" },
+            role: "launcher",
+            effort,
+          })).thread;
+          yield* verbs.human.attach({ thread: { ref: thread.id } });
+          yield* layout.opened(layout.opens.length + 1);
+          const wrapper = wrapperFor(layout.opens.at(-1)!.request);
+          yield* wrapper.ready();
+          return wrapper.threadEnv;
+        });
+      expect(yield* attachedEnv("high")).toMatchObject({
+        CLAUDE_CODE_EFFORT_LEVEL: "high",
+        ROLE_VAR: "yes",
+      });
+      // With no effort, the role's env reaches the TUI as it is.
+      expect(yield* attachedEnv(undefined)).toMatchObject({
+        CLAUDE_CODE_EFFORT_LEVEL: "low",
+        ROLE_VAR: "yes",
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("interrupts a mid-turn Thread at its next tool boundary and continues in the TUI", () =>
     Effect.gen(function* () {
       // As pi's abort does, the interrupt resolves once the turn has ended.

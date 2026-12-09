@@ -158,6 +158,7 @@ const TARGET_PROPERTIES = {
     properties: {
       harness: { type: "string" },
       model: { type: "string" },
+      effort: { type: "string" },
       permission_mode: { type: "string" },
       layout: { type: "string" },
     },

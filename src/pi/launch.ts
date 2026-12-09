@@ -4,6 +4,10 @@ import { entryFile } from "../regentFiles.ts";
 /** regent's pi adapter, loaded into every session regent starts or attaches. */
 export const PI_ADAPTER_EXTENSION = entryFile("piExtension");
 
+/** A Thread's effort as pi takes it: `--thinking`, which pi applies over a model's `:level`. */
+const thinking = (effort: string | undefined): ReadonlyArray<string> =>
+  effort === undefined ? [] : ["--thinking", effort];
+
 /**
  * The `pi --mode rpc` command line.
  *
@@ -22,6 +26,8 @@ export const PI_ADAPTER_EXTENSION = entryFile("piExtension");
 export const buildPiRpcLaunch = (input: {
   readonly sessionPath: string | undefined;
   readonly model: string | undefined;
+  /** pi's thinking level (#808), which beats a `provider/id:level` suffix on the model. */
+  readonly effort?: string | undefined;
   /** The role's `[launch] args`. */
   readonly launchArgs: ReadonlyArray<string>;
   /** The adapter extension, loaded with `-e`. */
@@ -31,6 +37,7 @@ export const buildPiRpcLaunch = (input: {
   "rpc",
   ...(input.sessionPath === undefined ? [] : ["--session", input.sessionPath]),
   ...(input.model === undefined ? [] : ["--model", input.model]),
+  ...thinking(input.effort),
   ...input.launchArgs,
   ...(input.extensionPath === undefined ? [] : ["-e", input.extensionPath]),
 ];
@@ -42,6 +49,8 @@ export const buildPiRpcLaunch = (input: {
 export const buildPiAttachLaunch = (input: {
   readonly sessionPath: string;
   readonly model: string | undefined;
+  /** pi's thinking level (#808). */
+  readonly effort?: string | undefined;
   /** The role's `[launch] args`. */
   readonly launchArgs: ReadonlyArray<string>;
   /** regent's adapter. Absent: none. */
@@ -50,6 +59,7 @@ export const buildPiAttachLaunch = (input: {
   "--session",
   input.sessionPath,
   ...(input.model === undefined ? [] : ["--model", input.model]),
+  ...thinking(input.effort),
   ...input.launchArgs,
   ...(input.extensionPath === undefined ? [] : ["-e", input.extensionPath]),
 ];

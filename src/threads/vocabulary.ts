@@ -50,6 +50,10 @@ export const modeLabel = (
 export const modelLabel = (model: string | null, harness: string) =>
   model ?? `${harness}'s default`;
 
+/** A Thread's effort as the user reads it: none means its harness's own default (#808). */
+export const effortLabel = (effort: string | null, harness: string) =>
+  effort ?? `${harness}'s default`;
+
 /**
  * How much each mode allows, for the partial order `plan`, `dontAsk` ≤ `manual` < `acceptEdits`
  * < `auto` < `bypassPermissions` (#44, story 18). `plan` and `dontAsk` share the bottom rank but

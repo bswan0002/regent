@@ -65,6 +65,8 @@ export interface HarnessDoctor {
 export interface AttachSpec {
   readonly cwd: string;
   readonly model: string | undefined;
+  /** The Thread's effort (#808), in the harness's own words. Undefined: the harness's default. */
+  readonly effort?: string | undefined;
   readonly permissionMode: PermissionMode;
   readonly sessionRef: string;
   /**
@@ -226,8 +228,30 @@ export interface ShellSession {
   readonly marks: ReadonlyArray<string>;
 }
 
+/**
+ * How a harness takes a Thread's effort (#808): which levels it accepts, and which of a role's
+ * `[launch]` args would set effort a second way. The driver maps a headless launch's effort
+ * (`StartSpec.effort`), and `attach.command` an attached TUI's (`AttachSpec.effort`). regent has
+ * no shared scale: each harness's levels are its own words.
+ */
+export interface HarnessEffort {
+  /**
+   * The levels it takes, checked at creation and by `regent set`. Undefined: any word passes
+   * through unchecked, for a harness whose levels differ by model (Codex).
+   */
+  readonly levels: ReadonlyArray<string> | undefined;
+  /** The `[launch] args` flags that set effort too: a role that passes one is refused on a Thread with an effort. */
+  readonly launchFlags: ReadonlyArray<string>;
+  /**
+   * Environment an attached TUI's launch sets for the effort, written over the role's
+   * `[launch] env` (Claude's `CLAUDE_CODE_EFFORT_LEVEL`). Absent: the attach command carries it.
+   */
+  readonly attachEnv?: (effort: string) => Readonly<Record<string, string>>;
+}
+
 export interface HarnessDefinition {
   readonly name: HarnessName;
+  readonly effort: HarnessEffort;
   /** Builds the headless driver, which runs the harness's headless processes. */
   readonly loadDriver: () => Promise<HeadlessDriver>;
   readonly turnLedger: TurnLedgerSource;

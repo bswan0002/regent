@@ -8,9 +8,10 @@
  * The built-in `general` role is the bottom layer of `general` unless a global file defines it.
  *
  * A field a role leaves out falls back, at creation, to the creator's (a Thread's harness, model,
- * and permission mode, unless it creates in another project or under another parent), then the
- * project's `[defaults]`, then regent's own. A model nothing names is the harness's own default
- * (#245): the Thread records the one its harness reports running. `[launch]` is a single field:
+ * effort, and permission mode, unless it creates in another project or under another parent), then
+ * the project's `[defaults]`, then regent's own. A model nothing names is the harness's own default
+ * (#245): the Thread records the one its harness reports running. An effort nothing names is too
+ * (#808), and the Thread records none. `[launch]` is a single field:
  * a project table that sets it replaces the global one whole. Its shape is the harness's
  * (`HarnessDefinition.roleLaunch`, ADR-0010).
  *
@@ -29,6 +30,7 @@ import { isLayoutName, layoutNames } from "../attach/Layout.ts";
 import * as Config from "../config/Config.ts";
 import type { HarnessName } from "../harness/HarnessDefinition.ts";
 import type { ThreadRow } from "../threads/row.ts";
+import { effortProblem } from "../harness/effort.ts";
 import { type HarnessRegistry, unknownHarness } from "../harness/HarnessRegistry.ts";
 import {
   launchTableEnv,
@@ -51,7 +53,14 @@ export const Isolation = Schema.Literals(["shared", "isolated"]);
 export type Isolation = typeof Isolation.Type;
 
 /** The fields a role may let a delegate override (`overridable`). */
-const OVERRIDABLE_FIELDS = ["harness", "model", "permission_mode", "isolation", "layout"] as const;
+const OVERRIDABLE_FIELDS = [
+  "harness",
+  "model",
+  "effort",
+  "permission_mode",
+  "isolation",
+  "layout",
+] as const;
 export type OverridableField = (typeof OVERRIDABLE_FIELDS)[number];
 
 const NonEmptyString = Schema.String.check(Schema.isNonEmpty());
@@ -60,6 +69,8 @@ const RoleFile = Schema.Struct({
   description: Schema.optionalKey(NonEmptyString),
   harness: Schema.optionalKey(NonEmptyString),
   model: Schema.optionalKey(NonEmptyString),
+  /** In the harness's own words (#808), checked against the harness at creation. */
+  effort: Schema.optionalKey(NonEmptyString),
   permission_mode: Schema.optionalKey(PermissionMode),
   isolation: Schema.optionalKey(Isolation),
   /** A layout command, as a project's `layout`: paths are absolute, `~/`, or relative to the project root. */
@@ -117,6 +128,8 @@ export interface ResolvedRole {
   readonly name: string;
   readonly harness: HarnessName;
   readonly model: string | undefined;
+  /** Undefined: the harness's own default (#808). */
+  readonly effort: string | undefined;
   readonly permissionMode: PermissionMode;
   /** Set when the role's (or a default) mode was broader than a hook's cap and stepped down. */
   readonly steppedDownFrom?: PermissionMode;
@@ -145,6 +158,7 @@ export type RoleCreator =
   | {
       readonly harness: HarnessName;
       readonly model: string | null;
+      readonly effort: string | null;
       readonly permissionMode: PermissionMode;
     }
   | { readonly hook: string; readonly permissionMode: PermissionMode };
@@ -153,6 +167,7 @@ export type RoleCreator =
 export interface RoleOverrides {
   readonly harness?: HarnessName | undefined;
   readonly model?: string | undefined;
+  readonly effort?: string | undefined;
   readonly permissionMode?: PermissionMode | undefined;
   readonly isolation?: Isolation | undefined;
   readonly layout?: string | undefined;
@@ -161,6 +176,7 @@ export interface RoleOverrides {
 const OVERRIDE_FIELD: Record<keyof RoleOverrides, OverridableField> = {
   harness: "harness",
   model: "model",
+  effort: "effort",
   permissionMode: "permission_mode",
   isolation: "isolation",
   layout: "layout",
@@ -175,7 +191,7 @@ export interface RoleContext {
 
 const GENERAL: RoleFile = {
   description:
-    "The creator's harness, model, and permission mode in its own project, else the project's, in a shared workspace. The default role.",
+    "The creator's harness, model, effort, and permission mode in its own project, else the project's, in a shared workspace. The default role.",
   isolation: "shared",
   // Everything; the permission cap still refuses a broader mode.
   overridable: [...OVERRIDABLE_FIELDS],
@@ -493,6 +509,29 @@ export const resolveRole = (
       ? (fromCreator.model ?? undefined)
       : project?.defaults.model);
   if (model === "") return { refused: "The model cannot be empty." };
+  // Effort follows model's chain exactly (#808): a same-harness creator's, even none.
+  const sameHarnessCreator = fromCreator !== undefined && fromCreator.harness === harness;
+  const effortFrom: ReadonlyArray<readonly [string | undefined, string | undefined]> = [
+    [overrides.effort, undefined],
+    [value<string>("effort"), `role "${name}"'s effort`],
+    sameHarnessCreator
+      ? [fromCreator.effort ?? undefined, "the creator's effort"]
+      : [project?.defaults.effort, "the project's [defaults].effort"],
+  ];
+  const [effort, effortSource] = effortFrom.find(([each]) => each !== undefined) ?? [
+    undefined,
+    undefined,
+  ];
+  if (effort !== undefined) {
+    const refusal = effortProblem(
+      harnesses.get(harness),
+      effort,
+      (value<Record<string, unknown>>("launch")?.["args"] as ReadonlyArray<string> | undefined) ??
+        [],
+      effortSource,
+    );
+    if (refusal !== undefined) return { refused: refusal };
+  }
 
   const inherited =
     value<PermissionMode>("permission_mode") ??
@@ -554,6 +593,7 @@ export const resolveRole = (
       name,
       harness,
       model,
+      effort,
       permissionMode: capped.mode,
       ...(capped.steppedDownFrom === undefined ? {} : { steppedDownFrom: capped.steppedDownFrom }),
       isolation: overrides.isolation ?? value<Isolation>("isolation") ?? "shared",

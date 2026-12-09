@@ -59,6 +59,45 @@ describe("regent Thread commands", () => {
   );
 });
 
+describe("regent and a Thread's effort (#808)", () => {
+  it.effect("sets it with new and set, shows it only when set, and clears it", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { demo: OPUS } });
+      const { run } = makeCli(world);
+      const at = { cwd: world.dir("demo") };
+      const line = (text: string, prefix: string) =>
+        text.split("\n").find((each) => each.startsWith(prefix));
+
+      const plain = yield* run(["new", "--name", "plain"], at);
+      expect(plain.stdout).toContain("claude, model opus, permission mode auto.");
+      expect(line((yield* run(["show", "plain"], at)).stdout, "  effort")).toBeUndefined();
+
+      const deep = yield* run(["new", "--name", "deep", "--effort", "high"], at);
+      expect(deep.stdout).toContain("claude, model opus, effort high, permission mode auto.");
+      expect(line((yield* run(["show", "deep"], at)).stdout, "  effort")).toBe(
+        "  effort           high",
+      );
+
+      expect((yield* run(["set", "--effort", "medium", "plain"], at)).stdout).toBe(
+        "demo:plain: effort claude's default -> medium.\n",
+      );
+      expect((yield* run(["set", "--effort", "max", "deep"], at)).stdout).toBe(
+        "demo:deep: effort high -> max.\n",
+      );
+      expect((yield* run(["set", "--clear-effort", "deep"], at)).stdout).toBe(
+        "demo:deep: effort max -> claude's default.\n",
+      );
+      expect(yield* run(["set", "--effort", "low", "--clear-effort", "deep"], at)).toMatchObject({
+        code: 1,
+        stderr: "regent: Pass --effort or --clear-effort, not both.\n",
+      });
+      expect((yield* run(["new", "--effort", "hgih"], at)).stderr).toBe(
+        'regent: The claude harness takes effort low, medium, high, xhigh, or max, not "hgih".\n',
+      );
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("regent exit codes", () => {
   it.effect("exit 2 when archive --if-idle leaves a busy Thread live, after printing why", () =>
     Effect.gen(function* () {
@@ -239,7 +278,7 @@ describe("regent delegate with several targets", () => {
         JSON.stringify([{ task: "One." }, { overrides: { colour: "red" } }]),
       );
       expect(yield* fail(["--targets", targets])).toBe(
-        "targets[1] cannot override colour. Overridable fields: harness, model, permission_mode, layout (if the role allows them).",
+        "targets[1] cannot override colour. Overridable fields: harness, model, effort, permission_mode, layout (if the role allows them).",
       );
       NodeFS.writeFileSync(targets, JSON.stringify([{ task: "One." }]));
       expect(yield* fail(["--targets", targets, "One.", "Two."])).toBe(

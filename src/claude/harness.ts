@@ -23,6 +23,14 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
   const transcriptPath = options.transcriptPath ?? claudeTranscriptPath;
   return {
     name: "claude",
+    // Claude Code's own levels. A headless launch passes the Agent SDK's `effort`; an attached one
+    // sets `CLAUDE_CODE_EFFORT_LEVEL`, over the role's env, since the variable beats any other
+    // source (#808).
+    effort: {
+      levels: ["low", "medium", "high", "xhigh", "max"],
+      launchFlags: ["--effort"],
+      attachEnv: (effort) => ({ CLAUDE_CODE_EFFORT_LEVEL: effort }),
+    },
     loadDriver: () => import("./ClaudeDriver.ts").then((module) => module.makeClaudeDriver()),
     // The adapter plugin's hooks, loaded into every session regent starts, so the same ledger
     // serves headless and attached sessions (ADR-0007).

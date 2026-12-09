@@ -24,6 +24,7 @@ export interface Fields {
   readonly role?: string;
   readonly harness?: string;
   readonly model?: string;
+  readonly effort?: string;
   readonly state?: TurnState;
   readonly attach?: "running" | "opening";
   readonly attention?: number;
@@ -55,6 +56,7 @@ export const thread = (name: string, fields: Fields = {}): FleetThread =>
     role: fields.role ?? "worker",
     harness: fields.harness ?? "claude",
     model: fields.model ?? null,
+    effort: fields.effort ?? null,
     cwd: fields.cwd ?? `/work/${name}`,
     workspace: {
       path: `/work/${name}`,

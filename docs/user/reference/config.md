@@ -132,6 +132,7 @@ The `[defaults]` table sets what a new Thread uses when its role and its creator
 | ----------------- | -------- | -------------------------------------------------------------------------- |
 | `harness`         | `claude` | `claude`, `pi`, or `codex`                                                 |
 | `model`           | none     | The model. With no model anywhere, the harness runs its own default        |
+| `effort`          | none     | The effort. With no effort anywhere, the harness runs its own default      |
 | `permission_mode` | `auto`   | `manual`, `acceptEdits`, `auto`, `plan`, `dontAsk`, or `bypassPermissions` |
 
 The `[workspace]` table sets how isolated workspaces are made:
@@ -168,17 +169,18 @@ A `[roles.<name>]` table defines or overrides a role for this project. It takes 
 
 The file name is the role's name. [Write a role](../guides/write-a-role.md) builds one step by step.
 
-| Key               | When the role leaves it out                                          | What it sets                                                                                                                                 |
-| ----------------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `description`     | none                                                                 | One line on what the role is for                                                                                                             |
-| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, or `codex`                                                                                                                   |
-| `model`           | the creating Thread's if the harness is the same, else the project's | The model                                                                                                                                    |
-| `permission_mode` | the creating Thread's, then the project's                            | What the Thread may do without asking                                                                                                        |
-| `isolation`       | `shared`                                                             | `shared` or `isolated` workspace for a child                                                                                                 |
-| `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI, or a [named layout](#named-layouts). An agent's override must be a script path or a name |
-| `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                                              |
-| `overridable`     | nothing                                                              | Which of `harness`, `model`, `permission_mode`, `isolation`, and `layout` an agent may change when it delegates                              |
-| `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the delegate doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                     |
+| Key               | When the role leaves it out                                          | What it sets                                                                                                                                                                          |
+| ----------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `description`     | none                                                                 | One line on what the role is for                                                                                                                                                      |
+| `harness`         | the creating Thread's, then the project's                            | `claude`, `pi`, or `codex`                                                                                                                                                            |
+| `model`           | the creating Thread's if the harness is the same, else the project's | The model                                                                                                                                                                             |
+| `effort`          | the creating Thread's if the harness is the same, else the project's | The effort: `claude` takes `low`, `medium`, `high`, `xhigh`, or `max`; `pi` takes `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`; `codex` takes any level its model has |
+| `permission_mode` | the creating Thread's, then the project's                            | What the Thread may do without asking                                                                                                                                                 |
+| `isolation`       | `shared`                                                             | `shared` or `isolated` workspace for a child                                                                                                                                          |
+| `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI, or a [named layout](#named-layouts). An agent's override must be a script path or a name                                          |
+| `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                                                                                       |
+| `overridable`     | nothing                                                              | Which of `harness`, `model`, `effort`, `permission_mode`, `isolation`, and `layout` an agent may change when it delegates                                                             |
+| `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the delegate doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                                                              |
 
 The `[launch]` table passes extra settings to the harness:
 
@@ -249,7 +251,7 @@ A repository can carry its own workspace defaults in a `.regent.toml` at the pro
 
 When two places set the same thing, the first one in each list wins.
 
-- **A new Thread's harness, model, and permission mode**: a flag on `regent new` or `regent delegate`, the role, the Thread that creates it (unless in another project or under another parent), the project's `[defaults]`, then Regent's default harness and [permission mode](glossary.md#permission-mode), or the harness's own default model, which the Thread keeps.
+- **A new Thread's harness, model, effort, and permission mode**: a flag on `regent new` or `regent delegate`, the role, the Thread that creates it (unless in another project or under another parent, and for model and effort only on the same harness), the project's `[defaults]`, then Regent's default harness and [permission mode](glossary.md#permission-mode), or the harness's own default model and effort.
 - **A role's fields**: the project's `[roles.<name>]` table, the global `roles/<name>.toml`. For `general` with no global `general.toml`, the built-in `general` comes last. A `[launch]` table replaces the global one whole instead of key by key.
 - **Delegation limits**: the project file, `config.toml`, Regent's default.
 - **Workspace settings**: the project file, the repository's `.regent.toml`, Regent's default.

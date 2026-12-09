@@ -473,6 +473,99 @@ describe("permission modes from an agent's shell", () => {
   );
 });
 
+describe("effort (#808)", () => {
+  it.effect("takes the role's effort, which a per-call override beats, and launches with it", () =>
+    Effect.gen(function* () {
+      const { create, writeRole, roles, roleFile, dispatch, world, fake } = yield* setup;
+      writeRole("deep", `harness = "pi"\neffort = "high"\n`);
+      const deep = yield* create({ role: "deep" });
+      expect(deep).toMatchObject({ harness: "pi", effort: "high" });
+      expect(yield* create({ role: "deep", effort: "low" })).toMatchObject({ effort: "low" });
+      // A Thread with no effort anywhere has none, and runs at its harness's own default.
+      expect(yield* create({})).toMatchObject({ effort: null });
+      const listed = (yield* roles()).roles.find((role) => role.name === "deep");
+      expect(listed?.fields.effort).toEqual({
+        value: "high",
+        source: "global",
+        file: roleFile("deep"),
+      });
+
+      yield* dispatch("message.send", { body: "Start." }, deep.id);
+      expect((yield* world.processOf(fake, deep.id)).spec.effort).toBe("high");
+    }),
+  );
+
+  it.effect("refuses an agent's effort the role's overridable does not list, naming the role", () =>
+    Effect.gen(function* () {
+      const { create, writeRole, agent } = yield* setup;
+      writeRole("pinned", `effort = "low"\noverridable = ["model"]\n`);
+      const { from } = yield* agent({ name: "parent" });
+      const refused = yield* rejected(create({ role: "pinned", from, effort: "high" }));
+      expect(refused.error.message).toContain(
+        'Role "pinned" does not let an agent override effort',
+      );
+      // general lists every field.
+      expect(yield* create({ from, effort: "high" })).toMatchObject({ effort: "high" });
+    }),
+  );
+
+  it.effect("inherits a same-harness creator's effort, never another harness's", () =>
+    Effect.gen(function* () {
+      const { create, writeRole, agent, world } = yield* setup;
+      world.writeProject("alpha", `[defaults]\nharness = "pi"\neffort = "medium"\n`);
+      writeRole("claude-child", `harness = "claude"\n`);
+      expect(yield* create({})).toMatchObject({ effort: "medium" });
+      const { from } = yield* agent({ name: "parent", effort: "minimal" });
+      expect(yield* create({ from })).toMatchObject({ harness: "pi", effort: "minimal" });
+      // pi's `minimal` never reaches Claude: the child takes the project's default.
+      expect(yield* create({ role: "claude-child", from })).toMatchObject({
+        harness: "claude",
+        effort: "medium",
+      });
+    }),
+  );
+
+  it.effect("checks Claude's and pi's levels, and passes Codex's through", () =>
+    Effect.gen(function* () {
+      const { create, world } = yield* setup;
+      const typo = yield* rejected(create({ harness: "claude", effort: "hgih" }));
+      expect(typo.error.message).toBe(
+        'The claude harness takes effort low, medium, high, xhigh, or max, not "hgih".',
+      );
+      const piOnly = yield* rejected(create({ harness: "claude", effort: "minimal" }));
+      expect(piOnly.error.message).toContain('not "minimal"');
+      expect(yield* create({ harness: "pi", effort: "minimal" })).toMatchObject({
+        effort: "minimal",
+      });
+      const pi = yield* rejected(create({ harness: "pi", effort: "ultra" }));
+      expect(pi.error.message).toBe(
+        'The pi harness takes effort off, minimal, low, medium, high, xhigh, or max, not "ultra".',
+      );
+      expect(yield* create({ harness: "codex", effort: "none" })).toMatchObject({
+        harness: "codex",
+        effort: "none",
+      });
+      world.writeProject("alpha", `[defaults]\nharness = "claude"\neffort = "off"\n`);
+      const fromDefaults = yield* rejected(create({}));
+      expect(fromDefaults.error.message).toContain(`not "off" (the project's [defaults].effort)`);
+    }),
+  );
+
+  it.effect("refuses an effort on a role whose [launch] args set it too", () =>
+    Effect.gen(function* () {
+      const { create, writeRole } = yield* setup;
+      writeRole("claude-args", `harness = "claude"\n[launch]\nargs = ["--effort", "high"]\n`);
+      writeRole("pi-args", `harness = "pi"\n[launch]\nargs = ["--thinking=high"]\n`);
+      // With no Thread effort, the role's args stand.
+      expect(yield* create({ role: "claude-args" })).toMatchObject({ effort: null });
+      const claude = yield* rejected(create({ role: "claude-args", effort: "low" }));
+      expect(claude.error.message).toContain("The role's [launch] args pass --effort");
+      const pi = yield* rejected(create({ role: "pi-args", effort: "low" }));
+      expect(pi.error.message).toContain("The role's [launch] args pass --thinking");
+    }),
+  );
+});
+
 describe("Role instructions", () => {
   it.effect("open the first delivered prompt as a <regent-role> block, and only the first", () =>
     Effect.gen(function* () {
