@@ -7,8 +7,10 @@
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md: `provider.quota` is a usage limit unless
  * OpenCode answered it with HTTP 402, an empty balance that never resets, and
  * `provider.rate-limit` is a usage limit. Deviations: `provider.free-limit` (OpenCode 2.4's free
- * models, seen live with a `retryAfterMs`) is a usage limit too; `provider.auth` is
- * `credentials`; and the 402 quota is `billing`, which t3code does not class.
+ * models, seen live with a `retryAfterMs`) is a usage limit too, as are the Go and ChatGPT plan
+ * limits; a spend budget is `billing`, as is the 402 quota, which t3code does not class;
+ * `provider.auth` and `provider.go-access` are `credentials`; and the rest of OpenCode 2.4.6's
+ * provider types are classed by name (`PROVIDER_CLASSES`).
  */
 import type { FailureClass, TurnFailure } from "../headless/turnFailure.ts";
 
@@ -17,10 +19,31 @@ const LABEL_MAX_CHARS = 120;
 const field = (value: unknown, key: string): unknown =>
   typeof value === "object" && value !== null ? (value as Record<string, unknown>)[key] : undefined;
 
+/** OpenCode 2.4.6's provider error types, by class; `provider.quota` depends on its status. */
+const PROVIDER_CLASSES: Readonly<Record<string, FailureClass>> = {
+  "provider.rate-limit": "usage-limit",
+  "provider.free-limit": "usage-limit",
+  "provider.go-limit": "usage-limit",
+  "provider.chatgpt-limit": "usage-limit",
+  "provider.chatgpt-workspace-limit": "usage-limit",
+  "provider.budget-limit": "billing",
+  "provider.model-budget-limit": "billing",
+  "provider.auth": "credentials",
+  "provider.go-access": "credentials",
+  "provider.connect": "transient",
+  "provider.transport": "transient",
+  "provider.timeout": "transient",
+  "provider.internal": "transient",
+  "provider.invalid-request": "thread",
+  "provider.invalid-output": "thread",
+  "provider.content-filter": "thread",
+  "provider.no-route": "thread",
+};
+
 const classOf = (type: string, status: number | undefined): FailureClass => {
   if (type === "provider.quota") return status === 402 ? "billing" : "usage-limit";
-  if (type === "provider.rate-limit" || type === "provider.free-limit") return "usage-limit";
-  if (type === "provider.auth") return "credentials";
+  const known = PROVIDER_CLASSES[type];
+  if (known !== undefined) return known;
   if (/context|model|invalid|request/.test(type)) return "thread";
   if (/network|timeout|overloaded|unavailable|server/.test(type)) return "transient";
   return "unknown";

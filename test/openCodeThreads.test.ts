@@ -75,10 +75,10 @@ describe("the OpenCode adapter", () => {
       const { tools } = yield* Effect.promise(() => client.listTools());
       // The tools every adapter registers (#44), with OpenCode's subagent tool named.
       expect(tools.map((tool) => tool.name)).toEqual(
-        AgentLink.agentTools("task").map((tool) => tool.name),
+        AgentLink.agentTools("subagent").map((tool) => tool.name),
       );
       const delegate = tools.find((tool) => tool.name === "regent_delegate");
-      expect(delegate?.description).toContain("task");
+      expect(delegate?.description).toContain("subagent");
 
       const listed = yield* call(client, "regent_threads", {});
       expect(listed.text).toContain("- oc (you): opencode");

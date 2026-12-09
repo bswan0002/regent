@@ -2,7 +2,7 @@
 
 # regent set
 
-Change a Thread's model or permission mode. A running headless Claude process takes them at once; every later launch uses them.
+Change a Thread's model or permission mode. A running headless Claude or OpenCode process takes them at once; every later launch uses them.
 
 ```sh
 regent set [flags] <thread>

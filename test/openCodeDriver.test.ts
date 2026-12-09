@@ -289,6 +289,67 @@ describe("the OpenCode driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("takes back a steer the completed turn never read, for regent to send again", () =>
+    Effect.gen(function* () {
+      const { server, process, events, sent } = yield* runningTurn();
+      const steer = yield* process.steer(delivering("Also this."));
+      yield* server.endExecution("succeeded", { text: "Done." });
+      expect(yield* events.next("input-dropped")).toEqual({
+        type: "input-dropped",
+        ref: steer.ref,
+      });
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        outcome: "completed",
+        promptRefs: [sent.ref],
+      });
+      expect(server.session().inbox).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports nothing dropped that the model took as its cancel arrived", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* runningTurn();
+      yield* process.prompt(delivering("Next."));
+      // The model takes it first; OpenCode answers the cancel with success all the same.
+      server.answer("DELETE /api/session/:id/inbox/:id", () =>
+        server.deliver(server.session().inbox[0]!.id).pipe(Effect.as({ status: 204 })),
+      );
+      yield* server.endExecution("interrupted");
+      yield* events.next("turn-ended");
+      yield* process.stop;
+      expect((yield* events.all).filter((event) => event.type === "input-dropped")).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves a child's question to the attached TUI, and redirects it once it leaves", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start({ hasParent: true });
+      yield* process.setTuiAttached!(true);
+      const formId = yield* server.askForm("Which database?");
+      // Handled in order: once the driver reports this, it has seen the form.
+      yield* server.emitSession("session.compaction.ended");
+      yield* events.next("context-compacted");
+      expect(server.requests("DELETE /api/session/:id/form/:id")).toEqual([]);
+      yield* process.setTuiAttached!(false);
+      expect(yield* server.formOutcome(formId)).toEqual({ cancelled: ASK_REDIRECT });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps an approval whose answer OpenCode did not take, so it can be answered again",
+    () =>
+      Effect.gen(function* () {
+        const { server, process, events } = yield* runningTurn();
+        const id = yield* server.askPermission({ action: "shell", resources: ["ls"] });
+        yield* events.next("approval-requested");
+        server.answerNext(["POST /api/session/:id/permission/:id/reply"], () => ({ status: 500 }));
+        const allow = { decision: "allow", scope: "once" } as const;
+        expect(yield* process.answerApproval!(id, allow)).toBe(false);
+        expect(yield* process.answerApproval!(id, allow)).toBe(true);
+        expect(yield* server.permissionReply(id)).toEqual({ decision: "once" });
+      }).pipe(Effect.scoped),
+  );
+
   describe("an approval", () => {
     it.effect.each([
       { answer: { decision: "allow", scope: "once" } as const, reply: { decision: "once" } },
@@ -473,6 +534,11 @@ describe("an OpenCode execution's failure", () => {
     [{ type: "provider.quota", message: "Quota" }, "usage-limit"],
     [{ type: "provider.rate-limit", message: "Slow down" }, "usage-limit"],
     [{ type: "provider.auth", message: "401" }, "credentials"],
+    [{ type: "provider.go-access", message: "No Go plan" }, "credentials"],
+    [{ type: "provider.go-limit", message: "Go limit" }, "usage-limit"],
+    [{ type: "provider.chatgpt-limit", message: "Plan limit" }, "usage-limit"],
+    [{ type: "provider.budget-limit", message: "Budget spent" }, "billing"],
+    [{ type: "provider.connect", message: "ECONNRESET" }, "transient"],
     [{ type: "context.overflow", message: "Too long" }, "thread"],
     [{ type: "provider.overloaded", message: "Busy" }, "transient"],
     [{ type: "something.new", message: "?" }, "unknown"],

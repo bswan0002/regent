@@ -16,7 +16,8 @@ OpenCode Threads are supported Headless and Attached, as Codex Threads are (ADR-
 - **regent names the session** (`ses_` plus OpenCode's own descending id format) before the server starts. So the Adapter's env can name the session (`REGENT_OPENCODE_SESSION`): OpenCode puts no session id in an MCP call.
 - **Port 0**, read back from the URL the server prints, in place of a probed free port.
 - **Effect's HTTP client and SSE decoder**, in place of the generated `@opencode/client`.
-- **Queued input is dropped after a failed or interrupted execution.** On 2.4.6, queued input stays in the inbox, unread, after such an execution. So the driver cancels regent's input, and the Daemon's inbox resends it.
+- **Input left unread is taken back at each execution's end.** On 2.4.6, input the execution never read stays in the inbox: after a failed or interrupted execution it waits for the next prompt, and after a completed one OpenCode may run it later as a turn of its own. So the driver cancels regent's input, and the Daemon's inbox resends it. OpenCode answers a cancel of an item it already took with success too, so the driver and the settle step count an input as unread only when the session's user messages lack it.
+- **A lost event stream stops the server**, where t3code reconnects and reconciles. The driver reads turns only from the stream, so a process whose stream died is restarted on its next delivery, and an attached TUI loses its server with it. Reconnecting is left for later.
 - **`auto`** allows shell and edits and asks only outside the workspace. OpenCode has no reviewer to stand in for Codex's `auto_review`.
 
 ## Consequences and gaps

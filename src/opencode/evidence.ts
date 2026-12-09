@@ -31,9 +31,14 @@ const PAGE = 200;
 
 const OPERATION = "read OpenCode's inbox and messages";
 
-const list = (value: unknown): ReadonlyArray<unknown> => {
+/** An answer's `data` list. One without it is no evidence, so the read fails for a retry. */
+const list = (value: unknown, what: string): Effect.Effect<ReadonlyArray<unknown>, DriverError> => {
   const data = field(value, "data");
-  return Array.isArray(data) ? data : [];
+  return Array.isArray(data)
+    ? Effect.succeed(data)
+    : Effect.fail(
+        new DriverError({ operation: OPERATION, detail: `OpenCode sent no ${what} list` }),
+      );
 };
 
 export interface OpenCodeEvidenceOptions {
@@ -72,36 +77,29 @@ const reclaimAndRead = Effect.fn("OpenCodeEvidence.reclaimAndRead")(function* (
   if (found === undefined) return verdicts(() => "lost");
 
   // Every regent input goes, not only what is asked about: one sent before regent stored its
-  // text settles unknown and is resent, so OpenCode must not run it too.
-  /** Input the cancel missed: OpenCode may have read it as the server started. */
-  const raced = new Set<string>();
-  for (const item of list(yield* server.request("GET", `${session}/inbox`))) {
-    const ref = regentRef(item);
+  // text settles unknown and is resent, so OpenCode must not run it too. OpenCode answers a cancel
+  // of an item it already took with success too (2.4.6), so the messages, read after every
+  // cancel, decide: an input the model took before its cancel is there.
+  for (const item of yield* list(yield* server.request("GET", `${session}/inbox`), "inbox")) {
     const id = stringField(item, "id");
-    if (ref === undefined || id === undefined) continue;
-    const cancelled = yield* server.request("DELETE", `${session}/inbox/${id}`).pipe(
-      Effect.as(true),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!cancelled) raced.add(ref);
+    if (regentRef(item) === undefined || id === undefined) continue;
+    yield* server.request("DELETE", `${session}/inbox/${id}`);
   }
 
   const read = new Set<string>();
   let query = `type=user&limit=${PAGE}`;
   while (true) {
     const page = yield* server.request("GET", `${session}/message?${query}`);
-    for (const message of list(page)) {
+    const messages = yield* list(page, "message");
+    for (const message of messages) {
       const ref = regentRef(message);
       if (ref !== undefined) read.add(ref);
     }
     const next = stringField(field(page, "cursor"), "next");
-    if (next === undefined || list(page).length === 0) break;
+    if (next === undefined || messages.length === 0) break;
     query = `cursor=${encodeURIComponent(next)}`;
   }
-  return verdicts((ref) => {
-    if (read.has(ref)) return "read";
-    return raced.has(ref) ? "unknown" : "unread";
-  });
+  return verdicts((ref) => (read.has(ref) ? "read" : "unread"));
 });
 
 /**

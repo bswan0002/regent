@@ -1260,7 +1260,7 @@ const setCommand = Command.make("set", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Change a Thread's model or permission mode. A running headless Claude process takes them at once; every later launch uses them.",
+    "Change a Thread's model or permission mode. A running headless Claude or OpenCode process takes them at once; every later launch uses them.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(

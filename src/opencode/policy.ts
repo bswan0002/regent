@@ -28,6 +28,9 @@ const rule = (action: string, effect: PermissionRule["effect"]): PermissionRule 
   effect,
 });
 
+/** OpenCode 2's own subagent tool (t3code's `opencode2_subagent` recording). */
+export const OPENCODE_SUBAGENT_TOOL = "subagent";
+
 /** The name of regent's MCP server in OpenCode's config; OpenCode names its tools `regent_<tool>`. */
 export const OPENCODE_MCP_SERVER = "regent";
 

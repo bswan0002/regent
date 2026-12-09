@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import type { EvidenceSpec, SentDelivery } from "../src/harness/HarnessDefinition.ts";
 import { openCodeEvidence } from "../src/opencode/evidence.ts";
 import { openCodePromptRef } from "../src/opencode/OpenCodeDriver.ts";
-import { makeOpenCodeHome, makeScriptedOpenCodeServers } from "./scriptedOpenCode.ts";
+import { makeOpenCodeHome, makeScriptedOpenCodeServers, type Reply } from "./scriptedOpenCode.ts";
 
 const SESSION = "ses_0f0000000000BBBBBBBBBBBBBB";
 
@@ -76,32 +76,38 @@ describe("OpenCode's evidence", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("answers unknown for input the model took before regent could take it back", () =>
-    Effect.gen(function* () {
-      const home = makeOpenCodeHome();
-      home.sessions.set(SESSION, {
-        id: SESSION,
-        model: undefined,
-        permissions: [],
-        inbox: [inboxItem("d1")],
-        messages: [],
-      });
-      const servers = makeScriptedOpenCodeServers(home);
-      const evidence = openCodeEvidence({
-        command: "opencode",
-        server: (options) =>
-          servers.factory(options).pipe(
-            Effect.tap(() =>
-              Effect.sync(() =>
-                servers.latest.answer("DELETE /api/session/:id/inbox/:id", () => ({
-                  status: 404,
-                })),
+  it.effect(
+    "reads input the model took as its cancel arrived, which OpenCode answers as done",
+    () =>
+      Effect.gen(function* () {
+        const home = makeOpenCodeHome();
+        home.sessions.set(SESSION, {
+          id: SESSION,
+          model: undefined,
+          permissions: [],
+          inbox: [inboxItem("d1")],
+          messages: [],
+        });
+        const servers = makeScriptedOpenCodeServers(home);
+        const evidence = openCodeEvidence({
+          command: "opencode",
+          server: (options) =>
+            servers.factory(options).pipe(
+              Effect.tap(() =>
+                Effect.sync(() =>
+                  // The model takes it first; OpenCode answers the cancel with success all the same.
+                  servers.latest.answer("DELETE /api/session/:id/inbox/:id", () => {
+                    const session = home.sessions.get(SESSION)!;
+                    session.inbox.splice(0);
+                    session.messages.push(userMessage("d1"));
+                    return { status: 204 };
+                  }),
+                ),
               ),
             ),
-          ),
-      });
-      expect(yield* evidence(spec([sent("d1")]))).toEqual({ d1: "unknown" });
-    }).pipe(Effect.scoped),
+        });
+        expect(yield* evidence(spec([sent("d1")]))).toEqual({ d1: "read" });
+      }).pipe(Effect.scoped),
   );
 
   it.effect("finds every delivery lost when OpenCode has no session", () =>
@@ -125,23 +131,29 @@ describe("OpenCode's evidence", () => {
         messages: [],
       });
       const servers = makeScriptedOpenCodeServers(home);
-      const evidence = openCodeEvidence({
-        command: "opencode",
-        server: (options) =>
-          servers
-            .factory(options)
-            .pipe(
-              Effect.tap(() =>
-                Effect.sync(() =>
-                  servers.latest.answer("GET /api/session/:id/message", () => ({ status: 500 })),
+      /** The reader, on servers that answer the message list this way. */
+      const reading = (reply: Reply) =>
+        openCodeEvidence({
+          command: "opencode",
+          server: (options) =>
+            servers
+              .factory(options)
+              .pipe(
+                Effect.tap(() =>
+                  Effect.sync(() =>
+                    servers.latest.answer("GET /api/session/:id/message", () => reply),
+                  ),
                 ),
               ),
-            ),
-      });
-      expect(yield* Effect.flip(evidence(spec([sent("d1")])))).toMatchObject({
+        });
+      expect(yield* Effect.flip(reading({ status: 500 })(spec([sent("d1")])))).toMatchObject({
         _tag: "DriverError",
         operation: "read OpenCode's inbox and messages",
       });
+      // A page with no message list is no evidence either.
+      expect(
+        yield* Effect.flip(reading({ status: 200, body: {} })(spec([sent("d1")]))),
+      ).toMatchObject({ detail: expect.stringContaining("OpenCode sent no message list") });
     }).pipe(Effect.scoped),
   );
 });

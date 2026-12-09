@@ -297,7 +297,8 @@ export const makeScriptedOpenCodeServers = (home: OpenCodeHome = makeOpenCodeHom
           if (session === undefined) return notFound(`Session ${sid}`);
           const inboxId = parts[5] ?? "";
           const index = session.inbox.findIndex((item) => item.id === inboxId);
-          if (index === -1) return notFound(`Inbox item ${inboxId}`);
+          // As OpenCode 2.4.6: an item it no longer holds is cancelled with success, as a no-op.
+          if (index === -1) return { status: 204 };
           session.inbox.splice(index, 1);
           yield* emit("session.inbox.cancelled", { sessionID: sid, inboxID: inboxId });
           return ok({ data: null });

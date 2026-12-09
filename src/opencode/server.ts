@@ -188,9 +188,8 @@ export const makeHttpClient = (url: string, password: string) => {
         );
       }
       if (text.length === 0) return undefined;
-      return yield* decodeJson(text).pipe(
-        Effect.mapError(() => failed("the answer is not JSON", response.status)),
-      );
+      // OpenCode took the request: an answer it cannot read leaves its effect unknown, so no status.
+      return yield* decodeJson(text).pipe(Effect.mapError(() => failed("the answer is not JSON")));
     }).pipe(
       Effect.scoped,
       Effect.provide(FetchHttpClient.layer),
@@ -343,7 +342,18 @@ export const startOpenCodeServer = Effect.fn("OpenCodeServer.start")(function* (
   );
 
   const client = makeHttpClient(url, password);
-  const raw = yield* client.subscribe();
+  const raw = yield* client.subscribe().pipe(
+    Effect.timeoutOrElse({
+      duration: LISTEN_TIMEOUT,
+      orElse: () =>
+        Effect.fail(
+          new OpenCodeError({
+            operation: "subscribe to events",
+            detail: `opencode serve accepted no event subscription within ${Duration.format(LISTEN_TIMEOUT)}`,
+          }),
+        ),
+    }),
+  );
   // Events go through a queue the server's scope owns, so the driver can read them after
   // `start` returns, and a stuck stream stops the server.
   const out = yield* Queue.unbounded<OpenCodeEvent, Cause.Done>();

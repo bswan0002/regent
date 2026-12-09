@@ -5,6 +5,7 @@ import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
 import { openCodeChecks } from "./doctor.ts";
 import { buildAttachArgs, OPENCODE_ROLE_LAUNCH } from "./launch.ts";
 import type { OpenCodeServerFactory } from "./OpenCodeDriver.ts";
+import { OPENCODE_SUBAGENT_TOOL } from "./policy.ts";
 
 /** Where OpenCode is on this machine. */
 export interface OpenCodeHarnessOptions {
@@ -46,7 +47,7 @@ export const makeOpenCodeHarness = (options: OpenCodeHarnessOptions = {}): Harne
     enforcesPermissionModes: true,
     steersWhileAttached: true,
     // OpenCode's own subagents run through its `task` tool.
-    subagentTool: "task",
+    subagentTool: OPENCODE_SUBAGENT_TOOL,
     // The driver sends regent's context back with the next prompt after a compaction.
     contextReinjection: "driver",
     // The driver sets the session in each session's shells (`session.environment`). OpenCode marks

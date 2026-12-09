@@ -137,6 +137,7 @@ describe.skipIf(!LIVE || !INSTALLED)("OpenCode, live", () => {
       );
       const childOf = async () =>
         (await live.regent("list", "--project", "oc")).threads.find(
+          // `any`: a Thread as `regent list --json` prints it, read field by field.
           (thread: any) => thread.parent === lead.id,
         );
       await expect.poll(childOf, POLL).toBeDefined();

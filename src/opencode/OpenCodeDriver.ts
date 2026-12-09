@@ -28,9 +28,10 @@
  * - Each regent prompt carries `metadata.regent` with its ref (`openCodePromptRef`), which a
  *   restarted daemon reads back from the session's messages and inbox (ADR-0017). A prompt to an
  *   idle session goes `steer`, which runs at once; one to a running session goes `queue`.
- * - An execution that ends `failed` or `interrupted` leaves queued input in the inbox, unread
- *   (seen live on 2.4.6), so the driver cancels regent's and reports each `input-dropped`, and
- *   the inbox requeues it.
+ * - An execution leaves input it never read in the inbox (seen live on 2.4.6), so at each
+ *   execution's end the driver cancels regent's, and reports `input-dropped` for each the
+ *   session's messages show unread; the daemon's inbox sends it again. OpenCode answers a cancel
+ *   of an item it already took with success too, so the cancel's answer proves nothing.
  * - A turn that starts with no regent input waiting is the user's when user input from another
  *   client (an attached TUI) is waiting (`byHuman`), and OpenCode's own otherwise.
  * - regent's context goes back after compaction with the next prompt (`context-compacted`), as
@@ -69,6 +70,7 @@ import { openCodeErrorDetail, openCodeFailure } from "./failure.ts";
 import { buildServeArgs, serverConfig } from "./launch.ts";
 import {
   formatOpenCodeModel,
+  OPENCODE_SUBAGENT_TOOL,
   type OpenCodeModel,
   openCodePermissions,
   parseOpenCodeModel,
@@ -98,6 +100,8 @@ export const openCodePromptRef = (deliveryId: string): string => `regent:${deliv
 /** How long an interrupt waits for a turn regent just started to report its start. */
 const TURN_START_WAIT = Duration.seconds(10);
 const TOOL_SUMMARY_MAX_CHARS = 200;
+/** How many of the newest user messages show whether the model read an input regent cancelled. */
+const RECENT_MESSAGES = 50;
 /** What a model reads when regent declines an approval with no reason of the user's. */
 const DECLINED = "The user declined this request.";
 /** What a root Thread's model reads when the driver cancels its question. */
@@ -320,23 +324,25 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
             (entry) => stringField(entry, "description") ?? stringField(entry, "title") ?? [],
           )
         : [];
-      // A child asks its parent instead, with regent_ask (#51); the cancel's message says so.
-      if (spec.hasParent === true) return yield* cancelForm(sessionID, formId, ASK_REDIRECT);
+      // Attached, the user answers it in the TUI. Headless, a child asks its parent instead, with
+      // regent_ask (#51), and the cancel's message says so.
       yield* awaitPerson(
         formId,
         sessionID,
-        Effect.gen(function* () {
-          yield* Effect.logWarning("Cancelled a question in a headless OpenCode Thread", {
-            threadId: spec.threadId,
-          });
-          yield* emit({
-            type: "dialog-cancelled",
-            method: "question",
-            title: asked[0] ?? stringField(form, "title") ?? "OpenCode asked for input",
-            ...(asked.length === 0 ? {} : { detail: asked.join("\n") }),
-          });
-          yield* cancelForm(sessionID, formId, DISMISSED);
-        }),
+        spec.hasParent === true
+          ? cancelForm(sessionID, formId, ASK_REDIRECT)
+          : Effect.gen(function* () {
+              yield* Effect.logWarning("Cancelled a question in a headless OpenCode Thread", {
+                threadId: spec.threadId,
+              });
+              yield* emit({
+                type: "dialog-cancelled",
+                method: "question",
+                title: asked[0] ?? stringField(form, "title") ?? "OpenCode asked for input",
+                ...(asked.length === 0 ? {} : { detail: asked.join("\n") }),
+              });
+              yield* cancelForm(sessionID, formId, DISMISSED);
+            }),
         Effect.void,
       );
     });
@@ -368,15 +374,35 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
       );
     });
 
-    /** Cancels regent's input still in the inbox, and reports each dropped. */
+    /**
+     * Cancels regent's input still in the inbox, and reports each dropped. OpenCode answers a
+     * cancel of an item it already took with success too (2.4.6), so an input counts as dropped
+     * only once the session's user messages show the model never read it.
+     */
     const dropWaiting = Effect.fn("OpenCodeDriver.dropWaiting")(function* () {
-      for (const [inboxId, ref] of regentWaiting) {
-        const cancelled = yield* server.request("DELETE", `${sessionPath}/inbox/${inboxId}`).pipe(
-          Effect.as(true),
-          Effect.orElseSucceed(() => false),
+      if (regentWaiting.size === 0) return;
+      const cancels = [...regentWaiting];
+      for (const [inboxId] of cancels) {
+        yield* server.request("DELETE", `${sessionPath}/inbox/${inboxId}`).pipe(Effect.ignore);
+      }
+      const read = yield* server
+        .request("GET", `${sessionPath}/message?type=user&limit=${RECENT_MESSAGES}`)
+        .pipe(
+          Effect.map((page) => {
+            const messages = field(page, "data");
+            return new Set(
+              Array.isArray(messages)
+                ? messages.flatMap((message) => regentRef(message) ?? [])
+                : [],
+            );
+          }),
+          Effect.option,
         );
-        // Not cancelled: OpenCode took it first, and its delivery reports it.
-        if (!cancelled || !regentWaiting.has(inboxId)) continue;
+      // Unreadable: leave each to OpenCode's own events.
+      if (read._tag === "None") return;
+      for (const [inboxId, ref] of cancels) {
+        // Read: its delivery reports it. Gone already: OpenCode's own event reported it.
+        if (read.value.has(ref) || !regentWaiting.has(inboxId)) continue;
         regentWaiting.delete(inboxId);
         pendingSteers.delete(ref);
         dropped.add(ref);
@@ -401,9 +427,10 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
       const byHuman = outcome === "interrupted" && !interruptRequested && tuiAttached;
       interruptRequested = false;
       turnStarted = yield* Deferred.make<void>();
-      // A failed or interrupted execution leaves the inbox where it is (2.4.6): regent's input
-      // there would wait for the next prompt, so it goes back to regent's inbox instead.
-      if (outcome !== "completed") yield* dropWaiting();
+      // Input the execution never read stays in the inbox (2.4.6): after a failed or interrupted
+      // one it waits for the next prompt, and after a completed one OpenCode may run it later as
+      // a turn of its own. Either way it goes back to regent's inbox, which sends it again.
+      yield* dropWaiting();
       // Approvals and questions the execution left open can no longer be answered.
       for (const id of waiting.keys()) yield* settle(id);
       const error = field(data, "error");
@@ -615,7 +642,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
     // regent's instructions, kept with the session's system prompt.
     yield* server
       .request("PUT", `/api/experimental/session/${sessionId}/instructions/entries/${REGENT_KEY}`, {
-        value: agentInstructions("task"),
+        value: agentInstructions(OPENCODE_SUBAGENT_TOOL),
       })
       .pipe(Effect.mapError(toDriverError("set regent's instructions")));
     // The agent's shells name the session (the registry's `shellSession`), and a nested
@@ -748,7 +775,6 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
         Effect.suspend(() => {
           const entry = waiting.get(requestId);
           if (entry === undefined || !entry.announced) return Effect.succeed(false);
-          waiting.delete(requestId);
           const body =
             answer.decision === "deny"
               ? { decision: "reject", message: answer.reason ?? DECLINED }
@@ -756,6 +782,8 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
           return server
             .request("POST", `/api/session/${entry.sessionID}/permission/${requestId}/reply`, body)
             .pipe(
+              // Forgotten once OpenCode has it: a failed answer can be given again.
+              Effect.tap(() => Effect.sync(() => waiting.delete(requestId))),
               Effect.as(true),
               Effect.catch((error) =>
                 Effect.logWarning("OpenCode refused an approval's answer", {
