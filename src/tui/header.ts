@@ -176,17 +176,11 @@ const spansOf = (line: Line): ReadonlyArray<Span> => {
   return spans;
 };
 
-/** A stretch of cells on a line, 1-based and end-exclusive. */
-interface CellSpan {
-  readonly start: number;
-  readonly end: number;
-}
-
 /** Each tab's area on a fitted line: its text, and up to `TAB_PADDING` blanks on each side. */
 const areasOf = (
   line: Line,
   width: number,
-): ReadonlyArray<CellSpan & { readonly view: HeaderView }> => {
+): ReadonlyArray<Span & { readonly view: HeaderView }> => {
   const spans = spansOf(line);
   return spans.flatMap((span, at) => {
     if (span.view === null) return [];

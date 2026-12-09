@@ -131,8 +131,8 @@ describe("hover in regent tui", () => {
       yield* tui.renders("the tab hovered", () => rawLine(tui.raw(), 1).includes(HOVER));
       const inbox = tui.lines()[0]!.match(/Inbox(?: \d+)?/)![0];
       const from = columnOf(tui.lines(), "Inbox");
-      const text = Array.from({ length: cells(inbox) }, (_, i) => from + i);
-      expect(hoverColumns(rawLine(tui.raw(), 1))).toEqual(text);
+      const columns = Array.from({ length: cells(inbox) }, (_, i) => from + i);
+      expect(hoverColumns(rawLine(tui.raw(), 1))).toEqual(columns);
       expect(hoverColumns(rawLine(tui.raw(), 2))).toEqual([]);
       // The header's Inbox tab.
       yield* tui.move(columnOf(tui.lines(), "Inbox") + 1, 1);
