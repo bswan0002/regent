@@ -30,7 +30,7 @@ const refreshCommand = Command.make("refresh", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Refresh the pull requests of a Thread's isolated workspace now, or of every workspace, past the slower cadence Regent keeps between a Thread's turn ends. It returns once the refresh is queued; `regent tui` shows what it finds. Exits nonzero when the Thread has no isolated workspace.",
+    "Refresh the pull requests of a Thread's isolated workspace now, or of every workspace, past the cadence and the read cache Regent keeps between a Thread's turn ends. It returns once the refresh is queued; `regent tui` shows what it finds. Exits nonzero when the Thread has no isolated workspace.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>

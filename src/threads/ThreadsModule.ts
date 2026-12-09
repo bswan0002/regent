@@ -431,11 +431,13 @@ export const ThreadCreated = eventDefinition("thread.created", {
   }),
 });
 /** `branch`: the workspace branch's new name, when the rename renames it too (#780). */
-const ThreadRenamed = eventDefinition("thread.renamed", {
+export const ThreadRenamed = eventDefinition("thread.renamed", {
   payload: Schema.Struct({ name: Schema.String, branch: Schema.optionalKey(Schema.String) }),
 });
 /** `regent unarchive` (#566): the Thread is live again. */
-const ThreadUnarchived = eventDefinition("thread.unarchived", { payload: Schema.Struct({}) });
+export const ThreadUnarchived = eventDefinition("thread.unarchived", {
+  payload: Schema.Struct({}),
+});
 /** `regent settle` (#511): the Thread is done for now, and the default views leave it out. */
 export const ThreadSettled = eventDefinition("thread.settled", { payload: Schema.Struct({}) });
 /**

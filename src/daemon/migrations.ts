@@ -1152,6 +1152,37 @@ const pullRequestsClosedAt = Effect.gen(function* () {
   `;
 });
 
+/**
+ * A pull request per checkout of an isolated workspace (#807), as t3code keeps one per branch: its
+ * last snapshot, and the head it was read against. The old rows, one per open pull request a
+ * repository's list showed, have no checkout; the start's lookups find them again, merged and
+ * closed ones too.
+ */
+const pullRequestsPerCheckout = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DROP TABLE pull_requests`;
+  yield* sql`
+    CREATE TABLE pull_requests (
+      thread_id TEXT NOT NULL,
+      checkout TEXT NOT NULL,
+      host TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      url TEXT NOT NULL,
+      title TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('open', 'draft', 'merged', 'closed')),
+      updated_at TEXT,
+      closed_at TEXT,
+      merged_at TEXT,
+      upstream_ref TEXT,
+      head_branch TEXT NOT NULL,
+      remote_name TEXT,
+      head_remote_url_key TEXT,
+      PRIMARY KEY (thread_id, checkout)
+    )
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1198,4 +1229,5 @@ export const migrations = {
   "43_attachments_show_in_apps": attachmentsShowInApps,
   "44_pull_requests": pullRequests,
   "45_pull_requests_closed_at": pullRequestsClosedAt,
+  "46_pull_requests_per_checkout": pullRequestsPerCheckout,
 };
