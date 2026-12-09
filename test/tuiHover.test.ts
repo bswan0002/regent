@@ -125,16 +125,15 @@ describe("hover in regent tui", () => {
       yield* tui.renders("the hover cleared", () => !hovered());
       expect(tui.frames().length).toBe(drawn + 1);
 
-      // The rule just left of the Inbox tab: the tab's area (#800), tinted on both rows (#817).
+      // The rule just left of the Inbox tab: the tab's area (#800). Only its text is tinted, and
+      // the rule not at all (#819).
       yield* tui.move(columnOf(tui.lines(), "Inbox") - 1, 2);
       yield* tui.renders("the tab hovered", () => rawLine(tui.raw(), 1).includes(HOVER));
-      // Exactly the area on each row: one cell into the two-cell gap after Fleet, two after the
-      // tab, and the rest of the rule untinted.
       const inbox = tui.lines()[0]!.match(/Inbox(?: \d+)?/)![0];
-      const from = columnOf(tui.lines(), "Inbox") - 1;
-      const area = Array.from({ length: cells(inbox) + 3 }, (_, i) => from + i);
-      expect(hoverColumns(rawLine(tui.raw(), 1))).toEqual(area);
-      expect(hoverColumns(rawLine(tui.raw(), 2))).toEqual(area);
+      const from = columnOf(tui.lines(), "Inbox");
+      const columns = Array.from({ length: cells(inbox) }, (_, i) => from + i);
+      expect(hoverColumns(rawLine(tui.raw(), 1))).toEqual(columns);
+      expect(hoverColumns(rawLine(tui.raw(), 2))).toEqual([]);
       // The header's Inbox tab.
       yield* tui.move(columnOf(tui.lines(), "Inbox") + 1, 1);
       yield* tui.renders("the tab hovered", () => rawLine(tui.raw(), 1).includes(HOVER));

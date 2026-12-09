@@ -122,43 +122,6 @@ export const clipLine = (line: Line, width: number, options: ClipOptions = {}): 
   return kept;
 };
 
-/** A stretch of cells on a line, 1-based and end-exclusive. */
-export interface CellSpan {
-  readonly start: number;
-  readonly end: number;
-}
-
-/**
- * The line with `tint` under the cells in `span`, splitting the segments it starts or ends in.
- * A wide character the span's edge falls inside is tinted whole. For plain segment text: a
- * segment the span cuts must hold no escape sequence, which this walk would count as cells.
- */
-export const tintCells = (line: Line, span: CellSpan, tint: Role): Line => {
-  const out: Array<Seg> = [];
-  let at = 1;
-  for (const part of line) {
-    const end = at + cells(part.text);
-    if (end <= span.start || at >= span.end) out.push(part);
-    else if (at >= span.start && end <= span.end) out.push({ ...part, tint });
-    else {
-      // The segment's characters before, within, and after the span.
-      const pieces = ["", "", ""];
-      let cell = at;
-      for (const { segment } of graphemes.segment(part.text)) {
-        const next = cell + stringWidth(segment);
-        pieces[next <= span.start ? 0 : cell >= span.end ? 2 : 1] += segment;
-        cell = next;
-      }
-      const [before, within, after] = pieces as [string, string, string];
-      if (before !== "") out.push({ ...part, text: before });
-      if (within !== "") out.push({ ...part, text: within, tint });
-      if (after !== "") out.push({ ...part, text: after });
-    }
-    at = end;
-  }
-  return out;
-};
-
 /** The line clipped to `width` cells, then padded with spaces to exactly `width`. */
 export const fitLine = (line: Line, width: number, options: ClipOptions = {}): Line => {
   const clipped = clipLine(line, width, options);
@@ -297,21 +260,14 @@ export interface Split {
 export const Rule = ({
   width,
   split,
-  hoverSpan,
 }: {
   readonly width: number;
   readonly split?: Split | null;
-  /** Cells drawn with the hover's tint under them, such as a header tab's area (#817). */
-  readonly hoverSpan?: CellSpan | null;
 }): ReactElement => {
   const all = Math.max(0, width);
   const text =
     split == null || split.at >= all
       ? "─".repeat(all)
       : `${"─".repeat(split.at)}${split.junction}${"─".repeat(all - split.at - 1)}`;
-  const line: Line = [seg(text, "faint")];
-  return h(TextLine, {
-    line: hoverSpan == null ? line : tintCells(line, hoverSpan, "hover"),
-    width,
-  });
+  return h(TextLine, { line: [seg(text, "faint")], width });
 };
