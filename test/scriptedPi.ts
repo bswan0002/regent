@@ -182,6 +182,8 @@ const makeScriptedPi = (
           else queue.followUp.push(message);
           return Effect.succeed({ disposition: "queued" });
         }
+        case "set_thinking_level":
+          return Effect.undefined;
         case "clear_queue":
           return Effect.succeed({
             steering: queue.steering.splice(0),

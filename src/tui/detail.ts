@@ -330,7 +330,21 @@ const threadPane = (
         ];
   return [
     ...wrap(nameLine(thread), 1),
-    ...wrap([seg(joined([thread.role, thread.harness, thread.model]), "muted")], 1),
+    ...wrap(
+      [
+        seg(
+          joined([
+            thread.role,
+            thread.harness,
+            thread.model,
+            // Only when set (#808): none is the harness's own default.
+            thread.effort == null ? null : `${thread.effort} effort`,
+          ]),
+          "muted",
+        ),
+      ],
+      1,
+    ),
     ...wrap([...attachOf(thread), ...(branch === null ? [] : [seg(`  ⎇ ${branch}`, "muted")])], 1),
     ...pullRequests,
     ...request,

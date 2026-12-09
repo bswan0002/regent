@@ -15,6 +15,9 @@ All three run headless and [attach](../reference/glossary.md#attach) to their na
 | Asks for [approvals](../reference/glossary.md#approval) while headless | Yes                      | No                            | Yes                                    |
 | `regent set --model` while headless                                    | Applies at once          | When it is next idle          | When it is next idle                   |
 | `regent set --permission-mode` while headless                          | Applies at once          | Recorded only                 | When it is next idle                   |
+| `regent set --effort` while headless                                   | Applies at once          | Applies at once               | From its next turn                     |
+| `regent set --clear-effort` while headless                             | When it is next idle     | When it is next idle          | When it is next idle                   |
+| Effort levels                                                          | `low` to `max`           | `off` to `max`                | Any level its model has                |
 | `steer` and `interrupt` while attached                                 | Queued for the next turn | Yes                           | Yes                                    |
 | Warns when something outside Regent wrote to the session               | Yes                      | Yes                           | No                                     |
 
@@ -26,7 +29,7 @@ Every new session is born headless, unless its TUI opens before its first turn: 
 
 ## Codex shares one process across modes
 
-A Codex Thread's headless process keeps running while you're attached, and the TUI is a second client of it. So `regent new --attach` starts a Codex Thread headless, and its TUI joins. To set a Codex model's reasoning effort, add it after `@` in the model name, such as `--model <model>@low`.
+A Codex Thread's headless process keeps running while you're attached, and the TUI is a second client of it. So `regent new --attach` starts a Codex Thread headless, and its TUI joins.
 
 ## Claude Code lists a Thread's children
 

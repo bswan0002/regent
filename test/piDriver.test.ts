@@ -84,6 +84,55 @@ describe("the pi driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("passes the Thread's effort as --thinking, headless and attached (#808)", () =>
+    Effect.gen(function* () {
+      const { pi } = yield* start({ model: "anthropic/claude-opus-5-5:low", effort: "xhigh" });
+      expect(pi.launch.args).toEqual([
+        "--mode",
+        "rpc",
+        "--model",
+        // pi's `--thinking` beats the model's own `:level`, which regent leaves alone.
+        "anthropic/claude-opus-5-5:low",
+        "--thinking",
+        "xhigh",
+        "-e",
+        PI_ADAPTER_EXTENSION,
+      ]);
+      const attach = PI_HARNESS.attach!.command({
+        cwd: "/w",
+        model: "m",
+        effort: "minimal",
+        permissionMode: "auto",
+        sessionRef: "/s.jsonl",
+        launchArgs: [],
+      });
+      expect(attach.args).toEqual([
+        "--session",
+        "/s.jsonl",
+        "--model",
+        "m",
+        "--thinking",
+        "minimal",
+        "-e",
+        PI_ADAPTER_EXTENSION,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sets a new effort live with set_thinking_level, and restarts for the rest", () =>
+    Effect.gen(function* () {
+      const { process, pi } = yield* start({ effort: "low" });
+      yield* process.applySettings!({ effort: "high" });
+      expect(pi.commands.filter((command) => command["type"] === "set_thinking_level")).toEqual([
+        { type: "set_thinking_level", level: "high" },
+      ]);
+      const cleared = yield* Effect.flip(process.applySettings!({ effort: null }));
+      expect(cleared.detail).toBe("a cleared effort takes a new launch");
+      const model = yield* Effect.flip(process.applySettings!({ model: "openai/gpt-6" }));
+      expect(model.detail).toBe("model takes a new launch");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("sends a prompt to follow the running run, and a steer into it", () =>
     Effect.gen(function* () {
       const { scripted, process, pi } = yield* start();

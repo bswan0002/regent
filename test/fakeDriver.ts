@@ -24,6 +24,7 @@ import {
   type HeadlessDriver,
   InputRefused,
   type LiveSettings,
+  notLive,
   type ProcessExit,
   type PromptInput,
   SessionLost,
@@ -158,8 +159,13 @@ export interface FakeDriverOptions {
    * `startTurn` later, as a driver event the Supervisor has not handled yet when the hook arrives.
    */
   readonly lateTurnStarts?: boolean;
-  /** As pi's driver: no live settings, so `regent set` restarts the process. */
+  /** No live settings at all, so `regent set` restarts the process. */
   readonly noLiveSettings?: boolean;
+  /**
+   * The settings it applies live, as a real driver does (`notLive`): any other, or a cleared
+   * effort, fails, so `regent set` restarts the process. Absent: it records every setting.
+   */
+  readonly liveSettings?: ReadonlyArray<keyof LiveSettings>;
   /** When set, `start` waits for `releaseStarts`, so a delivery's effect stays running. */
   readonly holdStarts?: boolean;
   /**
@@ -526,8 +532,14 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             ? {}
             : {
                 applySettings: (settings: LiveSettings) =>
-                  Effect.sync(() => {
+                  Effect.suspend(() => {
+                    const problem =
+                      options.liveSettings === undefined
+                        ? undefined
+                        : notLive(settings, options.liveSettings);
+                    if (problem !== undefined) return Effect.fail(problem);
                     fake.settings.push(settings);
+                    return Effect.void;
                   }),
               }),
           // The Supervisor handles events one at a time, so its pull past an event means it

@@ -8,7 +8,7 @@ Codex Threads are fully supported, Headless and Attached. The Daemon runs one `c
 - Approvals: `auto` maps to `on-request` + `workspace-write` + `auto_review`. While a TUI is attached, the Daemon leaves Approvals to Ben in the TUI; while Headless, an Approval raises an Attention item. `manual` maps to `untrusted` + `workspace-write` + `user` (settled with the Driver, #59): approving doesn't widen the sandbox, so `read-only` would leave a `manual` Thread unable to write even with Ben's approval. The full table is in `src/codex/policy.ts`.
 - An interrupt also stops the turn's background terminals, through `thread/backgroundTerminals/clean` (the method behind the TUI's `/stop`, found with the Driver, #59), and otherwise kills the app-server, which the next delivery starts again.
 - regent doesn't depend on Codex hooks, because the app-server events cover them. Codex writing project trust for each new Workspace is accepted.
-- Model and effort are passed on every resume. regent has no effort setting, so a Codex Thread's model carries one after `@` (`gpt-6-luna@low`); without it, Codex's configured effort applies.
+- Model and effort are passed on every resume. regent has no effort setting, so a Codex Thread's model carries one after `@` (`gpt-6-luna@low`); without it, Codex's configured effort applies. (Superseded by #808: effort is a Thread field of its own, and a migration split the `@` suffix off.)
 
 ## Considered Options
 

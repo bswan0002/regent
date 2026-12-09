@@ -653,6 +653,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         label: qualifiedName(thread),
         cwd: thread.cwd,
         model: thread.model ?? undefined,
+        ...(thread.effort === null ? {} : { effort: thread.effort }),
         permissionMode: thread.permission_mode,
         sessionRef: thread.session_ref ?? undefined,
         mustResume,

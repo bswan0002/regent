@@ -52,6 +52,7 @@ import {
   type HeadlessDriver,
   type HeadlessProcess,
   InputRefused,
+  notLive,
   type ProcessExit,
   type PromptInput,
   SessionLost,
@@ -76,6 +77,7 @@ const SETTLE_PROBE_ATTEMPTS = 3;
 const SETTLE_PROBE_TIMEOUT_MS = 2_000;
 const START_STATE_TIMEOUT_MS = 30_000;
 const CLEAR_QUEUE_TIMEOUT_MS = 2_000;
+const SET_THINKING_TIMEOUT_MS = 10_000;
 /** Long: the Supervisor's acknowledgement timeout decides when pi has taken too long. */
 const ABORT_TIMEOUT_MS = 120_000;
 const TOOL_SUMMARY_MAX_CHARS = 200;
@@ -164,6 +166,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       args: buildPiRpcLaunch({
         sessionPath: spec.sessionRef,
         model: spec.model,
+        effort: spec.effort,
         launchArgs: spec.launchArgs,
         extensionPath: options.extensionPath ?? PI_ADAPTER_EXTENSION,
       }),
@@ -404,6 +407,22 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
         // The abort answers once pi is idle; an abort that found no run must not mark the next.
         if (!inRun) abortRequested = false;
       }),
+      // A new effort through `set_thinking_level` (#808), as t3code's adapter changes it
+      // (`adapter.ts:3387`, commit 73c1866). pi's RPC has nothing that clears a level back to its
+      // default, and a new model needs `--model`, so those restart pi when idle.
+      applySettings: (settings) =>
+        Effect.suspend(() => {
+          const problem = notLive(settings, ["effort"]);
+          if (problem !== undefined) return Effect.fail(problem);
+          return typeof settings.effort === "string"
+            ? connection
+                .request(
+                  { type: "set_thinking_level", level: settings.effort },
+                  SET_THINKING_TIMEOUT_MS,
+                )
+                .pipe(Effect.asVoid, Effect.mapError(toDriverError("set the thinking level")))
+            : Effect.void;
+        }),
       events: Stream.fromQueue(out),
       exited,
       stop: connection.terminate.pipe(Effect.andThen(exited)),

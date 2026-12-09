@@ -37,7 +37,7 @@ const projectAt = (repo: string, workspace: Config.WorkspaceKeys = {}): Config.P
   repos: [repo],
   rexSession: "app",
   layout: undefined,
-  defaults: { harness: undefined, model: undefined, permissionMode: undefined },
+  defaults: { harness: undefined, model: undefined, effort: undefined, permissionMode: undefined },
   defaultRole: undefined,
   limits: {},
   hooks: undefined,

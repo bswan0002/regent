@@ -16,6 +16,8 @@ export interface ThreadRow {
   readonly harness: HarnessName;
   /** None until its harness reports the one it runs, when nothing named a model (#245). */
   readonly model: string | null;
+  /** In its harness's own words (#808); null: the harness's own default. */
+  readonly effort: string | null;
   readonly permission_mode: PermissionMode;
   /** Where the Thread runs: its workspace, or the directory of one outside any project. */
   readonly cwd: string;

@@ -366,6 +366,8 @@ export interface CreateInput {
   readonly role?: string | undefined;
   readonly harness?: string | undefined;
   readonly model?: string | undefined;
+  /** In the harness's own words (#808). */
+  readonly effort?: string | undefined;
   /** An agent's own permission mode caps it. */
   readonly permissionMode?: PermissionMode | undefined;
   /** Defaults to the role's: isolated makes the Thread its own workspace (#720). */

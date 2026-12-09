@@ -39,7 +39,7 @@ const DETACH_BOUND_MS = 6_000;
 const CODEX_WORKSPACE =
   process.env["REGENT_LIVE_CODEX_WORKSPACE"] ??
   NodePath.join(NodeOS.homedir(), "Dev", ".regent-live-codex");
-const CODEX_MODEL = "gpt-6-luna@low";
+const CODEX_MODEL = "gpt-6-luna";
 
 const screen = (block: string) => rex("capture", "-s", block, "-b", block, "--trim");
 
@@ -93,7 +93,7 @@ describe.skipIf(!LIVE)("closing an attached TUI's tab in the Rex app, live", () 
     live.origin();
     NodeFS.writeFileSync(
       NodePath.join(live.configDir, "projects", "codex.toml"),
-      `root = "${NodeFS.realpathSync(CODEX_WORKSPACE)}"\nrex_session = "${live.rexSession}"\n[defaults]\nharness = "codex"\nmodel = "${CODEX_MODEL}"\n`,
+      `root = "${NodeFS.realpathSync(CODEX_WORKSPACE)}"\nrex_session = "${live.rexSession}"\n[defaults]\nharness = "codex"\nmodel = "${CODEX_MODEL}"\neffort = "low"\n`,
     );
   };
 

@@ -2,7 +2,7 @@
 
 # regent set
 
-Change a Thread's model or permission mode. A running headless Claude process takes them at once; every later launch uses them.
+Change a Thread's model, effort, or permission mode. A running headless process takes what its harness can change live (Claude all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them.
 
 ```sh
 regent set [flags] <thread>
@@ -19,6 +19,8 @@ regent set [flags] <thread>
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--model` | `string` | The new model. |
+| `--effort` | `string` | The new effort, in the harness's own words: claude takes low, medium, high, xhigh, or max; pi takes off, minimal, low, medium, high, xhigh, or max; codex takes any level its model has. |
+| `--clear-effort` |  | Clear the Thread's effort, so it runs at its harness's own default. Off by default. |
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | The new permission mode. pi records it but does not enforce it. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 

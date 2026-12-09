@@ -64,7 +64,10 @@
  *   `:13810-13970`): a headless Thread has no one to ask, so the user gets an attention item instead
  *   (amendment 9 of #1).
  * - `regent set` applies a new model or permission mode to the running query with `setModel`
- *   and `setPermissionMode`, as t3code does (`:2080-2113`).
+ *   and `setPermissionMode`, as t3code does (`:2080-2113`), and a new effort with
+ *   `applyFlagSettings({ effortLevel })`, as t3code does (`:2429-2437`). As in t3code, the launch
+ *   passes the SDK's `effort`, and a cleared effort restarts Claude (`:2418-2427`), whose live
+ *   clear would go to the model's default rather than the user's settings (#808).
  * - No `resumeSessionAt` trimming, MCP injection, or usage accounting: lost sessions arrive
  *   with #14.
  * - Stop interrupts a running turn, then ends the input so the CLI exits, and resolves on the
@@ -112,6 +115,7 @@ import {
   type HeadlessDriver,
   SessionLost,
   type HeadlessProcess,
+  notLive,
   type PromptInput,
   type ProcessExit,
   type TurnOutcome,
@@ -174,6 +178,14 @@ const claudeTranscriptState = (
  * still calls `manual` `default`.
  */
 type SdkPermissionMode = NonNullable<Options["permissionMode"]>;
+type SdkEffort = NonNullable<Options["effort"]>;
+
+/**
+ * The variable that sets Claude Code's effort. It beats every other source, a live
+ * `applyFlagSettings` included: Claude Code 2.1.340 answers one with "apply_flag_settings:
+ * CLAUDE_CODE_EFFORT_LEVEL overrides effort for this session" (#808).
+ */
+const EFFORT_VARIABLE = "CLAUDE_CODE_EFFORT_LEVEL";
 
 type ResultReading =
   | { readonly kind: "ignore" }
@@ -548,6 +560,12 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       );
 
     const role = sdkLaunchOptions(spec.launchArgs);
+    // The Thread's effort goes as the SDK's `effort`, so `regent set` can change it live, and the
+    // variable, which would pin it, is dropped (#808). Without one, a role's variable stands, and
+    // pins the effort: a new one then takes a new launch.
+    const { [EFFORT_VARIABLE]: roleEffort, ...envWithoutEffort } = spec.env;
+    const env = spec.effort === undefined ? spec.env : envWithoutEffort;
+    const effortPinned = spec.effort === undefined && roleEffort !== undefined;
     const sdkOptions: Options = {
       systemPrompt: {
         type: "preset",
@@ -559,8 +577,9 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       cwd: spec.cwd,
       pathToClaudeCodeExecutable: claudePath,
       ...(spec.model === undefined ? {} : { model: spec.model }),
+      ...(spec.effort === undefined ? {} : { effort: spec.effort as SdkEffort }),
       // Artifacts headless (#207; see the header).
-      env: { CLAUDE_CODE_ARTIFACT: "1", ...spec.env },
+      env: { CLAUDE_CODE_ARTIFACT: "1", ...env },
       plugins: [{ type: "local", path: options.pluginDir ?? ADAPTER_PLUGIN_DIR }, ...role.plugins],
       ...(role.additionalDirectories.length === 0
         ? {}
@@ -942,14 +961,29 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
             : Deferred.succeed(pending.answer, answer);
         }),
       applySettings: (settings) =>
-        Effect.tryPromise({
-          try: async () => {
-            if (settings.model !== undefined) await running.setModel(settings.model);
-            if (settings.permissionMode !== undefined) {
-              await running.setPermissionMode(settings.permissionMode as SdkPermissionMode);
-            }
-          },
-          catch: (cause) => new DriverError({ operation: "apply settings", detail: String(cause) }),
+        Effect.suspend(() => {
+          const problem =
+            notLive(settings, ["model", "permissionMode", "effort"]) ??
+            (typeof settings.effort === "string" && effortPinned
+              ? new DriverError({
+                  operation: "apply settings",
+                  detail: `${EFFORT_VARIABLE} in the launch env pins the effort`,
+                })
+              : undefined);
+          if (problem !== undefined) return Effect.fail(problem);
+          return Effect.tryPromise({
+            try: async () => {
+              if (settings.model !== undefined) await running.setModel(settings.model);
+              if (settings.permissionMode !== undefined) {
+                await running.setPermissionMode(settings.permissionMode as SdkPermissionMode);
+              }
+              if (typeof settings.effort === "string") {
+                await running.applyFlagSettings({ effortLevel: settings.effort as SdkEffort });
+              }
+            },
+            catch: (cause) =>
+              new DriverError({ operation: "apply settings", detail: String(cause) }),
+          });
         }),
       pendingWork: Clock.currentTimeMillis.pipe(
         Effect.map((now) => backgroundTasks > 0 || (wakeupAt !== undefined && wakeupAt > now)),

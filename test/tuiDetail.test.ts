@@ -274,6 +274,14 @@ describe("the detail's lines", () => {
     expect(text(stripLines(threadRow(asked), context(), 80))[1]).toBe(" you · 2m  Look around.");
   });
 
+  it("shows a Thread's effort next to its model, only when it has one (#808)", () => {
+    const deep = thread("deep", { model: "claude-opus-5-5", effort: "high" });
+    expect(text(paneLines(threadRow(deep), context(), 60)).slice(0, 2)).toEqual([
+      " deep  ○ idle",
+      " worker · claude · claude-opus-5-5 · high effort",
+    ]);
+  });
+
   it("names a wait by its script and arguments, and keeps its age and timeout in sight (#766)", () => {
     expect(waitLabel(["sh", "/Users/ben/Dev/regent/.agents/skills/land/land.sh", "764"])).toBe(
       "land.sh 764",

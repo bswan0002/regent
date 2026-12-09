@@ -55,7 +55,7 @@ const turnOffPiPackages = (root: string) => {
     }),
   );
 };
-const CODEX_MODEL = "gpt-6-luna@low";
+const CODEX_MODEL = "gpt-6-luna";
 
 describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
   let live: LiveFixture;
@@ -79,15 +79,24 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   it.each([
-    { harness: "pi" as const, model: () => piDefaultModel(), mode: undefined },
-    { harness: "codex" as const, model: () => CODEX_MODEL, mode: "bypassPermissions" },
+    { harness: "pi" as const, model: () => piDefaultModel(), mode: undefined, effort: undefined },
+    {
+      harness: "codex" as const,
+      model: () => CODEX_MODEL,
+      mode: "bypassPermissions",
+      effort: "low",
+    },
   ])(
     "a $harness agent's regent send and regent delegate-to act as its Thread",
-    async ({ harness, model, mode }) => {
+    async ({ harness, model, mode, effort }) => {
       const work = `work-${harness}`;
       const target = `to-${harness}`;
       const mainRef = `${target}:${target}-main`;
-      const root = live.project(work, { harness, model: model() });
+      const root = live.project(work, {
+        harness,
+        model: model(),
+        ...(effort === undefined ? {} : { effort }),
+      });
       if (harness === "pi") turnOffPiPackages(root);
       if (mode !== undefined) live.appendProject(work, `permission_mode = "${mode}"\n`);
       live.project(target, { harness: "pi", model: piDefaultModel() });

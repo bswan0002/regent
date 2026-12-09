@@ -18,6 +18,9 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
   const command = options.command ?? "codex";
   return {
     name: "codex",
+    // Codex's levels differ by model, and regent reads no model catalogue, so any word passes
+    // through to `model_reasoning_effort` and each `turn/start`'s `effort`.
+    effort: { levels: undefined, launchFlags: [] },
     loadDriver: () =>
       import("./CodexDriver.ts").then((module) => module.makeCodexDriver({ command })),
     // The app-server's own events report every turn, the user's from an attached TUI included.

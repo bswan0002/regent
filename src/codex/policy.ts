@@ -1,6 +1,5 @@
 /**
- * How a regent permission mode maps to Codex's three settings (ADR-0012), and how a Codex
- * Thread's model names its reasoning effort.
+ * How a regent permission mode maps to Codex's three settings (ADR-0012).
  *
  * Follows t3code's `codexRuntimeModeTurnDefaults`
  * (`apps/server/src/orchestration-v2/Adapters/CodexAdapterV2.ts:861-912`, commit 73c1866) for
@@ -70,20 +69,4 @@ export const codexPolicy = (mode: PermissionMode): CodexPolicy => {
         approvalsReviewer: "user",
       };
   }
-};
-
-/**
- * A Codex Thread's model, with an optional reasoning effort after `@`: `gpt-6-luna@low`.
- * regent has no effort setting of its own, and Codex keeps the model with a thread but not the
- * effort (Codex spike, Q2 #5), so the driver passes both on every start, resume, and turn.
- * Without `@`, Codex's own configured effort applies; without a model, its configured model
- * (#245).
- */
-export const parseCodexModel = (
-  model: string | undefined,
-): { readonly model: string | undefined; readonly effort: string | undefined } => {
-  if (model === undefined) return { model, effort: undefined };
-  const at = model.lastIndexOf("@");
-  if (at <= 0 || at === model.length - 1) return { model, effort: undefined };
-  return { model: model.slice(0, at), effort: model.slice(at + 1) };
 };

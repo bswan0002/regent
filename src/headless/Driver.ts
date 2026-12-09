@@ -79,6 +79,11 @@ export interface StartSpec {
   readonly cwd: string;
   /** Undefined: nothing named one, so the harness runs its own default (#245). */
   readonly model: string | undefined;
+  /**
+   * In the harness's own words (#808), checked against its registry entry's levels. Undefined:
+   * nothing named one, so the harness runs its own default.
+   */
+  readonly effort?: string | undefined;
   readonly permissionMode: PermissionMode;
   /** The harness session to resume, or undefined to create one. */
   readonly sessionRef: string | undefined;
@@ -203,11 +208,38 @@ export type ApprovalAnswer =
   | { readonly decision: "allow"; readonly scope: "once" | "session" }
   | { readonly decision: "deny"; readonly reason?: string };
 
-/** What `regent set` changes on a running process. */
+/**
+ * What `regent set` changes on a running process. A driver fails `applySettings` for one it
+ * cannot apply live, and the Supervisor restarts the process when idle to apply it.
+ */
 export interface LiveSettings {
   readonly model?: string;
+  /** Null clears it back to the harness's default (#808). */
+  readonly effort?: string | null;
   readonly permissionMode?: PermissionMode;
 }
+
+/**
+ * Why a driver cannot apply `settings` live, or undefined when it can: a cleared effort (#808), or
+ * a setting outside `live`. The driver fails `applySettings` with it, so the Supervisor restarts
+ * the process when idle, and the next launch reads the Thread. A cleared effort needs a launch
+ * that names none: no harness takes "your default" mid-session (t3code restarts Claude for it,
+ * `ClaudeAdapterV2.ts:2418-2427`, commit 73c1866).
+ */
+export const notLive = (
+  settings: LiveSettings,
+  live: ReadonlyArray<keyof LiveSettings>,
+): DriverError | undefined => {
+  const needsLaunch = (Object.keys(settings) as Array<keyof LiveSettings>).filter(
+    (key) => settings[key] !== undefined && (!live.includes(key) || settings[key] === null),
+  );
+  return needsLaunch.length === 0
+    ? undefined
+    : new DriverError({
+        operation: "apply settings",
+        detail: `${needsLaunch.map((key) => (key === "effort" && settings.effort === null ? "a cleared effort" : key)).join(", ")} takes a new launch`,
+      });
+};
 
 export interface ProcessExit {
   readonly code: number | undefined;

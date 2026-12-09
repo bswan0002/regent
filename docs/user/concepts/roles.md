@@ -11,6 +11,7 @@ Each field is optional:
 | `description`     | One line that tells you and your agents what the role is for                                                                       |
 | `harness`         | Claude Code, pi, or Codex                                                                                                          |
 | `model`           | The model the [harness](../reference/glossary.md#harness) runs                                                                     |
+| `effort`          | How hard the model thinks, in the harness's own words, such as `high`                                                              |
 | `permission_mode` | What the Thread may do without asking                                                                                              |
 | `isolation`       | Whether a [child](../reference/glossary.md#child) shares its [parent](../reference/glossary.md#parent)'s workspace or gets its own |
 | `layout`          | The command that places the Thread's TUI in Rex when you [attach](../reference/glossary.md#attach) it                              |
@@ -20,13 +21,13 @@ Each field is optional:
 | `[launch]`        | Extra arguments and environment for the harness itself                                                                             |
 | `[hooks]`         | [Hooks](./hooks.md) that run only for Threads started from this role                                                               |
 
-When a role leaves out the harness, model, or permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another [project](../reference/glossary.md#project) or under another parent. Then the project's defaults apply. Last come Regent's own harness and permission mode, and the harness's own default model, which the Thread then keeps.
+When a role leaves out the harness, model, effort, or permission mode, the new Thread takes them from the Thread that creates it, unless that Thread creates it in another [project](../reference/glossary.md#project) or under another parent. A child on another harness doesn't take its creator's model or effort. Then the project's defaults apply. Last come Regent's own harness and permission mode, and the harness's own default model and effort.
 
 Flags on `regent new` and `regent delegate` override the role's fields. An agent that delegates may change only the fields the role lists as `overridable`. You may change any of them. Anyone may choose the parent and the `reply`, whatever `overridable` lists.
 
 ## The built-in role is `general`
 
-Regent ships one role, `general`. It sets no harness, model, or permission mode, so a Thread made from it gets them as above, in a shared workspace. `general` is the default when you name no role. A project can choose a different default for delegates with `default_role`.
+Regent ships one role, `general`. It sets no harness, model, effort, or permission mode, so a Thread made from it gets them as above, in a shared workspace. `general` is the default when you name no role. A project can choose a different default for delegates with `default_role`.
 
 ## Role files come from two places
 

@@ -1,6 +1,6 @@
 /**
  * The opt-in contract check for Codex attach and detach (#60, ADR-0012): the real CLI, daemon,
- * Rex, and Codex CLI, on `gpt-6-luna@low`. Never run by default; run it with
+ * Rex, and Codex CLI, on `gpt-6-luna` at low effort. Never run by default; run it with
  * `REGENT_LIVE=1 vp test run test/attachCodex.live.test.ts`.
  *
  * - `regent new --attach` starts the Thread's app-server and opens `codex resume --remote` on it
@@ -36,7 +36,7 @@ const WORKSPACE =
   process.env["REGENT_LIVE_CODEX_WORKSPACE"] ??
   NodePath.join(NodeOS.homedir(), "Dev", ".regent-live-codex");
 const LIVE = process.env["REGENT_LIVE"] === "1" && NodeFS.existsSync(WORKSPACE);
-const MODEL = "gpt-6-luna@low";
+const MODEL = "gpt-6-luna";
 const POLL = { timeout: 120_000, interval: 500 };
 
 const made: Array<string> = [];
@@ -128,7 +128,7 @@ describe.skipIf(!LIVE)("Codex attach and detach, live", () => {
     NodeFS.mkdirSync(NodePath.join(configDir, "projects"), { recursive: true });
     NodeFS.writeFileSync(
       NodePath.join(configDir, "projects", "live.toml"),
-      `root = "${workspace}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "codex"\nmodel = "${MODEL}"\npermission_mode = "manual"\n`,
+      `root = "${workspace}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "codex"\nmodel = "${MODEL}"\neffort = "low"\npermission_mode = "manual"\n`,
     );
     session = newScratchRexSession(rexSession, ["--cwd", workspace]);
 

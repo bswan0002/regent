@@ -1183,6 +1183,27 @@ const pullRequestsPerCheckout = Effect.gen(function* () {
   `;
 });
 
+/**
+ * A Thread's effort (#808): its own field beside the model. A Codex Thread's model carried it after
+ * the last `@` (`gpt-6-luna@low`), which is split off. A leading or trailing `@` named no effort
+ * under that rule, so such a model stays as it is.
+ */
+const threadEffort = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads ADD COLUMN effort TEXT`;
+  const suffixed = yield* sql<{ readonly thread_id: string; readonly model: string }>`
+    SELECT thread_id, model FROM threads WHERE harness = 'codex' AND instr(model, '@') > 0
+  `;
+  for (const { thread_id, model } of suffixed) {
+    const at = model.lastIndexOf("@");
+    if (at <= 0 || at === model.length - 1) continue;
+    yield* sql`
+      UPDATE threads SET model = ${model.slice(0, at)}, effort = ${model.slice(at + 1)}
+      WHERE thread_id = ${thread_id}
+    `;
+  }
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1230,4 +1251,5 @@ export const migrations = {
   "44_pull_requests": pullRequests,
   "45_pull_requests_closed_at": pullRequestsClosedAt,
   "46_pull_requests_per_checkout": pullRequestsPerCheckout,
+  "47_thread_effort": threadEffort,
 };
