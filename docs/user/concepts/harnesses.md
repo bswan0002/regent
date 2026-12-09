@@ -8,17 +8,20 @@ Each harness runs as itself, with its own tools and settings. Regent adds messag
 
 All four run headless and [attach](../reference/glossary.md#attach) to their native TUI. They differ in the rest:
 
-|                                                                        | Claude Code              | pi                            | Codex                | OpenCode        |
-| ---------------------------------------------------------------------- | ------------------------ | ----------------------------- | -------------------- | --------------- |
-| Attach cuts off a running turn, which resumes in the TUI               | Yes                      | Yes                           | No                   | No              |
-| Enforces [permission modes](../reference/glossary.md#permission-mode)  | Yes                      | No (pi records the mode only) | Yes                  | Yes             |
-| Asks for [approvals](../reference/glossary.md#approval) while headless | Yes                      | No                            | Yes                  | Yes             |
-| `regent set --model` while headless                                    | Applies at once          | When it is next idle          | When it is next idle | Applies at once |
-| `regent set --permission-mode` while headless                          | Applies at once          | Recorded only                 | When it is next idle | Applies at once |
-| `steer` and `interrupt` while attached                                 | Queued for the next turn | Yes                           | Yes                  | Yes             |
-| Warns when something outside Regent wrote to the session               | Yes                      | Yes                           | No                   | No              |
+|                                                                        | Claude Code              | pi                            | Codex                   | OpenCode                  |
+| ---------------------------------------------------------------------- | ------------------------ | ----------------------------- | ----------------------- | ------------------------- |
+| Attach cuts off a running turn, which resumes in the TUI               | Yes                      | Yes                           | No                      | No                        |
+| Enforces [permission modes](../reference/glossary.md#permission-mode)  | Yes                      | No (pi records the mode only) | Yes                     | Yes                       |
+| Asks for [approvals](../reference/glossary.md#approval) while headless | Yes                      | No                            | Yes                     | Yes                       |
+| `regent set --model` while headless                                    | Applies at once          | When it is next idle          | When it is next idle    | Applies at once           |
+| `regent set --permission-mode` while headless                          | Applies at once          | Recorded only                 | When it is next idle    | Applies at once           |
+| `regent set --effort` while headless                                   | Applies at once          | Applies at once               | From its next turn      | Applies at once           |
+| `regent set --clear-effort` while headless                             | When it is next idle     | Applies at once               | When it is next idle    | Applies at once           |
+| Effort levels                                                          | `low` to `max`           | `off` to `max`                | Any level its model has | Any variant its model has |
+| `steer` and `interrupt` while attached                                 | Queued for the next turn | Yes                           | Yes                     | Yes                       |
+| Warns when something outside Regent wrote to the session               | Yes                      | Yes                           | No                      | No                        |
 
-"When it is next idle" means Regent restarts the Thread's process with the new setting once the Thread is idle.
+"When it is next idle" means Regent restarts the Thread's process with the new setting once the Thread is idle. A Claude Code Thread whose role sets `CLAUDE_CODE_EFFORT_LEVEL` in its `[launch]` env takes a new effort when it is next idle, too.
 
 ## A new session starts headless
 
@@ -26,7 +29,7 @@ Every new session is born headless, unless its TUI opens before its first turn: 
 
 ## Codex and OpenCode share one process across modes
 
-A Codex or OpenCode Thread's headless process keeps running while you're attached, and the TUI is a second client of it, so `regent new --attach` starts the Thread headless and its TUI joins. A Codex model takes its reasoning effort after `@`, such as `<model>@low`. An OpenCode model is `provider/model`, with an optional variant after `#`, such as `openai/<model>#high`; with none, OpenCode's own default runs.
+A Codex or OpenCode Thread's headless process keeps running while you're attached, and the TUI is a second client of it, so `regent new --attach` starts the Thread headless and its TUI joins. An OpenCode model is `provider/model`, and its effort is the model's variant; with no model, OpenCode's own default runs.
 
 ## Claude Code lists a Thread's children
 

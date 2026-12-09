@@ -789,6 +789,50 @@ describe("the Claude driver's approvals", () => {
   );
 });
 
+describe("the Claude driver's effort (#808)", () => {
+  it.effect("launches with the SDK's effort, dropping a role's CLAUDE_CODE_EFFORT_LEVEL", () =>
+    Effect.gen(function* () {
+      const { claude } = yield* start();
+      const { sdk } = yield* start({
+        effort: "high",
+        env: { ...claude.env, CLAUDE_CODE_EFFORT_LEVEL: "low" },
+      });
+      expect(sdk.options?.effort).toBe("high");
+      expect(sdk.options?.env).not.toHaveProperty("CLAUDE_CODE_EFFORT_LEVEL");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("leaves a role's CLAUDE_CODE_EFFORT_LEVEL alone when the Thread has no effort", () =>
+    Effect.gen(function* () {
+      const { claude } = yield* start();
+      const { sdk } = yield* start({ env: { ...claude.env, CLAUDE_CODE_EFFORT_LEVEL: "low" } });
+      expect(sdk.options).not.toHaveProperty("effort");
+      expect(sdk.options?.env?.["CLAUDE_CODE_EFFORT_LEVEL"]).toBe("low");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("applies a new effort live with applyFlagSettings", () =>
+    Effect.gen(function* () {
+      const { sdk, process } = yield* start({ effort: "high" });
+      yield* process.applySettings!({ effort: "max" });
+      expect(sdk.settings).toEqual(["effort max"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("restarts for a new effort the launch env pins, and for a cleared one", () =>
+    Effect.gen(function* () {
+      const { claude } = yield* start();
+      const pinned = yield* start({ env: { ...claude.env, CLAUDE_CODE_EFFORT_LEVEL: "low" } });
+      const failed = yield* Effect.flip(pinned.process.applySettings!({ effort: "max" }));
+      expect(failed.detail).toBe("CLAUDE_CODE_EFFORT_LEVEL in the launch env pins the effort");
+      const set = yield* start({ effort: "high" });
+      const cleared = yield* Effect.flip(set.process.applySettings!({ effort: null }));
+      expect(cleared.detail).toBe("a cleared effort takes a new launch");
+      expect([...pinned.sdk.settings, ...set.sdk.settings]).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("the Claude driver and lost sessions (#14)", () => {
   it.effect("refuses a session with turns whose transcript is missing or empty", () =>
     Effect.gen(function* () {

@@ -1,34 +1,36 @@
 /**
- * Pull request state for the Fleet's badges (#792). A watch refreshes every managed isolated
- * workspace's pull requests from GitHub; a change in what a badge shows is recorded as an event,
- * whose commit sends the Fleet its update.
+ * Pull request state for the Fleet's badges (#792, #807): each isolated workspace's branch, in each
+ * of its checkouts, has at most one pull request, found and kept fresh as t3code does.
  *
- * Only a Thread with an isolated workspace is looked up, by its workspace branch, in each of the
- * workspace's repos. Its shared descendants work in the same workspace, so the badge is the owner's
- * alone: the rootmost Thread of that workspace. A multi-repo workspace's pull requests stay
- * qualified by their repository.
+ * Only a Thread with an isolated workspace is looked up. Its shared descendants work in the same
+ * workspace, so the badge is the owner's alone: the rootmost Thread of that workspace (#792).
  *
- * Storage follows t3code's split (commit 73c1866): the verified association and its last
- * successful state are recorded through a command, as `ThreadPullRequestService.ts:428-476`
- * dispatches `thread.pull-request.sync` and `PullRequestSyncReactor.ts:576-588` dispatches only
- * when a field changed; reads go through a separate short-lived cache (`github.ts`). A failed read
- * records nothing, so a badge keeps its last-known state through an outage, a missing `gh`, or a
- * missing login.
+ * Ported from t3code at commit 73c1866 (MIT, see THIRD_PARTY_NOTICES.md):
+ * - `apps/server/src/orchestration-v2/ThreadPullRequestService.ts` (`synchronize`, `start`,
+ *   `refreshForEvent`): a lookup per branch at start for recently active settled Threads (64, five
+ *   attempts each), on a Thread's own events at once, and each minute for Threads in play; a found
+ *   pull request must be in the project's repository; one merged or closed before the Thread was
+ *   made is not taken; and a result is confirmed against git again before it is saved, with the
+ *   saved state it replaces (`expected`).
+ * - `apps/server/src/orchestration-v2/noPullRequestRechecks.ts`: which branches with no pull request
+ *   a sweep looks up.
+ * - `apps/server/src/orchestration-v2/PullRequestSyncReactor.ts`: when a saved pull request is read
+ *   again (`isDue`, in `pullRequests.ts`), the `missing` set's slow cadence for a host that answered
+ *   not found or cannot be read, a requested refresh past the cadence, a settled Thread's open or
+ *   closed pull request read once, and a write only when a field changed.
  *
- * Deviations from t3code: one watch reads each base repository's open list once per round,
- * instead of a lookup per Thread, and discovers only open pull requests, so a branch name reused
- * for a new workspace never picks up an old merged one. The watch runs in a queue of its own, so a
- * slow `gh` holds back no other effect.
+ * Storage follows t3code's split: the snapshot of each pull request is recorded through a command
+ * and outlives a restart; reads go through the lookup's own cache (`branchPullRequest.ts`). A failed
+ * read records nothing, so a badge keeps its last-known state through an outage, a missing `gh`, a
+ * missing login, or a rate limit, unless git now names another head for the branch.
  *
- * When it reads (#798): the watch wakes each minute and reads only the repositories the adaptive
- * cadence says are due (`intervalOf`, `isDue`). A refresh reads at once, past the cadence and the
- * read cache: a Thread's turn end, a tool call that ran `gh pr` or `git push` (the headless
- * Supervisor's driver events), and a manual `pull-requests.refresh`. As t3code's
- * `ThreadPullRequestService.ts` and `PullRequestSyncReactor.ts` (commit 73c1866, lines 905-972)
- * read a Thread's pull requests when its command or run ends, so does regent, for every Thread in
- * the workspace. A burst of refreshes is one read per repository: each adds its workspace to a set
- * the next refresh effect takes whole, and only one refresh effect waits at a time. The watch and
- * the refreshes share one effect queue, so at most one read of a repository is in flight.
+ * Deviations (ADR-0022): t3code runs discovery and the link sweep as two loops over two records (a
+ * branch's pull request, and a Thread's links); regent has only the branch's, so one sweep applies
+ * `isDue` to a branch that has one and `noPullRequestRechecks` to a branch that has none, and its
+ * read is the branch lookup. regent sweeps whether or not a client is connected, as its Fleet is
+ * read by the TUI, the CLI and the Claude band alike. There are no stacks, watches, tracked
+ * repositories, or links made from a shell command's output: an isolated workspace's checkouts take
+ * the place of tracked repositories, and a turn end refreshes in place of command matching.
  */
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -51,27 +53,30 @@ import {
 } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { TurnEndedEvent } from "../headless/decisions.ts";
-import { isLive, readThread, type ThreadRow } from "../threads/row.ts";
+import { ThreadRenamed, ThreadSettled, ThreadUnarchived } from "../threads/ThreadsModule.ts";
+import { ThreadUnsettled } from "../threads/unsettled.ts";
+import { isInPlay, isLive, isSettled, readThread, type ThreadRow } from "../threads/row.ts";
 import { decodeCheckouts } from "../workspaces/providers.ts";
-import { type CachedReader, cachedReader, type GitHubReader } from "./github.ts";
-import { headIdentity } from "./identity.ts";
+import { WorkspaceReady } from "../workspaces/workspaces.ts";
+import {
+  type BranchPullRequest,
+  type LastKnownHead,
+  lastKnownApplies,
+  makeBranchPullRequestLookup,
+} from "./branchPullRequest.ts";
+import { type GhRunner, isUnavailable, makeGitHubApi } from "./github.ts";
+import { makeNoPullRequestRechecks } from "./noPullRequestRechecks.ts";
 import { PULL_REQUESTS_REFRESH, PullRequestsRefresh } from "./operations.ts";
 import {
-  DISCOVERY_INTERVAL_MS,
-  type GitHubPull,
-  type HeadIdentity,
-  intervalOf,
   isDue,
-  keyOf,
-  PullRequestView,
-  type ReadResult,
-  type RepoId,
-  refreshed,
-  repoKey,
-  semanticallyEqual,
+  isPullRequestUrl,
+  PullRequestState,
+  pullRequestPredatesThread,
+  samePullRequest,
+  snapshotsEqual,
   type StoredPullRequest,
-  toRecheck,
 } from "./pullRequests.ts";
+import { parsePullRequestUrl } from "./remotes.ts";
 import { storedPullRequests } from "./store.ts";
 
 const PULL_REQUESTS_START = "pull-requests.start";
@@ -81,25 +86,36 @@ const PULL_REQUESTS_REFRESH_EFFECT = "pull-requests.refresh";
 
 /** The watch's effect queue: not a Thread's, and not the queue of effects that belong to none. */
 const WATCH_QUEUE = "pull-requests";
-/**
- * How often the watch looks for a repository the cadence says is due: its shortest interval. The
- * read cache keeps a repository's list as long, so a due read just after a refresh costs no call.
- */
-const WATCH_INTERVAL = Duration.seconds(60);
-/** `gh` calls at once. */
-const READ_CONCURRENCY = 2;
+/** t3code's sweep interval. */
+const SWEEP_INTERVAL = Duration.minutes(1);
+const BACKFILL_ATTEMPTS = 5;
+const BACKFILL_THREADS = 64;
+const LOOKUP_CONCURRENCY = 4;
 
 const StoredPullRequestSchema = Schema.Struct({
-  ...PullRequestView.fields,
+  checkout: Schema.String,
   host: Schema.String,
-  closedAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  repo: Schema.String,
+  number: Schema.Number,
+  url: Schema.String,
+  title: Schema.String,
+  state: PullRequestState,
+  updatedAt: Schema.NullOr(Schema.String),
+  closedAt: Schema.NullOr(Schema.String),
+  mergedAt: Schema.NullOr(Schema.String),
+  upstreamRef: Schema.NullOr(Schema.String),
+  headBranch: Schema.String,
+  remoteName: Schema.NullOr(Schema.String),
+  headRemoteUrlKey: Schema.NullOr(Schema.String),
 });
 
-const PullRequestsSynced = eventDefinition("pull-requests.synced", {
+/** One checkout's pull request changed: found, read again, replaced, or gone (`null`). */
+const PullRequestSynced = eventDefinition("pull-requests.synced", {
   payload: Schema.Struct({
     /** The owner of the isolated workspace. */
     threadId: Schema.String,
-    pullRequests: Schema.Array(StoredPullRequestSchema),
+    checkout: Schema.String,
+    pullRequest: Schema.NullOr(StoredPullRequestSchema),
   }),
 });
 
@@ -108,48 +124,92 @@ const PullRequestsStart = commandOperation(PULL_REQUESTS_START, {
   result: NoResult,
 });
 
-/** The watch's report for one workspace: what it found, against the branch it read. */
+/**
+ * The sweep's report for one checkout: what it found against the branch it read, and the snapshot
+ * it read over (`expected`), so a write that raced another is dropped.
+ */
 const PullRequestsSync = commandOperation(PULL_REQUESTS_SYNC, {
   payload: Schema.Struct({
     branch: Schema.String,
-    pullRequests: Schema.Array(StoredPullRequestSchema),
+    checkout: Schema.String,
+    expected: Schema.NullOr(StoredPullRequestSchema),
+    pullRequest: Schema.NullOr(StoredPullRequestSchema),
   }),
   result: NoResult,
 });
 
 export interface PullRequestsModuleOptions {
-  /** Where to read GitHub. Without it, nothing is looked up, as in tests that don't ask. */
-  readonly reader?: GitHubReader;
+  /** How to run `gh`. Without it, nothing is looked up, as in tests that don't ask. */
+  readonly github?: GhRunner;
+  /** The environment `GH_REPO` and `GH_HOST` are read from. Defaults to the Daemon's. */
+  readonly env?: Readonly<Record<string, string | undefined>>;
 }
 
 type Owner = Pick<
   ThreadRow,
-  "thread_id" | "name" | "project" | "workspace_branch" | "workspace_checkouts"
+  | "thread_id"
+  | "name"
+  | "project"
+  | "workspace_branch"
+  | "workspace_checkouts"
+  | "settled_at"
+  | "archived_at"
+  | "created_at"
 >;
 
-/** A read the cadence did not ask for, so a refresh keeps what is stored for its repository. */
-const NOT_READ: ReadResult<never> = { ok: false, reason: "not due" };
+interface Group {
+  readonly key: string;
+  readonly owner: Owner;
+  readonly checkout: string;
+  readonly branch: string;
+}
 
-/**
- * What a round reads: what the cadence says is due, and for a requested round, at once every repo
- * of the workspaces refreshes asked for.
- */
-type Round = "due" | "requested";
+const snapshotOf = (
+  checkout: string,
+  pr: BranchPullRequest,
+  head: LastKnownHead,
+): StoredPullRequest | undefined => {
+  const parsed = parsePullRequestUrl(pr.url);
+  // The link must be the pull request's own page on the host that answered.
+  if (parsed === null || parsed.host !== pr.host || !isPullRequestUrl(pr.url)) return undefined;
+  return {
+    checkout,
+    host: pr.host,
+    repo: `${parsed.owner}/${parsed.name}`,
+    number: pr.number,
+    url: pr.url,
+    title: pr.title,
+    state: pr.state === "open" ? (pr.isDraft ? "draft" : "open") : pr.state,
+    updatedAt: pr.updatedAt,
+    closedAt: pr.closedAt,
+    mergedAt: pr.mergedAt,
+    upstreamRef: head.upstreamRef,
+    headBranch: head.headBranch,
+    remoteName: head.remoteName,
+    headRemoteUrlKey: head.headRemoteUrlKey,
+  };
+};
 
 export const makePullRequestsModule: (options: PullRequestsModuleOptions) => ModuleFactory =
   Effect.fn("PullRequestsModule.makePullRequestsModule")(function* (options) {
     const sql = yield* SqlClient.SqlClient;
     const engine = yield* DaemonEngine;
-    const reader = options.reader === undefined ? undefined : yield* cachedReader(options.reader);
+    const lookup =
+      options.github === undefined
+        ? undefined
+        : yield* makeBranchPullRequestLookup(yield* makeGitHubApi(options.github), options.env);
 
-    // The cadence's memory, which a restart clears: every repository is then due at once.
-    /** When each repository's open list was last read, by `repoKey`. */
-    const lastReadAt = new Map<string, number>();
-    /** When GitHub says each open pull request last changed, by `repoKey` then number. */
-    const updatedAt = new Map<string, ReadonlyMap<number, number>>();
-    // The workspaces a refresh asked for, which the next refresh effect takes whole.
-    const requested = new Set<string>();
-    let requestedAll = false;
+    // The sweep's memory, which a restart clears, as t3code's does.
+    const rechecks = makeNoPullRequestRechecks();
+    /** When the host last answered for each group, by `Group.key`. */
+    const lastSyncedAt = new Map<string, number>();
+    /** Groups the host answered not found for, or cannot read: read on the slow cadence. */
+    const missing = new Set<string>();
+    /** Settled owners the start's backfill still looks up, with the attempts left. */
+    const pendingBackfill = new Map<string, number>();
+    let backfilled = false;
+    /** Owners a Thread event or a refresh asked for, and whether past the read cache. */
+    const requested = new Map<string, boolean>();
 
     const watchEffect = (commandId: string): NewEffect => ({
       id: `effect:pull-requests:watch:${commandId}`,
@@ -166,16 +226,17 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
     });
 
     /**
-     * Asks for a refresh of the workspaces `owners` own, or of every one: a refresh effect,
-     * unless one that has not yet started will take the request with its set.
+     * Asks for a lookup of the workspaces `owners` own, `refresh` past the read cache: a refresh
+     * effect, unless one that has not yet started will take the request with its set. At most one
+     * request waits per owner, as t3code's `queuedThreadRequests`.
      */
     const askRefresh = Effect.fn("PullRequestsModule.askRefresh")(function* (
-      owners: ReadonlyArray<string> | "all",
+      owners: ReadonlyArray<string>,
+      refresh: boolean,
       id: string,
     ) {
-      if (reader === undefined) return [];
-      if (owners === "all") requestedAll = true;
-      else for (const owner of owners) requested.add(owner);
+      if (lookup === undefined || owners.length === 0) return [];
+      for (const owner of owners) requested.set(owner, (requested.get(owner) ?? false) || refresh);
       const waiting = yield* sql<{ readonly effect_id: string }>`
         SELECT effect_id FROM effect_outbox
         WHERE effect_type = ${PULL_REQUESTS_REFRESH_EFFECT} AND status = 'pending'
@@ -203,165 +264,264 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
 
     /** Live, ready isolated workspaces with a branch: the Threads that own them. */
     const owners = sql<Owner>`
-      SELECT thread_id, name, project, workspace_branch, workspace_checkouts FROM threads
+      SELECT thread_id, name, project, workspace_branch, workspace_checkouts, settled_at,
+        archived_at, created_at
+      FROM threads
       WHERE archived_at IS NULL AND workspace_provider IS NOT NULL
         AND workspace_provider != 'shared' AND workspace_state = 'ready'
         AND workspace_branch IS NOT NULL AND workspace_checkouts IS NOT NULL
       ORDER BY created_at, rowid
     `;
 
-    const identitiesOf = (owner: Owner) => {
-      let checkouts: ReadonlyArray<{ readonly path: string }>;
+    /** When each owner last did anything: its latest event, as t3code's `updatedAt`. */
+    const activityOf = (ids: ReadonlyArray<string>) =>
+      (ids.length === 0
+        ? Effect.succeed([] as ReadonlyArray<{ thread_id: string; occurred_at: number }>)
+        : sql<{ readonly thread_id: string; readonly occurred_at: number }>`
+            SELECT thread_id, occurred_at FROM events WHERE sequence IN (
+              SELECT MAX(sequence) FROM events WHERE ${sql.in("thread_id", ids)} GROUP BY thread_id
+            )
+          `
+      ).pipe(Effect.map((rows) => new Map(rows.map((row) => [row.thread_id, row.occurred_at]))));
+
+    const groupsOf = (owner: Owner): ReadonlyArray<Group> => {
       try {
-        checkouts = decodeCheckouts(owner.workspace_checkouts);
+        return decodeCheckouts(owner.workspace_checkouts).map((checkout) => ({
+          key: JSON.stringify([owner.thread_id, checkout.path, owner.workspace_branch]),
+          owner,
+          checkout: checkout.path,
+          branch: owner.workspace_branch!,
+        }));
       } catch {
-        return Effect.succeed([] as ReadonlyArray<HeadIdentity>);
+        return [];
       }
-      return Effect.forEach(checkouts, (checkout) =>
-        headIdentity(checkout.path, owner.workspace_branch!),
-      ).pipe(
-        Effect.map((found) =>
-          found.filter((identity): identity is HeadIdentity => identity !== undefined),
-        ),
-      );
     };
 
-    /**
-     * One round: read the open list of each repository that is due, and in a requested round of
-     * every repository of the workspaces asked for, past the cadence and the cache; then record
-     * each workspace's change. Every workspace on a repository read takes what the read found.
-     */
-    const refresh = Effect.fn("PullRequestsModule.refresh")(function* (
-      github: CachedReader,
-      round: Round,
+    const finishBackfill = (owner: string): undefined => {
+      pendingBackfill.delete(owner);
+    };
+    const failBackfill = (owner: string): undefined => {
+      const remaining = pendingBackfill.get(owner);
+      if (remaining === undefined) return;
+      if (remaining <= 1) pendingBackfill.delete(owner);
+      else pendingBackfill.set(owner, remaining - 1);
+    };
+
+    const dispatchSync = (
+      group: Group,
+      expected: StoredPullRequest | undefined,
+      next: StoredPullRequest | undefined,
+    ) =>
+      engine.dispatch({
+        commandId: `pull-requests:sync:${group.owner.thread_id}:${SecureRandom.uuidV4Unsafe()}`,
+        type: PULL_REQUESTS_SYNC,
+        threadId: group.owner.thread_id,
+        payload: {
+          branch: group.branch,
+          checkout: group.checkout,
+          expected: expected ?? null,
+          pullRequest: next ?? null,
+        },
+      });
+
+    /** One group's lookup and, when it changed anything, its sync. Failures are reported, not raised. */
+    const syncGroup = Effect.fn("PullRequestsModule.syncGroup")(function* (
+      group: Group,
+      stored: StoredPullRequest | undefined,
+      refresh: boolean,
+      scheduled: boolean,
+      now: number,
     ) {
-      // An earlier effect of the same burst took every request: nothing is left to read.
-      if (round === "requested" && !requestedAll && requested.size === 0) return;
+      const owner = group.owner.thread_id;
+      const input = { cwd: group.checkout, branch: group.branch };
+      const read = yield* Effect.result(lookup!.branchPullRequest(input, { refresh }));
+      if (read._tag === "Failure") {
+        const failure = read.failure;
+        if (isUnavailable(failure) || failure.reason === "not-found") {
+          // Asking again next sweep won't change this: it starts the slow cadence.
+          missing.add(group.key);
+          lastSyncedAt.set(group.key, now);
+        }
+        failBackfill(owner);
+        // A last-known result is reused only while git names the same head for the branch.
+        if (stored !== undefined) {
+          const current = yield* lookup!.currentHead(input);
+          if (current !== undefined && !lastKnownApplies(stored, current))
+            yield* dispatchSync(group, stored, undefined);
+        }
+        return failure;
+      }
+      const { pr, head } = read.success;
+      // Recorded as found only when a pull request is kept: one refused below stays on the
+      // no-pull-request budget.
+      const settle = (found: boolean) => {
+        if (scheduled) rechecks.record(group.key, now, found);
+        return finishBackfill(owner);
+      };
+      missing.delete(group.key);
+      lastSyncedAt.set(group.key, now);
+      if (pr !== null) {
+        const project = yield* lookup!.repositoryKey(group.checkout);
+        if (project === null || pr.repositoryKey !== project) return settle(false);
+      }
+      let next = pr === null ? undefined : snapshotOf(group.checkout, pr, head);
+      if (pr !== null && next === undefined) return settle(false);
+      // Only a new association is refused: a workspace keeps a pull request it already saved.
+      if (
+        next !== undefined &&
+        pullRequestPredatesThread(next, group.owner.created_at) &&
+        !samePullRequest(stored, next)
+      )
+        next = undefined;
+      if (snapshotsEqual(stored, next)) return settle(next !== undefined);
+      // A found pull request is confirmed against git as it is now before it is saved.
+      if (pr !== null && next !== undefined) {
+        const current = yield* Effect.result(lookup!.branchPullRequest(input));
+        const project = yield* lookup!.repositoryKey(group.checkout);
+        const confirmed = current._tag === "Success" ? current.success.pr : null;
+        if (
+          confirmed === null ||
+          confirmed.number !== pr.number ||
+          confirmed.url !== pr.url ||
+          confirmed.state !== pr.state ||
+          confirmed.repositoryKey !== pr.repositoryKey ||
+          confirmed.repositoryKey !== project
+        ) {
+          if (scheduled) rechecks.record(group.key, now, false);
+          return failBackfill(owner);
+        }
+      }
+      yield* dispatchSync(group, stored, next);
+      return settle(next !== undefined);
+    });
+
+    /**
+     * One round. A sweep reads each group in play that is due: a saved pull request by `isDue`, a
+     * branch without one by `noPullRequestRechecks`, and the start's backfill at once. A requested
+     * round reads every group of the owners asked for, whatever the cadence says.
+     */
+    const round = Effect.fn("PullRequestsModule.round")(function* (kind: "sweep" | "requested") {
+      if (lookup === undefined) return;
+      if (kind === "requested" && requested.size === 0) return;
       const now = yield* Clock.currentTimeMillis;
       const found = yield* owners;
-      if (found.length === 0) return;
+      const asked = new Map(requested);
+      if (kind === "requested") requested.clear();
       const stored = yield* storedPullRequests(
         sql,
         found.map((owner) => owner.thread_id),
       );
-      const identities = new Map(
-        yield* Effect.forEach(
-          found,
-          (owner) =>
-            identitiesOf(owner).pipe(Effect.map((each) => [owner.thread_id, each] as const)),
-          { concurrency: 4 },
-        ),
-      );
-      // What was asked for, taken only now, so a request that came while the checkouts were read
-      // joins this round's reads instead of queueing another.
-      const scope: "due" | "all" | ReadonlySet<string> =
-        round === "due" ? "due" : requestedAll ? "all" : new Set(requested);
-      if (round === "requested") {
-        requestedAll = false;
-        requested.clear();
-      }
-      // Each base repository, with what each workspace on it asks of the cadence.
-      const bases = new Map<string, RepoId>();
-      const intervals = new Map<string, Array<number | undefined>>();
-      const forced = new Set<string>();
-      const ask = (base: RepoId, interval: number | undefined, owner: string) => {
-        const key = repoKey(base);
-        bases.set(key, { host: base.host, repo: base.repo });
-        intervals.set(key, [...(intervals.get(key) ?? []), interval]);
-        if (scope === "all" || (scope !== "due" && scope.has(owner))) forced.add(key);
-      };
-      for (const owner of found) {
-        const pulls = stored.get(owner.thread_id) ?? [];
-        for (const pull of pulls) {
-          const changed = updatedAt.get(repoKey(pull))?.get(pull.number);
-          ask(pull, intervalOf(pull, changed, now), owner.thread_id);
+      const storedOf = (group: Group) => stored.get(group.owner.thread_id)?.get(group.checkout);
+      const groups = found.flatMap(groupsOf);
+      const ownerIds = new Set(found.map((owner) => owner.thread_id));
+      for (const owner of pendingBackfill.keys())
+        if (!ownerIds.has(owner)) pendingBackfill.delete(owner);
+
+      const reads: Array<{
+        readonly group: Group;
+        readonly refresh: boolean;
+        readonly scheduled: boolean;
+      }> = [];
+      if (kind === "requested") {
+        for (const group of groups) {
+          const refresh = asked.get(group.owner.thread_id);
+          if (refresh !== undefined) reads.push({ group, refresh, scheduled: false });
         }
-        // A workspace with no pull request on a repository yet waits for one there.
-        for (const identity of identities.get(owner.thread_id) ?? []) {
-          const waiting = !pulls.some((pull) => repoKey(pull) === repoKey(identity.base));
-          ask(identity.base, waiting ? DISCOVERY_INTERVAL_MS : undefined, owner.thread_id);
-        }
-      }
-      const toRead = [...bases.keys()].filter(
-        (key) =>
-          forced.has(key) ||
-          isDue({ intervals: intervals.get(key) ?? [], lastReadAt: lastReadAt.get(key), now }),
-      );
-      if (toRead.length === 0) return;
-      for (const key of toRead) lastReadAt.set(key, now);
-      const lists = new Map(
-        yield* Effect.forEach(
-          toRead,
-          (key) =>
-            github
-              .openPulls(bases.get(key)!, forced.has(key))
-              .pipe(Effect.map((list) => [key, list] as const)),
-          { concurrency: READ_CONCURRENCY },
-        ),
-      );
-      for (const [key, list] of lists) {
-        if (!list.ok) continue;
-        updatedAt.set(
-          key,
-          new Map(
-            list.value.flatMap((pull) =>
-              pull.updated_at == null ? [] : [[pull.number, Date.parse(pull.updated_at)] as const],
-            ),
-          ),
-        );
-      }
-      const openLists = (base: RepoId) => lists.get(repoKey(base)) ?? NOT_READ;
-      const failed = [...lists.entries()].filter(([, list]) => !list.ok);
-      if (failed.length > 0) {
-        yield* Effect.logDebug("Could not read pull requests; badges keep their last state", {
-          repos: failed.map(([key, list]) => `${key}: ${list.ok ? "" : list.reason}`),
-        });
-      }
-      for (const owner of found) {
-        const before = stored.get(owner.thread_id) ?? [];
-        const rechecks = new Map<string, ReadResult<GitHubPull>>(
-          yield* Effect.forEach(
-            toRecheck(before, openLists),
-            (pull) =>
-              github
-                .pull({ host: pull.host, repo: pull.repo }, pull.number, forced.has(repoKey(pull)))
-                .pipe(Effect.map((read) => [keyOf(pull), read] as const)),
-            { concurrency: READ_CONCURRENCY },
-          ),
-        );
-        const after = refreshed({
-          stored: before,
-          identities: identities.get(owner.thread_id) ?? [],
-          openLists,
-          rechecked: (pull) => rechecks.get(keyOf(pull)),
-        });
-        // Only a change a badge shows is recorded, so the Fleet hears of nothing else.
-        if (semanticallyEqual(before, after)) continue;
-        yield* engine
-          .dispatch({
-            commandId: `pull-requests:sync:${owner.thread_id}:${SecureRandom.uuidV4Unsafe()}`,
-            type: PULL_REQUESTS_SYNC,
-            threadId: owner.thread_id,
-            payload: { branch: owner.workspace_branch!, pullRequests: after },
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Could not record a workspace's pull requests", {
-                threadId: owner.thread_id,
-                cause: Cause.pretty(cause),
-              }),
-            ),
+      } else {
+        const activity = yield* activityOf([...ownerIds]);
+        const activityAt = (owner: Owner) => activity.get(owner.thread_id) ?? owner.created_at;
+        if (!backfilled) {
+          backfilled = true;
+          // Nothing records a lookup that found no pull request, so every start repeats this.
+          // Only the most recently active settled owners are read; others wait for their events.
+          const candidates = found.filter(
+            (owner) =>
+              isSettled(owner) && groupsOf(owner).some((group) => storedOf(group) === undefined),
           );
+          for (const owner of candidates
+            .toSorted((left, right) => activityAt(right) - activityAt(left))
+            .slice(0, BACKFILL_THREADS))
+            pendingBackfill.set(owner.thread_id, BACKFILL_ATTEMPTS);
+        }
+        const swept = groups.filter(
+          (group) => isInPlay(group.owner) || pendingBackfill.has(group.owner.thread_id),
+        );
+        const scheduled = swept.filter(
+          (group) => storedOf(group) === undefined && !pendingBackfill.has(group.owner.thread_id),
+        );
+        const selected = rechecks.select(
+          now,
+          scheduled.map((group) => ({ key: group.key, activityAtMs: activityAt(group.owner) })),
+        );
+        for (const group of swept) {
+          const snapshot = storedOf(group);
+          const due =
+            pendingBackfill.has(group.owner.thread_id) && snapshot === undefined
+              ? true
+              : snapshot === undefined
+                ? selected.has(group.key)
+                : isDue({
+                    snapshot,
+                    lastSyncedAt: lastSyncedAt.get(group.key),
+                    missing: missing.has(group.key),
+                    now,
+                  });
+          if (due) reads.push({ group, refresh: false, scheduled: snapshot === undefined });
+        }
+        const keys = new Set(groups.map((group) => group.key));
+        rechecks.retain(keys);
+        for (const key of lastSyncedAt.keys()) if (!keys.has(key)) lastSyncedAt.delete(key);
+        for (const key of missing) if (!keys.has(key)) missing.delete(key);
       }
+      if (reads.length === 0) return;
+
+      const failures = yield* Effect.forEach(
+        reads,
+        ({ group, refresh, scheduled }) =>
+          syncGroup(group, storedOf(group), refresh, scheduled, now).pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("Could not refresh a workspace's pull request", {
+                threadId: group.owner.thread_id,
+                checkout: group.checkout,
+                cause: Cause.pretty(cause),
+              }).pipe(Effect.as(undefined)),
+            ),
+          ),
+        { concurrency: LOOKUP_CONCURRENCY },
+      );
+      // One line per reason, as t3code's sweep logs its skips.
+      const skips = new Map<string, number>();
+      for (const failure of failures) {
+        if (failure === undefined) continue;
+        const reason = failure.detail;
+        skips.set(reason, (skips.get(reason) ?? 0) + 1);
+      }
+      for (const [reason, count] of skips)
+        yield* Effect.logWarning("Could not read pull requests; badges keep their last state", {
+          count,
+          reason,
+        });
     });
 
     /** A round that logs its failure: the watch, and each refresh, go on after one. */
-    const refreshOrWarn = (round: Round) =>
-      (reader === undefined ? Effect.void : refresh(reader, round)).pipe(
+    const roundOrWarn = (kind: "sweep" | "requested") =>
+      round(kind).pipe(
         Effect.catchCause((cause) =>
           Effect.logWarning("Could not refresh pull requests", { cause: Cause.pretty(cause) }),
         ),
       );
+
+    /** A Thread event that asks for its workspace's lookup, `refresh` past the read cache. */
+    const onThreadEvent = Effect.fn("onThreadEvent")(function* (
+      threadId: string | undefined,
+      refresh: boolean,
+      id: string,
+    ) {
+      if (lookup === undefined || threadId === undefined) return [];
+      const owner = yield* ownerOf(threadId);
+      if (owner === undefined) return [];
+      return yield* askRefresh([owner], refresh, id);
+    });
 
     return {
       name: "pull-requests",
@@ -386,11 +546,11 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
                 ? row.thread_id === owner
                 : payload.project === undefined || row.project === payload.project,
             );
-            const targets =
-              threadId === undefined && payload.project === undefined
-                ? "all"
-                : chosen.map((row) => row.thread_id);
-            const effects = chosen.length === 0 ? [] : yield* askRefresh(targets, commandId);
+            const effects = yield* askRefresh(
+              chosen.map((row) => row.thread_id),
+              true,
+              commandId,
+            );
             return {
               effects,
               result: {
@@ -403,41 +563,85 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
           Effect.gen(function* () {
             if (threadId === undefined) return {};
             const row = yield* readThread(sql, threadId);
-            // A workspace archived or renamed while the watch read GitHub: the next round reads it.
+            // A workspace archived or renamed while the sweep read GitHub: the next round reads it.
             if (!isLive(row) || row.workspace_branch !== payload.branch) return {};
-            const before = (yield* storedPullRequests(sql, [threadId])).get(threadId) ?? [];
-            if (semanticallyEqual(before, payload.pullRequests)) return {};
+            const checkouts = (() => {
+              try {
+                return decodeCheckouts(row.workspace_checkouts);
+              } catch {
+                return [];
+              }
+            })();
+            if (!checkouts.some((checkout) => checkout.path === payload.checkout)) return {};
+            const before = (yield* storedPullRequests(sql, [threadId]))
+              .get(threadId)
+              ?.get(payload.checkout);
+            const expected = payload.expected ?? undefined;
+            const next = payload.pullRequest ?? undefined;
+            // Another write landed since the sweep read: its answer is stale.
+            if (!snapshotsEqual(before, expected) || snapshotsEqual(before, next)) return {};
             yield* stage([
-              newEvent(PullRequestsSynced, { threadId, pullRequests: payload.pullRequests }),
+              newEvent(PullRequestSynced, {
+                threadId,
+                checkout: payload.checkout,
+                pullRequest: payload.pullRequest,
+              }),
             ]);
             return {};
           }),
         ),
       },
-      // A Thread's turn end refreshes its workspace's pull requests: it may have opened, pushed
-      // to, merged, or closed one, in a harness whose tool calls the Daemon never sees.
       reactions: [
+        // A Thread's turn end reads its workspace's pull requests past the read cache: it may have
+        // opened, pushed to, merged, or closed one, in a harness whose tool calls the Daemon never
+        // sees. t3code reads when a run ends, and when a Thread is unsettled.
         reaction(TurnEndedEvent, (event) =>
+          onThreadEvent(event.threadId, true, `${event.commandId}:${event.sequence}`),
+        ),
+        reaction(ThreadUnsettled, (event) =>
+          onThreadEvent(event.threadId, true, `${event.commandId}:${event.sequence}`),
+        ),
+        // A workspace made or restored, or a Thread unarchived or renamed, is read through the cache.
+        reaction(WorkspaceReady, (event) =>
+          onThreadEvent(event.payload.threadId, false, `${event.commandId}:${event.sequence}`),
+        ),
+        reaction(ThreadUnarchived, (event) =>
+          onThreadEvent(event.threadId, false, `${event.commandId}:${event.sequence}`),
+        ),
+        reaction(ThreadRenamed, (event) =>
+          onThreadEvent(event.threadId, false, `${event.commandId}:${event.sequence}`),
+        ),
+        // Settled owners are not swept, so their open or closed pull requests are read once now.
+        reaction(ThreadSettled, (event) =>
           Effect.gen(function* () {
-            if (reader === undefined || event.threadId === undefined) return [];
-            const owner = yield* ownerOf(event.threadId);
-            if (owner === undefined) return [];
-            return yield* askRefresh([owner], `${event.commandId}:${event.sequence}`);
+            if (lookup === undefined || event.threadId === undefined) return [];
+            const unmerged = [
+              ...((yield* storedPullRequests(sql, [event.threadId]))
+                .get(event.threadId)
+                ?.values() ?? []),
+            ].some((pull) => pull.state !== "merged");
+            return unmerged
+              ? yield* askRefresh([event.threadId], true, `${event.commandId}:${event.sequence}`)
+              : [];
           }),
         ),
       ],
       projectors: [
-        projector(PullRequestsSynced, (event) =>
+        projector(PullRequestSynced, (event) =>
           Effect.gen(function* () {
-            const { threadId, pullRequests } = event.payload;
-            yield* sql`DELETE FROM pull_requests WHERE thread_id = ${threadId}`;
-            for (const pull of pullRequests as ReadonlyArray<StoredPullRequest>) {
-              yield* sql`
-                INSERT INTO pull_requests (thread_id, host, repo, number, state, url, closed_at)
-                VALUES (${threadId}, ${pull.host}, ${pull.repo}, ${pull.number}, ${pull.state},
-                        ${pull.url}, ${pull.closedAt ?? null})
-              `;
-            }
+            const { threadId, checkout, pullRequest: pull } = event.payload;
+            yield* sql`DELETE FROM pull_requests WHERE thread_id = ${threadId} AND checkout = ${checkout}`;
+            if (pull === null) return;
+            yield* sql`
+              INSERT INTO pull_requests (
+                thread_id, checkout, host, repo, number, url, title, state, updated_at, closed_at,
+                merged_at, upstream_ref, head_branch, remote_name, head_remote_url_key
+              ) VALUES (
+                ${threadId}, ${checkout}, ${pull.host}, ${pull.repo}, ${pull.number}, ${pull.url},
+                ${pull.title}, ${pull.state}, ${pull.updatedAt}, ${pull.closedAt}, ${pull.mergedAt},
+                ${pull.upstreamRef}, ${pull.headBranch}, ${pull.remoteName}, ${pull.headRemoteUrlKey}
+              )
+            `;
           }),
         ),
       ],
@@ -445,14 +649,14 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         [PULL_REQUESTS_WATCH_EFFECT]: effect(Schema.Struct({}), {
           processBound: false,
           // A watch that failed would stop for good after its retries: watch on.
-          execute: () => refreshOrWarn("due").pipe(Effect.as(again(WATCH_INTERVAL))),
+          execute: () => roundOrWarn("sweep").pipe(Effect.as(again(SWEEP_INTERVAL))),
         }),
         [PULL_REQUESTS_REFRESH_EFFECT]: effect(Schema.Struct({}), {
           processBound: false,
-          execute: () => refreshOrWarn("requested"),
+          execute: () => roundOrWarn("requested"),
         }),
       },
-      ...(reader === undefined
+      ...(lookup === undefined
         ? {}
         : {
             recover: Effect.suspend(() =>

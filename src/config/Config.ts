@@ -205,6 +205,8 @@ const ProjectFile = Schema.Struct({
     Schema.Struct({
       harness: Schema.optionalKey(BuiltInHarnessName),
       model: Schema.optionalKey(NonEmptyString),
+      /** Checked against the harness of each Thread it reaches (#808). */
+      effort: Schema.optionalKey(NonEmptyString),
       permission_mode: Schema.optionalKey(PermissionMode),
     }),
   ),
@@ -237,6 +239,7 @@ export interface Project {
   readonly defaults: {
     readonly harness: HarnessName | undefined;
     readonly model: string | undefined;
+    readonly effort: string | undefined;
     readonly permissionMode: PermissionMode | undefined;
   };
   /** The role a delegate starts from when it names none, or undefined for `general`. */
@@ -476,6 +479,7 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
     defaults: {
       harness: value.defaults?.harness,
       model: value.defaults?.model,
+      effort: value.defaults?.effort,
       permissionMode: value.defaults?.permission_mode,
     },
     defaultRole: value.default_role,

@@ -272,6 +272,7 @@ export interface LiveFixture {
     defaults: {
       readonly harness: "claude" | "pi" | "codex" | "opencode";
       readonly model?: string;
+      readonly effort?: string;
     },
     parent?: string,
   ) => string;
@@ -566,7 +567,7 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       const root = mkdir(parent, `regent-live-${label}-`);
       NodeFS.writeFileSync(
         NodePath.join(configDir, "projects", `${name}.toml`),
-        `root = "${root}"\nrex_session = "${rexSession}"\n${piShimLaunchEnv("general")}[defaults]\nharness = "${defaults.harness}"\n${defaults.model === undefined ? "" : `model = "${defaults.model}"\n`}`,
+        `root = "${root}"\nrex_session = "${rexSession}"\n${piShimLaunchEnv("general")}[defaults]\nharness = "${defaults.harness}"\n${defaults.model === undefined ? "" : `model = "${defaults.model}"\n`}${defaults.effort === undefined ? "" : `effort = "${defaults.effort}"\n`}`,
       );
       startRex(root);
       return root;

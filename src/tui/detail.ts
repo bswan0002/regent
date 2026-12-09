@@ -129,14 +129,6 @@ const attachOf = (thread: FleetThread): Line => {
 /** The requester as the user reads it: `you` for the human. */
 const requesterOf = (requester: string) => (requester === "human" ? "you" : requester);
 
-/** The spec's `Idle until a Message wakes it.` would be false of a Thread mid-turn. */
-const noRequest = (thread: FleetThread): Line => [
-  seg(
-    thread.turnState === "idle" ? "No Request. Idle until a Message wakes it." : "No Request.",
-    "muted",
-  ),
-];
-
 const itemsOf = (thread: FleetThread, context: DetailContext) =>
   context.attention.filter((each) => each.threadId === thread.id);
 
@@ -146,8 +138,6 @@ const bang = (each: AttentionItemView): Line => [
 ];
 
 const heading = (text: string): Line => [seg(text, "muted", true)];
-
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 /** Each line after a one-space margin; a blank line stays empty. */
 const inPane = (lines: ReadonlyArray<Line>): ReadonlyArray<Line> =>
@@ -259,8 +249,9 @@ const threadPane = (
   const served = thread.servedRequest;
   const request: ReadonlyArray<Line> =
     served === null
-      ? wrap(noRequest(thread), form.request)
+      ? []
       : [
+          ...gap,
           ...wrap(
             [
               ...heading("Request"),
@@ -339,30 +330,32 @@ const threadPane = (
         ];
   return [
     ...wrap(nameLine(thread), 1),
-    ...wrap([seg(joined([thread.role, thread.harness, thread.model]), "muted")], 1),
-    ...wrap([...attachOf(thread), ...(branch === null ? [] : [seg(`  ⎇ ${branch}`, "muted")])], 1),
-    ...pullRequests,
-    ...gap,
-    ...request,
-    ...needs,
-    ...waiting,
-    ...gap,
     ...wrap(
       [
-        ...heading("Undelivered"),
         seg(
-          `  ${plural(thread.inboxCount, "Message")} to it · wake ${thread.wakeBudgetLeft}/${thread.wakeBudget}`,
+          joined([
+            thread.role,
+            thread.harness,
+            thread.model,
+            // Only when set (#808): none is the harness's own default.
+            thread.effort == null ? null : `${thread.effort} effort`,
+          ]),
           "muted",
         ),
       ],
-      2,
+      1,
     ),
+    ...wrap([...attachOf(thread), ...(branch === null ? [] : [seg(`  ⎇ ${branch}`, "muted")])], 1),
+    ...pullRequests,
+    ...request,
+    ...needs,
+    ...waiting,
   ];
 };
 
 /**
  * The pane's lines for the selected row, at most `width - 1` cells each and `height` lines. Too
- * tall as the spec wraps them, they give way as `PaneForm` says, so the count still shows.
+ * tall as the spec wraps them, they give way as `PaneForm` says, so what needs you still shows.
  */
 export const paneLines = (
   selected: FleetSelected,
@@ -398,8 +391,7 @@ export const paneLines = (
 
 /**
  * The strip's lines for the selected row, at most `width - 1` cells each: the name, state, and
- * `role · harness · branch`, then the first item that needs you, or the Request, or why there is
- * none.
+ * `role · harness · branch`, then the first item that needs you, or else the Request, if any.
  */
 export const stripLines = (
   selected: FleetSelected,
@@ -426,7 +418,7 @@ export const stripLines = (
     ];
   }
   const served = thread.servedRequest;
-  if (served === null) return [first, fit(noRequest(thread))];
+  if (served === null) return [first];
   return [
     first,
     fit([

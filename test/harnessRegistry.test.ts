@@ -51,6 +51,8 @@ describe("the built-in harness registry", () => {
         expect(decodes(harness.roleLaunch, { args: ["--verbose"], env: { A: "b" } })).toBe(true);
         expect(decodes(harness.roleLaunch, { args: "--verbose" })).toBe(false);
         expect(typeof harness.doctor.checks).toBe("function");
+        expect(harness.effort.levels === undefined || harness.effort.levels.length > 0).toBe(true);
+        expect(Array.isArray(harness.effort.launchFlags)).toBe(true);
 
         // The driver only starts a process.
         const driver = yield* Effect.promise(() => harness.loadDriver());
@@ -95,6 +97,7 @@ const DEFINITION_KEYS = [
   "attach",
   "contextReinjection",
   "doctor",
+  "effort",
   "enforcesPermissionModes",
   "evidence",
   "loadDriver",
@@ -112,6 +115,7 @@ const CLI_MAIN = NodePath.resolve(import.meta.dirname, "../src/cli/main.ts");
 /** A third harness that no code outside the registry names. */
 const FAKE_HARNESS: HarnessDefinition = {
   name: "fake",
+  effort: { levels: undefined, launchFlags: [] },
   loadDriver: () => Promise.reject(new Error("tests pass the fake driver to the registry")),
   turnLedger: "driver",
   attach: undefined,

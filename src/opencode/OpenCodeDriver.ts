@@ -143,6 +143,13 @@ const asModel = (value: unknown): OpenCodeModel | undefined => {
   return { providerID, id, ...(variant === undefined ? {} : { variant }) };
 };
 
+/** A model with the Thread's effort as its variant (#808), or with none when it has no effort. */
+const withVariant = (model: OpenCodeModel, effort: string | undefined): OpenCodeModel => ({
+  providerID: model.providerID,
+  id: model.id,
+  ...(effort === undefined ? {} : { variant: effort }),
+});
+
 /** A refusal OpenCode answered with holds nothing of the input; no answer leaves it unknown. */
 const toInputError =
   (operation: string) =>
@@ -198,7 +205,6 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
     if (parsed !== undefined && "invalid" in parsed) {
       return yield* new DriverError({ operation: "start", detail: parsed.invalid });
     }
-    const model = parsed;
     const sessionId = spec.sessionRef ?? newSessionId(yield* Clock.currentTimeMillis);
     const adapter = options.adapter ?? {
       command: process.execPath,
@@ -243,6 +249,10 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
     let finalText: string | undefined;
     let interruptRequested = false;
     let reportedModel: string | undefined;
+    /** The model the session runs, without its variant: the one regent set, else the one it reports. */
+    let baseModel: OpenCodeModel | undefined;
+    /** The Thread's effort (#808): the variant regent sets on the session's model. */
+    let effort = spec.effort;
     /** Tool names by call id, from `session.tool.input.started`, for peek. */
     const toolNames = new Map<string, string>();
     /** A TUI shares the process: its approvals and questions are the user's to answer there. */
@@ -262,6 +272,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
     const reportModel = Effect.fn("OpenCodeDriver.reportModel")(function* (value: unknown) {
       const ran = asModel(value);
       if (ran === undefined) return;
+      baseModel = { providerID: ran.providerID, id: ran.id };
       const name = formatOpenCodeModel(ran);
       if (name === reportedModel) return;
       reportedModel = name;
@@ -587,14 +598,36 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
         Effect.andThen(Effect.fail(new DriverError({ operation: "start", detail }))),
       );
 
+    // A session with no model runs the server's default, until a step names the one it ran.
+    const serverDefault = server.request("GET", "/api/model/default").pipe(
+      Effect.map((answer) => {
+        const data = field(answer, "data");
+        return asModel({ providerID: field(data, "providerID"), id: field(data, "modelID") });
+      }),
+      Effect.orElseSucceed((): OpenCodeModel | undefined => undefined),
+    );
+    /** The model regent sets: the Thread's, else (for an effort) the session's or the default. */
+    const startModel = (current: OpenCodeModel | undefined) =>
+      parsed !== undefined || effort === undefined
+        ? Effect.succeed(parsed)
+        : current === undefined
+          ? serverDefault
+          : Effect.succeed<OpenCodeModel | undefined>(current);
+    let setModel: OpenCodeModel | undefined;
+
     const permissions = openCodePermissions(spec.permissionMode);
-    const create = server.request("POST", "/api/session", {
-      id: sessionId,
-      location: { directory: spec.cwd },
-      ...(spec.label === undefined ? {} : { title: `regent ${spec.label}` }),
-      ...(model === undefined ? {} : { model }),
-      permissions,
-    });
+    const create = startModel(undefined).pipe(
+      Effect.flatMap((model) => {
+        setModel = model;
+        return server.request("POST", "/api/session", {
+          id: sessionId,
+          location: { directory: spec.cwd },
+          ...(spec.label === undefined ? {} : { title: `regent ${spec.label}` }),
+          ...(model === undefined ? {} : { model: withVariant(model, effort) }),
+          permissions,
+        });
+      }),
+    );
     const opened: unknown =
       spec.sessionRef === undefined
         ? yield* create.pipe(Effect.mapError(toDriverError("create an OpenCode session")))
@@ -611,15 +644,22 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
                     )
                   : create,
             ),
-            Effect.tap(() =>
-              Effect.all(
-                [
-                  model === undefined
-                    ? Effect.void
-                    : server.request("POST", `${sessionPath}/model`, { model }),
-                  server.request("PATCH", sessionPath, { permissions }),
-                ],
-                { discard: true },
+            Effect.tap((found) =>
+              startModel(asModel(field(field(found, "data"), "model"))).pipe(
+                Effect.flatMap((model) => {
+                  setModel = model;
+                  return Effect.all(
+                    [
+                      model === undefined
+                        ? Effect.void
+                        : server.request("POST", `${sessionPath}/model`, {
+                            model: withVariant(model, effort),
+                          }),
+                      server.request("PATCH", sessionPath, { permissions }),
+                    ],
+                    { discard: true },
+                  );
+                }),
               ),
             ),
             Effect.mapError((error) =>
@@ -628,16 +668,14 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
                 : error,
             ),
           );
-    const sessionModel = field(field(opened, "data"), "model");
-    if (sessionModel !== undefined) yield* reportModel(sessionModel);
-    else {
-      // A session with no model runs the server's default, until a step names the one it ran.
-      const fallback = yield* server
-        .request("GET", "/api/model/default")
-        .pipe(Effect.orElseSucceed((): unknown => undefined));
-      const data = field(fallback, "data");
-      yield* reportModel({ providerID: field(data, "providerID"), id: field(data, "modelID") });
+    if (effort !== undefined && setModel === undefined) {
+      return yield* failStart(
+        `OpenCode reports no default model to run at effort ${effort}: give the Thread a model`,
+      );
     }
+    const sessionModel =
+      setModel ?? asModel(field(field(opened, "data"), "model")) ?? (yield* serverDefault);
+    if (sessionModel !== undefined) yield* reportModel(sessionModel);
 
     // regent's instructions, kept with the session's system prompt.
     yield* server
@@ -706,17 +744,29 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
     const applySettings = Effect.fn("OpenCodeDriver.applySettings")(function* (
       settings: LiveSettings,
     ) {
-      if (settings.model !== undefined) {
-        const next = parseOpenCodeModel(settings.model);
-        if (next === undefined || "invalid" in next) {
+      // The model and its variant go together: the Thread's effort is the model's variant.
+      if (settings.model !== undefined || settings.effort !== undefined) {
+        const next = settings.model === undefined ? baseModel : parseOpenCodeModel(settings.model);
+        if (next !== undefined && "invalid" in next) {
+          return yield* new DriverError({ operation: "set the model", detail: next.invalid });
+        }
+        const model = next ?? (yield* serverDefault);
+        if (model === undefined) {
           return yield* new DriverError({
-            operation: "set the model",
-            detail: next === undefined ? "no model" : next.invalid,
+            operation: "set the effort",
+            detail: "OpenCode reports no model to set the effort on",
           });
         }
+        const nextEffort = settings.effort === undefined ? effort : (settings.effort ?? undefined);
         yield* server
-          .request("POST", `${sessionPath}/model`, { model: next })
-          .pipe(Effect.mapError(toDriverError("set the model")));
+          .request("POST", `${sessionPath}/model`, { model: withVariant(model, nextEffort) })
+          .pipe(
+            Effect.mapError(
+              toDriverError(settings.model === undefined ? "set the effort" : "set the model"),
+            ),
+          );
+        baseModel = model;
+        effort = nextEffort;
       }
       if (settings.permissionMode !== undefined) {
         yield* server

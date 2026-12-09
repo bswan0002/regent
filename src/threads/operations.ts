@@ -33,7 +33,7 @@ export const THREAD_LIST = "thread.list";
 export const FLEET = "fleet";
 export const THREAD_SHOW = "thread.show";
 export const THREAD_RESOLVE = "thread.resolve";
-/** `regent set`: change a Thread's model or permission mode. */
+/** `regent set`: change a Thread's model, effort, or permission mode. */
 export const THREAD_SET = "thread.set";
 /** `regent roles`: the roles a project can use, with where each field came from. */
 export const ROLE_LIST = "role.list";
@@ -74,6 +74,11 @@ const threadViewFields = {
   harness: Schema.String,
   /** Null until the harness reports the default it runs, when nothing named a model (#245). */
   model: Schema.NullOr(Schema.String),
+  /**
+   * In its harness's own words (#808); null: the harness's own default. Optional only because a
+   * busy older Daemon, which a newer CLI keeps using (#210), leaves it out.
+   */
+  effort: Schema.optionalKey(Schema.NullOr(Schema.String)),
   permissionMode: PermissionMode,
   cwd: Schema.String,
   /** The role it was created from, or null for a Thread from before roles. */
@@ -275,6 +280,7 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
     name: Schema.optionalKey(Schema.String),
     harness: Schema.optionalKey(Schema.String),
     model: Schema.optionalKey(Schema.String),
+    effort: Schema.optionalKey(Schema.String),
     permissionMode: Schema.optionalKey(PermissionMode),
     /** The role to start from. Defaults to `general`. */
     role: Schema.optionalKey(Schema.String),
@@ -351,6 +357,7 @@ export type BatchDelegateResult = typeof BatchDelegateResult.Type;
 const DelegateOverrides = Schema.Struct({
   harness: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
+  effort: Schema.optionalKey(Schema.String),
   permissionMode: Schema.optionalKey(PermissionMode),
   layout: Schema.optionalKey(Schema.String),
 });
@@ -444,7 +451,7 @@ const TARGET_KEYS: ReadonlyArray<string> = [
   "reply",
   "parent",
 ];
-const OVERRIDE_KEYS = ["harness", "model", "permission_mode", "layout"] as const;
+const OVERRIDE_KEYS = ["harness", "model", "effort", "permission_mode", "layout"] as const;
 
 /**
  * A target in the agent tool's shape (`regent_delegate`'s arguments, `regent delegate
@@ -521,6 +528,7 @@ const parseTarget = (
       overrides: {
         harness: text(given["harness"]),
         model: text(given["model"]),
+        effort: text(given["effort"]),
         permissionMode: text(given["permission_mode"]),
         layout: text(given["layout"]),
       },
@@ -631,9 +639,10 @@ export const SetResult = Schema.Struct({
   /** What changed, from what. */
   changed: Schema.Array(
     Schema.Struct({
-      setting: Schema.Literals(["model", "permissionMode"]),
+      setting: Schema.Literals(["model", "effort", "permissionMode"]),
       from: Schema.NullOr(Schema.String),
-      to: Schema.String,
+      /** Null: an effort cleared back to the harness's default (#808). */
+      to: Schema.NullOr(Schema.String),
     }),
   ),
   /** Set for a pi Thread's permission mode, which pi records but does not enforce. */
@@ -641,10 +650,12 @@ export const SetResult = Schema.Struct({
 });
 export type SetResult = typeof SetResult.Type;
 
-/** A Thread's model and permission mode, set by the user or any agent (ADR-0020). */
+/** A Thread's model, effort, and permission mode, set by the user or any agent (ADR-0020). */
 export const ThreadSet = commandOperation(THREAD_SET, {
   payload: Schema.Struct({
     model: Schema.optionalKey(Schema.String),
+    /** In the harness's own words (#808); null clears it back to the harness's default. */
+    effort: Schema.optionalKey(Schema.NullOr(Schema.String)),
     permissionMode: Schema.optionalKey(PermissionMode),
     /** An agent's credentials, when an agent asks: the change records its Thread (#765). */
     from: Schema.optionalKey(AgentCredentials),

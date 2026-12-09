@@ -16,7 +16,7 @@ export interface FakeQuery {
   push: (message: unknown) => void;
   interrupts: number;
   closed: boolean;
-  /** What `setModel` and `setPermissionMode` were called with, in order. */
+  /** What `setModel`, `setPermissionMode`, and `applyFlagSettings` were called with, in order. */
   readonly settings: Array<string>;
   /**
    * How `interrupt()` ends the turn: the iterator throws (`throws`), or Claude reports an
@@ -158,6 +158,10 @@ export const makeFakeQuery = (options: { readonly cli?: FakeCli } = {}) => {
       setPermissionMode: (mode: string) => {
         fake.settings.push(`mode ${mode}`);
         return Promise.resolve(undefined);
+      },
+      applyFlagSettings: (settings: { readonly effortLevel?: string | null }) => {
+        fake.settings.push(`effort ${settings.effortLevel}`);
+        return Promise.resolve();
       },
     };
   }) as unknown as typeof sdkQuery;

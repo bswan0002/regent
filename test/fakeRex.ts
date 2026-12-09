@@ -11,6 +11,13 @@ export interface FakeRexClient {
   readonly connection_state?: string;
 }
 
+/** How `block inspect` runs its print command, by `inspectOutput`. */
+const inspectPrint = {
+  now: (print: string) => print,
+  late: (print: string) => `{ sleep 0.3; ${print}; } &`,
+  held: (print: string) => `${print}; sleep 5 &`,
+};
+
 /** Real `rex block inspect --json` also prints the block's API, about 100 KB. */
 const REX_API = { description: "x".repeat(100_000) };
 
@@ -21,6 +28,9 @@ const REX_API = { description: "x".repeat(100_000) };
  * `api call` with `-` records its input, and `session.new_layer` names the new layer `layer:new`.
  * `block call ... process` reports the cwd `cwds` gives the block. `client ls --json` lists
  * `clients`; `new --json` names the new session `session:<label>` and its tab `window:new`.
+ * `inspectOutput` sets when `block inspect` prints a block it places: `late` prints it from a
+ * process left running after `rex` exits, and `held` prints it, then leaves a process holding
+ * stdout open for 5 s.
  */
 export const fakeRex = (
   dir: string,
@@ -29,8 +39,10 @@ export const fakeRex = (
   {
     cwds = {},
     clients = [],
+    inspectOutput = "now",
   }: {
     readonly cwds?: Record<string, string>;
+    readonly inspectOutput?: "now" | "late" | "held";
     /** What `rex client ls --json` lists, as Rex prints each client. */
     readonly clients?: ReadonlyArray<FakeRexClient>;
   } = {},
@@ -43,7 +55,7 @@ export const fakeRex = (
   const inspected = Object.entries(blocks)
     .map(
       ([block, { session, window }]) =>
-        `  ${block}) printf '%s' '${JSON.stringify({ session_id: `session:${session}`, block: { block_id: block, window_id: window }, api: REX_API })}' ;;`,
+        `  ${block}) ${inspectPrint[inspectOutput](`printf '%s' '${JSON.stringify({ session_id: `session:${session}`, block: { block_id: block, window_id: window }, api: REX_API })}'`)} ;;`,
     )
     .join("\n");
   const processes = Object.entries(cwds)

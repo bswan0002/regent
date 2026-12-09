@@ -656,4 +656,87 @@ describe("regent set", () => {
       expect(fixture.fake.processes).toHaveLength(2);
     }).pipe(Effect.scoped),
   );
+
+  it.effect("sets an effort live, and clears it back to the harness's default (#808)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup();
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+      expect(thread.effort).toBeNull();
+      const process = yield* fixture.wake(thread.id);
+      const set = yield* fixture.regent.set(thread.id, { effort: "high" });
+      expect(set).toMatchObject({
+        thread: { effort: "high" },
+        changed: [{ setting: "effort", from: null, to: "high" }],
+      });
+      yield* fixture.drain();
+      expect(process.settings).toEqual([{ effort: "high" }]);
+      expect(yield* fixture.regent.show(thread.id)).toMatchObject({ effort: "high" });
+
+      // Claude cannot clear it live, so the idle process stops and the next launch names none.
+      yield* process.startTurn;
+      yield* process.endTurn("completed", "Done.");
+      yield* process.handled;
+      const cleared = yield* fixture.regent.set(thread.id, { effort: null });
+      expect(cleared).toMatchObject({
+        thread: { effort: null },
+        changed: [{ setting: "effort", from: "high", to: null }],
+      });
+      yield* fixture.drain();
+      yield* process.released;
+      expect(process.settings).toEqual([{ effort: "high" }]);
+      expect(yield* fixture.regent.show(thread.id)).toMatchObject({ effort: null });
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
+      yield* fixture.drain();
+      expect(fixture.fake.latest.spec.effort).toBeUndefined();
+      // Clearing what is already clear changes nothing.
+      expect((yield* fixture.regent.set(thread.id, { effort: null })).changed).toEqual([]);
+
+      const typo = yield* rejected(fixture.regent.set(thread.id, { effort: "hgih" }));
+      expect(typo.error.message).toBe(
+        'The claude harness takes effort low, medium, high, xhigh, or max, not "hgih".',
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("restarts when idle for a cleared effort its driver cannot take live (#808)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup({ harness: "pi", driver: { liveSettings: ["effort"] } });
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+      const first = yield* fixture.wake(thread.id);
+      yield* first.startTurn;
+      yield* first.endTurn("completed", "Done.");
+      yield* first.handled;
+      // A new effort applies live: the process keeps running.
+      yield* fixture.regent.set(thread.id, { effort: "high" });
+      yield* fixture.drain();
+      expect(first.settings).toEqual([{ effort: "high" }]);
+      expect(first.exited).toBe(false);
+      // A cleared one stops the idle process, and the next launch names none.
+      yield* fixture.regent.set(thread.id, { effort: null });
+      yield* fixture.drain();
+      yield* first.released;
+      expect(first.exited).toBe(true);
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
+      yield* fixture.drain();
+      expect(fixture.fake.processes).toHaveLength(2);
+      expect(fixture.fake.latest.spec.effort).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives a driver with no live settings the new effort at its next launch", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setup({ harness: "pi", driver: { noLiveSettings: true } });
+      const thread = (yield* fixture.verbs.human.create({ where: { project: "alpha" } })).thread;
+      const first = yield* fixture.wake(thread.id);
+      yield* first.startTurn;
+      yield* first.endTurn("completed", "Done.");
+      yield* first.handled;
+      yield* fixture.regent.set(thread.id, { effort: "minimal" });
+      yield* fixture.drain();
+      yield* first.released;
+      yield* fixture.verbs.human.send({ to: { ref: thread.id }, body: "Again." });
+      yield* fixture.drain();
+      expect(fixture.fake.latest.spec.effort).toBe("minimal");
+    }).pipe(Effect.scoped),
+  );
 });

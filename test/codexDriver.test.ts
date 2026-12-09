@@ -14,7 +14,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { CODEX_MCP_SERVER } from "../src/codex/CodexDriver.ts";
 import { makeCodexHarness } from "../src/codex/harness.ts";
-import { codexPolicy, parseCodexModel } from "../src/codex/policy.ts";
+import { codexPolicy } from "../src/codex/policy.ts";
 import type { ApprovalAnswer, DriverEvent, StartSpec } from "../src/headless/Driver.ts";
 import { delivering, watchEvents } from "./driverContract.ts";
 import { CODEX_ENV, scriptCodex } from "./scriptedCodex.ts";
@@ -24,7 +24,8 @@ const start = (spec: Partial<StartSpec> = {}) =>
     const codex = yield* scriptCodex;
     const process = yield* codex.start({
       label: "alpha:one",
-      model: "gpt-6-luna@low",
+      model: "gpt-6-luna",
+      effort: "low",
       permissionMode: "auto",
       ...spec,
     });
@@ -140,7 +141,7 @@ describe("the Codex driver", () => {
 
   it.effect("sends no model when the Thread names none, so Codex runs its own (#245)", () =>
     Effect.gen(function* () {
-      const { server, process } = yield* start({ model: undefined });
+      const { server, process } = yield* start({ model: undefined, effort: undefined });
       expect(server.requests("thread/start")[0]).not.toHaveProperty("model");
       yield* withRef(process.prompt(delivering("hello")));
       expect(server.requests("turn/start")[0]).not.toHaveProperty("model");
@@ -153,7 +154,8 @@ describe("the Codex driver", () => {
       const codex = yield* scriptCodex;
       yield* codex.seedSession("thread-old");
       const process = yield* codex.start({
-        model: "gpt-6-luna@low",
+        model: "gpt-6-luna",
+        effort: "low",
         sessionRef: "thread-old",
         mustResume: true,
         permissionMode: "manual",
@@ -820,7 +822,8 @@ describe("the Codex driver with a TUI attached (#60)", () => {
     expect(
       harness.attach!.command({
         cwd: "/work",
-        model: "gpt-6-luna@low",
+        model: "gpt-6-luna",
+        effort: "low",
         permissionMode: "auto",
         sessionRef: "019a-thread",
         launchArgs: ["--enable", "x"],
@@ -975,10 +978,25 @@ describe("Codex permission modes and models", () => {
     expect(codexPolicy("dontAsk").approvalPolicy).toBe("never");
     expect(codexPolicy("bypassPermissions").sandbox).toBe("danger-full-access");
   });
+});
 
-  it("reads an optional effort after @ in the model", () => {
-    expect(parseCodexModel("gpt-6-luna@low")).toEqual({ model: "gpt-6-luna", effort: "low" });
-    expect(parseCodexModel("gpt-6-luna")).toEqual({ model: "gpt-6-luna", effort: undefined });
-    expect(parseCodexModel("gpt-6-luna@")).toEqual({ model: "gpt-6-luna@", effort: undefined });
-  });
+describe("the Codex driver's effort (#808)", () => {
+  it.effect("passes a new effort from `regent set` on the next turn/start", () =>
+    Effect.gen(function* () {
+      const { server, process } = yield* start();
+      yield* process.applySettings!({ effort: "xhigh" });
+      yield* withRef(process.prompt(delivering("hello")));
+      expect(server.requests("turn/start")[0]).toMatchObject({ effort: "xhigh" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a cleared effort or a new model live, so the Supervisor restarts it", () =>
+    Effect.gen(function* () {
+      const { process } = yield* start();
+      const cleared = yield* Effect.flip(process.applySettings!({ effort: null }));
+      expect(cleared.detail).toBe("a cleared effort takes a new launch");
+      const model = yield* Effect.flip(process.applySettings!({ model: "gpt-6", effort: "high" }));
+      expect(model.detail).toBe("model takes a new launch");
+    }).pipe(Effect.scoped),
+  );
 });

@@ -32,7 +32,7 @@ import { scriptOpenCode } from "./scriptedOpenCode.ts";
 const FAKE_DEFAULTS: HarnessFacts = {
   turnStartsOnPrompt: false,
   sharesProcess: false,
-  liveSettings: true,
+  liveSettings: ["model", "effort", "permissionMode"],
   redirectsChildQuestions: true,
   dropsQueuedPromptsOnInterrupt: false,
   promptId: undefined,
@@ -470,10 +470,21 @@ describe.each(ENTRIES)("$name", (entry) => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect(`applies settings to the running process: ${entry.facts.liveSettings}`, () =>
+  it.effect(
+    `has applySettings when it changes a setting live: ${entry.facts.liveSettings.length > 0}`,
+    () =>
+      Effect.gen(function* () {
+        const process = yield* (yield* entry.script).start();
+        expect(process.applySettings !== undefined).toBe(entry.facts.liveSettings.length > 0);
+      }).pipe(Effect.scoped),
+  );
+
+  const clearsLive = entry.facts.liveSettings.includes("clearEffort");
+  it.effect(`clears an effort live: ${clearsLive}`, () =>
     Effect.gen(function* () {
-      const process = yield* (yield* entry.script).start();
-      expect(process.applySettings !== undefined).toBe(entry.facts.liveSettings);
+      const process = yield* (yield* entry.script).start({ effort: "high" });
+      const cleared = yield* Effect.exit(process.applySettings!({ effort: null }));
+      expect(cleared._tag).toBe(clearsLive ? "Success" : "Failure");
     }).pipe(Effect.scoped),
   );
 });

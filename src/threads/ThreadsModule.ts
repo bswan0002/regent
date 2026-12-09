@@ -63,7 +63,7 @@
  * which counts as one more project for #226 and #233. A caller outside any project finds a bare
  * name there first. Deviation: every t3code thread has a project, a folder added in its UI.
  *
- * `regent set` (ticket #12) changes a Thread's model and permission mode. t3code changes them on a
+ * `regent set` (ticket #12) changes a Thread's model, effort (#808), and permission mode. t3code changes them on a
  * live session with the Claude query's `setModel` and `setPermissionMode`
  * (`O2/Adapters/ClaudeAdapterV2.ts:2080-2113`) and pi's `set_model`; regent's decider records
  * them and calls headless's `settingsContribution`, whose effect does the same for Claude.
@@ -143,6 +143,8 @@ import type { PendingWait } from "../waits/operations.ts";
 import { isWaitSender, pendingWaits, waitIdOfSender } from "../waits/waits.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
+import { effortProblem } from "../harness/effort.ts";
+import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import {
   isArchived,
   isInPlay,
@@ -413,6 +415,7 @@ export const ThreadCreated = eventDefinition("thread.created", {
     name: Schema.String,
     harness: Schema.String,
     model: Schema.optionalKey(Schema.String),
+    effort: Schema.optionalKey(Schema.String),
     permissionMode: PermissionMode,
     cwd: Schema.String,
     role: Schema.String,
@@ -431,20 +434,24 @@ export const ThreadCreated = eventDefinition("thread.created", {
   }),
 });
 /** `branch`: the workspace branch's new name, when the rename renames it too (#780). */
-const ThreadRenamed = eventDefinition("thread.renamed", {
+export const ThreadRenamed = eventDefinition("thread.renamed", {
   payload: Schema.Struct({ name: Schema.String, branch: Schema.optionalKey(Schema.String) }),
 });
 /** `regent unarchive` (#566): the Thread is live again. */
-const ThreadUnarchived = eventDefinition("thread.unarchived", { payload: Schema.Struct({}) });
+export const ThreadUnarchived = eventDefinition("thread.unarchived", {
+  payload: Schema.Struct({}),
+});
 /** `regent settle` (#511): the Thread is done for now, and the default views leave it out. */
 export const ThreadSettled = eventDefinition("thread.settled", { payload: Schema.Struct({}) });
 /**
  * `by` is who changed them: `human`, or the changing agent's Thread id (#765, ADR-0020); absent in
+ * events written before. `effort` (#808): null clears it; absent leaves it as it was, as in
  * events written before.
  */
 const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
   payload: Schema.Struct({
     model: Schema.NullOr(Schema.String),
+    effort: Schema.optionalKey(Schema.NullOr(Schema.String)),
     permissionMode: PermissionMode,
     by: Schema.optionalKey(Schema.String),
   }),
@@ -464,6 +471,7 @@ type ViewedRow = Pick<
   | "name"
   | "harness"
   | "model"
+  | "effort"
   | "permission_mode"
   | "cwd"
   | "role"
@@ -539,6 +547,7 @@ const toView = (
   project: row.project,
   harness: row.harness,
   model: row.model,
+  effort: row.effort,
   permissionMode: row.permission_mode,
   cwd: row.cwd,
   role: row.role,
@@ -1033,7 +1042,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       caller !== undefined
         ? elsewhere
           ? "human"
-          : { harness: caller.harness, model: caller.model, permissionMode: caller.permission_mode }
+          : {
+              harness: caller.harness,
+              model: caller.model,
+              effort: caller.effort,
+              permissionMode: caller.permission_mode,
+            }
         : hook?.cap !== undefined
           ? { hook: hook.name, permissionMode: hook.cap }
           : "human";
@@ -1048,7 +1062,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     });
     if ("refused" in resolved) return yield* reject(resolved.refused);
     const { role } = resolved;
-    const { harness, model, permissionMode } = role;
+    const { harness, model, effort, permissionMode } = role;
     const live = yield* liveInProject(home.name);
     const taken = new Set(live.map((row) => row.name));
     let name = input.name;
@@ -1073,6 +1087,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       name,
       harness,
       ...(model === undefined ? {} : { model }),
+      ...(effort === undefined ? {} : { effort }),
       permissionMode,
       // A child works in its parent's workspace (a shared workspace, #44, story 108).
       cwd: parent?.cwd ?? home.directory,
@@ -1100,6 +1115,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       name: created.name,
       harness: created.harness,
       model: created.model ?? null,
+      effort: created.effort ?? null,
       permission_mode: created.permissionMode,
       cwd: created.cwd,
       role: created.role,
@@ -1433,6 +1449,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             overrides: {
               harness: payload.harness,
               model: payload.model,
+              effort: payload.effort,
               permissionMode: payload.permissionMode,
               isolation: payload.isolation,
             },
@@ -1994,8 +2011,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const { commandId, threadId, payload } = sent;
           const { settings } = yield* loadValidConfig;
           if (threadId === undefined) return yield* reject("Set needs a Thread.");
-          if (payload.model === undefined && payload.permissionMode === undefined) {
-            return yield* reject("Nothing to set. Pass --model, --permission-mode, or both.");
+          if (
+            payload.model === undefined &&
+            payload.effort === undefined &&
+            payload.permissionMode === undefined
+          ) {
+            return yield* reject(
+              "Nothing to set. Pass --model, --effort, --clear-effort, or --permission-mode.",
+            );
           }
           if (payload.model !== undefined && payload.model.trim() === "") {
             return yield* reject("The model cannot be empty.");
@@ -2009,14 +2032,27 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               `Thread ${qualifiedName(row)} (${row.thread_id}) is archived, so its settings cannot change.`,
             );
           }
+          const definition = harnesses.get(row.harness);
+          if (typeof payload.effort === "string") {
+            const refusal = effortProblem(
+              definition,
+              payload.effort,
+              roleLaunchSettings(row.launch).args,
+            );
+            if (refusal !== undefined) return yield* reject(refusal);
+          }
           const newModel =
             payload.model === undefined || payload.model === row.model ? undefined : payload.model;
           const model = newModel ?? row.model;
+          // Null clears it (#808): `none` is a real Codex level, so it cannot mean "clear".
+          const effortChanged = payload.effort !== undefined && payload.effort !== row.effort;
+          const effort = effortChanged ? payload.effort! : row.effort;
           const permissionMode = payload.permissionMode ?? row.permission_mode;
           const changed: Array<SetResult["changed"][number]> = [];
           if (newModel !== undefined) {
             changed.push({ setting: "model", from: row.model, to: newModel });
           }
+          if (effortChanged) changed.push({ setting: "effort", from: row.effort, to: effort });
           if (permissionMode !== row.permission_mode) {
             changed.push({
               setting: "permissionMode",
@@ -2024,11 +2060,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               to: permissionMode,
             });
           }
-          const updated = { ...row, model, permission_mode: permissionMode };
+          const updated = { ...row, model, effort, permission_mode: permissionMode };
           // A harness with no permission prompts only records a new mode, so it never restarts.
-          const enforces = harnesses.get(row.harness)?.enforcesPermissionModes !== false;
+          const enforces = definition?.enforcesPermissionModes !== false;
           const live = {
             ...(newModel === undefined ? {} : { model: newModel }),
+            ...(effortChanged ? { effort } : {}),
             ...(permissionMode === row.permission_mode || !enforces ? {} : { permissionMode }),
           };
           const view = yield* viewOf(updated, settings);
@@ -2038,6 +2075,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               : [
                   newEvent(ThreadSettingsChanged, {
                     model,
+                    effort,
                     permissionMode,
                     by: actorOf(sent, caller),
                   }),
@@ -2395,12 +2433,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const created = event.payload;
           yield* sql`
               INSERT INTO threads (
-                thread_id, project, name, harness, model, permission_mode, cwd, created_at,
+                thread_id, project, name, harness, model, effort, permission_mode, cwd, created_at,
                 role, layout, launch, role_instructions, creator, parent, workspace_provider,
                 workspace_branch, workspace_branch_made, workspace_state, workspace_checkouts
               ) VALUES (
                 ${created.threadId}, ${created.project}, ${created.name}, ${created.harness},
-                ${created.model ?? null}, ${created.permissionMode}, ${created.cwd}, ${event.occurredAt},
+                ${created.model ?? null}, ${created.effort ?? null}, ${created.permissionMode},
+                ${created.cwd}, ${event.occurredAt},
                 ${created.role}, ${layoutJson(created.layout)},
                 ${created.launch === undefined ? null : yield* encodeJson(created.launch)},
                 ${created.instructions ?? null}, ${created.creator},
@@ -2429,7 +2468,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       projector(ThreadSettingsChanged, (event) => {
         const p = event.payload;
         return sql`
-            UPDATE threads SET model = ${p.model}, permission_mode = ${p.permissionMode}
+            UPDATE threads SET model = ${p.model}, permission_mode = ${p.permissionMode},
+              effort = CASE WHEN ${p.effort === undefined ? 0 : 1} THEN ${p.effort ?? null} ELSE effort END
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid);
       }),

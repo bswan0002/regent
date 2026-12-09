@@ -27,6 +27,11 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
   const newSessionFile = options.newSessionFile ?? newPiSessionFile;
   return {
     name: "pi",
+    // pi's thinking levels, passed as `--thinking`, which beats a `provider/id:level` model suffix.
+    effort: {
+      levels: ["off", "minimal", "low", "medium", "high", "xhigh", "max"],
+      launchFlags: ["--thinking"],
+    },
     loadDriver: () => import("./PiDriver.ts").then((module) => module.makePiDriver()),
     // RPC events report every turn.
     turnLedger: "driver",
@@ -40,6 +45,7 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
         args: buildPiAttachLaunch({
           sessionPath: spec.sessionRef,
           model: spec.model,
+          effort: spec.effort,
           launchArgs: spec.launchArgs,
           ...(extensionPath === undefined ? {} : { extensionPath }),
         }),

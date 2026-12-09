@@ -1152,6 +1152,58 @@ const pullRequestsClosedAt = Effect.gen(function* () {
   `;
 });
 
+/**
+ * A pull request per checkout of an isolated workspace (#807), as t3code keeps one per branch: its
+ * last snapshot, and the head it was read against. The old rows, one per open pull request a
+ * repository's list showed, have no checkout; the start's lookups find them again, merged and
+ * closed ones too.
+ */
+const pullRequestsPerCheckout = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`DROP TABLE pull_requests`;
+  yield* sql`
+    CREATE TABLE pull_requests (
+      thread_id TEXT NOT NULL,
+      checkout TEXT NOT NULL,
+      host TEXT NOT NULL,
+      repo TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      url TEXT NOT NULL,
+      title TEXT NOT NULL,
+      state TEXT NOT NULL CHECK (state IN ('open', 'draft', 'merged', 'closed')),
+      updated_at TEXT,
+      closed_at TEXT,
+      merged_at TEXT,
+      upstream_ref TEXT,
+      head_branch TEXT NOT NULL,
+      remote_name TEXT,
+      head_remote_url_key TEXT,
+      PRIMARY KEY (thread_id, checkout)
+    )
+  `;
+});
+
+/**
+ * A Thread's effort (#808): its own field beside the model. A Codex Thread's model carried it after
+ * the last `@` (`gpt-6-luna@low`), which is split off. A leading or trailing `@` named no effort
+ * under that rule, so such a model stays as it is.
+ */
+const threadEffort = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads ADD COLUMN effort TEXT`;
+  const suffixed = yield* sql<{ readonly thread_id: string; readonly model: string }>`
+    SELECT thread_id, model FROM threads WHERE harness = 'codex' AND instr(model, '@') > 0
+  `;
+  for (const { thread_id, model } of suffixed) {
+    const at = model.lastIndexOf("@");
+    if (at <= 0 || at === model.length - 1) continue;
+    yield* sql`
+      UPDATE threads SET model = ${model.slice(0, at)}, effort = ${model.slice(at + 1)}
+      WHERE thread_id = ${thread_id}
+    `;
+  }
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1198,4 +1250,6 @@ export const migrations = {
   "43_attachments_show_in_apps": attachmentsShowInApps,
   "44_pull_requests": pullRequests,
   "45_pull_requests_closed_at": pullRequestsClosedAt,
+  "46_pull_requests_per_checkout": pullRequestsPerCheckout,
+  "47_thread_effort": threadEffort,
 };

@@ -14,7 +14,6 @@
  */
 import type { AttachSpec } from "../harness/HarnessDefinition.ts";
 import { makeRoleLaunch } from "../harness/roleLaunch.ts";
-import { parseCodexModel } from "./policy.ts";
 
 export const CODEX_ROLE_LAUNCH = makeRoleLaunch({
   harness: "codex",
@@ -64,7 +63,7 @@ export const buildAttachArgs = (spec: AttachSpec): ReadonlyArray<string> => {
   if (spec.endpoint === undefined) {
     throw new Error("A Codex TUI needs the app-server's endpoint to join.");
   }
-  const { model, effort } = parseCodexModel(spec.model);
+  const { model, effort } = spec;
   return [
     "resume",
     spec.sessionRef,

@@ -1,6 +1,7 @@
 /**
  * How a regent permission mode maps to an OpenCode session's permission rules (ADR-0022), and how
- * an OpenCode Thread's model names OpenCode's `provider/model#variant`.
+ * an OpenCode Thread's model names OpenCode's `provider/model`. The Thread's effort (#808) is the
+ * model's variant.
  *
  * Follows t3code's `sessionRules` (`packages/provider-opencode/src/server/v2/adapter.ts:500-545`,
  * commit 73c1866): rules are `{ action, resource, effect }`, the last matching rule wins, `shell`,
@@ -65,32 +66,23 @@ export interface OpenCodeModel {
 }
 
 /**
- * An OpenCode Thread's model, as OpenCode's own CLI writes it: `provider/model`, with an optional
- * reasoning variant after `#` (`openai/gpt-6-luna#high`). Undefined: OpenCode's server default
- * (#245). A model with no provider is not one OpenCode can run.
+ * An OpenCode Thread's model, as OpenCode's own CLI writes it: `provider/model`. Undefined:
+ * OpenCode's server default (#245). A model with no provider is not one OpenCode can run. The
+ * reasoning variant is the Thread's effort, not part of its model.
  */
 export const parseOpenCodeModel = (
   model: string | undefined,
 ): OpenCodeModel | undefined | { readonly invalid: string } => {
   if (model === undefined) return undefined;
-  const hash = model.lastIndexOf("#");
-  const name = hash === -1 ? model : model.slice(0, hash);
-  const variant = hash === -1 ? undefined : model.slice(hash + 1);
-  const slash = name.indexOf("/");
-  if (slash <= 0 || slash === name.length - 1 || variant === "") {
+  const slash = model.indexOf("/");
+  if (slash <= 0 || slash === model.length - 1) {
     return {
-      invalid: `OpenCode names a model provider/model, with an optional #variant (openai/gpt-6-luna#high); got ${JSON.stringify(model)}`,
+      invalid: `OpenCode names a model provider/model (openai/gpt-6-luna); got ${JSON.stringify(model)}`,
     };
   }
-  return {
-    providerID: name.slice(0, slash),
-    id: name.slice(slash + 1),
-    ...(variant === undefined ? {} : { variant }),
-  };
+  return { providerID: model.slice(0, slash), id: model.slice(slash + 1) };
 };
 
-/** A model OpenCode reports, as regent records it: the variant only when it is not the default. */
+/** A model OpenCode reports, as regent records it: `provider/model`, its variant left to the effort. */
 export const formatOpenCodeModel = (model: OpenCodeModel): string =>
-  `${model.providerID}/${model.id}${
-    model.variant === undefined || model.variant === "default" ? "" : `#${model.variant}`
-  }`;
+  `${model.providerID}/${model.id}`;

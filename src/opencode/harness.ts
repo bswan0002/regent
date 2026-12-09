@@ -46,7 +46,7 @@ export const makeOpenCodeHarness = (options: OpenCodeHarnessOptions = {}): Harne
     // Each mode maps to the session's permission rules (`./policy.ts`).
     enforcesPermissionModes: true,
     steersWhileAttached: true,
-    // OpenCode's own subagents run through its `task` tool.
+    // OpenCode's own subagents run through its `subagent` tool.
     subagentTool: OPENCODE_SUBAGENT_TOOL,
     // The driver sends regent's context back with the next prompt after a compaction.
     contextReinjection: "driver",
@@ -57,6 +57,9 @@ export const makeOpenCodeHarness = (options: OpenCodeHarnessOptions = {}): Harne
       marks: ["REGENT_OPENCODE_SESSION", "OPENCODE_TERMINAL"],
     },
     roleLaunch: OPENCODE_ROLE_LAUNCH,
+    // The effort is the session model's variant, which differs by model, so any level passes
+    // through. The session holds it, so an attached TUI runs at it with no flag of its own.
+    effort: { levels: undefined, launchFlags: [] },
     // OpenCode keeps its credentials in its data directory, which attached and headless share.
     account: (launch) =>
       `opencode:${normalizeDirectory(

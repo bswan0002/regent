@@ -49,6 +49,9 @@
  *   are cancelled and reported, as the pi driver cancels extension dialogs.
  * - regent's instructions go as `developerInstructions`, which persist with the thread, in
  *   place of t3code's per-turn `additionalContext`.
+ * - The Thread's effort (#808) goes as `model_reasoning_effort` on start and resume and `effort`
+ *   on every `turn/start`, as t3code's does; `regent set` changes it from the next turn, and a
+ *   cleared one restarts the app-server when idle.
  */
 import type * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -69,6 +72,7 @@ import {
   type HeadlessDriver,
   type HeadlessProcess,
   InputRefused,
+  notLive,
   type ProcessExit,
   type PromptInput,
   SessionLost,
@@ -92,7 +96,7 @@ import {
 } from "./failure.ts";
 import { CODEX_HARNESS } from "./harness.ts";
 import { buildAppServerArgs } from "./launch.ts";
-import { codexPolicy, parseCodexModel } from "./policy.ts";
+import { codexPolicy } from "./policy.ts";
 
 /** The name of regent's MCP server in the thread's config. */
 export const CODEX_MCP_SERVER = "regent";
@@ -333,7 +337,10 @@ const threadConfig = (
 
 export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDriver => ({
   start: Effect.fn("CodexDriver.start")(function* (spec) {
-    const { model, effort } = parseCodexModel(spec.model);
+    const model = spec.model;
+    // Codex keeps the model with a thread but not the effort (Codex spike, Q2 #5), so it goes on
+    // every start, resume, and turn. A new one from `regent set` applies from the next turn (#808).
+    let effort = spec.effort;
     const policy = codexPolicy(spec.permissionMode);
     const adapter = options.adapter ?? {
       command: process.execPath,
@@ -948,6 +955,14 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           // The TUI left: what it never answered goes to the user through regent, as headless.
           const unannounced = [...waiting.values()].filter((entry) => !entry.announced);
           return Effect.forEach(unannounced, (entry) => entry.goHeadless, { discard: true });
+        }),
+      // Only a new effort, on the next `turn/start`: a cleared one needs a resume that names none.
+      applySettings: (settings) =>
+        Effect.suspend(() => {
+          const problem = notLive(settings, ["effort"]);
+          if (problem !== undefined) return Effect.fail(problem);
+          if (typeof settings.effort === "string") effort = settings.effort;
+          return Effect.void;
         }),
       // Background terminals, and input in Codex's queue, whoever queued it.
       pendingWork: Effect.gen(function* () {

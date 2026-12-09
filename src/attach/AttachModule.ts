@@ -148,6 +148,7 @@ import { WorkspaceFailed, WorkspaceReady } from "../workspaces/workspaces.ts";
 import { resolveLaunchCommand } from "../harness/executable.ts";
 import { threadEnv } from "../headless/launchEnv.ts";
 import { threadLaunchSettings } from "../roles/Roles.ts";
+import { withAttachEffort } from "../harness/effort.ts";
 import { isSameProcess } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { PINNED_BUILD } from "../protocol.ts";
@@ -1344,6 +1345,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           const launch = attach?.command({
             cwd: thread.cwd,
             model: thread.model ?? undefined,
+            ...(thread.effort === null ? {} : { effort: thread.effort }),
             permissionMode: thread.permission_mode,
             sessionRef: thread.session_ref!,
             ...(newSession ? { newSession } : {}),
@@ -1818,8 +1820,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
       [ATTACH_LAUNCH_ENV]: query(AttachLaunchEnv, ({ threadId, attachId, token }) =>
         Effect.gen(function* () {
           const { row } = yield* wrapperAttachment(threadId, { attachId, token });
-          const role = threadLaunchSettings(options, (yield* threadById(row.thread_id))!);
-          return { env: threadEnv(role.env), roleNames: Object.keys(role.env) };
+          const thread = (yield* threadById(row.thread_id))!;
+          const role = threadLaunchSettings(options, thread);
+          // The Thread's effort, for a harness whose TUI takes it from its env, beats the role's (#808).
+          const env = withAttachEffort(
+            options.harnesses.get(thread.harness),
+            thread.effort,
+            role.env,
+          );
+          return { env: threadEnv(env), roleNames: Object.keys(env) };
         }),
       ),
       [ATTACH_DRY_RUN]: query(AttachDryRun, ({ threadId, ...payload }, { hook }) =>

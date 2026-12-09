@@ -15,7 +15,7 @@ import { makeHeadlessModule } from "../headless/HeadlessModule.ts";
 import { type HookRunner, processHookRunner } from "../hooks/HookRunner.ts";
 import { makeHooksModule } from "../hooks/HooksModule.ts";
 import { makeProjectsModule } from "../projects/ProjectsModule.ts";
-import { type GitHubReader, ghReader } from "../pullRequests/github.ts";
+import { type GhRunner, ghRunner } from "../pullRequests/github.ts";
 import { makePullRequestsModule } from "../pullRequests/PullRequestsModule.ts";
 import { makeRequestsModule } from "../requests/RequestsModule.ts";
 import { makeThreadsModule } from "../threads/ThreadsModule.ts";
@@ -39,7 +39,7 @@ export interface DaemonPorts {
   /** The workspace command timeout and extra command environment. */
   readonly workspaces?: Omit<WorkspacesModuleOptions, "configDir">;
   /** Where pull request badges read GitHub (#792). Without it, the Daemon reads nothing there. */
-  readonly github?: GitHubReader;
+  readonly github?: GhRunner;
 }
 
 /** The daemon's modules by name, in the order the engine runs them. */
@@ -83,7 +83,7 @@ export const composeDaemon = (ports: DaemonPorts): DaemonModuleSet => {
     waits: makeWaitsModule({ configDir, harnesses, runner: ports.waits }),
     projects: makeProjectsModule({ configDir }),
     pullRequests: makePullRequestsModule(
-      ports.github === undefined ? {} : { reader: ports.github },
+      ports.github === undefined ? {} : { github: ports.github },
     ),
   };
 };
@@ -115,5 +115,5 @@ export const productionPorts = async (configDir: string): Promise<DaemonPorts> =
   hooks: processHookRunner,
   waits: makeProcessWaitRunner(),
   // A test Daemon never reads GitHub: its tests give it a fake `gh` instead.
-  ...(testRunnerPid(process.env) === undefined ? { github: ghReader() } : {}),
+  ...(testRunnerPid(process.env) === undefined ? { github: ghRunner() } : {}),
 });

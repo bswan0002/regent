@@ -586,7 +586,8 @@ describe("the Wake budget and parents", () => {
           where: { project: "alpha" },
           name: "lead",
           harness: "codex",
-          model: "gpt-6-luna@low",
+          model: "gpt-6-luna",
+          effort: "low",
         })).thread;
         const parent = yield* fixture.world.wake(codex, thread.id);
         const link = yield* fixture.world.linkOf(parent);

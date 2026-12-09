@@ -27,7 +27,8 @@ const start = (spec: Partial<StartSpec> = {}) =>
     const opencode = yield* scriptOpenCode;
     const process = yield* opencode.start({
       label: "alpha:one",
-      model: "openai/gpt-6-luna#high",
+      model: "openai/gpt-6-luna",
+      effort: "high",
       permissionMode: "auto",
       ...spec,
     });
@@ -172,7 +173,7 @@ describe("the OpenCode driver", () => {
       const { server, events } = yield* start();
       expect(yield* events.next("model-reported")).toEqual({
         type: "model-reported",
-        model: "openai/gpt-6-luna#high",
+        model: "openai/gpt-6-luna",
       });
       yield* server.emitSession("session.step.started", {
         model: { providerID: "openai", id: "gpt-6-luna", variant: "high" },
@@ -278,13 +279,49 @@ describe("the OpenCode driver", () => {
       const { server, process } = yield* start();
       yield* process.applySettings!({ model: "openai/gpt-6-sol", permissionMode: "manual" });
       expect(server.requests("POST /api/session/:id/model").at(-1)?.body).toEqual({
-        model: { providerID: "openai", id: "gpt-6-sol" },
+        model: { providerID: "openai", id: "gpt-6-sol", variant: "high" },
       });
       expect(server.requests("PATCH /api/session/:id").at(-1)?.body).toEqual({
         permissions: openCodePermissions("manual"),
       });
       expect(yield* Effect.flip(process.applySettings!({ model: "gpt-6-sol" }))).toMatchObject({
         _tag: "DriverError",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sets and clears the effort as the session model's variant", () =>
+    Effect.gen(function* () {
+      const { server, process } = yield* start();
+      const modelSent = () => server.requests("POST /api/session/:id/model").at(-1)?.body;
+      // A new model keeps the Thread's effort.
+      yield* process.applySettings!({ model: "openai/gpt-6-sol" });
+      expect(modelSent()).toEqual({
+        model: { providerID: "openai", id: "gpt-6-sol", variant: "high" },
+      });
+      // A new effort keeps the model.
+      yield* process.applySettings!({ effort: "low" });
+      expect(modelSent()).toEqual({
+        model: { providerID: "openai", id: "gpt-6-sol", variant: "low" },
+      });
+      yield* process.applySettings!({ effort: null });
+      expect(modelSent()).toEqual({ model: { providerID: "openai", id: "gpt-6-sol" } });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs an effort with no model on the server's default model", () =>
+    Effect.gen(function* () {
+      const opencode = yield* scriptOpenCode;
+      yield* opencode.defaultModel("openai/gpt-6-luna");
+      const process = yield* opencode.start({ model: undefined, effort: "high" });
+      expect(opencode.server.requests("POST /api/session")[0]?.body?.["model"]).toEqual({
+        providerID: "openai",
+        id: "gpt-6-luna",
+        variant: "high",
+      });
+      yield* process.applySettings!({ effort: "minimal" });
+      expect(opencode.server.requests("POST /api/session/:id/model").at(-1)?.body).toEqual({
+        model: { providerID: "openai", id: "gpt-6-luna", variant: "minimal" },
       });
     }).pipe(Effect.scoped),
   );
@@ -463,26 +500,21 @@ describe("the OpenCode driver", () => {
 });
 
 describe("OpenCode's names", () => {
-  it("parses provider/model#variant, and names a model as OpenCode reports it", () => {
+  it("parses provider/model, and names a model as OpenCode reports it", () => {
     expect(parseOpenCodeModel(undefined)).toBeUndefined();
     expect(parseOpenCodeModel("openai/gpt-6-luna")).toEqual({
       providerID: "openai",
       id: "gpt-6-luna",
     });
-    expect(parseOpenCodeModel("openrouter/meta/llama-5#high")).toEqual({
+    expect(parseOpenCodeModel("openrouter/meta/llama-5")).toEqual({
       providerID: "openrouter",
       id: "meta/llama-5",
-      variant: "high",
     });
-    for (const bad of ["gpt-6-luna", "/x", "openai/", "openai/x#"]) {
+    for (const bad of ["gpt-6-luna", "/x", "openai/"]) {
       expect(parseOpenCodeModel(bad)).toHaveProperty("invalid");
     }
-    expect(formatOpenCodeModel({ providerID: "openai", id: "x", variant: "default" })).toBe(
-      "openai/x",
-    );
-    expect(formatOpenCodeModel({ providerID: "openai", id: "x", variant: "low" })).toBe(
-      "openai/x#low",
-    );
+    // The variant is the Thread's effort, not part of its model.
+    expect(formatOpenCodeModel({ providerID: "openai", id: "x", variant: "low" })).toBe("openai/x");
   });
 
   it("gives each permission mode its rules, with regent's tools allowed last", () => {

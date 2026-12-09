@@ -58,6 +58,7 @@ import {
   ThreadShow,
   type ThreadView,
   type TurnView,
+  type SetResult,
   WakePolicy,
 } from "../threads/operations.ts";
 import type { FailureClass, FailureView } from "../headless/turnFailure.ts";
@@ -72,9 +73,11 @@ import {
 import { type LayoutFailed, layoutNamesIn, type RexTooOld } from "../attach/Layout.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import { attachHere } from "../attach/wrapper.ts";
-import { BUILT_IN_HARNESS_NAMES } from "../harness/builtIn.ts";
+import { BUILT_IN_HARNESS_NAMES, BUILT_IN_HARNESSES } from "../harness/builtIn.ts";
+import { effortLevelsHelp } from "../harness/effort.ts";
 import {
   modeLabel,
+  effortLabel,
   modelLabel,
   NO_PROJECT,
   PermissionMode,
@@ -211,6 +214,20 @@ class UnknownLayout extends Schema.TaggedError<UnknownLayout>()("UnknownLayout",
     return `No layout is named "${this.layout}". The layouts are ${this.names.join(", ")}; config.toml's [layouts] names more.`;
   }
 }
+
+/** `regent set` with both `--effort` and `--clear-effort`. */
+class EffortConflict extends Schema.TaggedError<EffortConflict>()("EffortConflict", {}) {
+  override get message(): string {
+    return "Pass --effort or --clear-effort, not both.";
+  }
+}
+
+const refuseEffortConflict = (conflict: boolean): Effect.Effect<void, EffortConflict> =>
+  conflict ? Effect.fail(new EffortConflict()) : Effect.void;
+
+/** A Thread's effort as a confirmation shows it: only when it has one (#808). */
+const effortPart = (effort: string | null | undefined) =>
+  effort == null ? "" : `, effort ${effort}`;
 
 /** `--dry-run` with `--here`, which opens no layout. */
 class DryRunWithHere extends Schema.TaggedError<DryRunWithHere>()("DryRunWithHere", {}) {
@@ -595,6 +612,12 @@ const newCommand = Command.make("new", {
     ),
     Flag.optional,
   ),
+  effort: Flag.String("effort").pipe(
+    Flag.withDescription(
+      `Effort, in the harness's own words: ${effortLevelsHelp(BUILT_IN_HARNESSES)}. Defaults to the role's, else, from an agent's shell in its own project on the same harness, the agent's, else the project's defaults.effort, else the harness's own.`,
+    ),
+    Flag.optional,
+  ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
     Flag.withDescription(
       "Permission mode. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's, else auto.",
@@ -648,6 +671,7 @@ const newCommand = Command.make("new", {
               name: Option.getOrUndefined(flags.name),
               harness: Option.getOrUndefined(flags.harness),
               model: Option.getOrUndefined(flags.model),
+              effort: Option.getOrUndefined(flags.effort),
               permissionMode: Option.getOrUndefined(flags.permissionMode),
               role: Option.getOrUndefined(flags.role),
               isolation: Option.getOrUndefined(flags.isolation),
@@ -677,7 +701,7 @@ const newCommand = Command.make("new", {
             return;
           }
           yield* Console.log(
-            `Created Thread ${qualifiedName(thread)} (${thread.id}) from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
+            `Created Thread ${qualifiedName(thread)} (${thread.id}) from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}${effortPart(thread.effort)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
           );
           for (const line of workspaceLines(thread)) yield* Console.log(line);
           if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
@@ -880,6 +904,7 @@ const showCommand = Command.make("show", {
             `  Project          ${thread.project === NO_PROJECT ? "none" : thread.project}`,
             `  Harness          ${thread.harness}`,
             `  model            ${modelLabel(thread.model, thread.harness)}`,
+            ...(thread.effort == null ? [] : [`  effort           ${thread.effort}`]),
             `  Permission mode  ${thread.permissionMode}`,
             ...(thread.role === null ? [] : [`  Role             ${thread.role}`]),
             ...(thread.layout === null
@@ -1249,9 +1274,27 @@ const stopCommand = Command.make("stop", {
   ),
 );
 
+const SETTING_LABEL: Readonly<Record<SetResult["changed"][number]["setting"], string>> = {
+  model: "model",
+  effort: "effort",
+  permissionMode: "permission mode",
+};
+
 const setCommand = Command.make("set", {
   thread: threadArgument,
   model: Flag.String("model").pipe(Flag.withDescription("The new model."), Flag.optional),
+  effort: Flag.String("effort").pipe(
+    Flag.withDescription(
+      `The new effort, in the harness's own words: ${effortLevelsHelp(BUILT_IN_HARNESSES)}.`,
+    ),
+    Flag.optional,
+  ),
+  clearEffort: Flag.Boolean("clear-effort").pipe(
+    Flag.withDescription(
+      "Clear the Thread's effort, so it runs at its harness's own default. Off by default.",
+    ),
+    Flag.withDefault(false),
+  ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
     Flag.withDescription("The new permission mode. pi records it but does not enforce it."),
     Flag.optional,
@@ -1260,11 +1303,13 @@ const setCommand = Command.make("set", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Change a Thread's model or permission mode. A running headless Claude or OpenCode process takes them at once; every later launch uses them.",
+    "Change a Thread's model, effort, or permission mode. A running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
-      refuseInHookShell("change a Thread's settings"),
+      refuseEffortConflict(Option.isSome(flags.effort) && flags.clearEffort).pipe(
+        Effect.andThen(refuseInHookShell("change a Thread's settings")),
+      ),
       Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
         asCommand(
           verbs.command(
@@ -1273,6 +1318,10 @@ const setCommand = Command.make("set", {
               ...Option.match(flags.model, {
                 onNone: () => ({}),
                 onSome: (model) => ({ model }),
+              }),
+              ...Option.match(flags.effort, {
+                onNone: () => (flags.clearEffort ? { effort: null } : {}),
+                onSome: (effort) => ({ effort }),
               }),
               ...Option.match(flags.permissionMode, {
                 onNone: () => ({}),
@@ -1290,10 +1339,10 @@ const setCommand = Command.make("set", {
                 result.changed.length === 0
                   ? `${name} already has those settings.`
                   : result.changed
-                      .map(
-                        (change) =>
-                          `${name}: ${change.setting === "model" ? "model" : "permission mode"} ${change.from ?? modelLabel(null, result.thread.harness)} -> ${change.to}.`,
-                      )
+                      .map((change) => {
+                        const label = change.setting === "effort" ? effortLabel : modelLabel;
+                        return `${name}: ${SETTING_LABEL[change.setting]} ${label(change.from, result.thread.harness)} -> ${label(change.to, result.thread.harness)}.`;
+                      })
                       .join("\n"),
               );
               if (result.note !== undefined) yield* Console.log(result.note);
@@ -1907,6 +1956,12 @@ const delegateCommand = Command.make("delegate", {
     ),
     Flag.optional,
   ),
+  effort: Flag.String("effort").pipe(
+    Flag.withDescription(
+      "Effort, in the harness's own words. Defaults to the role's, else the creator's when it is the parent on the same harness, else the project's, else the harness's own.",
+    ),
+    Flag.optional,
+  ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
     Flag.withDescription(
       "Permission mode. Defaults to the role's, else the creator's when it is the parent, else the project's.",
@@ -1991,6 +2046,7 @@ const delegateCommand = Command.make("delegate", {
           overrides: {
             harness: Option.getOrUndefined(flags.harness),
             model: Option.getOrUndefined(flags.model),
+            effort: Option.getOrUndefined(flags.effort),
             permissionMode: Option.getOrUndefined(flags.permissionMode),
           },
         })
@@ -2034,7 +2090,7 @@ export const formatDelegate = (
   const describe = (child: DelegatedChild) => {
     const thread = child.thread;
     return [
-      `Delegated Request ${child.requestId} to ${qualifiedName(thread)} (${thread.id}), from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
+      `Delegated Request ${child.requestId} to ${qualifiedName(thread)} (${thread.id}), from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}${effortPart(thread.effort)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
       workspaceLine(
         child.workspace.path,
         child.workspace.isolation,
