@@ -8,6 +8,10 @@
  * 73c1866), adapted to a harness's subagent tool, which the harness registry names.
  */
 
+/** Holds that differ by harness (Claude's subagents and background tasks) stay in the user docs. */
+export const REPLY_HOLD_GUIDANCE =
+  "A regent_wait you started holds your Reply until you get its result; a background shell does not.";
+
 const BATCH_GUIDANCE =
   "To hand several pieces of work out at once, give `regent_delegate` several targets; `wake: all` wakes you once with every Reply.";
 

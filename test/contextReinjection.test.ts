@@ -87,6 +87,9 @@ describe("a Claude Thread after compaction", () => {
         expect(reminder).toContain(
           "If you can't do the task, call regent_fail with why, instead of replying.",
         );
+        expect(reminder).toContain(
+          "A regent_wait you started holds your Reply until you get its result; a background shell does not.",
+        );
         // After compaction the task is cut to its first ~2 KB, with a pointer to the rest.
         expect(reminder).toContain("Review the diff.");
         expect(reminder).not.toContain("TAIL-OF-TASK");
@@ -169,6 +172,9 @@ describe("a Claude Thread after /clear", () => {
       );
       expect(reminder).toContain("TAIL-OF-TASK");
       expect(reminder).toContain("Review strictly.");
+      expect(reminder).toContain(
+        "A regent_wait you started holds your Reply until you get its result; a background shell does not.",
+      );
       const child = yield* fixture.regent.show(result.thread.id);
       expect(child.session.current).toBe("session-after-clear");
       expect((yield* fixture.regent.request(result.requestId)).state).toBe("open");
