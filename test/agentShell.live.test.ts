@@ -132,10 +132,10 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
       // create-in created the orchestrator as the agent, with its project's defaults, and the
       // child under it.
       const main = await live.show(mainRef);
-      expect(main, why).toMatchObject({ creator: created.id, harness: "pi" });
+      expect(main, why).toMatchObject({ creator: created.thread.id, harness: "pi" });
       const listed = await live.regent("list", "--project", target);
       expect(listed.threads, why).toContainEqual(
-        expect.objectContaining({ parent: main.id, creator: created.id }),
+        expect.objectContaining({ parent: main.id, creator: created.thread.id }),
       );
 
       // The Message came from the Thread, not from the human.
@@ -144,7 +144,7 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
         .toContainEqual(
           expect.objectContaining({
             sender: impl,
-            senderThreadId: created.id,
+            senderThreadId: created.thread.id,
             body: expect.stringContaining(`hello from ${harness}`),
           }),
         );

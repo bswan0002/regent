@@ -87,7 +87,7 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
       expect(first).toMatchObject({ status: "completed", origin: "regent" });
       const shown = await live.show(ref);
       expect(shown).toMatchObject({ mode: "attached", attach: { block: child.attach.block } });
-      expect(shown.recentTurns).toHaveLength(1);
+      expect(shown.recentTurns, JSON.stringify(shown)).toHaveLength(1);
       expect(
         claudeRows(shown.cwd, shown.session.current).find((row) => row.type === "api-request")
           ?.querySource,

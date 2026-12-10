@@ -278,9 +278,16 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         readonly item?: { readonly thread: string | null };
         readonly message?: { readonly from: string };
       }>;
+      // Only its Reply, which a human create sends to the Inbox (#830): no trust prompt.
       expect(
         items.filter((entry) => entry.item?.thread === ref || entry.message?.from === ref),
-      ).toEqual([]);
+      ).toEqual([
+        {
+          kind: "message",
+          message: expect.objectContaining({ id: `reply:${created.requestId}` }),
+          item: expect.objectContaining({ kind: "message-to-human" }),
+        },
+      ]);
       expect(rexSessionsFor(created.thread.id)).toEqual([]);
     },
     SCENARIO_TIMEOUT,

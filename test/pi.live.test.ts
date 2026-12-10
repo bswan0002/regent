@@ -68,6 +68,12 @@ describe.skipIf(!LIVE)("pi, live", () => {
           message: expect.objectContaining({ from: ref, body: expect.stringContaining("ping") }),
           item: expect.objectContaining({ kind: "message-to-human" }),
         },
+        // A human create's Reply goes to the Inbox (#830).
+        {
+          kind: "message",
+          message: expect.objectContaining({ id: `reply:${created.requestId}`, from: ref }),
+          item: expect.objectContaining({ kind: "message-to-human" }),
+        },
       ]);
 
       await live.steerAndInterrupt(ref, sleepTurn);
