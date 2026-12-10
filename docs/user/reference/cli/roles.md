@@ -2,7 +2,7 @@
 
 # regent roles
 
-List the roles a project's Threads can start from, and where each field came from: a global role file, the project file, or built in. A bad role is listed as disabled, with the file, key, and problem.
+List the roles a project's Threads can start from, and where each field came from: a global role file, the project file, or built in. A role's hooks are listed by event; `regent hooks` shows their commands and sources. A bad role is listed as disabled, with the file, key, and problem.
 
 ```sh
 regent roles [flags]
