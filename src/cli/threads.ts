@@ -1835,6 +1835,9 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
               entry.file === undefined ? entry.source : `${entry.source} (${entry.file})`,
             ]);
           }
+          if (role.hooks !== undefined) {
+            rows.push(["  hooks", role.hooks.join(", "), "see regent hooks"]);
+          }
           for (const [field, fallback] of Object.entries(UNSET)) {
             if (!(field in role.fields)) rows.push([`  ${field}`, `(${fallback})`, "-"]);
           }

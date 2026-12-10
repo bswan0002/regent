@@ -888,6 +888,11 @@ const RoleListing = Schema.Struct({
       file: Schema.optionalKey(Schema.String),
     }),
   ),
+  /**
+   * The events the role's own `[hooks]` run on, in the order they fire; absent when it hooks none.
+   * The commands are `regent hooks`' to list.
+   */
+  hooks: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 
 export const RoleListResult = Schema.Struct({
