@@ -23,6 +23,8 @@ In a test, drain, don't poll. After a command, `yield* world.drain()` (`drain` f
 
 The full suite is about seven minutes of CPU, which CI splits across runners, and a Mac shares with other agents' suites. regent has no counterpart to t3code's `check:changed`: most source files are imported by most test files, so picking tests by import graph runs nearly the whole suite again (#266).
 
+When a ticket pins behaviour with removal experiments (break one rule, run the related tests, see what goes red, as #628 did), run the experiments in parallel: each in its own APFS clone of the worktree (`cp -cR`, which shares node_modules on disk), about four at a time, since other agents' suites share this Mac. One after another, #628 took two hours.
+
 ## Agent skills
 
 The skills in `.agents/skills/` are regent's own, forked from mattpocock/skills: edit them directly. See `.agents/skills/README.md`.
