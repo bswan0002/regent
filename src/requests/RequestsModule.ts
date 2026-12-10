@@ -783,6 +783,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             task: text,
             batch_id: null,
             quiet: 0,
+            awaits_attach: 0,
             state: "open",
             outcome: null,
             ended_by: null,
@@ -907,11 +908,12 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         const p = event.payload;
         return sql`
           INSERT INTO requests (
-            request_id, kind, requester, responder, task, state, batch_id, created_at, recipients
+            request_id, kind, requester, responder, task, state, batch_id, created_at, recipients,
+            awaits_attach
           )
           VALUES (${p.requestId}, ${p.kind}, ${p.requester}, ${p.responder}, ${p.task}, 'open',
             ${p.batchId ?? null}, ${event.occurredAt},
-            ${recipientsColumn(p.recipients ?? [p.requester])})
+            ${recipientsColumn(p.recipients ?? [p.requester])}, ${p.awaitsAttach === true ? 1 : 0})
         `.pipe(Effect.asVoid);
       }),
       projector(RequestEnded, (event) => {

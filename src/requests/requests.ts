@@ -79,6 +79,11 @@ export const RequestOpened = eventDefinition("request.opened", {
      * written before, where only the requester did.
      */
     recipients: Schema.optionalKey(Schema.Array(Schema.String)),
+    /**
+     * Its creator attaches the Thread next, so only that attach sends it (#833): the Thread is
+     * born in its TUI, even when its workspace is ready first.
+     */
+    awaitsAttach: Schema.optionalKey(Schema.Boolean),
   }),
 });
 export const BatchOpened = eventDefinition("batch.opened", {
@@ -121,6 +126,8 @@ export interface RequestRow {
   readonly batch_id: string | null;
   /** 1 when its requester is never told of its ending (#147). */
   readonly quiet: number;
+  /** 1 when only the attach its creator asks for next sends it (#833). */
+  readonly awaits_attach: number;
   readonly created_at: number;
   readonly ended_at: number | null;
 }
@@ -252,12 +259,16 @@ export const openRequest = (
     readonly batchId?: string;
     /** Who receives its ending (#771). Absent: its requester. */
     readonly recipients?: ReadonlyArray<string>;
+    /** Only the attach its creator asks for next sends it (#833): implies `deferSend`. */
+    readonly awaitsAttach?: true;
   },
   options: { readonly deferSend?: boolean } = {},
 ): Planned => ({
   events: [newEvent(RequestOpened, input)],
   effects:
-    options.deferSend === true ? [] : [sendEffect(input.requestId, "request", input.responder)],
+    options.deferSend === true || input.awaitsAttach === true
+      ? []
+      : [sendEffect(input.requestId, "request", input.responder)],
 });
 
 /**

@@ -1236,6 +1236,15 @@ const requestKindCreate = Effect.gen(function* () {
   for (const index of indexes) yield* sql.unsafe(index.sql);
 });
 
+/**
+ * Whether a created Thread's Request waits for the attach its creator asks for next (#833), so a
+ * workspace ready before that attach does not send it headless. None from before does.
+ */
+const requestAwaitsAttach = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE requests ADD COLUMN awaits_attach INTEGER NOT NULL DEFAULT 0`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1285,4 +1294,5 @@ export const migrations = {
   "46_pull_requests_per_checkout": pullRequestsPerCheckout,
   "47_thread_effort": threadEffort,
   "48_request_kind_create": requestKindCreate,
+  "49_request_awaits_attach": requestAwaitsAttach,
 };

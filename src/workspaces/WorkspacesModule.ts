@@ -335,7 +335,11 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
               yield* stage([ready]);
               return {};
             }
-            const requests = yield* openIncoming(sql, threadId);
+            // A Request whose create attaches next waits for that attach, which may not be
+            // recorded yet: sending it now would start the Thread headless (#833).
+            const requests = (yield* openIncoming(sql, threadId)).filter(
+              (request) => request.awaits_attach !== 1,
+            );
             yield* stage([ready]);
             return { effects: requests.flatMap((request) => sendRequest(request).effects) };
           }),
