@@ -155,7 +155,7 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
       // The Reply woke the parent: a turn regent started, reading it.
       const woke = await live.turnEnded("worktree:lead", before);
       expect(woke).toMatchObject({ status: "completed", origin: "regent" });
-      const parent = await live.show(lead.id);
+      const parent = await live.show(lead.thread.id);
       expect(
         parent.recentMessages.some((message: { body: string }) => message.body.includes(path)),
       ).toBe(true);
