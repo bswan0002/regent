@@ -1,6 +1,6 @@
 /**
  * `regent` from a real pi or Codex agent's shell (#234): the real CLI, daemon, harness, and the
- * guide's `regent-delegate-to` script. Each agent runs the script and a `regent send` with its
+ * guide's `regent-create-in` script. Each agent runs the script and a `regent send` with its
  * bash tool. Both act as its Thread, proven by the session its harness names in the shell
  * (`src/cli/shellIdentity.ts`): `PI_SESSION_FILE` for pi, `CODEX_THREAD_ID` for Codex.
  * Opt-in: `vp run test:live` (see `liveFixture.ts`).
@@ -59,7 +59,7 @@ const CODEX_MODEL = "gpt-6-luna";
 
 describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
   let live: LiveFixture;
-  /** This checkout's `regent`, and the guide's `regent-delegate-to` beside it. */
+  /** This checkout's `regent`, and the guide's `regent-create-in` beside it. */
   let bin: string;
 
   beforeAll(() => {
@@ -71,10 +71,10 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
       { mode: 0o755 },
     );
     NodeFS.copyFileSync(
-      NodePath.join(EXAMPLES, "bin", "regent-delegate-to"),
-      NodePath.join(bin, "regent-delegate-to"),
+      NodePath.join(EXAMPLES, "bin", "regent-create-in"),
+      NodePath.join(bin, "regent-create-in"),
     );
-    NodeFS.chmodSync(NodePath.join(bin, "regent-delegate-to"), 0o755);
+    NodeFS.chmodSync(NodePath.join(bin, "regent-create-in"), 0o755);
   });
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
@@ -87,7 +87,7 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
       effort: "low",
     },
   ])(
-    "a $harness agent's regent send and regent delegate-to act as its Thread",
+    "a $harness agent's regent send and regent create-in act as its Thread",
     async ({ harness, model, mode, effort }) => {
       const work = `work-${harness}`;
       const target = `to-${harness}`;
@@ -104,14 +104,14 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
       // The PATH is spelled out: a shell's own profile may reorder it.
       const regent = `PATH='${bin}':"$PATH" regent`;
       const created = await live.regent(
-        "new",
+        "create",
         "--project",
         work,
         "--name",
         "impl",
         [
           "Run these two shell commands with your bash tool, exactly as written, one after the other:",
-          `${regent} delegate-to ${target} "Reply with just: hi"`,
+          `${regent} create-in ${target} "Reply with just: hi"`,
           `${regent} send ${mainRef} "hello from ${harness}'s shell"`,
           "Then reply with just: done",
         ].join("\n"),
@@ -129,7 +129,7 @@ describe.skipIf(!LIVE)("regent from a pi or Codex agent's shell, live", () => {
       const why = JSON.stringify({ thread: shown, outputs });
       expect(ended, why).toMatchObject({ status: "completed" });
 
-      // delegate-to created the orchestrator as the agent, with its project's defaults, and the
+      // create-in created the orchestrator as the agent, with its project's defaults, and the
       // child under it.
       const main = await live.show(mainRef);
       expect(main, why).toMatchObject({ creator: created.id, harness: "pi" });

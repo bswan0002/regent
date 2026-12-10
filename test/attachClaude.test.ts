@@ -393,7 +393,7 @@ describe("Attach for Claude", () => {
 
   it.effect("births a Thread with no session yet in the TUI, with no headless process", () =>
     Effect.gen(function* () {
-      // `regent new --attach`: the Thread has had no Message.
+      // `regent create --attach`: the Thread has had no Message.
       const {
         pushed,
         fake,
@@ -756,7 +756,7 @@ describe("turns in an attached Claude TUI", () => {
       } = fixture;
       const { thread, process } = yield* fixture.idleThread;
       const link = yield* fixture.world.linkOf(process, { harness: "claude" });
-      yield* link.delegate({ task: "Work.", name: "kid" });
+      yield* link.create({ task: "Work.", name: "kid" });
       yield* drain();
       const kid = yield* regent.show("kid");
       const kidProcess = yield* fixture.world.processOf(fake, kid.id);
@@ -794,7 +794,7 @@ describe("an interrupted turn in an attached Claude TUI", () => {
     } = fixture;
     const { thread, process } = yield* fixture.idleThread;
     const link = yield* fixture.world.linkOf(process, { harness: "claude" });
-    yield* link.delegate({ task: "Look it up.", name: "kid" });
+    yield* link.create({ task: "Look it up.", name: "kid" });
     yield* drain();
     const kidProcess = yield* fixture.world.processOf(fake, (yield* regent.show("kid")).id);
     const attached = yield* fixture.attachRunning(thread.id);
@@ -975,7 +975,7 @@ describe("a delivery's turn in an attached Claude TUI", () => {
       } = yield* setupClaude();
       const { thread, process } = yield* idleThread;
       const parentLink = yield* linkOf(process, { harness: "claude" });
-      yield* parentLink.delegate({ task: "Work.", name: "kid" });
+      yield* parentLink.create({ task: "Work.", name: "kid" });
       const kid = yield* regent.show("kid");
       const kidProcess = yield* processOf(fake, kid.id);
       yield* kidProcess.startTurn;

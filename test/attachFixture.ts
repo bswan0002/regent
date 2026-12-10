@@ -32,7 +32,7 @@ import * as DaemonClient from "../src/client/DaemonClient.ts";
 import type { HarnessAttach } from "../src/harness/HarnessDefinition.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
-import { single } from "./delegateFixture.ts";
+import { single } from "./createFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import type { Rejection } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
@@ -498,15 +498,15 @@ export const setupFamily = (options: AttachSetupOptions = {}) =>
     const fixture = yield* setupAttach(options);
     const { fake, world, idleThread } = fixture;
     const { thread: parent, process: parentProcess } = yield* idleThread;
-    const delegated = single(
-      (yield* world.verbs.human.delegate({
+    const spawned = single(
+      yield* world.verbs.human.create({
         where: { project: "alpha" },
         task: "Review it.",
         role: "general",
         parent: { ref: parent.id },
-      })).delegated,
+      }),
     );
-    const childProcess = yield* fake.started(delegated.thread.id);
+    const childProcess = yield* fake.started(spawned.thread.id);
     yield* childProcess.startTurn;
     yield* childProcess.endTurn("completed", "Reviewed.");
     yield* childProcess.handled;
@@ -521,7 +521,7 @@ export const setupFamily = (options: AttachSetupOptions = {}) =>
       ...fixture,
       parent,
       parentProcess,
-      child: delegated.thread,
+      child: spawned.thread,
       asParent: agentOf(parentProcess),
       asChild: agentOf(childProcess),
     };

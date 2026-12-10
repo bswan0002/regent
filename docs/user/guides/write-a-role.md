@@ -24,7 +24,7 @@ The file name is the role's name. The fields in this example do the following:
 
 - `permission_mode = "manual"` makes the reviewer ask for an [approval](../reference/glossary.md#approval) before it edits a file or runs a command.
 - `isolation = "shared"` runs it in its [parent](../reference/glossary.md#parent)'s workspace, so it sees the change it reviews.
-- `overridable = ["model"]` lets an agent that [delegates](../reference/glossary.md#delegate) pick a cheaper or stronger model. It can't change anything else.
+- `overridable = ["model"]` lets an agent that [creates](../reference/glossary.md#create) a Thread from it pick a cheaper or stronger model. It can't change anything else.
 - `instructions` reach the Thread ahead of its first Message.
 
 [Config files](../reference/config.md#roles-name-toml) gives what each field falls back to when you leave it out.
@@ -104,8 +104,8 @@ In that project, `regent roles` now shows `model  sonnet  project (…)`. The ot
 ## 6. Use it
 
 ```sh
-regent delegate --role reviewer "Review the changes on branch fix-login against main"
-regent new --role reviewer --model sonnet "Review the last three commits"
+regent create --role reviewer "Review the changes on branch fix-login against main"
+regent create --role reviewer --model sonnet "Review the last three commits"
 ```
 
-Your flags override any field. To make delegates that name no role start from this one, set `default_role = "reviewer"` in the project's file.
+Your flags override any field. To make creates that name no role start from this one, set `default_role = "reviewer"` in the project's file.

@@ -5,12 +5,12 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import type { PayloadOf } from "../src/engine/Operation.ts";
-import type { ThreadCreate } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { claudeSession } from "./claudeSession.ts";
 import { tempStateDir } from "./harness.ts";
 import { makeWorld } from "./world.ts";
+import { createdThread, flatCreate } from "./createFixture.ts";
+import type { AgentCredentials } from "../src/adapters/agentIdentity.ts";
 
 const setup = Effect.gen(function* () {
   const world = yield* makeWorld({
@@ -18,8 +18,23 @@ const setup = Effect.gen(function* () {
     drivers: ({ pi }) => ({ pi: pi.driver }),
   });
   const fake = world.pi;
-  const create = (payload: PayloadOf<typeof ThreadCreate> = {}) =>
-    world.dispatch("thread.create", { project: "alpha", ...payload });
+  const create = (
+    payload: {
+      readonly name?: string;
+      readonly model?: string;
+      readonly from?: AgentCredentials;
+    } = {},
+  ) =>
+    world
+      .dispatch(
+        "thread.create",
+        flatCreate({
+          project: "alpha",
+          ...payload,
+          ...(payload.from === undefined ? {} : { noParent: true as const }),
+        }),
+      )
+      .pipe(Effect.map(createdThread));
   const wake = (threadId: string) => world.wake(fake, threadId);
   return { world, fake, create, wake, show: world.regent.show };
 });

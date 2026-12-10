@@ -11,7 +11,7 @@ import { setupAttach } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { AttachDryRun, ThreadAttach } from "../src/attach/operations.ts";
 import { connect, rejected, type TestClient } from "./harness.ts";
-import { single } from "./delegateFixture.ts";
+import { single } from "./createFixture.ts";
 
 describe("an attach's dry run", () => {
   it.effect(
@@ -28,12 +28,12 @@ describe("an attach's dry run", () => {
         const { thread: parent } = yield* idleThread;
         const { wrapper, tui } = yield* attachRunning(parent.id);
         const child = single(
-          (yield* verbs.human.delegate({
+          yield* verbs.human.create({
             where: { project: "alpha" },
             task: "Review it.",
             role: "general",
             parent: { ref: parent.id },
-          })).delegated,
+          }),
         );
         yield* drain();
         const process = fake.processes.find((p) => p.spec.threadId === child.thread.id)!;
@@ -303,11 +303,11 @@ describe("regent attach --dry-run", () => {
         const unknown = yield* run(["attach", thread.id, "--dry-run", "--layout", "nope"], shell);
         expect(unknown.code).not.toBe(0);
         expect(unknown.stderr).toMatch(/No layout is named "nope". The layouts are tab, float/);
-        const typo = yield* run(["new", "--attach", "--layout", "flaot", "Do it."], shell);
+        const typo = yield* run(["create", "--attach", "--layout", "flaot", "Do it."], shell);
         expect(typo.code).not.toBe(0);
         expect(typo.stderr).toMatch(/No layout is named "flaot"/);
         expect(typo.stdout).not.toContain("Created Thread");
-        const loose = yield* run(["new", "--layout", "float"], shell);
+        const loose = yield* run(["create", "--layout", "float"], shell);
         expect(loose.code).not.toBe(0);
         expect(loose.stderr).toMatch(/--layout .* needs --attach/);
 

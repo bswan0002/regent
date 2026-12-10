@@ -13,7 +13,7 @@ The human-facing handle of a **Thread**, unique among the **live** Threads of it
 _Avoid_: Alias, handle, title
 
 **role**:
-A named preset that a **Thread** starts from: its **harness** and launch settings, **permission mode**, **layout**, default **workspace** isolation, and standing instructions.
+A named preset that a **Thread** starts from: its **harness** and launch settings, **permission mode**, **layout**, default **workspace** isolation, whether it is created **attached** (`attach`), who gets its **Reply** (`reply`), and standing instructions.
 _Avoid_: Profile, agent type, persona
 
 **harness**:
@@ -95,7 +95,7 @@ _Avoid_: Proceed, resume message, nudge
 A **continuation** Regent sends on its own after a crash, a lost **headless** process, a planned restart, a **detach** that left a **Request** unfinished, or a **paused account**'s resume. Those after a lost process or such a detach count against the **crash-loop cap**; those after `regent daemon stop` or `regent daemon restart`, or a paused account's resume, are free. The detach one never spends the **Wake budget**.
 
 **context reminder**:
-What Regent puts back into a **Thread**'s context after its **harness** compacts or clears it, or when a lost session is re-seeded: the **role**'s instructions, the delegate guidance, the **Request** it serves, and its open outgoing Requests. Each harness's registry entry says how it gets in.
+What Regent puts back into a **Thread**'s context after its **harness** compacts or clears it, or when a lost session is re-seeded: the **role**'s instructions, the create guidance, the **Request** it serves, and its open outgoing Requests. Each harness's registry entry says how it gets in.
 _Avoid_: Re-injection block, context dump
 
 **account**:
@@ -120,7 +120,7 @@ The **daemon**'s record of which turns each **Thread** has started and finished.
 Who started a turn: the user (typed in an **attached** TUI), Regent (a delivered **Message**), a **continuation**, a subagent's hand-back, or the **harness** by itself (a background task's notice, a scheduled wakeup, a Monitor event). Only the user's turns and Messages from `human` count as the user speaking.
 
 **born**:
-How a **Thread**'s **harness session** is created. A Thread with no session yet is unborn. Its first **Message** births it **headless**, unless the Thread is **attached** first (`regent new --attach`, or a `pre-start` **hook** that attaches), which births it in that TUI. A harness whose TUI cannot make a session is always born headless: an attach asked meanwhile waits for that birth.
+How a **Thread**'s **harness session** is created. A Thread with no session yet is unborn. Its first **Message** or **Request** births it **headless**, unless the Thread is **attached** first (`regent create --attach`, a role with `attach = true`, or a `pre-start` **hook** that attaches), which births it in that TUI. A harness whose TUI cannot make a session is always born headless: an attach asked meanwhile waits for that birth, and a create refuses to attach one.
 
 **lease**:
 The exclusive claim one process holds on a **harness session**, so that no two processes ever write to it at once.
@@ -136,30 +136,30 @@ _Avoid_: Adapter (the adapter lives inside the harness; the driver lives in the 
 
 ## Orchestration
 
-**delegate**:
-To create a **child** thread with only its task and send it a **Request**. The delegating Thread is its **creator**. Its **parent** is the creator unless the delegate names another Thread, in any **project**, or none. Who gets its **Reply** is set apart from the parent (ADR-0021). Also the name of the agent tool that does so.
-_Avoid_: Spawn, fork, subagent
+**create**:
+To make a **Thread** from a **role**, with `regent create` or the agent tool `regent_create` (ADR-0023). The one who creates it is its **creator**. Its **parent** is the creator unless the create names another Thread, in any **project**, or none. With a task, the new Thread runs its first turn on it as a **Request**; without one, it is idle. Who gets the **Reply** is set apart from the parent (ADR-0021). The role's `attach` says whether it is born **attached**; the call may change that.
+_Avoid_: Delegate (the retired name of an agent's create), spawn, fork, subagent, new
 
 **parent**:
-The one **Thread** that supervises another: stopping it stops its children, and its children appear under it. A **delegate**'s child has its parent as its requester, and by default the parent gets the **Reply**. A child's depth and its parent's live children count against the parent's limits. Parents form a tree, though **Requests** may run between any Threads.
+The one **Thread** that supervises another: stopping it stops its children, and its children appear under it. A **child** created with a task has its parent as its **Request**'s requester, and by default the parent gets the **Reply**. A child's depth and its parent's live children count against the parent's limits. Parents form a tree, though **Requests** may run between any Threads.
 _Avoid_: Owner, supervisor
 
 **child**:
-A **Thread** with a **parent**. Usually created by its parent through **delegate**. A delegate that names another Thread as the parent creates the child in the parent's **project**, which may differ from the delegating Thread's.
+A **Thread** with a **parent**. Usually created by its parent through **create**, which parents the new Thread on its creator by default, also from an agent's shell. A create that names another Thread as the parent creates the child in the parent's **project**, which may differ from the creating Thread's.
 _Avoid_: Subagent, worker
 
 **creator**:
-Who created a **Thread**: the user, another Thread, a **hook** (`hook:<name>`), or an agent whose shell cannot show its Thread (`agent:unidentified`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). A **delegate**'s creator is its default **parent**, may receive its **Reply**, and may cancel its **Request**. A delegate an agent makes with no parent is no **child**, and counts against the agent's limits as one.
+Who created a **Thread**: the user, another Thread, a **hook** (`hook:<name>`), or an agent whose shell cannot show its Thread (`agent:unidentified`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). A **create**'s creator is the new Thread's default **parent**, may receive its **Reply**, and may cancel its **Request**. A Thread an agent creates with no parent is no **child**, and counts against the agent's limits (`max_child_depth`, `max_live_children`) as one.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send the user Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls the user "the human", and stored ids and `--json` output say `human`.
 
 **Request**:
-A **Message** that expects a **Reply**. It is open until it ends as replied, failed (by Regent, or by its responder when it can't do the task), or cancelled; it never stays open because its responder died. The responder serves it from the turn that receives it until it ends, however many turns that takes.
+A **Message** that expects a **Reply**. A create's task is always one. It is open until it ends as replied, failed (by Regent, or by its responder when it can't do the task), or cancelled; it never stays open because its responder died. The responder serves it from the turn that receives it until it ends, however many turns that takes.
 _Avoid_: Task, job, ask
 
 **Reply**:
-The answer to one **Request**: a delegate's child's final message. It goes to each of the Request's recipients, any of the child's **parent**, its **creator**, and the human, or to nobody, when it stays on the Request (ADR-0021). The delegate's `reply` picks them, else its role's, else the parent, or the human when the delegate made no child of a Thread. Each recipient is woken by it; any other Thread is neither woken nor held.
+The answer to one **Request**: its responder's final message. For a create's task, it goes to each of the Request's recipients, any of the new Thread's **parent**, its **creator**, and the human, or to nobody, when it stays on the Request (ADR-0021). The create's `reply` picks them, else its role's, else the parent, or the human's **inbox** when the Thread has no parent, attached or not. A Request with no recipients does not tell its responder about a Reply. Each recipient is woken by it; any other Thread is neither woken nor held.
 _Avoid_: Result, response
 
 **batch**:

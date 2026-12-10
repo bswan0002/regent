@@ -12,7 +12,7 @@ regent wait [flags] <id>
 
 | Argument | Value | Description |
 | --- | --- | --- |
-| `id` | `string` | A Request id, or a batch id to wait for every Request in it, as `regent delegate` prints them. |
+| `id` | `string` | A Request id, or a batch id to wait for every Request in it, as `regent create` prints them. |
 
 ## Flags
 

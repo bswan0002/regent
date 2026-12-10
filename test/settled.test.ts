@@ -16,14 +16,14 @@ import { MessageSend, type PeekEvent } from "../src/headless/operations.ts";
 import { ThreadSettle } from "../src/threads/operations.ts";
 import { setupAttach, setupFamily } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
-import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import { type CreateFixture, piTurn, setupCreate } from "./createFixture.ts";
 import { connect, rejected } from "./harness.ts";
 import { makeWorld } from "./world.ts";
 
 const OK: HookOutcome = { ok: true };
 
 /** A Thread with a live process and adapter, idle after its first turn. */
-const agent = (fixture: DelegateFixture, name: string) =>
+const agent = (fixture: CreateFixture, name: string) =>
   Effect.gen(function* () {
     const thread = (yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name }))
       .thread;
@@ -35,10 +35,10 @@ const agent = (fixture: DelegateFixture, name: string) =>
   });
 
 /** lead, idle, with a child kid that has replied and is idle too. */
-const leadAndKid = (fixture: DelegateFixture) =>
+const leadAndKid = (fixture: CreateFixture) =>
   Effect.gen(function* () {
     const lead = yield* agent(fixture, "lead");
-    expect((yield* lead.link.delegate({ task: "Check it.", name: "kid" })).isError).toBe(false);
+    expect((yield* lead.link.create({ task: "Check it.", name: "kid" })).isError).toBe(false);
     yield* fixture.world.drain();
     const kid = yield* fixture.regent.show("kid");
     const kidProcess = yield* fixture.world.processOf(fixture.world.pi, kid.id);
@@ -57,7 +57,7 @@ const settle =
       .settle({ thread: { ref: threadId }, ifIdle })
       .pipe(Effect.map(({ settled }) => settled));
 
-const listed = (fixture: DelegateFixture, settled: boolean) =>
+const listed = (fixture: CreateFixture, settled: boolean) =>
   fixture.world.query("thread.list", { project: "alpha" }).pipe(
     // The fleet holds settled Threads (#689); a client's view leaves them out, as `regent list` does.
     Effect.map((list) =>
@@ -70,7 +70,7 @@ const listed = (fixture: DelegateFixture, settled: boolean) =>
 describe("regent settle", () => {
   it.effect("hides an idle Thread from the list, which --settled and regent_threads keep", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { lead, kid, kidProcess } = yield* leadAndKid(fixture);
       // Settling never cascades: lead's child stays in play.
       expect((yield* settle(fixture.world)(lead.thread.id)).outcome).toBe("settled");
@@ -104,9 +104,9 @@ describe("regent settle", () => {
 
   it.effect("refuses a Thread with a turn running or Requests open, and --if-idle says why", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
-      expect((yield* lead.link.delegate({ task: "Write it.", name: "kid" })).isError).toBe(false);
+      expect((yield* lead.link.create({ task: "Write it.", name: "kid" })).isError).toBe(false);
       yield* fixture.world.drain();
       const kid = yield* fixture.regent.show("kid");
       const kidProcess = yield* fixture.world.processOf(fixture.world.pi, kid.id);
@@ -133,7 +133,7 @@ describe("regent settle", () => {
 
   it.effect("refuses an idle Thread with Messages still in its inbox", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
+      const fixture = yield* setupCreate({ config: "wake_budget = 1\n" });
       const a = yield* agent(fixture, "a");
       const b = yield* agent(fixture, "b");
       // The first Message spends b's one wake; the second is held until the human speaks.
@@ -216,13 +216,13 @@ describe("regent settle", () => {
 
   it.effect("leaves settled children out of max_live_children", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ project: "max_live_children = 1" });
+      const fixture = yield* setupCreate({ project: "max_live_children = 1" });
       const { lead, kid } = yield* leadAndKid(fixture);
-      const refused = yield* lead.link.delegate({ task: "Two." });
+      const refused = yield* lead.link.create({ task: "Two." });
       expect(refused.text).toContain("Settle or archive finished children");
 
       yield* settle(fixture.world)(kid.id);
-      const second = yield* lead.link.delegate({ task: "Two.", name: "second" });
+      const second = yield* lead.link.create({ task: "Two.", name: "second" });
       expect(second.isError, second.text).toBe(false);
     }).pipe(Effect.scoped),
   );
@@ -233,20 +233,20 @@ describe("unsettling", () => {
     "a Message or a Reply wakes and unsettles a Thread, and a quiet Message does neither",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate({
+        const fixture = yield* setupCreate({
           config: '[hooks]\npost-unsettle = ["unsettled"]',
         });
         const lead = yield* agent(fixture, "lead");
         const other = yield* agent(fixture, "other");
         yield* settle(fixture.world)(lead.thread.id);
 
-        // other delegates under lead: lead hears of it quietly, and stays settled and asleep.
-        const delegated = yield* other.link.delegate({
+        // other creates under lead: lead hears of it quietly, and stays settled and asleep.
+        const spawned = yield* other.link.create({
           task: "Check it.",
           name: "kid",
           parent: "lead",
         });
-        expect(delegated.isError, delegated.text).toBe(false);
+        expect(spawned.isError, spawned.text).toBe(false);
         yield* fixture.world.drain();
         expect(lead.process.prompts).toHaveLength(1);
         expect((yield* fixture.regent.show("lead")).settledAt).not.toBeNull();
@@ -369,7 +369,7 @@ describe("unsettling", () => {
 
   it.effect("regent unsettle puts a Thread back, and changes nothing on one in play", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { thread } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "advisor",
@@ -388,7 +388,7 @@ describe("unsettling", () => {
 describe("the settle hooks", () => {
   it.effect("post-settle and post-unsettle run once per change, and a replay finds it done", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: [
           "[hooks]",
           'post-create = ["settle-it"]',
@@ -440,7 +440,7 @@ describe("the settle hooks", () => {
 describe("regent unarchive", () => {
   it.effect("puts a settled Thread back in play, and runs post-unsettle once", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ config: '[hooks]\npost-unsettle = ["unsettled"]' });
+      const fixture = yield* setupCreate({ config: '[hooks]\npost-unsettle = ["unsettled"]' });
       const create = (name: string) =>
         fixture.world.verbs.human
           .create({ where: { project: "alpha" }, name })
@@ -478,7 +478,7 @@ describe("regent unarchive", () => {
 describe("a hook's wake", () => {
   it.effect("unsettles as the hook, so post-unsettle runs at the hook's depth", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: '[hooks]\npost-settle = ["nudge"]\npost-unsettle = ["seen"]',
       });
       const advisor = yield* agent(fixture, "advisor");
@@ -516,7 +516,7 @@ describe("a hook's wake", () => {
 describe("the CLI", () => {
   it.effect("list hides settled Threads and counts them; settle --if-idle exits 2 when busy", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { run } = makeCli(fixture.world);
       const cli = (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
       const { lead, kid } = yield* leadAndKid(fixture);

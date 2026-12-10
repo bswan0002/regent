@@ -5,7 +5,7 @@
  * later, which fires `Interrupt`.
  *
  * An attached lead runs a turn the user typed, held at a permission prompt, and a child it
- * delegated to replies meanwhile, so the Reply waits. Esc, sent through Rex, cancels the prompt
+ * created replies meanwhile, so the Reply waits. Esc, sent through Rex, cancels the prompt
  * and so interrupts the lead's turn: the turn ends, and the Reply wakes the lead in a new turn.
  * Before #494 the turn stayed open until the user's next prompt, and the Reply waited with it.
  */
@@ -37,7 +37,7 @@ describe.skipIf(!LIVE)("An interrupted attached Claude turn, live", () => {
       live.project("irq", CLAUDE);
       // Claude asks before it runs a shell command.
       live.appendProject("irq", `[roles.general]\npermission_mode = "manual"\n`);
-      await live.regent("new", "--project", "irq", "--name", "lead", "--attach");
+      await live.regent("create", "--project", "irq", "--name", "lead", "--attach");
       const ref = "irq:lead";
       const block: string = (await live.attached(ref)).attach.block;
 
@@ -51,7 +51,7 @@ describe.skipIf(!LIVE)("An interrupted attached Claude turn, live", () => {
       const stopped = await live.mark(ref);
 
       await live.regent(
-        "delegate",
+        "create",
         "--project",
         "irq",
         "--parent",

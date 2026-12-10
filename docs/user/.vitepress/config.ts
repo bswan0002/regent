@@ -79,7 +79,7 @@ export default defineConfig({
     nav: [
       { text: "Get started", link: "/get-started/install" },
       { text: "Concepts", link: "/concepts/threads-and-modes" },
-      { text: "Guides", link: "/guides/delegate-and-walk-away" },
+      { text: "Guides", link: "/guides/hand-off-and-walk-away" },
       { text: "Reference", link: "/reference/cli/" },
       { text: "GitHub", link: "https://github.com/bswan0002/regent" },
     ],
@@ -97,7 +97,7 @@ export default defineConfig({
         items: [
           { text: "Threads and modes", link: "/concepts/threads-and-modes" },
           { text: "Messages and Requests", link: "/concepts/messages-and-requests" },
-          { text: "Delegation", link: "/concepts/delegation" },
+          { text: "Creating Threads", link: "/concepts/creating-threads" },
           { text: "Attention, approvals, and the inbox", link: "/concepts/attention-and-inbox" },
           { text: "Roles", link: "/concepts/roles" },
           { text: "Hooks", link: "/concepts/hooks" },
@@ -108,7 +108,7 @@ export default defineConfig({
       {
         text: "Guides",
         items: [
-          { text: "Delegate and walk away", link: "/guides/delegate-and-walk-away" },
+          { text: "Hand off and walk away", link: "/guides/hand-off-and-walk-away" },
           { text: "Triage after being away", link: "/guides/triage" },
           { text: "Watch the fleet with <code>regent tui</code>", link: "/guides/watch-the-fleet" },
           { text: "Write a role", link: "/guides/write-a-role" },

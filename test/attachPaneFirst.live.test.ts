@@ -68,8 +68,8 @@ describe.skipIf(!LIVE)("attaching a Thread mid tool call, live", () => {
 
   /** A new Thread whose headless turn is running `sleepCommand(seconds)` in its shell. */
   const sleeping = async (seconds: number) => {
-    const created = await live.regent("new", "--project", "claude");
-    const ref = `claude:${created.name}`;
+    const created = await live.regent("create", "--project", "claude");
+    const ref = `claude:${created.thread.name}`;
     await live.regent(
       "send",
       ref,
@@ -80,7 +80,7 @@ describe.skipIf(!LIVE)("attaching a Thread mid tool call, live", () => {
       .toContain(`time.sleep(${seconds})`);
     const turn = await live.latestTurn(ref);
     expect(turn.status).toBe("open");
-    return { ref, name: created.name as string, turn: turn.id as string };
+    return { ref, name: created.thread.name as string, turn: turn.id as string };
   };
 
   /** The block of the Rex tab the default layout opened for the Thread, once there is one. */

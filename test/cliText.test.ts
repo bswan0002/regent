@@ -8,9 +8,9 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "vite-plus/test";
 import { formatAttentionItem, inboxEntries } from "../src/cli/inbox.ts";
 import { partyNamer } from "../src/cli/shellIdentity.ts";
-import { answerRefusal, formatDelegate, formatPeek, formatTurn } from "../src/cli/threads.ts";
+import { answerRefusal, formatCreate, formatPeek, formatTurn } from "../src/cli/threads.ts";
 import { NoSuchQuestion } from "../src/client/Verbs.ts";
-import type { DelegatedChild } from "../src/threads/operations.ts";
+import type { CreatedChild } from "../src/threads/operations.ts";
 
 // The CLI prints local times. This file pins this worker's zone, so its expected text reads the
 // same anywhere. Only this file: a zone set for the whole run reaches the live tests' Daemons and
@@ -206,7 +206,7 @@ describe("a paused account's text (#421)", () => {
   });
 });
 
-describe("regent delegate's text", () => {
+describe("regent create's text", () => {
   /** A child with the fields the text reads; the rest of its Thread view is never printed. */
   const child = (name: string) =>
     ({
@@ -227,7 +227,7 @@ describe("regent delegate's text", () => {
         branch: null,
         state: "ready",
       },
-    }) as unknown as DelegatedChild;
+    }) as unknown as CreatedChild;
   const batch = (wake: "each" | "all") => ({
     status: "started" as const,
     batchId: "batch-1",
@@ -237,9 +237,9 @@ describe("regent delegate's text", () => {
   });
 
   it("lists every target, a failed one with why, and says how each policy's Replies come", () => {
-    const all = formatDelegate(batch("all"), "you").split("\n");
+    const all = formatCreate(batch("all"), "you").split("\n");
     expect(all[0]).toBe("Batch batch-1 (wake all):");
-    expect(all[1]).toContain("Delegated Request request-a to app:a");
+    expect(all[1]).toContain("Created Thread app:a (thread-a) with Request request-a");
     expect(all[3]).toBe("Failed: Could not create the workspace for app:b: no disk.");
     expect(all[4]).toBe(
       "The Replies come to your inbox (`regent inbox`) together, once every Request has ended. `regent requests` lists open Requests.",
@@ -249,18 +249,18 @@ describe("regent delegate's text", () => {
       return {
         ...shown,
         children: [
-          { ...(shown.children[0] as DelegatedChild), replyTo: ["app:lead"] },
+          { ...(shown.children[0] as CreatedChild), replyTo: ["app:lead"] },
           shown.children[1]!,
         ],
       };
     };
-    expect(formatDelegate(toLead("all"), "you").split("\n")[4]).toBe(
+    expect(formatCreate(toLead("all"), "you").split("\n")[4]).toBe(
       "The Replies go to app:lead together, once every Request has ended. `regent requests` lists open Requests.",
     );
-    expect(formatDelegate(batch("each"), "you").split("\n")[4]).toBe(
+    expect(formatCreate(batch("each"), "you").split("\n")[4]).toBe(
       "Each Reply comes to your inbox (`regent inbox`) as it comes. `regent requests` lists open Requests.",
     );
-    expect(formatDelegate(batch("each"), "the human").split("\n")[4]).toBe(
+    expect(formatCreate(batch("each"), "the human").split("\n")[4]).toBe(
       "Each Reply goes to the human's inbox (`regent inbox`) as it comes. `regent requests` lists open Requests.",
     );
   });

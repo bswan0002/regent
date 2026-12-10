@@ -74,9 +74,9 @@ Write one prompt per axis. Each reviewer starts with only its prompt, so the pro
 
 If the spec is missing, send only the Standards review and note the skipped axis in the final report.
 
-**Under Regent** (the `regent_delegate` tool is available): send the reviews as ONE `regent_delegate` call with one `target` per axis you run, `role: "reviewer"`, and `wake: "all"`. Each target's `task` is one axis's full prompt. Then end your turn: the single wake brings every Reply (or a failure, which you report in that axis's place), and step 5 aggregates them. A `reviewer` is a pi Thread that runs in your worktree, so the diff command works as written.
+**Under Regent** (the `regent_create` tool is available): send the reviews as ONE `regent_create` call with one `target` per axis you run, `role: "reviewer"`, and `wake: "all"`. Each target's `task` is one axis's full prompt. Then end your turn: the single wake brings every Reply (or a failure, which you report in that axis's place), and step 5 aggregates them. A `reviewer` is a pi Thread that runs in your worktree, so the diff command works as written.
 
-**Fallback**: when `regent_delegate` is unavailable (Regent didn't launch this session), or the call fails because the project has no `reviewer` role, run the same prompts as foreground sub-agents, issued together in one message, and aggregate the reports they return. With no sub-agent tool either (as on pi), run each review yourself, one axis at a time, holding each to its prompt's brief.
+**Fallback**: when `regent_create` is unavailable (Regent didn't launch this session), or the call fails because the project has no `reviewer` role, run the same prompts as foreground sub-agents, issued together in one message, and aggregate the reports they return. With no sub-agent tool either (as on pi), run each review yourself, one axis at a time, holding each to its prompt's brief.
 
 ### 5. Aggregate
 

@@ -47,14 +47,14 @@ describe.skipIf(!LIVE)("pi, live", () => {
     async () => {
       live.project("roundtrip", { harness: "pi", model: piDefaultModel() });
       const created = await live.regent(
-        "new",
+        "create",
         "--project",
         "roundtrip",
         "--name",
         "roundtrip",
         "Use your regent_send tool once to send the human the text: ping. Then reply with just: sent",
       );
-      const ref = `roundtrip:${created.name}`;
+      const ref = `roundtrip:${created.thread.name}`;
       expect(await live.turnEnded(ref, undefined)).toMatchObject({
         status: "completed",
         origin: "regent",
@@ -123,7 +123,14 @@ describe.skipIf(!LIVE)("pi, live", () => {
       const model = piDefaultModel();
       live.project("noticeto", { harness: "pi", model });
       live.project("noticefrom", { harness: "pi", model });
-      await live.regent("new", "--project", "noticeto", "--name", "lead", "Reply with just: ready");
+      await live.regent(
+        "create",
+        "--project",
+        "noticeto",
+        "--name",
+        "lead",
+        "Reply with just: ready",
+      );
       await live.turnEnded("noticeto:lead", undefined);
       expect(await live.regent("attach", "noticeto:lead")).toMatchObject({ outcome: "attaching" });
       const block: string = (await live.attached("noticeto:lead")).attach.block;
@@ -131,12 +138,12 @@ describe.skipIf(!LIVE)("pi, live", () => {
 
       // The child sleeps, so its Reply cannot wake the parent before the user types.
       const impl = await live.regent(
-        "new",
+        "create",
         "--project",
         "noticefrom",
         "--name",
         "impl",
-        'Call your regent_delegate tool exactly once, with parent "noticeto:lead" and task "Run the shell command `sleep 600` with your bash tool, then reply with just: done". Then reply with just: delegated',
+        'Call your regent_create tool exactly once, with parent "noticeto:lead" and task "Run the shell command `sleep 600` with your bash tool, then reply with just: done". Then reply with just: created',
       );
       await expect.poll(async () => (await live.show("noticeto:lead")).inboxCount, POLL).toBe(1);
       expect(await live.mark("noticeto:lead")).toBe(mark);
@@ -159,7 +166,7 @@ describe.skipIf(!LIVE)("pi, live", () => {
       expect(lead.inboxCount).toBe(0);
       expect(lead.recentMessages).toContainEqual(
         expect.objectContaining({
-          senderThreadId: impl.id,
+          senderThreadId: impl.thread.id,
           body: expect.stringContaining("created your child"),
           status: "delivered",
         }),

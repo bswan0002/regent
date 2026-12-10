@@ -70,7 +70,7 @@ export const decodeCheckouts = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Array(Checkout)),
 );
 
-/** Everything `create` needs, fixed when the delegate commits so a re-run makes the same thing. */
+/** Everything `create` needs, fixed when the create commits so a re-run makes the same thing. */
 export const WorkspacePlan = Schema.Struct({
   provider: Schema.Literals(["git-worktree", "command"]),
   projectRoot: Schema.String,

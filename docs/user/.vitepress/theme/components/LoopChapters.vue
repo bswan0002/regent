@@ -7,7 +7,7 @@ defineEmits<{ seek: [step: number] }>();
 
 const chapters = [
   { steps: [0], title: "Keeps running" },
-  { steps: [1], title: "Delegates across harnesses" },
+  { steps: [1], title: "Hands off across harnesses" },
   { steps: [2, 3], title: "Opens in its native TUI" },
 ];
 </script>

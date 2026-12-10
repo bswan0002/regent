@@ -1,6 +1,6 @@
 /**
  * Roles (#47), driven over the daemon socket as the CLI and an agent's shell drive them:
- * `regent roles` with field provenance, `regent new --role`, the permission cap, and the
+ * `regent roles` with field provenance, `regent create --role`, the permission cap, and the
  * `<regent-role>` block in the first delivered prompt.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Fixtures write real config, role, and layout files.
@@ -13,6 +13,7 @@ import { mergePathEntries } from "../src/env.ts";
 import type { ThreadCreate } from "../src/threads/operations.ts";
 import { rejected } from "./harness.ts";
 import { makeWorld } from "./world.ts";
+import { createdThread, flatCreate } from "./createFixture.ts";
 
 /** The PATH of a launch whose role sets `rolePath`: the role's, then the in-process daemon's (#497). */
 const launchPathWith = (rolePath: string) => mergePathEntries(rolePath, process.env["PATH"]);
@@ -32,11 +33,24 @@ const setup = Effect.gen(function* () {
   const roleFile = (name: string) => NodePath.join(world.configDir, "roles", `${name}.toml`);
   const writeRole = world.writeRole;
   const roles = () => query("role.list", { project: "alpha" });
-  const create = (payload: PayloadOf<typeof ThreadCreate>) =>
-    dispatch("thread.create", { project: "alpha", ...payload });
+  /**
+   * A Thread from the user, or with `from` from an agent's shell with no parent, so the role is
+   * resolved as that agent's (or elsewhere, the user's).
+   */
+  const create = (
+    payload: Omit<PayloadOf<typeof ThreadCreate>, "overrides"> & Parameters<typeof flatCreate>[0],
+  ) =>
+    dispatch(
+      "thread.create",
+      flatCreate({
+        project: "alpha",
+        ...payload,
+        ...(payload.from === undefined ? {} : { noParent: true as const }),
+      }),
+    ).pipe(Effect.map(createdThread));
 
   /** A running Thread, and the credentials its shell would carry. */
-  const agent = (payload: PayloadOf<typeof ThreadCreate>) =>
+  const agent = (payload: Parameters<typeof create>[0]) =>
     Effect.gen(function* () {
       const thread = yield* create(payload);
       yield* dispatch("message.send", { body: "Start." }, thread.id);
@@ -331,7 +345,7 @@ describe("regent roles", () => {
   );
 });
 
-describe("regent new --role", () => {
+describe("regent create --role", () => {
   it.effect("creates a Thread with the role's harness, model, permission mode, and layout", () =>
     Effect.gen(function* () {
       const { create, writeRole, alpha, query } = yield* setup;
@@ -411,7 +425,7 @@ describe("regent new --role", () => {
       const { create } = yield* setup;
       const thread = yield* create({});
       expect(thread).toMatchObject({
-        name: "pi-1",
+        name: "general-1",
         role: "general",
         harness: "pi",
         model: "pi-model",
@@ -453,7 +467,7 @@ describe("permission modes from an agent's shell", () => {
       const created = yield* create({ project: "beta", from });
       expect(created).toMatchObject({
         project: "beta",
-        name: "claude-1",
+        name: "general-1",
         harness: "claude",
         model: "beta-model",
         permissionMode: "bypassPermissions",

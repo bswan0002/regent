@@ -132,7 +132,7 @@ export interface HarnessAttach {
   /**
    * The ref of a session the TUI creates when regent names it (Claude's `--session-id`, pi's
    * `--session` on a new file), so a Thread with no session yet can be attached, and is born in
-   * the TUI (#10, `regent new --attach`; #215). Undefined: the TUI cannot.
+   * the TUI (#10, `regent create --attach`; #215). Undefined: the TUI cannot.
    */
   readonly newSessionRef: ((spec: NewSessionSpec) => string) | undefined;
   /**
@@ -276,8 +276,8 @@ export interface HarnessDefinition {
    */
   readonly steersWhileAttached: boolean;
   /**
-   * The harness's own subagent tool (Claude's `Agent`), which the delegate guidance contrasts
-   * with regent's delegate. "Subagent" is the harness's term, not a regent child. Undefined: it
+   * The harness's own subagent tool (Claude's `Agent`), which the create guidance contrasts
+   * with `regent_create`. "Subagent" is the harness's term, not a regent child. Undefined: it
    * has none.
    */
   readonly subagentTool: string | undefined;

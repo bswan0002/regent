@@ -3,7 +3,7 @@ layout: home
 pageClass: rg-home
 landing:
   title: Coding agents that outlive the terminal.
-  lede: Regent runs Claude Code, pi, Codex, and OpenCode as durable Threads. They delegate to each other, work headless, and open in their native TUI in Rex when you step in.
+  lede: Regent runs Claude Code, pi, Codex, and OpenCode as durable Threads. They hand each other work, run headless, and open in their native TUI in Rex when you step in.
   actions:
     - theme: brand
       text: Get started

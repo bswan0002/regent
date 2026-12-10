@@ -25,7 +25,7 @@ import {
   setupFamily,
 } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
-import { initRepo, piTurn, single } from "./delegateFixture.ts";
+import { initRepo, piTurn, single } from "./createFixture.ts";
 import { rejected, tempStateDir } from "./harness.ts";
 import { heldWorkspace } from "./heldWorkspace.ts";
 
@@ -84,12 +84,12 @@ describe("the user's regent archive of an attached Thread", () => {
       } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const kid = single(
-        (yield* verbs.human.delegate({
+        yield* verbs.human.create({
           where: { project: "alpha" },
           task: "Investigate.",
           name: "kid",
           parent: { ref: lead.id },
-        })).delegated,
+        }),
       ).thread;
       yield* piTurn(yield* processOf(fake, kid.id), "Halfway.", "interrupted");
       const { wrapper } = yield* attachRunning(kid.id);
@@ -118,12 +118,12 @@ describe("the user's regent archive of an attached Thread", () => {
       } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const kid = single(
-        (yield* verbs.human.delegate({
+        yield* verbs.human.create({
           where: { project: "alpha" },
           task: "Investigate.",
           name: "kid",
           parent: { ref: lead.id },
-        })).delegated,
+        }),
       ).thread;
       yield* piTurn(yield* processOf(fake, kid.id), "Found it.");
       const { wrapper } = yield* attachRunning(kid.id);
@@ -221,12 +221,12 @@ describe("the user's regent archive of an attached Thread", () => {
         const { thread: lead } = yield* idleThread;
         const attachedKid = Effect.fn(function* (name: string) {
           const kid = single(
-            (yield* verbs.human.delegate({
+            yield* verbs.human.create({
               where: { project: "alpha" },
               task: "Investigate.",
               name,
               parent: { ref: lead.id },
-            })).delegated,
+            }),
           ).thread;
           yield* piTurn(yield* processOf(fake, kid.id), "Found it.");
           return { kid, wrapper: (yield* attachRunning(kid.id)).wrapper };
@@ -450,12 +450,12 @@ const failingRestoreWithChild = (options: AttachSetupOptions = {}) =>
     const { fake } = fixture;
     const { regent, verbs, subscribe } = fixture.world;
     const lead = single(
-      (yield* verbs.human.delegate({
+      yield* verbs.human.create({
         where: { project: "alpha" },
         task: "Fix the parser.",
         name: "lead",
         isolation: "isolated",
-      })).delegated,
+      }),
     ).thread;
     yield* piTurn(yield* fake.started(lead.id), "Fixed.");
     yield* regent.archive(lead.id);
@@ -471,12 +471,12 @@ const failingRestoreWithChild = (options: AttachSetupOptions = {}) =>
       .pipe(Effect.flip, Effect.forkScoped);
     yield* held.started;
     const kid = single(
-      (yield* verbs.human.delegate({
+      yield* verbs.human.create({
         where: { project: "alpha" },
         task: "Look around.",
         name: "kid",
         parent: { ref: lead.id },
-      })).delegated,
+      }),
     ).thread;
     // Its Request's send waits behind the restore, on the parent's queue; a Message wakes it.
     yield* verbs.human.send({ to: { ref: kid.id }, body: "Start." });

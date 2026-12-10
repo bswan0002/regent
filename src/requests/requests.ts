@@ -9,11 +9,11 @@
  * - `implicitReply` is the one rule every turn end shares (pi's driver ledger, an attached pi's
  *   adapter, Claude's Stop hook, and the SDK result cross-check): a completed turn's final
  *   message is the Reply when the Thread serves exactly one open Request and nothing holds it.
- * - `endRequestsOnArchive` ends what an archived Thread leaves open: it fails the delegates it was
+ * - `endRequestsOnArchive` ends what an archived Thread leaves open: it fails the Requests it was
  *   to answer, cancels the questions it asked, and sends the user to the questions it was asked.
  * - `questionUnanswered` opens a question's `question-unanswered` attention item (#51).
  * - `questionConcerns` finds the Request a question is about, for its envelope.
- * - `failServedRequests` fails the delegates a live Thread can no longer answer: it hit the
+ * - `failServedRequests` fails the Requests a live Thread can no longer answer: it hit the
  *   crash-loop cap, or lost a session regent cannot re-seed by itself (on hold).
  * - `cancelRequestsTo` ends a stopped Thread's open Requests as cancelled (#50, `stop.ts`).
  * - `endRequest` records an ending and delivers it to the requester: the user's inbox at once, or the
@@ -105,7 +105,7 @@ export interface RequestRow {
   readonly request_id: string;
   readonly kind: RequestKind;
   /**
-   * Who the Request is from, as its responder reads it: a Thread id, or `human`. A delegate's is its
+   * Who the Request is from, as its responder reads it: a Thread id, or `human`. A created Thread's is its
    * parent, else its creating agent, else the human. Who receives its ending is `recipients`.
    */
   readonly requester: string;
@@ -277,9 +277,24 @@ export const sendRequest = (request: RequestRow): Planned => ({
 });
 
 /**
- * Fails the delegate Request a Thread was born to serve when its workspace could not be made: no
+ * Sends each open Request a Thread was created to serve: one its creator held for the attach that
+ * now begins (#830), so the Thread is born in its TUI. A Request already sent is not sent again:
+ * its send effect's id is taken.
+ */
+export const releaseRequests = Effect.fn("requests.releaseRequests")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+) {
+  const open = yield* openIncoming(sql, threadId);
+  return open
+    .filter((request) => request.kind === "create")
+    .flatMap((request) => sendRequest(request).effects);
+});
+
+/**
+ * Fails the Request a Thread was born to serve when its workspace could not be made: no
  * Thread remains to serve it (#44, story 107; #149). The caller already got the failure as the
- * delegate's result, so it is not told again, except in an `all` batch: there the ending counts
+ * create's result, so it is not told again, except in an `all` batch: there the ending counts
  * toward completion and goes out with the batch's other endings, so the batch arrives whole.
  * A question asked of the Thread is the archive's to end (#620).
  */
@@ -292,7 +307,7 @@ export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")
 ) {
   const planned: Planned = { events: [], effects: [] };
   for (const request of yield* openIncoming(sql, threadId)) {
-    if (request.kind !== "delegate") continue;
+    if (request.kind !== "create") continue;
     const ended = yield* endRequest(sql, commandId, now, {
       request,
       state: "failed",
@@ -308,7 +323,7 @@ export const failUnstartedRequests = Effect.fn("requests.failUnstartedRequests")
 
 /** Whether a hook opened the Request for the user: its responder is a child the hook created. */
 const hookStarted = (sql: SqlClient.SqlClient, request: RequestRow) =>
-  request.requester !== "human" || request.kind !== "delegate"
+  request.requester !== "human" || request.kind !== "create"
     ? Effect.succeed(false)
     : readThread(sql, request.responder).pipe(
         Effect.map((responder) => isHookSender(responder?.creator ?? "")),
@@ -357,7 +372,7 @@ export const endRequest = Effect.fn("requests.endRequest")(function* (
           )),
         ]
       : stalledResolved;
-  // A hook's delegate made with no parent asks for the user, but its Reply is the hook's business: its
+  // A hook's create made with no parent asks for the user, but its Reply is the hook's business: its
   // `post-request-end` runs. A failure or cancel still reaches them (#187).
   const recipients = recipientsOf(request);
   const told =
@@ -414,8 +429,8 @@ export const endingText = (request: RequestRow, state: RequestState, outcome: st
     : `Request ${request.request_id} ("${firstLine(request.task)}") ${state}: ${outcome}`;
 
 /**
- * The open Requests whose ending a Thread receives, delegates and questions both. Each holds its
- * own Reply. A delegate whose Reply goes elsewhere holds nothing of its creator's (#771).
+ * The open Requests whose ending a Thread receives, tasks and questions both. Each holds its
+ * own Reply. A Request whose Reply goes elsewhere holds nothing of its creator's (#771).
  */
 export const openOutgoing = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<RequestRow>`
@@ -434,7 +449,7 @@ export const servedRequests = (sql: SqlClient.SqlClient, threadId: string) =>
   sql<RequestRow>`
     SELECT r.* FROM requests r
     JOIN messages m ON m.request_id = r.request_id AND m.request_part = 'request'
-    WHERE r.responder = ${threadId} AND r.state = 'open' AND r.kind = 'delegate'
+    WHERE r.responder = ${threadId} AND r.state = 'open' AND r.kind = 'create'
       AND m.status = 'delivered'
     ORDER BY r.rowid
   `;
@@ -457,7 +472,7 @@ export interface EndingTurn {
  *   folded into it, so their Requests count;
  * - the turn completed (not interrupted, failed, or cut off) with a final message;
  * - the user did not start it;
- * - the Thread has no open outgoing Requests (delegates or questions);
+ * - the Thread has no open outgoing Requests (tasks or questions);
  * - no background subagent or background task the Thread started is pending;
  * - no wait the Thread started is pending (#714).
  * Otherwise nothing: a later turn's end tries again.
@@ -513,7 +528,7 @@ const waitingRequestMessages = (sql: SqlClient.SqlClient, requestIds: ReadonlyAr
 
 /**
  * Ends what an archived Thread leaves open (#44, stories 35 and 72):
- * - each delegate Request it was to answer fails, with the reason and its last assistant message;
+ * - each `create` Request it was to answer fails, with the reason and its last assistant message;
  * - each question it asked is cancelled, since nobody waits for the answer any more;
  * - each question it was asked stays open for the user, who gets its `question-unanswered` item now.
  */
@@ -538,7 +553,7 @@ export const endRequestsOnArchive = Effect.fn("requests.endRequestsOnArchive")(f
       AND state = 'open'
     ORDER BY rowid
   `;
-  const failing = open.filter((request) => request.kind === "delegate");
+  const failing = open.filter((request) => request.kind === "create");
   if (failing.length > 0) {
     const outcome = yield* withLastMessage(sql, threadId, reason);
     for (const request of failing) {
@@ -586,7 +601,7 @@ const withLastMessage = Effect.fn("requests.withLastMessage")(function* (
 });
 
 /**
- * Fails the open delegate Requests a live Thread is the responder of, when it can no longer answer
+ * Fails the open `create` Requests a live Thread is the responder of, when it can no longer answer
  * them by itself: it hit the crash-loop cap, or lost a session regent cannot re-seed on its own
  * (on hold) (#44, story 35; #50). The failure carries the reason and its last assistant message.
  * Their Messages still waiting leave its inbox, so the user's next word does not hand it work that
@@ -599,9 +614,7 @@ export const failServedRequests = Effect.fn("requests.failServedRequests")(funct
   threadId: string,
   reason: string,
 ) {
-  const open = (yield* openIncoming(sql, threadId)).filter(
-    (request) => request.kind === "delegate",
-  );
+  const open = (yield* openIncoming(sql, threadId)).filter((request) => request.kind === "create");
   if (open.length === 0) return NOTHING();
   const outcome = yield* withLastMessage(sql, threadId, reason);
   const planned: Planned = { events: [], effects: [] };
@@ -634,7 +647,7 @@ export const failServedRequests = Effect.fn("requests.failServedRequests")(funct
 export const questionConcerns = (sql: SqlClient.SqlClient, question: RequestRow) =>
   sql<{ readonly request_id: string; readonly task: string }>`
     SELECT request_id, task FROM requests
-    WHERE responder = ${question.requester} AND kind = 'delegate'
+    WHERE responder = ${question.requester} AND kind = 'create'
       AND created_at <= ${question.created_at}
     ORDER BY state = 'open' DESC, rowid DESC LIMIT 1
   `.pipe(Effect.map((rows) => rows[0]));

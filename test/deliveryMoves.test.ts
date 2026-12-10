@@ -15,7 +15,7 @@ import { CommandRejected, DaemonEngine, type EngineHandle } from "../src/engine/
 import { DriverError } from "../src/headless/Driver.ts";
 import { DELIVERY_SEND } from "../src/headless/reports.ts";
 import { awaitingToolBoundary, setupAttach } from "./attachFixture.ts";
-import { piTurn, single } from "./delegateFixture.ts";
+import { piTurn, single } from "./createFixture.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
 import { readOutsideDaemon } from "./realWait.ts";
 import { makeWorld } from "./world.ts";
@@ -175,11 +175,11 @@ describe("a detach's verdict", () => {
         } = fixture;
         const { thread: lead } = yield* fixture.idleThread;
         const { thread, requestId } = single(
-          (yield* verbs.human.delegate({
+          yield* verbs.human.create({
             where: { project: "alpha" },
             task: "Investigate.",
             parent: { ref: lead.id },
-          })).delegated,
+          }),
         );
         yield* piTurn(yield* processOf(fake, thread.id), "Halfway.", "interrupted");
         const { pi, wrapper } = yield* fixture.attachRunning(thread.id);

@@ -24,7 +24,7 @@ import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
-import { single } from "./delegateFixture.ts";
+import { single } from "./createFixture.ts";
 
 const REGENT_BIN = NodePath.resolve(import.meta.dirname, "..", "bin", "regent.ts");
 
@@ -52,12 +52,12 @@ describe("the layout request", () => {
         const { thread: parent } = yield* idleThread;
         const { wrapper, tui } = yield* attachRunning(parent.id);
         const child = single(
-          (yield* verbs.human.delegate({
+          yield* verbs.human.create({
             where: { project: "alpha" },
             task: "Review it.",
             role: "general",
             parent: { ref: parent.id },
-          })).delegated,
+          }),
         );
         yield* drain();
         const process = fake.processes.find((p) => p.spec.threadId === child.thread.id)!;
@@ -334,8 +334,7 @@ describe("the attach of a Thread outside any project (#241)", () => {
       const cwd = NodeFS.realpathSync(scratch);
       const { thread } = yield* fixture.world.verbs.human.create({
         where: { cwd },
-        harness: "pi",
-        model: "openai-codex/scratch-model",
+        overrides: { harness: "pi", model: "openai-codex/scratch-model" },
       });
       expect(thread.project).toBe("~");
       yield* fixture.world.verbs.human.send({ to: { ref: thread.id }, body: "First task." });
@@ -413,12 +412,12 @@ describe("an agent's attach (#160)", () => {
     const idleChild = (parentId: string, name: string) =>
       Effect.gen(function* () {
         const child = single(
-          (yield* verbs.human.delegate({
+          yield* verbs.human.create({
             where: { project: "alpha" },
             task: "Look into it.",
             name,
             parent: { ref: parentId },
-          })).delegated,
+          }),
         );
         yield* drain();
         const process = fake.processes.find((p) => p.spec.threadId === child.thread.id)!;
@@ -523,7 +522,7 @@ describe("an agent's attach (#160)", () => {
       const created = yield* asLead.create({
         where: { project: "alpha" },
         name: "advise",
-        attach: {},
+        attach: true,
       });
       expect(created.attached?.outcome).toBe("attaching");
       yield* layout.opened(2);
@@ -535,7 +534,8 @@ describe("an agent's attach (#160)", () => {
       // The rule is that the agent created it, not that it just did: `regent attach` passes too.
       const again = yield* asLead.attach({ thread: { ref: created.thread.id } });
       expect(again.attached.thread).toBe(`alpha:advise`);
-      expect((yield* regent.show(created.thread.id)).parent).toBeNull();
+      // An agent's create makes its child (#830).
+      expect((yield* regent.show(created.thread.id)).parent).toBe(lead.id);
     }).pipe(Effect.scoped),
   );
 
@@ -547,7 +547,7 @@ describe("an agent's attach (#160)", () => {
       } = yield* family;
       const created = yield* verbs
         .of(leadProcess)
-        .create({ where: { project: "alpha" }, name: "advise", attach: {} });
+        .create({ where: { project: "alpha" }, name: "advise", attach: true });
       expect(created.attached?.outcome).toBe("attaching");
       yield* layout.opened(1);
       expect(layout.opens[0]!.request).toMatchObject({

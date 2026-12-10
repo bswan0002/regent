@@ -44,7 +44,7 @@ const ADAPTER_CHANNEL = "plugin:regent@regent";
 /**
  * The TUI's command line for attach (#1, story 45): `claude --resume <session>` on the Thread's
  * model and permission mode, with regent's channel, which delivers Messages while attached. A
- * Thread with no session yet is born in the TUI with `--session-id` (#11's `regent new --attach`).
+ * Thread with no session yet is born in the TUI with `--session-id` (#11's `regent create --attach`).
  * The wrapper runs it in the Thread's cwd.
  */
 export const attachArgv = (input: { readonly spec: AttachSpec }): ReadonlyArray<string> => [

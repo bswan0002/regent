@@ -12,7 +12,7 @@ import * as Effect from "effect/Effect";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { processHookRunner } from "../src/hooks/HookRunner.ts";
 import { BIN } from "./cliProcess.ts";
-import { setupDelegate } from "./delegateFixture.ts";
+import { setupCreate } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
 /**
@@ -54,7 +54,7 @@ describe("a hook process", () => {
       const out = NodePath.join(scratch, "results.json");
       const script = NodePath.join(scratch, "hook.mjs");
       NodeFS.writeFileSync(script, hookScript(out));
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: `[hooks.post-create]\nnudge = [${JSON.stringify(process.execPath)}, ${JSON.stringify(script)}]\n`,
         hookRunner: processHookRunner,
       });

@@ -31,18 +31,18 @@ If a Thread can't continue on its own, such as when its harness session is gone,
 
 ## What you can do
 
-| To                                               | Run                                        |
-| ------------------------------------------------ | ------------------------------------------ |
-| Create a Thread, optionally with a first Message | `regent new [message]`                     |
-| Create one and open it straight in its TUI       | `regent new --attach`                      |
-| See every Thread in play                         | `regent list`                              |
-| Read one Thread's record                         | `regent show <thread>`                     |
-| See what a Thread is doing                       | `regent peek <thread>`                     |
-| Take over in the native TUI                      | `regent attach <thread>`                   |
-| Hand it back                                     | Close the TUI, or `regent detach <thread>` |
-| Stop it and every Thread below it                | `regent stop <thread>`                     |
-| Set it aside until you need it again             | `regent settle <thread>`                   |
-| Put it away                                      | `regent archive <thread>`                  |
+| To                                         | Run                                        |
+| ------------------------------------------ | ------------------------------------------ |
+| Create a Thread, optionally with a task    | `regent create [task]`                     |
+| Create one and open it straight in its TUI | `regent create --attach`                   |
+| See every Thread in play                   | `regent list`                              |
+| Read one Thread's record                   | `regent show <thread>`                     |
+| See what a Thread is doing                 | `regent peek <thread>`                     |
+| Take over in the native TUI                | `regent attach <thread>`                   |
+| Hand it back                               | Close the TUI, or `regent detach <thread>` |
+| Stop it and every Thread below it          | `regent stop <thread>`                     |
+| Set it aside until you need it again       | `regent settle <thread>`                   |
+| Put it away                                | `regent archive <thread>`                  |
 
 To say something to a Thread you peek at, use `regent send`. See [Messages and Requests](./messages-and-requests.md).
 

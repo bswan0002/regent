@@ -31,7 +31,7 @@ export const REQUEST_LIST = "request.list";
  */
 export const REQUEST_CONTEXT = "request.context";
 
-export const RequestKind = Schema.Literals(["delegate", "question"]);
+export const RequestKind = Schema.Literals(["create", "question"]);
 export type RequestKind = typeof RequestKind.Type;
 const RequestState = Schema.Literals(["open", "replied", "failed", "cancelled"]);
 

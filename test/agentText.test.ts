@@ -35,7 +35,7 @@ describe("text only agents read", () => {
   it("calls the human the human in every envelope of a Message, Request, or answer from them", () => {
     const senders = new Map([["t-a", { project: "alpha", name: "a" }]]);
     const requests = new Map<string, EnvelopeRequest>([
-      ["r-1", { request_id: "r-1", kind: "delegate", task: "Fix it.", state: "open" }],
+      ["r-1", { request_id: "r-1", kind: "create", task: "Fix it.", state: "open" }],
       ["q-1", { request_id: "q-1", kind: "question", task: "Which port?", state: "replied" }],
     ]);
     const fromHuman = { sender: "human", body: "Go." };
@@ -60,7 +60,7 @@ describe("text only agents read", () => {
     expect(prompts[0]).toBe(
       "2 Messages arrived while you were working. Read them all before you answer.\n\n[1] From the human:\nGo.\n\n[2] From the human:\nGo.",
     );
-    expect(prompts[3]).toMatch(/^\[regent: the human delegated this Request \(r-1\)/);
+    expect(prompts[3]).toMatch(/^\[regent: the human sent you this Request \(r-1\)/);
     expect(prompts[4]).toMatch(/^\[regent: the human answered your question q-1/);
   });
 

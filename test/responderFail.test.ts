@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { type CreateFixture, piTurn, setupCreate, single } from "./createFixture.ts";
 
 /** Every value of field `key` in a tool reply's `key: value` lines. */
 const fields = (text: string, key: string) =>
@@ -16,7 +16,7 @@ const fields = (text: string, key: string) =>
     .map((line) => line.slice(key.length + 2));
 
 /** A Thread with a live process and adapter, idle after its first turn. */
-const agent = (fixture: DelegateFixture, name: string) =>
+const agent = (fixture: CreateFixture, name: string) =>
   Effect.gen(function* () {
     const thread = (yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name }))
       .thread;
@@ -27,10 +27,10 @@ const agent = (fixture: DelegateFixture, name: string) =>
   });
 type Agent = Effect.Success<ReturnType<typeof agent>>;
 
-/** A child that `parent` delegated to, with its Request delivered, and its adapter. */
-const childOf = (fixture: DelegateFixture, parent: Agent, name: string, task: string) =>
+/** A child that `parent` created, with its Request delivered, and its adapter. */
+const childOf = (fixture: CreateFixture, parent: Agent, name: string, task: string) =>
   Effect.gen(function* () {
-    const reply = yield* parent.link.delegate({ task, name });
+    const reply = yield* parent.link.create({ task, name });
     expect(reply.isError, reply.text).toBe(false);
     const thread = yield* fixture.regent.show(name);
     const process = yield* fixture.world.processOf(fixture.world.pi, thread.id);
@@ -45,7 +45,7 @@ describe("regent_fail", () => {
     "ends the served Request as failed by its responder, and the turn's final message is not its Reply",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate({ config: '[hooks]\npost-request-end = ["ended"]' });
+        const fixture = yield* setupCreate({ config: '[hooks]\npost-request-end = ["ended"]' });
         const lead = yield* agent(fixture, "lead");
         const worker = yield* childOf(fixture, lead, "worker", "Migrate the database.");
         yield* worker.process.startTurn;
@@ -91,14 +91,14 @@ describe("regent_fail", () => {
 
   it.effect("tells the human, as requester, that the Thread could not finish", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
-      const delegated = single(
-        (yield* fixture.world.verbs.human.delegate({
+      const fixture = yield* setupCreate();
+      const spawned = single(
+        yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           task: "Rotate the keys.",
-        })).delegated,
+        }),
       );
-      const process = yield* fixture.world.processOf(fixture.world.pi, delegated.thread.id);
+      const process = yield* fixture.world.processOf(fixture.world.pi, spawned.thread.id);
       yield* fixture.world.drain();
       expect(process.prompts).toHaveLength(1);
       const link = yield* fixture.world.linkOf(process);
@@ -112,21 +112,21 @@ describe("regent_fail", () => {
       const inbox = yield* fixture.regent.inbox();
       expect(inbox).toHaveLength(1);
       expect(inbox[0]!.body).toBe(
-        `Request ${delegated.requestId} ("Rotate the keys.") failed: No access to the vault.`,
+        `Request ${spawned.requestId} ("Rotate the keys.") failed: No access to the vault.`,
       );
       const told = (yield* fixture.world.regent.attention(true)).filter(
         (item) => item.kind === "message-to-human",
       );
       expect(told).toHaveLength(1);
-      expect(told[0]!.summary).toContain(`could not finish your Request ${delegated.requestId}`);
+      expect(told[0]!.summary).toContain(`could not finish your Request ${spawned.requestId}`);
     }).pipe(Effect.scoped),
   );
 
   it.effect("counts as one ending of an all batch: the requester wakes once, after both", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
-      const reply = yield* lead.link.delegate({
+      const reply = yield* lead.link.create({
         targets: [
           { task: "Task a.", name: "a" },
           { task: "Task b.", name: "b" },
@@ -165,9 +165,9 @@ describe("regent_fail", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is refused while the Thread's own delegate or question is open", () =>
+  it.effect("is refused while the Thread's own create or question is open", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const mid = yield* childOf(fixture, lead, "mid", "Plan the release.");
       yield* mid.process.startTurn;
@@ -193,7 +193,7 @@ describe("regent_fail", () => {
 
   it.effect("is refused when the Thread serves no Request, or the Request already ended", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       expect(yield* lead.link.fail({ reason: "Nothing to do." })).toEqual({
         text: "You aren't serving a Request.",

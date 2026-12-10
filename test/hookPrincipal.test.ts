@@ -1,5 +1,5 @@
 /**
- * Hook-started work (#187): a hook's delegate counts against the parent it names, a Reply to a
+ * Hook-started work (#187): a hook's create counts against the parent it names, a Reply to a
  * Request it opened for the user raises nothing, and what it creates records it as the creator,
  * capped at the permission mode of the Thread whose event ran it, or not at all when the user caused
  * the event.
@@ -8,8 +8,8 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { type PermissionMode } from "../src/threads/vocabulary.ts";
-import { ThreadCreate, ThreadDelegate } from "../src/threads/operations.ts";
-import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { ThreadCreate } from "../src/threads/operations.ts";
+import { type CreateFixture, piTurn, setupCreate, single } from "./createFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect, isRejection } from "./harness.ts";
 
@@ -19,7 +19,7 @@ const reasonOf = (reply: unknown) => (isRejection(reply) ? reply.error.message :
 
 /** Plays each run through `act`, as a hook's `regent` calls with the run's credential. */
 const playAsHook = <E>(
-  fixture: DelegateFixture,
+  fixture: CreateFixture,
   act: (
     client: Effect.Success<ReturnType<typeof connect>>,
     run: FakeHookRun,
@@ -37,31 +37,31 @@ const playAsHook = <E>(
     ).pipe(Effect.orDie),
   );
 
-describe("a hook's delegate limits", () => {
-  it.effect("count against the parent it names, and leave a parentless delegate unlimited", () =>
+describe("a hook's create limits", () => {
+  it.effect("count against the parent it names, and leave a parentless create unlimited", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         project: "max_live_children = 1",
-        config: 'max_delegate_depth = 1\n[hooks.post-create]\nspawn = ["spawn"]',
+        config: 'max_child_depth = 1\n[hooks.post-create]\nspawn = ["spawn"]',
       });
       const replies: Array<unknown> = [];
       playAsHook(fixture, (client, run) =>
         Effect.gen(function* () {
           if (run.payload.thread?.name !== "lead") return;
           const lead = run.payload.thread.id;
-          const delegate = (name: string, parent?: string) =>
+          const createChild = (name: string, parent?: string) =>
             client.tryDispatch(
-              ThreadDelegate,
+              ThreadCreate,
               { project: "alpha", task: "Go.", name },
               parent === undefined ? {} : { threadId: parent },
             );
-          const first = yield* delegate("first", lead);
+          const first = yield* createChild("first", lead);
           replies.push(first);
-          replies.push(yield* delegate("second", lead));
-          replies.push(yield* delegate("solo-1"));
-          replies.push(yield* delegate("solo-2"));
+          replies.push(yield* createChild("second", lead));
+          replies.push(yield* createChild("solo-1"));
+          replies.push(yield* createChild("solo-2"));
           const firstId = isRejection(first) ? lead : single(first.result).thread.id;
-          replies.push(yield* delegate("deeper", firstId));
+          replies.push(yield* createChild("deeper", firstId));
         }),
       );
       yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "lead" });
@@ -69,12 +69,12 @@ describe("a hook's delegate limits", () => {
       expect(replies.map(reasonOf)).toEqual([
         undefined,
         expect.stringContaining(
-          "max_live_children (1) refuses this delegate: alpha:lead already has 1 live children (first).",
+          "max_live_children (1) refuses this create: alpha:lead already has 1 live children (first).",
         ),
         undefined,
         undefined,
         expect.stringContaining(
-          "max_delegate_depth (1) refuses this delegate: the child would sit 2 levels below a Thread with no parent.",
+          "max_child_depth (1) refuses this create: the child would sit 2 levels below a Thread with no parent.",
         ),
       ]);
       expect(yield* fixture.regent.show("first")).toMatchObject({
@@ -88,7 +88,7 @@ describe("a hook's delegate limits", () => {
 describe("the ending of a Request a hook opened for the user", () => {
   it.effect("a Reply raises nothing; a failure or a cancel reaches the user", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config:
           '[hooks.post-create]\nspawn = ["spawn"]\n[hooks.post-request-end]\nended = ["ended"]',
       });
@@ -98,7 +98,7 @@ describe("the ending of a Request a hook opened for the user", () => {
           const name = run.payload.thread?.name;
           if (name === "trigger") {
             for (const each of ["replies", "fails", "stopped"]) {
-              yield* client.dispatch(ThreadDelegate, {
+              yield* client.dispatch(ThreadCreate, {
                 project: "alpha",
                 task: "Do it.",
                 name: each,
@@ -166,7 +166,7 @@ describe("the ending of a Request a hook opened for the user", () => {
 describe("a hook's creator and permission cap", () => {
   /** Plays `post-create` and `post-attention` hooks that each create the Thread `wants` names. */
   const creating = (
-    fixture: DelegateFixture,
+    fixture: CreateFixture,
     wants: (run: FakeHookRun) => { name: string; permissionMode?: PermissionMode } | undefined,
     replies: Array<unknown>,
   ) =>
@@ -174,13 +174,20 @@ describe("a hook's creator and permission cap", () => {
       Effect.gen(function* () {
         const want = wants(run);
         if (want === undefined) return;
-        replies.push(yield* client.tryDispatch(ThreadCreate, { project: "alpha", ...want }));
+        const { name, permissionMode } = want;
+        replies.push(
+          yield* client.tryDispatch(ThreadCreate, {
+            project: "alpha",
+            name,
+            ...(permissionMode === undefined ? {} : { overrides: { permissionMode } }),
+          }),
+        );
       }),
     );
 
   it.effect("The user's event leaves a hook uncapped, and a hook it caused stays uncapped", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ config: '[hooks.post-create]\nspawn = ["spawn"]' });
+      const fixture = yield* setupCreate({ config: '[hooks.post-create]\nspawn = ["spawn"]' });
       const replies: Array<unknown> = [];
       creating(
         fixture,
@@ -205,7 +212,7 @@ describe("a hook's creator and permission cap", () => {
 
   it.effect("an agent's event caps the hook at its Thread's mode, down the chain", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: '[hooks.post-create]\nspawn = ["spawn"]\n[hooks.post-attention]\ntell = ["tell"]',
       });
       const replies: Array<unknown> = [];
@@ -216,7 +223,7 @@ describe("a hook's creator and permission cap", () => {
               .tryDispatch(ThreadCreate, {
                 project: "alpha",
                 name,
-                ...(permissionMode === undefined ? {} : { permissionMode }),
+                ...(permissionMode === undefined ? {} : { overrides: { permissionMode } }),
               })
               .pipe(Effect.tap((reply) => Effect.sync(() => replies.push(reply))));
           if (run.payload.event === "post-attention") {
@@ -231,7 +238,7 @@ describe("a hook's creator and permission cap", () => {
       const agent = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "agent",
-        permissionMode: "manual",
+        overrides: { permissionMode: "manual" },
       })).thread;
       const process = yield* fixture.world.wake(fixture.world.pi, agent.id);
       const link = yield* fixture.world.linkOf(process);

@@ -16,6 +16,7 @@ import {
 } from "../src/threads/operations.ts";
 import { accepted, isRejection, type Rejection, refusal, tempStateDir } from "./harness.ts";
 import { makeWorld } from "./world.ts";
+import { createdThread, flatCreate } from "./createFixture.ts";
 
 interface Fixture {
   readonly root: string;
@@ -68,8 +69,11 @@ const boot = (fixture: Fixture, stateDir?: string) =>
     return {
       dispatch: world.dispatchReply,
       query: world.tryQuery,
+      /** The Thread a single create made, or the rejection. */
       create: (payload: PayloadOf<typeof ThreadCreate>) =>
-        world.tryDispatch("thread.create", payload),
+        world
+          .tryDispatch("thread.create", flatCreate(payload))
+          .pipe(Effect.map((reply) => (isRejection(reply) ? reply : createdThread(reply)))),
       resolveId: (ref: string, cwd?: string) =>
         world
           .query("thread.resolve", { ref, ...(cwd ? { cwd } : {}) })
@@ -85,7 +89,7 @@ const setup = Effect.gen(function* () {
 const names = (list: ListResult | Rejection) =>
   accepted(list).threads.map((thread) => `${thread.project}:${thread.name}`);
 
-describe("regent new", () => {
+describe("regent create", () => {
   it.effect("defaults to the project whose directory holds the cwd, and to its defaults", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
@@ -96,7 +100,7 @@ describe("regent new", () => {
 
       expect(inAlpha).toMatchObject({
         project: "alpha",
-        name: "claude-1",
+        name: "general-1",
         harness: "claude",
         model: "opus",
         permissionMode: "auto",
@@ -107,7 +111,7 @@ describe("regent new", () => {
         wakeBudgetLeft: 20,
         archivedAt: null,
       });
-      expect(inBetaSubdir).toMatchObject({ project: "beta", name: "pi-1", harness: "pi" });
+      expect(inBetaSubdir).toMatchObject({ project: "beta", name: "general-1", harness: "pi" });
     }).pipe(Effect.scoped),
   );
 
@@ -118,9 +122,7 @@ describe("regent new", () => {
         cwd: fixture.outside,
         project: "alpha",
         name: "reviewer",
-        harness: "pi",
-        model: "sonnet",
-        permissionMode: "plan",
+        overrides: { harness: "pi", model: "sonnet", permissionMode: "plan" },
       });
       expect(created).toMatchObject({
         project: "alpha",
@@ -137,7 +139,10 @@ describe("regent new", () => {
     () =>
       Effect.gen(function* () {
         const { fixture, regent } = yield* setup;
-        const outside = yield* regent.create({ cwd: fixture.outside, model: "opus" });
+        const outside = yield* regent.create({
+          cwd: fixture.outside,
+          overrides: { model: "opus" },
+        });
         expect(accepted(outside)).toMatchObject({
           project: "~",
           cwd: NodeFS.realpathSync(fixture.outside),
@@ -150,28 +155,28 @@ describe("regent new", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("names Threads by harness and the lowest counter free among live Threads", () =>
+  it.effect("names Threads by role and the lowest counter free among live Threads", () =>
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       const cwd = fixture.alpha;
       yield* regent.create({ cwd });
       yield* regent.create({ cwd });
-      yield* regent.create({ cwd, harness: "pi" });
-      yield* regent.create({ cwd: fixture.beta, harness: "claude" });
-      const second = yield* regent.resolveId("claude-2", cwd);
+      yield* regent.create({ cwd, overrides: { harness: "pi" } });
+      yield* regent.create({ cwd: fixture.beta, overrides: { harness: "claude" } });
+      const second = yield* regent.resolveId("general-2", cwd);
       yield* regent.dispatch("thread.archive", {}, second);
       const reused = yield* regent.create({ cwd });
-      const third = yield* regent.create({ cwd });
+      const fourth = yield* regent.create({ cwd });
 
-      expect(reused).toMatchObject({ name: "claude-2" });
-      expect(third).toMatchObject({ name: "claude-3" });
+      expect(reused).toMatchObject({ name: "general-2" });
+      expect(fourth).toMatchObject({ name: "general-4" });
       const list = yield* regent.query("thread.list", { all: true });
       expect(names(list)).toEqual([
-        "alpha:claude-1",
-        "alpha:pi-1",
-        "alpha:claude-2",
-        "alpha:claude-3",
-        "beta:claude-1",
+        "alpha:general-1",
+        "alpha:general-3",
+        "alpha:general-2",
+        "alpha:general-4",
+        "beta:general-1",
       ]);
     }).pipe(Effect.scoped),
   );
@@ -228,7 +233,7 @@ describe("regent new", () => {
       expect(second.replayed).toBe(true);
       expect(second.result).toEqual(first.result);
       const list = yield* client.query(ThreadList, { all: true });
-      expect(names(list)).toEqual(["alpha:claude-1"]);
+      expect(names(list)).toEqual(["alpha:general-1"]);
     }).pipe(Effect.scoped),
   );
 });
@@ -251,7 +256,7 @@ describe("config", () => {
         expect(accepted(list).problems).toEqual([
           expect.stringContaining(`${file}: defaults.harness:`),
         ]);
-        expect(names(list)).toEqual(["alpha:claude-1"]);
+        expect(names(list)).toEqual(["alpha:general-1"]);
       }).pipe(Effect.scoped),
   );
 
@@ -267,7 +272,7 @@ describe("config", () => {
       const shown = accepted(yield* regent.query("thread.show", { ref: "dev", cwd: fixture.beta }));
       const other = refusal(
         yield* regent.query("thread.show", {
-          ref: "claude-1",
+          ref: "general-1",
           cwd: fixture.beta,
         }),
       );
@@ -277,7 +282,7 @@ describe("config", () => {
       expect(list.project).toBe("beta");
       expect(names(list)).toEqual(["beta:dev"]);
       expect(shown.name).toBe("dev");
-      expect(other.error.message).toBe('No live Thread named "claude-1" in project "beta".');
+      expect(other.error.message).toBe('No live Thread named "general-1" in project "beta".');
     }).pipe(Effect.scoped),
   );
 
@@ -419,7 +424,7 @@ describe("regent rename", () => {
       );
       const byOld = refusal(
         yield* regent.query("thread.show", {
-          ref: "claude-1",
+          ref: "general-1",
           cwd: fixture.alpha,
         }),
       );
@@ -433,9 +438,9 @@ describe("regent rename", () => {
       expect(renamed.result).toMatchObject({
         id: created.id,
         name: "lead",
-        previousName: "claude-1",
+        previousName: "general-1",
       });
-      expect(byOld.error.message).toBe('No live Thread named "claude-1" in project "alpha".');
+      expect(byOld.error.message).toBe('No live Thread named "general-1" in project "alpha".');
       expect(byNew.id).toBe(created.id);
     }).pipe(Effect.scoped),
   );
@@ -531,10 +536,10 @@ describe("regent list and show", () => {
       const outside = accepted(yield* regent.query("thread.list", { cwd: fixture.outside }));
 
       expect(inAlpha.project).toBe("alpha");
-      expect(names(inAlpha)).toEqual(["alpha:claude-1"]);
+      expect(names(inAlpha)).toEqual(["alpha:general-1"]);
       expect(all.project).toBeNull();
-      expect(names(all)).toEqual(["alpha:claude-1", "beta:pi-1"]);
-      expect(names(outside)).toEqual(["alpha:claude-1", "beta:pi-1"]);
+      expect(names(all)).toEqual(["alpha:general-1", "beta:general-1"]);
+      expect(names(outside)).toEqual(["alpha:general-1", "beta:general-1"]);
     }).pipe(Effect.scoped),
   );
 
@@ -542,9 +547,9 @@ describe("regent list and show", () => {
     Effect.gen(function* () {
       const { fixture, regent } = yield* setup;
       yield* regent.create({ cwd: fixture.alpha });
-      const shown = yield* regent.query("thread.show", { ref: "claude-1", cwd: fixture.alpha });
+      const shown = yield* regent.query("thread.show", { ref: "general-1", cwd: fixture.alpha });
       expect(shown).toMatchObject({
-        name: "claude-1",
+        name: "general-1",
         project: "alpha",
         session: { current: null, superseded: [] },
         lease: null,
@@ -569,7 +574,7 @@ describe("regent list and show", () => {
       const regent = yield* boot(fixture, stateDir);
       const shown = accepted(
         yield* regent.query("thread.show", {
-          ref: "claude-1",
+          ref: "general-1",
           cwd: fixture.alpha,
         }),
       );

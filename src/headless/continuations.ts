@@ -234,7 +234,7 @@ export const make = (sql: SqlClient.SqlClient, inbox: Inbox) => {
    * crash-loop cap, and past the cap stops the Thread as a lost process would. It never spends
    * the Wake budget: the user's visit cut the work short, so it is no unsolicited wake.
    *
-   * t3code has no counterpart: its user never shares a session with a delegated child.
+   * t3code has no counterpart: its user never shares a session with a child thread.
    */
   const servingContinuation = Effect.fn("continuations.servingContinuation")(function* (
     commandId: string,

@@ -4,8 +4,8 @@
     "link": "/reference/cli/init"
   },
   {
-    "text": "new",
-    "link": "/reference/cli/new"
+    "text": "create",
+    "link": "/reference/cli/create"
   },
   {
     "text": "list",
@@ -66,10 +66,6 @@
   {
     "text": "roles",
     "link": "/reference/cli/roles"
-  },
-  {
-    "text": "delegate",
-    "link": "/reference/cli/delegate"
   },
   {
     "text": "requests",

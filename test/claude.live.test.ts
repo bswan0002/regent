@@ -10,7 +10,7 @@
  * - Hook events arrive on the socket in both modes: Claude's Turn ledger comes from the
  *   plugin's hooks headless and attached alike (ADR-0007), so each turn `show` records, with
  *   its origin, is hook events the daemon received.
- * - `regent new --attach` births a Thread in an attached TUI; closing its Rex window mid-turn
+ * - `regent create --attach` births a Thread in an attached TUI; closing its Rex window mid-turn
  *   detaches it, and the turn continues headless.
  * - Steer and interrupt, headless, with a steer sent as the turn opens (#65).
  * - A headless turn lists an artifact tool (#207). It publishes nothing: a publish would create
@@ -19,7 +19,7 @@
  *   item: the trust dialog only ever blocked a TUI.
  * - After `/compact`, a child serving a Request gets regent's context reminder from the
  *   `SessionStart` hook (#52), and its Request stays open.
- * - An agent in one project calls `regent_delegate` with `parent` naming a Thread in another
+ * - An agent in one project calls `regent_create` with `parent` naming a Thread in another
  *   (#226): the child is created there, and its Reply wakes that parent, not the caller.
  *
  * `projectless.test.ts` owns a Thread outside any project, and `rexLayout.test.ts` where the
@@ -70,20 +70,20 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     async () => {
       const root = live.project("roundtrip", CLAUDE);
       const created = await live.regent(
-        "new",
+        "create",
         "--project",
         "roundtrip",
         "--name",
         "roundtrip",
         "Reply with just: born",
       );
-      const ref = `roundtrip:${created.name}`;
+      const ref = `roundtrip:${created.thread.name}`;
       // Born headless: its first turn ran in the Agent SDK, and no Rex session opened for it.
       await live.turnEnded(ref, undefined);
       const born = await live.show(ref);
       expect(born).toMatchObject({ mode: "headless", lease: { holder: "headless" } });
       expect(born.recentTurns).toMatchObject([{ status: "completed", origin: "regent" }]);
-      expect(rexSessionsFor(created.id)).toEqual([]);
+      expect(rexSessionsFor(created.thread.id)).toEqual([]);
       const session: string = born.session.current;
       expect(claudeRows(root, session).find((row) => row.type === "api-request")?.querySource).toBe(
         "sdk",
@@ -160,15 +160,15 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     async () => {
       const root = live.project("attached", CLAUDE);
       const created = await live.regent(
-        "new",
+        "create",
         "--project",
         "attached",
         "--name",
         "attached",
         "--attach",
       );
-      expect(created.attach).toMatchObject({ outcome: "attaching" });
-      const ref = `attached:${created.name}`;
+      expect(created.attached).toMatchObject({ outcome: "attaching" });
+      const ref = `attached:${created.thread.name}`;
       const attached = await live.attached(ref);
       const session: string = attached.session.current;
 
@@ -178,7 +178,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       );
       await live.turnOpened(ref, undefined);
       // Closing the Rex window hangs up the TUI and its wrapper (#9).
-      rex("window", "close", "-s", live.rexSession, created.name);
+      rex("window", "close", "-s", live.rexSession, created.thread.name);
       await expect.poll(async () => (await live.show(ref)).mode, POLL).toBe("headless");
       await expect
         .poll(async () => (await live.latestTurn(ref))?.origin, POLL)
@@ -201,8 +201,15 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         "typed",
         `[roles.general]\ninstructions = """\nKeep every reply short & plain.\nNever wrap a reply in <tags> or "quotes".\n"""\n`,
       );
-      const created = await live.regent("new", "--project", "typed", "--name", "typed", "--attach");
-      const ref = `typed:${created.name}`;
+      const created = await live.regent(
+        "create",
+        "--project",
+        "typed",
+        "--name",
+        "typed",
+        "--attach",
+      );
+      const ref = `typed:${created.thread.name}`;
       const block: string = (await live.attached(ref)).attach.block;
       let mark = await live.mark(ref);
       await live.regent("send", ref, "Reply with just: pong");
@@ -225,8 +232,8 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     "steers and interrupts a headless turn",
     async () => {
       live.project("steer", CLAUDE);
-      const created = await live.regent("new", "--project", "steer", "Reply with just: ready");
-      const ref = `steer:${created.name}`;
+      const created = await live.regent("create", "--project", "steer", "Reply with just: ready");
+      const ref = `steer:${created.thread.name}`;
       await live.turnEnded(ref, undefined);
       await live.steerEarly(ref, sleepTurn);
       await live.steerAndInterrupt(ref, sleepTurn);
@@ -240,8 +247,8 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     "lists an artifact tool in a headless turn",
     async () => {
       live.project("artifacts", CLAUDE);
-      const created = await live.regent("new", "--project", "artifacts", "Reply with just: ok");
-      const ref = `artifacts:${created.name}`;
+      const created = await live.regent("create", "--project", "artifacts", "Reply with just: ok");
+      const ref = `artifacts:${created.thread.name}`;
       expect(await live.turnEnded(ref, undefined)).toMatchObject({ status: "completed" });
       const detail = await live.show(ref);
       const rows = claudeRows(detail.cwd, detail.session.current);
@@ -260,12 +267,12 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     async () => {
       live.project("untrusted", CLAUDE, "/private/tmp");
       const created = await live.regent(
-        "new",
+        "create",
         "--project",
         "untrusted",
         "Reply with just: headless",
       );
-      const ref = `untrusted:${created.name}`;
+      const ref = `untrusted:${created.thread.name}`;
       await expect.poll(async () => (await live.latestTurn(ref))?.status, POLL).toBe("completed");
       const items = (await live.regent("inbox")).items as Array<{
         readonly item?: { readonly thread: string | null };
@@ -274,7 +281,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       expect(
         items.filter((entry) => entry.item?.thread === ref || entry.message?.from === ref),
       ).toEqual([]);
-      expect(rexSessionsFor(created.id)).toEqual([]);
+      expect(rexSessionsFor(created.thread.id)).toEqual([]);
     },
     SCENARIO_TIMEOUT,
   );
@@ -284,8 +291,8 @@ describe.skipIf(!LIVE)("Claude, live", () => {
     async () => {
       live.project("compact", CLAUDE);
       // A manual permission mode holds the child's turn on an approval, so its Request is open.
-      const delegated = await live.regent(
-        "delegate",
+      const spawned = await live.regent(
+        "create",
         "--project",
         "compact",
         "--name",
@@ -306,30 +313,30 @@ describe.skipIf(!LIVE)("Claude, live", () => {
         .filter((row) => row.attachment?.type === "hook_additional_context")
         .flatMap((row) => row.attachment.content as Array<string>);
       expect(contexts).toEqual([
-        expect.stringContaining(`You are serving Request ${delegated.requestId} from the human.`),
+        expect.stringContaining(`You are serving Request ${spawned.requestId} from the human.`),
       ]);
       expect(contexts[0]).toContain("[regent: Your context was compacted.");
       // The /compact turn said nothing, so it is not the Reply.
       expect((await live.regent("requests")).requests).toEqual([
-        expect.objectContaining({ id: delegated.requestId, state: "open" }),
+        expect.objectContaining({ id: spawned.requestId, state: "open" }),
       ]);
     },
     SCENARIO_TIMEOUT,
   );
 
   it(
-    "delegates under another project's Thread, whose Reply wakes that parent with the notice",
+    "creates under another project's Thread, whose Reply wakes that parent with the notice",
     async () => {
       live.project("from", CLAUDE);
       live.project("to", CLAUDE);
-      const lead = await live.regent("new", "--project", "to", "--name", "lead");
+      const lead = await live.regent("create", "--project", "to", "--name", "lead");
       const impl = await live.regent(
-        "new",
+        "create",
         "--project",
         "from",
         "--name",
         "impl",
-        'Call your regent_delegate tool exactly once, with parent "to:lead" and task "Reply with just: hello from the child". Then reply with just: delegated',
+        'Call your regent_create tool exactly once, with parent "to:lead" and task "Reply with just: hello from the child". Then reply with just: created',
       );
       await live.turnEnded("from:impl", undefined);
       const implTurns = (await live.show("from:impl")).recentTurns.length;
@@ -337,11 +344,11 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       // The child is created in the parent's project, and the caller is its creator.
       const childOf = async () =>
         (await live.regent("list", "--project", "to")).threads.find(
-          (thread: any) => thread.parent === lead.id,
+          (thread: any) => thread.parent === lead.thread.id,
         );
       await expect.poll(childOf, POLL).toBeDefined();
       const child = await childOf();
-      expect(child).toMatchObject({ project: "to", creator: impl.id, harness: "claude" });
+      expect(child).toMatchObject({ project: "to", creator: impl.thread.id, harness: "claude" });
 
       // Its Reply wakes the parent.
       await live.turnEnded("to:lead", undefined);
@@ -358,7 +365,7 @@ describe.skipIf(!LIVE)("Claude, live", () => {
       expect(woken.recentTurns).toHaveLength(1);
       expect(woken.recentMessages).toContainEqual(
         expect.objectContaining({
-          senderThreadId: impl.id,
+          senderThreadId: impl.thread.id,
           body: expect.stringContaining(`created your child "${child.name}"`),
           status: "delivered",
         }),

@@ -27,7 +27,7 @@ The hook scripts need `regent` and `jq` on the PATH your shell profile sets. Eac
 
 ## 2. A reviewer that follows its implementor
 
-The implementor is any Claude Code Thread. A skill tells it to [delegate](../reference/glossary.md#delegate) each review. Save this as `~/.claude/skills/request-review/SKILL.md`:
+The implementor is any Claude Code Thread. A skill tells it to [create](../reference/glossary.md#create) a Thread for each review. Save this as `~/.claude/skills/request-review/SKILL.md`:
 
 <<< @/examples/skills/request-review/SKILL.md{md}
 
@@ -54,15 +54,15 @@ Copy `docs/user/examples/roles/ui-check.toml` to `~/.config/regent/roles/`:
 
 <<< @/examples/roles/ui-check.toml
 
-A Codex Thread starts headless, so the checks run without a pane each. Delegate several tasks at once, from the implementor or your own shell:
+A Codex Thread starts headless, so the checks run without a pane each. Hand out several tasks at once, from the implementor or your own shell:
 
 ```sh
-regent delegate --role ui-check "Check the new login form at http://localhost:3000/login." "Check the settings page at http://localhost:3000/settings."
+regent create --role ui-check "Check the new login form at http://localhost:3000/login." "Check the settings page at http://localhost:3000/settings."
 ```
 
-Each task gets its own [child](../reference/glossary.md#child), and their Replies come back together. An agent does the same with the `regent_delegate` tool. To watch one, [peek](../reference/glossary.md#peek) at it from `regent tui`.
+Each task gets its own [child](../reference/glossary.md#child), and their Replies come back together. An agent does the same with the `regent_create` tool. To watch one, [peek](../reference/glossary.md#peek) at it from `regent tui`.
 
-A script that builds a long task, such as a Markdown checklist, can pipe it in and give `-` as the only task: `make-checklist | regent delegate --role ui-check -`. `regent new`, `regent send` and `regent answer` read a `-` from stdin the same way.
+A script that builds a long task, such as a Markdown checklist, can pipe it in and give `-` as the only task: `make-checklist | regent create --role ui-check -`. `regent send` and `regent answer` read a `-` from stdin the same way.
 
 ## 4. An ensemble of reviewers
 
@@ -106,15 +106,15 @@ Copy `docs/user/examples/roles/implementor.toml` to `~/.config/regent/roles/`. I
 
 <<< @/examples/roles/implementor.toml
 
-`regent delegate-to` finds the project's orchestrator, creates it if there is none, and delegates with it as the [parent](../concepts/delegation.md#a-child-can-answer-to-another-thread). Copy `docs/user/examples/bin/regent-delegate-to` to a directory on the PATH your shell profile sets, so your agents find it too:
+`regent create-in` finds the project's orchestrator, creates it if there is none, and creates a Thread with it as the [parent](../concepts/creating-threads.md#a-child-can-answer-to-another-thread). Copy `docs/user/examples/bin/regent-create-in` to a directory on the PATH your shell profile sets, so your agents find it too:
 
-<<< @/examples/bin/regent-delegate-to{sh}
+<<< @/examples/bin/regent-create-in{sh}
 
-A Codex agent's sandbox keeps the `regent` command from reaching the [daemon](../reference/glossary.md#daemon), so a Codex implementor needs `bypassPermissions`, or your [approval](../reference/glossary.md#approval) when it asks to run the script outside the sandbox. An orchestrator the script creates gets its project's defaults, and a [permission mode](../reference/glossary.md#permission-mode) no broader than the agent's. To give it a role, add `--role` to the script's `regent new`.
+A Codex agent's sandbox keeps the `regent` command from reaching the [daemon](../reference/glossary.md#daemon), so a Codex implementor needs `bypassPermissions`, or your [approval](../reference/glossary.md#approval) when it asks to run the script outside the sandbox. An orchestrator the script creates gets its project's defaults, and a [permission mode](../reference/glossary.md#permission-mode) no broader than the agent's. To give it a role, add `--role` to the script's first `regent create`.
 
-The child's Reply wakes the orchestrator, which also gets a notice of who created the child. Any flag after the task goes to `regent delegate`, such as `--role`. To try it yourself, run `regent delegate-to <project> "<task>"`.
+The child's Reply wakes the orchestrator, which also gets a notice of who created the child. Any flag after the task goes to `regent create`, such as `--role`. To try it yourself, run `regent create-in <project> "<task>"`.
 
-Delegate a task to an implementor, as `regent delegate --role implementor "<task>"` does, and the role's `post-request-end` hook [settles](../reference/glossary.md#settled) it once it replies, so `regent list` leaves it out. If it still has work, such as an open Request of its own, it stays in play. A failed or cancelled Request leaves it in sight. A follow-up Message wakes it and brings it back:
+Hand a task to an implementor, as `regent create --role implementor "<task>"` does, and the role's `post-request-end` hook [settles](../reference/glossary.md#settled) it once it replies, so `regent list` leaves it out. If it still has work, such as an open Request of its own, it stays in play. A failed or cancelled Request leaves it in sight. A follow-up Message wakes it and brings it back:
 
 <<< @/examples/hooks/settle-when-replied.sh{sh}
 

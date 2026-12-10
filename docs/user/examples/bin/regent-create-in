@@ -1,0 +1,19 @@
+#!/bin/sh
+# regent create-in <project> <task...> [<regent create flags>]: create a Thread with the
+# task under that project's orchestrator, <project>-main, and create it first if there is none.
+set -eu
+[ $# -ge 2 ] || {
+  echo "regent create-in: give a project and a task." >&2
+  exit 1
+}
+project=$1
+shift
+main=$project-main
+# Each regent call gets its own line, not a pipe into jq, so set -e stops on its failure.
+threads=$(regent list --project "$project" --json)
+id=$(printf '%s' "$threads" | jq -r --arg name "$main" '.threads[] | select(.name == $name) | .id')
+if [ -z "$id" ]; then
+  created=$(regent create --project "$project" --name "$main" --no-parent --json)
+  id=$(printf '%s' "$created" | jq -r .thread.id)
+fi
+exec regent create --parent "$id" "$@"

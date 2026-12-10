@@ -11,7 +11,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import type { CreateInput } from "../src/client/Verbs.ts";
 import { rejected } from "./harness.ts";
-import { type DelegateFixture, gitIn, piTurn, setupDelegate } from "./delegateFixture.ts";
+import { type CreateFixture, gitIn, piTurn, setupCreate, single } from "./createFixture.ts";
 
 const PI = { harness: "pi" as const, model: "openai-codex/scratch-model" };
 const HELPER_MODEL = "openai-codex/helper-model";
@@ -19,9 +19,9 @@ const HELPER_MODEL = "openai-codex/helper-model";
 /** A global role: no project's defaults apply outside any project. */
 const HELPER = `harness = "pi"\nmodel = "${HELPER_MODEL}"\npermission_mode = "manual"\n`;
 
-const setup = (options: Parameters<typeof setupDelegate>[0] = {}) =>
+const setup = (options: Parameters<typeof setupCreate>[0] = {}) =>
   Effect.gen(function* () {
-    const fixture = yield* setupDelegate({
+    const fixture = yield* setupCreate({
       ...options,
       roles: { helper: HELPER, ...options.roles },
     });
@@ -36,9 +36,9 @@ const setup = (options: Parameters<typeof setupDelegate>[0] = {}) =>
   });
 
 /** A running pi Thread with a live process and adapter, idle after its first turn. */
-const agent = (fixture: DelegateFixture, input: CreateInput) =>
+const agent = (fixture: CreateFixture, input: CreateInput) =>
   Effect.gen(function* () {
-    const { thread } = yield* fixture.world.verbs.human.create(input);
+    const { thread } = single(yield* fixture.world.verbs.human.create(input));
     const process = yield* fixture.world.wake(fixture.world.pi, thread.id);
     const link = yield* fixture.world.linkOf(process);
     yield* piTurn(process, "Ready.");
@@ -52,40 +52,46 @@ const field = (text: string, key: string) =>
     .find((line) => line.startsWith(`${key}: `))
     ?.slice(key.length + 2);
 
-describe("regent new outside every project's directories", () => {
+describe("regent create outside every project's directories", () => {
   it.effect("makes a Thread with no project, in that directory, named among such Threads", () =>
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
-      const first = (yield* fixture.world.verbs.human.create({ where: { cwd: scratch }, ...PI }))
-        .thread;
+      const first = (yield* fixture.world.verbs.human.create({
+        where: { cwd: scratch },
+        overrides: PI,
+      })).thread;
       expect(first).toMatchObject({
         project: "~",
-        name: "pi-1",
+        name: "general-1",
         cwd: scratch,
         workspace: { path: scratch, provider: "shared" },
       });
       // From another directory, the next free name among Threads outside any project.
       const second = (yield* fixture.world.verbs.human.create({
         where: { cwd: outside("other") },
-        ...PI,
+        overrides: PI,
       })).thread;
-      expect(second).toMatchObject({ project: "~", name: "pi-2" });
+      expect(second).toMatchObject({ project: "~", name: "general-2" });
       // A project's Thread may share the name.
       const inAlpha = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
-        name: "pi-1",
+        name: "general-1",
       })).thread;
-      expect(inAlpha).toMatchObject({ project: "alpha", name: "pi-1" });
+      expect(inAlpha).toMatchObject({ project: "alpha", name: "general-1" });
 
       expect(
         yield* rejected(
-          fixture.world.verbs.human.create({ where: { cwd: scratch }, name: "pi-2", ...PI }),
+          fixture.world.verbs.human.create({
+            where: { cwd: scratch },
+            name: "general-2",
+            overrides: PI,
+          }),
         ),
       ).toMatchObject({
         error: {
           message:
-            'A live Thread outside any project is already named "pi-2". Pick another name, or rename or archive that Thread first.',
+            'A live Thread outside any project is already named "general-2". Pick another name, or rename or archive that Thread first.',
         },
       });
     }).pipe(Effect.scoped),
@@ -95,7 +101,10 @@ describe("regent new outside every project's directories", () => {
     Effect.gen(function* () {
       const { fixture } = yield* setup();
       const refused = yield* rejected(
-        fixture.world.verbs.human.create({ where: { cwd: fixture.alpha, project: "~" }, ...PI }),
+        fixture.world.verbs.human.create({
+          where: { cwd: fixture.alpha, project: "~" },
+          overrides: PI,
+        }),
       );
       expect(refused.error.message).toContain("outside every project's directories");
     }).pipe(Effect.scoped),
@@ -125,7 +134,9 @@ describe("regent new outside every project's directories", () => {
       const valid = NodeFS.readFileSync(file, "utf8");
       NodeFS.writeFileSync(file, `${valid}\nbogus = 1\n`);
       expect(
-        yield* rejected(fixture.world.verbs.human.create({ where: { cwd: worktree }, ...PI })),
+        yield* rejected(
+          fixture.world.verbs.human.create({ where: { cwd: worktree }, overrides: PI }),
+        ),
       ).toMatchObject({
         error: { message: expect.stringContaining('Project "alpha" is disabled') },
       });
@@ -134,7 +145,7 @@ describe("regent new outside every project's directories", () => {
       const other = outside("other-repo");
       gitIn(other, "init", "-q");
       expect(
-        (yield* fixture.world.verbs.human.create({ where: { cwd: other }, ...PI })).thread,
+        (yield* fixture.world.verbs.human.create({ where: { cwd: other }, overrides: PI })).thread,
       ).toMatchObject({
         project: "~",
       });
@@ -175,7 +186,7 @@ describe("addressing Threads outside any project", () => {
       const loose = (yield* fixture.world.verbs.human.create({
         where: { cwd: scratch },
         name: "dev",
-        ...PI,
+        overrides: PI,
       })).thread;
       const inAlpha = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
@@ -227,7 +238,7 @@ describe("addressing Threads outside any project", () => {
       const loose = (yield* fixture.world.verbs.human.create({
         where: { cwd: outside("scratch") },
         name: "scratch",
-        ...PI,
+        overrides: PI,
       })).thread;
       const resolve = (ref: string) =>
         fixture.world
@@ -244,7 +255,7 @@ describe("addressing Threads outside any project", () => {
   );
 });
 
-describe("regent new from a role whose isolation is isolated, outside any project (#720)", () => {
+describe("regent create from a role whose isolation is isolated, outside any project (#720)", () => {
   it.effect("runs in that directory and says so; asking for isolated is refused", () =>
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup({
@@ -259,9 +270,10 @@ describe("regent new from a role whose isolation is isolated, outside any projec
         project: "~",
         cwd: scratch,
         workspace: { path: scratch, provider: "shared", state: "ready" },
-        workspaceNote:
-          "A Thread outside any project has no workspace provider, so the Thread runs in this directory.",
       });
+      expect(made.workspace.note).toBe(
+        "A Thread outside any project has no workspace provider, so the Thread runs in this directory.",
+      );
 
       const refused = yield* rejected(
         fixture.world.verbs.human.create({ where: { cwd: scratch }, isolation: "isolated" }),
@@ -269,7 +281,7 @@ describe("regent new from a role whose isolation is isolated, outside any projec
       expect(refused).toMatchObject({
         error: {
           message:
-            "A Thread outside any project has no workspace provider, so it can only run in this directory. Leave isolation out, or ask for shared.",
+            "A Thread outside any project has no workspace provider, so the Thread can only run in the directory it is created in. Leave isolation out, or ask for shared.",
         },
       });
     }).pipe(Effect.scoped),
@@ -283,8 +295,8 @@ describe("a Thread outside any project as parent", () => {
         roles: { apart: `isolation = "isolated"\noverridable = ["isolation"]\n` },
       });
       const scratch = outside("scratch");
-      const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", ...PI });
-      const reply = yield* lead.link.delegate({ task: "Look around." });
+      const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", overrides: PI });
+      const reply = yield* lead.link.create({ task: "Look around." });
       expect(reply.isError, reply.text).toBe(false);
       expect(field(reply.text, "thread")).toBe("general-1");
       expect(yield* fixture.world.query("thread.show", { ref: ":general-1" })).toMatchObject({
@@ -295,18 +307,18 @@ describe("a Thread outside any project as parent", () => {
         model: PI.model,
       });
 
-      const isolated = yield* lead.link.delegate({ task: "Go.", isolation: "isolated" });
+      const isolated = yield* lead.link.create({ task: "Go.", isolation: "isolated" });
       expect(isolated.isError).toBe(true);
       expect(isolated.text).toBe(
-        "A Thread outside any project has no workspace provider, so its child can only share its directory. Leave isolation out, or ask for shared.",
+        "A Thread outside any project has no workspace provider, so the Thread can only run in the directory it is created in. Leave isolation out, or ask for shared.",
       );
 
       // A role that defaults to isolated shares instead, and says so.
-      const apart = yield* lead.link.delegate({ task: "Go.", role: "apart" });
+      const apart = yield* lead.link.create({ task: "Go.", role: "apart" });
       expect(apart.isError, apart.text).toBe(false);
       expect(field(apart.text, "workspace")).toBe(`${scratch} (shared)`);
       expect(field(apart.text, "workspace_note")).toBe(
-        "A Thread outside any project has no workspace provider, so the child shares this directory.",
+        "A Thread outside any project has no workspace provider, so the Thread runs in this directory.",
       );
     }).pipe(Effect.scoped),
   );
@@ -317,9 +329,13 @@ describe("a Thread outside any project as parent", () => {
       Effect.gen(function* () {
         const { fixture, outside } = yield* setup();
         const scratch = outside("scratch");
-        const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", ...PI });
+        const lead = yield* agent(fixture, {
+          where: { cwd: scratch },
+          name: "lead",
+          overrides: PI,
+        });
         const impl = yield* agent(fixture, { where: { project: "alpha" }, name: "impl" });
-        const reply = yield* impl.link.delegate({
+        const reply = yield* impl.link.create({
           task: "Fix it.",
           parent: ":lead",
           role: "helper",
@@ -359,12 +375,18 @@ describe("a Thread outside any project as parent", () => {
         const lead = yield* agent(fixture, {
           where: { cwd: outside("scratch") },
           name: "lead",
-          ...PI,
-          permissionMode: "bypassPermissions",
+          overrides: { ...PI, permissionMode: "bypassPermissions" },
         });
+        // Its default parent is itself, outside any project: the call must say where it sits.
+        const refused = yield* rejected(
+          fixture.world.verbs.of(lead.process).create({ where: { project: "alpha" } }),
+        );
+        expect(refused.error.message).toBe(
+          "A child is created in its parent's project, and its parent, you, is outside any project. To create a Thread in project alpha, give it no parent (--no-parent, or parent null), or a parent there.",
+        );
         const created = (yield* fixture.world.verbs
           .of(lead.process)
-          .create({ where: { project: "alpha" } })).thread;
+          .create({ where: { project: "alpha" }, parent: null })).thread;
         expect(created).toMatchObject({
           project: "alpha",
           model: "openai-codex/gpt-6.2-sol",
@@ -379,8 +401,12 @@ describe("what an agent outside any project reads", () => {
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
-      const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", ...PI });
-      yield* fixture.world.verbs.human.create({ where: { cwd: scratch }, name: "peer", ...PI });
+      const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", overrides: PI });
+      yield* fixture.world.verbs.human.create({
+        where: { cwd: scratch },
+        name: "peer",
+        overrides: PI,
+      });
       const impl = yield* agent(fixture, { where: { project: "alpha" }, name: "impl" });
 
       const listed = yield* lead.link.threads;
@@ -423,13 +449,15 @@ describe("archiving a Thread outside any project", () => {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
       NodeFS.writeFileSync(NodePath.join(scratch, "notes.md"), "keep\n");
-      const thread = (yield* fixture.world.verbs.human.create({ where: { cwd: scratch }, ...PI }))
-        .thread;
+      const thread = (yield* fixture.world.verbs.human.create({
+        where: { cwd: scratch },
+        overrides: PI,
+      })).thread;
       yield* fixture.world.regent.archive(thread.id);
       expect(NodeFS.readFileSync(NodePath.join(scratch, "notes.md"), "utf8")).toBe("keep\n");
       expect(
         (yield* fixture.world.query("thread.list", { project: "~", archived: true })).threads,
-      ).toMatchObject([{ name: "pi-1", archivedAt: expect.any(String) }]);
+      ).toMatchObject([{ name: "general-1", archivedAt: expect.any(String) }]);
     }).pipe(Effect.scoped),
   );
 });
@@ -441,7 +469,10 @@ describe("a Thread outside any project whose directory is missing", () => {
       Effect.gen(function* () {
         const { fixture, outside } = yield* setup();
         const scratch = outside("scratch");
-        const { thread, process } = yield* agent(fixture, { where: { cwd: scratch }, ...PI });
+        const { thread, process } = yield* agent(fixture, {
+          where: { cwd: scratch },
+          overrides: PI,
+        });
         NodeFS.rmSync(scratch, { recursive: true });
 
         expect(
@@ -456,7 +487,7 @@ describe("a Thread outside any project whose directory is missing", () => {
           expect.objectContaining({
             kind: "directory-missing",
             threadId: thread.id,
-            thread: ":pi-1",
+            thread: ":general-1",
             summary: expect.stringContaining(scratch),
           }),
         ]);
@@ -467,7 +498,7 @@ describe("a Thread outside any project whose directory is missing", () => {
         // An agent's Message waits too. The user's tries again: the directory is still gone, so a new
         // item opens.
         const peer = yield* agent(fixture, { where: { project: "alpha" }, name: "peer" });
-        const fromPeer = yield* peer.link.send({ to: ":pi-1", body: "From a peer." });
+        const fromPeer = yield* peer.link.send({ to: ":general-1", body: "From a peer." });
         expect(fromPeer.isError, fromPeer.text).toBe(false);
         expect(
           (yield* fixture.world.verbs.human.send({ to: { ref: thread.id }, body: "Still there?" }))
@@ -506,16 +537,16 @@ describe("a Thread outside any project whose directory is missing", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect("a child's delegate waits, and any Message runs it once the directory is back", () =>
+  it.effect("a child's create waits, and any Message runs it once the directory is back", () =>
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup();
       const scratch = outside("scratch");
-      const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", ...PI });
+      const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", overrides: PI });
       const peer = yield* agent(fixture, { where: { project: "alpha" }, name: "peer" });
       NodeFS.rmSync(scratch, { recursive: true });
 
       // The lead's process still runs, and its child shares the directory that is now gone.
-      const reply = yield* lead.link.delegate({ task: "Look around." });
+      const reply = yield* lead.link.create({ task: "Look around." });
       expect(reply.isError, reply.text).toBe(false);
       yield* fixture.world.drain();
       const items = yield* fixture.world.regent.attention(true);

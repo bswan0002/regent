@@ -42,7 +42,7 @@ describe("an attach whose layout fails", () => {
       const failed = yield* makeCli(fixture.world).run(["attach", thread.id]);
       expect(failed).toMatchObject({ code: 1, stdout: "" });
       expect(failed.stderr).toBe(
-        "regent: alpha:pi-1's TUI did not open: The layout failed: rex is not on PATH. Run `regent doctor`. Run `regent doctor` to check Rex, then run `regent attach alpha:pi-1` again. `regent attach alpha:pi-1 --here` opens it in your terminal meanwhile.\n",
+        "regent: alpha:general-1's TUI did not open: The layout failed: rex is not on PATH. Run `regent doctor`. Run `regent doctor` to check Rex, then run `regent attach alpha:general-1` again. `regent attach alpha:general-1 --here` opens it in your terminal meanwhile.\n",
       );
       // The CLI reads the failure the attach records; the item follows the handoff's end.
       yield* drain();
@@ -53,14 +53,16 @@ describe("an attach whose layout fails", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("makes `regent new --attach` say it created the Thread, then exit non-zero", () =>
+  it.effect("makes `regent create --attach` say it created the Thread, then exit non-zero", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
       fixture.world.layout.failWith = "no block named block:gone";
-      const made = yield* makeCli(fixture.world).run(["new", "--attach"], { cwd: fixture.alpha });
+      const made = yield* makeCli(fixture.world).run(["create", "--attach"], {
+        cwd: fixture.alpha,
+      });
       expect(made.code).toBe(1);
-      expect(made.stdout).toMatch(/^Created Thread alpha:pi-1 /);
-      expect(made.stderr).toMatch(/^regent: alpha:pi-1's TUI did not open: .*block:gone/);
+      expect(made.stdout).toMatch(/^Created Thread alpha:general-1 /);
+      expect(made.stderr).toMatch(/^regent: alpha:general-1's TUI did not open: .*block:gone/);
     }).pipe(Effect.scoped),
   );
 
@@ -76,7 +78,7 @@ describe("an attach whose layout fails", () => {
       const failed = yield* makeCli(fixture.world).run(["attach", thread.id]);
       expect(failed.code).toBe(1);
       expect(failed.stderr).toMatch(
-        /^regent: alpha:pi-1's TUI did not open: Rex is too old for regent: the Rex server is 0\.1\.0-preview\.22\.\. Run `regent doctor`/,
+        /^regent: alpha:general-1's TUI did not open: Rex is too old for regent: the Rex server is 0\.1\.0-preview\.22\.\. Run `regent doctor`/,
       );
       // No layout ran, so no TUI started for the watch to close.
       expect(layout.opens).toEqual([]);
@@ -113,7 +115,7 @@ describe("an attach whose layout fails", () => {
       const { thread } = yield* fixture.idleThread;
       const opened = yield* makeCli(fixture.world).run(["attach", thread.id]);
       expect(opened).toMatchObject({ code: 0, stderr: "" });
-      expect(opened.stdout).toMatch(/^Attaching alpha:pi-1: its TUI opens in Rex session/);
+      expect(opened.stdout).toMatch(/^Attaching alpha:general-1: its TUI opens in Rex session/);
       expect(fixture.world.layout.opens).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
@@ -135,7 +137,7 @@ describe("the default layout on a daemon's PATH (#534)", () => {
       });
       expect(failed.code).toBe(1);
       expect(failed.stderr).toMatch(
-        /^regent: alpha:pi-1's TUI did not open: The layout failed: rex is not on PATH\. Run `regent doctor`/,
+        /^regent: alpha:general-1's TUI did not open: The layout failed: rex is not on PATH\. Run `regent doctor`/,
       );
     }).pipe(Effect.scoped),
   );
@@ -167,7 +169,7 @@ describe("the default layout on a daemon's PATH (#534)", () => {
       expect(opened).toMatchObject({ code: 0, stderr: "" });
       expect(rex.calls()).toEqual([
         "ls --json",
-        expect.stringMatching(/^window new -s session:alpha-rex pi-1 /),
+        expect.stringMatching(/^window new -s session:alpha-rex general-1 /),
       ]);
       expect(NodeFS.existsSync(NodePath.join(bin, "rex"))).toBe(true);
     }).pipe(Effect.scoped),

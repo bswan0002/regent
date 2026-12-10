@@ -67,7 +67,7 @@ describe.skipIf(!LIVE)("the workflow guide's examples, live", () => {
       const script = NodePath.join(EXAMPLES, "layouts", "float-minimized.sh");
       live.appendProject("guide", `[roles.floater]\nlayout = ${JSON.stringify(script)}\n`);
       await live.regent(
-        "new",
+        "create",
         "--project",
         "guide",
         "--role",

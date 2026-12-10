@@ -2,13 +2,13 @@
  * Isolated workspaces in the engine (#53): the names the Threads and workspaces modules share, and
  * the helpers their deciders call, as `attention.ts` and `requests.ts` are called.
  *
- * An isolated workspace is made by an effect after the delegate commits, never by a decider:
- * `thread.delegate` records the child with its workspace `creating` and the Request open but not
+ * An isolated workspace is made by an effect after the create commits, never by a decider:
+ * `thread.create` records the child with its workspace `creating` and the Request open but not
  * sent, and enqueues `workspace.create`. The effect runs the provider and reports back with
  * `workspace.created`, whose decider marks it `ready` and sends the Request, or `failed`, which
  * fails its Request, archives the child as `regent archive` would (#620), and leaves no workspace
  * behind. Clients wait for that
- * outcome on the `workspace.settled` stream, so a delegate whose workspace fails still fails.
+ * outcome on the `workspace.settled` stream, so a create whose workspace fails still fails.
  * The effect is replay-safe: a daemon restart mid-creation re-runs it, and it adopts what the
  * first run made.
  *
@@ -24,9 +24,9 @@
  *
  * Deviations, from t3code at commit 73c1866 and from #44:
  * - t3code's `ThreadLaunchService` claims the thread first and prepares its folder in a forked
- *   fiber, reporting a failure on the thread. regent's delegate waits for the workspace, so its
- *   caller learns of a failure from the delegate itself (#44, story 107). The cost: an isolated
- *   delegate returns once its workspace is made, not at once (story 2), for up to the 10-minute
+ *   fiber, reporting a failure on the thread. regent's create waits for the workspace, so its
+ *   caller learns of a failure from the create itself (#44, story 107). The cost: an isolated
+ *   create returns once its workspace is made, not at once (story 2), for up to the 10-minute
  *   command timeout.
  * - "No Thread remains" (#44) holds for live Threads: the child is archived, its workspace
  *   `failed`, and its name free. Its record stays, as every archived Thread's does, so `show`
@@ -129,7 +129,7 @@ export type WorkspaceStatus = typeof WorkspaceStatus.Type;
 
 export const isSettled = (state: WorkspaceState) => state !== "creating" && state !== "removing";
 
-/** What `thread.delegate` enqueues for an isolated child. */
+/** What `thread.create` enqueues for an isolated child. */
 export const startEffect = (threadId: string, plan: WorkspacePlan): NewEffect => ({
   id: `effect:workspace:start:${threadId}`,
   type: WORKSPACE_START_EFFECT,

@@ -1,9 +1,9 @@
 /**
- * The client half of an isolated delegate (#53): a delegate result whose workspace is `creating`
+ * The client half of an isolated create (#53): a create result whose workspace is `creating`
  * waits on the daemon's `workspace.settled` stream, so the caller gets the workspace's real path,
- * or the delegate fails with why the workspace could not be made (#44, story 107). The CLI and
- * the adapters' `regent_delegate` share it. In a batch, a failed workspace fails only its own
- * target (#149). A replayed delegate (the same client request id) waits the same way, so a retry
+ * or the create fails with why the workspace could not be made (#44, story 107). The CLI and
+ * the adapters' `regent_create` share it. In a batch, a failed workspace fails only its own
+ * target (#149). A replayed create (the same client request id) waits the same way, so a retry
  * after a lost connection learns every target's outcome.
  */
 import * as Effect from "effect/Effect";
@@ -12,15 +12,15 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { CallError, DaemonClient } from "../client/DaemonClient.ts";
 import type {
-  BatchDelegateResult,
-  DelegatedChild,
-  DelegateResult,
-  SingleDelegateResult,
+  BatchCreateResult,
+  CreatedChild,
+  CreateResult,
+  SingleCreateResult,
 } from "../threads/operations.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import { WorkspaceSettled } from "./operations.ts";
 
-/** The workspace could not be made, so the delegate failed and no live Thread was left. */
+/** The workspace could not be made, so the create failed and no live Thread was left. */
 export class WorkspaceFailed extends Schema.TaggedError<WorkspaceFailed>()("WorkspaceFailed", {
   reason: Schema.String,
 }) {
@@ -47,13 +47,13 @@ export interface FailedTarget {
 }
 
 /**
- * A delegate result once the client half has waited for every isolated workspace: in a batch,
+ * A create result once the client half has waited for every isolated workspace: in a batch,
  * each target is its child or how it failed.
  */
-export type FinishedDelegate =
-  | SingleDelegateResult
-  | (Omit<BatchDelegateResult, "children"> & {
-      readonly children: ReadonlyArray<DelegatedChild | FailedTarget>;
+export type FinishedCreate =
+  | SingleCreateResult
+  | (Omit<BatchCreateResult, "children"> & {
+      readonly children: ReadonlyArray<CreatedChild | FailedTarget>;
     });
 
 type Subscribe = DaemonClient["subscribe"];
@@ -69,11 +69,11 @@ export const settledWorkspace = (subscribe: Subscribe, threadId: string) =>
     ),
   );
 
-/** One child of a delegate with its workspace made, or `WorkspaceFailed`. */
+/** One child of a create with its workspace made, or `WorkspaceFailed`. */
 const finishChild = (
   subscribe: Subscribe,
-  child: DelegatedChild,
-): Effect.Effect<DelegatedChild, CallError | WorkspaceFailed> =>
+  child: CreatedChild,
+): Effect.Effect<CreatedChild, CallError | WorkspaceFailed> =>
   child.workspace.state !== "creating"
     ? Effect.succeed(child)
     : settledWorkspace(subscribe, child.thread.id).pipe(
@@ -98,24 +98,24 @@ const finishChild = (
                     },
                   },
                   workspace: { ...child.workspace, path: status.path, state: status.state },
-                } satisfies DelegatedChild),
+                } satisfies CreatedChild),
         ),
       );
 
 /**
- * The delegate result with every child's workspace made, or `WorkspaceFailed` for a single
+ * The create result with every child's workspace made, or `WorkspaceFailed` for a single
  * target. In a batch, it waits for every target's workspace, and a target whose workspace failed
  * becomes `{failed}`: its Request ended as failed, and the other children work all the same (#149).
  */
-export const finishDelegate = (
+export const finishCreate = (
   subscribe: Subscribe,
-  result: DelegateResult,
-): Effect.Effect<FinishedDelegate, CallError | WorkspaceFailed> =>
+  result: CreateResult,
+): Effect.Effect<FinishedCreate, CallError | WorkspaceFailed> =>
   !("children" in result)
     ? finishChild(subscribe, result).pipe(Effect.map((child) => ({ ...result, ...child })))
     : Effect.forEach(
         result.children,
-        (child): Effect.Effect<DelegatedChild | FailedTarget, CallError> =>
+        (child): Effect.Effect<CreatedChild | FailedTarget, CallError> =>
           finishChild(subscribe, child).pipe(
             Effect.catchTags({
               WorkspaceFailed: (error) => Effect.succeed({ failed: error.reason }),

@@ -60,7 +60,6 @@ const operations = [
   Requests.RequestContext,
   Requests.RequestWait,
   Threads.ThreadCreate,
-  Threads.ThreadDelegate,
   Threads.ThreadRename,
   Threads.ThreadSet,
   Threads.ThreadArchive,

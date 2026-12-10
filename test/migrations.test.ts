@@ -468,6 +468,46 @@ describe("47_thread_effort", () => {
   );
 });
 
+describe("48_request_kind_create", () => {
+  it.live("renames a Request's kind delegate to create, and keeps its rows and indexes", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(47));
+        yield* sql`
+          INSERT INTO requests (request_id, kind, requester, responder, task, state, created_at)
+          VALUES ('r1', 'delegate', 'human', 't1', 'Do it.', 'open', 0),
+            ('r2', 'question', 't1', 'human', 'Which?', 'open', 1)
+        `;
+        const indexesBefore = yield* sql`
+          SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'requests'
+          ORDER BY name
+        `;
+
+        yield* run(migrations);
+
+        expect(yield* sql`SELECT request_id, kind FROM requests ORDER BY request_id`).toEqual([
+          { request_id: "r1", kind: "create" },
+          { request_id: "r2", kind: "question" },
+        ]);
+        expect(
+          yield* sql`
+            SELECT name FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'requests'
+            ORDER BY name
+          `,
+        ).toEqual(indexesBefore);
+        const [schema] = yield* sql<{ readonly sql: string }>`
+          SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'requests'
+        `;
+        expect(schema!.sql).toContain("CHECK (kind IN ('create', 'question'))");
+      }),
+    ),
+  );
+});
+
 describe("the migration order check", () => {
   it("reads every migration key from the manifest's source", () => {
     const source = NodeFS.readFileSync(

@@ -246,7 +246,7 @@ describe("the headline of a delivery (#504)", () => {
     ["t-me", { project: "alpha", name: "me", self: true }],
   ]);
   const task = "Four small follow-ups from #499.\nThe details.";
-  const delegate = (
+  const createChild = (
     id: string,
     state: "open" | "replied" | "failed" | "cancelled",
     extra: object = {},
@@ -255,13 +255,13 @@ describe("the headline of a delivery (#504)", () => {
     [id, { request_id: id, kind: "question" as const, task: "Which branch?", state }] as const;
   const batch = { batch_id: "batch-9", size: 2 };
   const requests = new Map<string, EnvelopeRequest>([
-    delegate("r-replied", "replied"),
-    delegate("r-failed", "failed", { ended_by: "t-touch" }),
-    delegate("r-lost", "failed", { ended_by: "regent" }),
-    delegate("r-cancelled", "cancelled", { ended_by: "human" }),
-    delegate("r-open", "open"),
-    delegate("r-std", "replied", { batch }),
-    delegate("r-spec", "failed", { batch, ended_by: "t-spec" }),
+    createChild("r-replied", "replied"),
+    createChild("r-failed", "failed", { ended_by: "t-touch" }),
+    createChild("r-lost", "failed", { ended_by: "regent" }),
+    createChild("r-cancelled", "cancelled", { ended_by: "human" }),
+    createChild("r-open", "open"),
+    createChild("r-std", "replied", { batch }),
+    createChild("r-spec", "failed", { batch, ended_by: "t-spec" }),
     question("q-open", "open"),
     question("q-replied", "replied"),
     question("q-cancelled", "cancelled"),
@@ -310,12 +310,12 @@ describe("the headline of a delivery (#504)", () => {
     {
       name: "a Request to the recipient",
       messages: [asking("t-lead", "r-open", "Fork the Matt Pocock skills.\nThen the rest.")],
-      headline: "lead delegated: Fork the Matt Pocock skills.",
+      headline: "lead sent a Request: Fork the Matt Pocock skills.",
     },
     {
       name: "the human's Request",
       messages: [asking("human", "r-open", "Fork the Matt Pocock skills.")],
-      headline: "human delegated: Fork the Matt Pocock skills.",
+      headline: "human sent a Request: Fork the Matt Pocock skills.",
     },
     {
       name: "a Message",

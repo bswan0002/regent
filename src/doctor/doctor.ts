@@ -218,7 +218,7 @@ const gitCheck = Effect.fn("doctor.gitCheck")(function* (
     return {
       id: "git",
       status: "warn",
-      summary: `git is not on ${where.name}, so no delegate can get an isolated workspace.`,
+      summary: `git is not on ${where.name}, so no Thread can get an isolated workspace.`,
       fix: `Install git, for example \`brew install git\`, and ${ON_DAEMON_PATH}`,
     } satisfies Check;
   }

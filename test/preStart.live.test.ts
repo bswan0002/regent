@@ -2,12 +2,12 @@
  * The `pre-start` hook, live (#178, ADR-0015): the real CLI, daemon, Rex, Claude Code, and a real
  * hook process, in a scratch Rex session (see `liveFixture.ts`). Opt-in: `vp run test:live`.
  *
- * The open-with-parent recipe: the user has a Claude parent open in a tab, and delegates a child under
+ * The open-with-parent recipe: the user has a Claude parent open in a tab, and creates a child under
  * it. The child's `pre-start` hook sees the parent attached and runs `regent attach` with the
  * parent's block as the origin, so the child is born in its visible TUI, opened by the default
  * layout, and its first turn runs there, not in a headless process.
  *
- * pi follows the same recipe (#215): the parent is born in its TUI with `regent new --attach`,
+ * pi follows the same recipe (#215): the parent is born in its TUI with `regent create --attach`,
  * and the child in its own, each on a session file regent names where pi keeps its sessions.
  *
  * `preStart.test.ts` owns the birth logic: the hook's payload, its attach as hook:<name>, the
@@ -66,11 +66,11 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
         `[hooks.pre-start]\nfollow = [${JSON.stringify(process.execPath)}, ${JSON.stringify(script)}]\n`,
       );
 
-      await live.regent("new", "--project", "prestart", "--name", "lead", "--attach");
+      await live.regent("create", "--project", "prestart", "--name", "lead", "--attach");
       const parentBlock: string = (await live.attached("prestart:lead")).attach.block;
 
       await live.regent(
-        "delegate",
+        "create",
         "--project",
         "prestart",
         "--parent",
@@ -108,11 +108,11 @@ describe.skipIf(!LIVE)("pre-start, live", () => {
       );
 
       // The user opens a new pi parent: born in its TUI, before any turn.
-      await live.regent("new", "--project", "prestartpi", "--name", "lead", "--attach");
+      await live.regent("create", "--project", "prestartpi", "--name", "lead", "--attach");
       const parentBlock: string = (await live.attached("prestartpi:lead")).attach.block;
 
       await live.regent(
-        "delegate",
+        "create",
         "--project",
         "prestartpi",
         "--parent",

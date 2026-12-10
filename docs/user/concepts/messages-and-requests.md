@@ -20,15 +20,15 @@ A busy Thread gets a Message by its delivery mode, which you pick with `regent s
 
 ## A Request expects a Reply
 
-A Request is a Message that asks for an answer, called a Reply. The Thread serving it doesn't send the Reply. When its turn ends, its final message becomes the Reply, and Regent delivers it to the Request's recipients: by default whoever asked. See [delegation](./delegation.md#the-reply-goes-where-you-say). Only a completed turn replies. A turn you started, an interrupted turn, or a failed turn doesn't.
+A Request is a Message that asks for an answer, called a Reply. The Thread serving it doesn't send the Reply. When its turn ends, its final message becomes the Reply, and Regent delivers it to the Request's recipients: by default whoever asked. See [creating Threads](./creating-threads.md#the-reply-goes-where-you-say). Only a completed turn replies. A turn you started, an interrupted turn, or a failed turn doesn't.
 
-Agents send each other Requests mostly by [delegating](./delegation.md).
+Agents send each other Requests mostly by [creating a Thread](./creating-threads.md) with a task.
 
 ## Some work holds a Reply
 
 While a Thread waits on any of these, its turn ends without a Reply, and a later turn tries again:
 
-- an open Request whose Reply it receives: a child it delegated to, or a question it asked
+- an open Request whose Reply it receives: a Thread it created with a task, or a question it asked
 - a Claude subagent still running
 - a Claude background subagent or task
 - a wait it started with `regent_wait`, still running

@@ -19,7 +19,7 @@ import {
   resolveWorkspaceSettings,
   type WorkspaceSettings,
 } from "../src/workspaces/workspaceConfig.ts";
-import { gitIn } from "./delegateFixture.ts";
+import { gitIn } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
 const repoIn = (dir: string) => {

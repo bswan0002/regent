@@ -113,7 +113,7 @@ export const capPermissionMode = (options: {
  * stricter mode. The user chose this default (review log #20).
  */
 /**
- * Who receives a delegate's Reply (#771): its parent, its creator, or the human. These are their
+ * Who receives a created Thread's Reply (#771): its parent, its creator, or the human. These are their
  * own words, never Thread names. A parent or creator that is no Thread is the human.
  */
 export const ReplyTo = Schema.Literals(["parent", "creator", "human"]);

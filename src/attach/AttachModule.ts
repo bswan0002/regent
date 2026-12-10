@@ -37,7 +37,7 @@
  * (`../claude/turns.ts`). After a daemon crash, the headless module's recovery command
  * keeps an attach whose TUI still runs and detaches the rest (#13).
  *
- * A Claude or pi Thread with no session yet (`regent new --attach`, or a `pre-start` hook's
+ * A Claude or pi Thread with no session yet (`regent create --attach`, or a `pre-start` hook's
  * attach) is born in the TUI: Attach names its session (`HarnessAttach.newSessionRef`), and the
  * TUI creates it: Claude with `--session-id`, pi with `--session` on a file not yet written.
  *
@@ -145,6 +145,7 @@ import { HEADLESS_YIELD_EFFECT, HEADLESS_YIELD_SIGNAL_EFFECT } from "../headless
 import type { AttachSignal } from "../headless/Interrupter.ts";
 import { hashToken } from "../headless/launchToken.ts";
 import { WorkspaceFailed, WorkspaceReady } from "../workspaces/workspaces.ts";
+import { releaseRequests } from "../requests/requests.ts";
 import { resolveLaunchCommand } from "../harness/executable.ts";
 import { threadEnv } from "../headless/launchEnv.ts";
 import { threadLaunchSettings } from "../roles/Roles.ts";
@@ -1066,7 +1067,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           if (attach.style === "shared") {
             yield* requestAttach({ shared: true });
             return {
-              effects: [serveEffect(attachId)],
+              effects: [serveEffect(attachId), ...(yield* releaseRequests(sql, threadId))],
               result: attaching,
             } satisfies Decision<AttachResult>;
           }
@@ -1088,7 +1089,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             } satisfies Decision<AttachResult>;
           }
           // A Thread with no session yet is born in the TUI, under a ref regent picks, when the
-          // harness can (#10, `regent new --attach`; #215).
+          // harness can (#10, `regent create --attach`; #215).
           const born =
             thread.session_ref === null && attach.newSessionRef !== undefined
               ? [yield* bornSession(thread.thread_id, attach.newSessionRef, now)]
@@ -1101,7 +1102,12 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
           ]);
           return {
             ...handingOff,
-            effects: [...layoutNow(attachId), ...handingOff.effects],
+            // A Request its creator held for this attach goes to the TUI now (#830).
+            effects: [
+              ...layoutNow(attachId),
+              ...handingOff.effects,
+              ...(yield* releaseRequests(sql, threadId)),
+            ],
             result: {
               outcome: "attaching",
               thread: qualifiedName(thread),
@@ -1223,12 +1229,15 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
         ({ commandId, threadId, payload }, { now }) =>
           Effect.gen(function* () {
             if (threadId === undefined) return {};
+            // A Request held for an attach that waited for its workspace (#830) goes out whatever
+            // becomes of the attach: to the TUI it hands off to, or headless without one.
+            const released = { effects: yield* releaseRequests(sql, threadId) };
             const s = yield* snapshotById(threadId, payload.attachId);
-            if (s === undefined || !Phase.awaitsStart(s)) return {};
+            if (s === undefined || !Phase.awaitsStart(s)) return released;
             const row = s.attachRow;
             if (Phase.closing(s)) {
               yield* stage([attachEnded(row, "regent detach closed it before its TUI opened")]);
-              return {};
+              return released;
             }
             const thread = (yield* threadById(threadId))!;
             // A workspace that could not be made archived the Thread (#581). An archive by hand
@@ -1246,21 +1255,32 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
             // A shared (Codex) attach that waited for its workspace starts its process there now.
             if (row.shared === 1) {
               yield* stage([newEvent(AttachHandingOff, {})]);
-              return { effects: [serveEffect(row.attach_id)] } satisfies Decision;
+              return {
+                effects: [serveEffect(row.attach_id), ...released.effects],
+              } satisfies Decision;
             }
+            const handedOff = (decision: Decision) =>
+              ({
+                ...decision,
+                effects: [...(decision.effects ?? []), ...released.effects],
+              }) satisfies Decision;
             if (thread.session_ref !== null) {
-              return yield* handOff(commandId, threadId, row.attach_id, [
-                newEvent(AttachHandingOff, {}),
-              ]);
+              return handedOff(
+                yield* handOff(commandId, threadId, row.attach_id, [
+                  newEvent(AttachHandingOff, {}),
+                ]),
+              );
             }
             // It waited for its workspace (#581): it is born in its TUI now, in the workspace's
             // own directory, as an attach that did not wait would have been.
             const newSessionRef = attachOf(thread.harness)?.newSessionRef;
             if (newSessionRef !== undefined) {
-              return yield* handOff(commandId, threadId, row.attach_id, [
-                yield* bornSession(threadId, newSessionRef, now),
-                newEvent(AttachHandingOff, {}),
-              ]);
+              return handedOff(
+                yield* handOff(commandId, threadId, row.attach_id, [
+                  yield* bornSession(threadId, newSessionRef, now),
+                  newEvent(AttachHandingOff, {}),
+                ]),
+              );
             }
             const reason = "its headless start made no harness session";
             const name = qualifiedName(thread);
@@ -1270,7 +1290,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
               replacedBecause: "Another attach failed.",
             });
             yield* stage([attachEnded(row, reason), ...failed]);
-            return {};
+            return released;
           }),
       ),
       // A shared attach's headless process runs: the layout opens the TUI on its endpoint.

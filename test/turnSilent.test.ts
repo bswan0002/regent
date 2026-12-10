@@ -10,7 +10,7 @@ import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import type { AttentionItemView } from "../src/attention/attention.ts";
 import { setupAttach } from "./attachFixture.ts";
-import { type DelegateFixture, setupDelegate, single } from "./delegateFixture.ts";
+import { type CreateFixture, setupCreate, single } from "./createFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 
 const MINUTE = 60_000;
@@ -25,7 +25,7 @@ const openedAt = (item: AttentionItemView) =>
 
 /** Plays a driver event, waits until the daemon has acted on it, and gives the time. */
 const event = (
-  fixture: { readonly drain: DelegateFixture["world"]["drain"] },
+  fixture: { readonly drain: CreateFixture["world"]["drain"] },
   process: FakeProcess,
   played: Effect.Effect<void>,
 ) =>
@@ -37,7 +37,7 @@ const event = (
   });
 
 /** A headless Thread in a turn the user's Message started, and when it started. */
-const headlessTurn = (fixture: DelegateFixture) =>
+const headlessTurn = (fixture: CreateFixture) =>
   Effect.gen(function* () {
     const { thread } = yield* fixture.world.verbs.human.create({ where: { project: "alpha" } });
     yield* fixture.world.verbs.human.send({ to: { ref: thread.id }, body: "Work quietly." });
@@ -52,15 +52,15 @@ describe("turn-silent", () => {
     "opens one item for a headless turn silent past the threshold, with the Request it serves",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate({ config: '[hooks]\npost-attention = ["told"]' });
-        const delegated = single(
-          (yield* fixture.world.verbs.human.delegate({
+        const fixture = yield* setupCreate({ config: '[hooks]\npost-attention = ["told"]' });
+        const spawned = single(
+          yield* fixture.world.verbs.human.create({
             where: { project: "alpha" },
             task: "Work quietly.",
             name: "kid",
-          })).delegated,
+          }),
         );
-        const process = yield* fixture.world.processOf(fixture.world.pi, delegated.thread.id);
+        const process = yield* fixture.world.processOf(fixture.world.pi, spawned.thread.id);
         const startedAt = yield* event(fixture.world, process, process.startTurn);
 
         yield* TestClock.adjust("299 seconds");
@@ -73,7 +73,7 @@ describe("turn-silent", () => {
         expect(items).toHaveLength(1);
         const item = items[0]!;
         expect(openedAt(item)).toBe(startedAt + 5 * MINUTE);
-        expect(item).toMatchObject({ threadId: delegated.thread.id, resolvedAt: null });
+        expect(item).toMatchObject({ threadId: spawned.thread.id, resolvedAt: null });
         expect(item.summary).toMatch(
           /^alpha:kid's turn \S+ has had no event from its harness for 5 minutes\.$/,
         );
@@ -85,16 +85,16 @@ describe("turn-silent", () => {
         );
         expect(told).toHaveLength(1);
         expect(told[0]!.payload).toMatchObject({
-          thread: { id: delegated.thread.id },
+          thread: { id: spawned.thread.id },
           attention: { summary: item.summary },
-          request: { id: delegated.requestId, state: "open" },
+          request: { id: spawned.requestId, state: "open" },
         });
       }).pipe(Effect.scoped),
   );
 
   it.effect("counts from the latest event, which resolves the item, and opens again", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { process, startedAt } = yield* headlessTurn(fixture);
 
       // An event before the threshold starts the silence again.
@@ -133,7 +133,7 @@ describe("turn-silent", () => {
 
   it.effect("waits the longer threshold while a tool runs, and names the tool", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: "turn_silent_after_seconds = 120\nturn_silent_tool_after_seconds = 600\n",
       });
       const { process } = yield* headlessTurn(fixture);
@@ -168,7 +168,7 @@ describe("turn-silent", () => {
 
   it.effect("looks again sooner once a running tool ends", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { process } = yield* headlessTurn(fixture);
       yield* TestClock.adjust("1 minute");
       yield* event(
@@ -194,7 +194,7 @@ describe("turn-silent", () => {
 
   it.effect("leaves a turn waiting on an approval to it, and watches again once answered", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { thread, process } = yield* headlessTurn(fixture);
       yield* event(
         fixture.world,
@@ -223,7 +223,7 @@ describe("turn-silent", () => {
 
   it.effect("resolves when the headless process exits", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { process } = yield* headlessTurn(fixture);
       yield* fixture.world.drain({ advance: true });
       expect(openSilent(yield* fixture.world.regent.attention(true))).toHaveLength(1);

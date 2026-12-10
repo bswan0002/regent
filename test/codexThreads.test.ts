@@ -71,13 +71,13 @@ const call = (
   );
 
 describe("a headless Codex Thread", () => {
-  it.effect("is created by `regent new --harness codex`, and wakes", () =>
+  it.effect("is created by `regent create --harness codex`, and wakes", () =>
     Effect.gen(function* () {
       const { verbs, wake } = yield* setupMessaging;
       const created = (yield* verbs.human.create({
         where: { project: "alpha" },
         name: "cx",
-        ...CODEX,
+        overrides: CODEX,
       })).thread;
       expect(created).toMatchObject({ harness: "codex", model: "gpt-6-luna", effort: "low" });
 
@@ -96,8 +96,11 @@ describe("a headless Codex Thread", () => {
       const { regent, verbs, wake, dispatch, drain } = yield* setupMessaging;
       const send = (body: string, deliveryMode: DeliveryMode) =>
         dispatch("message.send", { body, deliveryMode }, cx.id);
-      const cx = (yield* verbs.human.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
-        .thread;
+      const cx = (yield* verbs.human.create({
+        where: { project: "alpha" },
+        name: "cx",
+        overrides: CODEX,
+      })).thread;
       const process = yield* wake(cx.id);
       yield* process.startTurn;
       yield* process.handled;
@@ -137,8 +140,11 @@ describe("a headless Codex Thread", () => {
       const { regent, verbs, wake, linkOf, drain } = fixture;
       NodeFS.writeFileSync(NodePath.join(fixture.configDir, "config.toml"), "wake_budget = 1\n");
       const a = (yield* verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
-      const cx = (yield* verbs.human.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
-        .thread;
+      const cx = (yield* verbs.human.create({
+        where: { project: "alpha" },
+        name: "cx",
+        overrides: CODEX,
+      })).thread;
       const processA = yield* wake(a.id);
       const processCx = yield* wake(cx.id);
       yield* processCx.startTurn;
@@ -174,8 +180,7 @@ describe("a headless Codex Thread", () => {
         const cx = (yield* verbs.human.create({
           where: { project: "alpha" },
           name: "cx",
-          ...CODEX,
-          permissionMode: "manual",
+          overrides: { ...CODEX, permissionMode: "manual" },
         })).thread;
         const process = yield* wake(cx.id);
         expect(process.spec.permissionMode).toBe("manual");
@@ -219,15 +224,14 @@ describe("the Codex adapter", () => {
         const cx = (yield* verbs.human.create({
           where: { project: "alpha" },
           name: "cx",
-          ...CODEX,
+          overrides: CODEX,
         })).thread;
         const pi = (yield* verbs.human.create({ where: { project: "alpha" }, name: "pi-one" }))
           .thread;
         const claude = (yield* verbs.human.create({
           where: { project: "alpha" },
           name: "cl",
-          harness: "claude",
-          model: "opus",
+          overrides: { harness: "claude", model: "opus" },
         })).thread;
         const processCx = yield* wake(cx.id);
         const client = yield* startAdapter(adapterEnv(socketPath, processCx));
@@ -238,7 +242,7 @@ describe("the Codex adapter", () => {
         expect(tools.map((tool) => tool.name)).toEqual(
           AgentLink.agentTools(undefined).map((tool) => tool.name),
         );
-        expect(tools.map((tool) => tool.name)).toContain("regent_delegate");
+        expect(tools.map((tool) => tool.name)).toContain("regent_create");
 
         const listed = yield* call(client, "regent_threads", {}, processCx.sessionRef);
         expect(listed.text).toContain("- cx (you): codex");
@@ -278,8 +282,11 @@ describe("the Codex adapter", () => {
   it.effect("refuses a call from another Codex thread, or one with no thread id", () =>
     Effect.gen(function* () {
       const { regent, verbs, wake, socketPath } = yield* setupMessaging;
-      const cx = (yield* verbs.human.create({ where: { project: "alpha" }, name: "cx", ...CODEX }))
-        .thread;
+      const cx = (yield* verbs.human.create({
+        where: { project: "alpha" },
+        name: "cx",
+        overrides: CODEX,
+      })).thread;
       const processCx = yield* wake(cx.id);
       const client = yield* startAdapter(adapterEnv(socketPath, processCx));
 

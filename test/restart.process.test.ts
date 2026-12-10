@@ -184,7 +184,7 @@ describe.skipIf(!inCheckout)("a newer CLI against a daemon process from an older
       runCli(args, env, undefined, { ...(bin === undefined ? {} : { bin }), signal });
     // The Message's delivery commits with the command, so the Thread is busy once it answers.
     const created = await cli(
-      ["new", "--project", "demo", "--name", "one", "--json", "hang"],
+      ["create", "--project", "demo", "--name", "one", "--json", "hang"],
       oldCli,
     );
     expect(created.code).toBe(0);
@@ -278,7 +278,7 @@ describe("a pinned build", () => {
       `root = "${tempDir("rgp-")}"\n[defaults]\nharness = "codex"\nmodel = "gpt-5"\n`,
     );
     const env = { REGENT_STATE_DIR: stateDir(), REGENT_CONFIG_DIR: config, REGENT_BUILD: "pinned" };
-    await runCli(["new", "--project", "demo", "--name", "one", "--json"], env);
+    await runCli(["create", "--project", "demo", "--name", "one", "--json"], env);
     const dryRun = await runCli(["attach", "demo:one", "--dry-run", "--json"], env);
     expect(JSON.parse(dryRun.stdout).request.command).toContain("REGENT_BUILD=pinned");
 

@@ -1,5 +1,5 @@
 /**
- * Delegate scenario: one project (alpha) whose Threads default to pi, for delegate and
+ * Create scenario: one project (alpha) whose Threads default to pi, for create and
  * implicit-Reply tests driven over the socket as the CLI and adapters drive them (#48), with
  * helpers that play a Claude process's hooks and a pi turn.
  */
@@ -13,8 +13,10 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import type { BatchView, RequestView } from "../src/requests/operations.ts";
-import type { DelegateResult } from "../src/threads/operations.ts";
-import type { FinishedDelegate } from "../src/workspaces/awaitWorkspace.ts";
+import type { CreateResult } from "../src/threads/operations.ts";
+import type { Created } from "../src/client/Verbs.ts";
+import type { PermissionMode } from "../src/threads/vocabulary.ts";
+import type { FinishedCreate } from "../src/workspaces/awaitWorkspace.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { tempStateDir } from "./harness.ts";
 import { runHookScript } from "./hookScript.ts";
@@ -25,7 +27,7 @@ const TEST_PATH = process.env["PATH"] ?? "";
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 /** World options pass through as they are, with `projects` written beside alpha's. */
-export interface DelegateFixtureOptions extends WorldOptions {
+export interface CreateFixtureOptions extends WorldOptions {
   /** Extra lines for alpha's project file. */
   readonly project?: string;
   /**
@@ -56,7 +58,7 @@ export const initRepo = (dir: string) => {
   gitIn(dir, "commit", "-q", "-m", "init");
 };
 
-type AnyDelegate = DelegateResult | FinishedDelegate;
+type AnyCreate = CreateResult | FinishedCreate | Created;
 
 /** Field `key` of a tool reply's `key: value` lines. */
 export const field = (text: string, key: string) =>
@@ -65,21 +67,21 @@ export const field = (text: string, key: string) =>
     .find((line) => line.startsWith(`${key}: `))
     ?.slice(key.length + 2);
 
-/** A delegate's result, the daemon's or the verb's, known to have one target. */
-export const single = <R extends AnyDelegate>(result: R): Exclude<R, { children: unknown }> => {
+/** A create's result, the daemon's or the verb's, known to have one target. */
+export const single = <R extends AnyCreate>(result: R): Exclude<R, { children: unknown }> => {
   if ("children" in result)
     throw new Error(`Expected a single child, got batch ${result.batchId}.`);
   return result as Exclude<R, { children: unknown }>;
 };
 
-/** A delegate's result, the daemon's or the verb's, known to be a batch. */
-const batch = <R extends AnyDelegate>(result: R): Extract<R, { children: unknown }> => {
+/** A create's result, the daemon's or the verb's, known to be a batch. */
+const batch = <R extends AnyCreate>(result: R): Extract<R, { children: unknown }> => {
   if (!("children" in result)) throw new Error("Expected a batch, got a single child.");
   return result as Extract<R, { children: unknown }>;
 };
 
-/** The delegate verb's batch, known to have started every target. */
-export const startedBatch = (result: FinishedDelegate) => {
+/** The create verb's batch, known to have started every target. */
+export const startedBatch = (result: FinishedCreate | Created) => {
   const found = batch(result);
   const children = found.children.map((child) => {
     if ("failed" in child) throw new Error(`Expected every target to start: ${child.failed}`);
@@ -100,7 +102,7 @@ const oneBatch = (view: RequestView | BatchView): BatchView => {
   return view;
 };
 
-export const setupDelegate = ({ project, git, ...options }: DelegateFixtureOptions = {}) =>
+export const setupCreate = ({ project, git, ...options }: CreateFixtureOptions = {}) =>
   Effect.gen(function* () {
     const root = options.root ?? (yield* tempStateDir);
     const alpha = NodePath.join(root, "alpha");
@@ -154,7 +156,7 @@ export const setupDelegate = ({ project, git, ...options }: DelegateFixtureOptio
     };
   });
 
-export type DelegateFixture = Effect.Success<ReturnType<typeof setupDelegate>>;
+export type CreateFixture = Effect.Success<ReturnType<typeof setupCreate>>;
 
 /** Plays one pi turn on a prompt it was handed: start, then end with `text`. */
 export const piTurn = (
@@ -222,4 +224,27 @@ export const hooksOf = (process: FakeProcess) => {
     subagentStop: (agentId: string) =>
       fire("SubagentStop", { agent_id: agentId, agent_type: "general-purpose" }),
   };
+};
+
+/** The one Thread a single-target `thread.create` made, as a raw dispatch returns it. */
+export const createdThread = (result: CreateResult) => single(result).thread;
+
+/** Role fields as tests give them flat, which `thread.create` takes under `overrides`. */
+interface FlatOverrides {
+  readonly harness?: string;
+  readonly model?: string;
+  readonly effort?: string;
+  readonly permissionMode?: PermissionMode;
+  readonly layout?: string;
+}
+
+/** A `thread.create` payload from flat role fields: those set go under `overrides`. */
+export const flatCreate = <P extends object>(payload: P & FlatOverrides) => {
+  const { harness, model, effort, permissionMode, layout, ...rest } = payload;
+  const overrides = Object.fromEntries(
+    Object.entries({ harness, model, effort, permissionMode, layout }).filter(
+      ([, value]) => value !== undefined,
+    ),
+  );
+  return Object.keys(overrides).length === 0 ? rest : { ...rest, overrides };
 };

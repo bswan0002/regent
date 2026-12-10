@@ -13,6 +13,7 @@ import * as Effect from "effect/Effect";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { runHookScript } from "./hookScript.ts";
 import { makeWorld } from "./world.ts";
+import { createdThread } from "./createFixture.ts";
 
 const TEST_PATH = process.env["PATH"] ?? "";
 
@@ -22,9 +23,11 @@ const boot = (harness: "pi" | "claude", config?: string) =>
       projects: { alpha: `[defaults]\nharness = "${harness}"\nmodel = "model-1"\n` },
       ...(config === undefined ? {} : { config }),
     });
-    const thread = (yield* world.dispatch("thread.create", {
-      cwd: world.dir("alpha"),
-    })) as { id: string };
+    const thread = createdThread(
+      yield* world.dispatch("thread.create", {
+        cwd: world.dir("alpha"),
+      }),
+    ) as { id: string };
     const show = () => world.regent.show(thread.id);
     const turns = () =>
       show().pipe(

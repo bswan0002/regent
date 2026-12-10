@@ -14,7 +14,7 @@
  * client, but the adapter's own transport. The
  * one-call verbs (send, stop, rename, settle, unsettle, attach and its dry run, detach, message
  * the human, show a Request, list Requests) are each one call over the path; the composed verbs
- * (answer, delegate, archive, unarchive, create) use its sender and resolution. Each returns a
+ * (answer, archive, unarchive, create) use its sender and resolution. Each returns a
  * structured outcome or a typed error, and its callers (the CLI, the agent tools, the tests) word
  * them: the CLI addresses "you", agent text says "the human". The daemon's operations are
  * unchanged; a verb only composes them.
@@ -69,18 +69,18 @@ import {
 import {
   type ArchiveDetaching,
   type ArchiveDone,
-  type NewThreadResult,
   Fleet,
   type SettleResult,
   type UnarchiveResult,
   type UnsettleResult,
-  type DelegateResult,
-  type DelegateTargetInput,
-  delegatePayload,
+  type CreatedChild,
+  type CreateResult,
+  type CreateTargetInput,
+  createPayload,
   isAmbiguousNameReason,
+  type SingleCreateResult,
   ThreadCreate,
   ThreadArchive,
-  ThreadDelegate,
   ThreadRename,
   ThreadResolve,
   ThreadSettle,
@@ -88,11 +88,11 @@ import {
   ThreadUnsettle,
   type ThreadView,
 } from "../threads/operations.ts";
-import type { Isolation } from "../roles/Roles.ts";
-import { type PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import {
-  finishDelegate,
-  type FinishedDelegate,
+  type FailedTarget,
+  finishCreate,
+  type FinishedCreate,
   settledWorkspace,
   WorkspaceFailed,
 } from "../workspaces/awaitWorkspace.ts";
@@ -212,7 +212,7 @@ export type ResolveError = ThreadNotFound | AmbiguousThread;
 
 const CallErrors = [CallFailed, ConnectionLost, UnreadableResult] as const;
 
-/** A delegate's `parent` did not resolve, so no child was created. */
+/** A create's `parent` did not resolve, so no Thread was created. */
 export class ParentUnresolved extends Schema.TaggedError<ParentUnresolved>()("ParentUnresolved", {
   reference: Schema.String,
   error: Schema.Union([ThreadNotFound, AmbiguousThread, ...CallErrors]),
@@ -223,10 +223,10 @@ export class ParentUnresolved extends Schema.TaggedError<ParentUnresolved>()("Pa
 }
 
 /**
- * The delegate was made, but waiting for its isolated workspace failed, so how it ended is
+ * The create was made, but waiting for its isolated workspace failed, so how it ended is
  * unknown: a retry with the same command id learns it.
  */
-class DelegateUnfinished extends Schema.TaggedError<DelegateUnfinished>()("DelegateUnfinished", {
+class CreateUnfinished extends Schema.TaggedError<CreateUnfinished>()("CreateUnfinished", {
   error: Schema.Union(CallErrors),
 }) {
   override get message(): string {
@@ -256,19 +256,34 @@ export interface MessageHumanInput {
   readonly commandId?: string | undefined;
 }
 
-export interface DelegateInput extends Omit<DelegateTargetInput, "parent"> {
-  /** Where a parentless child is created. A child with a parent is created in the parent's project. */
+export interface CreateInput extends Omit<CreateTargetInput, "parent" | "attach"> {
+  /**
+   * Where a Thread with no parent is created: a project, or the one whose directory holds `cwd`.
+   * A child with a parent is created in the parent's project.
+   */
   readonly where?: Where | undefined;
   /**
    * The child's parent, in any project. Omitted: the creator, so an agent is the parent, and the
-   * user's or a hook's child has none. An agent finds a bare name in its own project unless `where`
-   * names one (#226). `null`: no parent, whoever delegates (#771).
+   * user's or a hook's Thread has none. An agent finds a bare name in its own project unless
+   * `where` names one (#226). `null`: no parent, whoever creates it (#771).
    */
   readonly parent?: ThreadReference | null | undefined;
+  /**
+   * Opens each new Thread's TUI through its layout (#830): true sets, false clears, the role's
+   * `attach`. Omitted: the role's.
+   */
+  readonly attach?: boolean | undefined;
+  /** How each attach this create makes is asked for: its origin, focus, `--here`, or layout. */
+  readonly attachAsk?: AttachAsk | undefined;
   /** Several targets as one batch; the fields above are every target's defaults. */
-  readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
+  readonly targets?: ReadonlyArray<CreateTargetInput> | undefined;
   readonly wake?: string | undefined;
   readonly commandId?: string | undefined;
+  /** Role fields go in `overrides`: these refuse a spread object that sets them flat. */
+  readonly harness?: never;
+  readonly model?: never;
+  readonly effort?: never;
+  readonly permissionMode?: never;
 }
 
 export interface StopInput {
@@ -358,37 +373,26 @@ export interface AttachAsk {
   readonly layout?: string | undefined;
 }
 
-export interface CreateInput {
-  /** Where the Thread is created: a project, or the one whose directory holds `cwd`. */
-  readonly where?: Where | undefined;
-  readonly name?: string | undefined;
-  /** The role to start from; the fields below override it. */
-  readonly role?: string | undefined;
-  readonly harness?: string | undefined;
-  readonly model?: string | undefined;
-  /** In the harness's own words (#808). */
-  readonly effort?: string | undefined;
-  /** An agent's own permission mode caps it. */
-  readonly permissionMode?: PermissionMode | undefined;
-  /** Defaults to the role's: isolated makes the Thread its own workspace (#720). */
-  readonly isolation?: Isolation | undefined;
-  /**
-   * The isolated workspace's branch, when not the Thread's name (#750): one that exists is checked
-   * out.
-   */
-  readonly branch?: string | undefined;
-  /** A first Message, from the speaker, which the Thread runs its first turn on. */
-  readonly message?: string | undefined;
-  /** Opens the new Thread's TUI: a Thread whose TUI can create its session is born there. */
-  readonly attach?: AttachAsk | undefined;
-}
+/** A Thread a create made, with its TUI's attach when it was attached at creation. */
+export type CreatedChildAttached = CreatedChild & { readonly attached?: AttachResult };
 
-export interface Created {
-  readonly thread: NewThreadResult;
-  /** How the first Message was delivered, when there was one. */
-  readonly sent?: SendResult;
+/** A single-target create, its workspace made and its TUI asked for. */
+export type CreatedOne = SingleCreateResult & {
   readonly attached?: AttachResult;
-}
+  /** The parent the create was addressed to; undefined for none. */
+  readonly parentId: string | undefined;
+};
+
+/**
+ * What a create returns once every workspace is made and every attach asked for: in a batch,
+ * each target is its child or how it failed.
+ */
+export type Created =
+  | CreatedOne
+  | (Omit<Extract<FinishedCreate, { readonly children: unknown }>, "children"> & {
+      readonly children: ReadonlyArray<CreatedChildAttached | FailedTarget>;
+      readonly parentId: string | undefined;
+    });
 
 export interface AttachInput extends AttachAsk {
   readonly thread: ThreadReference;
@@ -409,22 +413,21 @@ export interface ListRequestsInput {
 export type AnswerError = WrongSpeaker | SessionUnknown | NoSuchQuestion | CallError;
 export type SendError = SessionUnknown | ResolveError | CallError;
 export type MessageHumanError = WrongSpeaker | SessionUnknown | CallError;
-export type DelegateError =
+/**
+ * An attach that fails is the daemon's rejection, even after the Thread is created. An isolated
+ * workspace that could not be made is `WorkspaceFailed`, and the Thread is archived.
+ */
+export type CreateError =
   | SessionUnknown
   | ParentUnresolved
   | WorkspaceFailed
-  | DelegateUnfinished
+  | CreateUnfinished
   | CallError;
 export type StopError = SessionUnknown | ResolveError | CallError;
 export type RenameError = SessionUnknown | ResolveError | CallError;
 export type ArchiveError = SessionUnknown | ResolveError | StillAttached | CallError;
 export type SettleError = SessionUnknown | ResolveError | CallError;
 export type UnarchiveError = SessionUnknown | ResolveError | WorkspaceFailed | CallError;
-/**
- * An attach that fails is the daemon's rejection, even after the Thread is created. An isolated
- * workspace that could not be made is `WorkspaceFailed`, and the Thread is archived.
- */
-export type CreateError = SessionUnknown | WorkspaceFailed | CallError;
 export type AttachError = SessionUnknown | ResolveError | CallError;
 export type RequestsError = SessionUnknown | CallError;
 
@@ -539,14 +542,6 @@ export interface Verbs<E, R> extends Path<E, R> {
   readonly messageHuman: (
     input: MessageHumanInput,
   ) => Effect.Effect<HumanReceiveResult, MessageHumanError | E, R>;
-  /** Delegates a task to a new child, or several as a batch, once their workspaces are made. */
-  readonly delegate: (
-    input: DelegateInput,
-  ) => Effect.Effect<
-    { readonly delegated: FinishedDelegate; readonly parentId: string | undefined },
-    DelegateError | E,
-    R
-  >;
   /** Stops a Thread and every Thread below it. */
   readonly stop: (
     input: StopInput,
@@ -605,10 +600,15 @@ export interface Verbs<E, R> extends Path<E, R> {
     R
   >;
   /**
-   * Creates a Thread, then sends its first Message and opens its TUI in the order its harness
-   * needs (`regent new`).
+   * Creates a Thread, or several as a batch (#830), each with its task as a Request; opens the
+   * TUI of each the create attaches, before its Request is sent; and waits for their workspaces.
    */
-  readonly create: (input: CreateInput) => Effect.Effect<Created, CreateError | E, R>;
+  readonly create: {
+    (
+      input: CreateInput & { readonly targets?: undefined },
+    ): Effect.Effect<CreatedOne, CreateError | E, R>;
+    (input: CreateInput): Effect.Effect<Created, CreateError | E, R>;
+  };
   /** Opens a Thread's TUI, or focuses or reports the one already open. */
   readonly attach: (
     input: AttachInput,
@@ -643,8 +643,8 @@ export interface Verbs<E, R> extends Path<E, R> {
   ) => Effect.Effect<{ readonly requests: ReadonlyArray<RequestView> }, RequestsError | E, R>;
 }
 
-/** The delegate's children, in target order: one for a single target. */
-const delegatedChildren = (result: DelegateResult) =>
+/** The create's children, in target order: one for a single target. */
+const createdChildren = (result: CreateResult) =>
   "children" in result ? result.children : [result];
 
 /** `fields` without its undefined values, for a payload whose keys are optional. */
@@ -819,66 +819,6 @@ export const make = <E = never, R = never>(
       { to: { own: "message the human" }, commandId: input.commandId },
     ).pipe(Effect.map(({ result }) => result));
 
-  const delegate = Effect.fn("Verbs.delegate")(function* (input: DelegateInput) {
-    const { where, parent, targets, wake, commandId, ...defaults } = input;
-    const { from, client } = yield* reach(undefined);
-    // An agent's outcome is read against its home project: learn it before anything is created.
-    if (speaker.kind === "agent") yield* homeOf(client, speaker.threadId);
-    const noParent = parent === null;
-    // A parent no target takes is not looked up, so a missing one blocks nothing (#777).
-    const everyTargetPlaced =
-      targets !== undefined &&
-      targets.length > 0 &&
-      targets.every((target) => target.parent !== undefined);
-    const parentId =
-      parent === null
-        ? undefined
-        : parent !== undefined && !everyTargetPlaced
-          ? (yield* resolve(client, parent, parent.where?.project === undefined).pipe(
-              Effect.mapError((error) => new ParentUnresolved({ reference: parent.ref, error })),
-            )).id
-          : speaker.kind === "agent"
-            ? speaker.threadId
-            : undefined;
-    // A target's own parent is found as the call's is, and sent as its id (#773).
-    const resolvedTargets =
-      targets === undefined
-        ? undefined
-        : yield* Effect.forEach(targets, (target) =>
-            typeof target.parent !== "string"
-              ? Effect.succeed(target)
-              : resolve(
-                  client,
-                  { ref: target.parent, ...(where === undefined ? {} : { where }) },
-                  where?.project === undefined,
-                ).pipe(
-                  Effect.map(({ id }) => ({ ...target, parent: id })),
-                  Effect.mapError(
-                    (error) => new ParentUnresolved({ reference: target.parent as string, error }),
-                  ),
-                ),
-          );
-    const started = yield* client.dispatch(
-      ThreadDelegate,
-      delegatePayload({ ...defaults, where, targets: resolvedTargets, wake, noParent, ...from }),
-      { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
-    );
-    // An isolated workspace is made after the delegate commits: wait for it, on a connection
-    // reopened if another call lost this one meanwhile, as an adapter's calls share theirs.
-    const creating = delegatedChildren(started).some(
-      (child) => child.workspace.state === "creating",
-    );
-    const waiting = creating ? yield* daemon : client;
-    const delegated = yield* finishDelegate(waiting.subscribe, started).pipe(
-      Effect.catchTags({
-        CallFailed: (error) => Effect.fail(new DelegateUnfinished({ error })),
-        ConnectionLost: (error) => Effect.fail(new DelegateUnfinished({ error })),
-        UnreadableResult: (error) => Effect.fail(new DelegateUnfinished({ error })),
-      }),
-    );
-    return { delegated, parentId };
-  });
-
   const stop = (input: StopInput) =>
     command(ThreadStop, defined({ reason: input.reason }), {
       to: { reference: input.thread },
@@ -1023,64 +963,96 @@ export const make = <E = never, R = never>(
   const attachAsk = (ask: AttachAsk) =>
     defined({ origin: ask.origin, focus: ask.focus, here: ask.here, layout: ask.layout });
 
-  const madeWorkspace = Effect.fn("Verbs.madeWorkspace")(function* (
-    client: DaemonClient,
-    thread: NewThreadResult,
-  ) {
-    if (thread.workspace.state !== "creating") return thread;
-    const status = yield* settledWorkspace(client.subscribe, thread.id);
-    if (status.state !== "ready") {
-      return yield* new WorkspaceFailed({
-        reason:
-          status.reason ?? `${qualifiedName(thread)} was archived before its workspace was ready.`,
-      });
+  const create = Effect.fn("Verbs.create")(function* (input: CreateInput) {
+    const { where, parent, targets, wake, commandId, attachAsk: asked, ...defaults } = input;
+    const { from, client } = yield* reach(undefined);
+    // An agent's outcome is read against its home project: learn it before anything is created.
+    if (speaker.kind === "agent") yield* homeOf(client, speaker.threadId);
+    const noParent = parent === null;
+    // A parent no target takes is not looked up, so a missing one blocks nothing (#777).
+    const everyTargetPlaced =
+      targets !== undefined &&
+      targets.length > 0 &&
+      targets.every((target) => target.parent !== undefined);
+    const parentId =
+      parent === null
+        ? undefined
+        : parent !== undefined && !everyTargetPlaced
+          ? (yield* resolve(client, parent, parent.where?.project === undefined).pipe(
+              Effect.mapError((error) => new ParentUnresolved({ reference: parent.ref, error })),
+            )).id
+          : speaker.kind === "agent"
+            ? speaker.threadId
+            : undefined;
+    // A target's own parent is found as the call's is, and sent as its id (#773).
+    const resolvedTargets =
+      targets === undefined
+        ? undefined
+        : yield* Effect.forEach(targets, (target) =>
+            typeof target.parent !== "string"
+              ? Effect.succeed(target)
+              : resolve(
+                  client,
+                  { ref: target.parent, ...(where === undefined ? {} : { where }) },
+                  where?.project === undefined,
+                ).pipe(
+                  Effect.map(({ id }) => ({ ...target, parent: id })),
+                  Effect.mapError(
+                    (error) => new ParentUnresolved({ reference: target.parent as string, error }),
+                  ),
+                ),
+          );
+    const started = yield* client.dispatch(
+      ThreadCreate,
+      createPayload({
+        ...defaults,
+        where,
+        targets: resolvedTargets,
+        wake,
+        noParent,
+        ...from,
+      }),
+      { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
+    );
+    // Each Thread the create attaches has its Request held until this attach begins, so it is
+    // born in its TUI (#830). One whose workspace is still being made waits for it in the attach.
+    const ask = attachAsk(asked ?? {});
+    const attached = new Map<string, AttachResult>();
+    // Every Thread's attach is tried, so one refused (its workspace failed first, say) leaves no
+    // other's Request held; the first refusal is the call's failure once all have been tried.
+    const refusals = [];
+    for (const child of createdChildren(started)) {
+      if (child.attach !== true) continue;
+      const result = yield* Effect.result(
+        client.dispatch(ThreadAttach, { ...ask, ...from }, { threadId: child.thread.id }),
+      );
+      if (result._tag === "Success") attached.set(child.thread.id, result.success);
+      else refusals.push(result.failure);
+    }
+    if (refusals[0] !== undefined) return yield* refusals[0];
+    // An isolated workspace is made after the create commits: wait for it, on a connection
+    // reopened if another call lost this one meanwhile, as an adapter's calls share theirs.
+    const creating = createdChildren(started).some((child) => child.workspace.state === "creating");
+    const waiting = creating ? yield* daemon : client;
+    const finished = yield* finishCreate(waiting.subscribe, started).pipe(
+      Effect.catchTags({
+        CallFailed: (error) => Effect.fail(new CreateUnfinished({ error })),
+        ConnectionLost: (error) => Effect.fail(new CreateUnfinished({ error })),
+        UnreadableResult: (error) => Effect.fail(new CreateUnfinished({ error })),
+      }),
+    );
+    const withAttach = <C extends { readonly thread: { readonly id: string } }>(child: C) => {
+      const result = attached.get(child.thread.id);
+      return result === undefined ? child : { ...child, attached: result };
+    };
+    if (!("children" in finished)) {
+      return { ...withAttach(finished), parentId } satisfies Created;
     }
     return {
-      ...thread,
-      cwd: status.path,
-      workspace: { ...thread.workspace, path: status.path, state: status.state },
-    } satisfies NewThreadResult;
-  });
-
-  const create = Effect.fn("Verbs.create")(function* (input: CreateInput) {
-    const { where, message, attach, ...settings } = input;
-    const { from, client } = yield* reach(undefined);
-    const created = yield* client.dispatch(ThreadCreate, {
-      ...where,
-      ...defined(settings),
-      ...(attach === undefined ? {} : { attach: true }),
-      ...from,
-    });
-    // An isolated workspace is made after the create commits (#720): wait for it, as a delegate
-    // does, so the Thread's path is the real one and a failure is the create's.
-    const thread = yield* madeWorkspace(client, created);
-    const send =
-      message === undefined
-        ? undefined
-        : client.dispatch(MessageSend, messagePayload({ body: message, ...from }), {
-            threadId: thread.id,
-          });
-    let sent: SendResult | undefined;
-    let attached: AttachResult | undefined;
-    if (attach !== undefined) {
-      const attachThread = client.dispatch(
-        ThreadAttach,
-        { ...attachAsk(attach), ...from },
-        { threadId: thread.id },
-      );
-      // Attach first, so that a Claude or pi Thread is born in its TUI and gets the Message
-      // there. A harness whose TUI cannot create a session needs the Message to start one
-      // headless first; the daemon's second attach then waits for that session (#363).
-      const first = yield* Effect.result(attachThread);
-      if (first._tag === "Success") attached = first.success;
-      else if (send === undefined) return yield* first.failure;
-      else {
-        sent = yield* send;
-        attached = yield* attachThread;
-      }
-    }
-    if (sent === undefined && send !== undefined) sent = yield* send;
-    return { thread, ...defined({ sent, attached }) } satisfies Created;
+      ...finished,
+      children: finished.children.map((child) => ("failed" in child ? child : withAttach(child))),
+      parentId,
+    } satisfies Created;
   });
 
   const attach = (input: AttachInput) => {
@@ -1115,14 +1087,13 @@ export const make = <E = never, R = never>(
     answer,
     send,
     messageHuman,
-    delegate,
     stop,
     rename,
     archive,
     settle,
     unarchive,
     unsettle,
-    create,
+    create: create as Verbs<E, R>["create"],
     attach,
     attachDryRun,
     detach,

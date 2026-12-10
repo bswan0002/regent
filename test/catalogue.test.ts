@@ -11,6 +11,7 @@ import { statePaths } from "../src/paths.ts";
 import { ThreadCreate } from "../src/threads/operations.ts";
 import { accepted } from "./harness.ts";
 import { makeWorld } from "./world.ts";
+import { single } from "./createFixture.ts";
 
 /** Compiles only while `SendResult` has no `deliveredAt`: `vp run typecheck` runs the check. */
 export const readsAFieldTheResultLacks = (daemon: DaemonClient) =>
@@ -30,13 +31,13 @@ describe("the typed daemon client", () => {
   it.effect("replays a result an earlier build stored, every field as stored", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { alpha: "" } });
-      const payload = { project: "alpha", name: "dev", harness: "pi", model: "m" };
+      const payload = { project: "alpha", name: "dev", overrides: { harness: "pi", model: "m" } };
       const created = accepted(
         yield* world.client.tryDispatch(ThreadCreate, payload, { commandId: "stored" }),
       );
       // The receipt as an earlier build wrote it: without a field this build added, and with
       // one it no longer declares. No migration rewrites it.
-      const { servedRequest: _added, ...earlier } = created.result;
+      const { next: _added, ...earlier } = created.result;
       const stored = { ...earlier, fromAnEarlierBuild: true };
       const database = new NodeSqlite.DatabaseSync(statePaths(world.stateDir).database);
       try {
@@ -51,7 +52,7 @@ describe("the typed daemon client", () => {
         commandId: "stored",
       });
       expect(replayed).toEqual({ result: stored, replayed: true });
-      expect(replayed.result.name).toBe("dev");
+      expect(single(replayed.result).thread.name).toBe("dev");
     }).pipe(Effect.scoped),
   );
 });

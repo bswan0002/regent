@@ -10,15 +10,15 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { makeCli } from "./cliInProcess.ts";
-import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { type CreateFixture, piTurn, setupCreate, single } from "./createFixture.ts";
 
-const argvsOf = (fixture: DelegateFixture, threadId: string, event: string) =>
+const argvsOf = (fixture: CreateFixture, threadId: string, event: string) =>
   fixture.world.hooks.runs
     .filter((run) => run.payload.thread?.id === threadId && run.payload.event === event)
     .map((run) => run.argv.join(" "));
 
 /** Drains, then checks that the Thread's hooks have finished, as `regent show` records them. */
-const finished = (fixture: DelegateFixture, threadId: string, count: number) =>
+const finished = (fixture: CreateFixture, threadId: string, count: number) =>
   Effect.gen(function* () {
     yield* fixture.world.drain();
     const thread = yield* fixture.regent.show(threadId);
@@ -26,7 +26,7 @@ const finished = (fixture: DelegateFixture, threadId: string, count: number) =>
     return thread;
   });
 
-const cliOf = (fixture: DelegateFixture) => {
+const cliOf = (fixture: CreateFixture) => {
   const { run } = makeCli(fixture.world);
   return (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
 };
@@ -36,7 +36,7 @@ describe("Hook layers", () => {
     "global, project, and role hooks all run for one event, in that order, the role's only for its Threads",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate({
+        const fixture = yield* setupCreate({
           config: '[hooks]\npost-create = ["global"]',
           project: '[hooks]\npost-create = ["project"]',
           roles: { reviewer: '[hooks.post-create]\nfirst = ["role", "1"]\nsecond = ["role", "2"]' },
@@ -64,7 +64,7 @@ describe("Hook layers", () => {
 
   it.effect("pre-start hooks layer as the rest do: global, project, then role", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: '[hooks]\npre-start = ["global"]',
         project: '[hooks]\npre-start = ["project"]',
         roles: { reviewer: '[hooks]\npre-start = ["role"]' },
@@ -89,7 +89,7 @@ describe("Hook layers", () => {
     "a project's [roles.<name>.hooks] entry replaces the global role's for that event only",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate({
+        const fixture = yield* setupCreate({
           project: '[roles.reviewer.hooks]\npost-create = ["project-role-create"]',
           roles: {
             reviewer: '[hooks]\npost-create = ["role-create"]\npost-archive = ["role-archive"]',
@@ -110,7 +110,7 @@ describe("Hook layers", () => {
 
   it.effect("a mistake in one entry disables only that entry, and says where", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: [
           "[hooks]",
           'post-create = ["global"]',
@@ -163,7 +163,7 @@ describe("Hook layers", () => {
 
   it.effect("[hooks] in a repo's .regent.toml is an error naming the file and why", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const file = NodePath.join(NodeFS.realpathSync(fixture.alpha), ".regent.toml");
       NodeFS.writeFileSync(file, '[hooks]\npost-create = ["from-the-repo"]\n');
       const thread = (yield* fixture.world.verbs.human.create({
@@ -183,7 +183,7 @@ describe("Hook layers", () => {
       ]);
       // The workspace settings the file also holds are refused with the same reason.
       const isolated = yield* fixture.world
-        .dispatch("thread.delegate", { project: "alpha", task: "Go.", isolation: "isolated" })
+        .dispatch("thread.create", { project: "alpha", task: "Go.", isolation: "isolated" })
         .pipe(Effect.flip);
       expect(String(isolated.message)).toContain(`${file}: hooks: a repo's .regent.toml cannot`);
       yield* fixture.world.drain();
@@ -197,7 +197,7 @@ describe("Hook layers", () => {
 describe("seeing hooks", () => {
   it.effect("regent hooks lists each hook's event, command, and source, and --json the same", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: '[hooks]\npost-create = "announce.sh"',
         project: '[hooks.post-archive]\ntidy = ["tidy", "--all"]',
         roles: { reviewer: '[hooks]\npost-request-end = ["say done"]' },
@@ -259,7 +259,7 @@ describe("seeing hooks", () => {
 
   it.effect("regent hooks test prints the payload a real event gives, and runs nothing", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: '[hooks]\npost-create = ["created"]\npost-request-end = ["ended"]',
       });
       const lead = (yield* fixture.world.verbs.human.create({
@@ -281,14 +281,14 @@ describe("seeing hooks", () => {
       expect(hook.input).toEqual({ ...real.payload, thread: yield* fixture.regent.show(lead.id) });
 
       // post-request-end shows the last Request the Thread served, as its real run did.
-      const delegated = single(
-        (yield* fixture.world.verbs.human.delegate({
+      const spawned = single(
+        yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           task: "Say done.",
           name: "kid",
-        })).delegated,
+        }),
       );
-      const child = yield* fixture.world.processOf(fixture.world.pi, delegated.thread.id);
+      const child = yield* fixture.world.processOf(fixture.world.pi, spawned.thread.id);
       expect(child.prompts).toHaveLength(1);
       yield* piTurn(child, "done");
       yield* fixture.world.drain();
@@ -303,7 +303,7 @@ describe("seeing hooks", () => {
       });
       expect(served.hooks[0]!.input).toMatchObject({ request: ended[0]!.payload["request"] });
       expect((served.hooks[0]!.input as { request: { id: string } }).request.id).toBe(
-        delegated.requestId,
+        spawned.requestId,
       );
 
       // A Thread that has served nothing has nothing to show.
@@ -324,7 +324,7 @@ describe("seeing hooks", () => {
 
   it.effect("regent show lists recent hook runs with event, hook, outcome, and time", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         config: '[hooks.post-create]\nfine = ["fine"]\nbroken = ["broken"]',
       });
       fixture.world.hooks.play((run) =>

@@ -2,12 +2,12 @@
 
 Regent reads TOML files from its config directory, `~/.config/regent`. It reads them on every use, so an edit takes effect on the next command. An unknown key is an error.
 
-| File                                          | What it holds                       | What a mistake in it stops                                      |
-| --------------------------------------------- | ----------------------------------- | --------------------------------------------------------------- |
-| [`config.toml`](#config-toml)                 | Settings for the whole fleet        | Every Thread command, until you fix it                          |
-| [`projects/<name>.toml`](#projects-name-toml) | One [project](glossary.md#project)  | That project only                                               |
-| [`roles/<name>.toml`](#roles-name-toml)       | One global [role](glossary.md#role) | That role only                                                  |
-| [`.regent.toml`](#regent-toml)                | A repository's workspace defaults   | Isolated [delegates](glossary.md#delegate) in that project only |
+| File                                          | What it holds                       | What a mistake in it stops             |
+| --------------------------------------------- | ----------------------------------- | -------------------------------------- |
+| [`config.toml`](#config-toml)                 | Settings for the whole fleet        | Every Thread command, until you fix it |
+| [`projects/<name>.toml`](#projects-name-toml) | One [project](glossary.md#project)  | That project only                      |
+| [`roles/<name>.toml`](#roles-name-toml)       | One global [role](glossary.md#role) | That role only                         |
+| [`.regent.toml`](#regent-toml)                | A repository's workspace defaults   | Isolated Threads in that project only  |
 
 Each error names the file, the key, and the problem. Every file is optional.
 
@@ -19,7 +19,7 @@ A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-ou
 | ---------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `wake_budget`                      | `20`    | How many times other Threads' Messages can wake a Thread before you next speak to it                                                                    |
 | `headless_idle_timeout_seconds`    | `120`   | How long a [headless](glossary.md#headless) Thread's [harness](glossary.md#harness) process stays running after a turn. `0` stops it when the turn ends |
-| `max_delegate_depth`               | `4`     | How many levels of children can sit below a Thread with no [parent](glossary.md#parent)                                                                 |
+| `max_child_depth`                  | `4`     | How many levels of children can sit below a Thread with no [parent](glossary.md#parent)                                                                 |
 | `max_live_children`                | `8`     | How many children that aren't [settled](glossary.md#settled) or archived one Thread can have                                                            |
 | `question_attention_after_seconds` | `600`   | How long a [question](glossary.md#question) waits for an answer before it becomes an [attention item](glossary.md#attention-item)                       |
 | `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an attention item, if the Thread serving it is idle                                                     |
@@ -30,7 +30,7 @@ A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-ou
 | `peek_layout`                      | a float | The command that places [peek](glossary.md#peek) when you press `v` in `regent tui`. See [peek](#peek)                                                  |
 | `[layouts]`                        | none    | Named layouts, which `regent attach --layout` and a role's `layout` name. See [Named layouts](#named-layouts)                                           |
 
-The two delegation limits apply to agents' delegates only. Your own delegates aren't limited.
+The two child limits apply to what agents create only. What you create isn't limited.
 
 ```toml
 wake_budget = 10
@@ -121,8 +121,8 @@ The file name is the project's name. `regent project add` or `regent init` write
 | `repos`              | `["."]`, the root itself     | Each [repo](glossary.md#repo)'s directory: absolute, `~/`, or relative to `root` |
 | `rex_session`        | the project's name           | The Rex session that [attached](glossary.md#attached) TUIs open in               |
 | `layout`             | a new tab in the Rex session | The [layout](#layouts) that opens an attached TUI                                |
-| `default_role`       | `general`                    | The role a delegate starts from when it names none                               |
-| `max_delegate_depth` | the value in `config.toml`   | This project's own delegation depth limit                                        |
+| `default_role`       | `general`                    | The role a create starts from when it names none                                 |
+| `max_child_depth`    | the value in `config.toml`   | This project's own child depth limit                                             |
 | `max_live_children`  | the value in `config.toml`   | This project's own limit on children for each Thread                             |
 | `workspace_provider` | `git-worktree`               | How isolated workspaces are made: `git-worktree`, `command`, or `shared`         |
 
@@ -177,10 +177,11 @@ The file name is the role's name. [Write a role](../guides/write-a-role.md) buil
 | `effort`          | the creating Thread's if the harness is the same, else the project's | The effort: `claude` takes `low`, `medium`, `high`, `xhigh`, or `max`; `pi` takes `off`, `minimal`, `low`, `medium`, `high`, `xhigh`, or `max`; `codex` takes any level its model has; `opencode` takes any variant its model has |
 | `permission_mode` | the creating Thread's, then the project's                            | What the Thread may do without asking                                                                                                                                                                                             |
 | `isolation`       | `shared`                                                             | `shared` or `isolated` workspace for a child                                                                                                                                                                                      |
+| `attach`          | `false`                                                              | Whether a new Thread opens straight in its TUI, as `regent create --attach` does                                                                                                                                                  |
 | `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI, or a [named layout](#named-layouts). An agent's override must be a script path or a name                                                                                      |
 | `instructions`    | none                                                                 | Standing instructions, sent ahead of the Thread's first Message                                                                                                                                                                   |
-| `overridable`     | nothing                                                              | Which of `harness`, `model`, `effort`, `permission_mode`, `isolation`, and `layout` an agent may change when it delegates                                                                                                         |
-| `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the delegate doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                                                                                                          |
+| `overridable`     | nothing                                                              | Which of `harness`, `model`, `effort`, `permission_mode`, `isolation`, `layout`, and `attach` an agent may change when it creates a Thread                                                                                        |
+| `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the create doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                                                                                                            |
 
 The `[launch]` table passes extra settings to the harness:
 
@@ -222,7 +223,7 @@ To see the request without attaching, run `regent attach <thread> --dry-run`. It
 
 ### Named layouts
 
-`regent attach <thread> --layout <name>` opens the TUI through a named layout for that attach only, over the role's and the project's. `regent new --attach --layout <name>` does the same. Regent has two built in:
+`regent attach <thread> --layout <name>` opens the TUI through a named layout for that attach only, over the role's and the project's. `regent create --attach --layout <name>` does the same. Regent has two built in:
 
 - `tab`: a new tab, as without a layout.
 - `float`: a large floating layer over the window you asked from. Close the TUI to [detach](glossary.md#detach), as anywhere else.
@@ -251,13 +252,13 @@ A repository can carry its own workspace defaults in a `.regent.toml` at the pro
 
 When two places set the same thing, the first one in each list wins.
 
-- **A new Thread's harness, model, effort, and permission mode**: a flag on `regent new` or `regent delegate`, the role, the Thread that creates it (unless in another project or under another parent, and for model and effort only on the same harness), the project's `[defaults]`, then Regent's default harness and [permission mode](glossary.md#permission-mode), or the harness's own default model and effort.
+- **A new Thread's harness, model, effort, and permission mode**: a flag on `regent create`, the role, the Thread that creates it (unless in another project or under another parent, and for model and effort only on the same harness), the project's `[defaults]`, then Regent's default harness and [permission mode](glossary.md#permission-mode), or the harness's own default model and effort.
 - **A role's fields**: the project's `[roles.<name>]` table, the global `roles/<name>.toml`. For `general` with no global `general.toml`, the built-in `general` comes last. A `[launch]` table replaces the global one whole instead of key by key.
-- **Delegation limits**: the project file, `config.toml`, Regent's default.
+- **Child limits**: the project file, `config.toml`, Regent's default.
 - **Workspace settings**: the project file, the repository's `.regent.toml`, Regent's default.
 - **Hooks**: none wins; they all run (see [Where hooks come from](#where-hooks-come-from)). Only a role's entry for one event is replaced, by the project's `[roles.<name>.hooks]`.
 
-An agent's child gets the mode the role says, as yours does, even one broader than the agent's. See [Delegation](../concepts/delegation.md#delegate-creates-a-child-thread).
+An agent's child gets the mode the role says, as yours does, even one broader than the agent's. See [Creating Threads](../concepts/creating-threads.md#a-create-sets-a-parent).
 
 ## Environment variables
 

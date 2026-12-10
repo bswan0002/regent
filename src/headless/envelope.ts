@@ -13,7 +13,7 @@
  * - One Message from the user has no note, as t3code leaves text a person typed: it reads as if he
  *   typed it, and its turn counts as the user speaking.
  * - A question (#51) tells the parent how to answer it, and its answer names who answered.
- * - A Request (#48) says who delegated it and that the final message is its Reply, so the
+ * - A Request (#48) says who sent it and that the final message is its Reply, so the
  *   responder never answers it with `regent_send`; its ending names the responder and the
  *   Request it answers, with the task's first line, so the requester can tell what came back
  *   even after its own session was cleared. The user's Request gets a note too: it is not their typing.
@@ -110,7 +110,7 @@ export interface EnvelopeMessage {
 /** What the envelope of a Request or its ending names. */
 export interface EnvelopeRequest {
   readonly request_id: string;
-  readonly kind?: "delegate" | "question";
+  readonly kind?: "create" | "question";
   readonly task: string;
   readonly state: "open" | "replied" | "failed" | "cancelled";
   /** Who ended it: its responder, regent, or whoever cancelled or answered it. */
@@ -120,7 +120,7 @@ export interface EnvelopeRequest {
   /** The `all` batch it was sent in, and how many Requests that batch has (#147). */
   readonly batch?: { readonly batch_id: string; readonly size: number };
   /**
-   * A delegate's Reply recipients as its responder reads them, when not only its requester (#771):
+   * A Request's Reply recipients as its responder reads them, when not only its requester (#771):
    * names in quotes and "the human", possibly none.
    */
   readonly replyTo?: ReadonlyArray<string>;
@@ -176,13 +176,15 @@ const requestNote = (
       : `"${sender === undefined ? message.sender : nameSeenFrom(sender, recipientProject)}"`;
   if (request.kind === "question") return questionNote(message, request, who);
   if (message.request_part === "request") {
+    // A Request with no recipients has no Reply to speak of (#830): the role says how to report.
+    if (request.replyTo !== undefined && request.replyTo.length === 0) {
+      return `[regent: ${who} sent you this Request (${request.request_id}). Do the task.]`;
+    }
     const sent =
       request.replyTo === undefined
         ? `is sent back to ${back} as your Reply`
-        : request.replyTo.length === 0
-          ? "is your Reply, kept on your Thread and sent to nobody"
-          : `is sent to ${listed(request.replyTo)} as your Reply`;
-    return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message ${sent}, so make it your answer; do not send it with regent_send. ${REPLY_HOLD_GUIDANCE} If you can't do the task, call regent_fail with why, instead of replying.]`;
+        : `is sent to ${listed(request.replyTo)} as your Reply`;
+    return `[regent: ${who} sent you this Request (${request.request_id}). Do the task. When you end your turn with nothing outstanding, your final message ${sent}, so make it your answer; do not send it with regent_send. ${REPLY_HOLD_GUIDANCE} If you can't do the task, call regent_fail with why, instead of replying.]`;
   }
   const task = firstLine(request.task);
   switch (request.state) {
@@ -415,7 +417,7 @@ const headlinePart = (
     const task = `"${firstLine(request.task, 60)}"`;
     const question = request.kind === "question";
     if (message.request_part === "request") {
-      const verb = question ? "asks" : "delegated";
+      const verb = question ? "asks" : "sent a Request";
       return { who, verb, line: saying(`${who} ${verb}`) };
     }
     if (request.state === "replied") {

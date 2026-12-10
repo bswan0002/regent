@@ -56,7 +56,7 @@ describe("the pi adapter extension", () => {
       expect([...pi.tools.values()].map((tool) => [tool.name, tool.exposure])).toEqual([
         ["regent_send", "direct"],
         ["regent_threads", "direct"],
-        ["regent_delegate", "direct"],
+        ["regent_create", "direct"],
         ["regent_roles", "direct"],
         ["regent_request", "direct"],
         ["regent_ask", "direct"],

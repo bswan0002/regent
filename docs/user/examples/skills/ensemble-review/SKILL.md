@@ -5,7 +5,7 @@ description: Has Claude Code, Codex, and pi review the same pull request at once
 
 # Ensemble review
 
-1. Delegate with the `regent_delegate` tool: role `ensemble-reviewer`, the task "Review pull request <its URL>. Its branch is <branch>; compare it with <base branch>.", `wake` `all`, and these three targets:
+1. Create the reviewers with the `regent_create` tool: role `ensemble-reviewer`, the task "Review pull request <its URL>. Its branch is <branch>; compare it with <base branch>.", `wake` `all`, and these three targets:
    - `{"overrides": {"harness": "claude", "model": "<your Claude model>"}}`
    - `{"overrides": {"harness": "codex", "model": "<your Codex model>"}}`
    - `{"overrides": {"harness": "pi", "model": "<your pi model>"}}`
