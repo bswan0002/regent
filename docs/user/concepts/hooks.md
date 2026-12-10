@@ -1,6 +1,6 @@
 # Hooks
 
-A hook is a command from your own config that Regent runs when something happens to a Thread. Rules such as "open the reviewer beside its implementor" or "settle a worker when it replies" aren't Regent features: they're hooks that run Regent's commands. [Compose workflows](../guides/compose-workflows.md) builds them.
+A hook is a command from your own config that Regent runs when something happens to a [Thread](../reference/glossary.md#thread). Rules such as "open the reviewer beside its implementor" or "settle a worker when it replies" aren't Regent features: they're hooks that run Regent's commands. [Compose workflows](../guides/compose-workflows.md) builds them.
 
 ## Events
 
@@ -14,15 +14,15 @@ Each hook names the event it runs on:
 - **`post-attention`** runs after an [attention item](../reference/glossary.md#attention-item) opens.
 - **`pre-start`** runs before a new Thread's first turn, which waits for it. It can't stop the Thread. If it [attaches](../reference/glossary.md#attach) the Thread, the first turn runs in that TUI.
 
-A hook reads JSON about the event on stdin, such as the Thread and the Request that ended. It runs in the Thread's [workspace](../reference/glossary.md#workspace). [Config files](../reference/config.md#hooks) gives each event's JSON.
+A hook reads JSON about the event on stdin and runs in the Thread's [workspace](../reference/glossary.md#workspace). [Config files](../reference/config.md#hooks) gives each event's JSON.
 
-Hooks come from `config.toml` for every Thread, a [project](../reference/glossary.md#project) file for that project's Threads, and a [role](../reference/glossary.md#role) for the Threads started from it. All of them run. A repository's `.regent.toml` can't define one, so cloning a repository never runs its code.
+Hooks come from `config.toml` for every Thread, a [project](../reference/glossary.md#project) file for that project's Threads, and a [role](../reference/glossary.md#role) for the Threads started from it. All of them run. A repository's `.regent.toml` can't define one.
 
 ## A hook acts as itself
 
-A hook's `regent` commands act as `hook:<name>`, not as you or an agent. A hook can attach, [detach](../reference/glossary.md#detach), archive, send, [create](../reference/glossary.md#create), and stop. It can't answer an [approval](../reference/glossary.md#approval) or a [question](../reference/glossary.md#question), or reset a Wake budget. Its Messages use up the receiving Thread's Wake budget, as an agent's do.
+A hook's `regent` commands act as `hook:<name>`, not as you or an agent. A hook can attach, [detach](../reference/glossary.md#detach), archive, send, [create](../reference/glossary.md#create), and stop. It can't answer an [approval](../reference/glossary.md#approval) or a [question](../reference/glossary.md#question), or reset a [Wake budget](../reference/glossary.md#wake-budget). Its [Messages](../reference/glossary.md#message) use up the receiving Thread's Wake budget, as an agent's do.
 
-A Thread a hook creates gets a [permission mode](../reference/glossary.md#permission-mode) no broader than that of the Thread whose event ran the hook, so an agent can't gain a mode through a hook. Your own events, such as your attach, leave it uncapped. A Thread a hook creates counts toward its parent's limits. Without a parent, only its failure or cancel reaches your [inbox](../reference/glossary.md#inbox).
+A Thread a hook creates gets a [permission mode](../reference/glossary.md#permission-mode) no broader than that of the Thread whose event ran the hook, so an agent can't gain a mode through a hook. Your own events leave it uncapped.
 
 A hook never takes over your screen: its `regent attach` doesn't take focus.
 
@@ -40,7 +40,7 @@ A `post-request-end` hook in a worker's role can run `regent settle --if-idle` o
 
 ## When hooks fail or loop
 
-A hook that fails, or runs past its time limit, raises one attention item, which clears when the hook next succeeds on that Thread. When hooks keep causing each other, Regent stops after a few levels, which the JSON's `depth` counts, and raises an item that names the chain.
+A hook that fails, or runs past its time limit, raises one attention item, which clears when the hook next succeeds on that Thread. When hooks keep causing each other, Regent stops after a few levels and raises an item that names the chain.
 
 ## What you can do
 
