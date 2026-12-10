@@ -1,12 +1,12 @@
 # Threads and modes
 
-A Thread is one agent that keeps working after you close its window. Regent's daemon, a background process, owns every Thread and drives it until you want to see it. Then it hands the Thread to its [harness](../reference/glossary.md#harness)'s own TUI, and takes it back when you leave.
+A Thread is one agent that keeps working after you close its window. Regent's [daemon](../reference/glossary.md#daemon) owns every Thread and drives it until you want to see it. Then it hands the Thread to its [harness](../reference/glossary.md#harness)'s own TUI, and takes it back when you leave.
 
 ## A Thread outlives any one process
 
-Each Thread runs in one [harness](./harnesses.md) (Claude Code, pi, Codex, or OpenCode) and continues one harness session, which is the harness's own conversation. Its process can stop, crash, or restart, and the Thread stays. Only one process holds the session at a time, and `regent show` names it as the lease holder.
+Each Thread runs in one harness and continues one [harness session](../reference/glossary.md#harness-session), the harness's own conversation. Its process can stop, crash, or restart, and the Thread stays. `regent show` names the process that holds the session as the [lease](../reference/glossary.md#lease) holder.
 
-A Thread's name is unique within its [project](./projects-and-workspaces.md), or among [Threads outside any project](./projects-and-workspaces.md#threads-outside-any-project). It follows git's branch-name rules, so `feat/login` is a valid name, but `:` isn't. Address a Thread by that name, by `project:name`, by `:name` for one outside any project, or by its id. `regent rename` changes the name, and the old name stops working at once.
+A Thread's name is unique within its [project](../reference/glossary.md#project) and follows git's branch-name rules, so `feat/login` is valid. Address a Thread by that name, by `project:name`, or by its id. `regent rename` changes the name.
 
 ## A Thread is either headless or attached
 
@@ -17,17 +17,17 @@ A Thread is in one mode at a time:
 
 Moving between them has three verbs:
 
-- **Attach** opens the Thread's TUI in Rex, placed by its [layout](../reference/glossary.md#layout). A [role](../reference/glossary.md#role)'s layout wins over the [project](../reference/glossary.md#project)'s. `regent attach --here` opens it in your current terminal instead.
+- **Attach** opens the Thread's TUI in Rex, placed by its [role](../reference/glossary.md#role)'s or project's [layout](../reference/glossary.md#layout). `regent attach --here` opens it in your current terminal instead.
 - **Detach** happens when you close that TUI. The Thread goes back to headless and keeps working.
 - **Peek** is a read-only live view of a Thread's turns, Messages, and tool activity, usually a headless one's.
 
 ## When a turn is cut off
 
-Attaching a Claude Code or pi Thread mid-turn cuts the turn off, and it resumes in the TUI. So does closing the TUI mid-turn, or a crash. Regent tells the Thread where it stopped. A Codex or OpenCode TUI joins the running turn instead, so nothing is cut off.
+Attaching a Claude Code or pi Thread mid-turn cuts the turn off, and it resumes in the TUI. So does closing the TUI mid-turn, or a crash. A Codex or OpenCode TUI joins the running turn instead.
 
-The attach's tab opens at once. Mid-turn, it shows the command the Thread is running, and the TUI starts when that command ends. Press Ctrl-C in the tab to stop the command now, or close the tab to call the attach off and leave the turn running headless.
+Mid-turn, the attach's tab shows the command the Thread is running, and the TUI starts when it ends. Press Ctrl-C to stop the command now, or close the tab to call the attach off.
 
-If a Thread can't continue on its own, such as when its harness session is gone, Regent raises an [attention item](./attention-and-inbox.md) that says what happened and what to do.
+If a Thread can't continue on its own, Regent raises an [attention item](../reference/glossary.md#attention-item) that says what to do.
 
 ## What you can do
 
@@ -48,8 +48,8 @@ To say something to a Thread you peek at, use `regent send`. See [Messages and R
 
 A stopped Thread is idle, not gone. Its [inbox](../reference/glossary.md#inbox) waits until you next message it.
 
-A [settled](../reference/glossary.md#settled) Thread is done for now. `regent list` leaves it out until you add `--settled`, but it keeps its name, workspace, and any open TUI. A Message that wakes it, your attach, or `regent unsettle` brings it back. Settle a Thread you may follow up with, such as a worker whose branch isn't merged yet.
+A [settled](../reference/glossary.md#settled) Thread is done for now. `regent list` leaves it out until you add `--settled`, but it keeps its name, workspace, and any open TUI. A [Message](../reference/glossary.md#message), your attach, or `regent unsettle` brings it back.
 
-An archived Thread is never deleted. `regent show` still reads it, and its name is free for a new Thread. Archive it when you're finished. If that was too soon, `regent unarchive <id>` brings it back in play.
+An archived Thread is never deleted, and its name is free for a new Thread. `regent unarchive <id>` brings it back.
 
 To see every Thread at once, run `regent tui`. See [Watch the fleet](../guides/watch-the-fleet.md).
