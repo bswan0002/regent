@@ -35,6 +35,7 @@
  */
 
 import { firstLine } from "../requests/requests.ts";
+import { REPLY_HOLDS } from "../requests/guidance.ts";
 import { hookNameOf, isHookSender, UNIDENTIFIED_AGENT } from "../engine/Module.ts";
 import { isWaitSender } from "../waits/waits.ts";
 import { isQuiet } from "./operations.ts";
@@ -181,7 +182,7 @@ const requestNote = (
         : request.replyTo.length === 0
           ? "is your Reply, kept on your Thread and sent to nobody"
           : `is sent to ${listed(request.replyTo)} as your Reply`;
-    return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message ${sent}, so make it your answer; do not send it with regent_send. If you can't do the task, call regent_fail with why, instead of replying.]`;
+    return `[regent: ${who} delegated this Request (${request.request_id}) to you. Do the task. When you end your turn with nothing outstanding, your final message ${sent}, so make it your answer; do not send it with regent_send. ${REPLY_HOLDS} If you can't do the task, call regent_fail with why, instead of replying.]`;
   }
   const task = firstLine(request.task);
   switch (request.state) {

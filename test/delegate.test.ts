@@ -79,7 +79,7 @@ describe("Delegate", () => {
         yield* fixture.world.drain();
         expect(childProcess.prompts).toHaveLength(1);
         expect(childProcess.prompts[0]).toBe(
-          `[regent: Thread "lead" delegated this Request (${requestId}) to you. Do the task. When you end your turn with nothing outstanding, your final message is sent back to "lead" as your Reply, so make it your answer; do not send it with regent_send. If you can't do the task, call regent_fail with why, instead of replying.]\n\nCount the files in src.\nThen report.`,
+          `[regent: Thread "lead" delegated this Request (${requestId}) to you. Do the task. When you end your turn with nothing outstanding, your final message is sent back to "lead" as your Reply, so make it your answer; do not send it with regent_send. A regent_wait you started holds your Reply until it ends; a background shell does not. If you can't do the task, call regent_fail with why, instead of replying.]\n\nCount the files in src.\nThen report.`,
         );
         expect(childProcess.spec.cwd).toBe(parent.process.spec.cwd);
 

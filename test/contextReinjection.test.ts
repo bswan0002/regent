@@ -87,6 +87,10 @@ describe("a Claude Thread after compaction", () => {
         expect(reminder).toContain(
           "If you can't do the task, call regent_fail with why, instead of replying.",
         );
+        // What holds the Reply survives compaction (#829).
+        expect(reminder).toContain(
+          "A regent_wait you started holds your Reply until it ends; a background shell does not.",
+        );
         // After compaction the task is cut to its first ~2 KB, with a pointer to the rest.
         expect(reminder).toContain("Review the diff.");
         expect(reminder).not.toContain("TAIL-OF-TASK");
