@@ -8,14 +8,9 @@
  * 73c1866), adapted to a harness's subagent tool, which the harness registry names.
  */
 
-/**
- * What holds a served Request's Reply past the end of a turn, on every harness (#829). It follows
- * "When you end your turn with nothing outstanding" wherever a Thread is told it serves a Request:
- * the Request's delivery note and the context reminder. The harness-specific holds (Claude's
- * subagents and background tasks) stay in the user docs.
- */
-export const REPLY_HOLDS =
-  "A regent_wait you started holds your Reply until it ends; a background shell does not.";
+/** Holds that differ by harness (Claude's subagents and background tasks) stay in the user docs. */
+export const REPLY_HOLD_GUIDANCE =
+  "A regent_wait you started holds your Reply until you get its result; a background shell does not.";
 
 const BATCH_GUIDANCE =
   "To hand several pieces of work out at once, give `regent_delegate` several targets; `wake: all` wakes you once with every Reply.";
