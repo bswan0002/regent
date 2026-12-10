@@ -6,7 +6,7 @@ So they are one engine command, `thread.create`; one CLI command, `regent create
 
 - **Parent**: the creator by default, also from an agent's shell. `--parent` or `parent` names another Thread; `--no-parent` or `parent: null` names none. ADR-0021's rules for the parent stand.
 - **Reply**: the role's `reply`, else `[parent]`. A Thread with no parent replies to the human's inbox, attached or not. ADR-0021's rules for the recipients stand.
-- **Attach**: the role's new `attach` field, false by default. The call may set or clear it, and a role may list it in `overridable`. `--here`, `--layout`, and `--rex-block` keep their meaning and limits, and follow the attach, the call's or the role's: without `--attach` they need a role that attaches (#833).
+- **Attach**: the role's new `attach` field, false by default. The call may set or clear it, and a role may list it in `overridable`. `--here`, `--layout`, and `--rex-block` keep their meaning and limits. `--here` and `--layout` follow the attach, the call's or the role's: without `--attach` they need a role that attaches, and `--no-attach` refuses them (#833).
 - **First input**: optional. A task is always a Request, so the requester, the Reply, the `post-request-end` hooks, and cancel work the same however the Thread was made. With no task, the Thread is created idle and runs a turn on the first Message anyone sends it. A Request with no recipients does not tell the child about a Reply.
 - **Batch** and **wake**: as before. Each target of a batch needs a task.
 - **Role**: the call's, else the project's `default_role`, else `general`. The user's bare create now uses `default_role` too.

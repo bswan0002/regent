@@ -260,6 +260,7 @@ describe("the attached-run wrapper", () => {
       expect(run.stdout).toMatch(/Created Thread alpha:here/);
       const [, how] = JSON.parse(NodeFS.readFileSync(argvFile, "utf8"));
       expect(how).toBe("new");
+      yield* fixture.world.drain();
       expect(fixture.world.layout.opens).toHaveLength(0);
 
       // A role that does not attach has no TUI to run here: nothing is created.

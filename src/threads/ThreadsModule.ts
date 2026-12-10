@@ -1655,7 +1655,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 if (harness === undefined) {
                   return yield* reject(`No harness named ${planned.created.harness}.`);
                 }
-                if (payload.needsAttach === true && !planned.attach) {
+                // A target whose own attach is false asked to stay headless (#833).
+                if (payload.needsAttach === true && !planned.attach && target.attach !== false) {
                   return yield* reject(
                     `Role ${roleName} does not set attach = true, so the Thread has no TUI to open here or through a layout. Give attach too.`,
                   );

@@ -343,6 +343,7 @@ describe("regent attach --dry-run", () => {
       expect(created.stdout).toContain("Created Thread alpha:floater");
       yield* layout.opened(1);
       expect(layout.opens[0]!.request.thread.id).toBe((yield* regent.show("alpha:floater")).id);
+      expect(layout.opens[0]!.layout).toBe("float");
 
       const closed = yield* run(
         ["create", "--project", "alpha", "--role", "paired", "--no-attach", "--layout", "float"],
@@ -351,6 +352,16 @@ describe("regent attach --dry-run", () => {
       expect(closed.code).not.toBe(0);
       expect(closed.stderr).toMatch(/--layout says where .* --no-attach leaves it closed/);
       expect(closed.stdout).not.toContain("Created Thread");
+
+      const both = yield* run(
+        ["create", "--project", "alpha", "--role", "paired", "--here", "--layout", "float"],
+        shell,
+      );
+      expect(both.code).not.toBe(0);
+      expect(both.stderr).toMatch(/--here runs the TUI in this terminal, so it opens no layout/);
+      expect(both.stdout).not.toContain("Created Thread");
+      yield* fixture.world.drain();
+      expect(layout.opens).toHaveLength(1);
     }).pipe(Effect.scoped),
   );
 });

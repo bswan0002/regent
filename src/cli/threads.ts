@@ -191,7 +191,7 @@ const originOf = (rexBlock: Option.Option<string>) =>
   CliHost.useSync(({ env }) => Option.getOrUndefined(rexBlock) ?? ownBlock(env));
 
 /** `--here` or `--layout` with `--no-attach` on `regent create`: each opens the TUI. */
-class NoAttachOpensTui extends Schema.TaggedError<NoAttachOpensTui>()("NoAttachOpensTui", {
+class TuiFlagWithNoAttach extends Schema.TaggedError<TuiFlagWithNoAttach>()("TuiFlagWithNoAttach", {
   flag: Schema.String,
 }) {
   override get message(): string {
@@ -362,20 +362,31 @@ const refuseHereInHookShell = (here: boolean) =>
     : Effect.void;
 
 /**
- * `regent create`'s `--here`: not with `--no-attach`, and in a shell that is not a hook's.
- * `--layout` is not with `--no-attach` either. Without `--attach`, each needs the role's attach,
- * which the daemon checks before it creates anything (#833).
+ * `regent create`'s `--here` and `--layout`, checked before anything is created: not with
+ * `--no-attach`, not together, and `--here` not in a hook's shell. Without `--attach`, each
+ * needs the role's attach, which the daemon checks before it creates anything (#833).
  */
-const checkHere = (
+const checkTuiFlags = (
   here: boolean,
   noAttach: boolean,
   layout: boolean,
-): Effect.Effect<void, NoAttachOpensTui | ShellRefused | LayoutFailed | RexTooOld, CliHost> =>
+): Effect.Effect<
+  void,
+  TuiFlagWithNoAttach | InvalidTargets | ShellRefused | LayoutFailed | RexTooOld,
+  CliHost
+> =>
   noAttach && here
-    ? Effect.fail(new NoAttachOpensTui({ flag: "--here" }))
+    ? Effect.fail(new TuiFlagWithNoAttach({ flag: "--here" }))
     : noAttach && layout
-      ? Effect.fail(new NoAttachOpensTui({ flag: "--layout" }))
-      : refuseHereInHookShell(here);
+      ? Effect.fail(new TuiFlagWithNoAttach({ flag: "--layout" }))
+      : here && layout
+        ? Effect.fail(
+            new InvalidTargets({
+              reason:
+                "--here runs the TUI in this terminal, so it opens no layout. Leave out --layout.",
+            }),
+          )
+        : refuseHereInHookShell(here);
 
 /**
  * Runs the TUI of an attach asked for `--here` in this terminal until it exits, or reports that
@@ -1833,7 +1844,7 @@ const createCommand = Command.make("create", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread from a role, in a project, or, outside every project's directories, with no project in this directory. With a task, it runs its first turn on it as a Request, whose Reply, once it has nothing outstanding, goes to --reply's recipients: by default its parent, or your inbox when it has none. Without one, it is created idle. Several tasks, or --targets, create several at once as one batch. With --attach, or a role that sets attach, its TUI opens: through its layout, --layout's, or with --here in this terminal. Your own creates may set any role field and are not limited by max_child_depth or max_live_children. From an agent's shell, the agent creates as itself: the Thread is its child, limited as one, unless --parent or --no-parent says otherwise.",
+    "Create a Thread from a role, in a project, or, outside every project's directories, with no project in this directory. With a task, it runs its first turn on it as a Request, whose Reply, once it has nothing outstanding, goes to --reply's recipients: by default its parent, or your inbox when it has none. Without one, it is created idle. Several tasks, or --targets, create several at once as one batch. With --attach, or a role that sets attach and no --no-attach, its TUI opens: through its layout, --layout's, or with --here in this terminal. Your own creates may set any role field and are not limited by max_child_depth or max_live_children. From an agent's shell, the agent creates as itself: the Thread is its child, limited as one, unless --parent or --no-parent says otherwise.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1842,7 +1853,7 @@ const createCommand = Command.make("create", {
           reason: "--attach opens the TUI and --no-attach leaves it closed. Give one of them.",
         });
       }
-      yield* checkHere(flags.here, flags.noAttach, Option.isSome(flags.layout));
+      yield* checkTuiFlags(flags.here, flags.noAttach, Option.isSome(flags.layout));
       // stdin can be read once, for one text.
       if (flags.tasks.includes(FROM_STDIN)) {
         if (flags.tasks.length > 1) {

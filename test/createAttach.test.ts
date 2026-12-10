@@ -242,4 +242,27 @@ describe("a create that attaches", () => {
       expect(yield* requestOf(fixture, created.requestId!)).toMatchObject({ state: "replied" });
     }).pipe(Effect.scoped),
   );
+
+  it.effect("with a layout, leaves headless a target whose own attach is false (#833)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach();
+      const { world } = fixture;
+      const created = yield* world.verbs.human.create({
+        where: { project: "alpha" },
+        targets: [
+          { task: "One.", name: "one" },
+          { task: "Two.", name: "two", attach: false },
+        ],
+        attach: true,
+        attachAsk: { layout: "float" },
+      });
+      if (!("children" in created)) throw new Error("expected a batch");
+      const [one, two] = created.children;
+      expect(one && "attached" in one && one.attached).toBeTruthy();
+      expect(two && !("failed" in two) && two.attached).toBeUndefined();
+      const { pi } = yield* tuiOf(fixture, 1);
+      expect(pi.sent[0]!.content).toContain("One.");
+      expect(world.layout.opens[0]!.layout).toBe("float");
+    }).pipe(Effect.scoped),
+  );
 });
