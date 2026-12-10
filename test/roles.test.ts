@@ -120,6 +120,21 @@ describe("regent roles", () => {
     }),
   );
 
+  it.effect("lists the events a role hooks, from either layer, and none for a role without", () =>
+    Effect.gen(function* () {
+      const { roles, writeRole, writeProject } = yield* setup;
+      writeRole("reviewer", `[hooks]\npost-settle = ["true"]\n`);
+      writeProject(
+        `[hooks]\npost-create = ["true"]\n[roles.reviewer.hooks]\npre-start = ["true"]\n`,
+      );
+      const list = yield* roles();
+      const byName = Object.fromEntries(list.roles.map((role) => [role.name, role]));
+      expect(byName["reviewer"]!.hookEvents).toEqual(["pre-start", "post-settle"]);
+      expect(byName["reviewer"]!.fields).toEqual({});
+      expect(byName["general"]).not.toHaveProperty("hookEvents");
+    }),
+  );
+
   it.effect("a global general file replaces the built-in general role", () =>
     Effect.gen(function* () {
       const { roles, writeRole } = yield* setup;

@@ -44,7 +44,7 @@ A role's `[hooks]` run for its Threads only, after global and project hooks: a r
 
 ## Check where a field came from
 
-`regent roles` lists the roles a project's Threads can start from. Each field shows its source: built in, a global role file, or the project file. A disabled role is listed with the file, the key, and the problem, so you can fix it.
+`regent roles` lists the roles a project's Threads can start from. Each field shows its source: built in, a global role file, or the project file. Hooks show only their events: `regent hooks` shows their sources. A disabled role is listed with the file, the key, and the problem, so you can fix it.
 
 ## What you can do
 

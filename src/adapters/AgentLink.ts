@@ -376,7 +376,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: ROLES_TOOL,
     label: "regent roles",
     description:
-      "List the roles regent_delegate can start a child from: each one's description, harness, default isolation, the fields you may override, and which is the default.",
+      "List the roles regent_delegate can start a child from: each one's description, harness, isolation, and whatever else it sets (model, effort, permission_mode, layout, reply, its launch keys, the events it hooks), the fields you may override, and which is the default.",
     promptSnippet: "List the roles a child can start from",
     inputSchema: EMPTY_INPUT_SCHEMA,
     readOnly: true,
@@ -838,7 +838,29 @@ export const make = (options: AgentLinkOptions): AgentLink => {
           const harness = field(role, "harness") ?? "yours";
           const isolation = field(role, "isolation") ?? "shared";
           const overridable = field(role, "overridable");
-          return `- ${role.name}${role.default ? " (default)" : ""}: ${typeof description === "string" ? description : "no description"} harness ${String(harness)}, isolation ${String(isolation)}, overridable: ${!Array.isArray(overridable) || overridable.length === 0 ? "nothing" : overridable.join(", ")}.`;
+          const ifSet = (key: string, show: (value: unknown) => string = String) => {
+            const value = field(role, key);
+            return value === undefined ? [] : [`${key} ${show(value)}`];
+          };
+          const bracketed = (value: unknown) =>
+            Array.isArray(value) ? `[${value.join(", ")}]` : String(value);
+          const settings = [
+            `harness ${String(harness)}`,
+            ...ifSet("model"),
+            ...ifSet("effort"),
+            ...ifSet("permission_mode"),
+            `isolation ${String(isolation)}`,
+            ...ifSet("layout", (value) =>
+              typeof value === "string" ? value : JSON.stringify(value),
+            ),
+            ...ifSet("reply", (value) =>
+              Array.isArray(value) && value.length === 0 ? "nobody" : bracketed(value),
+            ),
+            // Its keys only: `launch.env` values may be secrets.
+            ...ifSet("launch", (value) => bracketed(Object.keys(value as object))),
+            ...(role.hookEvents === undefined ? [] : [`hooks ${bracketed(role.hookEvents)}`]),
+          ];
+          return `- ${role.name}${role.default ? " (default)" : ""}: ${typeof description === "string" ? description : "no description"} ${settings.join(", ")}, overridable: ${!Array.isArray(overridable) || overridable.length === 0 ? "nothing" : overridable.join(", ")}.`;
         }),
         ...list.problems.map(
           (problem) => `- ${problem.role}: disabled (${problem.file}: ${problem.problem})`,

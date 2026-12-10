@@ -1806,7 +1806,7 @@ const showValue = (value: unknown) =>
 
 const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFlag }).pipe(
   Command.withDescription(
-    "List the roles a project's Threads can start from, and where each field came from: a global role file, the project file, or built in. A bad role is listed as disabled, with the file, key, and problem.",
+    "List the roles a project's Threads can start from, and where each field came from: a global role file, the project file, or built in. A role's hooks are listed by event; `regent hooks` shows their commands and sources. A bad role is listed as disabled, with the file, key, and problem.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>
@@ -1834,6 +1834,9 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
               showValue(entry.value),
               entry.file === undefined ? entry.source : `${entry.source} (${entry.file})`,
             ]);
+          }
+          if (role.hookEvents !== undefined) {
+            rows.push(["  hooks", role.hookEvents.join(", "), "see regent hooks"]);
           }
           for (const [field, fallback] of Object.entries(UNSET)) {
             if (!(field in role.fields)) rows.push([`  ${field}`, `(${fallback})`, "-"]);

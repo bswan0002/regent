@@ -8,6 +8,7 @@ import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { ApprovalView } from "../approvals/approvals.ts";
 import { RequestedBy } from "../attach/operations.ts";
 import { AttentionItemView, AttentionKind } from "../attention/attention.ts";
+import { HookEvent } from "../config/Config.ts";
 import { Dropped } from "../engine/boundedFeed.ts";
 import { HookRunView } from "../hooks/hookHistory.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
@@ -888,6 +889,8 @@ const RoleListing = Schema.Struct({
       file: Schema.optionalKey(Schema.String),
     }),
   ),
+  /** The events the role's own `[hooks]` run on; absent when it hooks none. `regent hooks` lists the commands. */
+  hookEvents: Schema.optionalKey(Schema.Array(HookEvent)),
 });
 
 export const RoleListResult = Schema.Struct({

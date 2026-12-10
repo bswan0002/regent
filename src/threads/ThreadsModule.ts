@@ -112,6 +112,7 @@ import { isQuiet } from "../headless/operations.ts";
 import { HEADLESS_MODEL_REPORTED, HeadlessModelReported } from "../headless/reports.ts";
 import * as ReadModel from "../headless/readModel.ts";
 import { failureView } from "../headless/turnFailure.ts";
+import { allHooks } from "../hooks/hookConfig.ts";
 import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
   GENERAL_ROLE,
@@ -2507,10 +2508,20 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           const name = yield* currentProjectName(config, input);
           const project = config.projects.find((candidate) => candidate.name === name);
           const disabled = config.projectProblems.find((problem) => problem.project === name);
+          const listed = listRoles({ configDir: options.configDir, project, harnesses });
+          const hooked = allHooks(config, name).hooks;
           return {
             project: name ?? null,
             ...(disabled === undefined ? {} : { projectProblem: Config.formatProblem(disabled) }),
-            ...listRoles({ configDir: options.configDir, project, harnesses }),
+            ...listed,
+            roles: listed.roles.map((role) => {
+              const events = [
+                ...new Set(
+                  hooked.filter((hook) => hook.role === role.name).map((hook) => hook.event),
+                ),
+              ];
+              return events.length === 0 ? role : { ...role, hookEvents: events };
+            }),
           } satisfies RoleListResult;
         }),
       ),

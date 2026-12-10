@@ -502,6 +502,46 @@ describe("Delegate refusals", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("regent_roles lists every field a role sets, and only those", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupDelegate({
+        roles: {
+          plain: 'description = "Plain."\n',
+          full: [
+            'description = "Does it all."',
+            'harness = "pi"',
+            'model = "big"',
+            'effort = "high"',
+            'permission_mode = "acceptEdits"',
+            'isolation = "isolated"',
+            'layout = "split"',
+            'reply = ["parent", "human"]',
+            'instructions = "Secret child text."',
+            'launch = { env = { TOKEN = "s3cret" } }',
+            'overridable = ["model", "effort"]',
+            "[hooks]",
+            'post-settle = ["true"]',
+            'post-create = { a = ["true"], b = ["true"] }',
+            "",
+          ].join("\n"),
+          silent: 'description = "Replies to nobody."\nreply = []\n',
+        },
+      });
+      const parent = yield* piParent(fixture);
+      const lines = (yield* parent.link.roles).text.split("\n");
+      expect(lines).toContain(
+        "- plain: Plain. harness yours, isolation shared, overridable: nothing.",
+      );
+      expect(lines).toContain(
+        "- full: Does it all. harness pi, model big, effort high, permission_mode acceptEdits, isolation isolated, layout split, reply [parent, human], launch [env], hooks [post-create, post-settle], overridable: model, effort.",
+      );
+      expect(lines).toContain(
+        "- silent: Replies to nobody. harness yours, isolation shared, reply nobody, overridable: nothing.",
+      );
+      expect(lines.join("\n")).not.toMatch(/Secret child text|s3cret/);
+    }).pipe(Effect.scoped),
+  );
+
   // ADR-0020: an agent's mode does not cap the Threads it creates.
   it.effect("takes an explicit broader permission mode, and a role's broader mode as it is", () =>
     Effect.gen(function* () {
