@@ -9,6 +9,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import { createPayload, ThreadCreate } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { field, initRepo, single } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
@@ -202,6 +203,43 @@ describe("a create that attaches", () => {
       expect((yield* world.regent.show(created.thread.id)).cwd).toBe(created.workspace.path);
       yield* world.drain();
       expect(fake.processes).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds its Request for the attach when the workspace is ready first (#833)", () =>
+    Effect.gen(function* () {
+      const root = yield* tempStateDir;
+      initRepo(NodePath.join(root, "alpha"));
+      const held = yield* heldWorkspace;
+      const fixture = yield* setupAttach({ root, projectKeys: held.projectToml });
+      const { world, fake } = fixture;
+      // The create alone, as `regent create --attach` dispatches it before its attach.
+      const { result } = yield* world.client.dispatchReply(
+        ThreadCreate,
+        createPayload({
+          where: { project: "alpha" },
+          name: "quick",
+          task: "Work apart.",
+          isolation: "isolated",
+          attach: true,
+        }),
+      );
+      const created = single(result);
+      // The workspace is made before the attach is recorded: nothing starts headless.
+      yield* world.drain();
+      expect((yield* world.regent.show(created.thread.id)).workspace).toMatchObject({
+        state: "ready",
+      });
+      expect(fake.processes).toHaveLength(0);
+      expect(world.layout.opens).toHaveLength(0);
+
+      yield* world.verbs.human.attach({ thread: { ref: created.thread.id } });
+      const { pi } = yield* tuiOf(fixture, 1);
+      expect(pi.sent[0]!.content).toContain("Work apart.");
+      yield* runsRequest(pi);
+      yield* world.drain();
+      expect(fake.processes).toHaveLength(0);
+      expect(yield* requestOf(fixture, created.requestId!)).toMatchObject({ state: "replied" });
     }).pipe(Effect.scoped),
   );
 });

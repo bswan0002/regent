@@ -6,7 +6,7 @@ So they are one engine command, `thread.create`; one CLI command, `regent create
 
 - **Parent**: the creator by default, also from an agent's shell. `--parent` or `parent` names another Thread; `--no-parent` or `parent: null` names none. ADR-0021's rules for the parent stand.
 - **Reply**: the role's `reply`, else `[parent]`. A Thread with no parent replies to the human's inbox, attached or not. ADR-0021's rules for the recipients stand.
-- **Attach**: the role's new `attach` field, false by default. The call may set or clear it, and a role may list it in `overridable`. `--here`, `--layout`, and `--rex-block` keep their meaning and limits.
+- **Attach**: the role's new `attach` field, false by default. The call may set or clear it, and a role may list it in `overridable`. `--here`, `--layout`, and `--rex-block` keep their meaning and limits, and follow the attach, the call's or the role's: without `--attach` they need a role that attaches (#833).
 - **First input**: optional. A task is always a Request, so the requester, the Reply, the `post-request-end` hooks, and cancel work the same however the Thread was made. With no task, the Thread is created idle and runs a turn on the first Message anyone sends it. A Request with no recipients does not tell the child about a Reply.
 - **Batch** and **wake**: as before. Each target of a batch needs a task.
 - **Role**: the call's, else the project's `default_role`, else `general`. The user's bare create now uses `default_role` too.
@@ -17,7 +17,7 @@ A Thread created to be attached is born in its TUI. Its Request is held, not sen
 
 - If the attach that follows the create never comes, the Request stays held until `regent attach` runs on the Thread.
 - A harness whose TUI takes over a session but cannot start one (handoff style with no `newSessionRef`) refuses `attach` at create, before anything is made. No built-in harness is one: claude and pi start their sessions in the TUI, and codex and opencode share theirs.
-- If the workspace becomes ready in the moment between the create and the recorded attach, the Thread starts headless on its Request and the attach hands it off, as `regent attach` on a running Thread does.
+- If the workspace becomes ready in the moment between the create and the recorded attach, it sends nothing: the Request records that its create attaches next (#833), so only the attach sends it.
 
 ## Considered Options
 

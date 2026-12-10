@@ -190,17 +190,12 @@ const ownBlock = (env: ShellEnv) => env["REX_BLOCK"] || undefined;
 const originOf = (rexBlock: Option.Option<string>) =>
   CliHost.useSync(({ env }) => Option.getOrUndefined(rexBlock) ?? ownBlock(env));
 
-/** `--here` without `--attach` on `regent create`. */
-class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAttach", {}) {
+/** `--here` or `--layout` with `--no-attach` on `regent create`: each opens the TUI. */
+class NoAttachOpensTui extends Schema.TaggedError<NoAttachOpensTui>()("NoAttachOpensTui", {
+  flag: Schema.String,
+}) {
   override get message(): string {
-    return "--here opens the new Thread's TUI in this terminal, so it needs --attach.";
-  }
-}
-
-/** `--layout` without `--attach` on `regent create`. */
-class LayoutNeedsAttach extends Schema.TaggedError<LayoutNeedsAttach>()("LayoutNeedsAttach", {}) {
-  override get message(): string {
-    return "--layout names the layout --attach opens the new Thread's TUI through, so it needs --attach.";
+    return `${this.flag} says where the new Thread's TUI opens, and --no-attach leaves it closed. Give one of them.`;
   }
 }
 
@@ -367,22 +362,19 @@ const refuseHereInHookShell = (here: boolean) =>
     : Effect.void;
 
 /**
- * `regent create`'s `--here`: it needs `--attach`, and a shell that is not a hook's. `--layout`
- * needs `--attach` too.
+ * `regent create`'s `--here`: not with `--no-attach`, and in a shell that is not a hook's.
+ * `--layout` is not with `--no-attach` either. Without `--attach`, each needs the role's attach,
+ * which the daemon checks before it creates anything (#833).
  */
 const checkHere = (
   here: boolean,
-  attach: boolean,
+  noAttach: boolean,
   layout: boolean,
-): Effect.Effect<
-  void,
-  HereNeedsAttach | LayoutNeedsAttach | ShellRefused | LayoutFailed | RexTooOld,
-  CliHost
-> =>
-  here && !attach
-    ? Effect.fail(new HereNeedsAttach())
-    : layout && !attach
-      ? Effect.fail(new LayoutNeedsAttach())
+): Effect.Effect<void, NoAttachOpensTui | ShellRefused | LayoutFailed | RexTooOld, CliHost> =>
+  noAttach && here
+    ? Effect.fail(new NoAttachOpensTui({ flag: "--here" }))
+    : noAttach && layout
+      ? Effect.fail(new NoAttachOpensTui({ flag: "--layout" }))
       : refuseHereInHookShell(here);
 
 /**
@@ -1841,7 +1833,7 @@ const createCommand = Command.make("create", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread from a role, in a project, or, outside every project's directories, with no project in this directory. With a task, it runs its first turn on it as a Request, whose Reply, once it has nothing outstanding, goes to --reply's recipients: by default its parent, or your inbox when it has none. Without one, it is created idle. Several tasks, or --targets, create several at once as one batch. With --attach, its TUI opens, and with --attach --here in this terminal. Your own creates may set any role field and are not limited by max_child_depth or max_live_children. From an agent's shell, the agent creates as itself: the Thread is its child, limited as one, unless --parent or --no-parent says otherwise.",
+    "Create a Thread from a role, in a project, or, outside every project's directories, with no project in this directory. With a task, it runs its first turn on it as a Request, whose Reply, once it has nothing outstanding, goes to --reply's recipients: by default its parent, or your inbox when it has none. Without one, it is created idle. Several tasks, or --targets, create several at once as one batch. With --attach, or a role that sets attach, its TUI opens: through its layout, --layout's, or with --here in this terminal. Your own creates may set any role field and are not limited by max_child_depth or max_live_children. From an agent's shell, the agent creates as itself: the Thread is its child, limited as one, unless --parent or --no-parent says otherwise.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -1850,7 +1842,7 @@ const createCommand = Command.make("create", {
           reason: "--attach opens the TUI and --no-attach leaves it closed. Give one of them.",
         });
       }
-      yield* checkHere(flags.here, flags.attach, Option.isSome(flags.layout));
+      yield* checkHere(flags.here, flags.noAttach, Option.isSome(flags.layout));
       // stdin can be read once, for one text.
       if (flags.tasks.includes(FROM_STDIN)) {
         if (flags.tasks.length > 1) {

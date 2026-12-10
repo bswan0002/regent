@@ -231,6 +231,47 @@ describe("the attached-run wrapper", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("births a Thread here from a role that attaches, without --attach (#833)", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const argvFile = NodePath.join(dir, "tui-argv.json");
+      const fixture = yield* setupAttach({
+        harness: "claude",
+        projectToml: '[roles.paired]\ndescription = "Pairs."\nattach = true\n',
+        tui: (spec) => ({
+          command: process.execPath,
+          args: [
+            "-e",
+            `require("node:fs").writeFileSync(${JSON.stringify(argvFile)}, JSON.stringify(process.argv.slice(1))); process.exit(3);`,
+            spec.sessionRef,
+            spec.newSession === true ? "new" : "resume",
+          ],
+        }),
+      });
+      const env = {
+        REGENT_STATE_DIR: fixture.world.stateDir,
+        REGENT_CONFIG_DIR: fixture.world.configDir,
+        REX_BLOCK: "",
+      };
+      const run = yield* Effect.promise(() =>
+        runCli(["create", "--role", "paired", "--name", "here", "--here"], env, fixture.alpha),
+      );
+      expect(run.code).toBe(3);
+      expect(run.stdout).toMatch(/Created Thread alpha:here/);
+      const [, how] = JSON.parse(NodeFS.readFileSync(argvFile, "utf8"));
+      expect(how).toBe("new");
+      expect(fixture.world.layout.opens).toHaveLength(0);
+
+      // A role that does not attach has no TUI to run here: nothing is created.
+      const plain = yield* Effect.promise(() =>
+        runCli(["create", "--name", "plain", "--here"], env, fixture.alpha),
+      );
+      expect(plain.code).not.toBe(0);
+      expect(plain.stderr).toMatch(/does not set attach = true/);
+      expect(plain.stdout).not.toContain("Created Thread");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("closes its TUI when regent detach asks, and the exit detaches the Thread", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;

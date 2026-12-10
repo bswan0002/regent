@@ -309,10 +309,48 @@ describe("regent attach --dry-run", () => {
         expect(typo.stdout).not.toContain("Created Thread");
         const loose = yield* run(["create", "--layout", "float"], shell);
         expect(loose.code).not.toBe(0);
-        expect(loose.stderr).toMatch(/--layout .* needs --attach/);
+        expect(loose.stderr).toMatch(/does not set attach = true, so the Thread has no TUI/);
+        expect(loose.stdout).not.toContain("Created Thread");
 
         expect(layout.opens).toHaveLength(0);
         expect((yield* regent.show(thread.id)).attach).toBeNull();
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("create --layout follows the role's attach, without --attach (#833)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({
+        projectToml: '[roles.paired]\ndescription = "Pairs."\nattach = true\n',
+      });
+      const { layout, regent } = fixture.world;
+      const { run } = makeCli(fixture.world);
+      const shell = { env: { REX_BLOCK: "block:typed-in" } };
+      const created = yield* run(
+        [
+          "create",
+          "--project",
+          "alpha",
+          "--role",
+          "paired",
+          "--name",
+          "floater",
+          "--layout",
+          "float",
+        ],
+        shell,
+      );
+      expect(created.stderr).toBe("");
+      expect(created.stdout).toContain("Created Thread alpha:floater");
+      yield* layout.opened(1);
+      expect(layout.opens[0]!.request.thread.id).toBe((yield* regent.show("alpha:floater")).id);
+
+      const closed = yield* run(
+        ["create", "--project", "alpha", "--role", "paired", "--no-attach", "--layout", "float"],
+        shell,
+      );
+      expect(closed.code).not.toBe(0);
+      expect(closed.stderr).toMatch(/--layout says where .* --no-attach leaves it closed/);
+      expect(closed.stdout).not.toContain("Created Thread");
+    }).pipe(Effect.scoped),
   );
 });

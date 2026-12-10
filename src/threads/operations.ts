@@ -388,6 +388,11 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
      */
     noParent: Schema.optionalKey(Schema.Literal(true)),
     /**
+     * The call says how each Thread's TUI opens (`--here`, `--layout`), so each must be attached
+     * (#833): refused, before anything is made, for a Thread whose `attach` is false.
+     */
+    needsAttach: Schema.optionalKey(Schema.Literal(true)),
+    /**
      * The creating agent. Absent: the user, whose creates are uncapped and unlimited, or a hook,
      * limited as its named parent and capped by its event (#187).
      */
@@ -580,6 +585,7 @@ export const createPayload = (
     readonly targets?: ReadonlyArray<CreateTargetInput> | undefined;
     readonly wake?: string | undefined;
     readonly noParent?: boolean | undefined;
+    readonly needsAttach?: boolean | undefined;
     readonly from?: AgentCredentials | undefined;
   },
 ): CreatePayload =>
@@ -590,6 +596,7 @@ export const createPayload = (
     ...(input.targets === undefined ? {} : { targets: input.targets.map(targetPayload) }),
     ...(input.wake === undefined ? {} : { wake: input.wake }),
     ...(input.noParent === true ? { noParent: true } : {}),
+    ...(input.needsAttach === true ? { needsAttach: true } : {}),
     ...(input.from === undefined ? {} : { from: input.from }),
   }) as CreatePayload;
 

@@ -1655,6 +1655,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 if (harness === undefined) {
                   return yield* reject(`No harness named ${planned.created.harness}.`);
                 }
+                if (payload.needsAttach === true && !planned.attach) {
+                  return yield* reject(
+                    `Role ${roleName} does not set attach = true, so the Thread has no TUI to open here or through a layout. Give attach too.`,
+                  );
+                }
                 // Checked before anything is created, as the attach after it would refuse (#830).
                 if (planned.attach && harness.attach === undefined) {
                   return yield* reject(
@@ -1818,10 +1823,12 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     recipients: recipientSets[index]!,
                     task,
                     ...(batchId === undefined ? {} : { batchId }),
+                    // One its creator attaches next gets its Request once that attach begins, even
+                    // when its workspace is ready first, so it is born in its TUI (#830, #833).
+                    ...(planned.attach ? { awaitsAttach: true as const } : {}),
                   },
-                  // An isolated child gets its Request once its workspace is ready, and one its
-                  // creator attaches next once that attach begins, so it is born in its TUI (#830).
-                  { deferSend: isolated?.effect !== undefined || planned.attach },
+                  // An isolated child gets its Request once its workspace is ready.
+                  { deferSend: isolated?.effect !== undefined },
                 );
                 events.push(...opened.events);
                 effects.push(...opened.effects);

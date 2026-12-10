@@ -1010,6 +1010,8 @@ export const make = <E = never, R = never>(
         targets: resolvedTargets,
         wake,
         noParent,
+        // Where the TUI opens means nothing without an attach, the call's or the role's (#833).
+        needsAttach: asked?.here === true || asked?.layout !== undefined,
         ...from,
       }),
       { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
