@@ -19,6 +19,7 @@ Document what a user notices or decides, not how it works underneath.
 ## Word limits
 
 - A concept page has at most 600 words.
+- Count words with `wc -w` on the whole Markdown file, tables and code included.
 - The whole site stays around 5,000–6,000 words, not counting the generated CLI reference.
 
 If a page needs more than its budget, cut mechanics instead of raising the budget.
