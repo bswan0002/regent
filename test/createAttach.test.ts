@@ -187,6 +187,10 @@ describe("a create that attaches", () => {
         })
         .pipe(Effect.forkScoped);
       yield* held.started;
+      // The workspace script holds its effect; the attach is recorded and waits for it.
+      yield* world.drain({ held: 1 });
+      expect((yield* world.regent.show("alpha:apart")).attach).not.toBeNull();
+      expect(fake.processes).toHaveLength(0);
       held.release();
       const created = single(yield* Fiber.join(creating));
       expect(created.workspace).toMatchObject({ isolation: "isolated", state: "ready" });
@@ -196,6 +200,7 @@ describe("a create that attaches", () => {
       const opened = world.layout.opens[0]!.request;
       expect(opened.thread.id).toBe(created.thread.id);
       expect((yield* world.regent.show(created.thread.id)).cwd).toBe(created.workspace.path);
+      yield* world.drain();
       expect(fake.processes).toHaveLength(0);
     }).pipe(Effect.scoped),
   );

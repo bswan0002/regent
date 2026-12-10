@@ -1018,13 +1018,18 @@ export const make = <E = never, R = never>(
     // born in its TUI (#830). One whose workspace is still being made waits for it in the attach.
     const ask = attachAsk(asked ?? {});
     const attached = new Map<string, AttachResult>();
+    // Every Thread's attach is tried, so one refused (its workspace failed first, say) leaves no
+    // other's Request held; the first refusal is the call's failure once all have been tried.
+    const refusals = [];
     for (const child of createdChildren(started)) {
       if (child.attach !== true) continue;
-      attached.set(
-        child.thread.id,
-        yield* client.dispatch(ThreadAttach, { ...ask, ...from }, { threadId: child.thread.id }),
+      const result = yield* Effect.result(
+        client.dispatch(ThreadAttach, { ...ask, ...from }, { threadId: child.thread.id }),
       );
+      if (result._tag === "Success") attached.set(child.thread.id, result.success);
+      else refusals.push(result.failure);
     }
+    if (refusals[0] !== undefined) return yield* refusals[0];
     // An isolated workspace is made after the create commits: wait for it, on a connection
     // reopened if another call lost this one meanwhile, as an adapter's calls share theirs.
     const creating = createdChildren(started).some((child) => child.workspace.state === "creating");

@@ -1,5 +1,5 @@
 /**
- * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `stop`, `attach`, `detach`, `set`, `send`,
+ * Thread commands: `create`, `list`, `show`, `rename`, `archive`, `stop`, `attach`, `detach`, `set`, `send`,
  * `peek`, `budget`, `roles`, `requests`, and `answer`.
  *
  * A command that speaks for this shell runs through the verbs module (`../client/Verbs.ts`) and

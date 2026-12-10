@@ -366,7 +366,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
   {
     name: CREATE_TOOL,
     label: "regent create",
-    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target; with attach, open its TUI too. Returns at once; each child's final message comes back as its Reply and wakes you, unless parent or reply sends it elsewhere. ${createGuidance(subagentTool)}`,
+    description: `Create a child Thread from a role, with only this task, sent as a Request (without one, the child is created idle); with targets, several children at once, one per target; with attach, open its TUI too. Returns at once; each child's final message comes back as its Reply and wakes you, unless parent or reply sends it elsewhere. ${createGuidance(subagentTool)}`,
     promptSnippet: "Hand a task to a new child Thread; its Reply wakes you",
     inputSchema: CREATE_INPUT_SCHEMA,
     readOnly: false,
