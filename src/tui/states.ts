@@ -27,11 +27,11 @@ export interface NoticeModel {
 
 const INDENT = "   ";
 
-/** `regent new` for the scope shown, which may not be the cwd's project (`regent tui --project`). */
+/** `regent create` for the scope shown, which may not be the cwd's project (`regent tui --project`). */
 const newCommand = (project: string | null) =>
   project === null || project === NO_PROJECT
-    ? `regent new --name <name> "<task>"`
-    : `regent new --project ${project} --name <name> "<task>"`;
+    ? `regent create --name <name> "<task>"`
+    : `regent create --project ${project} --name <name> "<task>"`;
 
 /** Where Threads are missing from: the project, or no project. */
 const missingFrom = (project: string | null) =>

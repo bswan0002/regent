@@ -18,6 +18,7 @@ import { PROTOCOL_VERSION, type Versions } from "../src/protocol.ts";
 import { bootDaemon, stoppedInProcess, tempStateDir } from "./harness.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { makeWorld } from "./world.ts";
+import { createdThread } from "./createFixture.ts";
 
 const OLD: Versions = { protocol: PROTOCOL_VERSION, build: "aaaaaaa@1000" };
 const NEW_BUILD: Versions = { protocol: PROTOCOL_VERSION, build: "bbbbbbb@2000" };
@@ -76,7 +77,9 @@ const busyOldDaemon = (next: Versions = NEW_BUILD, previous: Versions = OLD) =>
       projects: { alpha: `[defaults]\nharness = "pi"\nmodel = "fake/model"\n` },
       drivers: ({ pi }) => ({ pi: pi.driver }),
     }).pipe(Scope.provide(oldScope));
-    const created = (yield* old.dispatch("thread.create", { cwd: old.dir("alpha") })) as {
+    const created = createdThread(
+      yield* old.dispatch("thread.create", { cwd: old.dir("alpha") }),
+    ) as {
       id: string;
     };
     yield* old.verbs.human.send({ to: { ref: created.id }, body: "Work." });

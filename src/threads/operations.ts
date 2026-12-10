@@ -1,6 +1,6 @@
 /**
  * The Threads module's operations that clients call (`engine/Operation.ts`), and the Thread
- * views they return. The delegate payload is built here once (`delegatePayload`), so the CLI and
+ * views they return. The create payload is built here once (`createPayload`), so the CLI and
  * the agent tools cannot drift.
  */
 import * as Schema from "effect/Schema";
@@ -20,6 +20,7 @@ import { PendingWait } from "../waits/operations.ts";
 import { WorkspaceState } from "../workspaces/workspaces.ts";
 import { PermissionMode, ReplyTo } from "./vocabulary.ts";
 
+/** `regent create` and `regent_create` (#830): the one command that creates Threads. */
 export const THREAD_CREATE = "thread.create";
 export const THREAD_RENAME = "thread.rename";
 export const THREAD_ARCHIVE = "thread.archive";
@@ -38,11 +39,6 @@ export const THREAD_RESOLVE = "thread.resolve";
 export const THREAD_SET = "thread.set";
 /** `regent roles`: the roles a project can use, with where each field came from. */
 export const ROLE_LIST = "role.list";
-/**
- * `regent_delegate` and `regent delegate` (#48): create a child from a role and send it a
- * Request, in one command. Addressed to the parent's Thread, or to none for the user's own delegate.
- */
-export const THREAD_DELEGATE = "thread.delegate";
 
 /** Where a command was run, so a Thread or project can be found from it. */
 const Where = {
@@ -91,7 +87,7 @@ const threadViewFields = {
   layout: Schema.NullOr(Schema.Union([Schema.String, Schema.Array(Schema.String)])),
   /** Its parent's id, or null for a Thread with no parent. */
   parent: Schema.NullOr(Schema.String),
-  /** The Thread that created it, or `human`; null for a Thread from before delegate. */
+  /** The Thread that created it, or `human`; null for a Thread from before #48 recorded creators. */
   creator: Schema.NullOr(Schema.String),
   /** Its workspace: its cwd, and how it was made. */
   workspace: Schema.Struct({
@@ -259,54 +255,16 @@ export const ThreadDetail = Schema.Struct({
 });
 export type ThreadDetail = typeof ThreadDetail.Type;
 
-/** What `thread.create` returns: the new Thread, and whether its mode was stepped down. */
-export const CreateResult = Schema.Struct({
+/** A Thread `thread.create` made: its view, and whether its mode was stepped down. */
+export const CreatedThread = Schema.Struct({
   ...threadViewFields,
   /** The role's (or a default) mode, broader than the creator's, that the Thread did not get. */
   steppedDownFrom: Schema.optionalKey(PermissionMode),
 });
-export type CreateResult = typeof CreateResult.Type;
+export type CreatedThread = typeof CreatedThread.Type;
 
-/** What `thread.create` returns: the new Thread, with a note on its workspace when it has one. */
-const NewThreadResult = Schema.Struct({
-  ...CreateResult.fields,
-  /** For an isolated Thread (#720): what its branch starts from, or why it shares a directory. */
-  workspaceNote: Schema.optionalKey(Schema.String),
-});
-export type NewThreadResult = typeof NewThreadResult.Type;
-
-export const ThreadCreate = commandOperation(THREAD_CREATE, {
-  payload: Schema.Struct({
-    ...Where,
-    name: Schema.optionalKey(Schema.String),
-    harness: Schema.optionalKey(Schema.String),
-    model: Schema.optionalKey(Schema.String),
-    effort: Schema.optionalKey(Schema.String),
-    permissionMode: Schema.optionalKey(PermissionMode),
-    /** The role to start from. Defaults to `general`. */
-    role: Schema.optionalKey(Schema.String),
-    isolation: Schema.optionalKey(Isolation),
-    /**
-     * The isolated workspace's branch when it is not the Thread's name (#750): one that exists is
-     * checked out, or adopted where a linked worktree has it (#756). Refused with shared isolation.
-     */
-    branch: Schema.optionalKey(Schema.String),
-    /**
-     * The agent creating the Thread, from its shell. Its settings cap the new Thread's and its
-     * role's `overridable` list limits the fields above. Absent: the user, uncapped.
-     */
-    from: Schema.optionalKey(AgentCredentials),
-    /**
-     * The creator attaches the Thread next (`regent new --attach`). An agent that may not attach
-     * is refused here, before anything is created (#593).
-     */
-    attach: Schema.optionalKey(Schema.Boolean),
-  }),
-  result: NewThreadResult,
-});
-
-/** The workspace a delegate's child works in. */
-const DelegateWorkspace = Schema.Struct({
+/** The workspace a created Thread works in. */
+const ChildWorkspace = Schema.Struct({
   /** For an isolated workspace still `creating`, the planned or suggested path. */
   path: Schema.String,
   isolation: Schema.Literals(["shared", "isolated"]),
@@ -317,22 +275,28 @@ const DelegateWorkspace = Schema.Struct({
   /** For an isolated workspace: what it starts from, and that uncommitted edits stay out. */
   note: Schema.optionalKey(Schema.String),
 });
-export type DelegateWorkspace = typeof DelegateWorkspace.Type;
+export type ChildWorkspace = typeof ChildWorkspace.Type;
 
-/** One child a delegate started: the child, its Request, and its workspace. */
-const DelegatedChild = Schema.Struct({
-  thread: CreateResult,
-  requestId: Schema.String,
-  workspace: DelegateWorkspace,
+/** One Thread a create made: the Thread, its Request when it has a task, and its workspace. */
+const CreatedChild = Schema.Struct({
+  thread: CreatedThread,
+  /** The Request its task opened; absent for a Thread created idle, with no task (#830). */
+  requestId: Schema.optionalKey(Schema.String),
+  workspace: ChildWorkspace,
   /** Who receives its Reply (#771): `human`, and Threads as `project:name`, possibly none. */
   replyTo: Schema.optionalKey(Schema.Array(Schema.String)),
+  /**
+   * The creator opens its TUI next (#830): the call's `attach`, else its role's. Its Request, if
+   * any, waits for that attach, so the Thread is born in its TUI.
+   */
+  attach: Schema.optionalKey(Schema.Literal(true)),
 });
-export type DelegatedChild = typeof DelegatedChild.Type;
+export type CreatedChild = typeof CreatedChild.Type;
 
-/** What a single-target `thread.delegate` returns at once (#44, story 2). */
-const SingleDelegateResult = Schema.Struct({
+/** What a single-target `thread.create` returns at once (#44, story 2). */
+const SingleCreateResult = Schema.Struct({
   status: Schema.Literal("started"),
-  ...DelegatedChild.fields,
+  ...CreatedChild.fields,
   next: Schema.String,
 });
 
@@ -340,22 +304,22 @@ const SingleDelegateResult = Schema.Struct({
 export const WakePolicy = Schema.Literals(["each", "all"]);
 export type WakePolicy = typeof WakePolicy.Type;
 
-/** What a delegate with several targets returns at once: its batch, one child per target. */
-const BatchDelegateResult = Schema.Struct({
+/** What a create with several targets returns at once: its batch, one child per target. */
+const BatchCreateResult = Schema.Struct({
   status: Schema.Literal("started"),
   batchId: Schema.String,
   wake: WakePolicy,
   /** In target order. */
-  children: Schema.Array(DelegatedChild),
+  children: Schema.Array(CreatedChild),
   next: Schema.String,
 });
 
-export const DelegateResult = Schema.Union([SingleDelegateResult, BatchDelegateResult]);
-export type DelegateResult = typeof DelegateResult.Type;
-export type SingleDelegateResult = typeof SingleDelegateResult.Type;
-export type BatchDelegateResult = typeof BatchDelegateResult.Type;
+export const CreateResult = Schema.Union([SingleCreateResult, BatchCreateResult]);
+export type CreateResult = typeof CreateResult.Type;
+export type SingleCreateResult = typeof SingleCreateResult.Type;
+export type BatchCreateResult = typeof BatchCreateResult.Type;
 
-const DelegateOverrides = Schema.Struct({
+const CreateOverrides = Schema.Struct({
   harness: Schema.optionalKey(Schema.String),
   model: Schema.optionalKey(Schema.String),
   effort: Schema.optionalKey(Schema.String),
@@ -365,19 +329,25 @@ const DelegateOverrides = Schema.Struct({
 
 /** The fields a target sets for its own child; the call's own fields are every target's defaults. */
 const targetFields = {
+  /** The first input, sent as a Request (#830). Absent: the Thread is created idle. */
   task: Schema.optionalKey(Schema.String),
   role: Schema.optionalKey(Schema.String),
   isolation: Schema.optionalKey(Isolation),
   /** Role fields to override: an agent only those its role's `overridable` lists. */
-  overrides: Schema.optionalKey(DelegateOverrides),
+  overrides: Schema.optionalKey(CreateOverrides),
   /**
    * Who receives the child's Reply (#771), possibly nobody: beats the role's `reply`, whatever its
    * `overridable` lists. Absent: the role's, else the parent, else the human.
    */
   reply: Schema.optionalKey(Schema.Array(ReplyTo)),
+  /**
+   * Whether the creator opens the Thread's TUI next (#830): true sets, false clears, the role's
+   * `attach`. An agent may change it only where its role's `overridable` lists `attach`.
+   */
+  attach: Schema.optionalKey(Schema.Boolean),
 };
 
-const DelegateTarget = Schema.Struct({
+const CreateTarget = Schema.Struct({
   ...targetFields,
   name: Schema.optionalKey(Schema.String),
   /** The child's isolated workspace branch, when not its name (#750). */
@@ -389,42 +359,47 @@ const DelegateTarget = Schema.Struct({
   parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
 });
 
-export const ThreadDelegate = commandOperation(THREAD_DELEGATE, {
+/**
+ * `regent create` and `regent_create` (#830): create a Thread from a role, or several as a batch,
+ * and send each its task as a Request. Addressed to the parent's Thread, or to none for a Thread
+ * with no parent.
+ */
+export const ThreadCreate = commandOperation(THREAD_CREATE, {
   payload: Schema.Struct({
     ...Where,
     ...targetFields,
-    /** The child's name, for a single target. */
+    /** The Thread's name, for a single target. */
     name: Schema.optionalKey(Schema.String),
     /**
-     * The child's isolated workspace branch, for a single target, when it is not the child's name
-     * (#750): one that exists is checked out.
+     * The isolated workspace's branch, for a single target, when it is not the Thread's name
+     * (#750): one that exists is checked out, or adopted where a linked worktree has it (#756).
      */
     branch: Schema.optionalKey(Schema.String),
     /**
-     * Several targets make one batch, one child each. Absent: one target from the fields above,
-     * as before batches.
+     * Several targets make one batch, one child each, each with a task. Absent: one target from
+     * the fields above.
      */
-    targets: Schema.optionalKey(Schema.Array(DelegateTarget)),
+    targets: Schema.optionalKey(Schema.Array(CreateTarget)),
     /** The batch's wake policy. A single target makes no batch, so it changes nothing there. */
     wake: Schema.optionalKey(WakePolicy),
     /**
-     * The child has no parent Thread, whoever delegates (#771): the command is addressed to no
+     * The child has no parent Thread, whoever creates it (#771): the command is addressed to no
      * Thread. Without it, an agent's command is addressed to the parent, itself by default.
      */
     noParent: Schema.optionalKey(Schema.Literal(true)),
     /**
-     * The delegating agent. Absent: the user, whose delegates are uncapped and unlimited, or a hook,
+     * The creating agent. Absent: the user, whose creates are uncapped and unlimited, or a hook,
      * limited as its named parent and capped by its event (#187).
      */
     from: Schema.optionalKey(AgentCredentials),
   }),
-  result: DelegateResult,
+  result: CreateResult,
 });
 
-type DelegatePayload = (typeof ThreadDelegate.payload)["Encoded"];
+type CreatePayload = (typeof ThreadCreate.payload)["Encoded"];
 
 /** A target as the CLI and the agent tools take it, before the daemon checks its values. */
-export interface DelegateTargetInput {
+export interface CreateTargetInput {
   readonly task?: string | undefined;
   /** Who receives the Reply (#771): any of parent, creator, and human, or none. Checked by the daemon. */
   readonly reply?: ReadonlyArray<string> | undefined;
@@ -432,13 +407,15 @@ export interface DelegateTargetInput {
   readonly name?: string | undefined;
   readonly branch?: string | undefined;
   readonly isolation?: string | undefined;
+  /** Sets or clears the role's `attach` (#830). */
+  readonly attach?: boolean | undefined;
   /**
    * A target's own parent (#773): a Thread as `regent_send` names one, or null for none. The
    * client resolves it to an id before the payload is built. Undefined: the call's parent.
    */
   readonly parent?: string | null | undefined;
   readonly overrides?: {
-    readonly [K in keyof typeof DelegateOverrides.Encoded]?: string | undefined;
+    readonly [K in keyof typeof CreateOverrides.Encoded]?: string | undefined;
   };
 }
 
@@ -448,6 +425,7 @@ const TARGET_KEYS: ReadonlyArray<string> = [
   "name",
   "branch",
   "isolation",
+  "attach",
   "overrides",
   "reply",
   "parent",
@@ -455,15 +433,15 @@ const TARGET_KEYS: ReadonlyArray<string> = [
 const OVERRIDE_KEYS = ["harness", "model", "effort", "permission_mode", "layout"] as const;
 
 /**
- * A target in the agent tool's shape (`regent_delegate`'s arguments, `regent delegate
- * --targets`), or why it is not one. Values are checked by the daemon.
+ * A target in the agent tool's shape (`regent_create`'s arguments, `regent create --targets`), or
+ * why it is not one. Values are checked by the daemon.
  */
 const parseTarget = (
   raw: unknown,
   where: string,
   /** Refuse fields a target does not take: the call's own arguments carry others too. */
   options: { readonly strict: boolean },
-): { readonly target: DelegateTargetInput } | { readonly problem: string } => {
+): { readonly target: CreateTargetInput } | { readonly problem: string } => {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
     return { problem: `${where} must be an object.` };
   }
@@ -480,6 +458,10 @@ const parseTarget = (
     if (fields[key] !== undefined && typeof fields[key] !== "string") {
       return { problem: `${where}.${key} must be a string.` };
     }
+  }
+  const attach = fields["attach"];
+  if (attach !== undefined && typeof attach !== "boolean") {
+    return { problem: `${where}.attach must be true or false.` };
   }
   const text = (value: unknown) => (typeof value === "string" ? value : undefined);
   const reply = fields["reply"];
@@ -522,6 +504,7 @@ const parseTarget = (
       name: text(fields["name"]),
       branch: text(fields["branch"]),
       isolation: text(fields["isolation"]),
+      ...(typeof attach === "boolean" ? { attach } : {}),
       reply: reply as ReadonlyArray<string> | undefined,
       ...(parent === undefined || (typeof parent === "string" && parent.trim() === "")
         ? {}
@@ -538,17 +521,17 @@ const parseTarget = (
 };
 
 /**
- * A delegate's arguments in the agent tool's shape: the call's own fields, which are every
+ * A create's arguments in the agent tool's shape: the call's own fields, which are every
  * target's defaults, and its `targets` list if it has one. The CLI's `--targets` file takes the
  * same shape.
  */
-export const parseDelegateArgs = (
+export const parseCreateArgs = (
   args: Readonly<Record<string, unknown>>,
   label: string,
 ):
   | {
-      readonly defaults: DelegateTargetInput;
-      readonly targets: ReadonlyArray<DelegateTargetInput> | undefined;
+      readonly defaults: CreateTargetInput;
+      readonly targets: ReadonlyArray<CreateTargetInput> | undefined;
     }
   | { readonly problem: string } => {
   const own = parseTarget(args, label, { strict: false });
@@ -558,7 +541,7 @@ export const parseDelegateArgs = (
   if (!Array.isArray(raw) || raw.length === 0) {
     return { problem: `${label}'s targets must be a non-empty list.` };
   }
-  const targets: Array<DelegateTargetInput> = [];
+  const targets: Array<CreateTargetInput> = [];
   for (const [index, entry] of raw.entries()) {
     const parsed = parseTarget(entry, `targets[${index}]`, { strict: true });
     if ("problem" in parsed) return parsed;
@@ -568,7 +551,7 @@ export const parseDelegateArgs = (
 };
 
 /** A target's fields with undefined ones left out, as the payload carries them. */
-const targetPayload = (input: DelegateTargetInput) => {
+const targetPayload = (input: CreateTargetInput) => {
   const optional = <K extends string>(key: K, value: string | undefined) =>
     value === undefined ? {} : ({ [key]: value } as { [P in K]: string });
   const overrides = Object.fromEntries(
@@ -580,6 +563,7 @@ const targetPayload = (input: DelegateTargetInput) => {
     ...optional("name", input.name),
     ...optional("branch", input.branch),
     ...optional("isolation", input.isolation),
+    ...(input.attach === undefined ? {} : { attach: input.attach }),
     ...(input.reply === undefined ? {} : { reply: input.reply }),
     ...(input.parent === undefined ? {} : { parent: input.parent }),
     ...(Object.keys(overrides).length === 0 ? {} : { overrides }),
@@ -587,18 +571,18 @@ const targetPayload = (input: DelegateTargetInput) => {
 };
 
 /**
- * A delegate's payload, as the CLI and the agent tools build it. Fields left undefined are left
+ * A create's payload, as the CLI and the agent tools build it. Fields left undefined are left
  * out; the daemon checks the values, so a bad isolation or permission mode reads as its error.
  */
-export const delegatePayload = (
-  input: DelegateTargetInput & {
+export const createPayload = (
+  input: CreateTargetInput & {
     readonly where?: { readonly cwd?: string; readonly project?: string } | undefined;
-    readonly targets?: ReadonlyArray<DelegateTargetInput> | undefined;
+    readonly targets?: ReadonlyArray<CreateTargetInput> | undefined;
     readonly wake?: string | undefined;
     readonly noParent?: boolean | undefined;
     readonly from?: AgentCredentials | undefined;
   },
-): DelegatePayload =>
+): CreatePayload =>
   // The daemon decodes these, so a value outside a field's literals fails as `invalid_payload`.
   ({
     ...input.where,
@@ -607,7 +591,7 @@ export const delegatePayload = (
     ...(input.wake === undefined ? {} : { wake: input.wake }),
     ...(input.noParent === true ? { noParent: true } : {}),
     ...(input.from === undefined ? {} : { from: input.from }),
-  }) as DelegatePayload;
+  }) as CreatePayload;
 
 export const ThreadRename = commandOperation(THREAD_RENAME, {
   payload: Schema.Struct({

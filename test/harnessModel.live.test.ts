@@ -1,5 +1,5 @@
 /**
- * The harness's own model, live (#245): with no model named anywhere, `regent new` succeeds for
+ * The harness's own model, live (#245): with no model named anywhere, `regent create` succeeds for
  * Claude, pi, and Codex, the first turn runs on the harness's default, and regent records it.
  * `harnessModel.test.ts` owns what regent does with the recorded model on a resume and an attach.
  * Opt-in: `vp run test:live` (see `liveFixture.ts`).
@@ -41,7 +41,7 @@ describe.skipIf(!LIVE)("the harness's own model, live", () => {
   const recordedModel = async (harness: "claude" | "pi" | "codex") => {
     live.project(harness, { harness });
     const created = await live.regent(
-      "new",
+      "create",
       "--project",
       harness,
       "--name",

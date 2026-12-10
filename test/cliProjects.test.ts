@@ -19,8 +19,8 @@ describe("regent project rename", () => {
       const world = yield* makeWorld({ projects: { demo: "" } });
       const { run, json } = makeCli(world);
       const at = { cwd: world.dir("demo") };
-      const lead = yield* json(["new", "--name", "lead"], at);
-      const old = yield* json(["new", "--name", "old"], at);
+      const { thread: lead } = yield* json(["create", "--name", "lead"], at);
+      const { thread: old } = yield* json(["create", "--name", "old"], at);
       yield* json(["archive", "old"], at);
       const before = NodeFS.readFileSync(projectFile(world, "demo"), "utf8");
 
@@ -45,7 +45,9 @@ describe("regent project rename", () => {
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { demo: "" } });
       const { run, json } = makeCli(world);
-      const lead = yield* json(["new", "--name", "lead"], { cwd: world.dir("demo") });
+      const { thread: lead } = yield* json(["create", "--name", "lead"], {
+        cwd: world.dir("demo"),
+      });
       NodeFS.renameSync(projectFile(world, "demo"), projectFile(world, "web"));
 
       expect(yield* run(["project", "rename", "demo", "web"])).toEqual({
@@ -61,8 +63,8 @@ describe("regent project rename", () => {
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { demo: "", web: "" } });
       const { run, json } = makeCli(world);
-      yield* json(["new", "--name", "lead"], { cwd: world.dir("demo") });
-      yield* json(["new", "--name", "lead"], { cwd: world.dir("web") });
+      yield* json(["create", "--name", "lead"], { cwd: world.dir("demo") });
+      yield* json(["create", "--name", "lead"], { cwd: world.dir("web") });
 
       expect(yield* run(["project", "rename", "demo", "web"])).toEqual({
         code: 1,
@@ -87,7 +89,9 @@ describe("regent project rename", () => {
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { demo: "" } });
       const { run, json } = makeCli(world);
-      const lead = yield* json(["new", "--name", "lead"], { cwd: world.dir("demo") });
+      const { thread: lead } = yield* json(["create", "--name", "lead"], {
+        cwd: world.dir("demo"),
+      });
       NodeFS.appendFileSync(projectFile(world, "demo"), "nonsense = 1\n");
 
       expect((yield* run(["project", "rename", "demo", "web"])).code).toBe(0);
@@ -100,7 +104,9 @@ describe("regent project rename", () => {
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { demo: "" } });
       const { run, json } = makeCli(world);
-      const lead = yield* json(["new", "--name", "lead"], { cwd: world.dir("demo") });
+      const { thread: lead } = yield* json(["create", "--name", "lead"], {
+        cwd: world.dir("demo"),
+      });
       const projects = NodePath.dirname(projectFile(world, "demo"));
       NodeFS.chmodSync(projects, 0o555);
       const result = yield* run(["project", "rename", "demo", "web"]).pipe(
@@ -122,7 +128,7 @@ describe("regent project rename", () => {
       const world = yield* makeWorld({ projects: { demo: "" } });
       const { run, json } = makeCli(world);
       const at = { cwd: world.dir("demo") };
-      yield* json(["new", "--name", "lead"], at);
+      yield* json(["create", "--name", "lead"], at);
       expect((yield* run(["attach", "lead"], at)).code).toBe(0);
       yield* world.drain();
 
@@ -141,8 +147,8 @@ describe("regent project rm", () => {
       const world = yield* makeWorld({ projects: { demo: "" } });
       const { run, json } = makeCli(world);
       const at = { cwd: world.dir("demo") };
-      const lead = yield* json(["new", "--name", "lead"], at);
-      yield* json(["new", "--name", "aide"], at);
+      const { thread: lead } = yield* json(["create", "--name", "lead"], at);
+      yield* json(["create", "--name", "aide"], at);
 
       expect(yield* run(["project", "rm", "demo"])).toEqual({
         code: 1,

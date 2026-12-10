@@ -6,7 +6,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
-import { single } from "./delegateFixture.ts";
+import { single } from "./createFixture.ts";
 import { setupAttach } from "./attachFixture.ts";
 
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
@@ -50,15 +50,15 @@ const loopItems = (daemon: Running) =>
     .pipe(Effect.map((items) => items.filter((item) => item.kind === "usage-limit-loop")));
 
 /** A child of an idle parent, at work on the parent's Request. */
-const delegated = (daemon: Running) =>
+const spawned = (daemon: Running) =>
   Effect.gen(function* () {
     const parent = yield* daemon.idleThread;
     const child = single(
-      (yield* daemon.world.verbs.of(parent.process).delegate({
+      yield* daemon.world.verbs.of(parent.process).create({
         where: { project: "alpha" },
         task: "Review it.",
         role: "general",
-      })).delegated,
+      }),
     ).thread;
     yield* daemon.world.drain();
     yield* daemon.fake.started(child.id);
@@ -71,7 +71,7 @@ describe("a Thread that keeps hitting the usage limit", () => {
     () =>
       Effect.gen(function* () {
         const daemon = yield* setupAttach();
-        const { parent, child } = yield* delegated(daemon);
+        const { parent, child } = yield* spawned(daemon);
         yield* failsAtLimit(daemon, child.id);
         for (let i = 0; i < 2; i++) {
           yield* resumes(daemon, child.id);
@@ -117,7 +117,7 @@ describe("a Thread that keeps hitting the usage limit", () => {
   it.effect("starts counting again after a completed turn", () =>
     Effect.gen(function* () {
       const daemon = yield* setupAttach();
-      const { parent, child } = yield* delegated(daemon);
+      const { parent, child } = yield* spawned(daemon);
       yield* failsAtLimit(daemon, child.id);
       for (let i = 0; i < 2; i++) {
         yield* resumes(daemon, child.id);
@@ -148,7 +148,7 @@ describe("a Thread that keeps hitting the usage limit", () => {
   it.effect("counts only failed resumes, so not with resume_after_usage_limit off", () =>
     Effect.gen(function* () {
       const daemon = yield* setupAttach({ config: "resume_after_usage_limit = false\n" });
-      const { parent, child } = yield* delegated(daemon);
+      const { parent, child } = yield* spawned(daemon);
       yield* failsAtLimit(daemon, child.id);
       for (let i = 0; i < 4; i++) {
         const prompts = promptsOf(daemon, child.id).length;
@@ -172,7 +172,7 @@ describe("a Thread that keeps hitting the usage limit", () => {
   it.effect("does not count a failure that follows a fallback pause (#425)", () =>
     Effect.gen(function* () {
       const daemon = yield* setupAttach();
-      const { child } = yield* delegated(daemon);
+      const { child } = yield* spawned(daemon);
       yield* failsAtLimit(daemon, child.id, false);
       for (let i = 0; i < 4; i++) {
         // The fallback pause lifts, and its resume fails again with no reset time.

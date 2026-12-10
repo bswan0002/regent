@@ -18,7 +18,7 @@ import { setupAttach } from "./attachFixture.ts";
 import type { FakeHookRun } from "./fakeHookRunner.ts";
 import { connect, isRejection, rejected } from "./harness.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
-import { single } from "./delegateFixture.ts";
+import { single } from "./createFixture.ts";
 
 const OK: HookOutcome = { ok: true };
 
@@ -93,12 +93,12 @@ describe("the mode hooks", () => {
       const children = [];
       for (const task of ["Review it.", "Test it."]) {
         const child = single(
-          (yield* verbs.human.delegate({
+          yield* verbs.human.create({
             where: { project: "alpha" },
             task,
             role: "general",
             parent: { ref: parent.id },
-          })).delegated,
+          }),
         );
         yield* drain();
         expect(fake.processes.some((p) => p.spec.threadId === child.thread.id)).toBe(true);
@@ -206,7 +206,7 @@ describe("the mode hooks' permission cap (#187)", () => {
               yield* hook.tryDispatch(ThreadCreate, {
                 cwd: fixture.alpha,
                 name: "made",
-                permissionMode: "bypassPermissions",
+                overrides: { permissionMode: "bypassPermissions" },
               }),
             );
             return OK;
@@ -215,14 +215,14 @@ describe("the mode hooks' permission cap (#187)", () => {
       );
       const { thread: parent } = yield* fixture.idleThread;
       yield* fixture.world.dispatch("thread.set", { permissionMode: "manual" }, parent.id);
-      // The user's own delegate under the parent may be broader than it.
+      // The user's own create under the parent may be broader than it.
       single(
-        (yield* fixture.world.verbs.human.delegate({
+        yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           task: "Wait.",
           overrides: { permissionMode: "bypassPermissions" },
           parent: { ref: parent.id },
-        })).delegated,
+        }),
       );
       const { wrapper } = yield* fixture.attachRunning(parent.id);
       // The TUI closes by itself, which is not counted as the user's detach.
@@ -250,12 +250,12 @@ describe("regent hooks test for the mode hooks", () => {
       });
       const { thread: parent } = yield* idleThread;
       const child = single(
-        (yield* verbs.human.delegate({
+        yield* verbs.human.create({
           where: { project: "alpha" },
           task: "Review it.",
           role: "general",
           parent: { ref: parent.id },
-        })).delegated,
+        }),
       );
       yield* drain();
       expect(fake.processes.some((p) => p.spec.threadId === child.thread.id)).toBe(true);
@@ -341,12 +341,12 @@ describe("the follow-the-parent recipe", () => {
     hooks.play(follow(fixture.world.socketPath));
     const { thread: parent } = yield* idleThread;
     const child = single(
-      (yield* verbs.human.delegate({
+      yield* verbs.human.create({
         where: { project: "alpha" },
         task: "Review it.",
         role: "general",
         parent: { ref: parent.id },
-      })).delegated,
+      }),
     );
     yield* drain();
     const childProcess = fake.processes.find((p) => p.spec.threadId === child.thread.id)!;

@@ -28,7 +28,7 @@ export const QUIET_MODE = "quiet";
 export const isQuiet = (message: { readonly requested_mode?: string | null }) =>
   message.requested_mode === QUIET_MODE;
 
-/** `waiting`: idle with open outgoing Requests (delegates or questions), whose Replies wake it. */
+/** `waiting`: idle with open outgoing Requests (tasks or questions), whose Replies wake it. */
 export const TurnState = Schema.Literals([
   "idle",
   "waiting",

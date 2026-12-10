@@ -28,6 +28,7 @@ import { waitOutsideDaemon } from "./realWait.ts";
 import { makeWorld } from "./world.ts";
 import type { PeekEvent } from "../src/headless/operations.ts";
 import type { ThreadDetail } from "../src/threads/operations.ts";
+import { createdThread } from "./createFixture.ts";
 
 const MODEL = "claude-opus-5-5";
 
@@ -1028,7 +1029,9 @@ describe("a turn a headless Claude starts by itself (#268)", () => {
         ),
       }),
     });
-    const thread = (yield* world.dispatch("thread.create", { cwd: world.dir("alpha") })) as {
+    const thread = createdThread(
+      yield* world.dispatch("thread.create", { cwd: world.dir("alpha") }),
+    ) as {
       readonly id: string;
     };
     yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Say hello." });
@@ -1133,7 +1136,9 @@ describe("a planned daemon stop with a headless Claude Thread (#435)", () => {
             claude: makeClaudeDriver({ query, claudePath: "/usr/local/bin/claude-fake" }),
           }),
         });
-        const thread = (yield* world.dispatch("thread.create", { cwd: world.dir("alpha") })) as {
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { cwd: world.dir("alpha") }),
+        ) as {
           readonly id: string;
         };
         yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Mid-turn when it stops." });

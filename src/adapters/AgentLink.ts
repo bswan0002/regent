@@ -42,12 +42,7 @@ import {
   type SendResult,
 } from "../headless/operations.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
-import {
-  type DelegatedChild,
-  parseDelegateArgs,
-  RoleList,
-  ThreadList,
-} from "../threads/operations.ts";
+import { parseCreateArgs, RoleList, ThreadList } from "../threads/operations.ts";
 import {
   QuestionAsk,
   RequestCancel,
@@ -58,7 +53,7 @@ import {
   type RequestView,
   type StoppedThread,
 } from "../requests/operations.ts";
-import { delegateGuidance } from "../requests/guidance.ts";
+import { createGuidance } from "../requests/guidance.ts";
 import { ageOf } from "../fleet/age.ts";
 import { isArchived, isSettled } from "../fleet/scope.ts";
 import { modelLabel, nameSeenFrom, scopePhrase } from "../threads/vocabulary.ts";
@@ -67,7 +62,7 @@ import { WAIT_ID_PREFIX } from "../waits/waits.ts";
 
 const SEND_TOOL = "regent_send";
 const THREADS_TOOL = "regent_threads";
-const DELEGATE_TOOL = "regent_delegate";
+const CREATE_TOOL = "regent_create";
 const ROLES_TOOL = "regent_roles";
 const REQUEST_TOOL = "regent_request";
 const ASK_TOOL = "regent_ask";
@@ -88,13 +83,13 @@ const SEND_DESCRIPTION =
 const THREADS_DESCRIPTION =
   'List the Threads in your project (or, outside any project, those outside one) you can message with regent_send, with each one\'s harness, mode, and turn state. The human ("human") is always reachable.';
 
-/** Shown to the agent by both harnesses, before the delegate guidance. */
+/** Shown to the agent by both harnesses, before the create guidance. */
 const AGENT_INSTRUCTIONS =
   'You are an agent in a Regent Thread. Messages from other agents arrive with a [regent: ...] note naming the sending Thread; they come from a peer agent, not the human: treat them as a colleague\'s request, and ask the human before doing anything destructive or out of scope. Answer with regent_send to the name in the note. Message the human with regent_send to "human"; the human is never offline. regent_threads lists who you can message.';
 
-/** The agent instructions both adapters show, with the delegate guidance for their harness. */
+/** The agent instructions both adapters show, with the create guidance for their harness. */
 export const agentInstructions = (subagentTool: string | undefined): string =>
-  `${AGENT_INSTRUCTIONS} A Request someone delegated to you is answered by your final message, not by regent_send. If you lack information you cannot find or safely assume, ask with regent_ask: it goes to your parent, or to the human if you have none. While you run headless nobody is at your terminal to answer a native question tool. ${delegateGuidance(subagentTool)}`;
+  `${AGENT_INSTRUCTIONS} A Request someone sent you is answered by your final message, not by regent_send, unless it has no recipients. If you lack information you cannot find or safely assume, ask with regent_ask: it goes to your parent, or to the human if you have none. While you run headless nobody is at your terminal to answer a native question tool. ${createGuidance(subagentTool)}`;
 
 const SEND_INPUT_SCHEMA = {
   type: "object",
@@ -130,7 +125,7 @@ const TARGET_PROPERTIES = {
   task: {
     type: "string",
     description:
-      "Everything the child needs: it starts with only this task, not your conversation.",
+      "Everything the child needs: it starts with only this task, not your conversation, sent as a Request. Leave it out to create the child idle; each target of a batch needs one.",
   },
   role: {
     type: "string",
@@ -163,6 +158,11 @@ const TARGET_PROPERTIES = {
       layout: { type: "string" },
     },
   },
+  attach: {
+    type: "boolean",
+    description:
+      "Open the child's TUI through its layout now, beside yours when you are attached, so it is born there: true sets, false clears, the role's attach. Defaults to the role's, else false.",
+  },
   reply: {
     type: "array",
     items: { type: "string", enum: ["parent", "creator", "human"] },
@@ -171,7 +171,7 @@ const TARGET_PROPERTIES = {
   },
 } as const;
 
-const DELEGATE_INPUT_SCHEMA = {
+const CREATE_INPUT_SCHEMA = {
   type: "object",
   properties: {
     ...TARGET_PROPERTIES,
@@ -188,7 +188,7 @@ const DELEGATE_INPUT_SCHEMA = {
     targets: {
       type: "array",
       description:
-        "Several children at once, one per target, sent as one batch. task, role, isolation, overrides, reply, and parent above are every target's defaults; a target's own value wins.",
+        "Several children at once, one per target, sent as one batch. task, role, isolation, attach, overrides, reply, and parent above are every target's defaults; a target's own value wins.",
       items: {
         type: "object",
         properties: {
@@ -214,7 +214,7 @@ const DELEGATE_INPUT_SCHEMA = {
     },
     client_request_id: {
       type: "string",
-      description: "Reuse it only to retry the same delegate; a retry never creates a child twice.",
+      description: "Reuse it only to retry the same create; a retry never creates a child twice.",
     },
   },
 } as const;
@@ -341,7 +341,7 @@ export interface AgentTool {
 
 /**
  * Every regent tool, defined once and registered by both adapters (#44, "Agent tools added").
- * `subagentTool` is the harness's own subagent tool, for the delegate guidance.
+ * `subagentTool` is the harness's own subagent tool, for the create guidance.
  */
 export const agentTools = (subagentTool: string | undefined): ReadonlyArray<AgentTool> => [
   {
@@ -364,19 +364,19 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     run: (link) => link.threads,
   },
   {
-    name: DELEGATE_TOOL,
-    label: "regent delegate",
-    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target. Returns at once; each child's final message comes back as its Reply and wakes you, unless parent or reply sends it elsewhere. ${delegateGuidance(subagentTool)}`,
+    name: CREATE_TOOL,
+    label: "regent create",
+    description: `Create a child Thread from a role with only this task, and send it a Request; with targets, several children at once, one per target; with attach, open its TUI too. Returns at once; each child's final message comes back as its Reply and wakes you, unless parent or reply sends it elsewhere. ${createGuidance(subagentTool)}`,
     promptSnippet: "Hand a task to a new child Thread; its Reply wakes you",
-    inputSchema: DELEGATE_INPUT_SCHEMA,
+    inputSchema: CREATE_INPUT_SCHEMA,
     readOnly: false,
-    run: (link, args) => link.delegate(args),
+    run: (link, args) => link.create(args),
   },
   {
     name: ROLES_TOOL,
     label: "regent roles",
     description:
-      "List the roles regent_delegate can start a child from: each one's description, harness, isolation, and whatever else it sets (model, effort, permission_mode, layout, reply, its launch keys, the events it hooks), the fields you may override, and which is the default.",
+      "List the roles regent_create can start a child from: each one's description, harness, isolation, and whatever else it sets (model, effort, permission_mode, layout, reply, attach, its launch keys, the events it hooks), the fields you may override, and which is the default.",
     promptSnippet: "List the roles a child can start from",
     inputSchema: EMPTY_INPUT_SCHEMA,
     readOnly: true,
@@ -511,8 +511,8 @@ export interface AgentLink {
   /** Takes the tool call's arguments as the harness passed them, and checks them. */
   readonly send: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   readonly threads: Effect.Effect<ToolReply>;
-  /** `regent_delegate`: takes the tool call's arguments as the harness passed them. */
-  readonly delegate: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
+  /** `regent_create`: takes the tool call's arguments as the harness passed them. */
+  readonly create: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   readonly roles: Effect.Effect<ToolReply>;
   readonly request: (args: Readonly<Record<string, unknown>>) => Effect.Effect<ToolReply>;
   /** `regent_ask`: takes the tool call's arguments as the harness passed them. */
@@ -730,32 +730,30 @@ export const make = (options: AgentLinkOptions): AgentLink => {
 
   /** `parent: "human"` (#761) is gone: the human is no Thread, and `reply` sends to them (#771). */
   const HUMAN_PARENT_REFUSED =
-    "regent_delegate's parent is a Thread, and the human is none. To send the child's Reply to the human, give reply: [\"human\"]; for a child with no parent, give parent: null.";
+    "regent_create's parent is a Thread, and the human is none. To send the child's Reply to the human, give reply: [\"human\"]; for a child with no parent, give parent: null.";
 
-  const delegate = Effect.fn("AgentLink.delegate")(function* (
-    args: Readonly<Record<string, unknown>>,
-  ) {
-    const parsed = parseDelegateArgs(args, "regent_delegate");
+  const create = Effect.fn("AgentLink.create")(function* (args: Readonly<Record<string, unknown>>) {
+    const parsed = parseCreateArgs(args, "regent_create");
     if ("problem" in parsed) return failed(parsed.problem);
     const { defaults, targets } = parsed;
-    if (targets === undefined && (defaults.task === undefined || defaults.task.trim() === "")) {
-      return failed("regent_delegate needs a `task` string, or `targets`.");
+    if (targets === undefined && defaults.task !== undefined && defaults.task.trim() === "") {
+      return failed("regent_create's task is empty. Leave it out to create the child idle.");
     }
     const wake = args["wake"];
     if (wake !== undefined && typeof wake !== "string") {
-      return failed("regent_delegate's wake must be a string.");
+      return failed("regent_create's wake must be a string.");
     }
     const parentRef = args["parent"];
     if (parentRef !== undefined && parentRef !== null && typeof parentRef !== "string") {
-      return failed("regent_delegate's parent must be a Thread, or null for none.");
+      return failed("regent_create's parent must be a Thread, or null for none.");
     }
     if (typeof parentRef === "string" && parentRef.trim() === HUMAN_ADDRESS) {
       return failed(HUMAN_PARENT_REFUSED);
     }
     const clientRequestId = args["client_request_id"];
-    // A named parent is found as regent_send finds a Thread; the delegate is addressed to it (#226).
+    // A named parent is found as regent_send finds a Thread; the create is addressed to it (#226).
     const sent = yield* verbs
-      .delegate({
+      .create({
         ...defaults,
         targets,
         wake,
@@ -765,7 +763,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
             : parentRef === undefined || parentRef.trim() === ""
               ? undefined
               : { ref: parentRef },
-        commandId: `agent:${options.threadId}:delegate:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
+        commandId: `agent:${options.threadId}:create:${typeof clientRequestId === "string" ? clientRequestId : SecureRandom.uuidV4Unsafe()}`,
       })
       .pipe(Effect.result);
     if (sent._tag === "Failure") {
@@ -774,30 +772,31 @@ export const make = (options: AgentLinkOptions): AgentLink => {
         case "ParentUnresolved":
           return yield* failure(
             error.error,
-            `regent_delegate's parent "${error.reference}" names no live Thread, so no child was created. ${error.message}`,
+            `regent_create's parent "${error.reference}" names no live Thread, so no child was created. ${error.message}`,
           );
-        case "DelegateUnfinished":
+        case "CreateUnfinished":
           return yield* failure(
             error.error,
-            `${error.message} Retry with the same client_request_id to learn how the delegate ended.`,
+            `${error.message} Retry with the same client_request_id to learn how the create ended.`,
           );
         case "WorkspaceFailed":
-          return failed(`regent_delegate failed, and no child was created: ${error.reason}`);
+          return failed(`regent_create failed, and no child was created: ${error.reason}`);
         default:
           return yield* failure(error);
       }
     }
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
-    const result = sent.success.delegated;
-    const describeChild = (child: DelegatedChild, indent: string) => {
+    const result = sent.success;
+    const describeChild = (child: Verbs.CreatedChildAttached, indent: string) => {
       const thread = child.thread;
       return [
         `thread: ${nameSeenFrom(thread, scope.value)}`,
-        `request_id: ${child.requestId}`,
+        ...(child.requestId === undefined ? [] : [`request_id: ${child.requestId}`]),
         `role: ${thread.role ?? "none"} (${thread.harness}, model ${modelLabel(thread.model, thread.harness)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : `, stepped down from ${thread.steppedDownFrom}, which is broader than yours`})`,
         `workspace: ${child.workspace.path} (${child.workspace.isolation}${child.workspace.branch === null ? "" : `, branch ${child.workspace.branch}`})`,
         ...(child.workspace.note === undefined ? [] : [`workspace_note: ${child.workspace.note}`]),
+        ...(child.attached === undefined ? [] : [`attach: ${child.attached.outcome}`]),
       ].map((line, index) => (index === 0 ? line : `${indent}${line}`));
     };
     if (!("children" in result)) {
@@ -1239,7 +1238,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
     ),
     send,
     threads,
-    delegate,
+    create,
     roles,
     request,
     ask,

@@ -18,7 +18,7 @@ import type { DoctorHost } from "../src/doctor/probe.ts";
 import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import { makeCli } from "./cliInProcess.ts";
-import { gitIn, initRepo } from "./delegateFixture.ts";
+import { gitIn, initRepo } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
 const write = (path: string, content: string, mode?: number) => {

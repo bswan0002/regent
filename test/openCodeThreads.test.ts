@@ -58,13 +58,13 @@ const call = (client: Client, name: string, args: Record<string, unknown>) =>
   );
 
 describe("the OpenCode adapter", () => {
-  it.effect("lets an OpenCode Thread message the human and other Threads, and delegate", () =>
+  it.effect("lets an OpenCode Thread message the human and other Threads, and create Threads", () =>
     Effect.gen(function* () {
       const { fake, regent, verbs, wake, socketPath, drain } = yield* setupMessaging;
       const oc = (yield* verbs.human.create({
         where: { project: "alpha" },
         name: "oc",
-        ...OPENCODE,
+        overrides: OPENCODE,
       })).thread;
       const pi = (yield* verbs.human.create({ where: { project: "alpha" }, name: "pi-one" }))
         .thread;
@@ -77,8 +77,8 @@ describe("the OpenCode adapter", () => {
       expect(tools.map((tool) => tool.name)).toEqual(
         AgentLink.agentTools("subagent").map((tool) => tool.name),
       );
-      const delegate = tools.find((tool) => tool.name === "regent_delegate");
-      expect(delegate?.description).toContain("subagent");
+      const tool = tools.find((tool) => tool.name === "regent_create");
+      expect(tool?.description).toContain("subagent");
 
       const listed = yield* call(client, "regent_threads", {});
       expect(listed.text).toContain("- oc (you): opencode");
@@ -96,11 +96,11 @@ describe("the OpenCode adapter", () => {
       expect(yield* regent.inbox()).toEqual([expect.objectContaining({ body: "Done for now." })]);
 
       // A child's Reply wakes its OpenCode parent.
-      const delegated = yield* call(client, "regent_delegate", {
+      const spawned = yield* call(client, "regent_create", {
         task: "Reply with just: hello from the child",
         name: "kid",
       });
-      expect(delegated).toMatchObject({ isError: false });
+      expect(spawned).toMatchObject({ isError: false });
       yield* processOc.startTurn;
       yield* processOc.endTurn("completed");
       yield* processOc.handled;
@@ -120,7 +120,7 @@ describe("the OpenCode adapter", () => {
       const oc = (yield* verbs.human.create({
         where: { project: "alpha" },
         name: "oc",
-        ...OPENCODE,
+        overrides: OPENCODE,
       })).thread;
       const processOc = yield* wake(oc.id);
       const send = { to: "human", body: "Pretending to be oc." };

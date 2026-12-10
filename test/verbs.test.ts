@@ -1,8 +1,8 @@
 /**
- * The path that sends any operation carrying the sender (#622), and the send, delegate, stop,
+ * The path that sends any operation carrying the sender (#622), and the send, create, stop,
  * rename, and archive verbs (#255, #272), run through the verbs module against the in-process
  * daemon as the user, a hook, and a named Thread. The agent tools' and the CLI's wording of them are covered
- * where those callers are tested (`messaging.test.ts`, `delegate.test.ts`, `cliText.test.ts`).
+ * where those callers are tested (`messaging.test.ts`, `create.test.ts`, `cliText.test.ts`).
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
@@ -17,14 +17,14 @@ import { ProjectRename } from "../src/projects/operations.ts";
 import { QuestionAsk, ThreadStop } from "../src/requests/operations.ts";
 import { ThreadShow } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
-import { type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import { type CreateFixture, piTurn, setupCreate, createdThread } from "./createFixture.ts";
 import type { FakeDriverOptions } from "./fakeDriver.ts";
 import { makeWorld } from "./world.ts";
 
 const BETA = '[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n';
 
 /** An idle pi Thread with a live process, to speak as. */
-const running = (fixture: DelegateFixture, name: string) =>
+const running = (fixture: CreateFixture, name: string) =>
   Effect.gen(function* () {
     const { thread } = yield* fixture.world.verbs.human.create({
       where: { project: "alpha" },
@@ -66,13 +66,15 @@ const unconnected = (speaker: Verbs.Speaker) =>
 describe("The path", () => {
   it.effect("sends as a named Thread with its credentials, finding a bare name at home", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      const fixture = yield* setupCreate({ projects: { beta: BETA } });
       const { verbs } = yield* running(fixture, "lead");
       const { thread: target } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "peer",
       });
-      yield* fixture.world.dispatch("thread.create", { project: "beta", name: "peer" });
+      createdThread(
+        yield* fixture.world.dispatch("thread.create", { project: "beta", name: "peer" }),
+      );
       const { thread, result } = yield* verbs.command(
         MessageSend,
         { body: "From lead." },
@@ -89,7 +91,7 @@ describe("The path", () => {
 
   it.effect("sends as the user with no sender, to a Thread id in hand with no resolve", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { thread: target } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "target",
@@ -153,7 +155,7 @@ describe("The path", () => {
 
   it.effect("fails with ThreadNotFound or AmbiguousThread, with the daemon's reason", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      const fixture = yield* setupCreate({ projects: { beta: BETA } });
       yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "dev" });
       yield* fixture.world.verbs.human.create({ where: { project: "beta" }, name: "dev" });
       const missing = yield* Effect.flip(
@@ -220,7 +222,7 @@ describe("The path", () => {
 describe("The send verb", () => {
   it.effect("sends as the user to a name in the project `where` names", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { thread: target } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "target",
@@ -240,13 +242,15 @@ describe("The send verb", () => {
 
   it.effect("sends as a named Thread, finding a bare name in its own project", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      const fixture = yield* setupCreate({ projects: { beta: BETA } });
       const { verbs } = yield* running(fixture, "lead");
       const { thread: target } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "peer",
       });
-      yield* fixture.world.dispatch("thread.create", { project: "beta", name: "peer" });
+      createdThread(
+        yield* fixture.world.dispatch("thread.create", { project: "beta", name: "peer" }),
+      );
       const { thread } = yield* verbs.send({ to: { ref: "peer" }, body: "From lead." });
       expect(thread.id).toBe(target.id);
       expect((yield* fixture.regent.show(target.id)).recentMessages[0]).toMatchObject({
@@ -258,7 +262,7 @@ describe("The send verb", () => {
 
   it.effect("fails with ThreadNotFound or AmbiguousThread, with the daemon's reason", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ projects: { beta: BETA } });
+      const fixture = yield* setupCreate({ projects: { beta: BETA } });
       yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "dev" });
       yield* fixture.world.verbs.human.create({ where: { project: "beta" }, name: "dev" });
       const missing = yield* Effect.flip(
@@ -286,7 +290,7 @@ describe("The send verb", () => {
 
   it.effect("messages the human only as an agent", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { verbs } = yield* running(fixture, "lead");
       const sent = yield* verbs.messageHuman({ body: "A decision, please." });
       expect(sent.outcome).toBe("delivered");
@@ -313,18 +317,18 @@ describe("The send verb", () => {
   );
 });
 
-describe("The delegate verb", () => {
-  it.effect("delegates as the user without a parent, once the isolated workspace is made", () =>
+describe("The create verb, with a task", () => {
+  it.effect("creates as the user without a parent, once the isolated workspace is made", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ git: true });
-      const { delegated, parentId } = yield* fixture.world.verbs.human.delegate({
+      const fixture = yield* setupCreate({ git: true });
+      const { parentId, ...created } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         task: "Work in your own checkout.",
         name: "kid",
         isolation: "isolated",
       });
       expect(parentId).toBeUndefined();
-      expect(delegated).toMatchObject({
+      expect(created).toMatchObject({
         status: "started",
         thread: { name: "kid", parent: null },
         workspace: { isolation: "isolated", state: "ready" },
@@ -332,16 +336,16 @@ describe("The delegate verb", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("delegates as a named Thread, under itself or the parent it names", () =>
+  it.effect("creates as a named Thread, under itself or the parent it names", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { thread: lead, verbs } = yield* running(fixture, "lead");
-      const own = yield* verbs.delegate({ task: "Under me.", name: "kid" });
+      const own = yield* verbs.create({ task: "Under me.", name: "kid" });
       expect(own.parentId).toBe(lead.id);
-      expect(own.delegated).toMatchObject({ thread: { name: "kid", parent: lead.id } });
+      expect(own).toMatchObject({ thread: { name: "kid", parent: lead.id } });
 
       const kid = yield* fixture.regent.show("kid");
-      const under = yield* verbs.delegate({
+      const under = yield* verbs.create({
         task: "Under kid.",
         name: "grandkid",
         parent: { ref: "kid" },
@@ -352,10 +356,10 @@ describe("The delegate verb", () => {
 
   it.effect("fails with ParentUnresolved, creating nothing, for a parent that is not found", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { verbs } = yield* running(fixture, "lead");
       const failed = yield* Effect.flip(
-        verbs.delegate({ task: "Go.", name: "kid", parent: { ref: "nobody" } }),
+        verbs.create({ task: "Go.", name: "kid", parent: { ref: "nobody" } }),
       );
       expect(failed).toMatchObject({
         _tag: "ParentUnresolved",
@@ -370,9 +374,9 @@ describe("The delegate verb", () => {
 describe("The stop verb", () => {
   it.effect("stops as the user by name, and as a Thread its child by bare name", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { verbs } = yield* running(fixture, "lead");
-      yield* verbs.delegate({ task: "Work.", name: "kid" });
+      yield* verbs.create({ task: "Work.", name: "kid" });
       const asLead = yield* verbs.stop({ thread: { ref: "kid" }, reason: "Not needed." });
       expect(asLead.thread.name).toBe("kid");
       expect(asLead.stopped.stopped.map((stopped) => stopped.thread)).toEqual(["alpha:kid"]);
@@ -387,7 +391,7 @@ describe("The stop verb", () => {
 
   it.effect("fails with ThreadNotFound for a name that matches no Thread", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { verbs } = yield* running(fixture, "lead");
       const missing = yield* Effect.flip(verbs.stop({ thread: { ref: "nobody" } }));
       expect(missing).toMatchObject({ _tag: "ThreadNotFound", reference: "nobody" });
@@ -415,109 +419,103 @@ const noTuiSessions = (pi: FakeDriverOptions = {}) =>
   });
 
 describe("The create verb", () => {
-  it.effect(
-    "creates as the user where `where` says, and sends the first Message from the user",
-    () =>
-      Effect.gen(function* () {
-        const fixture = yield* setupDelegate();
-        const { thread, sent, attached } = yield* fixture.world.verbs.human.create({
-          where: { project: "alpha" },
-          name: "fresh",
-          message: "First task.",
-        });
-        expect(thread).toMatchObject({ project: "alpha", name: "fresh", harness: "pi" });
-        expect(sent?.outcome).toBe("woke");
-        expect(attached).toBeUndefined();
-        expect((yield* fixture.regent.show(thread.id)).recentMessages[0]).toMatchObject({
-          body: "First task.",
-          sender: "human",
-        });
-      }).pipe(Effect.scoped),
+  it.effect("creates as the user where `where` says, and sends its task as a Request", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate();
+      const created = yield* fixture.world.verbs.human.create({
+        where: { project: "alpha" },
+        name: "fresh",
+        task: "First task.",
+      });
+      expect(created.thread).toMatchObject({ project: "alpha", name: "fresh", harness: "pi" });
+      expect(created.requestId).toBeDefined();
+      expect(created.attached).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("creates an idle Thread, with no Request, when there is no task", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate();
+      const created = yield* fixture.world.verbs.human.create({
+        where: { project: "alpha" },
+        name: "idle",
+      });
+      expect(created.requestId).toBeUndefined();
+      yield* fixture.world.drain();
+      expect(fixture.world.pi.processes).toHaveLength(0);
+      expect((yield* fixture.regent.show(created.thread.id)).turnState).toBe("idle");
+    }).pipe(Effect.scoped),
   );
 
   // ADR-0020: the creating Thread's mode does not bound the new one's.
   it.effect("creates as a named Thread, with a mode broader than its own", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { thread: lead } = yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "lead",
-        permissionMode: "manual",
+        overrides: { permissionMode: "manual" },
       });
       const process = yield* fixture.world.wake(fixture.world.pi, lead.id);
       yield* piTurn(process, "Ready.");
       const { thread } = yield* fixture.world.verbs.of(process).create({
         where: { project: "alpha" },
         name: "made",
+        overrides: { permissionMode: "bypassPermissions" },
+      });
+      expect(thread).toMatchObject({
+        creator: lead.id,
+        parent: lead.id,
         permissionMode: "bypassPermissions",
       });
-      expect(thread).toMatchObject({ creator: lead.id, permissionMode: "bypassPermissions" });
     }).pipe(Effect.scoped),
   );
 
-  it.effect("Attaches before sending, so a Thread whose TUI makes its session is born there", () =>
-    Effect.gen(function* () {
-      const {
-        fake,
-        world: { client, layout },
-      } = yield* setupAttach();
-      const { verbs, dispatched } = recordingHuman(client);
-      const { thread, sent, attached } = yield* verbs.create({
-        where: { project: "alpha" },
-        message: "First task.",
-        attach: { origin: "block:origin" },
-      });
-      expect(dispatched).toEqual(["thread.create", "thread.attach", "message.send"]);
-      expect(attached).toMatchObject({ outcome: "attaching", midTurn: false });
-      expect(sent).toBeDefined();
-      yield* layout.opened(1);
-      expect(layout.opens).toHaveLength(1);
-      expect(layout.opens[0]!.request).toMatchObject({
-        thread: { id: thread.id },
-        origin: { block: "block:origin" },
-      });
-      expect(fake.processes).toHaveLength(0);
-    }).pipe(Effect.scoped),
+  it.effect(
+    "attaches before the Request is sent, so a Thread whose TUI makes its session is born there",
+    () =>
+      Effect.gen(function* () {
+        const {
+          fake,
+          world: { client, layout },
+        } = yield* setupAttach();
+        const { verbs, dispatched } = recordingHuman(client);
+        const created = yield* verbs.create({
+          where: { project: "alpha" },
+          task: "First task.",
+          attach: true,
+          attachAsk: { origin: "block:origin" },
+        });
+        expect(dispatched).toEqual(["thread.create", "thread.attach"]);
+        expect(created.attached).toMatchObject({ outcome: "attaching", midTurn: false });
+        expect(created.requestId).toBeDefined();
+        yield* layout.opened(1);
+        expect(layout.opens).toHaveLength(1);
+        expect(layout.opens[0]!.request).toMatchObject({
+          thread: { id: created.thread.id },
+          origin: { block: "block:origin" },
+        });
+        expect(fake.processes).toHaveLength(0);
+      }).pipe(Effect.scoped),
   );
 
-  it.effect("sends between two attaches when the TUI cannot make the Thread's session", () =>
-    Effect.gen(function* () {
-      const world = yield* noTuiSessions();
-      // The second attach comes before the woken process reports its session: the daemon
-      // accepts it and hands off once the start has made one (#363).
-      const { verbs, dispatched } = recordingHuman(world.client);
-      const { sent, attached } = yield* verbs.create({
-        where: { project: "alpha" },
-        message: "First task.",
-        attach: {},
-      });
-      expect(dispatched).toEqual([
-        "thread.create",
-        "thread.attach",
-        "message.send",
-        "thread.attach",
-      ]);
-      expect(sent?.outcome).toBe("woke");
-      expect(attached).toMatchObject({ outcome: "attaching" });
-      // The open effect runs until a TUI reports, which none does here, so a drain would wait
-      // on it for good.
-      yield* world.layout.opened(1);
-      expect(world.pi.processes).toHaveLength(1);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("fails with the attach's rejection when there is no Message to start a session", () =>
+  it.effect("refuses to attach as it creates when the TUI cannot make the Thread's session", () =>
     Effect.gen(function* () {
       const world = yield* noTuiSessions();
       const failed = yield* Effect.flip(
-        world.verbs.human.create({ where: { project: "alpha" }, name: "bare", attach: {} }),
+        world.verbs.human.create({
+          where: { project: "alpha" },
+          name: "bare",
+          task: "First task.",
+          attach: true,
+        }),
       );
       expect(failed).toMatchObject({
         _tag: "CallFailed",
-        message: expect.stringMatching(/has no harness session yet/),
+        message: expect.stringMatching(/cannot start a session/),
       });
-      // The Thread was made; only its attach failed.
-      expect((yield* world.regent.show("alpha:bare")).name).toBe("bare");
+      // Refused before anything was made.
+      expect((yield* Effect.exit(world.regent.show("alpha:bare")))._tag).toBe("Failure");
     }).pipe(Effect.scoped),
   );
 });
@@ -602,9 +600,9 @@ describe("The attach and detach verbs", () => {
 
   it.effect("Detaches as a named Thread its child by bare name; ThreadNotFound otherwise", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { verbs } = yield* running(fixture, "lead");
-      yield* verbs.delegate({ task: "Work.", name: "kid" });
+      yield* verbs.create({ task: "Work.", name: "kid" });
       const { thread, detached } = yield* verbs.detach({ thread: { ref: "kid" } });
       expect(thread.name).toBe("kid");
       expect(detached.outcome).toBe("headless");
@@ -619,9 +617,9 @@ describe("The rename and archive verbs", () => {
     "as a Thread reach its child and itself by bare name (ADR-0020); the user's reach any",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate();
+        const fixture = yield* setupCreate();
         const { verbs } = yield* running(fixture, "lead");
-        yield* verbs.delegate({ task: "Work.", name: "kid" });
+        yield* verbs.create({ task: "Work.", name: "kid" });
         const { renamed } = yield* verbs.rename({ thread: { ref: "kid" }, name: "helper" });
         expect(renamed).toMatchObject({ name: "helper", previousName: "kid" });
         const self = yield* verbs.rename({ thread: { ref: "lead" }, name: "boss" });
@@ -643,10 +641,10 @@ describe("The rename and archive verbs", () => {
 describe("The requests verbs", () => {
   it.effect("show the user every open Request, and a Thread only its own", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { verbs } = yield* running(fixture, "lead");
-      const { delegated } = yield* verbs.delegate({ task: "Work.", name: "kid" });
-      yield* fixture.world.verbs.human.delegate({
+      const created = yield* verbs.create({ task: "Work.", name: "kid" });
+      yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         task: "Other.",
         name: "x",
@@ -655,7 +653,7 @@ describe("The requests verbs", () => {
       expect(own.requests.map((request) => request.responder)).toEqual(["alpha:kid"]);
       const all = yield* fixture.world.verbs.human.listRequests({ all: true });
       expect(all.requests).toHaveLength(2);
-      const requestId = "requestId" in delegated ? delegated.requestId : "";
+      const requestId = created.requestId!;
       expect(yield* verbs.showRequest(requestId)).toMatchObject({ id: requestId });
     }).pipe(Effect.scoped),
   );

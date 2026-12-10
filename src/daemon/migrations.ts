@@ -1204,6 +1204,38 @@ const threadEffort = Effect.gen(function* () {
   }
 });
 
+/**
+ * One command creates Threads (#830): a Request a create opens has kind `create`, no longer
+ * `delegate`. SQLite cannot change a CHECK, so `requests` is rebuilt from its own schema text,
+ * each row copied with its kind renamed, and its indexes made again.
+ */
+const requestKindCreate = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const [schema] = yield* sql<{ readonly sql: string }>`
+    SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'requests'
+  `;
+  const indexes = yield* sql<{ readonly sql: string }>`
+    SELECT sql FROM sqlite_schema WHERE type = 'index' AND tbl_name = 'requests' AND sql IS NOT NULL
+  `;
+  const names = (yield* sql<{ readonly name: string }>`
+    SELECT name FROM pragma_table_info('requests') ORDER BY cid
+  `).map((column) => column.name);
+  yield* sql.unsafe(
+    schema!.sql
+      .replace(/^CREATE TABLE\s+("?)\w+\1/, "CREATE TABLE requests_next")
+      .replace("'delegate'", "'create'"),
+  );
+  const selected = names.map((name) =>
+    name === "kind" ? "CASE kind WHEN 'delegate' THEN 'create' ELSE kind END" : name,
+  );
+  yield* sql.unsafe(
+    `INSERT INTO requests_next (${names.join(", ")}) SELECT ${selected.join(", ")} FROM requests`,
+  );
+  yield* sql`DROP TABLE requests`;
+  yield* sql`ALTER TABLE requests_next RENAME TO requests`;
+  for (const index of indexes) yield* sql.unsafe(index.sql);
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1252,4 +1284,5 @@ export const migrations = {
   "45_pull_requests_closed_at": pullRequestsClosedAt,
   "46_pull_requests_per_checkout": pullRequestsPerCheckout,
   "47_thread_effort": threadEffort,
+  "48_request_kind_create": requestKindCreate,
 };

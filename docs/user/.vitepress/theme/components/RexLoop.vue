@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // The landing page's centrepiece: a Rex window that plays one loop of Regent's
-// headline experience. Run: a Claude Thread works headless. Delegate: it hands
+// headline experience. Run: a Claude Thread works headless. Create: it hands
 // a review to a Codex Child and gets the Reply. Attach: its native TUI opens in
 // a new Rex tab. Detach: the TUI closes and the Thread carries on headless.
 // The panes copy the shape of `regent tui` and `regent peek` as the guides show
@@ -55,7 +55,7 @@ const LEAD_HISTORY: TuiLine[] = [
   { kind: "result", text: "Wrote 58 lines" },
   { kind: "tool", text: "Bash(pnpm vitest run checkout)" },
   { kind: "result", text: "12 passed (1.38s)" },
-  { kind: "tool", text: 'Bash(regent delegate --harness codex --role reviewer "Review…")' },
+  { kind: "tool", text: 'Bash(regent create --harness codex --role reviewer "Review…")' },
   { kind: "result", text: "Created storefront/reviewer-1" },
   { kind: "say", text: "reviewer-1 approves, with two nits. Fixing both." },
   { kind: "tool", text: "Update(src/checkout/ApplePayButton.tsx)" },
@@ -124,7 +124,7 @@ const timeline: { t: number; step?: number; run: () => void }[] = [
     t: 4600,
     step: 1,
     run: feed(
-      'tool Bash {"command":"regent delegate --harness codex --role reviewer \\"Review the Apple Pay button\\""}',
+      'tool Bash {"command":"regent create --harness codex --role reviewer \\"Review the Apple Pay button\\""}',
     ),
   },
   {

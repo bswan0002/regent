@@ -54,7 +54,7 @@ describe("bin/regent.ts", () => {
 
     watch.stdout.destroy();
     // A pipe tells its writer the reader is gone only when written to: change the list.
-    expect((await runCli(["new", "--name", "one", "--json"], env, configDir)).code).toBe(0);
+    expect((await runCli(["create", "--name", "one", "--json"], env, configDir)).code).toBe(0);
     expect({ code: await exited, stderr }).toEqual({ code: 0, stderr: "" });
   });
 });

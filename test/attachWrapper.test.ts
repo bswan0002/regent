@@ -2,7 +2,7 @@
  * The real attached-run wrapper process (ticket #9), `regent attach --here` (#157), run with the
  * command line the layout was given, against an in-process daemon. Its TUI is a small Node script
  * that records its env and exits. Also the CLI's origin and `regent detach`, run in-process
- * (`cliInProcess.ts`), and `regent new --attach --here`, which spawns the real CLI as the wrapper.
+ * (`cliInProcess.ts`), and `regent create --attach --here`, which spawns the real CLI as the wrapper.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the wrapper as a real child process and reads what its TUI recorded.
 import * as NodeChildProcess from "node:child_process";
@@ -217,7 +217,7 @@ describe("the attached-run wrapper", () => {
       // Spawned: with --here the CLI is the wrapper, which runs the TUI as its child and takes
       // over its own process's SIGHUP, SIGINT and SIGTERM.
       const run = yield* Effect.promise(() =>
-        runCli(["new", "--name", "here", "--attach", "--here"], env, fixture.alpha),
+        runCli(["create", "--name", "here", "--attach", "--here"], env, fixture.alpha),
       );
       expect(run.code).toBe(3);
       expect(run.stdout).toMatch(/Created Thread alpha:here/);

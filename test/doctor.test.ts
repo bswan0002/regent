@@ -298,7 +298,7 @@ describe("regent doctor", () => {
       NodeFS.rmSync(NodePath.join(machine.bin, "git"));
       expect(check(yield* runDoctor(machine.host), "git")).toMatchObject({
         status: "warn",
-        summary: `git is not on ${SHELL_PATH}, so no delegate can get an isolated workspace.`,
+        summary: `git is not on ${SHELL_PATH}, so no Thread can get an isolated workspace.`,
       });
     }),
   );

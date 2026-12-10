@@ -21,7 +21,7 @@ import { peekFromTui } from "../src/tui/peek.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
 import { layoutNamesIn } from "../src/attach/Layout.ts";
-import { field, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { field, piTurn, setupCreate, single, createdThread } from "./createFixture.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { makeWorld } from "./world.ts";
 
@@ -226,9 +226,9 @@ const paneClosesInHandoff = (
   });
 
 describe("regent tui", () => {
-  it.effect("shows a live tree that follows a delegate, its Reply, and an archive", () =>
+  it.effect("shows a live tree that follows a create, its Reply, and an archive", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const {
         regent,
         world: {
@@ -248,8 +248,8 @@ describe("regent tui", () => {
       expect(tui.frame()).toContain(" ▾ alpha  1");
       expect(tui.footer()).not.toMatch(/i inbox \d+/);
 
-      yield* link.delegate({ task: "Count the files.\nThen report." });
-      yield* piTurn(leadProcess, "Delegated.");
+      yield* link.create({ task: "Count the files.\nThen report." });
+      yield* piTurn(leadProcess, "Created.");
       yield* drain();
       const child = yield* regent.show("general-1");
       const childProcess = yield* fixture.world.processOf(pi, child.id);
@@ -284,7 +284,7 @@ describe("regent tui", () => {
 
   it.effect("moves, collapses, toggles archived, and opens peek on v", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const {
         world: {
           verbs,
@@ -294,12 +294,12 @@ describe("regent tui", () => {
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
       const started = single(
-        (yield* verbs.human.delegate({
+        yield* verbs.human.create({
           where: { project: "alpha" },
           task: "Look around.",
           name: "scout",
           parent: { ref: lead.id },
-        })).delegated,
+        }),
       );
       const tui = yield* renderTui(fixture.world);
       yield* tui.renders("scout's row", () => tui.row("scout") !== undefined);
@@ -348,7 +348,7 @@ describe("regent tui", () => {
     "folds settled children into a line that expands, and u or a Message brings one back",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate();
+        const fixture = yield* setupCreate();
         const {
           world: { verbs, pi, drain },
         } = fixture;
@@ -357,12 +357,12 @@ describe("regent tui", () => {
         const ids = new Map<string, string>();
         for (const name of ["kid-1", "busy", "kid-2", "kid-3"]) {
           const started = single(
-            (yield* verbs.human.delegate({
+            yield* verbs.human.create({
               where: { project: "alpha" },
               task: `Task ${name}.`,
               name,
               parent: { ref: lead.id },
-            })).delegated,
+            }),
           );
           ids.set(name, started.thread.id);
         }
@@ -421,16 +421,16 @@ describe("regent tui", () => {
     "s settles the selected Thread and moves on to the next one in play, wrapping, unless it is busy",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate();
+        const fixture = yield* setupCreate();
         const {
           world: { verbs, drain },
         } = fixture;
         single(
-          (yield* verbs.human.delegate({
+          yield* verbs.human.create({
             where: { project: "alpha" },
             task: "Look.",
             name: "scout",
-          })).delegated,
+          }),
         );
         for (const name of ["a", "b", "c"]) {
           yield* verbs.human.create({ where: { project: "alpha" }, name });
@@ -475,7 +475,7 @@ describe("regent tui", () => {
     "keeps an archived Thread whose workspace was kept in sight, with its attention marker",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate({ git: true });
+        const fixture = yield* setupCreate({ git: true });
         const {
           regent,
           world: {
@@ -484,12 +484,12 @@ describe("regent tui", () => {
           },
         } = fixture;
         const started = single(
-          (yield* verbs.human.delegate({
+          yield* verbs.human.create({
             where: { project: "alpha" },
             task: "Work in your own checkout.",
             isolation: "isolated",
             name: "impl",
-          })).delegated,
+          }),
         );
         const settled = yield* regent.settled(started.thread.id);
         const tui = yield* renderTui(fixture.world);
@@ -511,7 +511,7 @@ describe("regent tui", () => {
 
   it.effect("drops an archived Thread from the tree once its kept workspace is removed", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ git: true });
+      const fixture = yield* setupCreate({ git: true });
       const {
         regent,
         world: {
@@ -522,12 +522,12 @@ describe("regent tui", () => {
         },
       } = fixture;
       const started = single(
-        (yield* verbs.human.delegate({
+        yield* verbs.human.create({
           where: { project: "alpha" },
           task: "Work in your own checkout.",
           isolation: "isolated",
           name: "impl",
-        })).delegated,
+        }),
       );
       const settled = yield* regent.settled(started.thread.id);
       yield* drain();
@@ -556,14 +556,14 @@ describe("regent tui", () => {
 
   it.effect("counts the open attention items in the footer and marks their Thread", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const {
         world: { verbs, pi, drain },
       } = fixture;
       const tui = yield* renderTui(fixture.world);
       yield* tui.renders("an empty fleet", () => tui.frame().includes("No Threads in alpha yet."));
       const started = single(
-        (yield* verbs.human.delegate({ where: { project: "alpha" }, task: "Say hi." })).delegated,
+        yield* verbs.human.create({ where: { project: "alpha" }, task: "Say hi." }),
       );
       yield* drain();
       const childProcess = yield* fixture.world.processOf(pi, started.thread.id);
@@ -585,7 +585,7 @@ describe("regent tui", () => {
       Effect.gen(function* () {
         const world = yield* makeWorld({ projects: { alpha: PI_PROJECT, beta: PI_PROJECT } });
         const create = (project: string, name: string) =>
-          world.dispatch("thread.create", { project, name });
+          world.dispatch("thread.create", { project, name }).pipe(Effect.map(createdThread));
         const linkTo = (threadId: string) =>
           Effect.flatMap(world.wake(world.pi, threadId), (process) => world.linkOf(process));
         const ours = yield* linkTo((yield* create("alpha", "ours")).id);
@@ -663,7 +663,9 @@ describe("regent tui", () => {
   it.effect("shows a Message a Thread sent you in the Inbox, and x marks it read", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
-      const ours = yield* world.dispatch("thread.create", { project: "alpha", name: "ours" });
+      const ours = createdThread(
+        yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+      );
       const link = yield* world.linkOf(yield* world.wake(world.pi, ours.id));
       yield* link.send({ to: "human", body: "The build is green.\nMerge when ready." });
       yield* world.drain();
@@ -699,7 +701,9 @@ describe("regent tui", () => {
       const world = yield* makeWorld({
         projects: { alpha: `[defaults]\nharness = "claude"\nmodel = "model-a"\n` },
       });
-      const ours = yield* world.dispatch("thread.create", { project: "alpha", name: "ours" });
+      const ours = createdThread(
+        yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+      );
       const process = yield* world.wake(world.claude, ours.id, "Write the files.");
       /** The Thread asks to write `file`; resolves once its approval is open. */
       const ask = (requestId: string, file: string) =>
@@ -771,7 +775,9 @@ describe("regent tui", () => {
   it.effect("answers a question on r, from the composer", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
-      const ours = yield* world.dispatch("thread.create", { project: "alpha", name: "ours" });
+      const ours = createdThread(
+        yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+      );
       const process = yield* world.wake(world.pi, ours.id);
       const link = yield* world.linkOf(process);
       yield* process.startTurn;
@@ -807,7 +813,9 @@ describe("regent tui", () => {
   it.effect("replies to a Message on r and marks it read; Esc in the composer sends nothing", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
-      const ours = yield* world.dispatch("thread.create", { project: "alpha", name: "ours" });
+      const ours = createdThread(
+        yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+      );
       const process = yield* world.wake(world.pi, ours.id);
       const link = yield* world.linkOf(process);
       yield* process.startTurn;
@@ -858,8 +866,12 @@ describe("regent tui", () => {
         projects: { alpha: PI_PROJECT },
         config: "wake_budget = 1\n",
       });
-      const a = yield* world.dispatch("thread.create", { project: "alpha", name: "a" });
-      const b = yield* world.dispatch("thread.create", { project: "alpha", name: "b" });
+      const a = createdThread(
+        yield* world.dispatch("thread.create", { project: "alpha", name: "a" }),
+      );
+      const b = createdThread(
+        yield* world.dispatch("thread.create", { project: "alpha", name: "b" }),
+      );
       const processA = yield* world.wake(world.pi, a.id);
       const processB = yield* world.wake(world.pi, b.id);
       const finishTurn = Effect.gen(function* () {
@@ -959,12 +971,13 @@ describe("regent tui", () => {
         const fixture = yield* setupAttach();
         const scratch = NodePath.join(fixture.world.root, "scratch");
         NodeFS.mkdirSync(scratch, { recursive: true });
-        const loose = yield* fixture.world.dispatch("thread.create", {
-          cwd: NodeFS.realpathSync(scratch),
-          name: "loose",
-          harness: "pi",
-          model: "openai-codex/scratch-model",
-        });
+        const loose = createdThread(
+          yield* fixture.world.dispatch("thread.create", {
+            cwd: NodeFS.realpathSync(scratch),
+            name: "loose",
+            overrides: { harness: "pi", model: "openai-codex/scratch-model" },
+          }),
+        );
         yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "ours" });
         const tui = yield* renderTui(fixture.world, { home: "alpha" });
         yield* tui.renders("ours's row", () => tui.row("ours") !== undefined);
@@ -1007,24 +1020,24 @@ describe("regent tui", () => {
 
   it.effect("keeps glyph, name, and badges in a narrow pane, and follows live resizes", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const {
         world: { verbs, pi, drain },
       } = fixture;
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
-      yield* verbs.human.delegate({
+      yield* verbs.human.create({
         where: { project: "alpha" },
         task: "Look around.",
         name: "scout",
         parent: { ref: lead.id },
       });
       const started = single(
-        (yield* verbs.human.delegate({
+        yield* verbs.human.create({
           where: { project: "alpha" },
           task: "Say hi.",
           name: "greeter",
-        })).delegated,
+        }),
       );
       yield* drain();
       const process = yield* fixture.world.processOf(pi, started.thread.id);
@@ -1465,13 +1478,13 @@ describe("regent tui", () => {
 
   it.effect("collapses and expands a project when its header is clicked", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const {
         world: { verbs },
       } = fixture;
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
-      yield* verbs.human.delegate({
+      yield* verbs.human.create({
         where: { project: "alpha" },
         task: "Look around.",
         name: "scout",
@@ -1640,7 +1653,7 @@ describe("regent tui", () => {
   );
   it.effect("lists a Thread's pending waits in the detail pane, and c cancels the oldest", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { world } = fixture;
       const a = (yield* world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
         .thread;

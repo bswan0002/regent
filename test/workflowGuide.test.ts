@@ -15,7 +15,7 @@ import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import { type HookRunner, processHookRunner } from "../src/hooks/HookRunner.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { makeCli, regentInProcess } from "./cliInProcess.ts";
-import { piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { piTurn, setupCreate, single } from "./createFixture.ts";
 import { fakeRegent, type FakeRegentReply } from "./fakeRegent.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
@@ -629,34 +629,34 @@ describe("nudge-stalled.sh, against a fake regent", () => {
   );
 });
 
-describe("regent-delegate-to, against a fake regent", () => {
+describe("regent-create-in, against a fake regent", () => {
   const LIST = "list --project beta --json";
-  const NEW = "new --project beta --name beta-main --json";
+  const NEW = "create --project beta --name beta-main --no-parent --json";
   const threads = (...names: ReadonlyArray<string>) => ({
     threads: names.map((name, index) => ({ id: `t-${index}`, name })),
   });
-  const delegateTo = (args: ReadonlyArray<string>, replies: Record<string, FakeRegentReply>) =>
-    againstFakes(example("bin", "regent-delegate-to"), replies, { args });
+  const createIn = (args: ReadonlyArray<string>, replies: Record<string, FakeRegentReply>) =>
+    againstFakes(example("bin", "regent-create-in"), replies, { args });
 
-  it.effect("Delegates under beta-main when it exists, passing on the task and flags", () =>
+  it.effect("Creates under beta-main when it exists, passing on the task and flags", () =>
     Effect.gen(function* () {
-      const { run, regent } = yield* delegateTo(["beta", "Fix the bug.", "--json"], {
+      const { run, regent } = yield* createIn(["beta", "Fix the bug.", "--json"], {
         [LIST]: { stdout: threads("beta-helper", "beta-main") },
-        "delegate --parent t-1 Fix the bug. --json": { stdout: '{"status":"started"}' },
+        "create --parent t-1 Fix the bug. --json": { stdout: '{"status":"started"}' },
       });
       expect(run).toEqual({ code: 0, stdout: '{"status":"started"}', stderr: "" });
-      expect(regent.calls()).toEqual([LIST, "delegate --parent t-1 Fix the bug. --json"]);
+      expect(regent.calls()).toEqual([LIST, "create --parent t-1 Fix the bug. --json"]);
     }).pipe(Effect.scoped),
   );
 
   it.effect("creates beta-main first when the project has none", () =>
     Effect.gen(function* () {
-      const { run, regent } = yield* delegateTo(["beta", "Fix the bug."], {
+      const { run, regent } = yield* createIn(["beta", "Fix the bug."], {
         [LIST]: { stdout: threads("beta-helper") },
-        [NEW]: { stdout: { id: "t-main", name: "beta-main" } },
+        [NEW]: { stdout: { status: "started", thread: { id: "t-main", name: "beta-main" } } },
       });
       expect(run.code).toBe(0);
-      expect(regent.calls()).toEqual([LIST, NEW, "delegate --parent t-main Fix the bug."]);
+      expect(regent.calls()).toEqual([LIST, NEW, "create --parent t-main Fix the bug."]);
     }).pipe(Effect.scoped),
   );
 
@@ -665,7 +665,7 @@ describe("regent-delegate-to, against a fake regent", () => {
     { failing: NEW, calls: [LIST, NEW] },
   ])("stops when $failing fails", ({ failing, calls }) =>
     Effect.gen(function* () {
-      const { run, regent } = yield* delegateTo(["beta", "Fix the bug."], {
+      const { run, regent } = yield* createIn(["beta", "Fix the bug."], {
         [LIST]: { stdout: threads() },
         [failing]: { code: 1, stderr: "regent: failed\n" },
       });
@@ -676,11 +676,11 @@ describe("regent-delegate-to, against a fake regent", () => {
 
   it.effect("refuses without a project and a task, and calls nothing", () =>
     Effect.gen(function* () {
-      const { run, regent } = yield* delegateTo(["beta"], {});
+      const { run, regent } = yield* createIn(["beta"], {});
       expect(run).toEqual({
         code: 1,
         stdout: "",
-        stderr: "regent delegate-to: give a project and a task.\n",
+        stderr: "regent create-in: give a project and a task.\n",
       });
       expect(regent.calls()).toEqual([]);
     }).pipe(Effect.scoped),
@@ -688,7 +688,7 @@ describe("regent-delegate-to, against a fake regent", () => {
 });
 
 describe("regent-advisor, against a fake regent", () => {
-  const NEW = (block: string) => ["new", "--role", "advisor", "--attach", "--rex-block", block];
+  const NEW = (block: string) => ["create", "--role", "advisor", "--attach", "--rex-block", block];
 
   it.effect.each([
     { given: "--rex-block", args: ["--rex-block", "block:a"], env: { REX_BLOCK: "block:b" } },
@@ -746,7 +746,7 @@ describe("the follow-the-parent recipe, end to end", () => {
         } = fixture;
         install(fixture.world.configDir, ["reviewer"]);
 
-        // The user opens the implementor, which delegates a review.
+        // The user opens the implementor, which creates a reviewer.
         const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
           .thread;
         yield* verbs.human.attach({ thread: { ref: lead.id } });
@@ -755,12 +755,12 @@ describe("the follow-the-parent recipe, end to end", () => {
         yield* leadTui.ready("block:lead");
         yield* leadTui.started;
         const review = single(
-          (yield* verbs.human.delegate({
+          yield* verbs.human.create({
             where: { project: "alpha" },
             task: "Review pull request 7.",
             role: "reviewer",
             parent: { ref: lead.id },
-          })).delegated,
+          }),
         );
 
         // pre-start opens it beside the implementor, through the role's layout, without focus.
@@ -797,7 +797,7 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
       const stateDir = yield* tempStateDir;
       const bin = yield* regentOnPath(stateDir);
       const hookState = yield* tempStateDir;
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         root: yield* tempStateDir,
         stateDir,
         hookRunner: processHooksWith(bin, { XDG_STATE_HOME: hookState }),
@@ -809,11 +809,11 @@ describe("the nudge-a-stalled-Request recipe, end to end", () => {
         name: "lead",
       })).thread;
       const leadProcess = yield* fixture.world.wake(fixture.world.pi, lead.id);
-      yield* (yield* fixture.world.linkOf(leadProcess)).delegate({
+      yield* (yield* fixture.world.linkOf(leadProcess)).create({
         task: "Fix the login bug.",
         name: "worker",
       });
-      yield* piTurn(leadProcess, "Delegated.");
+      yield* piTurn(leadProcess, "Created.");
       const worker = yield* fixture.regent.show("worker");
       /** Every prompt a Thread's pi processes were given, as an idle process exits. */
       const promptsOf = (threadId: string) =>
@@ -860,7 +860,7 @@ describe("the settle-when-replied recipe, end to end", () => {
     Effect.gen(function* () {
       const stateDir = yield* tempStateDir;
       const bin = yield* regentOnPath(stateDir);
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         root: yield* tempStateDir,
         stateDir,
         hookRunner: processHooksWith(bin),
@@ -882,8 +882,8 @@ describe("the settle-when-replied recipe, end to end", () => {
 
       // The worker replies: its Request ends replied, and the recipe settles it.
       const leadProcess = yield* fixture.world.wake(fixture.world.pi, lead.id);
-      yield* (yield* leadLink).delegate({ task: "Fix the login bug.", name: "worker" });
-      yield* piTurn(leadProcess, "Delegated.");
+      yield* (yield* leadLink).create({ task: "Fix the login bug.", name: "worker" });
+      yield* piTurn(leadProcess, "Created.");
       yield* fixture.world.drain();
       const worker = yield* fixture.regent.show("worker");
       yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, worker.id), "Fixed.");
@@ -897,7 +897,7 @@ describe("the settle-when-replied recipe, end to end", () => {
       expect(yield* settledAt("worker")).toBeNull();
 
       // A worker whose Request is cancelled stays live, for the user to see.
-      yield* (yield* leadLink).delegate({ task: "Fix the logout bug.", name: "other" });
+      yield* (yield* leadLink).create({ task: "Fix the logout bug.", name: "other" });
       yield* fixture.world.drain();
       const other = yield* fixture.regent.show("other");
       const open = (yield* fixture.regent.requests()).find(
@@ -983,14 +983,14 @@ describe("the example roles", () => {
 });
 
 describe("the Codex fan-out", () => {
-  it.effect("the guide's regent delegate starts one headless ui-check child per task", () =>
+  it.effect("the guide's regent create starts one headless ui-check child per task", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach({ harness: "codex" });
       install(fixture.world.configDir, ["ui-check"]);
       const { json } = makeCli({ root: fixture.alpha, stateDir: fixture.world.stateDir });
       yield* json(
         [
-          "delegate",
+          "create",
           "--role",
           "ui-check",
           "Check the new login form at http://localhost:3000/login.",
@@ -1083,24 +1083,23 @@ describe("work in another project", () => {
     BUILT_IN_HARNESSES.find((definition) => definition.name === harness)!.shellSession!.proof;
 
   it.effect(
-    "regent-delegate-to, from an agent's shell, creates beta-main once and delegates under it",
+    "regent-create-in, from an agent's shell, creates beta-main once and creates under it",
     () =>
       Effect.gen(function* () {
         const role = NodeFS.readFileSync(example("roles", "implementor.toml"), "utf8");
-        const fixture = yield* setupDelegate({
+        const fixture = yield* setupCreate({
           projects: { beta: BETA },
           roles: { implementor: role },
         });
         const bin = yield* regentOnPath(fixture.world.stateDir);
 
         // The implementor role tells its agent to use the script.
-        expect(role).toContain("regent delegate-to <project>");
+        expect(role).toContain("regent create-in <project>");
         const impl = (yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           name: "impl",
           role: "implementor",
-          harness: "claude",
-          model: "claude-haiku-5-5",
+          overrides: { harness: "claude", model: "claude-haiku-5-5" },
         })).thread;
         const implProcess = yield* fixture.world.wake(fixture.world.claude, impl.id);
         const shell = {
@@ -1109,8 +1108,8 @@ describe("work in another project", () => {
           REGENT_TOKEN: implProcess.spec.env["REGENT_TOKEN"]!,
           [sessionVariable("claude")]: implProcess.sessionRef,
         };
-        const delegateTo = (task: string) =>
-          runScript(example("bin", "regent-delegate-to"), `${bin}:${SYSTEM_PATH}`, {
+        const createIn = (task: string) =>
+          runScript(example("bin", "regent-create-in"), `${bin}:${SYSTEM_PATH}`, {
             args: ["beta", task, "--json"],
             env: shell,
             cwd: fixture.alpha,
@@ -1125,13 +1124,13 @@ describe("work in another project", () => {
           fixture.world
             .query("thread.list", { project: "beta" })
             .pipe(Effect.map((list) => list.threads.map((thread) => thread.name).sort()));
-        // No beta-main yet: the script creates it, then delegates under it.
-        const first = yield* delegateTo("Fix the bug.");
+        // No beta-main yet: the script creates it, then creates under it.
+        const first = yield* createIn("Fix the bug.");
         const main = yield* fixture.world.query("thread.show", {
           project: "beta",
           ref: "beta-main",
         });
-        // regent new in another project takes that project's defaults: beta's pi.
+        // regent create in another project takes that project's defaults: beta's pi.
         expect(main).toMatchObject({
           project: "beta",
           creator: impl.id,
@@ -1144,7 +1143,7 @@ describe("work in another project", () => {
         });
 
         // Next time it finds beta-main, and creates only the child.
-        const second = yield* delegateTo("Add a test.");
+        const second = yield* createIn("Add a test.");
         expect(second.thread).toMatchObject({ parent: main.id, creator: impl.id });
         expect(yield* betaThreads()).toEqual(["beta-main", "general-1", "general-2"]);
 

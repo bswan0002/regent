@@ -11,7 +11,7 @@ Document what a user notices or decides, not how it works underneath.
 - Leave anything deeper to the reader's own agent. The Under the hood page says so and gives a prompt for it.
 - Use the terms Regent prints (Thread, mode, inbox, attention item), as `GLOSSARY.md` defines them, but don't copy its entries. The site's own glossary is a short subset, in user terms.
 - Capitalize only the terms that clash with an everyday word and name a Regent object: Thread, Message, Request, Reply, and Wake budget. Wake as a verb stays lowercase: "a Message wakes the Thread".
-- Write every other term in lowercase: mode, headless, attached, attach, detach, peek, delegate, parent, child, harness, harness session, role, hook, project, workspace, layout, batch, question, approval, inbox, attention item, permission mode, origin, lease, repo, adapter, daemon, and account. A heading or sentence still starts with a capital.
+- Write every other term in lowercase: mode, headless, attached, attach, detach, peek, create, parent, child, harness, harness session, role, hook, project, workspace, layout, batch, question, approval, inbox, attention item, permission mode, origin, lease, repo, adapter, daemon, and account. A heading or sentence still starts with a capital.
 - Mark a term's first use on a page with a link to its entry in the [glossary](./reference/glossary.md), not with a capital. Skip the term on the page that explains it.
 - Write Regent, capitalized, when you name the product in prose. Keep `regent` lowercase in commands, paths, and URLs.
 - Write about the design as specified, in the present tense, even where the code hasn't caught up. When behavior changes, rewrite the affected text.

@@ -4,7 +4,7 @@
  * (see `liveFixture.ts`). wt needs git 2.43 or newer first on the daemon's PATH; with an older one
  * the wt preset case skips and says why.
  *
- * - The `wt` preset round trip: an isolated delegate makes its workspace with `wt switch`, the
+ * - The `wt` preset round trip: an isolated create makes its workspace with `wt switch`, the
  *   child replies from it, and archiving the clean, merged workspace removes it with `wt remove`.
  *   wt reads the fixture's scratch config, so the workspace lands in its temp worktree root.
  * - A Claude child in a `git-worktree` workspace (a sibling of the repo, so inside the trusted
@@ -97,7 +97,7 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
       const root = gitProject(live, "wtpreset");
       live.appendProject("wtpreset", '[workspace]\npreset = "wt"\n');
       const result = await live.regent(
-        "delegate",
+        "create",
         "--project",
         "wtpreset",
         "--isolation",
@@ -128,7 +128,7 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
     async () => {
       const root = gitProject(live, "worktree");
       const lead = await live.regent(
-        "new",
+        "create",
         "--project",
         "worktree",
         "--name",
@@ -138,7 +138,7 @@ describe.skipIf(!LIVE)("isolated workspaces, live", () => {
       await live.turnEnded("worktree:lead", undefined);
       const before = await live.mark("worktree:lead");
       const result = await live.regent(
-        "delegate",
+        "create",
         "--project",
         "worktree",
         "--parent",

@@ -71,7 +71,16 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
         `[roles.pane]\nlayout = ${JSON.stringify(layout)}\n${live.piShimLaunchEnv("pane")}`,
       );
 
-      await live.regent("new", "--project", "env", "--role", "pane", "--name", "pane", "--attach");
+      await live.regent(
+        "create",
+        "--project",
+        "env",
+        "--role",
+        "pane",
+        "--name",
+        "pane",
+        "--attach",
+      );
       const ref = "env:pane";
       const attached = await live.attached(ref);
       expect(attached.mode).toBe("attached");
@@ -102,14 +111,14 @@ describe.skipIf(!LIVE)("one launch environment per Thread, live (#497)", () => {
       await live.restartDaemonWithLoginPath([NodePath.dirname(resolveLaunchCommand("pi", {}))]);
 
       const created = await live.regent(
-        "new",
+        "create",
         "--project",
         "shim",
         "--name",
         "shim",
         "Reply with just: ok",
       );
-      const ref = `shim:${created.name}`;
+      const ref = `shim:${created.thread.name}`;
       expect(await live.turnEnded(ref, undefined)).toMatchObject({ status: "completed" });
       // The lease's pid is pi's own: the launch's shell exec'd it (`PiDriver`), as the shim does.
       const thread = await live.show(ref);

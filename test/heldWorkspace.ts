@@ -1,6 +1,6 @@
 /**
- * A command workspace provider whose create and restore scripts the test holds and fails (#620,
- * #651). Neither holds nor fails until `holdAndFail`.
+ * A command workspace provider whose create and restore scripts the test holds, and may fail
+ * (#620, #651). Neither holds nor fails until `hold` or `holdAndFail`.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes the provider's scripts and their markers.
 import * as NodeFS from "node:fs";
@@ -35,6 +35,11 @@ export const heldWorkspace = Effect.gen(function* () {
   return {
     /** The project file's lines that choose this provider. */
     projectToml: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "sh ${remove}"\nrestore = "sh ${restore}"\n`,
+    /** The next create or restore waits for `release`, then succeeds. */
+    hold: () => {
+      NodeFS.rmSync(made, { force: true });
+      NodeFS.rmSync(release);
+    },
     /** The next create or restore waits for `release`, then fails. */
     holdAndFail: () => {
       NodeFS.rmSync(made, { force: true });

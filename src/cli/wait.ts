@@ -65,7 +65,7 @@ const formatEnding = (request: RequestView, party: (id: string) => string): stri
 const waitCommand = Command.make("wait", {
   id: Argument.String("id").pipe(
     Argument.withDescription(
-      "A Request id, or a batch id to wait for every Request in it, as `regent delegate` prints them.",
+      "A Request id, or a batch id to wait for every Request in it, as `regent create` prints them.",
     ),
   ),
   timeout: Flag.String("timeout").pipe(

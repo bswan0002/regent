@@ -68,7 +68,7 @@ const SettingsFile = Schema.Struct({
   hooks: Schema.optionalKey(Schema.Unknown),
   peek_layout: Schema.optionalKey(LayoutValue),
   layouts: Schema.optionalKey(Schema.Record(NonEmptyString, LayoutValue)),
-  max_delegate_depth: Schema.optionalKey(PositiveInt),
+  max_child_depth: Schema.optionalKey(PositiveInt),
   max_live_children: Schema.optionalKey(PositiveInt),
   question_attention_after_seconds: Schema.optionalKey(PositiveInt),
   request_attention_after_seconds: Schema.optionalKey(PositiveInt),
@@ -95,8 +95,8 @@ export interface DaemonSettings {
    * and a role's `layout` name. An entry named `tab` or `float` replaces that built-in layout.
    */
   readonly layouts: Readonly<Record<string, ReadonlyArray<string>>>;
-  /** Delegation limits, unless a project sets its own (#44, "delegation limits"). */
-  readonly limits: DelegationLimits;
+  /** Child limits, unless a project sets its own (#44). */
+  readonly limits: ChildLimits;
   /** How long a question waits unanswered before it becomes an attention item. */
   readonly questionAttentionAfterSeconds: number;
   /** How long a Request stays open before it becomes an attention item. */
@@ -114,16 +114,16 @@ export interface DaemonSettings {
   readonly usageLimitFallbackSeconds: number;
 }
 
-export interface DelegationLimits {
-  /** How many levels below a Thread with no parent a delegate may create a child. */
-  readonly maxDelegateDepth: number;
+export interface ChildLimits {
+  /** How many levels below a Thread with no parent a create may place a child. */
+  readonly maxChildDepth: number;
   /** How many non-archived children one Thread may have. */
   readonly maxLiveChildren: number;
 }
 
 /**
  * #1 sets the Wake budget; the idle timeout is t3code's (`ProviderSessionManager.ts:93-99`). #44
- * sets the delegation limits and the attention timers; #385 the turn-silent ones.
+ * sets the child limits and the attention timers; #385 the turn-silent ones.
  */
 export const DEFAULT_SETTINGS: DaemonSettings = {
   wakeBudget: 20,
@@ -131,7 +131,7 @@ export const DEFAULT_SETTINGS: DaemonSettings = {
   hooks: undefined,
   peekLayout: undefined,
   layouts: {},
-  limits: { maxDelegateDepth: 4, maxLiveChildren: 8 },
+  limits: { maxChildDepth: 4, maxLiveChildren: 8 },
   questionAttentionAfterSeconds: 600,
   requestAttentionAfterSeconds: 1800,
   turnSilentAfterSeconds: 300,
@@ -212,9 +212,9 @@ const ProjectFile = Schema.Struct({
   ),
   /** Read entry by entry, as `config.toml`'s, by `../hooks/hookConfig.ts`. */
   hooks: Schema.optionalKey(Schema.Unknown),
-  /** The role a delegate starts from when it names none. */
+  /** The role a create starts from when it names none. */
   default_role: Schema.optionalKey(Schema.String.check(Schema.isPattern(NAME_PATTERN))),
-  max_delegate_depth: Schema.optionalKey(PositiveInt),
+  max_child_depth: Schema.optionalKey(PositiveInt),
   max_live_children: Schema.optionalKey(PositiveInt),
   /** How isolated workspaces are made (#44, "workspace providers"). */
   workspace_provider: Schema.optionalKey(WorkspaceProviderName),
@@ -242,10 +242,10 @@ export interface Project {
     readonly effort: string | undefined;
     readonly permissionMode: PermissionMode | undefined;
   };
-  /** The role a delegate starts from when it names none, or undefined for `general`. */
+  /** The role a create starts from when it names none, or undefined for `general`. */
   readonly defaultRole: string | undefined;
   /** The project's own limits, each undefined unless the file sets it. */
-  readonly limits: Partial<DelegationLimits>;
+  readonly limits: Partial<ChildLimits>;
   /** The `[hooks]` table as written. */
   readonly hooks: unknown;
   /** The `[roles.<name>]` tables, undecoded. */
@@ -381,8 +381,7 @@ const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
       ]),
     ),
     limits: {
-      maxDelegateDepth:
-        decoded.value.max_delegate_depth ?? DEFAULT_SETTINGS.limits.maxDelegateDepth,
+      maxChildDepth: decoded.value.max_child_depth ?? DEFAULT_SETTINGS.limits.maxChildDepth,
       maxLiveChildren: decoded.value.max_live_children ?? DEFAULT_SETTINGS.limits.maxLiveChildren,
     },
     questionAttentionAfterSeconds:
@@ -484,9 +483,7 @@ const loadProject = (name: string, file: string): Project | DisabledProject => {
     },
     defaultRole: value.default_role,
     limits: {
-      ...(value.max_delegate_depth === undefined
-        ? {}
-        : { maxDelegateDepth: value.max_delegate_depth }),
+      ...(value.max_child_depth === undefined ? {} : { maxChildDepth: value.max_child_depth }),
       ...(value.max_live_children === undefined
         ? {}
         : { maxLiveChildren: value.max_live_children }),

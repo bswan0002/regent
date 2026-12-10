@@ -11,7 +11,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import { type AttachSetupOptions, setupAttach } from "./attachFixture.ts";
-import { single } from "./delegateFixture.ts";
+import { single } from "./createFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 
 type Running = Effect.Success<ReturnType<typeof setupAttach>>;
@@ -220,19 +220,19 @@ describe("during a pause", () => {
   it.effect("raises no request-stalled for a responder whose account is paused", () =>
     Effect.gen(function* () {
       const daemon = yield* setup({ config: "request_attention_after_seconds = 600\n" });
-      const delegated = single(
-        (yield* daemon.world.verbs.human.delegate({
+      const spawned = single(
+        yield* daemon.world.verbs.human.create({
           where: { project: "alpha" },
           task: "Stall here.",
-        })).delegated,
+        }),
       );
-      const child = yield* daemon.fake.started(delegated.thread.id);
+      const child = yield* daemon.fake.started(spawned.thread.id);
       yield* failsAtLimit(daemon, child, (yield* Clock.currentTimeMillis) + DAY);
 
       // The Request's watch runs once it is the threshold old, and every minute after.
       yield* TestClock.adjust("1 hour");
       yield* daemon.world.drain();
-      expect((yield* daemon.world.regent.show(delegated.thread.id)).paused).toBeDefined();
+      expect((yield* daemon.world.regent.show(spawned.thread.id)).paused).toBeDefined();
 
       expect((yield* daemon.world.regent.attention()).map((item) => item.kind)).toEqual([
         "usage-limit",

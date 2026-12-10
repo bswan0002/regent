@@ -1,7 +1,7 @@
 /**
  * The context reminder (#44, "Context after compaction and `/clear`"): what a Thread must not
  * lose when its harness compacts or clears its context, or when regent re-seeds a lost session.
- * It holds the role's standing instructions, the delegate guidance, the Request the Thread
+ * It holds the role's standing instructions, the create guidance, the Request the Thread
  * serves with its requester, and its open outgoing Requests, each with its responder and first
  * line, those in a batch under the batch and its wake policy (#150). After compaction the task is cut to its first ~2 KB; after `/clear`, a pi new session,
  * or a re-seed it is whole, with a note that the Thread still serves it, since the session no
@@ -23,11 +23,12 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { type RoleSource, threadRoleBlock } from "../roles/Roles.ts";
 import { readThread, readThreads } from "../threads/row.ts";
 import { nameSeenFrom } from "../threads/vocabulary.ts";
-import { delegateGuidance, REPLY_HOLD_GUIDANCE } from "./guidance.ts";
+import { createGuidance, REPLY_HOLD_GUIDANCE } from "./guidance.ts";
 import {
   batchesWithSize,
   firstLine,
   openOutgoing,
+  recipientsOf,
   type RequestRow,
   servedRequests,
 } from "./requests.ts";
@@ -50,14 +51,14 @@ const OPENING: Record<ReminderKind, string> = {
 
 /**
  * The reminder for the Thread, or undefined when there is nothing to keep: no role instructions,
- * no Request it serves, and no open Request it sent. The delegate guidance alone is not worth a
+ * no Request it serves, and no open Request it sent. The create guidance alone is not worth a
  * reminder, since every adapter already shows it in the agent's instructions, which compaction
  * keeps.
  */
 export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   sql: SqlClient.SqlClient,
   /**
-   * Where the Thread's role is read from now (#497), and, for the delegate guidance, the Thread's
+   * Where the Thread's role is read from now (#497), and, for the create guidance, the Thread's
    * harness's own subagent tool.
    */
   roles: RoleSource,
@@ -83,7 +84,7 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   const parts = [OPENING[input.kind]];
   if (role !== undefined) parts.push(role);
   parts.push(
-    `<regent-delegate-guidance>\n${delegateGuidance(harnesses.get(thread.harness)?.subagentTool)}\n</regent-delegate-guidance>`,
+    `<regent-create-guidance>\n${createGuidance(harnesses.get(thread.harness)?.subagentTool)}\n</regent-create-guidance>`,
   );
   for (const request of served) {
     const whole = input.kind !== "compact" || request.task.length <= COMPACT_TASK_CHARS;
@@ -92,7 +93,12 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
       : `${request.task.slice(0, COMPACT_TASK_CHARS)} […] (the rest is in regent_request ${request.request_id})`;
     parts.push(
       [
-        `You are ${input.kind === "compact" ? "" : "still "}serving Request ${request.request_id} from ${who(request.requester)}. When you end your turn with nothing outstanding, your final message is sent back as your Reply, so make it your answer; do not send it with regent_send. ${REPLY_HOLD_GUIDANCE} If you can't do the task, call regent_fail with why, instead of replying. ${whole ? "Its task:" : "Its task begins:"}`,
+        `You are ${input.kind === "compact" ? "" : "still "}serving Request ${request.request_id} from ${who(request.requester)}. ${
+          // A Request with no recipients has no Reply to speak of (#830).
+          recipientsOf(request).length === 0
+            ? ""
+            : `When you end your turn with nothing outstanding, your final message is sent back as your Reply, so make it your answer; do not send it with regent_send. ${REPLY_HOLD_GUIDANCE} If you can't do the task, call regent_fail with why, instead of replying. `
+        }${whole ? "Its task:" : "Its task begins:"}`,
         `<regent-task request="${request.request_id}">`,
         task,
         "</regent-task>",

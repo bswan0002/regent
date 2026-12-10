@@ -455,7 +455,7 @@ export const make: (
 
   /**
    * A command that decides for other Threads too (#50): lock them all, then check the set did not
-   * grow while waiting (a delegate under a child's lock adds a grandchild). If it did, let go and
+   * grow while waiting (a create under a child's lock adds a grandchild). If it did, let go and
    * lock the larger set. A command already committed replays without asking.
    */
   const dispatchCascade = Effect.fn("Engine.dispatchCascade")(function* (

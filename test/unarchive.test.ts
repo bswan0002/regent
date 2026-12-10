@@ -9,22 +9,22 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { makeCli } from "./cliInProcess.ts";
-import { type DelegateFixture, gitIn, hooksOf, setupDelegate, single } from "./delegateFixture.ts";
+import { type CreateFixture, gitIn, hooksOf, setupCreate, single } from "./createFixture.ts";
 import { rejected } from "./harness.ts";
 
 const CLAUDE_MODEL = "claude-haiku-5-5";
 
 /** An isolated Claude worker that ran one turn, so its session must be resumed. */
-const claudeWorker = (fixture: DelegateFixture) =>
+const claudeWorker = (fixture: CreateFixture) =>
   Effect.gen(function* () {
     const { thread, workspace } = single(
-      (yield* fixture.world.verbs.human.delegate({
+      yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         task: "Fix the parser.",
         name: "impl",
         isolation: "isolated",
         overrides: { harness: "claude", model: CLAUDE_MODEL },
-      })).delegated,
+      }),
     );
     const process = yield* fixture.world.processOf(fixture.world.claude, thread.id);
     yield* fixture.world.drain();
@@ -48,7 +48,7 @@ const commitIn = (dir: string, name: string) => {
 };
 
 /** Sends the Thread a Message and returns the Claude process that took it. */
-const messaged = (fixture: DelegateFixture, threadId: string, body: string) =>
+const messaged = (fixture: CreateFixture, threadId: string, body: string) =>
   Effect.gen(function* () {
     yield* fixture.world.verbs.human.send({ to: { ref: threadId }, body });
     yield* fixture.world.drain();
@@ -60,7 +60,7 @@ describe("regent unarchive", () => {
     "makes again the worktree an archive hook removed, and resumes the Claude session there",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate({ git: true });
+        const fixture = yield* setupCreate({ git: true });
         const { thread, process, path } = yield* claudeWorker(fixture);
         // Unmerged work keeps the workspace on archive; then a hook deletes it outside git.
         commitIn(path, "parser.txt");
@@ -103,7 +103,7 @@ describe("regent unarchive", () => {
 
   it.effect("makes the branch again from HEAD when the archive deleted it as merged", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ git: true });
+      const fixture = yield* setupCreate({ git: true });
       const { thread, process, path } = yield* claudeWorker(fixture);
       yield* fixture.world.regent.archive(thread.id);
       expect(yield* fixture.regent.settled(thread.id)).toMatchObject({ state: "removed" });
@@ -122,7 +122,7 @@ describe("regent unarchive", () => {
 
   it.effect("keeps a workspace still on disk, and changes nothing for a live Thread", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ git: true });
+      const fixture = yield* setupCreate({ git: true });
       const { thread, path } = yield* claudeWorker(fixture);
       commitIn(path, "parser.txt");
       yield* fixture.world.regent.archive(thread.id);
@@ -141,7 +141,7 @@ describe("regent unarchive", () => {
 
   it.effect("leaves it archived when the workspace cannot be made, and a retry can", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ git: true });
+      const fixture = yield* setupCreate({ git: true });
       const { thread, path } = yield* claudeWorker(fixture);
       yield* fixture.world.regent.archive(thread.id);
       expect(yield* fixture.regent.settled(thread.id)).toMatchObject({ state: "removed" });
@@ -166,7 +166,7 @@ describe("regent unarchive", () => {
 
   it.effect("is refused when another directory took the workspace's path", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ git: true });
+      const fixture = yield* setupCreate({ git: true });
       const { thread, path } = yield* claudeWorker(fixture);
       yield* fixture.world.regent.archive(thread.id);
       expect(yield* fixture.regent.settled(thread.id)).toMatchObject({ state: "removed" });
@@ -185,19 +185,19 @@ describe("regent unarchive", () => {
 
   it.effect("is refused while its name is taken or its parent is archived", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const {
         world: { verbs },
       } = fixture;
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
       const kid = single(
-        (yield* verbs.human.delegate({
+        yield* verbs.human.create({
           where: { project: "alpha" },
           task: "Look.",
           name: "kid",
           parent: { ref: lead.id },
-        })).delegated,
+        }),
       ).thread;
       yield* fixture.world.regent.archive(lead.id);
 

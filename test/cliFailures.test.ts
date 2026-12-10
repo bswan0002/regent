@@ -56,15 +56,15 @@ describe("regent --json failures", () => {
       for (const args of [
         ["send", "leda", "Hi."],
         ["stop", "leda"],
-        ["delegate", "--parent", "leda", "Go."],
+        ["create", "--parent", "leda", "Go."],
       ]) {
         expect((yield* failure(run, args)).json).toEqual(unknownThread.json);
       }
 
-      expect((yield* failure(run, ["new", "--project", "nope"])).json).toMatchObject({
+      expect((yield* failure(run, ["create", "--project", "nope"])).json).toMatchObject({
         error: { tag: "CallFailed", code: "rejected", message: expect.stringContaining('"nope"') },
       });
-      expect((yield* failure(run, ["new", "--project", "broken"])).json).toMatchObject({
+      expect((yield* failure(run, ["create", "--project", "broken"])).json).toMatchObject({
         error: {
           tag: "CallFailed",
           code: "rejected",
@@ -90,7 +90,7 @@ describe("regent --json failures", () => {
         error: { tag: "MissingArgument", message: "Missing required argument: thread" },
       });
       expect(missing.stderr).toContain("USAGE");
-      expect((yield* failure(run, ["new", "--harness", "nope"])).json.error).toMatchObject({
+      expect((yield* failure(run, ["create", "--harness", "nope"])).json.error).toMatchObject({
         tag: "InvalidValue",
         message: expect.stringContaining('Expected: "claude" | "pi"'),
       });
@@ -152,7 +152,7 @@ const ONCE_HUMAN_ONLY: ReadonlyArray<readonly [ReadonlyArray<string>, string]> =
   [["project", "rm", "demo"], "remove a project"],
   [["project", "rename", "demo", "web"], "rename a project"],
   [["attach", "worker", "--here"], "run a Thread's TUI with --here"],
-  [["new", "--attach", "--here"], "run a Thread's TUI with --here"],
+  [["create", "--attach", "--here"], "run a Thread's TUI with --here"],
 ];
 
 /**

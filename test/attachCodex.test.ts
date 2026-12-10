@@ -102,7 +102,7 @@ describe("Attach for Codex", () => {
       ]);
       expect((yield* regent.show(thread.id)).session.current).toBe(process.sessionRef);
 
-      // `regent new --attach` then sends the first Message, which runs on the same process.
+      // `regent create --attach` then sends the first Message, which runs on the same process.
       yield* verbs.human.send({ to: { ref: thread.id }, body: "First task." });
       yield* drain();
       expect(process.prompts).toHaveLength(1);

@@ -121,7 +121,7 @@ describe("Attach", () => {
 
   it.effect("births a Thread with no session yet in the TUI, on a session file regent names", () =>
     Effect.gen(function* () {
-      // `regent new --attach`, or a pre-start hook's attach: the Thread has had no Message.
+      // `regent create --attach`, or a pre-start hook's attach: the Thread has had no Message.
       const {
         fake,
         attachRunning,
@@ -225,7 +225,7 @@ describe("Attach", () => {
           const thread = (yield* verbs.human.create({
             where: { project: "alpha" },
             role: "launcher",
-            effort,
+            overrides: { effort },
           })).thread;
           yield* verbs.human.attach({ thread: { ref: thread.id } });
           yield* layout.opened(layout.opens.length + 1);
@@ -658,7 +658,7 @@ describe("Messages to an attached pi Thread", () => {
       } = fixture;
       const { thread, process } = yield* fixture.idleThread;
       const link = yield* fixture.world.linkOf(process);
-      yield* link.delegate({ task: "Work.", name: "kid" });
+      yield* link.create({ task: "Work.", name: "kid" });
       const kid = yield* regent.show("kid");
       const kidProcess = yield* fixture.world.processOf(fake, kid.id);
       yield* drain();

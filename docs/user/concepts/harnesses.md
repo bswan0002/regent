@@ -2,7 +2,7 @@
 
 A harness is the agent program a Thread runs in: Claude Code, pi, Codex, or OpenCode. You pick one per Thread with `--harness`, or let the Thread's [role](../reference/glossary.md#role) or [project](../reference/glossary.md#project) pick it. A Thread keeps its harness for life.
 
-Each harness runs as itself, with its own tools and settings. Regent adds messaging, delegation, and the handoff between [headless](../reference/glossary.md#headless) and [attached](../reference/glossary.md#attached).
+Each harness runs as itself, with its own tools and settings. Regent adds messaging, creating Threads for each other, and the handoff between [headless](../reference/glossary.md#headless) and [attached](../reference/glossary.md#attached).
 
 ## What each harness can do
 
@@ -25,11 +25,11 @@ All four run headless and [attach](../reference/glossary.md#attach) to their nat
 
 ## A new session starts headless
 
-Every new session is born headless, unless its TUI opens before its first turn: with `regent new --attach`, or a `pre-start` [hook](../reference/glossary.md#hook) that attaches it. A Claude Code session born headless gets Claude Code's interactive tools, such as Claude in Chrome, whenever you attach it.
+Every new session is born headless, unless its TUI opens before its first turn: with `regent create --attach`, or a `pre-start` [hook](../reference/glossary.md#hook) that attaches it. A Claude Code session born headless gets Claude Code's interactive tools, such as Claude in Chrome, whenever you attach it.
 
 ## Codex and OpenCode share one process across modes
 
-A Codex or OpenCode Thread's headless process keeps running while you're attached, and the TUI is a second client of it, so `regent new --attach` starts the Thread headless and its TUI joins. An OpenCode model is `provider/model`, and its effort is the model's variant; with no model, OpenCode's own default runs.
+A Codex or OpenCode Thread's headless process keeps running while you're attached, and the TUI is a second client of it, so `regent create --attach` starts the Thread headless and its TUI joins. An OpenCode model is `provider/model`, and its effort is the model's variant; with no model, OpenCode's own default runs.
 
 ## Claude Code lists a Thread's children
 
@@ -43,4 +43,4 @@ pi never asks before it acts, so a pi Thread's permission mode has no effect. `r
 
 Regent runs each harness as itself and talks to an attached TUI through its adapter, never through typed keystrokes. Claude models run only in Claude Code, because Anthropic's terms allow a Claude subscription only there. Codex and OpenCode let a TUI join a running process, so Regent uses that instead of a handoff.
 
-Choose a harness for a new Thread with `regent new --harness <claude|pi|codex|opencode>`. `regent doctor` checks that each one is installed and that its adapter works.
+Choose a harness for a new Thread with `regent create --harness <claude|pi|codex|opencode>`. `regent doctor` checks that each one is installed and that its adapter works.

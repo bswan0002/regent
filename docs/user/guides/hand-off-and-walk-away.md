@@ -1,6 +1,6 @@
-# Delegate and walk away
+# Hand off and walk away
 
-Hand a task to a new Thread, leave, and come back to its answer in your [inbox](../reference/glossary.md#inbox). This guide assumes you have a [project](../reference/glossary.md#project), as in [Your first Thread](../get-started/first-thread.md). [Delegation](../concepts/delegation.md) explains the terms.
+Hand a task to a new Thread, leave, and come back to its answer in your [inbox](../reference/glossary.md#inbox). This guide assumes you have a [project](../reference/glossary.md#project), as in [Your first Thread](../get-started/first-thread.md). [Creating Threads](../concepts/creating-threads.md) explains the terms.
 
 ## 1. Pick a role
 
@@ -12,16 +12,16 @@ regent roles
 
 Pick one whose [permission mode](../reference/glossary.md#permission-mode) lets the task run without you. A Thread in a narrower mode stops at each call outside it and waits for your [approval](../reference/glossary.md#approval). The built-in `general` role takes the project's defaults, which allow most work. To make your own, see [Write a role](./write-a-role.md).
 
-## 2. Delegate the task
+## 2. Create a Thread with the task
 
 The [child](../reference/glossary.md#child) starts with only the task text, so put everything it needs in it. If the task edits files, give the child its own workspace so that its edits don't collide with yours:
 
 ```sh
-regent delegate --isolation isolated "Add tests for the date parser in src/dates.ts. Commit them on your branch."
+regent create --isolation isolated "Add tests for the date parser in src/dates.ts. Commit them on your branch."
 ```
 
 ```text
-Delegated Request request-… to demo:general-1 (…), from role general: claude, model sonnet, permission mode auto.
+Created Thread demo:general-1 (…) with Request request-…, from role general: claude, model sonnet, permission mode auto.
 Workspace: /Users/you/code/demo.general-1 (isolated, branch general-1).
 Its Reply comes to your inbox (`regent inbox`). `regent requests` lists open Requests.
 ```
@@ -31,10 +31,10 @@ Add `--role <name>` to start from another role. For a read-only task, leave out 
 To hand out several tasks at once, give each its own argument. They start as one [batch](../reference/glossary.md#batch), with a child per task, sharing the flags:
 
 ```sh
-regent delegate --isolation isolated "Fix the flaky date test." "Speed up the CSV import."
+regent create --isolation isolated "Fix the flaky date test." "Speed up the CSV import."
 ```
 
-The Replies come to your inbox together, as one Message, once every child has ended. Add `--wake each` to get each Reply as it comes. To give the tasks different roles or models, list them in a JSON file and pass `--targets <file>`, as [`regent delegate`](../reference/cli/delegate.md) describes.
+The Replies come to your inbox together, as one Message, once every child has ended. Add `--wake each` to get each Reply as it comes. To give the tasks different roles or models, list them in a JSON file and pass `--targets <file>`, as [`regent create`](../reference/cli/create.md) describes.
 
 ## 3. Check on it
 
@@ -68,7 +68,7 @@ If it couldn't finish, the inbox says that instead, with the reason. When you co
 To block a script until the Replies arrive instead, pass the Request or batch id to `regent wait`:
 
 ```sh
-batch=$(regent delegate --json "Fix the flaky date test." "Speed up the CSV import." | jq -r .batchId)
+batch=$(regent create --json "Fix the flaky date test." "Speed up the CSV import." | jq -r .batchId)
 regent wait "$batch" --timeout 2h
 ```
 

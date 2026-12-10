@@ -26,7 +26,7 @@ import { ghRunner } from "../src/pullRequests/github.ts";
 import { PullRequestsRefresh } from "../src/pullRequests/operations.ts";
 import { statePaths } from "../src/paths.ts";
 import { makeCli } from "./cliInProcess.ts";
-import { gitIn, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { gitIn, piTurn, setupCreate, single } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
 
 interface FakePull {
@@ -176,11 +176,11 @@ const setup = (
     const gh = yield* fakeGh;
     const startedAt = yield* Clock.currentTimeMillis;
     if (options.state !== undefined) gh.set(options.state(startedAt));
-    const fixture = yield* setupDelegate({ git: true, github: gh.runner });
+    const fixture = yield* setupCreate({ git: true, github: gh.runner });
     const alpha = NodePath.join(fixture.world.root, "alpha");
     gitIn(alpha, "remote", "add", "origin", options.remote ?? "git@github.com:acme/widgets.git");
     const worker = single(
-      yield* fixture.world.dispatch("thread.delegate", {
+      yield* fixture.world.dispatch("thread.create", {
         project: "alpha",
         task: "Open a pull request.",
         isolation: "isolated",
@@ -190,7 +190,7 @@ const setup = (
     yield* fixture.regent.settled(worker.thread.id);
     const helper = single(
       yield* fixture.world.dispatch(
-        "thread.delegate",
+        "thread.create",
         { project: "alpha", task: "Help.", isolation: "shared", name: "helper" },
         worker.thread.id,
       ),

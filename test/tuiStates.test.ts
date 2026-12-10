@@ -175,8 +175,8 @@ describe("regent tui's states", () => {
         " Regent · regent   Fleet  Inbox",
         RULE,
         "   No Threads in regent yet.",
-        // The spec's `regent new <name> "<task>"` is not regent new's syntax: the name is a flag.
-        `   Start one with regent new --project regent --name <name> "<task>"`,
+        // The spec's `regent create <name> "<task>"` is not regent create's syntax: the name is a flag.
+        `   Start one with regent create --project regent --name <name> "<task>"`,
         "   or press p to see every project.",
       ]);
     }).pipe(Effect.scoped),

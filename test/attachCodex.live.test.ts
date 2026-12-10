@@ -3,7 +3,7 @@
  * Rex, and Codex CLI, on `gpt-6-luna` at low effort. Never run by default; run it with
  * `REGENT_LIVE=1 vp test run test/attachCodex.live.test.ts`.
  *
- * - `regent new --attach` starts the Thread's app-server and opens `codex resume --remote` on it
+ * - `regent create --attach` starts the Thread's app-server and opens `codex resume --remote` on it
  *   in the project's Rex session.
  * - A Message sent with `regent send` runs headless on the shared app-server, and its turn shows
  *   in the TUI.
@@ -132,9 +132,9 @@ describe.skipIf(!LIVE)("Codex attach and detach, live", () => {
     );
     session = newScratchRexSession(rexSession, ["--cwd", workspace]);
 
-    const created = await regent("new", "--project", "live", "--attach");
-    expect(created.attach).toMatchObject({ outcome: "attaching" });
-    const ref = `live:${created.name}`;
+    const created = await regent("create", "--project", "live", "--attach");
+    expect(created.attached).toMatchObject({ outcome: "attaching" });
+    const ref = `live:${created.thread.name}`;
     await expect.poll(async () => (await show(ref)).attach?.status, POLL).toBe("running");
     const attached = await show(ref);
     expect(attached.attach).toMatchObject({ shared: true });

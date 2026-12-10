@@ -15,7 +15,7 @@ import { hasPendingWait } from "../waits/waits.ts";
 import type { DeliveryKind, TurnOrigin } from "./decisions.ts";
 import type { FailureClass } from "./turnFailure.ts";
 
-/** `waiting`: idle with open outgoing Requests (delegates or questions), whose Replies wake it. */
+/** `waiting`: idle with open outgoing Requests (tasks or questions), whose Replies wake it. */
 export type TurnState = "idle" | "waiting" | "working" | "cut-off" | "blocked-on-approval";
 
 export interface MessageRow {

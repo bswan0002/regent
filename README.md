@@ -1,6 +1,6 @@
 # Regent
 
-Regent orchestrates coding agents across harnesses. Each agent is a durable Thread that keeps working headless while you're away. When you come back, you attach it, and its harness's native TUI opens in Rex: Claude Code, pi, or Codex. Threads can message and wake each other, delegate work, and wait on replies.
+Regent orchestrates coding agents across harnesses. Each agent is a durable Thread that keeps working headless while you're away. When you come back, you attach it, and its harness's native TUI opens in Rex: Claude Code, pi, or Codex. Threads can message and wake each other, hand each other work, and wait on replies.
 
 **Docs:** <https://regent.benswanson.dev>, built from [`docs/user/`](docs/user/). Read them to learn how to use Regent. This README is for contributors.
 

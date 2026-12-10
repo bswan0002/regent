@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [delegated](../reference/glossary.md#delegate) to whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, unsettling, and archiving a Thread, cancelling a wait, and refreshing pull requests, `regent tui` changes only what you answer there, each on a key you press.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [created](../reference/glossary.md#create) whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, unsettling, and archiving a Thread, cancelling a wait, and refreshing pull requests, `regent tui` changes only what you answer there, each on a key you press.
 
 ## 1. Open the tree
 
@@ -23,7 +23,7 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
 
 The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item). See [Read your inbox](#_7-read-your-inbox).
 
-Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/delegation.md#delegate-creates-a-child-thread). The tree updates live. When the TUI shows every project, each one gets a heading, such as `▾ demo  3  ●2 !1`: its Threads, how many are working, and its open attention items.
+Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/creating-threads.md#a-create-sets-a-parent). The tree updates live. When the TUI shows every project, each one gets a heading, such as `▾ demo  3  ●2 !1`: its Threads, how many are working, and its open attention items.
 
 Each row leads with what you need most, so it reads at any width:
 
@@ -45,7 +45,7 @@ The selected row explains itself. In a wide pane, a column on the right shows th
 
 The footer shows the keys for the selected row, `R`, which refreshes the pull requests of every workspace in view, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, `R` first, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
-Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent new`.
+Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent create`.
 
 If the [daemon](../reference/glossary.md#daemon) goes away, such as while it restarts, the last tree stays dimmed under a line such as `✗ Lost the Daemon: socket closed  · retrying in 4s`, and the footer offers only `r`, to retry at once, and `q`. The TUI retries, waiting longer each time, until the daemon is back. It reconnects but never starts the daemon, so after `regent daemon stop`, run `regent daemon status` to start it.
 

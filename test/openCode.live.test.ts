@@ -12,7 +12,7 @@
  *
  * - A headless Thread runs turns on Messages, sends the human a Message with `regent_send`, and is
  *   steered and interrupted.
- * - A Thread delegates to an OpenCode child, whose Reply wakes it.
+ * - A Thread creates an OpenCode child, whose Reply wakes it.
  * - Attach opens `opencode --server` on the Thread's running server, a Message's turn shows in
  *   the TUI, and a prompt typed there is the user's. Detach leaves the server running, and the
  *   next Message runs headless on it.
@@ -79,7 +79,7 @@ describe.skipIf(!LIVE || !INSTALLED)("OpenCode, live", () => {
   let probe: Promise<string | undefined> | undefined;
   const unavailable = () =>
     (probe ??= (async () => {
-      await live.regent("new", "--project", "oc", "--name", "probe", "Reply with just: ready");
+      await live.regent("create", "--project", "oc", "--name", "probe", "Reply with just: ready");
       const turn = await live.turnEnded("oc:probe", undefined);
       return turn.status === "failed" && NO_MODEL.includes(turn.failure?.class)
         ? `${turn.failure.class}: ${turn.failure.label}`
@@ -95,14 +95,14 @@ describe.skipIf(!LIVE || !INSTALLED)("OpenCode, live", () => {
     async (ctx) => {
       await needsModel(ctx.skip);
       const created = await live.regent(
-        "new",
+        "create",
         "--project",
         "oc",
         "--name",
         "solo",
         "Use your regent_send tool once to send the human the text: ping. Then reply with just: sent",
       );
-      const ref = `oc:${created.name}`;
+      const ref = `oc:${created.thread.name}`;
       expect(await live.turnEnded(ref, undefined)).toMatchObject({
         status: "completed",
         origin: "regent",
@@ -124,25 +124,25 @@ describe.skipIf(!LIVE || !INSTALLED)("OpenCode, live", () => {
   );
 
   it(
-    "delegates to an OpenCode child, whose Reply wakes it",
+    "creates an OpenCode child, whose Reply wakes it",
     async (ctx) => {
       await needsModel(ctx.skip);
       const lead = await live.regent(
-        "new",
+        "create",
         "--project",
         "oc",
         "--name",
         "lead",
-        'Call your regent_delegate tool exactly once, with task "Reply with just: hello from the child". Then reply with just: delegated',
+        'Call your regent_create tool exactly once, with task "Reply with just: hello from the child". Then reply with just: created',
       );
       const childOf = async () =>
         (await live.regent("list", "--project", "oc")).threads.find(
           // `any`: a Thread as `regent list --json` prints it, read field by field.
-          (thread: any) => thread.parent === lead.id,
+          (thread: any) => thread.parent === lead.thread.id,
         );
       await expect.poll(childOf, POLL).toBeDefined();
       const child = await childOf();
-      expect(child).toMatchObject({ harness: "opencode", creator: lead.id });
+      expect(child).toMatchObject({ harness: "opencode", creator: lead.thread.id });
 
       // Its Reply wakes the parent.
       await expect
@@ -167,7 +167,7 @@ describe.skipIf(!LIVE || !INSTALLED)("OpenCode, live", () => {
     "attaches OpenCode's TUI to the running server, and detaches leaving it running",
     async (ctx) => {
       await needsModel(ctx.skip);
-      await live.regent("new", "--project", "oc", "--name", "tui", "Reply with just: ready");
+      await live.regent("create", "--project", "oc", "--name", "tui", "Reply with just: ready");
       const ref = "oc:tui";
       await live.turnEnded(ref, undefined);
       const before = await live.show(ref);

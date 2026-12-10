@@ -27,7 +27,6 @@ export const SENDER_OPERATIONS: ReadonlySet<string> = new Set([
   "ThreadArchive",
   "ThreadAttach",
   "ThreadCreate",
-  "ThreadDelegate",
   "ThreadDetach",
   "ThreadRename",
   "ThreadSet",

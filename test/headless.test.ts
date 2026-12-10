@@ -556,7 +556,7 @@ describe("a headless pi Thread", () => {
         const { regent, verbs } = yield* setup();
         const claude = (yield* verbs.human.create({
           where: { project: "alpha" },
-          harness: "claude",
+          overrides: { harness: "claude" },
         })).thread;
         const pi = (yield* verbs.human.create({ where: { project: "alpha" } })).thread;
         yield* regent.archive(pi.id);

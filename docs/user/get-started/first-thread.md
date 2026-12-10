@@ -20,15 +20,16 @@ Fix any `FAIL` the report shows before you go on.
 From inside the project's directory, give Regent a task:
 
 ```sh
-regent new "Add a README that explains how to run the tests"
+regent create "Add a README that explains how to run the tests"
 ```
 
 ```text
-Created Thread demo:claude-1 (…) from role general: claude, model sonnet, permission mode auto.
-Message … woke demo:claude-1, which runs a turn on it now.
+Created Thread demo:general-1 (…) with Request request-…, from role general: claude, model sonnet, permission mode auto.
+Workspace: /Users/you/code/demo (shared).
+Its Reply comes to your inbox (`regent inbox`). `regent requests` lists open Requests.
 ```
 
-The Thread is already working, and no window opened.
+The Thread is already working, and no window opened. When it finishes, its final message comes to your inbox.
 
 ## 3. See it in the list
 
@@ -37,8 +38,8 @@ regent list
 ```
 
 ```text
-NAME      PROJECT  HARNESS  MODE      TURN     INBOX  WAKE BUDGET
-claude-1  demo     claude   headless  working  0      20
+NAME       PROJECT  HARNESS  MODE      TURN     INBOX  WAKE BUDGET
+general-1  demo     claude   headless  working  0      20
 ```
 
 `MODE` is `headless` or `attached`. `TURN` is `working` while the agent runs, then `idle` when it's done and waiting for you.
@@ -46,11 +47,11 @@ claude-1  demo     claude   headless  working  0      20
 ## 4. Peek at it
 
 ```sh
-regent peek claude-1
+regent peek general-1
 ```
 
 ```text
-Peeking at demo:claude-1: working, pid 48213, 0 in inbox. Ctrl-C stops.
+Peeking at demo:general-1: working, pid 48213, 0 in inbox. Ctrl-C stops.
            tool Read {"file_path":"/Users/you/code/demo/package.json"}
            tool Read done
            tool Write {"file_path":"/Users/you/code/demo/README.md","content":"# demo\n\n## Running the tests…
@@ -66,11 +67,11 @@ Peek follows the Thread live. It never changes anything, so leave it open as lon
 Take the Thread over in Claude Code itself:
 
 ```sh
-regent attach claude-1
+regent attach general-1
 ```
 
 ```text
-Attaching demo:claude-1: its TUI opens in Rex session demo.
+Attaching demo:general-1: its TUI opens in Rex session demo.
 ```
 
 A new Rex tab opens with Claude Code and the whole conversation so far. This is the ordinary Claude Code TUI: type to it, run its commands, and approve its tools as usual. `regent list` now shows the Thread as `attached`.
@@ -86,16 +87,16 @@ Quit Claude Code as you normally would, for example with `/exit`. The Thread [de
 Send the Thread another task without opening anything:
 
 ```sh
-regent send claude-1 "Now add a CONTRIBUTING.md"
+regent send general-1 "Now add a CONTRIBUTING.md"
 ```
 
 ```text
-Message … woke demo:claude-1, which runs a turn on it now.
+Message … woke demo:general-1, which runs a turn on it now.
 ```
 
-`regent peek claude-1` shows it working again, [headless](../reference/glossary.md#headless), with everything from both the headless turn and your TUI session in its context. Attach again whenever you want it back on screen.
+`regent peek general-1` shows it working again, [headless](../reference/glossary.md#headless), with everything from both the headless turn and your TUI session in its context. Attach again whenever you want it back on screen.
 
 ## Next
 
 - [Threads and modes](/concepts/threads-and-modes) explains what you just saw.
-- [Delegate and walk away](/guides/delegate-and-walk-away) hands a Thread a bigger task.
+- [Hand off and walk away](/guides/hand-off-and-walk-away) hands a Thread a bigger task.

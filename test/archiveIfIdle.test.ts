@@ -9,16 +9,16 @@ import * as Effect from "effect/Effect";
 import type { ArchiveResult } from "../src/threads/operations.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
-import { type DelegateFixture, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { type CreateFixture, piTurn, setupCreate, single } from "./createFixture.ts";
 
-const ifIdle = (fixture: DelegateFixture, threadId: string) =>
+const ifIdle = (fixture: CreateFixture, threadId: string) =>
   fixture.world.regent.archive(threadId, { ifIdle: true });
 
 /** What keeps each Thread live, as `[thread, kind]`. */
 const busy = (result: ArchiveResult) => result.busy.map((item) => [item.thread, item.kind]);
 
 /** A Thread with a live process and adapter, idle after its first turn. */
-const agent = (fixture: DelegateFixture, name: string) =>
+const agent = (fixture: CreateFixture, name: string) =>
   Effect.gen(function* () {
     const thread = (yield* fixture.world.verbs.human.create({
       where: { project: "alpha" },
@@ -33,9 +33,9 @@ const agent = (fixture: DelegateFixture, name: string) =>
 describe("archive --if-idle", () => {
   it.effect("archives an idle Thread and its idle children as archive does", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
-      expect((yield* lead.link.delegate({ task: "Check it.", name: "kid" })).isError).toBe(false);
+      expect((yield* lead.link.create({ task: "Check it.", name: "kid" })).isError).toBe(false);
       yield* fixture.world.drain();
       const kid = yield* fixture.regent.show("kid");
       const kidProcess = yield* fixture.world.processOf(fixture.world.pi, kid.id);
@@ -61,9 +61,9 @@ describe("archive --if-idle", () => {
 
   it.effect("leaves a tree with a turn running and Requests open alone, and says why", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
-      const reply = yield* lead.link.delegate({ task: "Write the changelog.", name: "kid" });
+      const reply = yield* lead.link.create({ task: "Write the changelog.", name: "kid" });
       expect(reply.isError).toBe(false);
       yield* fixture.world.drain();
       const kid = yield* fixture.regent.show("kid");
@@ -105,7 +105,7 @@ describe("archive --if-idle", () => {
 
   it.effect("leaves an idle Thread with Messages still in its inbox alone", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
+      const fixture = yield* setupCreate({ config: "wake_budget = 1\n" });
       const a = yield* agent(fixture, "a");
       const b = yield* agent(fixture, "b");
       // The first Message spends b's one wake; the second is held until the human speaks.
@@ -181,12 +181,12 @@ describe("archive --if-idle", () => {
       } = yield* setupAttach();
       const { thread: lead } = yield* idleThread;
       const kid = single(
-        (yield* verbs.human.delegate({
+        yield* verbs.human.create({
           where: { project: "alpha" },
           task: "Investigate.",
           name: "kid",
           parent: { ref: lead.id },
-        })).delegated,
+        }),
       );
       yield* drain();
       const kidProcess = fake.processes.findLast((p) => p.spec.threadId === kid.thread.id)!;
@@ -203,7 +203,7 @@ describe("archive --if-idle", () => {
 
   it.effect("succeeds unchanged on a Thread already archived, so a replay is harmless", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const thread = (yield* fixture.world.verbs.human.create({
         where: { project: "alpha" },
         name: "advisor",
@@ -221,7 +221,7 @@ describe("archive --if-idle", () => {
 
   it.effect("the CLI says why and exits 2 when busy, and 0 once archived or already archived", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { run } = makeCli(fixture.world);
       const cli = (...args: ReadonlyArray<string>) => run(args, { cwd: fixture.alpha });
       const advisor = yield* agent(fixture, "advisor");

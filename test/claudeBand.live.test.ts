@@ -4,7 +4,7 @@
  * test:live` (see `liveFixture.ts`). It needs `regent doctor` to pass, and a Claude Code that loads
  * plugin mods.
  *
- * An attached parent's band lists a child delegated to it, then a second one as it arrives. The
+ * An attached parent's band lists a child created under it, then a second one as it arrives. The
  * band's first row, pressed from the keyboard (Ctrl+X Tab focuses the band, Enter presses), attaches
  * that child as the parent: Rex's CLI sends keys, not clicks, and a click is the same press.
  */
@@ -37,11 +37,11 @@ describe.skipIf(!LIVE)("The Claude band, live", () => {
     "lists an attached Thread's children as they arrive, and a press on a row attaches that child",
     async () => {
       live.project("band", CLAUDE);
-      await live.regent("new", "--project", "band", "--name", "lead", "--attach");
+      await live.regent("create", "--project", "band", "--name", "lead", "--attach");
       const block: string = (await live.attached("band:lead")).attach.block;
-      const delegate = (name: string) =>
+      const createChild = (name: string) =>
         live.regent(
-          "delegate",
+          "create",
           "--project",
           "band",
           "--parent",
@@ -51,9 +51,9 @@ describe.skipIf(!LIVE)("The Claude band, live", () => {
           "Reply with just: ok",
         );
 
-      await delegate("scout");
+      await createChild("scout");
       await expect.poll(() => screen(block), POLL).toMatch(bandRow("scout"));
-      await delegate("second");
+      await createChild("second");
       await expect.poll(() => screen(block), POLL).toMatch(bandRow("second"));
       const rows = screen(block);
       expect(rows).toMatch(bandRow("scout"));

@@ -20,7 +20,7 @@ import {
   type WaitHandle,
   waitFiles,
 } from "../src/waits/WaitRunner.ts";
-import { field, setupDelegate } from "./delegateFixture.ts";
+import { field, setupCreate } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
 import { readOutsideDaemon, waitOutsideDaemon } from "./realWait.ts";
 
@@ -286,7 +286,7 @@ const daemonOn = (
 ) =>
   Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
-    const fixture = yield* setupDelegate({
+    const fixture = yield* setupCreate({
       ...dirs,
       waitRunner: makeProcessWaitRunner(options),
     }).pipe(Scope.provide(scope));
@@ -493,7 +493,7 @@ describe("killing a wait (#715)", () => {
 describe("a wait on a real command", () => {
   it.effect("wakes its Thread when the command exits", () =>
     Effect.gen(function* () {
-      const { world } = yield* setupDelegate({ waitRunner: makeProcessWaitRunner() });
+      const { world } = yield* setupCreate({ waitRunner: makeProcessWaitRunner() });
       const a = (yield* world.verbs.human.create({ where: { project: "alpha" }, name: "a" }))
         .thread;
       const process = yield* world.wake(world.pi, a.id);

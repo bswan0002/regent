@@ -1,6 +1,6 @@
 /**
  * Thread commands: `new`, `list`, `show`, `rename`, `archive`, `stop`, `attach`, `detach`, `set`, `send`,
- * `peek`, `budget`, `roles`, `delegate`, `requests`, and `answer`.
+ * `peek`, `budget`, `roles`, `requests`, and `answer`.
  *
  * A command that speaks for this shell runs through the verbs module (`../client/Verbs.ts`) and
  * words its outcome; the rest map to one engine command or query. `--json` prints the daemon's
@@ -42,14 +42,13 @@ import {
   WakeBudgetReset,
 } from "../headless/operations.ts";
 import {
-  type DelegatedChild,
-  parseDelegateArgs,
+  type CreatedChild,
+  parseCreateArgs,
   type ArchiveDetaching,
   type ArchiveDone,
   Fleet,
   RECENT_HUMAN_PROMPT_MS,
   type ListResult,
-  type NewThreadResult,
   type SettleResult,
   RoleList,
   ThreadList,
@@ -87,7 +86,7 @@ import {
 } from "../threads/vocabulary.ts";
 import { Isolation } from "../roles/Roles.ts";
 import {
-  type FinishedDelegate,
+  type FinishedCreate,
   settledWorkspace,
   WorkspaceKept,
 } from "../workspaces/awaitWorkspace.ts";
@@ -191,21 +190,21 @@ const ownBlock = (env: ShellEnv) => env["REX_BLOCK"] || undefined;
 const originOf = (rexBlock: Option.Option<string>) =>
   CliHost.useSync(({ env }) => Option.getOrUndefined(rexBlock) ?? ownBlock(env));
 
-/** `--here` without `--attach` on `regent new`. */
+/** `--here` without `--attach` on `regent create`. */
 class HereNeedsAttach extends Schema.TaggedError<HereNeedsAttach>()("HereNeedsAttach", {}) {
   override get message(): string {
     return "--here opens the new Thread's TUI in this terminal, so it needs --attach.";
   }
 }
 
-/** `--layout` without `--attach` on `regent new`. */
+/** `--layout` without `--attach` on `regent create`. */
 class LayoutNeedsAttach extends Schema.TaggedError<LayoutNeedsAttach>()("LayoutNeedsAttach", {}) {
   override get message(): string {
     return "--layout names the layout --attach opens the new Thread's TUI through, so it needs --attach.";
   }
 }
 
-/** `regent new --layout` names no layout, so the Thread is not created (#782). */
+/** `regent create --layout` names no layout, so the Thread is not created (#782). */
 class UnknownLayout extends Schema.TaggedError<UnknownLayout>()("UnknownLayout", {
   layout: Schema.String,
   names: Schema.Array(Schema.String),
@@ -368,8 +367,8 @@ const refuseHereInHookShell = (here: boolean) =>
     : Effect.void;
 
 /**
- * `regent new`'s `--here`: it needs `--attach`, and a shell that is not a hook's. `--layout` needs
- * `--attach` too.
+ * `regent create`'s `--here`: it needs `--attach`, and a shell that is not a hook's. `--layout`
+ * needs `--attach` too.
  */
 const checkHere = (
   here: boolean,
@@ -465,17 +464,7 @@ const noProjectLine = (thread: ThreadView, subject: "It belongs" | "They belong"
       ]
     : [];
 
-/** Where `regent new`'s Thread works (#720). A Thread with no project has its own line. */
-const workspaceLines = (thread: NewThreadResult) => {
-  const note = thread.workspaceNote === undefined ? "" : ` ${thread.workspaceNote}`;
-  if (thread.project === NO_PROJECT) {
-    return [...noProjectLine(thread), ...(note === "" ? [] : [note.trimStart()])];
-  }
-  const { path, provider, branch } = thread.workspace;
-  return [workspaceLine(path, provider === "shared" ? "shared" : "isolated", branch, note)];
-};
-
-/** The `Workspace:` line `regent new` and `regent delegate` print. */
+/** The `Workspace:` line `regent create` prints. */
 const workspaceLine = (
   path: string,
   isolation: "shared" | "isolated",
@@ -541,7 +530,7 @@ const asCommand = <A, E extends { readonly _tag: string }, R>(verb: Effect.Effec
     ),
   );
 
-/** A delegate's parent that did not resolve, as the failure that stopped it. */
+/** A create's parent that did not resolve, as the failure that stopped it. */
 const parentUnresolved = (failure: ParentUnresolved) =>
   failure.error._tag === "ThreadNotFound" || failure.error._tag === "AmbiguousThread"
     ? unresolved(failure.error)
@@ -579,143 +568,6 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
       return `Message ${sent.messageId} waits in ${name}'s inbox until ${sent.dueAt}, then goes as if sent then. ${later}`;
   }
 };
-
-const newCommand = Command.make("new", {
-  message: Argument.String("message").pipe(
-    Argument.withDescription(
-      "A first Message, from you, or - to read it from stdin. The Thread runs its first turn on it.",
-    ),
-    Argument.optional,
-  ),
-  project: projectFlag,
-  name: Flag.String("name").pipe(
-    Flag.withDescription(
-      "Thread name. Defaults to the role name (with --role) or the harness name, plus a counter.",
-    ),
-    Flag.optional,
-  ),
-  role: Flag.String("role").pipe(
-    Flag.withDescription(
-      "The role to start from (`regent roles` lists them). Defaults to general. The flags below override its fields.",
-    ),
-    Flag.optional,
-  ),
-  harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
-    Flag.withDescription(
-      `Harness. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's, else ${BUILT_IN_HARNESS_NAMES[0]}.`,
-    ),
-    Flag.optional,
-  ),
-  model: Flag.String("model").pipe(
-    Flag.withDescription(
-      "Model. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's defaults.model, else the harness's own.",
-    ),
-    Flag.optional,
-  ),
-  effort: Flag.String("effort").pipe(
-    Flag.withDescription(
-      `Effort, in the harness's own words: ${effortLevelsHelp(BUILT_IN_HARNESSES)}. Defaults to the role's, else, from an agent's shell in its own project on the same harness, the agent's, else the project's defaults.effort, else the harness's own.`,
-    ),
-    Flag.optional,
-  ),
-  permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
-    Flag.withDescription(
-      "Permission mode. Defaults to the role's, else, from an agent's shell in its own project, the agent's, else the project's, else auto.",
-    ),
-    Flag.optional,
-  ),
-  isolation: Flag.Literals("isolation", Isolation.literals).pipe(
-    Flag.withDescription(
-      "shared: the project's directory. isolated: its own workspace, from the project's workspace provider (git-worktree unless configured); outside any project, refused. Defaults to the role's; from an agent's shell, only where the role lets it be overridden.",
-    ),
-    Flag.optional,
-  ),
-  branch: branchFlag("The Thread's"),
-  attach: Flag.Boolean("attach").pipe(
-    Flag.withDescription(
-      "Open the new Thread's TUI through its layout. A Claude Thread is born in that TUI, and gets the message there. A Codex or OpenCode Thread starts headless, and its TUI joins it. From an attached agent's shell, the TUI opens beside the agent's own. Off by default.",
-    ),
-    Flag.withDefault(false),
-  ),
-  here: hereFlag,
-  layout: layoutFlag,
-  rexBlock: rexBlockFlag,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "Create a Thread in a project, or, outside every project's directories, one with no project that runs in this directory. With a message, the Thread runs its first turn on it, headless. With --attach, it opens in its TUI instead, and with --attach --here in this terminal.",
-  ),
-  Command.withHandler((flags) =>
-    // An agent's shell creates as that agent, the Thread's recorded creator (ADR-0020).
-    Effect.flatMap(
-      checkHere(flags.here, flags.attach, Option.isSome(flags.layout)).pipe(
-        Effect.andThen(shellVerbs),
-      ),
-      (verbs) =>
-        Effect.gen(function* () {
-          // Checked before the Thread exists, as the attach after it would refuse the name.
-          if (Option.isSome(flags.layout)) {
-            const names = layoutNamesIn(defaultConfigDir((yield* CliHost).env));
-            if (!names.includes(flags.layout.value)) {
-              return yield* new UnknownLayout({ layout: flags.layout.value, names });
-            }
-          }
-          const message = Option.isSome(flags.message)
-            ? yield* textOrStdin(flags.message.value, "The Message")
-            : undefined;
-          const origin = yield* originOf(flags.rexBlock);
-          // Its connection closes before `--here` runs the TUI on one of its own.
-          const { thread, sent, attached } = yield* Effect.scoped(
-            verbs.create({
-              where: yield* scopeOf(flags.project),
-              name: Option.getOrUndefined(flags.name),
-              harness: Option.getOrUndefined(flags.harness),
-              model: Option.getOrUndefined(flags.model),
-              effort: Option.getOrUndefined(flags.effort),
-              permissionMode: Option.getOrUndefined(flags.permissionMode),
-              role: Option.getOrUndefined(flags.role),
-              isolation: Option.getOrUndefined(flags.isolation),
-              branch: Option.getOrUndefined(flags.branch),
-              message,
-              attach: flags.attach
-                ? {
-                    origin,
-                    ...(flags.here ? { here: true } : {}),
-                    layout: Option.getOrUndefined(flags.layout),
-                  }
-                : undefined,
-            }),
-          );
-          if (flags.json) {
-            yield* printJson({
-              ...thread,
-              ...(sent === undefined ? {} : { sent }),
-              ...(attached === undefined ? {} : { attach: attached }),
-            });
-            if (attached !== undefined && flags.here) {
-              yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, true));
-            } else if (attached !== undefined) {
-              // The Thread exists whatever its layout does, so it is printed first.
-              yield* awaitLayout(thread.id, attached);
-            }
-            return;
-          }
-          yield* Console.log(
-            `Created Thread ${qualifiedName(thread)} (${thread.id}) from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}${effortPart(thread.effort)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
-          );
-          for (const line of workspaceLines(thread)) yield* Console.log(line);
-          if (sent !== undefined) yield* Console.log(describeSend(thread, sent));
-          if (attached !== undefined && flags.here) {
-            return yield* withDaemon((daemon) => runHere(daemon, thread.id, attached, false));
-          }
-          if (attached !== undefined) {
-            yield* awaitLayout(thread.id, attached);
-            yield* Console.log(describeAttach(attached));
-          }
-        }),
-    ),
-  ),
-);
 
 /** A list as `regent list` prints it: settled Threads left out unless asked for, and counted (#511). */
 type Listed = ListResult & { readonly settledHidden: number };
@@ -1857,7 +1709,7 @@ const rolesCommand = Command.make("roles", { project: projectFlag, json: jsonFla
   ),
 );
 
-/** `regent delegate --targets` could not be read, or is not a list of targets. */
+/** `regent create --targets` could not be read, or is not a list of targets. */
 class InvalidTargets extends Schema.TaggedError<InvalidTargets>()("InvalidTargets", {
   reason: Schema.String,
 }) {
@@ -1890,94 +1742,115 @@ const readTargets = Effect.fn("cli/threads.readTargets")(function* (path: string
   );
 });
 
-const delegateCommand = Command.make("delegate", {
+const createCommand = Command.make("create", {
   tasks: Argument.String("task").pipe(
     Argument.withDescription(
-      "The task. The child starts with only this, as a Request. Several tasks make several children, one per task, sharing the flags, as one batch. A single task of - is read from stdin.",
+      "The task, sent as a Request: the Thread starts with only this. Several tasks make several Threads, one per task, sharing the flags, as one batch. A single task of - is read from stdin. With none, the Thread is created idle.",
     ),
     Argument.variadic(),
   ),
   project: projectFlag,
   targets: Flag.String("targets").pipe(
     Flag.withDescription(
-      'A JSON file (or - for stdin) listing targets in regent_delegate\'s shape: [{"task", "role", "name", "branch", "isolation", "overrides", "reply", "parent"}]. The flags, --parent, and a single task are every target\'s defaults; a target\'s parent is a Thread or null for none.',
+      'A JSON file (or - for stdin) listing targets in regent_create\'s shape: [{"task", "role", "name", "branch", "isolation", "attach", "overrides", "reply", "parent"}]. The flags, --parent, and a single task are every target\'s defaults; a target\'s parent is a Thread or null for none.',
     ),
     Flag.optional,
   ),
   wake: Flag.Literals("wake", WakePolicy.literals).pipe(
     Flag.withDescription(
-      "How a batch's Replies reach each recipient: all, together once every child has ended, or each, one at a time as they come. Defaults to all.",
+      "How a batch's Replies reach each recipient: all, together once every Thread has ended its Request, or each, one at a time as they come. Defaults to all.",
     ),
     Flag.optional,
   ),
   role: Flag.String("role").pipe(
     Flag.withDescription(
-      "The role to start the child from (`regent roles` lists them). Defaults to the project's default_role, else general.",
+      "The role to start from (`regent roles` lists them). Defaults to the project's default_role, else general. The flags below override its fields.",
     ),
     Flag.optional,
   ),
   parent: Flag.String("parent").pipe(
     Flag.withDescription(
-      "A Thread to be the child's parent, in any project or none (name, project:name, :name, or id): the child is created in its project, or outside any project in its directory. Without it, the creator is the parent: from an agent's shell the agent, and from yours no Thread.",
+      "A Thread to be the new Thread's parent, in any project or none (name, project:name, :name, or id): it is created in the parent's project, or outside any project in its directory. Without it, the creator is the parent: from an agent's shell the agent, and from yours no Thread.",
     ),
     Flag.optional,
   ),
   noParent: Flag.Boolean("no-parent").pipe(
     Flag.withDescription(
-      "The child has no parent, even from an agent's shell, where it is created in the agent's project unless --project names one. Off by default: the creator is the parent.",
+      "No parent, even from an agent's shell, where the Thread is created in the agent's project unless --project names one. Off by default: the creator is the parent.",
     ),
     Flag.withDefault(false),
   ),
   reply: Flag.String("reply").pipe(
     Flag.withDescription(
-      "Who receives the child's Reply, comma-separated: any of parent, creator, and human (the human's inbox), or '' for nobody, which leaves it on the child. Defaults to the role's reply, else parent, which is the human's inbox when the child has no parent.",
+      "Who receives the Reply to the task, comma-separated: any of parent, creator, and human (the human's inbox), or '' for nobody, which leaves it on the Thread. Defaults to the role's reply, else parent, which is the human's inbox when the Thread has no parent.",
     ),
     Flag.optional,
   ),
   name: Flag.String("name").pipe(
     Flag.withDescription(
-      "The child's name, with one target only. Defaults to the role name plus a counter.",
+      "The Thread's name, with one target only. Defaults to the role name plus a counter.",
     ),
     Flag.optional,
   ),
   isolation: Flag.Literals("isolation", Isolation.literals).pipe(
     Flag.withDescription(
-      "shared: the parent's workspace (the project's directory without --parent). isolated: its own, from the project's workspace provider (git-worktree unless configured); outside any project, refused. Defaults to the role's.",
+      "shared: the parent's workspace (the project's directory without a parent). isolated: its own, from the project's workspace provider (git-worktree unless configured); outside any project, refused. Defaults to the role's.",
     ),
     Flag.optional,
   ),
-  branch: branchFlag("With one target, the child's"),
+  branch: branchFlag("With one target, the Thread's"),
   harness: Flag.Literals("harness", BUILT_IN_HARNESS_NAMES).pipe(
     Flag.withDescription(
-      "Harness. Defaults to the role's, else the creator's when it is the parent, else the project's.",
+      `Harness. Defaults to the role's, else the creator's when it is the parent, else the project's, else ${BUILT_IN_HARNESS_NAMES[0]}.`,
     ),
     Flag.optional,
   ),
   model: Flag.String("model").pipe(
     Flag.withDescription(
-      "Model. Defaults to the role's, else the creator's when it is the parent, else the project's, else the harness's own.",
+      "Model. Defaults to the role's, else the creator's when it is the parent, else the project's defaults.model, else the harness's own.",
     ),
     Flag.optional,
   ),
   effort: Flag.String("effort").pipe(
     Flag.withDescription(
-      "Effort, in the harness's own words. Defaults to the role's, else the creator's when it is the parent on the same harness, else the project's, else the harness's own.",
+      `Effort, in the harness's own words: ${effortLevelsHelp(BUILT_IN_HARNESSES)}. Defaults to the role's, else the creator's when it is the parent on the same harness, else the project's defaults.effort, else the harness's own.`,
     ),
     Flag.optional,
   ),
   permissionMode: Flag.Literals("permission-mode", PermissionMode.literals).pipe(
     Flag.withDescription(
-      "Permission mode. Defaults to the role's, else the creator's when it is the parent, else the project's.",
+      "Permission mode. Defaults to the role's, else the creator's when it is the parent, else the project's, else auto.",
     ),
     Flag.optional,
   ),
+  attach: Flag.Boolean("attach").pipe(
+    Flag.withDescription(
+      "Open the new Thread's TUI through its layout. A Claude or pi Thread is born in that TUI, and gets its task there. A Codex or OpenCode Thread starts headless, and its TUI joins it. From an attached agent's shell, the TUI opens beside the agent's own. Defaults to the role's attach, else off.",
+    ),
+    Flag.withDefault(false),
+  ),
+  noAttach: Flag.Boolean("no-attach").pipe(
+    Flag.withDescription(
+      "Leave the Thread headless, even when its role sets attach = true. Off by default: the role's attach applies.",
+    ),
+    Flag.withDefault(false),
+  ),
+  here: hereFlag,
+  layout: layoutFlag,
+  rexBlock: rexBlockFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Delegate a task: create a child Thread from a role and send it a Request. The child's final message, once it has nothing outstanding, is its Reply, which goes to --reply's recipients: by default its parent, or your inbox when it has none. Several tasks, or --targets, delegate several at once as one batch. Your own delegates may set any role field and are not limited by max_delegate_depth or max_live_children. From an agent's shell, the agent delegates as itself, limited as its parent's own delegate, or with --no-parent as its own.",
+    "Create a Thread from a role, in a project, or, outside every project's directories, with no project in this directory. With a task, it runs its first turn on it as a Request, whose Reply, once it has nothing outstanding, goes to --reply's recipients: by default its parent, or your inbox when it has none. Without one, it is created idle. Several tasks, or --targets, create several at once as one batch. With --attach, its TUI opens, and with --attach --here in this terminal. Your own creates may set any role field and are not limited by max_child_depth or max_live_children. From an agent's shell, the agent creates as itself: the Thread is its child, limited as one, unless --parent or --no-parent says otherwise.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
+      if (flags.attach && flags.noAttach) {
+        return yield* new InvalidTargets({
+          reason: "--attach opens the TUI and --no-attach leaves it closed. Give one of them.",
+        });
+      }
+      yield* checkHere(flags.here, flags.attach, Option.isSome(flags.layout));
       // stdin can be read once, for one text.
       if (flags.tasks.includes(FROM_STDIN)) {
         if (flags.tasks.length > 1) {
@@ -1993,7 +1866,7 @@ const delegateCommand = Command.make("delegate", {
         }
       }
       const listed = Option.isSome(flags.targets)
-        ? parseDelegateArgs({ targets: yield* readTargets(flags.targets.value) }, "--targets")
+        ? parseCreateArgs({ targets: yield* readTargets(flags.targets.value) }, "--targets")
         : undefined;
       if (listed !== undefined && "problem" in listed) {
         return yield* new InvalidTargets({ reason: listed.problem });
@@ -2004,8 +1877,18 @@ const delegateCommand = Command.make("delegate", {
           reason: "Give the targets either as tasks or in --targets, not both.",
         });
       }
-      if (listed === undefined && flags.tasks.length === 0) {
-        return yield* new InvalidTargets({ reason: "Give a task, or --targets." });
+      const several = flags.tasks.length > 1 || (listed?.targets?.length ?? 0) > 1;
+      if (flags.here && several) {
+        return yield* new InvalidTargets({
+          reason: "--here runs one TUI in this terminal, so it takes one Thread, not a batch.",
+        });
+      }
+      // Checked before the Thread exists, as the attach after it would refuse the name.
+      if (Option.isSome(flags.layout)) {
+        const names = layoutNamesIn(defaultConfigDir((yield* CliHost).env));
+        if (!names.includes(flags.layout.value)) {
+          return yield* new UnknownLayout({ layout: flags.layout.value, names });
+        }
       }
       const task =
         flags.tasks.length === 1 ? yield* textOrStdin(flags.tasks[0]!, "The task") : undefined;
@@ -2020,18 +1903,20 @@ const delegateCommand = Command.make("delegate", {
       if (Option.isSome(flags.parent) && flags.parent.value.trim() === HUMAN_PARENT) {
         return yield* new InvalidTargets({
           reason:
-            "--parent names a Thread, and the human is none. To send the child's Reply to the human, give --reply human; for a child with no parent, give --no-parent.",
+            "--parent names a Thread, and the human is none. To send the Reply to the human, give --reply human; for a Thread with no parent, give --no-parent.",
         });
       }
       const reply = Option.isSome(flags.reply) ? parseReply(flags.reply.value) : undefined;
       if (reply !== undefined && "problem" in reply) {
         return yield* new InvalidTargets({ reason: reply.problem });
       }
+      const origin = yield* originOf(flags.rexBlock);
       const verbs = yield* shellVerbs;
-      // From an agent's shell, the agent delegates as itself: under itself, or under the
-      // Thread --parent names in any project, within that parent's limits (#226).
-      const { delegated } = yield* verbs
-        .delegate({
+      // From an agent's shell, the agent creates as itself: under itself, or under the Thread
+      // --parent names in any project, within that parent's limits (#226). Its connection closes
+      // before `--here` runs the TUI on one of its own.
+      const created = yield* verbs
+        .create({
           where: yield* scopeOf(flags.project),
           parent: flags.noParent
             ? null
@@ -2052,16 +1937,37 @@ const delegateCommand = Command.make("delegate", {
             effort: Option.getOrUndefined(flags.effort),
             permissionMode: Option.getOrUndefined(flags.permissionMode),
           },
+          attach: flags.noAttach ? false : flags.attach ? true : undefined,
+          // Asked for whichever sets attach, the flag or the role.
+          attachAsk: {
+            origin,
+            ...(flags.here ? { here: true } : {}),
+            layout: Option.getOrUndefined(flags.layout),
+          },
         })
         .pipe(
           Effect.scoped,
           Effect.catchTags({
             ParentUnresolved: (failure) => Effect.fail(parentUnresolved(failure)),
-            DelegateUnfinished: (failure) => Effect.fail(failure.error),
+            CreateUnfinished: (failure) => Effect.fail(failure.error),
           }),
         );
-      if (flags.json) return yield* printJson(delegated);
-      yield* Console.log(formatDelegate(delegated, (yield* partyHere)("human")));
+      const attachedChildren = ("children" in created ? created.children : [created]).flatMap(
+        (child) =>
+          "failed" in child || child.attached === undefined
+            ? []
+            : [{ threadId: child.thread.id, attached: child.attached }],
+      );
+      if (flags.json) yield* printJson(created);
+      else yield* Console.log(formatCreate(created, (yield* partyHere)("human")));
+      for (const { threadId, attached } of attachedChildren) {
+        if (flags.here) {
+          return yield* withDaemon((daemon) => runHere(daemon, threadId, attached, flags.json));
+        }
+        // The Thread exists whatever its layout does, so it is printed first.
+        yield* awaitLayout(threadId, attached);
+        if (!flags.json) yield* Console.log(describeAttach(attached));
+      }
     }),
   ),
 );
@@ -2084,30 +1990,36 @@ const parseReply = (
     : { reply: words };
 };
 
-/** `regent delegate`'s text. A batch's failed target says why (#149). */
-export const formatDelegate = (
-  result: FinishedDelegate,
+/** `regent create`'s text. A batch's failed target says why (#149). */
+export const formatCreate = (
+  result: FinishedCreate,
   /** How this shell names the human: `you` in the user's, `the human` in an agent's. */
   human: string,
 ): string => {
-  const describe = (child: DelegatedChild) => {
+  const describe = (child: CreatedChild) => {
     const thread = child.thread;
     return [
-      `Delegated Request ${child.requestId} to ${qualifiedName(thread)} (${thread.id}), from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}${effortPart(thread.effort)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from ${thread.steppedDownFrom})`}.`,
-      workspaceLine(
-        child.workspace.path,
-        child.workspace.isolation,
-        child.workspace.branch,
-        child.workspace.note === undefined ? "" : ` ${child.workspace.note}`,
-      ),
+      `Created Thread ${qualifiedName(thread)} (${thread.id})${child.requestId === undefined ? "" : ` with Request ${child.requestId}`}, from role ${thread.role}: ${thread.harness}, model ${modelLabel(thread.model, thread.harness)}${effortPart(thread.effort)}, permission mode ${thread.permissionMode}${thread.steppedDownFrom === undefined ? "" : ` (stepped down from the role's ${thread.steppedDownFrom}, which is broader than yours)`}.`,
+      ...(thread.project === NO_PROJECT && child.workspace.isolation === "shared"
+        ? child.workspace.note === undefined
+          ? []
+          : [child.workspace.note]
+        : [
+            workspaceLine(
+              child.workspace.path,
+              child.workspace.isolation,
+              child.workspace.branch,
+              child.workspace.note === undefined ? "" : ` ${child.workspace.note}`,
+            ),
+          ]),
     ];
   };
   // Who receives each Reply (#771): a batch's targets may set their own.
   const started = ("children" in result ? result.children : [result]).filter(
-    (child): child is DelegatedChild => !("failed" in child),
+    (child): child is CreatedChild => !("failed" in child),
   );
   const first = started[0];
-  const recipientsOf = (child: DelegatedChild | undefined) => child?.replyTo ?? ["human"];
+  const recipientsOf = (child: CreatedChild | undefined) => child?.replyTo ?? ["human"];
   const mixed = started.some((child) => recipientsOf(child).join() !== recipientsOf(first).join());
   const inbox = human === "you" ? "your inbox" : "the human's inbox";
   const routing = (recipients: ReadonlyArray<string>) => {
@@ -2116,7 +2028,7 @@ export const formatDelegate = (
       .join(" and ");
     const onlyYou = human === "you" && recipients.length === 1 && recipients[0] === "human";
     return recipients.length === 0
-      ? { one: "goes to", many: "go to", where: "nobody: it stays on the child (`regent show`)" }
+      ? { one: "goes to", many: "go to", where: "nobody: it stays on the Thread (`regent show`)" }
       : onlyYou
         ? { one: "comes to", many: "come to", where }
         : { one: "goes to", many: "go to", where };
@@ -2127,7 +2039,9 @@ export const formatDelegate = (
     return [
       ...describe(result),
       ...noProjectLine(result.thread),
-      `Its Reply ${goes.one} ${goes.where}. ${lists}`,
+      result.requestId === undefined
+        ? "It is idle, with no task: it runs a turn on the first Message anyone sends it."
+        : `Its Reply ${goes.one} ${goes.where}. ${lists}`,
     ].join("\n");
   }
   return [
@@ -2311,7 +2225,7 @@ const workspaceCommand = Command.make("workspace").pipe(
 );
 
 export const threadCommands = [
-  newCommand,
+  createCommand,
   listCommand,
   showCommand,
   renameCommand,
@@ -2327,7 +2241,6 @@ export const threadCommands = [
   peekCommand,
   budgetCommand,
   rolesCommand,
-  delegateCommand,
   requestsCommand,
   workspaceCommand,
   answerCommand,

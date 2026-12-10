@@ -18,6 +18,7 @@ import { makeHarnessRegistry } from "../src/harness/HarnessRegistry.ts";
 import { NAME_PATTERN } from "../src/threads/vocabulary.ts";
 import { makeWorld } from "./world.ts";
 import { rejected } from "./harness.ts";
+import { createdThread, flatCreate } from "./createFixture.ts";
 
 const decodes = (schema: Schema.Codec<unknown, unknown>, value: unknown) =>
   Schema.decodeUnknownExit(schema)(value)._tag === "Success";
@@ -139,8 +140,10 @@ const setup = Effect.gen(function* () {
     drivers: ({ pi }) => ({ fake: pi.driver }),
   });
   const alpha = world.dir("alpha");
-  const create = (payload: Record<string, unknown>) =>
-    world.dispatch("thread.create", { cwd: alpha, ...payload });
+  const create = (payload: { readonly harness?: string; readonly name?: string }) =>
+    world
+      .dispatch("thread.create", flatCreate({ cwd: alpha, ...payload }))
+      .pipe(Effect.map(createdThread));
   const list = world.query("thread.list", { all: true });
   return {
     fixture: { alpha, configDir: world.configDir },
@@ -158,9 +161,9 @@ describe("a harness only the registry knows", () => {
       const { fake, dispatch, drain, create, list } = yield* setup;
 
       const thread = (yield* create({ harness: "fake" })) as { id: string; name: string };
-      expect(thread).toMatchObject({ name: "fake-1", harness: "fake" });
+      expect(thread).toMatchObject({ name: "general-1", harness: "fake" });
       expect(yield* list).toMatchObject({
-        threads: [{ name: "fake-1", harness: "fake" }],
+        threads: [{ name: "general-1", harness: "fake" }],
       });
 
       const sent = yield* dispatch("message.send", { body: "Say hello." }, thread.id);

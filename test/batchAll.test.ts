@@ -7,7 +7,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
-import { startedBatch, type DelegateFixture, piTurn, setupDelegate } from "./delegateFixture.ts";
+import { startedBatch, type CreateFixture, piTurn, setupCreate } from "./createFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { crashImage, tempStateDir } from "./harness.ts";
 
@@ -23,7 +23,7 @@ const fields = (text: string, key: string) =>
     .map((line) => line.slice(key.length + 2));
 
 /** A pi Thread with a live process and adapter, idle after its first turn. */
-const agent = (fixture: DelegateFixture, name: string) =>
+const agent = (fixture: CreateFixture, name: string) =>
   Effect.gen(function* () {
     const thread = (yield* fixture.world.verbs.human.create({
       where: { project: "alpha" },
@@ -37,7 +37,7 @@ const agent = (fixture: DelegateFixture, name: string) =>
 type Agent = Effect.Success<ReturnType<typeof agent>>;
 
 /** A child's fake pi process once its Request reached it. */
-const childProcess = (fixture: DelegateFixture, name: string) =>
+const childProcess = (fixture: CreateFixture, name: string) =>
   Effect.gen(function* () {
     const child = yield* fixture.regent.show(name);
     const process = yield* fixture.world.processOf(fixture.world.pi, child.id);
@@ -51,13 +51,13 @@ const childProcess = (fixture: DelegateFixture, name: string) =>
  * gets its Request. Returns the reply, each child's process, and each Request id.
  */
 const fanOut = (
-  fixture: DelegateFixture,
+  fixture: CreateFixture,
   parent: Agent,
   names: ReadonlyArray<string>,
   extra: Record<string, unknown> = {},
 ) =>
   Effect.gen(function* () {
-    const reply = yield* parent.link.delegate({
+    const reply = yield* parent.link.create({
       targets: names.map((name) => ({ task: `Task ${name}.`, name })),
       ...extra,
     });
@@ -73,7 +73,7 @@ const fanOut = (
 
 /** Drains, then checks that `count` endings from children wait in the Thread's inbox, undelivered. */
 const endingsWaiting = (
-  fixture: DelegateFixture,
+  fixture: CreateFixture,
   threadId: string,
   count: number,
   options: { readonly held?: number } = {},
@@ -94,7 +94,7 @@ const since = (process: FakeProcess, from: number) => process.prompts.slice(from
 describe("the all wake policy", () => {
   it.effect("is the default for several targets, and says so in next", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const { reply } = yield* fanOut(fixture, lead, ["a", "b", "c"]);
       expect(fields(reply.text, "wake")).toEqual(["all"]);
@@ -104,7 +104,7 @@ describe("the all wake policy", () => {
 
   it.effect("delivers nothing until the last Request ends, then one prompt with every ending", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({ config: "wake_budget = 1\n" });
+      const fixture = yield* setupCreate({ config: "wake_budget = 1\n" });
       const lead = yield* agent(fixture, "lead");
       const { batchId, children, requestIds } = yield* fanOut(fixture, lead, ["a", "b", "c"]);
       const [a, b, c] = children as [FakeProcess, FakeProcess, FakeProcess];
@@ -144,7 +144,7 @@ describe("the all wake policy", () => {
     "holds endings across a Message, a question, and another batch waking the requester",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate();
+        const fixture = yield* setupCreate();
         const lead = yield* agent(fixture, "lead");
         const { batchId, children } = yield* fanOut(fixture, lead, ["a", "b"]);
         const [a, b] = children as [FakeProcess, FakeProcess];
@@ -182,7 +182,7 @@ describe("the all wake policy", () => {
 
         // Another batch, under each, whose Reply wakes the lead.
         const other = yield* fanOut(fixture, lead, ["x", "y"], { wake: "each" });
-        yield* lead.process.endTurn("completed", "Answered and delegated.");
+        yield* lead.process.endTurn("completed", "Answered and spawned.");
         yield* lead.process.handled;
         yield* piTurn(other.children[0]!, "Result X.");
         const fromX = yield* next;
@@ -204,7 +204,7 @@ describe("the all wake policy", () => {
 
   it.effect("steers the whole batch into a running turn", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const { batchId, children } = yield* fanOut(fixture, lead, ["a", "b"]);
       yield* piTurn(children[0]!, "Result A.");
@@ -229,7 +229,7 @@ describe("the all wake policy", () => {
     Effect.gen(function* () {
       // Each steer is read at once and then waits for `releaseSteer`, holding back the lead's
       // effects, the endings delivery among them.
-      const fixture = yield* setupDelegate({ pi: { echoSteersEarly: true } });
+      const fixture = yield* setupCreate({ pi: { echoSteersEarly: true } });
       const lead = yield* agent(fixture, "lead");
       const { batchId, children } = yield* fanOut(fixture, lead, ["a", "b"]);
       const [a, b] = children as [FakeProcess, FakeProcess];
@@ -275,7 +275,7 @@ describe("the all wake policy", () => {
 
   it.effect("two endings committing together deliver the batch once", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const { children } = yield* fanOut(fixture, lead, ["a", "b", "c"]);
       const before = lead.process.prompts.length;
@@ -298,7 +298,7 @@ describe("the all wake policy", () => {
     Effect.gen(function* () {
       // Each steer is read at once and then waits for `releaseSteer`, holding back the effects
       // of the Thread it went to: here, b's Reply on its way to the lead.
-      const fixture = yield* setupDelegate({ pi: { echoSteersEarly: true } });
+      const fixture = yield* setupCreate({ pi: { echoSteersEarly: true } });
       const lead = yield* agent(fixture, "lead");
       const { batchId, children } = yield* fanOut(fixture, lead, ["a", "b"]);
       const [a, b] = children as [FakeProcess, FakeProcess];
@@ -343,7 +343,7 @@ describe("the all wake policy", () => {
 
   it.effect("a cancel racing a Reply delivers the batch once", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const { children, requestIds } = yield* fanOut(fixture, lead, ["a", "b"]);
       const before = lead.process.prompts.length;
@@ -370,7 +370,7 @@ describe("the all wake policy", () => {
 describe("endings of an all batch from elsewhere", () => {
   it.effect("the requester's own cancel counts, and is left out of the prompt", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const { batchId, children, requestIds } = yield* fanOut(fixture, lead, ["a", "b"]);
       const before = lead.process.prompts.length;
@@ -391,7 +391,7 @@ describe("endings of an all batch from elsewhere", () => {
 
   it.effect("a batch ended entirely by the requester's own cancels delivers nothing", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const { requestIds } = yield* fanOut(fixture, lead, ["a", "b"]);
       const before = lead.process.prompts.length;
@@ -406,7 +406,7 @@ describe("endings of an all batch from elsewhere", () => {
 
   it.effect("a batch cancel by its requester ends it in one command, delivering only Replies", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const whole = yield* fanOut(fixture, lead, ["a", "b"]);
       const before = lead.process.prompts.length;
@@ -435,9 +435,9 @@ describe("endings of an all batch from elsewhere", () => {
 
   it.effect("the human's stop and an ancestor's stop are delivered as cancelled, naming who", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const top = yield* agent(fixture, "top");
-      const reply = yield* top.link.delegate({ task: "Lead the work.", name: "lead" });
+      const reply = yield* top.link.create({ task: "Lead the work.", name: "lead" });
       expect(reply.isError).toBe(false);
       const leadProcess = yield* childProcess(fixture, "lead");
       const leadLink = yield* fixture.world.linkOf(leadProcess);
@@ -449,7 +449,7 @@ describe("endings of an all batch from elsewhere", () => {
       yield* leadProcess.startTurn;
       yield* leadProcess.handled;
       const { batchId, children, requestIds } = yield* fanOut(fixture, lead, ["a", "b", "c"]);
-      yield* leadProcess.endTurn("completed", "Delegated.");
+      yield* leadProcess.endTurn("completed", "Spawned.");
       yield* leadProcess.handled;
       const before = leadProcess.prompts.length;
 
@@ -481,7 +481,7 @@ describe("endings of an all batch from elsewhere", () => {
 
   it.effect("the crash-loop cap fails a Request, held with the rest", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const { batchId, children } = yield* fanOut(fixture, lead, ["a", "worker"]);
       const before = lead.process.prompts.length;
@@ -525,7 +525,7 @@ describe("endings of an all batch from elsewhere", () => {
     "a stop of the requester ends the batch in one command; the user's next word delivers it",
     () =>
       Effect.gen(function* () {
-        const fixture = yield* setupDelegate();
+        const fixture = yield* setupCreate();
         const lead = yield* agent(fixture, "lead");
         const { batchId, children } = yield* fanOut(fixture, lead, ["a", "b", "c"]);
         const before = lead.process.prompts.length;
@@ -553,7 +553,7 @@ describe("endings of an all batch from elsewhere", () => {
 
   it.effect("an archived requester never gets the held endings", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const lead = yield* agent(fixture, "lead");
       const { requestIds } = yield* fanOut(fixture, lead, ["a", "b"]);
       const a = fixture.world.pi.processes.find(
@@ -575,12 +575,12 @@ describe("endings of an all batch from elsewhere", () => {
 describe("the human's all batch", () => {
   it.effect("gives one message-to-human item, once the batch completes, with every ending", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const result = startedBatch(
-        (yield* fixture.world.verbs.human.delegate({
+        yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           targets: [{ task: "Task A." }, { task: "Task B." }, { task: "Task C." }],
-        })).delegated,
+        }),
       );
       expect(result.wake).toBe("all");
       const processes = yield* Effect.forEach(result.children, (child) =>
@@ -617,12 +617,12 @@ describe("the human's all batch", () => {
   );
   it.effect("leaves out the children the human stopped, and says so", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const result = startedBatch(
-        (yield* fixture.world.verbs.human.delegate({
+        yield* fixture.world.verbs.human.create({
           where: { project: "alpha" },
           targets: [{ task: "Task A." }, { task: "Task B." }],
-        })).delegated,
+        }),
       );
       const processes = yield* Effect.forEach(result.children, (child) =>
         childProcess(fixture, child.thread.name),
@@ -640,18 +640,18 @@ describe("the human's all batch", () => {
 });
 
 describe("an all batch across a daemon crash", () => {
-  /** Boots a delegate fixture on `dirs` in `scope`, for a crash to end. */
+  /** Boots a create fixture on `dirs` in `scope`, for a crash to end. */
   const crashable = Effect.gen(function* () {
     const dirs = { root: yield* tempStateDir, stateDir: yield* tempStateDir };
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
-    const first = yield* setupDelegate({
+    const first = yield* setupCreate({
       ...dirs,
     }).pipe(Scope.provide(scope));
     const crash = Effect.gen(function* () {
       const image = yield* crashImage(dirs.stateDir);
       yield* Scope.close(scope, Exit.void);
       yield* image.restore;
-      return yield* setupDelegate({
+      return yield* setupCreate({
         ...dirs,
       });
     });
@@ -659,7 +659,7 @@ describe("an all batch across a daemon crash", () => {
   });
 
   /** Drains, then the latest process of a Thread on `fixture`'s fake pi, checked to have `count` prompts or more. */
-  const latest = (fixture: DelegateFixture, threadId: string, count: number) =>
+  const latest = (fixture: CreateFixture, threadId: string, count: number) =>
     Effect.gen(function* () {
       yield* fixture.world.drain();
       const process = fixture.world.pi.processes.findLast((p) => p.spec.threadId === threadId);

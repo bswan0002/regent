@@ -1,5 +1,5 @@
 /**
- * The Thread commands, `regent tui`, `regent delegate` with several targets, and the user's attention
+ * The Thread commands, `regent tui`, `regent create` with several targets, and the user's attention
  * and inbox, run in-process against a world's daemon (`cliInProcess.ts`). They spawn nothing.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Writes real --targets files for the CLI to read.
@@ -21,28 +21,28 @@ describe("regent Thread commands", () => {
       const cwd = world.dir("demo/sub");
       const at = { cwd };
 
-      const created = yield* json(["new"], at);
-      expect(created).toMatchObject({ project: "demo", name: "claude-1", model: "opus" });
+      const { thread: created } = yield* json(["create"], at);
+      expect(created).toMatchObject({ project: "demo", name: "general-1", model: "opus" });
       expect(yield* json(["list"], at)).toMatchObject({
         project: "demo",
         threads: [{ id: created.id }],
         problems: [],
       });
-      expect(yield* json(["show", "claude-1"], at)).toMatchObject({ id: created.id, lease: null });
-      expect(yield* json(["budget", "claude-1"], at)).toEqual({
-        thread: "demo:claude-1",
+      expect(yield* json(["show", "general-1"], at)).toMatchObject({ id: created.id, lease: null });
+      expect(yield* json(["budget", "general-1"], at)).toEqual({
+        thread: "demo:general-1",
         threadId: created.id,
         left: 20,
         budget: 20,
         held: 0,
       });
-      expect(yield* json(["budget", "claude-1", "--reset"], at)).toEqual({
-        thread: "demo:claude-1",
+      expect(yield* json(["budget", "general-1", "--reset"], at)).toEqual({
+        thread: "demo:general-1",
         threadId: created.id,
         left: 20,
         released: 0,
       });
-      expect(yield* json(["rename", "demo:claude-1", "lead"], at)).toMatchObject({
+      expect(yield* json(["rename", "demo:general-1", "lead"], at)).toMatchObject({
         id: created.id,
         name: "lead",
       });
@@ -68,11 +68,11 @@ describe("regent and a Thread's effort (#808)", () => {
       const line = (text: string, prefix: string) =>
         text.split("\n").find((each) => each.startsWith(prefix));
 
-      const plain = yield* run(["new", "--name", "plain"], at);
+      const plain = yield* run(["create", "--name", "plain"], at);
       expect(plain.stdout).toContain("claude, model opus, permission mode auto.");
       expect(line((yield* run(["show", "plain"], at)).stdout, "  effort")).toBeUndefined();
 
-      const deep = yield* run(["new", "--name", "deep", "--effort", "high"], at);
+      const deep = yield* run(["create", "--name", "deep", "--effort", "high"], at);
       expect(deep.stdout).toContain("claude, model opus, effort high, permission mode auto.");
       expect(line((yield* run(["show", "deep"], at)).stdout, "  effort")).toBe(
         "  effort           high",
@@ -91,7 +91,7 @@ describe("regent and a Thread's effort (#808)", () => {
         code: 1,
         stderr: "regent: Pass --effort or --clear-effort, not both.\n",
       });
-      expect((yield* run(["new", "--effort", "hgih"], at)).stderr).toBe(
+      expect((yield* run(["create", "--effort", "hgih"], at)).stderr).toBe(
         'regent: The claude harness takes effort low, medium, high, xhigh, or max, not "hgih".\n',
       );
     }).pipe(Effect.scoped),
@@ -104,7 +104,7 @@ describe("regent exit codes", () => {
       const world = yield* makeWorld({ projects: { demo: OPUS } });
       const { run, json } = makeCli(world);
       const at = { cwd: world.dir("demo") };
-      const created = yield* json(["new", "--name", "busy", "Start."], at);
+      const { thread: created } = yield* json(["create", "--name", "busy", "Start."], at);
       // Claude's fake process starts a turn on its prompt, and the turn runs until told to end.
       const process = yield* world.processOf(world.claude, created.id);
       expect(process.prompts).toHaveLength(1);
@@ -168,7 +168,7 @@ describe("regent outside every project's directories", () => {
         const runsIn = NodeFS.realpathSync(scratch);
         const env = { HOME: home };
 
-        const created = yield* run(["new", "--name", "scratch", "--model", "opus"], {
+        const created = yield* run(["create", "--name", "scratch", "--model", "opus"], {
           env,
           cwd: scratch,
         });
@@ -215,8 +215,8 @@ describe("regent tui", () => {
             }),
           );
         const demo = world.dir("demo");
-        yield* json(["new", "--name", "ours"], { cwd: demo });
-        yield* json(["new", "--name", "theirs", "--project", "other"], { cwd: demo });
+        yield* json(["create", "--name", "ours"], { cwd: demo });
+        yield* json(["create", "--name", "theirs", "--project", "other"], { cwd: demo });
 
         expect(yield* shown([], demo)).toEqual({ project: "demo", threads: ["demo:ours"] });
         expect(yield* shown(["--project", "other"], demo)).toEqual({
@@ -245,15 +245,15 @@ describe("regent tui", () => {
   );
 });
 
-describe("regent delegate with several targets", () => {
-  /** A project, and `regent delegate ... --json` in it, expected to fail: its message. */
-  const delegateProject = Effect.gen(function* () {
+describe("regent create with several targets", () => {
+  /** A project, and `regent create ... --json` in it, expected to fail: its message. */
+  const createProject = Effect.gen(function* () {
     const world = yield* makeWorld({ projects: { demo: OPUS } });
     const { run } = makeCli(world);
     const cwd = world.dir("demo");
     const fail = (args: ReadonlyArray<string>, stdin?: string) =>
       Effect.map(
-        run(["delegate", ...args, "--json"], {
+        run(["create", ...args, "--json"], {
           cwd,
           ...(stdin === undefined ? {} : { stdin }),
         }),
@@ -267,8 +267,7 @@ describe("regent delegate with several targets", () => {
 
   it.effect("checks the tasks and a --targets file before it asks the daemon", () =>
     Effect.gen(function* () {
-      const { root, fail } = yield* delegateProject;
-      expect(yield* fail([])).toBe("Give a task, or --targets.");
+      const { root, fail } = yield* createProject;
       const bad = NodePath.join(root, "bad.json");
       NodeFS.writeFileSync(bad, "[{");
       expect(yield* fail(["--targets", bad])).toContain(`--targets ${bad} is not JSON`);
@@ -303,7 +302,7 @@ describe("regent delegate with several targets", () => {
   // The daemon names the target that fails a check, so each task reached it as a target.
   it.effect("sends several tasks, or a --targets file, to the daemon as targets", () =>
     Effect.gen(function* () {
-      const { root, fail } = yield* delegateProject;
+      const { root, fail } = yield* createProject;
       expect(yield* fail(["--name", "x", "One.", "Two."])).toBe(
         "name names one child. Give each target its own name instead.",
       );
@@ -323,15 +322,17 @@ describe("regent delegate with several targets", () => {
 });
 
 describe("regent text given as -", () => {
-  it.effect("reads a Message from stdin, in full, for new and send", () =>
+  it.effect("reads a task or a Message from stdin, in full, for create and send", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { demo: OPUS } });
       const { json } = makeCli(world);
       const at = { cwd: world.dir("demo") };
-      const first = yield* json(["new", "--name", "first", "-"], { ...at, stdin: "a\nb" });
-      expect((yield* world.processOf(world.claude, first.id)).prompts).toEqual(["a\nb"]);
+      const first = yield* json(["create", "--name", "first", "-"], { ...at, stdin: "a\nb" });
+      const prompts = (yield* world.processOf(world.claude, first.thread.id)).prompts;
+      expect(prompts).toHaveLength(1);
+      expect(prompts[0]).toContain("a\nb");
 
-      const idle = yield* json(["new", "--name", "idle"], at);
+      const { thread: idle } = yield* json(["create", "--name", "idle"], at);
       yield* json(["send", "idle", "-"], { ...at, stdin: "c\n\nd\n" });
       expect((yield* world.processOf(world.claude, idle.id)).prompts).toEqual(["c\n\nd\n"]);
     }).pipe(Effect.scoped),
@@ -348,22 +349,22 @@ describe("regent text given as -", () => {
         stderr: `regent: ${what} is -, which reads it from stdin, but stdin is empty.\n`,
       });
       expect(yield* run(["send", "nobody", "-"], at)).toEqual(refused("The Message"));
-      expect(yield* run(["new", "-"], { ...at, stdin: " \n" })).toEqual(refused("The Message"));
+      expect(yield* run(["create", "-"], { ...at, stdin: " \n" })).toEqual(refused("The task"));
       expect(yield* run(["answer", "q-1", "-"], at)).toEqual(refused("The answer"));
-      expect(yield* run(["delegate", "-"], at)).toEqual(refused("The task"));
+      expect(yield* run(["create", "-"], at)).toEqual(refused("The task"));
       expect((yield* json(["list"], at)).threads).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
-  it.effect("delegates a single task read from stdin", () =>
+  it.effect("creates with a single task read from stdin", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { demo: OPUS } });
       const { json } = makeCli(world);
-      const delegated = yield* json(["delegate", "-"], {
+      const created = yield* json(["create", "-"], {
         cwd: world.dir("demo"),
         stdin: "Fix it.\n\n- one\n- two",
       });
-      const process = yield* world.processOf(world.claude, delegated.thread.id);
+      const process = yield* world.processOf(world.claude, created.thread.id);
       expect(process.prompts).toHaveLength(1);
       expect(process.prompts[0]).toContain("Fix it.\n\n- one\n- two");
     }).pipe(Effect.scoped),

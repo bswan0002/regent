@@ -228,7 +228,7 @@ export interface CommandHandler {
    * Reads read models, the clock, and config only. It runs inside the command's write
    * transaction, holding up every Thread's commands, so it awaits nothing but SQL and never
    * dispatches (that would deadlock on the writer). One exception reads more: an isolated
-   * delegate plans its workspace with quick synchronous git reads (`workspaces/providers.ts`
+   * create plans its workspace with quick synchronous git reads (`workspaces/providers.ts`
    * `planWorkspace`), which block the event loop anyway, so its branch and base are fixed at
    * commit. `thread.rename` goes further, renaming a workspace branch with a quick `git branch -m`
    * per repo (#780), last, so the name it records is the branch's, and a refusal leaves both

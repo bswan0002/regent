@@ -52,7 +52,7 @@ export const GENERAL_ROLE = "general";
 export const Isolation = Schema.Literals(["shared", "isolated"]);
 export type Isolation = typeof Isolation.Type;
 
-/** The fields a role may let a delegate override (`overridable`). */
+/** The fields a role may let an agent's create override (`overridable`). */
 const OVERRIDABLE_FIELDS = [
   "harness",
   "model",
@@ -60,6 +60,7 @@ const OVERRIDABLE_FIELDS = [
   "permission_mode",
   "isolation",
   "layout",
+  "attach",
 ] as const;
 export type OverridableField = (typeof OVERRIDABLE_FIELDS)[number];
 
@@ -79,10 +80,12 @@ const RoleFile = Schema.Struct({
   instructions: Schema.optionalKey(Schema.String),
   overridable: Schema.optionalKey(Schema.Array(Schema.Literals(OVERRIDABLE_FIELDS))),
   /**
-   * Who receives a delegate's Reply when the delegate does not say (#771): any of parent, creator,
-   * and human, or none. A delegate's own `reply` beats it, whatever `overridable` lists.
+   * Who receives a create's Reply when the create does not say (#771): any of parent, creator,
+   * and human, or none. A create's own `reply` beats it, whatever `overridable` lists.
    */
   reply: Schema.optionalKey(Schema.Array(ReplyTo)),
+  /** Whether a create opens the new Thread's TUI through its layout (#830). Defaults to false. */
+  attach: Schema.optionalKey(Schema.Boolean),
   /** Harness-specific: checked against the harness's `roleLaunch` Schema. */
   launch: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   /** Read entry by entry, and event by event across layers, by `../hooks/hookConfig.ts`. */
@@ -144,6 +147,8 @@ export interface ResolvedRole {
   readonly launch: Readonly<Record<string, unknown>>;
   /** The role's `reply`, or undefined when it sets none (#771). */
   readonly reply: ReadonlyArray<ReplyTo> | undefined;
+  /** Whether the Thread is attached at creation: the override, else the role's, else false (#830). */
+  readonly attach: boolean;
 }
 
 /**
@@ -171,6 +176,7 @@ export interface RoleOverrides {
   readonly permissionMode?: PermissionMode | undefined;
   readonly isolation?: Isolation | undefined;
   readonly layout?: string | undefined;
+  readonly attach?: boolean | undefined;
 }
 
 const OVERRIDE_FIELD: Record<keyof RoleOverrides, OverridableField> = {
@@ -180,6 +186,7 @@ const OVERRIDE_FIELD: Record<keyof RoleOverrides, OverridableField> = {
   permissionMode: "permission_mode",
   isolation: "isolation",
   layout: "layout",
+  attach: "attach",
 };
 
 export interface RoleContext {
@@ -234,7 +241,7 @@ export const globalRoleNames = (configDir: string): Array<string> => {
  * Why `born` is gone (#208). A role that still sets it gets this, not an unknown-key error.
  */
 const BORN_RETIRED =
-  "Regent no longer runs a Claude Thread's first turn in a hidden TUI: on Claude Code 2.1.334, a session's tools follow the process that runs each turn, so that TUI gave its headless turns nothing. Every Thread is born headless, or in its TUI when it is attached before its first turn (`regent new --attach`, or a `pre-start` hook that attaches).";
+  "Regent no longer runs a Claude Thread's first turn in a hidden TUI: on Claude Code 2.1.334, a session's tools follow the process that runs each turn, so that TUI gave its headless turns nothing. Every Thread is born headless, or in its TUI when it is attached before its first turn (`regent create --attach`, or a `pre-start` hook that attaches).";
 
 /** The problem with a layer that still sets `born`, at the key that sets it, if it does. */
 const retiredBorn = (fields: unknown): { key: string; problem: string } | undefined => {
@@ -388,7 +395,7 @@ const loadRole = (context: RoleContext, name: string): Merged | RoleProblem | un
   return merged;
 };
 
-/** The role a delegate starts from when it names none. */
+/** The role a create starts from when it names none. */
 const defaultRoleName = (project: Config.Project | undefined): string =>
   project?.defaultRole ?? GENERAL_ROLE;
 
@@ -429,7 +436,7 @@ export const listRoles = (context: RoleContext): RoleList => {
       file: project.file,
       key: "default_role",
       problem: disabled
-        ? `names role "${defaultRole}", which is disabled, so delegates that name no role are refused.`
+        ? `names role "${defaultRole}", which is disabled, so creates that name no role are refused.`
         : `names role "${defaultRole}", which no role file or [roles.${defaultRole}] table defines.`,
     });
   }
@@ -601,6 +608,7 @@ export const resolveRole = (
       instructions,
       launch: value<Record<string, unknown>>("launch") ?? {},
       reply: value<ReadonlyArray<ReplyTo>>("reply"),
+      attach: overrides.attach ?? value<boolean>("attach") ?? false,
     },
   };
 };

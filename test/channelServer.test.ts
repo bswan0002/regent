@@ -77,7 +77,7 @@ describe("the Claude channel server", () => {
       expect(tools.map((tool) => [tool.name, tool._meta])).toEqual([
         ["regent_send", { "anthropic/alwaysLoad": true }],
         ["regent_threads", { "anthropic/alwaysLoad": true }],
-        ["regent_delegate", { "anthropic/alwaysLoad": true }],
+        ["regent_create", { "anthropic/alwaysLoad": true }],
         ["regent_roles", { "anthropic/alwaysLoad": true }],
         ["regent_request", { "anthropic/alwaysLoad": true }],
         ["regent_ask", { "anthropic/alwaysLoad": true }],
@@ -214,7 +214,7 @@ describe("the Claude plugin from Claude Code's cache copy", () => {
       expect(tools.map((tool) => tool.name)).toEqual([
         "regent_send",
         "regent_threads",
-        "regent_delegate",
+        "regent_create",
         "regent_roles",
         "regent_request",
         "regent_ask",

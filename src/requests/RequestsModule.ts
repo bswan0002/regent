@@ -2,7 +2,7 @@
  * Requests (#48): the record of every Request, how a Request and its ending reach their Threads,
  * and the queries behind `regent_request` and `regent requests`.
  *
- * A Request opens in the command that creates it (`thread.delegate`), which enqueues an effect;
+ * A Request opens in the command that creates it (`thread.create`), which enqueues an effect;
  * the effect asks the responder's Thread to queue it (`request.deliver`, under that Thread's
  * lock), so a daemon restart between the two only delays it: the replay-safe effect is requeued.
  * Its ending goes back the same way to a requester Thread, as a Message that never spends the
@@ -646,7 +646,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           }
           const reason = payload.reason.trim();
           if (reason === "") return yield* reject("regent_fail needs a `reason`: why you can't.");
-          // A Thread serves at most one Request: every delegate creates a new child.
+          // A Thread serves at most one Request: every create makes a new Thread.
           const request = (yield* servedRequests(sql, threadId))[0];
           if (request === undefined) return yield* reject("You aren't serving a Request.");
           const outgoing = yield* openOutgoing(sql, threadId);

@@ -896,7 +896,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
           `;
     const batchOf = new Map(batches.map((batch) => [batch.batch_id, batch] as const));
     const project = recipient?.project ?? "";
-    // A delegate whose Reply goes elsewhere than its requester names where (#771).
+    // A Request whose Reply goes elsewhere than its requester names where (#771).
     const elsewhere = requests.filter((request) => {
       const recipients = recipientsOf(request);
       return !(recipients.length === 1 && recipients[0] === request.requester);

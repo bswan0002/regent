@@ -15,14 +15,14 @@ USAGE
 
 ${globals}
 SUBCOMMANDS
-  new       Create a Thread. \`regent show <id>\` reads it; <b> stays text.
+  create    Create a Thread. \`regent show <id>\` reads it; <b> stays text.
   daemon    Inspect the daemon.
 `,
-  new: `DESCRIPTION
+  create: `DESCRIPTION
   Create a Thread. \`regent show <id>\` reads it; <b> stays text.
 
 USAGE
-  regent new [flags] [<message>]
+  regent create [flags] [<message>]
 
 ARGUMENTS
   message string    A first Message. (optional)
@@ -56,9 +56,9 @@ const render = () => renderReference(async (path) => HELP[path.join(" ")]!);
 describe("CLI reference", () => {
   it("writes a page per top-level command, an index, and the sidebar", async () => {
     const pages = await render();
-    expect([...pages.keys()]).toEqual(["index.md", "new.md", "daemon.md", "sidebar.json"]);
+    expect([...pages.keys()]).toEqual(["index.md", "create.md", "daemon.md", "sidebar.json"]);
     expect(JSON.parse(pages.get("sidebar.json")!)).toEqual([
-      { text: "new", link: "/reference/cli/new" },
+      { text: "create", link: "/reference/cli/create" },
       { text: "daemon", link: "/reference/cli/daemon" },
     ]);
   });
@@ -72,7 +72,7 @@ describe("CLI reference", () => {
   });
 
   it("keeps each flag's and argument's choices and optionality", async () => {
-    const page = (await render()).get("new.md")!;
+    const page = (await render()).get("create.md")!;
     expect(page).toContain(
       "| `--harness` | `claude \\| pi \\| codex` | Harness. Defaults to claude. |",
     );
@@ -81,17 +81,17 @@ describe("CLI reference", () => {
   });
 
   it("escapes angle brackets outside code so VitePress keeps them as text", async () => {
-    const page = (await render()).get("new.md")!;
+    const page = (await render()).get("create.md")!;
     expect(page).toContain("`regent show <id>` reads it; &lt;b&gt; stays text.");
   });
 
   it("refuses a command whose global flags differ from the root's", async () => {
     await expect(
       renderReference(async (path) =>
-        path.join(" ") === "new"
-          ? HELP.new!.replace("--help, -h", "--help")
+        path.join(" ") === "create"
+          ? HELP.create!.replace("--help, -h", "--help")
           : HELP[path.join(" ")]!,
       ),
-    ).rejects.toThrow("`regent new --help` lists different global flags");
+    ).rejects.toThrow("`regent create --help` lists different global flags");
   });
 });

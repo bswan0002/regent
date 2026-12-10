@@ -16,7 +16,7 @@ A bare Thread name means a Thread of the project whose root or repo holds your c
 
 ## Threads outside any project
 
-Run `regent new` or `regent delegate` outside every project, and Regent says the Thread belongs to no project. It runs in that directory for life, and archiving never touches it. Inside a project, you can't opt out.
+Run `regent create` outside every project, and Regent says the Thread belongs to no project. It runs in that directory for life, and archiving never touches it. Inside a project, you can't opt out.
 
 Only global [roles](../reference/glossary.md#role), limits, and [hooks](../reference/glossary.md#hook) apply. A child shares its [parent](../reference/glossary.md#parent)'s directory, and a TUI you [attach](../reference/glossary.md#attach) opens beside your tab.
 
@@ -28,10 +28,10 @@ Regent never recreates a missing directory: the Thread waits for it, with an [at
 
 A Thread gets one of two workspaces:
 
-- **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory for a Thread with no parent, where each sees the other's changes at once. Run from another worktree of the project without `--project`, `regent new` refuses a shared Thread.
+- **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory for a Thread with no parent, where each sees the other's changes at once. Run from another worktree of the project without `--project`, `regent create` refuses a shared Thread.
 - **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's. The branch is the Thread's name, such as `feat/login`. If that branch is taken, both get a suffix such as `-2`. Renaming the Thread renames a branch Regent made that tracks no upstream; `regent show` lists a branch that differs from the name. `--branch` checks out a branch you name instead, including one that already exists. A worktree already on that branch becomes the Thread's workspace.
 
-The Thread's role chooses. `--isolation` on `regent new` or `regent delegate` overrides it, as far as the role allows an agent to. The built-in `general` role shares.
+The Thread's role chooses. `--isolation` on `regent create` overrides it, as far as the role allows an agent to. The built-in `general` role shares.
 
 The project's workspace provider decides how an isolated workspace is made. Set it with `workspace_provider` in the project file, or in a repo's `.regent.toml`:
 
@@ -43,20 +43,20 @@ The project's workspace provider decides how an isolated workspace is made. Set 
 
 ## When a workspace is made and removed
 
-`regent new` and an isolated [delegate](../reference/glossary.md#delegate) return once the workspace exists. If it can't be made, they fail. In a [batch](../reference/glossary.md#batch), only that task fails.
+`regent create` returns once an isolated workspace exists. If it can't be made, they fail. In a [batch](../reference/glossary.md#batch), only that task fails.
 
 Archiving a Thread removes its isolated workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an [attention item](./attention-and-inbox.md). Removing a workspace deletes its branch in each repo where the branch is merged, whoever made it.
 
 ## What you can do
 
-| To                                     | Run                                                 |
-| -------------------------------------- | --------------------------------------------------- |
-| Act on a Thread from anywhere          | `regent <command> <project>:<name>`                 |
-| Rename a project and move its Threads  | `regent project rename <name> <new-name>`           |
-| Remove a project once it's archived    | `regent project rm <name>`                          |
-| Give a child its own workspace         | `regent delegate --isolation isolated <task>`       |
-| Work on a branch that already exists   | `regent new --isolation isolated --branch <branch>` |
-| Remove a workspace that archiving kept | `regent workspace rm <thread>`                      |
-| Remove it even with unsaved work       | `regent workspace rm <thread> --force`              |
+| To                                     | Run                                                    |
+| -------------------------------------- | ------------------------------------------------------ |
+| Act on a Thread from anywhere          | `regent <command> <project>:<name>`                    |
+| Rename a project and move its Threads  | `regent project rename <name> <new-name>`              |
+| Remove a project once it's archived    | `regent project rm <name>`                             |
+| Give a Thread its own workspace        | `regent create --isolation isolated <task>`            |
+| Work on a branch that already exists   | `regent create --isolation isolated --branch <branch>` |
+| Remove a workspace that archiving kept | `regent workspace rm <thread>`                         |
+| Remove it even with unsaved work       | `regent workspace rm <thread> --force`                 |
 
 `--force` deletes uncommitted files for good, and keeps the branch.

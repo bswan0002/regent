@@ -9,7 +9,7 @@
  * project's own `t3.json` and gates them on approval; regent deviates (ADR-0011).
  *
  * Read on every use, like the rest of the config. A problem here refuses only what needs the
- * workspace settings (an isolated delegate), not the project.
+ * workspace settings (an isolated Thread), not the project.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Config is read synchronously on every use by plain functions, outside Effect.
 import * as NodeFS from "node:fs";

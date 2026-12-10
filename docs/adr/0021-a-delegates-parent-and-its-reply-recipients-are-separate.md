@@ -1,5 +1,7 @@
 # A delegate's parent and its Reply's recipients are set apart
 
+Amended by ADR-0023: `regent new` and `regent delegate` are now one command, `regent create` (`regent_create` for agents). The parent and Reply rules below stand for it.
+
 Regent does not tell its users how to structure their work: everything is configurable, with defaults that keep the common case short (#771). A delegate used to tie two things together. Its parent was where the child sat in the tree, whose limits it counted against, and also the one party that got its Reply. #761 added `parent: "human"` so an agent could send a child's Reply to the user, at the cost of giving the child no parent and putting a special word where a Thread name goes.
 
 So a delegate sets them separately:

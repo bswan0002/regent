@@ -12,7 +12,7 @@ import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { processHookRunner } from "../src/hooks/HookRunner.ts";
-import { setupDelegate } from "./delegateFixture.ts";
+import { setupCreate } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
 import { scrubRegentEnv } from "./testEnv.ts";
 
@@ -139,14 +139,14 @@ describe.runIf(INNER)("the test setup, in a run started with a live Thread's var
           'echo "$REGENT_WORKSPACE_SUGGESTED_PATH"',
         ].join("\n"),
       );
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         git: true,
         project: `workspace_provider = "command"\n[workspace]\ncreate = "sh ${create}"\nremove = "true"\n`,
         config: `[hooks.post-create]\nprobe = [${node}, ${JSON.stringify(probe)}, ${JSON.stringify(hookLog)}]\n`,
         hookRunner: processHookRunner,
       });
 
-      const started = yield* fixture.world.dispatch("thread.delegate", {
+      const started = yield* fixture.world.dispatch("thread.create", {
         project: "alpha",
         task: "Work in your own checkout.",
         isolation: "isolated",

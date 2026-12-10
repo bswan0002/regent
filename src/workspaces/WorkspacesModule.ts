@@ -5,16 +5,16 @@
  *
  * Workspace commands and git runs are serialized per project root with a 10-minute timeout, as
  * t3code's `TaskFolders` serializes layout commands (`layoutLocks`, `LAYOUT_COMMAND_TIMEOUT_MS`,
- * `apps/server/src/workspace/TaskFolders.ts`, commit 73c1866), so concurrent delegates never race
+ * `apps/server/src/workspace/TaskFolders.ts`, commit 73c1866), so concurrent creates never race
  * in one repo.
  *
  * A Thread whose workspace could not be made, at its birth or on its unarchive (#566), is
  * archived by `workspace.created` through the archive cascade `regent archive` runs
  * (`threads/archive.ts`, #620), in the transaction that records the failure and under the
  * subtree's locks: while its workspace was being made, it could be sent Messages, asked
- * questions, and given children. The delegate Request it was born to serve fails first
+ * questions, and given children. The Request it was born to serve fails first
  * (`failUnstartedRequests`) with the workspace's reason, told to its requester only in an `all`
- * batch, since the requester learns of it from the delegate itself (#149); the cascade ends the
+ * batch, since the requester learns of it from the create itself (#149); the cascade ends the
  * rest as an archive does.
  */
 import * as Effect from "effect/Effect";
@@ -38,6 +38,7 @@ import {
   stream,
 } from "../engine/Module.ts";
 import { isEvent, newEvent } from "../engine/Event.ts";
+import * as Phase from "../attach/phase.ts";
 import { failUnstartedRequests, openIncoming, sendRequest } from "../requests/requests.ts";
 import { isThreadId, parseAddress, qualifiedName } from "../threads/vocabulary.ts";
 import { isArchived, isLive, readThread, type ThreadRow } from "../threads/row.ts";
@@ -326,6 +327,13 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
               return {
                 effects: [cleanupEffect(commandId, { threadId, force: false, explicit: false })],
               };
+            }
+            // An attach waiting for this workspace sends the Requests itself as it hands off, so
+            // the Thread is born in its TUI (#830).
+            const attach = yield* Phase.make(sql).snapshot(threadId);
+            if (attach !== undefined && Phase.awaitsWorkspace(attach)) {
+              yield* stage([ready]);
+              return {};
             }
             const requests = yield* openIncoming(sql, threadId);
             yield* stage([ready]);

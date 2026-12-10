@@ -21,7 +21,7 @@ import { OPENCODE_HARNESS } from "../src/opencode/harness.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
 import { WaitCancel } from "../src/waits/operations.ts";
 import type { WaitRunner } from "../src/waits/WaitRunner.ts";
-import { field, piTurn, setupDelegate, single } from "./delegateFixture.ts";
+import { field, piTurn, setupCreate, single } from "./createFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { makeFakeWaitRunner } from "./fakeWaitRunner.ts";
 import { tempStateDir } from "./harness.ts";
@@ -46,7 +46,7 @@ describe("the regent_wait tool", () => {
 /** Thread `a` in a turn, with its link: the agent that starts waits. */
 const agentInTurn = (config?: string) =>
   Effect.gen(function* () {
-    const fixture = yield* setupDelegate(config === undefined ? {} : { config });
+    const fixture = yield* setupCreate(config === undefined ? {} : { config });
     const { world } = fixture;
     const a = (yield* world.verbs.human.create({ where: { project: "alpha" }, name: "a" })).thread;
     const process = yield* world.wake(world.pi, a.id);
@@ -158,20 +158,19 @@ describe("a wait", () => {
   );
 });
 
-/** The user delegates a task, and the child serving it starts a turn, with its link. */
+/** The user creates a Thread with a task, and the child serving it starts a turn, with its link. */
 const responderInTurn = (config?: string) =>
   Effect.gen(function* () {
-    const fixture = yield* setupDelegate(config === undefined ? {} : { config });
+    const fixture = yield* setupCreate(config === undefined ? {} : { config });
     const { world } = fixture;
-    const delegated = single(
-      (yield* world.verbs.human.delegate({ where: { project: "alpha" }, task: "Land the PR." }))
-        .delegated,
+    const spawned = single(
+      yield* world.verbs.human.create({ where: { project: "alpha" }, task: "Land the PR." }),
     );
-    const process = yield* world.processOf(world.pi, delegated.thread.id);
+    const process = yield* world.processOf(world.pi, spawned.thread.id);
     yield* process.startTurn;
     yield* process.handled;
     const link = yield* world.linkOf(process);
-    return { fixture, world, thread: delegated.thread, requestId: delegated.requestId, link };
+    return { fixture, world, thread: spawned.thread, requestId: spawned.requestId!, link };
   });
 
 /** Starts a wait from the Thread's running turn, and returns its id. */
@@ -341,16 +340,16 @@ describe("a pending wait holds its Thread's Reply", () => {
 
   it.effect("a Thread that answers a question keeps its wait, which still wakes it", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate();
+      const fixture = yield* setupCreate();
       const { world } = fixture;
       const lead = (yield* world.verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
       const leadProcess = yield* world.wake(world.pi, lead.id);
       const leadLink = yield* world.linkOf(leadProcess);
       yield* leadProcess.startTurn;
-      yield* leadLink.delegate({ task: "Fix the login bug.", name: "child" });
+      yield* leadLink.create({ task: "Fix the login bug.", name: "child" });
       const waitId = field((yield* leadLink.wait({ command: ["true"] })).text, "wait_id")!;
-      yield* leadProcess.endTurn("completed", "Delegated, and waiting.");
+      yield* leadProcess.endTurn("completed", "Spawned, and waiting.");
       yield* leadProcess.handled;
       const child = yield* fixture.regent.show("child");
       const childProcess = yield* world.processOf(world.pi, child.id);
@@ -399,9 +398,7 @@ describe("a pending wait holds its Thread's Reply", () => {
 const daemonOn = (dirs: { readonly root: string; readonly stateDir: string }, runner: WaitRunner) =>
   Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope, "sequential");
-    const fixture = yield* setupDelegate({ ...dirs, waitRunner: runner }).pipe(
-      Scope.provide(scope),
-    );
+    const fixture = yield* setupCreate({ ...dirs, waitRunner: runner }).pipe(Scope.provide(scope));
     return { ...fixture, stop: Scope.close(scope, Exit.void) };
   });
 
@@ -702,7 +699,7 @@ describe("a wait's timeout (#715)", () => {
 
   it.effect("ends as lost, killing nothing, when its command never started", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupDelegate({
+      const fixture = yield* setupCreate({
         waitRunner: { ...makeFakeWaitRunner().runner, start: () => Effect.die("no fork") },
       });
       const { world } = fixture;
@@ -941,8 +938,8 @@ describe("a wait's cancel (#716)", () => {
   it.effect("by a cancel of the Request its Thread serves, which stops the Thread", () =>
     Effect.gen(function* () {
       const { world, process, link } = yield* agentInTurn();
-      const delegated = yield* link.delegate({ task: "Land the PR.", name: "child" });
-      const requestId = field(delegated.text, "request_id")!;
+      const spawned = yield* link.create({ task: "Land the PR.", name: "child" });
+      const requestId = field(spawned.text, "request_id")!;
       yield* world.drain();
       const childId = (yield* world.regent.show("child")).id;
       const child = yield* world.processOf(world.pi, childId);
