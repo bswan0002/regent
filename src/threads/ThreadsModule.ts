@@ -2520,7 +2520,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   hooked.filter((hook) => hook.role === role.name).map((hook) => hook.event),
                 ),
               ];
-              return events.length === 0 ? role : { ...role, hooks: events };
+              return events.length === 0 ? role : { ...role, hookEvents: events };
             }),
           } satisfies RoleListResult;
         }),

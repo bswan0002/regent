@@ -502,7 +502,6 @@ describe("Delegate refusals", () => {
     }).pipe(Effect.scoped),
   );
 
-  // #826: the listing is the one place a caller learns what delegating to a role does.
   it.effect("regent_roles lists every field a role sets, and only those", () =>
     Effect.gen(function* () {
       const fixture = yield* setupDelegate({
@@ -518,6 +517,7 @@ describe("Delegate refusals", () => {
             'layout = "split"',
             'reply = ["parent", "human"]',
             'instructions = "Secret child text."',
+            'launch = { env = { TOKEN = "s3cret" } }',
             'overridable = ["model", "effort"]',
             "[hooks]",
             'post-settle = ["true"]',
@@ -533,12 +533,12 @@ describe("Delegate refusals", () => {
         "- plain: Plain. harness yours, isolation shared, overridable: nothing.",
       );
       expect(lines).toContain(
-        "- full: Does it all. harness pi, model big, effort high, permission_mode acceptEdits, isolation isolated, layout split, reply [parent, human], hooks [post-create, post-settle], overridable: model, effort.",
+        "- full: Does it all. harness pi, model big, effort high, permission_mode acceptEdits, isolation isolated, layout split, reply [parent, human], launch [env], hooks [post-create, post-settle], overridable: model, effort.",
       );
       expect(lines).toContain(
         "- silent: Replies to nobody. harness yours, isolation shared, reply nobody, overridable: nothing.",
       );
-      expect(lines.join("\n")).not.toContain("Secret child text.");
+      expect(lines.join("\n")).not.toMatch(/Secret child text|s3cret/);
     }).pipe(Effect.scoped),
   );
 

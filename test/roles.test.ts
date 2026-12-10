@@ -129,10 +129,9 @@ describe("regent roles", () => {
       );
       const list = yield* roles();
       const byName = Object.fromEntries(list.roles.map((role) => [role.name, role]));
-      expect(byName["reviewer"]!.hooks).toEqual(["pre-start", "post-settle"]);
+      expect(byName["reviewer"]!.hookEvents).toEqual(["pre-start", "post-settle"]);
       expect(byName["reviewer"]!.fields).toEqual({});
-      // The project's own hooks are not a role's.
-      expect(byName["general"]).not.toHaveProperty("hooks");
+      expect(byName["general"]).not.toHaveProperty("hookEvents");
     }),
   );
 
