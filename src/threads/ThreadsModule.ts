@@ -389,6 +389,12 @@ const createTargets = (payload: (typeof ThreadCreate.payload)["Type"]) => {
   if (payload.targets !== undefined && list.length > 1 && payload.branch !== undefined) {
     return { refused: "branch is one child's branch. Give each target its own branch instead." };
   }
+  if (payload.summary !== undefined && payload.task === undefined) {
+    return {
+      refused:
+        "summary says what the call's own task asks, and the call gives no task. Give each target with a task its own summary.",
+    };
+  }
   const targets = [];
   for (const [index, target] of list.entries()) {
     const given = target.task ?? payload.task;
@@ -400,8 +406,17 @@ const createTargets = (payload: (typeof ThreadCreate.payload)["Type"]) => {
         refused: `${targetLabel(index, target.name)} has no task, and the call gives none for every target. Each Thread of a batch needs a task.`,
       };
     }
+    // The call's summary is of the call's task, so a target with its own task does not take it.
+    const givenSummary =
+      target.summary ?? (target.task === undefined ? payload.summary : undefined);
+    const summary = givenSummary === undefined ? undefined : Requests.summaryLine(givenSummary);
+    if (summary !== undefined && task === undefined) {
+      return { refused: "A summary says what a task asks, and there is no task. Leave it out." };
+    }
+    if (summary === "") return { refused: "The summary is empty. Leave it out to give none." };
     targets.push({
       task,
+      summary,
       name: target.name ?? (list.length === 1 ? payload.name : undefined),
       branch:
         ("branch" in target ? target.branch : undefined) ??
@@ -658,6 +673,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       requester,
       firstLine: Requests.firstLine(served.task),
       excerpt: Requests.excerpt(served.task),
+      ...(served.summary === null ? {} : { summary: served.summary }),
       openedAt: iso(served.created_at)!,
     } satisfies ServedRequest;
   });
@@ -1622,6 +1638,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             }
             const plans: Array<{
               readonly task: string | undefined;
+              readonly summary: string | undefined;
               readonly reply: ReadonlyArray<ReplyTo> | undefined;
               readonly placement: Placement;
               readonly planned: Planned;
@@ -1727,7 +1744,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     `${worktree.path} is a worktree of project ${home.name}, and a shared Thread would run in the project's root, ${home.directory}, not there. ${worktreeAdvice} To run in the root, run regent create from there, or give --project ${home.name}.`,
                   );
                 }
-                return { task: target.task, reply: target.reply, placement, planned, isolated };
+                return {
+                  task: target.task,
+                  summary: target.summary,
+                  reply: target.reply,
+                  placement,
+                  planned,
+                  isolated,
+                };
               });
               const targetPlan = batched
                 ? yield* plan.pipe(
@@ -1809,7 +1833,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             const recipientSets = plans.map(({ reply, planned, placement }) =>
               recipientsFor(reply ?? planned.reply, placement.parent),
             );
-            const children = plans.map(({ task, planned, isolated, placement }, index) => {
+            const children = plans.map(({ task, summary, planned, isolated, placement }, index) => {
               const created = isolated?.created ?? planned.created;
               events.push(newEvent(ThreadCreated, created));
               effects.push(...(isolated?.effect === undefined ? [] : [isolated.effect]));
@@ -1824,6 +1848,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     responder: created.threadId,
                     recipients: recipientSets[index]!,
                     task,
+                    ...(summary === undefined ? {} : { summary }),
                     ...(batchId === undefined ? {} : { batchId }),
                     // One its creator attaches next gets its Request once that attach begins, even
                     // when its workspace is ready first, so it is born in its TUI (#830, #833).

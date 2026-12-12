@@ -93,7 +93,7 @@ import {
 import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import type { PendingWait } from "../waits/operations.ts";
 import { commandLine, durationText } from "../waits/waits.ts";
-import { type BatchView, type RequestView } from "../requests/operations.ts";
+import { type BatchView, RequestSummarize, type RequestView } from "../requests/operations.ts";
 import { isArchived, isSettled, projectWhere, scopeFleet, type Where } from "../fleet/scope.ts";
 import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
 import { CliHost, type CliHostShape, daemonClient, refuseInHookShell } from "./CliHost.ts";
@@ -1755,7 +1755,13 @@ const createCommand = Command.make("create", {
   project: projectFlag,
   targets: Flag.String("targets").pipe(
     Flag.withDescription(
-      'A JSON file (or - for stdin) listing targets in regent_create\'s shape: [{"task", "role", "name", "branch", "isolation", "attach", "overrides", "reply", "parent"}]. The flags, --parent, and a single task are every target\'s defaults; a target\'s parent is a Thread or null for none.',
+      'A JSON file (or - for stdin) listing targets in regent_create\'s shape: [{"task", "summary", "role", "name", "branch", "isolation", "attach", "overrides", "reply", "parent"}]. The flags, --parent, and a single task are every target\'s defaults, --summary only where a target takes that task; a target\'s parent is a Thread or null for none.',
+    ),
+    Flag.optional,
+  ),
+  summary: Flag.String("summary").pipe(
+    Flag.withDescription(
+      "What the task asks, in one short line: `regent tui` shows it in place of the task's first line. It is cut at 120 characters. With several tasks, give each its own in --targets.",
     ),
     Flag.optional,
   ),
@@ -1928,6 +1934,7 @@ const createCommand = Command.make("create", {
               : yield* threadIn(flags.parent.value, Option.none()),
           ...(reply === undefined ? {} : { reply: reply.reply }),
           task,
+          summary: Option.getOrUndefined(flags.summary),
           targets,
           wake: Option.getOrUndefined(flags.wake),
           role: Option.getOrUndefined(flags.role),
@@ -2142,6 +2149,32 @@ const requestsCommand = Command.make("requests", {
   ),
 );
 
+const summarizeCommand = Command.make("summarize", {
+  request: Argument.String("request").pipe(
+    Argument.withDescription("The Request's id, as `regent requests` shows it."),
+  ),
+  summary: Argument.String("summary").pipe(
+    Argument.withDescription("The summary, or - to read it from stdin."),
+  ),
+  json: jsonFlag,
+}).pipe(
+  Command.withDescription(
+    "Set a Request's summary: what it asks, in one line, which `regent tui` shows in place of the task's first line. Line breaks become spaces, and it is cut at 120 characters. It replaces any summary the Request has, and changes nothing the Thread reads.",
+  ),
+  Command.withHandler((flags) =>
+    Effect.gen(function* () {
+      const summary = yield* textOrStdin(flags.summary, "The summary");
+      const verbs = yield* shellVerbs;
+      const { result } = yield* verbs.command(RequestSummarize, {
+        requestId: flags.request,
+        summary,
+      });
+      if (flags.json) return yield* printJson(result);
+      yield* Console.log(`Summarized ${result.requestId}: ${result.summary}`);
+    }).pipe(Effect.scoped),
+  ),
+);
+
 const answerCommand = Command.make("answer", {
   question: Argument.String("question").pipe(
     Argument.withDescription("The question's id, as `regent requests` or `regent inbox` shows it."),
@@ -2245,6 +2278,7 @@ export const threadCommands = [
   budgetCommand,
   rolesCommand,
   requestsCommand,
+  summarizeCommand,
   workspaceCommand,
   answerCommand,
 ] as const;

@@ -465,6 +465,78 @@ describe("settle-when-replied.sh, against a fake regent", () => {
   );
 });
 
+describe("summarize-request.sh, against a fake claude and a fake regent", () => {
+  const TASK = 'Ben wants a redesign.\n\nBuild "the" prototype: $(touch /nope) \\n.';
+  /** Runs the script with a `claude` that records its call, prints `says`, and exits `code`. */
+  const summarize = (
+    request: Record<string, unknown>,
+    claude: { readonly says: string; readonly code?: number },
+  ) =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const regent = fakeRegent(dir);
+      const log = (name: string) => NodePath.join(dir, name);
+      NodeFS.writeFileSync(
+        log("claude"),
+        [
+          "#!/bin/sh",
+          `env > '${log("env")}'; pwd > '${log("cwd")}'; cat > '${log("stdin")}'`,
+          `printf '%s\\n' "$@" > '${log("argv")}'`,
+          `printf '%s' '${claude.says}'; exit ${claude.code ?? 0}`,
+        ].join("\n"),
+        { mode: 0o755 },
+      );
+      const run = yield* runScript(
+        example("hooks", "summarize-request.sh"),
+        `${dir}:${SYSTEM_PATH}`,
+        {
+          input: `${JSON.stringify({ event: "post-request-start", request })}\n`,
+          env: { REGENT_HOOK_CREDENTIAL: "secret", REGENT_STATE_DIR: "/state", KEPT: "yes" },
+          cwd: dir,
+        },
+      );
+      const read = (name: string) =>
+        NodeFS.existsSync(log(name)) ? NodeFS.readFileSync(log(name), "utf8") : undefined;
+      return { run, calls: regent.calls(), read };
+    });
+  const request = { id: "r-1", kind: "create", summary: null, task: TASK };
+
+  it.effect("gives claude the task and nothing of Regent's, then sets what it wrote", () =>
+    Effect.gen(function* () {
+      const { run, calls, read } = yield* summarize(request, { says: "Build the prototype" });
+      expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(calls).toEqual(["summarize r-1 -"]);
+      expect(read("stdin")).toBe(`<task>\n${TASK}\n</task>\n`);
+      expect(read("cwd")).toBe("/\n");
+      expect(read("env")).toContain("KEPT=yes");
+      expect(read("env")).not.toContain("REGENT_");
+      const argv = read("argv")!.split("\n");
+      expect(argv.slice(0, 6)).toEqual(["-p", "--model", "haiku", "--safe-mode", "--tools", ""]);
+      expect(argv).toContain("--strict-mcp-config");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["one that has a summary", { ...request, summary: "Given" }],
+    ["a question", { ...request, kind: "question" }],
+  ])("asks no model about %s", ([, skipped]) =>
+    Effect.gen(function* () {
+      const { run, calls, read } = yield* summarize(skipped, { says: "Build it" });
+      expect(run.code).toBe(0);
+      expect(calls).toEqual([]);
+      expect(read("argv")).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("fails when claude fails, and sets nothing it printed", () =>
+    Effect.gen(function* () {
+      const { run, calls } = yield* summarize(request, { says: "API Error: 500", code: 1 });
+      expect(run.code).toBe(1);
+      expect(calls).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("nudge-stalled.sh, against a fake regent", () => {
   /** A post-attention input for an item `item` of `kind` on t-1, about Request r-1 if `request`. */
   const input = (

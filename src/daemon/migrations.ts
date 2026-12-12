@@ -1245,6 +1245,12 @@ const requestAwaitsAttach = Effect.gen(function* () {
   yield* sql`ALTER TABLE requests ADD COLUMN awaits_attach INTEGER NOT NULL DEFAULT 0`;
 });
 
+/** A Request's one-line summary (#854), which its creator or a hook may set. */
+const requestSummary = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE requests ADD COLUMN summary TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1295,4 +1301,5 @@ export const migrations = {
   "47_thread_effort": threadEffort,
   "48_request_kind_create": requestKindCreate,
   "49_request_awaits_attach": requestAwaitsAttach,
+  "50_request_summary": requestSummary,
 };

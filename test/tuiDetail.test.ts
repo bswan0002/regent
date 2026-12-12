@@ -460,6 +460,16 @@ describe("the detail's lines", () => {
     expect(paneAt(6)).toEqual([...whole.slice(0, 3), whole[4], " Design the website.…"]);
   });
 
+  it("keeps the Request's own text where the row shows its summary (#854)", () => {
+    const row = threadRow(
+      thread("site", {
+        request: { text: "Ben has asked.", summary: "Build the prototype", minutes: 2 },
+      }),
+    );
+    expect(text(paneLines(row, context(), 48)).at(-1)).toBe(" Ben has asked.");
+    expect(text(stripLines(row, context(), 80)).at(-1)).toContain("Ben has asked.");
+  });
+
   it("keeps what needs you whole at every height, where the Request is cut at a blank line (#853)", () => {
     const asks = thread("asks", {
       request: { text: "A", excerpt: "A\nB\n\nC\n\nD\nE", minutes: 2 },

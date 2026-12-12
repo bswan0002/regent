@@ -1,6 +1,6 @@
 # Compose workflows
 
-Build six workflows from [roles](../reference/glossary.md#role), [hooks](../concepts/hooks.md), [layouts](../reference/glossary.md#layout), and Rex:
+Build seven workflows from [roles](../reference/glossary.md#role), [hooks](../concepts/hooks.md), [layouts](../reference/glossary.md#layout), and Rex:
 
 - an implementor whose pull requests a reviewer on another [harness](../reference/glossary.md#harness) reviews, in a minimized pane beside the implementor while you work with it
 - a Claude Code implementor that hands UI checks to several [headless](../reference/glossary.md#headless) Codex Threads at once
@@ -8,6 +8,7 @@ Build six workflows from [roles](../reference/glossary.md#role), [hooks](../conc
 - an Advisor that floats over whichever Rex tab you're in, talks through next steps with you, and is archived when you close it
 - an implementor that hands work in another [project](../reference/glossary.md#project) to that project's orchestrator, and is settled once it replies
 - a [hook](../reference/glossary.md#hook) that nudges a stalled Thread once, then tells its [parent](../reference/glossary.md#parent)
+- a hook that has a small model sum up each Request, for `regent tui` to show
 
 Regent supplies the pieces and you own the result, so change any of it. The example files are in [Regent's repository](https://github.com/bswan0002/regent/tree/main/docs/user/examples), under `docs/user/examples`. They use `jq`.
 
@@ -132,6 +133,21 @@ nudge = "hooks/nudge-stalled.sh"
 <<< @/examples/hooks/nudge-stalled.sh{sh}
 
 It records what it did for each Request under `~/.local/state/regent-examples/`, or under `$XDG_STATE_HOME` if you set it. Its Messages use up the receiving Thread's [Wake budget](../concepts/hooks.md#a-hook-acts-as-itself).
+
+## 8. Summarize each Request
+
+`regent tui` shows a Request's first line, which often holds context rather than the task. A Request can have a summary to show instead. Whoever creates the Thread can give one, with `--summary` or the `summary` of `regent_create`, and `regent summarize <request> "<summary>"` sets one later.
+
+This hook has Claude Haiku write the missing ones. **It sends the start of each task's text, up to 8,000 characters, to the provider your `claude` command uses: Anthropic, unless you set up another.** Leave it out of projects whose tasks must not go there. Add it to `~/.config/regent/config.toml`, or to a project's file for that project only:
+
+```toml
+[hooks.post-request-start]
+summarize = "hooks/summarize-request.sh"
+```
+
+<<< @/examples/hooks/summarize-request.sh{sh}
+
+The Thread starts its turn without waiting for the summary. Until the hook is done, or if it fails, the first line shows. Each summary is a model call on your account.
 
 ## Example layouts
 

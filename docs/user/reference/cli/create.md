@@ -19,7 +19,8 @@ regent create [flags] [<task...>]
 | Flag | Value | Description |
 | --- | --- | --- |
 | `--project` | `string` | Project name. Defaults to the project whose directory holds this one. |
-| `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_create's shape: [{"task", "role", "name", "branch", "isolation", "attach", "overrides", "reply", "parent"}]. The flags, --parent, and a single task are every target's defaults; a target's parent is a Thread or null for none. |
+| `--targets` | `string` | A JSON file (or - for stdin) listing targets in regent_create's shape: [{"task", "summary", "role", "name", "branch", "isolation", "attach", "overrides", "reply", "parent"}]. The flags, --parent, and a single task are every target's defaults, --summary only where a target takes that task; a target's parent is a Thread or null for none. |
+| `--summary` | `string` | What the task asks, in one short line: `regent tui` shows it in place of the task's first line. It is cut at 120 characters. With several tasks, give each its own in --targets. |
 | `--wake` | `each \| all` | How a batch's Replies reach each recipient: all, together once every Thread has ended its Request, or each, one at a time as they come. Defaults to all. |
 | `--role` | `string` | The role to start from (`regent roles` lists them). Defaults to the project's default_role, else general. The flags below override its fields. |
 | `--parent` | `string` | A Thread to be the new Thread's parent, in any project or none (name, project:name, :name, or id): it is created in the parent's project, or outside any project in its directory. Without it, the creator is the parent: from an agent's shell the agent, and from yours no Thread. |

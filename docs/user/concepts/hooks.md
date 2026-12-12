@@ -10,7 +10,7 @@ Each hook names the event it runs on:
 - **`post-settle`** and **`post-unsettle`** run after a Thread is [settled](../reference/glossary.md#settled) or back in play.
 - **`post-attach`** and **`post-detach`** run after the Thread's TUI opens or closes.
 - **`post-parent-attach`** and **`post-parent-detach`** run for each [child](../reference/glossary.md#child) when its [parent](../reference/glossary.md#parent)'s TUI opens or closes.
-- **`post-request-end`** runs after a [Request](../reference/glossary.md#request) the Thread serves ends.
+- **`post-request-start`** and **`post-request-end`** run after a [Request](../reference/glossary.md#request) is sent to the Thread, or ends.
 - **`post-attention`** runs after an [attention item](../reference/glossary.md#attention-item) opens.
 - **`pre-start`** runs before a new Thread's first turn, which waits for it. It can't stop the Thread. If it [attaches](../reference/glossary.md#attach) the Thread, the first turn runs in that TUI.
 

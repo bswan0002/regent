@@ -39,6 +39,8 @@ export interface Fields {
     readonly text: string;
     /** More than its first line (#853): `text` unless set, or null for a Daemon that sends none. */
     readonly excerpt?: string | null;
+    /** What it asks, in one line (#854), when somebody has said. */
+    readonly summary?: string;
     readonly minutes: number;
     readonly requester?: string;
   };
@@ -87,6 +89,7 @@ export const thread = (name: string, fields: Fields = {}): FleetThread =>
             ...(fields.request.excerpt === null
               ? {}
               : { excerpt: fields.request.excerpt ?? fields.request.text }),
+            ...(fields.request.summary === undefined ? {} : { summary: fields.request.summary }),
             openedAt: ago(fields.request.minutes),
           },
     createdAt: `2026-12-04T10:00:${String(created++).padStart(2, "0")}Z`,

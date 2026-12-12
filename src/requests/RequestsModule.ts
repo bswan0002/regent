@@ -95,7 +95,7 @@ import {
   stage,
   stream,
 } from "../engine/Module.ts";
-import { isEvent } from "../engine/Event.ts";
+import { isEvent, newEvent } from "../engine/Event.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
 import * as Accounts from "../headless/accounts.ts";
 import * as Decisions from "../headless/decisions.ts";
@@ -126,6 +126,8 @@ import {
   recipientsColumn,
   recipientsOf,
   requestById,
+  RequestSummarized,
+  summaryLine,
 } from "./requests.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import {
@@ -138,12 +140,14 @@ import {
   REQUEST_FAIL,
   REQUEST_GET,
   REQUEST_LIST,
+  REQUEST_SUMMARIZE,
   REQUEST_WAIT,
   RequestCancel,
   RequestContext,
   RequestFail,
   RequestGet,
   RequestList,
+  RequestSummarize,
   RequestWait,
   type WaitEvent,
   THREAD_STOP,
@@ -388,6 +392,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
       recipients: recipientsOf(row).map(label),
       task: row.task,
       firstLine: firstLine(row.task),
+      summary: row.summary,
       batchId: row.batch_id,
       state: row.state,
       outcome: row.outcome,
@@ -667,6 +672,20 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           return { effects: ended.effects, result: { requestId: request.request_id } };
         }),
       ),
+      [REQUEST_SUMMARIZE]: command(RequestSummarize, ({ payload }) =>
+        Effect.gen(function* () {
+          yield* asker(payload.from);
+          const { requestId } = payload;
+          const request = yield* requestById(sql, requestId);
+          if (request === undefined) return yield* reject(`No Request ${requestId}.`);
+          const summary = summaryLine(payload.summary);
+          if (summary === "") return yield* reject("The summary is empty.");
+          if (summary !== request.summary) {
+            yield* stage([newEvent(RequestSummarized, { requestId, summary })]);
+          }
+          return { result: { requestId, summary } };
+        }),
+      ),
       /**
        * Queues a Request at its responder, or its ending at its requester, whichever Thread this
        * is. Each part is queued once, by its Message id, so a re-run effect does nothing.
@@ -784,6 +803,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
             batch_id: null,
             quiet: 0,
             awaits_attach: 0,
+            summary: null,
             state: "open",
             outcome: null,
             ended_by: null,
@@ -909,13 +929,20 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
         return sql`
           INSERT INTO requests (
             request_id, kind, requester, responder, task, state, batch_id, created_at, recipients,
-            awaits_attach
+            awaits_attach, summary
           )
           VALUES (${p.requestId}, ${p.kind}, ${p.requester}, ${p.responder}, ${p.task}, 'open',
             ${p.batchId ?? null}, ${event.occurredAt},
-            ${recipientsColumn(p.recipients ?? [p.requester])}, ${p.awaitsAttach === true ? 1 : 0})
+            ${recipientsColumn(p.recipients ?? [p.requester])}, ${p.awaitsAttach === true ? 1 : 0},
+            ${p.summary ?? null})
         `.pipe(Effect.asVoid);
       }),
+      projector(RequestSummarized, (event) =>
+        sql`
+          UPDATE requests SET summary = ${event.payload.summary}
+          WHERE request_id = ${event.payload.requestId}
+        `.pipe(Effect.asVoid),
+      ),
       projector(RequestEnded, (event) => {
         const p = event.payload;
         // Whichever ending commits first wins (#44, "Requests").

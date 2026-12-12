@@ -72,6 +72,10 @@
     "link": "/reference/cli/requests"
   },
   {
+    "text": "summarize",
+    "link": "/reference/cli/summarize"
+  },
+  {
     "text": "workspace",
     "link": "/reference/cli/workspace"
   },
