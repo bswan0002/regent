@@ -552,7 +552,9 @@ describe("a wait across a daemon restart", () => {
       yield* process.handled;
       yield* first.world.drain();
       yield* end({ link, waitId });
-      yield* Deferred.await(signalled);
+      // Drains until the kill signals: moving the clock alone does not wake a worker slot still
+      // reading the outbox (#858).
+      yield* Effect.raceFirst(Deferred.await(signalled), first.world.drain());
       yield* first.stop;
 
       const next = yield* daemonOn(dirs, fake.runner);
