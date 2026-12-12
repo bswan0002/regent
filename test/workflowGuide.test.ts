@@ -19,6 +19,7 @@ import { piTurn, setupCreate, single } from "./createFixture.ts";
 import { fakeRegent, type FakeRegentReply } from "./fakeRegent.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
+import { setupPullRequests } from "./pullRequestFixture.ts";
 
 const EXAMPLES = NodePath.resolve(import.meta.dirname, "../docs/user/examples");
 const example = (...path: ReadonlyArray<string>) => NodePath.join(EXAMPLES, ...path);
@@ -461,6 +462,73 @@ describe("settle-when-replied.sh, against a fake regent", () => {
       );
       expect(run.code).not.toBe(0);
       expect(regent.calls()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("review-pr.sh, against a fake regent", () => {
+  const NAME = "worker-review-7";
+  const review = (
+    state: string,
+    previousState: string | null,
+    replies: Record<string, FakeRegentReply> = {},
+  ) =>
+    againstFakes(
+      example("hooks", "review-pr.sh"),
+      { [`show alpha:${NAME}`]: { code: 1, stderr: "No such Thread." }, ...replies },
+      {
+        input: `${JSON.stringify({
+          event: "post-pr-change",
+          thread: { id: "t-1", name: "worker", project: "alpha" },
+          pullRequest: {
+            number: 7,
+            url: "https://github.com/acme/widgets/pull/7",
+            state,
+            previousState,
+            headBranch: "worker",
+            baseBranch: "main",
+          },
+        })}\n`,
+      },
+    );
+
+  it.effect.each([null, "draft"])("starts a reviewer when it opens from %s", (previous) =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* review("open", previous);
+      expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(regent.argvs().slice(1)).toEqual([
+        [
+          "create",
+          "--role",
+          "reviewer",
+          "--parent",
+          "t-1",
+          "--name",
+          NAME,
+          "Review pull request https://github.com/acme/widgets/pull/7. Its branch is worker; compare it with main.",
+        ],
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["draft", null],
+    ["open", "closed"],
+    ["merged", "open"],
+    ["closed", "open"],
+  ] as const)("starts none when it is %s after %s", ([state, previous]) =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* review(state, previous);
+      expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(regent.calls()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a second run for one event starts no second reviewer", () =>
+    Effect.gen(function* () {
+      const { run, regent } = yield* review("open", null, { [`show alpha:${NAME}`]: {} });
+      expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
+      expect(regent.calls()).toEqual([`show alpha:${NAME}`]);
     }).pipe(Effect.scoped),
   );
 });
@@ -993,6 +1061,68 @@ describe("the settle-when-replied recipe, end to end", () => {
   );
 });
 
+describe("the review-a-pull-request recipe, end to end", () => {
+  it.effect(
+    "a worker that opens a pull request mid-turn gets a reviewer, whose Reply wakes it",
+    () =>
+      Effect.gen(function* () {
+        const stateDir = yield* tempStateDir;
+        const bin = yield* regentOnPath(stateDir);
+        const { gh, fixture, worker, workerProcess, helperProcess, refresh } =
+          yield* setupPullRequests({
+            role: "worker",
+            create: {
+              root: yield* tempStateDir,
+              stateDir,
+              hookRunner: processHooksWith(bin),
+              project: [
+                "[roles.worker]",
+                'harness = "pi"',
+                '[roles.worker.hooks.post-pr-change]\nreview = "hooks/review-pr.sh"',
+                "[roles.reviewer]",
+                'harness = "pi"\nisolation = "shared"',
+              ].join("\n"),
+            },
+          });
+        install(fixture.world.configDir, []);
+        const served = (yield* fixture.regent.show("worker")).servedRequest!;
+        // Its helper is done, so only the review can hold its Reply.
+        yield* piTurn(helperProcess, "Helped.");
+        yield* fixture.world.drain();
+
+        // It opens the pull request, then runs `regent pr refresh`, all before its turn ends.
+        gh.set({ pulls: [{ number: 7 }] });
+        yield* refresh;
+        const reviewer = yield* fixture.regent.show("worker-review-7");
+        expect(reviewer).toMatchObject({ parent: worker.id, role: "reviewer" });
+        const reviewerProcess = yield* fixture.world.processOf(fixture.world.pi, reviewer.id);
+        expect(reviewerProcess.prompts[0]).toContain("https://github.com/acme/widgets/pull/7");
+
+        // Its own Reply waits for the review, which wakes it.
+        yield* piTurn(workerProcess, "Opened #7.");
+        yield* fixture.world.drain();
+        // Its helper's Reply started this turn.
+        yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, worker.id), "Noted.");
+        yield* fixture.world.drain();
+        expect((yield* fixture.regent.request(served.id)).state).toBe("open");
+        yield* piTurn(reviewerProcess, "Nothing wrong.");
+        yield* fixture.world.drain();
+        const prompts = fixture.world.pi.processes
+          .filter((each) => each.spec.threadId === worker.id)
+          .flatMap((each) => each.prompts);
+        expect(prompts.at(-1)).toContain("Nothing wrong.");
+        yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, worker.id), "Done.");
+        yield* fixture.world.drain();
+        expect((yield* fixture.regent.request(served.id)).state).toBe("replied");
+        expect(
+          (yield* fixture.world.query("attention.list", {})).items.filter(
+            (item) => item.kind === "hook-failed",
+          ),
+        ).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+});
+
 /** Open `hook-failed` attention items. */
 const hookFailures = (fixture: Effect.Success<ReturnType<typeof setupAttach>>) =>
   fixture.world.regent
@@ -1003,7 +1133,13 @@ describe("the example roles", () => {
   it.effect("load as they are, and regent hooks shows their hooks and what each would run", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
-      install(fixture.world.configDir, ["reviewer", "ui-check", "advisor", "implementor"]);
+      install(fixture.world.configDir, [
+        "reviewer",
+        "ui-check",
+        "advisor",
+        "implementor",
+        "worker",
+      ]);
       const { json } = makeCli({ root: fixture.alpha, stateDir: fixture.world.stateDir });
       const cli = (...args: ReadonlyArray<string>) =>
         json(args, { env: { REGENT_CONFIG_DIR: fixture.world.configDir }, cwd: fixture.alpha });
@@ -1016,6 +1152,7 @@ describe("the example roles", () => {
         "implementor",
         "reviewer",
         "ui-check",
+        "worker",
       ]);
 
       const script = (name: string) => NodePath.join(fixture.world.configDir, "hooks", name);
@@ -1032,6 +1169,7 @@ describe("the example roles", () => {
         ["reviewer", "pre-start", "follow", [script("follow-parent.sh")]],
         ["implementor", "post-request-end", "settle", [script("settle-when-replied.sh")]],
         ["reviewer", "post-request-end", "follow", [script("follow-parent.sh")]],
+        ["worker", "post-pr-change", "review", [script("review-pr.sh")]],
         ["advisor", "post-detach", "archive", [script("archive-when-closed.sh")]],
         ["reviewer", "post-parent-attach", "follow", [script("follow-parent.sh")]],
         ["reviewer", "post-parent-detach", "follow", [script("follow-parent.sh")]],

@@ -77,6 +77,7 @@ import {
   type StoredPullRequest,
 } from "./pullRequests.ts";
 import { parsePullRequestUrl } from "./remotes.ts";
+import { PullRequestStateChanged } from "./stateChange.ts";
 import { storedPullRequests } from "./store.ts";
 
 const PULL_REQUESTS_START = "pull-requests.start";
@@ -134,6 +135,8 @@ const PullRequestsSync = commandOperation(PULL_REQUESTS_SYNC, {
     checkout: Schema.String,
     expected: Schema.NullOr(StoredPullRequestSchema),
     pullRequest: Schema.NullOr(StoredPullRequestSchema),
+    /** The branch it merges into, for the hook (`stateChange.ts`); null without a pull request. */
+    baseBranch: Schema.NullOr(Schema.String),
   }),
   result: NoResult,
 });
@@ -297,6 +300,15 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       }
     };
 
+    /** The state the Thread's last record of the pull request at `url` gives it; null without one. */
+    const recordedState = (threadId: string, url: string) =>
+      sql<{ readonly state: StoredPullRequest["state"] }>`
+        SELECT json_extract(payload_json, '$.pullRequest.state') AS state FROM events
+        WHERE thread_id = ${threadId} AND event_type = ${PullRequestSynced.name}
+          AND json_extract(payload_json, '$.pullRequest.url') = ${url}
+        ORDER BY sequence DESC LIMIT 1
+      `.pipe(Effect.map((rows) => rows[0]?.state ?? null));
+
     const finishBackfill = (owner: string): undefined => {
       pendingBackfill.delete(owner);
     };
@@ -311,6 +323,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       group: Group,
       expected: StoredPullRequest | undefined,
       next: StoredPullRequest | undefined,
+      baseBranch: string | null,
     ) =>
       engine.dispatch({
         commandId: `pull-requests:sync:${group.owner.thread_id}:${SecureRandom.uuidV4Unsafe()}`,
@@ -321,6 +334,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
           checkout: group.checkout,
           expected: expected ?? null,
           pullRequest: next ?? null,
+          baseBranch,
         },
       });
 
@@ -347,7 +361,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         if (stored !== undefined) {
           const current = yield* lookup!.currentHead(input);
           if (current !== undefined && !lastKnownApplies(stored, current))
-            yield* dispatchSync(group, stored, undefined);
+            yield* dispatchSync(group, stored, undefined, null);
         }
         return failure;
       }
@@ -391,7 +405,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
           return failBackfill(owner);
         }
       }
-      yield* dispatchSync(group, stored, next);
+      yield* dispatchSync(group, stored, next, pr?.baseRef ?? null);
       return settle(next !== undefined);
     });
 
@@ -580,11 +594,33 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
             const next = payload.pullRequest ?? undefined;
             // Another write landed since the sweep read: its answer is stale.
             if (!snapshotsEqual(before, expected) || snapshotsEqual(before, next)) return {};
+            const synced = newEvent(PullRequestSynced, {
+              threadId,
+              checkout: payload.checkout,
+              pullRequest: payload.pullRequest,
+            });
+            const previousState =
+              next === undefined ? null : yield* recordedState(threadId, next.url);
+            if (next === undefined || payload.baseBranch === null || next.state === previousState) {
+              yield* stage([synced]);
+              return {};
+            }
+            const { repo, number, url, title, state, headBranch } = next;
+            const { baseBranch } = payload;
             yield* stage([
-              newEvent(PullRequestSynced, {
+              synced,
+              newEvent(PullRequestStateChanged, {
                 threadId,
-                checkout: payload.checkout,
-                pullRequest: payload.pullRequest,
+                pullRequest: {
+                  repo,
+                  number,
+                  url,
+                  title,
+                  state,
+                  previousState,
+                  headBranch,
+                  baseBranch,
+                },
               }),
             ]);
             return {};

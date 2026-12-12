@@ -224,7 +224,7 @@ Something only the user can unblock or should know, surfaced rather than left si
 _Avoid_: Notification, alert
 
 **hook**:
-A command from the user's own config that Regent runs when something happens to a **Thread**: it is created, attached, detached, settled, unsettled, or archived, a **Request** is sent to it or ends, an **attention item** is raised, or its **parent** attaches or detaches. A hook acts as itself, neither the user nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless the user caused that event. One kind runs before a Thread's first turn, and Regent waits for it.
+A command from the user's own config that Regent runs when something happens to a **Thread**: it is created, attached, detached, settled, unsettled, or archived, a **Request** is sent to it or ends, the pull request on its branch is found or changes state, an **attention item** is raised, or its **parent** attaches or detaches. A hook acts as itself, neither the user nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless the user caused that event. One kind runs before a Thread's first turn, and Regent waits for it.
 _Avoid_: Trigger, callback, listener, automation
 
 ## Projects and workspaces

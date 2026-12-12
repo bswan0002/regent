@@ -12,142 +12,16 @@
  * fifteen until a day after its close, and a merged one never; a branch with no pull request is
  * looked up again after half an hour. A failed read backs off from 20 seconds and keeps the badge.
  */
-// @effect-diagnostics nodeBuiltinImport:off -- The fake gh reads its state from a file the test writes.
-import * as NodeFS from "node:fs";
-import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
-import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as TestClock from "effect/testing/TestClock";
-import { ghRunner } from "../src/pullRequests/github.ts";
 import { PullRequestsRefresh } from "../src/pullRequests/operations.ts";
 import { statePaths } from "../src/paths.ts";
 import { makeCli } from "./cliInProcess.ts";
-import { gitIn, piTurn, setupCreate, single } from "./createFixture.ts";
-import { tempStateDir } from "./harness.ts";
-
-interface FakePull {
-  readonly number: number;
-  /** Defaults to github.com. */
-  readonly host?: string;
-  /** The base repository, owner/name. Defaults to acme/widgets. */
-  readonly repo?: string;
-  /** The head branch. Defaults to worker. */
-  readonly head?: string;
-  /** The head repository, owner/name. Defaults to the base. */
-  readonly headRepo?: string;
-  readonly state?: "OPEN" | "CLOSED" | "MERGED";
-  readonly isDraft?: boolean;
-  readonly updatedAt?: string;
-  readonly closedAt?: string | null;
-  readonly mergedAt?: string | null;
-}
-
-interface FakeState {
-  readonly pulls: ReadonlyArray<FakePull>;
-  /** Hosts `gh auth status` knows. */
-  readonly hosts?: ReadonlyArray<string>;
-  /** Every `gh api` call answers this HTTP status, headers, and body instead. */
-  readonly answer?: {
-    readonly status: number;
-    readonly headers?: Readonly<Record<string, string>>;
-    readonly body: unknown;
-  };
-  /** Every `gh api` call fails before any HTTP answer, printing this to stderr. */
-  readonly offline?: string;
-}
-
-/**
- * A fake `gh`: `gh api --hostname H --include graphql` answers t3code's `PullRequestsByHead` query
- * from the pull requests the test lists, filtered by host, repository, head, and the states the
- * query asks for, newest first; `gh auth status --hostname H` succeeds for the hosts it lists. It
- * prints the status line and headers before the body, as `--include` does, and logs each call.
- */
-const fakeGh = Effect.gen(function* () {
-  const dir = yield* tempStateDir;
-  const gh = NodePath.join(dir, "gh");
-  const stateFile = NodePath.join(dir, "state.json");
-  const callsFile = NodePath.join(dir, "calls");
-  NodeFS.writeFileSync(
-    gh,
-    `#!${process.execPath}
-const fs = require("node:fs");
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(callsFile)}, JSON.stringify(args) + "\\n");
-const state = JSON.parse(fs.readFileSync(${JSON.stringify(stateFile)}, "utf8"));
-if (args[0] === "auth") process.exit((state.hosts ?? []).includes(args[3]) ? 0 : 1);
-const answer = (status, body, headers = {}) => {
-  process.stdout.write(
-    "HTTP/2.0 " + status + " X\\r\\nContent-Type: application/json\\r\\n" +
-      Object.entries(headers).map(([key, value]) => key + ": " + value + "\\r\\n").join("") +
-      "\\r\\n" + JSON.stringify(body),
-  );
-  if (status >= 300) process.stderr.write("gh: HTTP " + status + "\\n");
-  process.exit(status >= 300 ? 1 : 0);
-};
-if (state.offline) {
-  process.stderr.write(state.offline + "\\n");
-  process.exit(1);
-}
-if (state.answer) answer(state.answer.status, state.answer.body, state.answer.headers);
-const host = args[2];
-const rest = args.slice(4);
-if (rest[0] !== "graphql") answer(404, { message: "Not Found" });
-const fields = {};
-for (let i = 1; i < rest.length; i += 2) {
-  const at = rest[i + 1].indexOf("=");
-  fields[rest[i + 1].slice(0, at)] = rest[i + 1].slice(at + 1);
-}
-const states = /states: \\[([A-Z, ]+)\\]/.exec(fields.query)[1].split(", ");
-const repo = fields.owner + "/" + fields.name;
-const nodes = state.pulls
-  .filter((pull) => (pull.host ?? "github.com") === host && (pull.repo ?? "acme/widgets") === repo)
-  .filter((pull) => (pull.head ?? "worker") === fields.head)
-  .filter((pull) => states.includes(pull.state ?? "OPEN"))
-  .sort((a, b) => b.number - a.number)
-  .map((pull) => {
-    const headRepo = pull.headRepo ?? repo;
-    return {
-      number: pull.number,
-      title: "Pull " + pull.number,
-      url: "https://" + host + "/" + repo + "/pull/" + pull.number,
-      baseRefName: "main",
-      headRefName: pull.head ?? "worker",
-      state: pull.state ?? "OPEN",
-      isDraft: pull.isDraft ?? false,
-      mergedAt: pull.mergedAt ?? null,
-      closedAt: pull.closedAt ?? pull.mergedAt ?? null,
-      updatedAt: pull.updatedAt ?? "2026-01-01T00:00:00Z",
-      isCrossRepository: headRepo !== repo,
-      headRepository: { name: headRepo.split("/")[1], nameWithOwner: headRepo },
-      headRepositoryOwner: { __typename: "User", login: headRepo.split("/")[0] },
-    };
-  });
-answer(200, { data: { repository: { pullRequests: { nodes } } } });
-`,
-    { mode: 0o755 },
-  );
-  const set = (state: FakeState) => NodeFS.writeFileSync(stateFile, JSON.stringify(state));
-  set({ pulls: [] });
-  const calls = (): ReadonlyArray<ReadonlyArray<string>> =>
-    NodeFS.existsSync(callsFile)
-      ? NodeFS.readFileSync(callsFile, "utf8")
-          .trim()
-          .split("\n")
-          .filter(Boolean)
-          .map((line) => JSON.parse(line) as ReadonlyArray<string>)
-      : [];
-  return {
-    runner: ghRunner({ gh }),
-    set,
-    calls,
-    /** How many pull request lookups reached GitHub. */
-    reads: () => calls().filter((call) => call[0] === "api").length,
-  };
-});
+import { piTurn } from "./createFixture.ts";
+import { setupPullRequests } from "./pullRequestFixture.ts";
 
 const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
 
@@ -162,81 +36,6 @@ const syncedEvents = (stateDir: string, threadId: string) => {
   }
 };
 
-/**
- * alpha with an `origin` remote, an isolated `worker` and its shared child `helper`. `pulls` are on
- * GitHub before the worker's workspace is made.
- */
-const setup = (
-  options: {
-    readonly remote?: string;
-    readonly state?: (now: number) => FakeState;
-  } = {},
-) =>
-  Effect.gen(function* () {
-    const gh = yield* fakeGh;
-    const startedAt = yield* Clock.currentTimeMillis;
-    if (options.state !== undefined) gh.set(options.state(startedAt));
-    const fixture = yield* setupCreate({ git: true, github: gh.runner });
-    const alpha = NodePath.join(fixture.world.root, "alpha");
-    gitIn(alpha, "remote", "add", "origin", options.remote ?? "git@github.com:acme/widgets.git");
-    const worker = single(
-      yield* fixture.world.dispatch("thread.create", {
-        project: "alpha",
-        task: "Open a pull request.",
-        isolation: "isolated",
-        name: "worker",
-      }),
-    );
-    yield* fixture.regent.settled(worker.thread.id);
-    const helper = single(
-      yield* fixture.world.dispatch(
-        "thread.create",
-        { project: "alpha", task: "Help.", isolation: "shared", name: "helper" },
-        worker.thread.id,
-      ),
-    );
-    const workerProcess = yield* fixture.world.processOf(fixture.world.pi, worker.thread.id);
-    const helperProcess = yield* fixture.world.processOf(fixture.world.pi, helper.thread.id);
-    // The workspace's first lookup, as it became ready.
-    yield* fixture.world.drain();
-    /** Refreshes the worker's workspace now, as `regent pr refresh worker` does, and waits for it. */
-    const refresh = Effect.gen(function* () {
-      yield* fixture.world.dispatch(PullRequestsRefresh, {}, worker.thread.id);
-      yield* fixture.world.drain();
-    });
-    /** Moves the clock on, and runs the sweeps that come due. */
-    const after = (duration: Duration.Input) =>
-      Effect.gen(function* () {
-        yield* TestClock.adjust(duration);
-        yield* fixture.world.drain();
-      });
-    /** Each minute's sweep for `minutes` minutes: the minutes, counted from 1, that read GitHub. */
-    const minutesThatRead = (minutes: number) =>
-      Effect.gen(function* () {
-        const read: Array<number> = [];
-        for (let minute = 1; minute <= minutes; minute++) {
-          const before = gh.reads();
-          yield* after("1 minute");
-          if (gh.reads() > before) read.push(minute);
-        }
-        return read;
-      });
-    const pullRequestsOf = (ref: string) =>
-      fixture.regent.show(ref).pipe(Effect.map((detail) => detail.pullRequests));
-    return {
-      gh,
-      fixture,
-      worker: worker.thread,
-      helper: helper.thread,
-      workerProcess,
-      helperProcess,
-      refresh,
-      after,
-      minutesThatRead,
-      pullRequestsOf,
-    };
-  });
-
 const pr7 = (state: "open" | "draft" | "merged" | "closed", host = "github.com") => ({
   repo: "acme/widgets",
   number: 7,
@@ -247,7 +46,7 @@ const pr7 = (state: "open" | "draft" | "merged" | "closed", host = "github.com")
 describe("pull request discovery", () => {
   it.effect("a pull request merged before regent first looked shows merged", () =>
     Effect.gen(function* () {
-      const { pullRequestsOf } = yield* setup({
+      const { pullRequestsOf } = yield* setupPullRequests({
         state: (now) => ({
           pulls: [{ number: 7, state: "MERGED", mergedAt: iso(now + 1000), updatedAt: iso(now) }],
         }),
@@ -261,7 +60,7 @@ describe("pull request discovery", () => {
     "an open pull request wins over a newer closed one, and a fork's head is not taken",
     () =>
       Effect.gen(function* () {
-        const { gh, refresh, pullRequestsOf } = yield* setup();
+        const { gh, refresh, pullRequestsOf } = yield* setupPullRequests();
         const now = yield* Clock.currentTimeMillis;
         gh.set({
           pulls: [
@@ -287,7 +86,7 @@ describe("pull request discovery", () => {
 
   it.effect("a pull request finished before the Thread was made is not taken", () =>
     Effect.gen(function* () {
-      const { pullRequestsOf } = yield* setup({
+      const { pullRequestsOf } = yield* setupPullRequests({
         state: (now) => ({
           pulls: [
             {
@@ -306,7 +105,7 @@ describe("pull request discovery", () => {
   it.effect("a remote on a GitHub Enterprise host is looked up on that host", () =>
     Effect.gen(function* () {
       const host = "code.acme.test";
-      const { gh, pullRequestsOf } = yield* setup({
+      const { gh, pullRequestsOf } = yield* setupPullRequests({
         remote: `git@${host}:acme/widgets.git`,
         state: () => ({ hosts: [host], pulls: [{ number: 7, host }] }),
       });
@@ -320,7 +119,8 @@ describe("pull request discovery", () => {
 describe("pull request refreshes", () => {
   it.effect("a Thread's turn end reads past the cache, a shared child's for its owner", () =>
     Effect.gen(function* () {
-      const { gh, fixture, workerProcess, helperProcess, pullRequestsOf } = yield* setup();
+      const { gh, fixture, workerProcess, helperProcess, pullRequestsOf } =
+        yield* setupPullRequests();
       gh.set({ pulls: [{ number: 7 }] });
       // No clock moves: the turn's end reads it, though the cache holds "no pull request".
       yield* piTurn(workerProcess, "Opened #7.");
@@ -335,7 +135,7 @@ describe("pull request refreshes", () => {
 
   it.effect("a tool call refreshes nothing: only the turn's end does", () =>
     Effect.gen(function* () {
-      const { gh, fixture, workerProcess } = yield* setup();
+      const { gh, fixture, workerProcess } = yield* setupPullRequests();
       yield* workerProcess.startTurn;
       const before = gh.reads();
       yield* workerProcess.activity({
@@ -354,7 +154,7 @@ describe("pull request refreshes", () => {
     "a refresh names the workspaces it refreshes: a shared child's owner, or a project's",
     () =>
       Effect.gen(function* () {
-        const { fixture, worker, helper } = yield* setup();
+        const { fixture, worker, helper } = yield* setupPullRequests();
         const owner = [{ threadId: worker.id, name: "worker" }];
         expect(yield* fixture.world.dispatch(PullRequestsRefresh, {}, helper.id)).toEqual({
           workspaces: owner,
@@ -373,7 +173,7 @@ describe("pull request refreshes", () => {
 
   it.effect("regent pr refresh reads a Thread's workspace, or every one, at once", () =>
     Effect.gen(function* () {
-      const { gh, fixture, pullRequestsOf } = yield* setup();
+      const { gh, fixture, pullRequestsOf } = yield* setupPullRequests();
       const { run } = makeCli(fixture.world);
       const at = { cwd: fixture.alpha };
       gh.set({ pulls: [{ number: 7 }] });
@@ -393,7 +193,7 @@ describe("pull request refreshes", () => {
 
   it.effect("a read that changes nothing records nothing", () =>
     Effect.gen(function* () {
-      const { gh, fixture, worker, refresh } = yield* setup();
+      const { gh, fixture, worker, refresh } = yield* setupPullRequests();
       gh.set({ pulls: [{ number: 7 }] });
       yield* refresh;
       yield* refresh;
@@ -409,7 +209,7 @@ describe("pull request refreshes", () => {
 describe("pull request cadence", () => {
   it.effect("an active open pull request is read each minute, a quiet one every five", () =>
     Effect.gen(function* () {
-      const { gh, refresh, minutesThatRead } = yield* setup();
+      const { gh, refresh, minutesThatRead } = yield* setupPullRequests();
       const now = yield* Clock.currentTimeMillis;
       gh.set({ pulls: [{ number: 7, updatedAt: iso(now) }] });
       yield* refresh;
@@ -425,7 +225,7 @@ describe("pull request cadence", () => {
     "a closed pull request is read every fifteen minutes for a day, a merged one never",
     () =>
       Effect.gen(function* () {
-        const { gh, refresh, after, minutesThatRead, pullRequestsOf } = yield* setup();
+        const { gh, refresh, after, minutesThatRead, pullRequestsOf } = yield* setupPullRequests();
         const now = yield* Clock.currentTimeMillis;
         gh.set({
           pulls: [{ number: 7, state: "CLOSED", closedAt: iso(now), updatedAt: iso(now) }],
@@ -448,7 +248,7 @@ describe("pull request cadence", () => {
 
   it.effect("a branch with no pull request is looked up again after half an hour", () =>
     Effect.gen(function* () {
-      const { gh, minutesThatRead, pullRequestsOf } = yield* setup();
+      const { gh, minutesThatRead, pullRequestsOf } = yield* setupPullRequests();
       // The first sweep takes its lookup from the cache the workspace's first lookup filled.
       expect(yield* minutesThatRead(30)).toEqual([]);
       gh.set({ pulls: [{ number: 7 }] });
@@ -460,7 +260,7 @@ describe("pull request cadence", () => {
 
   it.effect("a failed read backs off from 20 seconds and keeps the badge", () =>
     Effect.gen(function* () {
-      const { gh, refresh, minutesThatRead, pullRequestsOf } = yield* setup();
+      const { gh, refresh, minutesThatRead, pullRequestsOf } = yield* setupPullRequests();
       const now = yield* Clock.currentTimeMillis;
       gh.set({ pulls: [{ number: 7, updatedAt: iso(now) }] });
       yield* refresh;
@@ -477,7 +277,7 @@ describe("pull request cadence", () => {
 
   it.effect("a missing login or an outage never turns a pull request closed", () =>
     Effect.gen(function* () {
-      const { gh, refresh, minutesThatRead, pullRequestsOf } = yield* setup();
+      const { gh, refresh, minutesThatRead, pullRequestsOf } = yield* setupPullRequests();
       const now = yield* Clock.currentTimeMillis;
       gh.set({ pulls: [{ number: 7, updatedAt: iso(now) }] });
       yield* refresh;
