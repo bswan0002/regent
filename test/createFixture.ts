@@ -183,7 +183,7 @@ const runHook = (
     Effect.map(({ stdout }) => stdout),
   );
 
-/** A headless Claude process's hooks: one turn is `prompt`, `stop`, then the SDK `result`. */
+/** A Claude session's hooks, headless or in a TUI, with the env it was launched with: one turn is `prompt`, `stop`, then the SDK `result`. */
 export const hooksOf = (process: {
   readonly sessionRef: string;
   readonly spec: { readonly env: FakeProcess["spec"]["env"] };

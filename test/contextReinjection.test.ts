@@ -331,12 +331,17 @@ const blocksIn = (prompts: ReadonlyArray<string>) =>
   prompts.join("\n").split("<regent-role ").length - 1;
 
 describe("a Thread born attached, whose first turn the user types (#842)", () => {
+  const piBornAttached = Effect.gen(function* () {
+    const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
+    const human = fixture.world.verbs.human;
+    const { thread } = yield* human.create({ where: { project: "alpha" }, role: "lead" });
+    const { pi } = yield* fixture.attachRunning(thread.id);
+    return { human, thread, pi };
+  });
+
   it.effect("pi: gets its role's instructions in that turn, and only once", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
-      const human = fixture.world.verbs.human;
-      const { thread } = yield* human.create({ where: { project: "alpha" }, role: "lead" });
-      const { pi } = yield* fixture.attachRunning(thread.id);
+      const { human, thread, pi } = yield* piBornAttached;
       expect(pi.sent).toHaveLength(0);
 
       yield* pi.humanTypes;
@@ -361,10 +366,7 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
 
   it.effect("pi: gets them once when a Message regent delivers starts its first turn", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
-      const human = fixture.world.verbs.human;
-      const { thread } = yield* human.create({ where: { project: "alpha" }, role: "lead" });
-      const { pi } = yield* fixture.attachRunning(thread.id);
+      const { human, thread, pi } = yield* piBornAttached;
       yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
       yield* pi.received(1);
       expect(pi.sent[0]!.content).toContain(LEAD_BLOCK);
@@ -372,6 +374,17 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
       yield* pi.settles();
       yield* pi.humanTypes;
       expect(blocksIn(pi.sent.map((sent) => sent.content))).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("pi: gets them in a turn typed while a Message pushed to pi is still unread", () =>
+    Effect.gen(function* () {
+      const { human, thread, pi } = yield* piBornAttached;
+      yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+      yield* pi.received(1);
+      yield* pi.humanTypes;
+      expect(pi.sent).toHaveLength(2);
+      expect(pi.sent[1]).toMatchObject({ content: LEAD_BLOCK, deliverAs: "nextTurn" });
     }).pipe(Effect.scoped),
   );
 

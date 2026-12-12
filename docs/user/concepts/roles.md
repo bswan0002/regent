@@ -15,7 +15,7 @@ Each field is optional:
 | `permission_mode` | The [permission mode](../reference/glossary.md#permission-mode): what the Thread may do without asking                             |
 | `isolation`       | Whether a [child](../reference/glossary.md#child) shares its [parent](../reference/glossary.md#parent)'s workspace or gets its own |
 | `layout`          | The command that places the Thread's TUI in Rex when you [attach](../reference/glossary.md#attach) it                              |
-| `instructions`    | Standing instructions the Thread gets before its first [Message](../reference/glossary.md#message)                                 |
+| `instructions`    | Standing instructions the Thread gets with its first prompt, typed or a [Message](../reference/glossary.md#message)                |
 | `attach`          | Whether a new Thread opens straight in its TUI                                                                                     |
 | `overridable`     | Which of these fields an agent may change when it [creates](../reference/glossary.md#create) a Thread with this role               |
 | `reply`           | Who gets a child's [Reply](../reference/glossary.md#reply) when the create doesn't say                                             |

@@ -542,11 +542,11 @@ export interface AgentLink {
     session?: string,
   ) => Effect.Effect<void>;
   /**
-   * Reports that the harness is about to start a turn, and returns what joins it as text,
-   * the role's instructions when still due (#842) and the quiet Messages waiting (#231), or
-   * undefined when nothing does or the daemon cannot say within a second.
+   * Reports that the harness is about to start a turn, on the delivery named if one starts it,
+   * and returns what joins it as text (`Inbox.joinPrompt`, #231), or undefined when nothing does
+   * or the daemon cannot say within a second.
    */
-  readonly turnStarting: Effect.Effect<string | undefined>;
+  readonly turnStarting: (deliveryId: string | undefined) => Effect.Effect<string | undefined>;
   /**
    * Registers as the attached Thread's live adapter and hands each pushed frame to `onFrame`.
    * Runs until interrupted, re-registering with backoff after a lost connection (amendment 4 of
@@ -1196,10 +1196,11 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   });
 
   // A turn waits on this, so a slow daemon gets as long as Claude's hook gives it (#231).
-  const turnStarting = report({ type: "turn-starting" }).pipe(
-    Effect.timeoutOption(TURN_STARTING_TIMEOUT),
-    Effect.map((result) => (result._tag === "Some" ? result.value?.joined : undefined)),
-  );
+  const turnStarting = (deliveryId: string | undefined) =>
+    report({ type: "turn-starting", ...(deliveryId === undefined ? {} : { deliveryId }) }).pipe(
+      Effect.timeoutOption(TURN_STARTING_TIMEOUT),
+      Effect.map((result) => (result._tag === "Some" ? result.value?.joined : undefined)),
+    );
 
   const listen = Effect.fn("AgentLink.listen")(function* (
     onFrame: (frame: AdapterFrame) => void,

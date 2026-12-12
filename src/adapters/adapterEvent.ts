@@ -30,11 +30,14 @@ export const AdapterEventPayload = Schema.Struct({
   event: Schema.Union([
     Schema.Struct({ type: Schema.Literal("input"), source: Schema.String }),
     /**
-     * pi is about to start a turn, whatever started it. The role's instructions, when still due
-     * (#842), and the quiet Messages waiting join it (#231): the result carries them as text, and
-     * they count as given.
+     * pi is about to start a turn, whatever started it. The result carries what joins it, as
+     * text, which counts as given (`Inbox.joinPrompt`, #231).
      */
-    Schema.Struct({ type: Schema.Literal("turn-starting") }),
+    Schema.Struct({
+      type: Schema.Literal("turn-starting"),
+      /** The delivery whose prompt starts it. */
+      deliveryId: Schema.optionalKey(Schema.String),
+    }),
     Schema.Struct({
       type: Schema.Literal("turn-started"),
       turnId: Schema.String,

@@ -332,11 +332,10 @@ export const makeExtension =
             ? {}
             : { source: lastInput };
       lastInput = undefined;
-      // The role's instructions, when still due (#842), and the quiet Messages waiting join this
-      // turn, however it started (#231). The daemon counts them given when it answers, so only a
-      // pi that can take them asks.
+      // What waits to join a turn joins this one, however it started (#231). The daemon counts it
+      // given when it answers, so only a pi that can take it asks.
       if (pi.sendMessage === undefined) return;
-      const joined = await inTurn(link.turnStarting);
+      const joined = await inTurn(link.turnStarting(deliveryId));
       if (joined !== undefined) forNextTurn(DELIVERY_MESSAGE_TYPE, joined);
     });
     pi.on("agent_start", () => {
