@@ -57,6 +57,7 @@ const operations = [
   Requests.QuestionAnswer,
   Requests.RequestGet,
   Requests.RequestList,
+  Requests.RequestSummarize,
   Requests.RequestContext,
   Requests.RequestWait,
   Threads.ThreadCreate,
