@@ -25,7 +25,7 @@ A Thread's first turn now runs Headless (ADR-0007's #208 amendment), not in a hi
 - **One event, not one per state.** `post-request-end` runs for a Reply, a failure, and a cancel alike, and its script reads the state. This one does the same, so "archive the worker when its pull request merges" needs no second event. Worktrunk has an event per operation, but none for a pull request, and t3code's pull request watch is a built-in wake with no user hook.
 - **Drafts are a state.** A draft runs the Hook as `draft`, and marking it ready runs it again as `open` after `draft`. The script chooses.
 - **Once per change.** The change is recorded in the transaction that records the read, against the state the Thread's last record of that pull request gives. Two reads of one change, a restart, and a pull request lost sight of and found again unchanged record nothing. The Hook itself runs at least once, as every `post-` Hook does.
-- **Latency is the badge's.** A turn's end finds the pull request. A tool call finds nothing, as ADR-0022 decided. An agent that opens one and works on in the same turn can run `regent pr refresh`, which finds it at once.
+- **Latency is the badge's.** A turn's end finds the pull request; a tool call finds nothing, as ADR-0022 decided. That is soon enough for a reviewer: a worker that waits on CI does so through `regent_wait`, which ends its turn and holds its Reply while the Hook starts the review. `regent pr refresh` asks for a look mid-turn, but only queues it, so a Reply cannot rely on it.
 - **The cap is the owner's mode.** A read has no one who asked for it, so a Thread the Hook creates is no broader than the workspace's owner.
 
 ## Considered Options

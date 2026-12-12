@@ -5,22 +5,14 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import type { PullRequestChange } from "../src/pullRequests/stateChange.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { type CreateFixture, piTurn, setupCreate } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
-import { fakeGh, setupPullRequests } from "./pullRequestFixture.ts";
+import { fakeGh, iso, setupPullRequests } from "./pullRequestFixture.ts";
 
 const HOOKED = { config: '[hooks]\npost-pr-change = ["pr"]' };
-
-const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
-
-interface Change {
-  readonly number: number;
-  readonly state: string;
-  readonly previousState: string | null;
-}
 
 const runsOf = (fixture: CreateFixture) =>
   fixture.world.hooks.runs.filter((run) => run.payload.event === "post-pr-change");
@@ -28,7 +20,7 @@ const runsOf = (fixture: CreateFixture) =>
 /** Each run so far: its Thread, the pull request, the state before, and the state now. */
 const changesOf = (fixture: CreateFixture) =>
   runsOf(fixture).map((run) => {
-    const { number, previousState, state } = run.payload["pullRequest"] as Change;
+    const { number, previousState, state } = run.payload["pullRequest"] as PullRequestChange;
     return [run.payload.thread?.name, number, previousState, state];
   });
 

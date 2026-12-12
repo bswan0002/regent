@@ -7,7 +7,7 @@ input=$(cat)
 get() { printf '%s' "$input" | jq -r "$1"; }
 ready=$(get '.pullRequest | .state == "open" and (.previousState == null or .previousState == "draft")')
 [ "$ready" = true ] || exit 0
-name=$(get '"\(.thread.name)-review-\(.pullRequest.number)"')
+name=$(get '"\(.thread.name)-review-\(.pullRequest.repo | split("/")[1])-\(.pullRequest.number)"')
 # A hook can run twice for one event: this pull request already has its reviewer.
 ! regent show "$(get .thread.project):$name" >/dev/null 2>&1 || exit 0
 task=$(get '.pullRequest | "Review pull request \(.url). Its branch is \(.headBranch); compare it with \(.baseBranch)."')

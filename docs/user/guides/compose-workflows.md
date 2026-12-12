@@ -44,7 +44,7 @@ The skill is a step the implementor can skip. A [role](../reference/glossary.md#
 
 <<< @/examples/hooks/review-pr.sh{sh}
 
-The script names the worker as the reviewer's parent, so the Reply wakes the worker. Regent looks for a pull request when a turn ends. `regent pr refresh` has it look at once, so the worker's own Reply waits for the review. If the worker skips that step, the review still starts when its turn ends, but the worker may have Replied by then.
+The script names the worker as the reviewer's parent, so the [Reply](../reference/glossary.md#reply) wakes the worker. Regent looks for the pull request when the worker's turn ends. The worker ends it with `regent_wait` watching the checks, which holds the worker's own Reply while the reviewer starts, and the open review holds it from then on. A worker that ends its turn with nothing pending sends its Reply first, and the review wakes it afterwards.
 
 ### Follow the implementor
 

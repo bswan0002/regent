@@ -1,11 +1,7 @@
 /**
- * A change in a pull request's state, which the `post-pr-change` hook runs on (#828): the one on a
- * Thread's branch was found, or moved between open, draft, merged, and closed.
- *
- * It is recorded apart from `pull-requests.synced`, which records every field a read reports. The
- * state before comes from the Thread's last record of the same pull request, not from the snapshot
- * stored now: that one is dropped when the branch is read without it, and finding it again
- * unchanged is no change.
+ * A pull request's change of state, which `post-pr-change` runs on (#828). The state before comes
+ * from the Thread's last record of that pull request, not the stored snapshot: a read that misses
+ * it drops the snapshot, and finding it again unchanged is no change.
  */
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

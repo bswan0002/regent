@@ -15,15 +15,12 @@
 import * as NodeSqlite from "node:sqlite";
 import { describe, expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { PullRequestsRefresh } from "../src/pullRequests/operations.ts";
 import { statePaths } from "../src/paths.ts";
 import { makeCli } from "./cliInProcess.ts";
 import { piTurn } from "./createFixture.ts";
-import { setupPullRequests } from "./pullRequestFixture.ts";
-
-const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
+import { iso, setupPullRequests } from "./pullRequestFixture.ts";
 
 const syncedEvents = (stateDir: string, threadId: string) => {
   const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database, { readOnly: true });

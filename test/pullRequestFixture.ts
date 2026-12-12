@@ -6,6 +6,7 @@
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
@@ -13,6 +14,9 @@ import { ghRunner } from "../src/pullRequests/github.ts";
 import { PullRequestsRefresh } from "../src/pullRequests/operations.ts";
 import { type CreateFixtureOptions, gitIn, setupCreate, single } from "./createFixture.ts";
 import { tempStateDir } from "./harness.ts";
+
+/** An instant as GitHub writes it. */
+export const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
 
 interface FakePull {
   readonly number: number;

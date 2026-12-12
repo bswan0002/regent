@@ -15,7 +15,7 @@ import { BUILT_IN_HARNESSES } from "../src/harness/builtIn.ts";
 import { type HookRunner, processHookRunner } from "../src/hooks/HookRunner.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { makeCli, regentInProcess } from "./cliInProcess.ts";
-import { piTurn, setupCreate, single } from "./createFixture.ts";
+import { field, piTurn, setupCreate, single } from "./createFixture.ts";
 import { fakeRegent, type FakeRegentReply } from "./fakeRegent.ts";
 import { fakeRex } from "./fakeRex.ts";
 import { tempStateDir } from "./harness.ts";
@@ -467,7 +467,7 @@ describe("settle-when-replied.sh, against a fake regent", () => {
 });
 
 describe("review-pr.sh, against a fake regent", () => {
-  const NAME = "worker-review-7";
+  const NAME = "worker-review-widgets-7";
   const review = (
     state: string,
     previousState: string | null,
@@ -481,6 +481,7 @@ describe("review-pr.sh, against a fake regent", () => {
           event: "post-pr-change",
           thread: { id: "t-1", name: "worker", project: "alpha" },
           pullRequest: {
+            repo: "acme/widgets",
             number: 7,
             url: "https://github.com/acme/widgets/pull/7",
             state,
@@ -1061,73 +1062,75 @@ describe("the settle-when-replied recipe, end to end", () => {
   );
 });
 
-describe("the review-a-pull-request recipe, end to end", () => {
-  it.effect(
-    "a worker that opens a pull request mid-turn gets a reviewer, whose Reply wakes it",
-    () =>
-      Effect.gen(function* () {
-        const stateDir = yield* tempStateDir;
-        const bin = yield* regentOnPath(stateDir);
-        const { gh, fixture, worker, workerProcess, helperProcess, refresh } =
-          yield* setupPullRequests({
-            role: "worker",
-            create: {
-              root: yield* tempStateDir,
-              stateDir,
-              hookRunner: processHooksWith(bin),
-              project: [
-                "[roles.worker]",
-                'harness = "pi"',
-                '[roles.worker.hooks.post-pr-change]\nreview = "hooks/review-pr.sh"',
-                "[roles.reviewer]",
-                'harness = "pi"\nisolation = "shared"',
-              ].join("\n"),
-            },
-          });
-        install(fixture.world.configDir, []);
-        const served = (yield* fixture.regent.show("worker")).servedRequest!;
-        // Its helper is done, so only the review can hold its Reply.
-        yield* piTurn(helperProcess, "Helped.");
-        yield* fixture.world.drain();
-
-        // It opens the pull request, then runs `regent pr refresh`, all before its turn ends.
-        gh.set({ pulls: [{ number: 7 }] });
-        yield* refresh;
-        const reviewer = yield* fixture.regent.show("worker-review-7");
-        expect(reviewer).toMatchObject({ parent: worker.id, role: "reviewer" });
-        const reviewerProcess = yield* fixture.world.processOf(fixture.world.pi, reviewer.id);
-        expect(reviewerProcess.prompts[0]).toContain("https://github.com/acme/widgets/pull/7");
-
-        // Its own Reply waits for the review, which wakes it.
-        yield* piTurn(workerProcess, "Opened #7.");
-        yield* fixture.world.drain();
-        // Its helper's Reply started this turn.
-        yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, worker.id), "Noted.");
-        yield* fixture.world.drain();
-        expect((yield* fixture.regent.request(served.id)).state).toBe("open");
-        yield* piTurn(reviewerProcess, "Nothing wrong.");
-        yield* fixture.world.drain();
-        const prompts = fixture.world.pi.processes
-          .filter((each) => each.spec.threadId === worker.id)
-          .flatMap((each) => each.prompts);
-        expect(prompts.at(-1)).toContain("Nothing wrong.");
-        yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, worker.id), "Done.");
-        yield* fixture.world.drain();
-        expect((yield* fixture.regent.request(served.id)).state).toBe("replied");
-        expect(
-          (yield* fixture.world.query("attention.list", {})).items.filter(
-            (item) => item.kind === "hook-failed",
-          ),
-        ).toEqual([]);
-      }).pipe(Effect.scoped),
-  );
-});
-
 /** Open `hook-failed` attention items. */
-const hookFailures = (fixture: Effect.Success<ReturnType<typeof setupAttach>>) =>
+const hookFailures = (fixture: {
+  readonly world: Effect.Success<ReturnType<typeof setupAttach>>["world"];
+}) =>
   fixture.world.regent
     .attention()
     .pipe(Effect.map((items) => items.filter((item) => item.kind === "hook-failed")));
+
+describe("the review-a-pull-request recipe, end to end", () => {
+  it.effect("a worker that opens a pull request gets a reviewer, whose Reply wakes it", () =>
+    Effect.gen(function* () {
+      const stateDir = yield* tempStateDir;
+      const bin = yield* regentOnPath(stateDir);
+      const { gh, fixture, worker, workerProcess, helperProcess } = yield* setupPullRequests({
+        role: "worker",
+        create: {
+          root: yield* tempStateDir,
+          stateDir,
+          hookRunner: processHooksWith(bin),
+          project: [
+            "[roles.worker]",
+            'harness = "pi"',
+            '[roles.worker.hooks.post-pr-change]\nreview = "hooks/review-pr.sh"',
+            "[roles.reviewer]",
+            'harness = "pi"\nisolation = "shared"',
+          ].join("\n"),
+        },
+      });
+      install(fixture.world.configDir, []);
+      const served = (yield* fixture.regent.show("worker")).servedRequest!;
+      // Its helper is done, so only the review can hold its Reply.
+      yield* piTurn(helperProcess, "Helped.");
+      yield* fixture.world.drain();
+
+      // It opens the pull request, hands the checks to regent_wait, and ends its turn.
+      gh.set({ pulls: [{ number: 7 }] });
+      const started = yield* (yield* fixture.world.linkOf(workerProcess)).wait({
+        command: ["gh", "pr", "checks", "7", "--watch"],
+      });
+      yield* piTurn(workerProcess, "Opened #7.");
+      yield* fixture.world.drain();
+      const reviewer = yield* fixture.regent.show("worker-review-widgets-7");
+      expect(reviewer).toMatchObject({ parent: worker.id, role: "reviewer" });
+      const reviewerProcess = yield* fixture.world.processOf(fixture.world.pi, reviewer.id);
+      expect(reviewerProcess.prompts[0]).toContain("https://github.com/acme/widgets/pull/7");
+
+      // The wait held its Reply until the review did. Its helper's Reply started this turn.
+      const endTurn = (text: string) =>
+        Effect.gen(function* () {
+          yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, worker.id), text);
+          yield* fixture.world.drain();
+        });
+      yield* endTurn("Noted.");
+      yield* fixture.world.waits.end(field(started.text, "wait_id")!, { code: 0 });
+      yield* fixture.world.drain();
+      yield* endTurn("Checks passed.");
+      expect((yield* fixture.regent.request(served.id)).state).toBe("open");
+      yield* piTurn(reviewerProcess, "Nothing wrong.");
+      yield* fixture.world.drain();
+      const prompts = fixture.world.pi.processes
+        .filter((each) => each.spec.threadId === worker.id)
+        .flatMap((each) => each.prompts);
+      expect(prompts.at(-1)).toContain("Nothing wrong.");
+      yield* endTurn("Done.");
+      expect((yield* fixture.regent.request(served.id)).state).toBe("replied");
+      expect(yield* hookFailures(fixture)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+});
 
 describe("the example roles", () => {
   it.effect("load as they are, and regent hooks shows their hooks and what each would run", () =>
