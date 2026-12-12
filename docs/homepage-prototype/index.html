@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Throwaway, pass 1: can you see both the workspace and who decides how it works? -->
+<!-- Throwaway, product study: can you follow a thread after closing its pane? -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
@@ -11,58 +11,6 @@
       const all = (selector) => [...document.querySelectorAll(selector)];
       const range = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
       const frames = [
-        [
-          " Regent · regent   Fleet  Inbox                        ● 1 working",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ● lead O #42 ◆                                lead  claude",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ● working  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
-        [
-          " Regent · regent   Fleet  Inbox           ● 1 working  ◐ 1 waiting",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ◐ lead O #42 ◆                            lead      claude",
-          "  └ ● check-api  Check API compatibility    reviewer  codex     2m",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ◐ waiting  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
-        [
-          " Regent · regent   Fleet  Inbox           ● 2 working  ◐ 1 waiting",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ◐ lead O #42 ◆                            lead      claude",
-          "  ├ ● check-api  Check API compatibility    reviewer  codex     2m",
-          "  └ ● check-tests  Check timezone coverage  reviewer  pi        2m",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ◐ waiting  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
-        [
-          " Regent · regent   Fleet  Inbox           ● 1 working  ◐ 1 waiting",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ◐ lead O #42 ◆                            lead      claude",
-          "  ├ ○ check-api                             reviewer  codex",
-          "  └ ● check-tests  Check timezone coverage  reviewer  pi        2m",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ◐ waiting  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
-        [
-          " Regent · regent   Fleet  Inbox                        ● 1 working",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ● lead O #42 ◆                            lead      claude",
-          "  ├ ○ check-api                             reviewer  codex",
-          "  └ ○ check-tests                           reviewer  pi",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ● working  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
         [
           " Regent · regent   Fleet  Inbox                                                                 ● 2 working  ◐ 1 waiting",
           "────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────",
@@ -90,12 +38,12 @@
       // Ink fixture frames, cropped through blank columns and rows; ANSI colours restyled for the page.
       function render(index) {
         const lines = [...frames[index]];
-        if (index < 2) lines.splice(3 + index, 0, ...Array(2 - index).fill(" "));
+
         return lines
           .map((line, i) => {
             const text = line.replace(/Regent|[◆◐▌]|●|O #42|Fleet|Inbox|[─┬┴│]+/g, (token) => {
               if (token === "Fleet" || token === "Inbox")
-                return (token === "Inbox") === (index === 6) ? `<u>${token}</u>` : token;
+                return (token === "Inbox") === (index === 1) ? `<u>${token}</u>` : token;
               if (token === "●" || token.startsWith("O")) return `<strong>${token}</strong>`;
               if (/[─┬┴│]/.test(token)) return `<small>${token}</small>`;
               return `<b>${token}</b>`;
@@ -110,101 +58,41 @@
         return `<path d="M-50 ${-280 + 1430 * t} C180 ${280 + 920 * t} 380 ${-410 + 1460 * t} 760 ${40 + 1070 * t}"/>`;
       });
       all(".field").forEach((svg) => (svg.innerHTML = wave));
-      function bloom() {
-        return range(23, (i) => {
-          const points = range(481, (j) => {
-            const a = (j * Math.PI) / 240;
-            const r =
-              42 + i * 0.95 + Math.sin(a * 16 + i * 0.17) * 8 + Math.cos(a * 8 - i * 0.32) * 3;
-            return `${(Math.cos(a) * r).toFixed(1)},${(Math.sin(a) * r).toFixed(1)} `;
-          });
-          return `<polygon points="${points}"/>`;
-        });
-      }
-      const petals = bloom();
-      const agents = [
-        ["lead", "Claude Code", 180, 106, "L"],
-        ["check-api", "Codex", 93, 380, "A"],
-        ["check-tests", "pi", 267, 380, "T"],
-      ];
-      const routes = ["M180 106 C180 272 93 232 93 380", "M180 106 C180 272 267 232 267 380"];
-      $("#engraving").innerHTML =
-        range(
-          2,
-          (i) =>
-            `<g class="route">${range(41, (j) => `<path d="M${180 + (j - 20) * 0.65} 106 C${180 + (j - 20) * 3} ${275 + j} ${agents[i + 1][2] - (j - 20) * 2} ${195 + j} ${agents[i + 1][2]} 380"/>`)}<path class="signal" d="${routes[i]}"/></g>`,
-        ) +
-        agents
-          .map(
-            ([name, tool, x, y, letter]) =>
-              `<g class="agent" transform="translate(${x} ${y})"><g class="petals">${petals}</g><circle r="33"/><circle r="29"/><text class="letter" y="12">${letter}</text><g transform="translate(0 ${name === "lead" ? -109 : 100})"><text>${name}</text><text class="note" y="20">${tool}</text></g></g>`,
-          )
-          .join("");
-      const scenes = [
-        ["Lead asks for two reviews.", "✳ Preparing review requests…"],
-        ["Codex checks the API.", "● regent_create  check-api"],
-        [
-          "pi checks the tests in parallel.",
-          "● regent_create  check-api\n● regent_create  check-tests",
-        ],
-        [
-          "Codex replies. The API holds.",
-          "✓ check-api  No breaking changes.\n◐ Waiting for check-tests…",
-        ],
-        [
-          "pi spots a missing test.",
-          "✓ check-api  No breaking changes.\n✓ check-tests  Midnight UTC isn’t covered.\n\n● I’ll check with you before I add that test.",
-        ],
-      ];
-      const motion = matchMedia("(prefers-reduced-motion: reduce)");
-      let current = 0,
-        timer,
-        paused = motion.matches;
-      $("#steps").innerHTML = range(
-        5,
-        (i) => `<button aria-label="Show step ${i + 1}: ${scenes[i][0]}"></button>`,
+      $(".tides").innerHTML = range(
+        94,
+        (i) =>
+          `<path d="M-10 ${34 + 6 * i} C230 ${25 + 7 * i} 260 600 720 390 S1190 ${30 + 8 * i} 1450 ${120 + 5.5 * i}"/>`,
       );
-      function show(i) {
-        clearTimeout(timer);
-        current = i;
-        $("#story").textContent = scenes[i][0];
-        $("#turn").textContent = scenes[i][1];
-        $("#tree").innerHTML = render(i);
-        all("#steps button").forEach((el, n) => el.setAttribute("aria-pressed", n === i));
-        all(".agent").forEach((el, n) => {
-          el.classList.toggle("active", i >= n);
-          el.classList.toggle("done", n > 0 && i >= n + 2);
-        });
-        all(".route").forEach((el, n) => {
-          el.classList.toggle("active", i > n);
-          el.classList.toggle("return", i >= n + 3);
-        });
-        $(".plate").classList.toggle("paused", paused);
-        $("#pause").textContent = paused ? "▶" : "Ⅱ";
-        $("#pause").setAttribute("aria-label", paused ? "Play" : "Pause");
-        if (!paused) timer = setTimeout(() => show((i + 1) % 5), i === 4 ? 5600 : 3200);
+      const tour = [
+        ["Rex demo: Codex is checking the new build in storefront.", "Close pane ×"],
+        ["Codex keeps working in the background. Follow frontend in Fleet.", "Reopen frontend ↵"],
+        ["You’re back in the same conversation, with the results.", "Replay ↺"],
+      ];
+      let step = 0;
+      let checkTimer;
+      function displayStep(index) {
+        clearTimeout(checkTimer);
+        step = index;
+        const workspace = $(".rex");
+        workspace.style.minHeight = index === 1 ? workspace.offsetHeight + "px" : "";
+        workspace.dataset.step = index;
+        workspace.classList.toggle("complete", index === 2);
+        $("#caption").textContent = tour[index][0];
+        $("#next").textContent = tour[index][1];
+        if (index === 1) {
+          checkTimer = setTimeout(() => {
+            workspace.classList.add("complete");
+            $("#caption").textContent =
+              "The check finished with the pane closed. Reopen frontend to see the result.";
+          }, 3500);
+        }
       }
-      all("#steps button").forEach(
-        (el, i) =>
-          (el.onclick = () => {
-            paused = true;
-            show(i);
-          }),
-      );
-      $("#pause").onclick = () => {
-        paused = !paused;
-        show(current);
+      $("#next").onclick = () => displayStep((step + 1) % tour.length);
+      $("#close").onclick = () => {
+        displayStep(1);
+        $("#next").focus({ preventScroll: true });
       };
-      $("#replay").onclick = () => {
-        paused = false;
-        show(0);
-      };
-      motion.onchange = () => {
-        paused = motion.matches;
-        show(current);
-      };
-      show(2);
-
+      displayStep(0);
       function select(selector, fn) {
         const buttons = all(selector);
         buttons.forEach(
@@ -217,7 +105,7 @@
         buttons[0].click();
       }
       select(".switch button", (i) => {
-        $("#zoom").innerHTML = render(5 + i);
+        $("#zoom").innerHTML = render(i);
         $("#detail").textContent = i
           ? "Questions, approvals and messages land in one place. Reply here without opening a single agent."
           : "Follow the tree from a lead to its reviewers. Select a Thread to see its request, harness and state.";
@@ -402,55 +290,112 @@
   </head>
   <body>
     <header id="top">
-      <section class="intro">
-        <div class="brand"><span class="seal">R</span> Regent</div>
-        <h1>Your agents.<br /><em>Your rules.</em></h1>
-        <p>
-          Program how your coding agents work together across tools, branches and projects. Or ask
-          them to do it for you.
-        </p>
-        <div class="actions">
-          <a class="primary" href="#setup">Set up Regent <span>↓</span></a
-          ><a class="secondary" href="https://regent.benswanson.dev/concepts/threads-and-modes"
-            >Docs ↗</a
-          >
+      <svg class="tides" viewBox="0 0 1440 600" preserveAspectRatio="none" aria-hidden="true"></svg>
+      <div class="opening">
+        <div>
+          <h1>Regent</h1>
+          <p class="definition">A programmable orchestration layer for coding agents.</p>
         </div>
-      </section>
-      <section class="stage" aria-label="Staged workspace">
-        <svg
-          class="field"
-          aria-hidden="true"
-          viewBox="0 0 700 900"
-          preserveAspectRatio="none"
-        ></svg>
-        <div class="eyebrow">01 &nbsp; / &nbsp; One Rex layout</div>
-        <div class="window">
-          <div class="bar"><i></i><i></i><i></i> <b>◈</b> regent <span>~/work/regent</span></div>
-          <div class="fleet" tabindex="0" aria-label="Fleet, scroll for more columns">
-            <pre id="tree"></pre>
+        <div class="summary">
+          <p>
+            Run Claude Code, pi, Codex and OpenCode as durable threads. Let them communicate,
+            delegate work and run in the background. Open any conversation in Rex whenever you need
+            it.
+          </p>
+          <div class="actions">
+            <a class="start" href="#setup">Set up Regent <span>↓</span></a
+            ><a href="https://regent.benswanson.dev/concepts/threads-and-modes">Documentation ↗</a>
           </div>
-          <div class="claude">
-            <div class="title"><b>✳</b> Claude Code &nbsp; <span>lead</span></div>
-            <div class="dialog">
-              <div class="user">❯ Get two opinions on PR #42 before we merge.</div>
-              <div>● I’ll ask Codex to check the API and pi to look for missing tests.</div>
-              <div id="turn"></div>
+          <div class="needs">
+            Requires <a href="https://www.superlogical.com/rex">Rex ↗</a> and at least one of these
+            agents.
+          </div>
+        </div>
+      </div>
+      <section class="study" aria-label="Interactive Rex example">
+        <div class="guide"><span role="status" id="caption"></span><button id="next"></button></div>
+        <div class="rex">
+          <aside aria-hidden="true">
+            <div class="lights"><i></i><i></i><i></i>◫ <span>⌘　＋</span></div>
+            <div class="folder">storefront</div>
+            <div class="tab"><span>✳</span>release</div>
+            <div class="gear">⊙ <span>▣　◍</span></div>
+          </aside>
+          <div class="panes">
+            <div class="monitor">
+              <div class="chrome">
+                <span class="mini"><i></i><i></i><i></i></span>⬢ regent
+                <span>~/work/storefront</span>
+              </div>
+              <div class="terminal">
+                <div class="heading">
+                  <b>Regent</b> · all projects　 <u>Fleet</u>　Inbox
+                  <span class="count"
+                    ><strong class="working">● 1 working</strong>　<b>◐ 1 waiting</b></span
+                  >
+                </div>
+                <div class="listing">
+                  <div class="tree">
+                    <div>▾ <b>design-system</b>　2</div>
+                    <div class="thread">
+                      <span class="role">lead</span><span class="tool">claude</span><b>◐</b> release
+                    </div>
+                    <div class="thread">
+                      <span class="role">worker</span><span class="tool">pi</span>└ ○ components
+                    </div>
+                    <div>▾ <b>storefront</b>　1　<strong class="working">●1</strong></div>
+                    <div class="thread chosen">
+                      <span class="role">worker</span><span class="tool">codex</span
+                      ><strong class="working">●</strong><span class="finished">○</span> frontend
+                      <b class="attached">◆</b>
+                      <span class="task working">Check the cart with agent-browser</span>
+                    </div>
+                  </div>
+                  <div class="info">
+                    <span class="identity"
+                      >frontend　<strong class="working">● working</strong
+                      ><span class="finished">○ idle</span></span
+                    >　worker · codex<br /><b class="attached">◆ attached in Rex</b
+                    ><span class="detached">headless</span>
+                    <div class="request working">
+                      Request　from release<br />Check the cart with agent-browser
+                    </div>
+                  </div>
+                </div>
+                <div class="hints">
+                  <span class="help"><b>?</b> help</span><b>⏎</b> <span class="attached">focus</span
+                  ><span class="detached">open</span>　<b>v</b> peek　<b>s</b> settle　<span
+                    class="extra"
+                    ><b>←→</b> fold　<b>a</b> archived　<b>R</b> refresh PRs　</span
+                  ><b>q</b> quit
+                </div>
+              </div>
             </div>
-            <div class="cursor">❯ ▊</div>
-            <span>~/work/regent <b>date-filter</b></span>
-          </div>
-        </div>
-        <div class="caption">Fleet above Claude Code &nbsp; · &nbsp; Staged session</div>
-      </section>
-      <section class="plate" aria-label="Illustration of the conversation">
-        <div class="eyebrow">02 &nbsp; / &nbsp; Message flow</div>
-        <svg id="engraving" viewBox="0 0 360 540" aria-hidden="true"></svg>
-        <div class="transport">
-          <div id="story"></div>
-          <div class="buttons">
-            <div id="steps"></div>
-            <button id="pause" aria-label="Pause"></button
-            ><button id="replay" aria-label="Replay">↺</button>
+            <div class="conversation">
+              <div class="chrome">
+                <span class="controls">◫　⊟　⧉　⤢</span
+                ><button aria-label="Close frontend pane" id="close">×</button>❯_ frontend
+                <span>~/work/storefront</span>
+              </div>
+              <div class="terminal transcript">
+                <div class="instruction">
+                  › <b>release</b> (Claude Code): I asked components to publish a snapshot and send
+                  you the version. Install it and check the cart for visual regressions with
+                  Vercel’s agent-browser.
+                </div>
+                <div class="message">
+                  › <b>components</b> (pi): Published <strong>@fern/ui@2.4.0-snapshot.7</strong>.
+                  It’s ready to install.
+                </div>
+                <div>• Ran pnpm add @fern/ui@2.4.0-snapshot.7</div>
+                <div class="working">• Running agent-browser screenshot cart.png</div>
+                <div class="finished">
+                  • The cart matches the baseline at 390px and 1440px. No visual regressions.
+                </div>
+                <div class="input-line">› <span>▌</span></div>
+                <div class="model">gpt-5.4 medium · ~/work/storefront</div>
+              </div>
+            </div>
           </div>
         </div>
       </section>
