@@ -19,6 +19,7 @@
     </script>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="hero.css" />
+    <link rel="stylesheet" href="durability.css" />
     <script type="module">
       const $ = (selector) => document.querySelector(selector);
       const all = (selector) => [...document.querySelectorAll(selector)];
@@ -567,16 +568,259 @@
       ><a class="primary" href="#setup">Set up</a>
     </nav>
     <main>
-      <section class="philosophy">
-        <h2>
-          Stop carrying messages<br />
-          <em>between agents.</em>
-        </h2>
+      <section id="durability" aria-labelledby="dur-title">
+        <h2 id="dur-title">Durable threads</h2>
         <p>
-          When Claude needs a second opinion, let it ask Codex directly. Regent gives each agent a
-          conversation that lasts, called a Thread. Threads can pass work back and forth even when
-          they use different harnesses.
+          Your agent keeps working when you close its Rex tab. Reopen the thread from Fleet to see
+          the full conversation.
         </p>
+        <div class="dur-valley" aria-hidden="true"><div class="dur-moon"></div></div>
+        <div class="dur-book" data-view="open">
+          <div class="dur-tabs">
+            <span class="dur-fleet">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M3 3h14v5H3zM3 12h5v5H3zM12 12h5v5h-5z" /></svg
+              >Fleet
+            </span>
+            <span class="dur-tab">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M17 12A8 8 0 0 1 8 2a8 8 0 1 0 9 10Z" /></svg
+              >midnight
+            </span>
+            <button class="dur-action" type="button">Close tab</button>
+          </div>
+          <div class="dur-page">
+            <div class="dur-history">
+              <div class="dur-entry">
+                <b>You</b>Fix the flaky date test. Why does it fail in Los Angeles?
+              </div>
+              <div class="dur-entry">
+                <b>Codex</b>At midnight UTC, it’s still yesterday in Los Angeles.
+              </div>
+              <div class="dur-dates">
+                <div><b>Los Angeles</b><span>Dec 31 · 4 pm</span></div>
+                <div><b>UTC</b><span>Jan 1 · 12 am</span></div>
+                <button type="button" hidden>Before fix</button>
+              </div>
+            </div>
+            <div class="dur-peek" hidden>
+              <div class="dur-row"><b>midnight</b> Codex</div>
+              <div class="dur-task">Fix the flaky date test. Why does it fail in Los Angeles?</div>
+              <div class="dur-label">Live peek</div>
+              <ol></ol>
+            </div>
+          </div>
+          <div class="dur-footer">
+            <span role="status">Codex is running the test</span>
+            <button type="button" hidden>Replay</button>
+          </div>
+        </div>
+        <script type="module">
+          // Throwaway study: does the same history survive a trip through Fleet?
+          const root = document.querySelector("#durability");
+          const find = (selector) => root.querySelector(selector);
+          const book = find(".dur-book");
+          const action = find(".dur-action");
+          const compare = find(".dur-dates button");
+          const times = root.querySelectorAll(".dur-dates span");
+          let showingFix = false;
+          function showClock(fixed) {
+            showingFix = fixed;
+            times[0].textContent = fixed ? "Jan 1 · 4 am" : "Dec 31 · 4 pm";
+            times[1].textContent = fixed ? "Jan 1 · 12 pm" : "Jan 1 · 12 am";
+            compare.textContent = fixed ? "Before fix" : "After fix";
+            compare.setAttribute(
+              "aria-label",
+              fixed ? "Show times before fix" : "Show times after fix",
+            );
+          }
+          compare.onclick = () => {
+            showClock(!showingFix);
+            status.textContent = showingFix
+              ? "After fix · Both dates match"
+              : "Before fix · Dates differ";
+          };
+          const replay = find(".dur-footer button");
+          const status = find("[role=status]");
+          const peek = find(".dur-peek");
+          const historyView = find(".dur-history");
+          const answer = document.createElement("span");
+          answer.className = "dur-answer";
+          const steps = [
+            ["Reproduced the failure", "Editing the test"],
+            ["Set the test clock to noon UTC", "Testing both time zones"],
+            ["Passed in Los Angeles", "Checking UTC"],
+            ["Passed in UTC", "Back in the same session"],
+          ];
+          let step = 0;
+          let open = true;
+          function render() {
+            const done = step === steps.length;
+            book.dataset.view = open ? "open" : "closed";
+            book.toggleAttribute("data-running", step > 0 && !done);
+            book.toggleAttribute("data-done", done);
+            action.textContent = open ? "Close tab" : "Reopen tab";
+            root.toggleAttribute("data-started", step > 0);
+            historyView.hidden = !open;
+            peek.hidden = open;
+            replay.hidden = !done || !open;
+            const message = step ? steps[step - 1][1] : "Codex is running the test";
+            status.textContent = open
+              ? message
+              : done
+                ? "Tab closed · Codex finished"
+                : "Tab closed · " + message;
+          }
+          function advance() {
+            const item = document.createElement("li");
+            item.textContent = steps[step++][0];
+            find("ol").append(item);
+            if (step === steps.length) {
+              answer.textContent = "I set the clock to noon UTC. Both tests pass.";
+              find(".dur-entry + .dur-entry").append(answer);
+              showClock(true);
+              compare.hidden = false;
+            } else {
+              setTimeout(advance, 1550);
+            }
+            render();
+          }
+          action.onclick = () => {
+            open = !open;
+            if (step === steps.length) showClock(true);
+            if (!step) advance();
+            else render();
+          };
+          replay.onclick = () => {
+            step = 0;
+            find("ol").replaceChildren();
+            answer.remove();
+            showClock(false);
+            compare.hidden = true;
+            render();
+            action.focus({ preventScroll: true });
+          };
+
+          // Draw a two-colour woodcut. Keep the same ridgelines across themes and resizes.
+          const canvas = document.createElement("canvas");
+          find(".dur-valley").append(canvas);
+          const ctx = canvas.getContext("2d");
+          function landscape() {
+            const dark = document.documentElement.dataset.theme === "dark";
+            const css = getComputedStyle(root);
+            const ink = css.getPropertyValue("--etch");
+            const paper = css.getPropertyValue("--sheet");
+            let seed = 401;
+            const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+            const width = 1440;
+            const height = 750;
+            const scale = Math.min(2, (canvas.clientWidth * devicePixelRatio) / width);
+            canvas.width = width * scale;
+            canvas.height = height * scale;
+            ctx.scale(scale, scale);
+            ctx.strokeStyle = ctx.fillStyle = ink;
+            function line(x, y, x2, y2, weight = 1) {
+              ctx.lineWidth = weight;
+              ctx.beginPath();
+              ctx.moveTo(x, y);
+              ctx.lineTo(x2, y2);
+              ctx.stroke();
+            }
+            // Crescent and a dotted path across the sky.
+            ctx.globalAlpha = 0.55;
+            ctx.setLineDash([1, 7]);
+            ctx.beginPath();
+            ctx.arc(720, 850, 808, 3.84, 4.21);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            for (let i = 0; i < 98; i++) {
+              const x = random() * width;
+              const y = 85 + random() * 390;
+              if (Math.abs(x - 720) < 420) continue;
+              ctx.globalAlpha = 0.25 + random() * 0.55;
+              const size = random() ** 5 * 6 + 1;
+              line(x, y - size, x, y + size, 1.4);
+              line(x - size * 0.7, y, x + size * 0.7, y, 1.4);
+            }
+            function pine(x, y, h) {
+              line(x, y, x, y - h, h * 0.018);
+              for (let i = 1; i <= 26; i++) {
+                const v = i / 30;
+                const base = y - h + v * h;
+                for (const sign of [-1, 1]) {
+                  const reach = sign * h * (0.05 + 0.12 * v) * (0.35 + random() * 0.65);
+                  line(x, base, x + reach, base + h * (0.028 + 0.075 * random()), h * 0.024);
+                  line(
+                    x + reach * 0.6,
+                    base + h * 0.03,
+                    x + reach * 0.8,
+                    base + h * 0.105,
+                    h * 0.014,
+                  );
+                }
+              }
+            }
+            // Fractal ridges, with close-set slant cuts on their shadow faces.
+            for (let layer = 0; layer < 5; layer++) {
+              const ridge = [];
+              function split(a, b, rough) {
+                if (b - a < 2) return;
+                const m = Math.floor((a + b) / 2);
+                ridge[m] = (ridge[a] + ridge[b]) / 2 + (random() - 0.5) * rough;
+                split(a, m, rough * 0.58);
+                split(m, b, rough * 0.58);
+              }
+              for (let x = 0; x <= width; x += 180) {
+                ridge[x] =
+                  285 +
+                  layer * 78 +
+                  (1 - Math.abs(x - 720) / 720) * (320 - layer * 30) +
+                  random() * 65;
+                if (x) split(x - 180, x, layer < 3 ? 136 : 54);
+              }
+              ctx.globalAlpha = 1;
+              ctx.fillStyle = paper;
+              ctx.beginPath();
+              ctx.moveTo(0, height);
+              ridge.forEach((y, x) => ctx.lineTo(x, y));
+              ctx.lineTo(width, height);
+              ctx.closePath();
+              ctx.fill();
+              ctx.fillStyle = ink;
+              ctx.globalAlpha = [0.04, 0.09, 0.18, 0.36, 0.59][layer] * (dark ? 0.63 : 1);
+              ctx.fill();
+              ctx.globalAlpha = [0.35, 0.4, 0.5, 0.7, 0.97][layer] * (dark ? 0.68 : 1);
+              for (let x = 1; x <= width; x++) {
+                line(x - 1, ridge[x - 1], x, ridge[x], 1.2);
+                if (layer < 3 && x % 3 === 0) {
+                  const slope = (ridge[Math.max(0, x - 12)] - ridge[Math.min(x + 12, width)]) / 24;
+                  const length = random() * 12 + 10 + Math.min(75, Math.max(0, slope * 36));
+                  line(x, ridge[x], x + length * 0.58, ridge[x] + length, 0.9);
+                  if (slope > 0.3)
+                    line(x + 1, ridge[x] + 10, x - length * 0.44, ridge[x] + length, 0.5);
+                }
+              }
+              if (layer >= 2) {
+                if (dark && layer === 4) {
+                  ctx.strokeStyle = "#527461";
+                  ctx.globalAlpha = 1;
+                }
+                for (let x = 0; x < width; x += 2 + random() * layer * 3) {
+                  const h =
+                    (layer - 1) ** 2 * (2 + random() ** 3 * 9) * (0.4 + Math.abs(x - 720) / 720);
+                  pine(x, ridge[Math.floor(x)] + 5, h);
+                }
+              }
+            }
+            ctx.globalAlpha = 1;
+            if (dark) ctx.strokeStyle = "#7fa68d";
+            for (const x of [15, 63, 172, 1280, 1330, 1410]) pine(x, 760, 125 + random() * 198);
+          }
+          new ResizeObserver(landscape).observe(find(".dur-valley"));
+          new MutationObserver(landscape).observe(document.documentElement, {
+            attributeFilter: ["data-theme"],
+          });
+        </script>
       </section>
       <section class="panel closeup">
         <div>
