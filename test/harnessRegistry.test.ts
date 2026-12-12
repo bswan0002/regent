@@ -45,6 +45,7 @@ describe("the built-in harness registry", () => {
           expect(typeof harness.transcript.tip).toBe("function");
           expect(typeof harness.transcript.endedByHuman).toBe("function");
         }
+        expect(typeof harness.history).toBe("function");
         expect(typeof harness.enforcesPermissionModes).toBe("boolean");
         expect(typeof harness.steersWhileAttached).toBe("boolean");
         expect(harness.subagentTool === undefined || harness.subagentTool !== "").toBe(true);
@@ -85,7 +86,7 @@ describe("the built-in harness registry", () => {
     // import their SDKs and process clients: Claude's Agent SDK, pi's RPC, Codex's app-server.
     expect(
       loaded.filter((url) =>
-        /claude-agent-sdk|\/src\/(claude|pi|codex)\/(\w*Driver|rpc)\.ts$|\/src\/codex\/appServer\//.test(
+        /claude-agent-sdk|\/src\/(claude|pi|codex|opencode)\/(\w*Driver|rpc|history)\.ts$|\/src\/codex\/appServer\//.test(
           url,
         ),
       ),
@@ -102,6 +103,7 @@ const DEFINITION_KEYS = [
   "effort",
   "enforcesPermissionModes",
   "evidence",
+  "history",
   "loadDriver",
   "name",
   "roleInstructions",
@@ -123,6 +125,7 @@ const FAKE_HARNESS: HarnessDefinition = {
   turnLedger: "driver",
   attach: undefined,
   transcript: undefined,
+  history: undefined,
   evidence: undefined,
   enforcesPermissionModes: false,
   steersWhileAttached: false,

@@ -2,6 +2,7 @@
 import * as Effect from "effect/Effect";
 import { normalizeDirectory } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
+import { historyReader } from "../harness/history.ts";
 import { openCodeChecks } from "./doctor.ts";
 import { buildAttachArgs, OPENCODE_ROLE_LAUNCH } from "./launch.ts";
 import type { OpenCodeServerFactory } from "./OpenCodeDriver.ts";
@@ -23,6 +24,9 @@ export const makeOpenCodeHarness = (options: OpenCodeHarnessOptions = {}): Harne
       import("./OpenCodeDriver.ts").then((module) => module.makeOpenCodeDriver({ command })),
     // The server's own events report every turn, the user's from an attached TUI included.
     turnLedger: "driver",
+    history: historyReader((spec, before) =>
+      import("./history.ts").then((module) => module.readHistory(spec, before)),
+    ),
     // An attached TUI is a client of the server the driver drives (ADR-0022).
     attach: {
       style: "shared",
@@ -30,7 +34,7 @@ export const makeOpenCodeHarness = (options: OpenCodeHarnessOptions = {}): Harne
       newSessionRef: undefined,
       command: (spec) => ({ command, args: buildAttachArgs(spec) }),
     },
-    // regent reads no OpenCode database: the TUI shares the process, whose events say it all.
+    // The shared process reports every turn. No separate recovery probe.
     transcript: undefined,
     // The session's inbox and messages, by the ref each regent prompt carries. Loaded on demand,
     // as the driver is: the reader runs a server.
