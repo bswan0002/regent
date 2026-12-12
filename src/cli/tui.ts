@@ -16,7 +16,6 @@ import { defaultConfigDir } from "../config/Config.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { entryFile } from "../regentFiles.ts";
 import { Fleet, ThreadList } from "../threads/operations.ts";
-import { tuiDaemonCalls } from "../tui/daemonCalls.ts";
 import { connectionFeed, daemonLink } from "../tui/feed.ts";
 import { projectWhere, scopeFleet } from "../fleet/scope.ts";
 import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
@@ -63,9 +62,17 @@ const homeProject = (
  * would otherwise load at startup, `--version` included (#266).
  */
 const loadApp = () =>
-  Promise.all([import("react"), import("../tui/App.ts"), import("../tui/screen.ts")]).then(
-    ([{ createElement }, { App }, { runFullScreen }]) => ({ createElement, App, runFullScreen }),
-  );
+  Promise.all([
+    import("react"),
+    import("../tui/App.ts"),
+    import("../tui/screen.ts"),
+    import("../tui/daemonCalls.ts"),
+  ]).then(([{ createElement }, { App }, { runFullScreen }, { tuiDaemonCalls }]) => ({
+    createElement,
+    App,
+    runFullScreen,
+    tuiDaemonCalls,
+  }));
 
 /** The app's clock, for ages: React renders outside any Effect runtime. */
 // @effect-diagnostics-next-line globalDate:off -- Called by React to age rows, outside any Effect runtime.
@@ -136,13 +143,13 @@ export const tuiCommand = Command.make("tui", {
         regent: regentCommand(env, paths.stateDir),
         configDir: defaultConfigDir(env),
       });
+      const { createElement, App, runFullScreen, tuiDaemonCalls } = yield* Effect.promise(loadApp);
       const { attach, archive, settle, unsettle, cancelWait, refreshPullRequests, inbox } =
         tuiDaemonCalls({
           current: link.current,
           origin: block,
           ...(identity.kind === "agent" ? { speaker: identity.speaker } : {}),
         });
-      const { createElement, App, runFullScreen } = yield* Effect.promise(loadApp);
       yield* runFullScreen(
         createElement(App, {
           feed: yield* connectionFeed(link),
