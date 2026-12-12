@@ -158,6 +158,15 @@ export const firstLine = (task: string, max = 120): string => {
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
+/** The most characters of a task `excerpt` keeps: about 80 lines of the TUI's widest pane. */
+const EXCERPT_MAX = 4_000;
+
+/** A task's start, its line breaks kept, for a list that carries every Thread (#853). */
+export const excerpt = (task: string): string => {
+  const text = task.trim();
+  return text.length > EXCERPT_MAX ? `${text.slice(0, EXCERPT_MAX - 1)}…` : text;
+};
+
 export const requestById = (sql: SqlClient.SqlClient, requestId: string) =>
   sql<RequestRow>`SELECT * FROM requests WHERE request_id = ${requestId}`.pipe(
     Effect.map((rows) => rows[0]),

@@ -20,6 +20,7 @@ import {
   type Line,
   seg,
   wrapLine,
+  wrapText,
 } from "./line.ts";
 import { type GlyphStyle, linkedSeg, numberSeg, PR_GLYPHS, PR_ROLES } from "./pullRequestBadge.ts";
 import { SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
@@ -165,10 +166,12 @@ const foldHint = (row: SettledRow): Line => [
 ];
 
 /**
- * How far the pane wraps: the spec's line counts, or one line each when that is too tall, then
- * without the items' hints, then with fewer items and a line that says how many more the Inbox has.
+ * How far the pane wraps: the spec's line counts, then without gaps and with one line of the
+ * Request, then one line each, then without the items' hints, then with fewer items and a line that
+ * says how many more the Inbox has. The Request takes whatever height its form leaves (#853).
  */
 interface PaneForm {
+  /** The lines kept for the Request. */
   readonly request: number;
   readonly item: number;
   /** Blank lines between the sections. */
@@ -185,7 +188,8 @@ const FULL: PaneForm = {
   hints: true,
   items: Number.POSITIVE_INFINITY,
 };
-const COMPACT: PaneForm = { ...FULL, request: 1, item: 1, gaps: false };
+const TIGHT: PaneForm = { ...FULL, request: 1, gaps: false };
+const COMPACT: PaneForm = { ...TIGHT, item: 1 };
 
 /** Shells, whose single-letter flags take no value but `-o`'s, and whose `-c` runs a script. */
 const SHELLS = new Set(["sh", "bash", "zsh", "dash"]);
@@ -262,7 +266,7 @@ const threadPane = (
             ],
             1,
           ),
-          ...wrap([seg(served.firstLine)], form.request),
+          ...wrapText(served.excerpt ?? served.firstLine, room, form.request),
         ];
   const items = itemsOf(thread, context);
   const needs: ReadonlyArray<Line> =
@@ -375,6 +379,7 @@ export const paneLines = (
   const count = itemsOf(selected.thread, context).length;
   const forms = [
     FULL,
+    TIGHT,
     COMPACT,
     ...Array.from({ length: count + 1 }, (_, dropped) => ({
       ...COMPACT,
@@ -382,11 +387,10 @@ export const paneLines = (
       items: count - dropped,
     })),
   ];
-  const fitting = forms
-    .map((form) => threadPane(selected.thread, context, room, form))
-    .find((lines) => lines.length <= height);
-  const lines = fitting ?? threadPane(selected.thread, context, room, forms.at(-1)!);
-  return inPane(lines).slice(0, height);
+  const linesIn = (form: PaneForm) => threadPane(selected.thread, context, room, form);
+  const form = forms.find((each) => linesIn(each).length <= height) ?? forms.at(-1)!;
+  const free = Math.max(0, height - linesIn(form).length);
+  return inPane(linesIn({ ...form, request: form.request + free })).slice(0, height);
 };
 
 /**

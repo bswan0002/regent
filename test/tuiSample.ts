@@ -37,6 +37,8 @@ export interface Fields {
   readonly branch?: string;
   readonly request?: {
     readonly text: string;
+    /** More than its first line (#853): `text` unless set, or null for a Daemon that sends none. */
+    readonly excerpt?: string | null;
     readonly minutes: number;
     readonly requester?: string;
   };
@@ -82,6 +84,9 @@ export const thread = (name: string, fields: Fields = {}): FleetThread =>
             id: `request-${name}`,
             requester: fields.request.requester ?? "lead",
             firstLine: fields.request.text,
+            ...(fields.request.excerpt === null
+              ? {}
+              : { excerpt: fields.request.excerpt ?? fields.request.text }),
             openedAt: ago(fields.request.minutes),
           },
     createdAt: `2026-12-04T10:00:${String(created++).padStart(2, "0")}Z`,

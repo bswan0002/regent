@@ -84,7 +84,9 @@ describe("the fleet stream", () => {
         const fleet = yield* watchFleet(fixture);
         yield* listMatches(fixture, fleet);
 
-        const sent = yield* link.create({ task: "Count the files.\nThen report." });
+        const sent = yield* link.create({
+          task: `Count the files.\nThen report.${" x".repeat(5_000)}`,
+        });
         const requestId = field(sent.text, "request_id")!;
         yield* piTurn(leadProcess, "Created.");
         const child = yield* regent.show("general-1");
@@ -97,7 +99,13 @@ describe("the fleet stream", () => {
           parent: lead.id,
           role: "general",
           mode: "headless",
-          servedRequest: { id: requestId, requester: "lead", firstLine: "Count the files." },
+          servedRequest: {
+            id: requestId,
+            requester: "lead",
+            firstLine: "Count the files.",
+            // Past the first line, cut to 4,000 characters (#853).
+            excerpt: `Count the files.\nThen report.${" x".repeat(5_000)}`.slice(0, 3_999) + "…",
+          },
         });
         expect(fleet.thread("lead")?.turnState).toBe("waiting");
 
