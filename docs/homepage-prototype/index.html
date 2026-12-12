@@ -112,6 +112,7 @@
         function focusPane() {
           $(".rex").dataset.focus = pane.classList.contains("monitor") ? "fleet" : "claude";
         }
+        pane.addEventListener("pointerenter", focusPane);
         pane.addEventListener("pointerdown", focusPane);
         pane.addEventListener("focusin", focusPane);
       }
