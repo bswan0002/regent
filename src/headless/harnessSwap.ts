@@ -1,24 +1,7 @@
 /**
- * Changing a Thread's harness in place (#851, ADR-0025): `regent set --harness`. The Thread
- * keeps its id, so its name, parent, children, Requests, inbox, waits, and workspace stay put. Only
- * its harness, its model settings, and its harness session change.
- *
- * A swap is asked for (`ask`), then settled by the `headless.swap` effect: it stops the outgoing
- * process, and `apply` changes the Thread once nothing holds its lease. With a brief, the outgoing
- * agent first runs one turn to write it. Meanwhile the inbox is held (`swapping`), so what arrives
- * goes to the incoming agent. The pending swap is durable and the effect replay-safe, so a daemon
- * crash anywhere leaves a swap that finishes or is called off.
- *
- * Until the new harness completes a turn, the Thread remembers what it left (`swapped_from`). If the
- * new harness cannot start, `goBack` returns it to that harness and session.
- *
- * Prior art, t3code at commit 73c1866: a provider switch keeps the thread and opens a new native
- * one (`create_with_handoff` in `ProviderSessionTransitionPolicy.ts`), and `ProviderSwitchService.ts`
- * releases the other provider's live sessions. Deviations: t3code renders the earlier conversation
- * into the new session (`ContextHandoffService.ts`); regent gives it only the brief and what Regent
- * keeps for the Thread, as its record has no tool results and a stale transcript costs context.
- * t3code also leaves a failed switch on the new provider; regent goes back, since nobody may be
- * looking at a Thread when it fails.
+ * Changing a Thread's harness in place (#851, ADR-0025): `regent set --harness`. `ask` records the
+ * swap and the `headless.swap` effect makes it, so a daemon crash anywhere leaves one that finishes
+ * or is called off. Nothing serves the Thread between its outgoing process's exit and `apply`.
  */
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -29,7 +12,6 @@ import { openAttention, resolveAttention } from "../attention/attention.ts";
 import { newEvent } from "../engine/Event.ts";
 import { type NewEffect, type NewEvent, stage } from "../engine/Module.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { contextReminder } from "../requests/reminder.ts";
 import { hasSubagentsOpen, servedRequests } from "../requests/requests.ts";
 import { isLive, type ThreadRow } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
@@ -61,7 +43,7 @@ export const pendingSwap = (thread: Pick<ThreadRow, "pending_swap">): PendingSwa
     : Option.getOrUndefined(decodePending(thread.pending_swap));
 
 /** What the Thread left, until its new harness completes a turn. */
-const originOf = (thread: ThreadRow): SwapOrigin | undefined =>
+export const originOf = (thread: Pick<ThreadRow, "swapped_from">): SwapOrigin | undefined =>
   thread.swapped_from === null
     ? undefined
     : Option.getOrUndefined(decodeOrigin(thread.swapped_from));
@@ -96,15 +78,16 @@ export const make = (
   /** Why the Thread cannot be swapped now, or undefined when it is idle. */
   const busy = Effect.fn("harnessSwap.busy")(function* (thread: ThreadRow) {
     const threadId = thread.thread_id;
+    const name = qualifiedName(thread);
     const lease = yield* readModel.lease(threadId);
     if ((yield* phases.snapshot(threadId)) !== undefined || lease?.holder_kind === "attached") {
-      return "it is attached. Close its TUI, or run `regent detach` on it, first";
+      return `it is attached. Run \`regent detach ${name}\`, or close its TUI, and then run this again`;
     }
     if (
       (yield* readModel.openTurn(threadId)) !== undefined ||
       (yield* readModel.unfinishedDeliveries(threadId)).length > 0
     ) {
-      return "it is working. Wait until its turn ends, or run `regent stop` on it, first";
+      return `it is working. Wait until its turn ends, or run \`regent stop ${name}\`, first`;
     }
     if (thread.session_held !== null) {
       return "its session may still be in use elsewhere, so it is on hold. Send it a Message first";
@@ -172,22 +155,25 @@ export const make = (
         reason: `its agent's brief turn was ${turn.status === "failed" ? "failed by its harness" : "cut off"}`,
       } satisfies SwapStep;
     }
+    if (pending.completedTurn !== turn.turn_id) {
+      return (yield* readModel.lease(threadId)) !== undefined
+        ? WAIT
+        : ({
+            step: "cancel",
+            reason: "its process ended before it confirmed the brief's turn",
+          } satisfies SwapStep);
+    }
     return (turn.final_text ?? "").trim() === ""
       ? ({ step: "cancel", reason: "its agent wrote no brief" } satisfies SwapStep)
       : ({ step: "apply" } satisfies SwapStep);
   });
 
-  /** What the incoming agent's first prompt opens with. */
-  const seedOf = Effect.fn("harnessSwap.seedOf")(function* (
+  /** What the incoming agent's first prompt opens with, before the context reminder. */
+  const seedOf = (
     thread: ThreadRow,
     from: { readonly harness: string; readonly model: string | null },
     brief: string | undefined,
-  ) {
-    const reminder = yield* contextReminder(
-      sql,
-      { configDir, harnesses },
-      { threadId: thread.thread_id, kind: "reseed" },
-    );
+  ): string => {
     const name = qualifiedName(thread);
     return [
       `[regent] Thread ${name} changed harness from ${label(from)} to ${label(thread)}, and you run it now, in a new session without the earlier conversation. It is the same Thread: its name, parent, children, Requests, inbox, and workspace are yours. \`regent show ${name}\` lists its recent turns and Messages.`,
@@ -200,27 +186,20 @@ export const make = (
             brief,
             "</regent-brief>",
           ]),
-      ...(reminder === undefined ? [] : ["", reminder]),
     ].join("\n");
-  });
+  };
 
   /** What the agent of a session the Thread returned to is told, when another ran turns meanwhile. */
-  const returnedSeed = Effect.fn("harnessSwap.returnedSeed")(function* (away: ThreadRow) {
+  const returnedSeed = (away: ThreadRow): string => {
     const name = qualifiedName(away);
-    const reminder = yield* contextReminder(
-      sql,
-      { configDir, harnesses },
-      { threadId: away.thread_id, kind: "reseed" },
-    );
     return [
       `[regent] Thread ${name} ran on ${label(away)} for a while, and is back with you in your earlier session. \`regent show ${name}\` lists the turns and Messages you missed.`,
-      ...(reminder === undefined ? [] : ["", reminder]),
     ].join("\n");
-  });
+  };
 
   /**
-   * Changes the harness of the Thread, which no process holds any more, and delivers what waited. It stages as it
-   * goes: the seed reads the Thread on its new harness.
+   * Changes the harness of the Thread, which no process holds any more, and delivers what waited.
+   * It stages as it goes, so each step reads the Thread as the last one left it.
    */
   const apply = Effect.fn("harnessSwap.apply")(function* (
     commandId: string,
@@ -249,6 +228,7 @@ export const make = (
       sessionRef: thread.session_ref,
       leftAt: thread.session_left_at,
       seed: thread.session_seed,
+      seedReminds: thread.seed_reminds === 1,
     };
     yield* stage([
       newEvent(HarnessSwapped, {
@@ -275,13 +255,20 @@ export const make = (
         `The Thread changed harness to ${to.harness}.`,
       )),
     ]);
-    const moved = yield* threadById(threadId);
+    const changed = yield* threadById(threadId);
     if (back !== undefined) {
       yield* stage([
-        newEvent(ThreadSeeded, { text: ranHere ? yield* returnedSeed(thread) : back.seed }),
+        newEvent(
+          ThreadSeeded,
+          ranHere
+            ? { text: returnedSeed(thread), reminds: true }
+            : { text: back.seed, reminds: back.seedReminds },
+        ),
       ]);
-    } else if (ran && moved !== undefined) {
-      yield* stage([newEvent(ThreadSeeded, { text: yield* seedOf(moved, thread, brief) })]);
+    } else if (ran && changed !== undefined) {
+      yield* stage([
+        newEvent(ThreadSeeded, { text: seedOf(changed, thread, brief), reminds: true }),
+      ]);
     }
     const effects: Array<NewEffect> = [];
     if (pending.failure !== undefined) {

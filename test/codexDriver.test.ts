@@ -97,6 +97,16 @@ describe("the Codex driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("adds what a TUI's first prompt would open with to the instructions (#851)", () =>
+    Effect.gen(function* () {
+      const codex = yield* scriptCodex;
+      yield* codex.start({ model: "gpt-6-luna", permissionMode: "auto", seed: "The brief." });
+      expect(codex.server.requests("thread/start")[0]).toMatchObject({
+        developerInstructions: expect.stringMatching(/regent_send[^]*The brief\.$/),
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("adds the role's instructions to regent's, on a resumed thread too (#844)", () =>
     Effect.gen(function* () {
       const roleInstructions = '<regent-role name="lead">\nLead.\n</regent-role>';

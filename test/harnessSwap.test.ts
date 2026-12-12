@@ -32,9 +32,7 @@ const setup = (options: WorldOptions = {}) =>
       }),
       ...options,
     });
-    const set = (threadId: string, payload: Parameters<typeof dispatchSet>[1]) =>
-      dispatchSet(threadId, payload);
-    const dispatchSet = (
+    const set = (
       threadId: string,
       payload: {
         readonly harness?: string;
@@ -73,6 +71,26 @@ const leadWithChild = (options: WorldOptions = {}) =>
     return { ...fixture, lead, first, child };
   });
 
+/** A lead on Claude with one finished turn. */
+const claudeLead = Effect.gen(function* () {
+  const fixture = yield* setup({
+    roles: {
+      lead: `harness = "claude"\ninstructions = "Lead the work."\n`,
+      worker: `harness = "pi"\n`,
+    },
+  });
+  const { world, create } = fixture;
+  const lead = yield* create({ role: "lead" });
+  const claude = yield* world.wake(world.claude, lead.id, "Hello.");
+  const hooks = hooksOf(claude);
+  yield* hooks.prompt("p1", claude.prompts[0]!);
+  yield* hooks.stop("p1", "Hi.");
+  yield* claude.result({ outcome: "completed", promptRefs: [claude.promptRefs[0]!] });
+  yield* claude.handled;
+  yield* world.drain();
+  return { ...fixture, lead, claude, hooks };
+});
+
 const newest = (processes: ReadonlyArray<FakeProcess>, threadId: string) =>
   processes.findLast((process) => process.spec.threadId === threadId)!;
 
@@ -109,6 +127,7 @@ describe("regent set --harness", () => {
           model: "gpt-6.3",
           effort: "medium",
           session: { current: null, superseded: [first.sessionRef] },
+          returnsTo: { harness: "pi", model: "pi/model" },
         });
         expect(after.swap).toBeUndefined();
         expect((yield* show(child.spec.threadId)).parent).toBe(lead.id);
@@ -127,6 +146,9 @@ describe("regent set --harness", () => {
           "changed harness from pi (pi/model) to codex (gpt-6.3)",
         );
         expect(second.prompts[0]).toContain("The changelog is written.");
+        // The Request that Reply ended is not among those it is told are open.
+        expect(second.prompts[0]).not.toContain("still open");
+        expect(second.prompts[0]).not.toContain("(request) to");
         // No earlier conversation is translated into the new session.
         expect(second.prompts[0]).not.toContain("Plan the release.");
         expect(second.prompts[0]).not.toContain("Waiting for the worker.");
@@ -234,18 +256,7 @@ describe("regent set --harness", () => {
 
   it.effect("waits for Claude's check of the brief's turn before it changes the harness", () =>
     Effect.gen(function* () {
-      const { world, set, create, show } = yield* setup({
-        roles: { lead: `harness = "claude"\ninstructions = "Lead the work."\n` },
-      });
-      const lead = yield* create({ role: "lead" });
-      const claude = yield* world.wake(world.claude, lead.id, "Hello.");
-      const hooks = hooksOf(claude);
-      yield* hooks.prompt("p1", claude.prompts[0]!);
-      yield* hooks.stop("p1", "Hi.");
-      yield* claude.result({ outcome: "completed", promptRefs: [claude.promptRefs[0]!] });
-      yield* claude.handled;
-      yield* world.drain();
-
+      const { world, set, show, lead, claude, hooks } = yield* claudeLead;
       yield* set(lead.id, { harness: "pi", brief: true });
       yield* world.drain();
       yield* hooks.prompt("p2", claude.prompts[1]!);
@@ -340,6 +351,23 @@ describe("regent set --harness", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("stays when the new harness's record shows it read the Message before it died", () =>
+    Effect.gen(function* () {
+      const { world, set, show, lead } = yield* leadWithChild();
+      yield* set(lead.id, { harness: "codex" });
+      yield* world.drain();
+      world.settleWith(() => "read");
+      const dying = yield* world.wake(world.pi, lead.id, "Tag it.");
+      yield* dying.exit(1);
+      yield* dying.released;
+      yield* world.drain();
+      expect((yield* show(lead.id)).harness).toBe("codex");
+      const next = newest(world.pi.processes, lead.id);
+      expect(next.spec.sessionRef).toBe(dying.sessionRef);
+      expect(next.prompts.join()).not.toContain("Tag it.");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("goes back when the new harness keeps dying mid-turn, and its Request stays open", () =>
     Effect.gen(function* () {
       const { world, set, create, requests, show } = yield* setup();
@@ -391,6 +419,121 @@ describe("regent set --harness", () => {
       );
       expect(yield* show(lead.id)).toMatchObject({ harness: "pi", model: "pi/model" });
       expect(process.exited).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("hands over no Request that was cancelled after the swap", () =>
+    Effect.gen(function* () {
+      const { world, set, create, requests } = yield* setup();
+      const lead = yield* create({ role: "lead", task: "Ship the release." });
+      yield* world.drain();
+      const first = newest(world.pi.processes, lead.id);
+      yield* first.startTurn;
+      yield* first.endTurn("interrupted");
+      yield* first.handled;
+      yield* world.drain();
+      yield* set(lead.id, { harness: "codex" });
+      yield* world.drain();
+      yield* world.verbs.human.stop({ thread: { ref: lead.id } });
+      expect(yield* requests).toMatchObject([{ state: "cancelled" }]);
+      const second = yield* world.wake(world.pi, lead.id, "Something else.");
+      expect(second.prompts[0]).toContain("changed harness from pi");
+      expect(second.prompts[0]).not.toContain("serving Request");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("changes again before a first turn, with the brief, and goes back to the first", () =>
+    Effect.gen(function* () {
+      const { world, set, send, show, lead, first } = yield* leadWithChild();
+      yield* set(lead.id, { harness: "codex", brief: true });
+      yield* world.drain();
+      yield* piTurn(first, "The tag is next.");
+      yield* world.drain();
+      yield* set(lead.id, { harness: "opencode" });
+      yield* world.drain();
+      expect(yield* show(lead.id)).toMatchObject({
+        harness: "opencode",
+        returnsTo: { harness: "pi" },
+      });
+      const third = yield* world.wake(world.pi, lead.id, "Go on.");
+      expect(third.prompts[0]).toContain("<regent-brief>\nThe tag is next.\n</regent-brief>");
+      yield* third.exit(1);
+      yield* third.released;
+      yield* world.drain();
+      expect(yield* show(lead.id)).toMatchObject({
+        harness: "pi",
+        session: { current: first.sessionRef },
+      });
+      expect((yield* show(lead.id)).returnsTo).toBeUndefined();
+      yield* send(lead.id, "Still you?");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is called off by a stop during the brief", () =>
+    Effect.gen(function* () {
+      const { world, set, show, lead, first } = yield* leadWithChild();
+      yield* set(lead.id, { harness: "codex", brief: true });
+      yield* world.drain();
+      yield* first.startTurn;
+      yield* first.handled;
+      yield* world.verbs.human.stop({ thread: { ref: lead.id } });
+      yield* first.interrupted(1);
+      yield* first.endTurn("interrupted");
+      yield* first.handled;
+      yield* world.drain();
+      const after = yield* show(lead.id);
+      expect(after.harness).toBe("pi");
+      expect(after.swap).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is called off by an archive during the brief", () =>
+    Effect.gen(function* () {
+      const { world, set, show, lead, first } = yield* leadWithChild();
+      yield* set(lead.id, { harness: "codex", brief: true });
+      yield* world.drain();
+      yield* first.startTurn;
+      yield* first.handled;
+      yield* world.verbs.human.archive({ thread: { ref: lead.id }, force: true });
+      yield* world.drain({ advance: true });
+      const after = yield* show(lead.id);
+      expect(after.harness).toBe("pi");
+      expect(after.swap).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops a Claude brief whose process ends before it confirms the turn", () =>
+    Effect.gen(function* () {
+      const { world, set, show, lead, claude, hooks } = yield* claudeLead;
+      yield* set(lead.id, { harness: "pi", brief: true });
+      yield* world.drain();
+      yield* hooks.prompt("p2", claude.prompts[1]!);
+      yield* hooks.stop("p2", "API Error: 500");
+      yield* claude.exit(1);
+      yield* claude.released;
+      yield* world.drain();
+      const after = yield* show(lead.id);
+      expect(after.harness).toBe("claude");
+      expect(after.swap).toBeUndefined();
+      expect((yield* world.regent.attention()).map((item) => item.kind)).toContain("swap-failed");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a notice that arrives before the brief's turn for the incoming agent", () =>
+    Effect.gen(function* () {
+      const { world, set, create, lead, claude, hooks } = yield* claudeLead;
+      const other = yield* create({ role: "worker" });
+      yield* set(lead.id, { harness: "pi", brief: true });
+      yield* set(other.id, { parent: lead.id });
+      yield* world.drain();
+      const joined = yield* hooks.prompt("p2", claude.prompts[1]!);
+      expect(joined ?? "").not.toContain("under you");
+      yield* hooks.stop("p2", "The brief.");
+      yield* claude.result({ outcome: "completed", promptRefs: [claude.promptRefs[1]!] });
+      yield* claude.handled;
+      yield* world.drain();
+      const pi = yield* world.wake(world.pi, lead.id, "Go on.");
+      expect(pi.prompts[0]).toContain("under you");
     }).pipe(Effect.scoped),
   );
 

@@ -167,6 +167,13 @@ const threadViewFields = {
       brief: Schema.Boolean,
     }),
   ),
+  /**
+   * The harness it left, and goes back to if its new one cannot start (#851). Absent once the new
+   * one has completed a turn.
+   */
+  returnsTo: Schema.optionalKey(
+    Schema.Struct({ harness: Schema.String, model: Schema.NullOr(Schema.String) }),
+  ),
 };
 
 /** What `list` prints for each Thread, and the head of what `show` prints. */

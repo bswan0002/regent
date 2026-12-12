@@ -530,6 +530,7 @@ type ViewedRow = Pick<
   | "archived_at"
   | "settled_at"
   | "pending_swap"
+  | "swapped_from"
 >;
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
@@ -582,11 +583,26 @@ const fresh = (settings: Config.DaemonSettings): Runtime => ({
   pullRequests: [],
 });
 
-const swapView = (row: Pick<ThreadRow, "pending_swap">): Pick<ThreadView, "swap"> => {
+const swapView = (
+  row: Pick<ThreadRow, "pending_swap" | "swapped_from">,
+): Pick<ThreadView, "swap" | "returnsTo"> => {
   const pending = HarnessSwap.pendingSwap(row);
-  if (pending === undefined) return {};
-  const { harness, model, effort } = pending.to;
-  return { swap: { harness, model, effort, brief: pending.brief !== undefined } };
+  const origin = HarnessSwap.originOf(row);
+  return {
+    ...(pending === undefined
+      ? {}
+      : {
+          swap: {
+            harness: pending.to.harness,
+            model: pending.to.model,
+            effort: pending.to.effort,
+            brief: pending.brief !== undefined,
+          },
+        }),
+    ...(origin === undefined
+      ? {}
+      : { returnsTo: { harness: origin.harness, model: origin.model } }),
+  };
 };
 
 const toView = (
@@ -1392,6 +1408,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       archived_at: null,
       settled_at: null,
       pending_swap: null,
+      swapped_from: null,
     };
     return {
       created,

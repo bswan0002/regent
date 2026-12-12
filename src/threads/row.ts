@@ -31,6 +31,8 @@ export interface ThreadRow {
   readonly session_held: string | null;
   readonly session_released: string | null;
   readonly session_seed: string | null;
+  /** 1: a context reminder, made when the prompt is, follows the seed (#851). */
+  readonly seed_reminds: number;
   /** When regent's lease on the current session was last released. */
   readonly session_left_at: number | null;
   /** The role the Thread was created from; null before roles (#47). */

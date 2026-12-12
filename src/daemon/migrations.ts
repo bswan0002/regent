@@ -1252,14 +1252,16 @@ const requestSummary = Effect.gen(function* () {
 });
 
 /**
- * Changing a Thread's harness (#851): the swap it waits for, what its last one left, and,
- * once it has changed harness, the one its role's `[launch] args` are for.
+ * Changing a Thread's harness (#851): the swap it waits for, what its last one left, once it has
+ * changed harness, the one its role's `[launch] args` are for, and whether its `session_seed` goes
+ * out with a context reminder made at that time.
  */
 const harnessSwap = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* sql`ALTER TABLE threads ADD COLUMN pending_swap TEXT`;
   yield* sql`ALTER TABLE threads ADD COLUMN swapped_from TEXT`;
   yield* sql`ALTER TABLE threads ADD COLUMN launch_harness TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN seed_reminds INTEGER NOT NULL DEFAULT 0`;
 });
 
 export const migrations = {

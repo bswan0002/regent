@@ -38,6 +38,26 @@ export type ReminderKind = "compact" | "clear" | "reseed";
 /** The kinds an adapter or hook asks for: a re-seed is regent's own. */
 export type HarnessReminderKind = Exclude<ReminderKind, "reseed">;
 
+/**
+ * What the Thread's next prompt opens with, or undefined: its stored seed, and, when the seed asks
+ * for one, the reminder as it is now, so it names no Request that ended since (#851). `givesRole`:
+ * the reminder has the role, so the prompt does not repeat it.
+ */
+export const seedOpening = Effect.fn("requests.seedOpening")(function* (
+  sql: SqlClient.SqlClient,
+  roles: RoleSource,
+  threadId: string,
+) {
+  const thread = yield* readThread(sql, threadId);
+  if (thread === undefined || thread.session_seed === null) return undefined;
+  if (thread.seed_reminds === 0) return { text: thread.session_seed, givesRole: false };
+  const reminder = yield* contextReminder(sql, roles, { threadId, kind: "reseed" });
+  return {
+    text: reminder === undefined ? thread.session_seed : `${thread.session_seed}\n\n${reminder}`,
+    givesRole: true,
+  };
+});
+
 /** How much of the task a reminder after compaction carries (#44: "the task's first ~2 KB"). */
 export const COMPACT_TASK_CHARS = 2048;
 

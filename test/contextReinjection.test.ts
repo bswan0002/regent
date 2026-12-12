@@ -13,7 +13,7 @@ import { COMPACT_TASK_CHARS } from "../src/requests/reminder.ts";
 import { setupAttach } from "./attachFixture.ts";
 import { type CreateFixture, hooksOf, setupCreate, single } from "./createFixture.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
-import { accepted } from "./harness.ts";
+import { accepted, rejected } from "./harness.ts";
 
 const REVIEWER_ROLE = [
   'description = "Reviews diffs."',
@@ -364,39 +364,6 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
     }).pipe(Effect.scoped),
   );
 
-  it.effect("pi: gets them once, with what a harness swap tells it (#851)", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupAttach({
-        roles: { lead: LEAD_ROLE },
-        drivers: ({ pi, claude }) => ({ pi: pi.driver, claude: claude.driver }),
-      });
-      const { world } = fixture;
-      const { thread } = yield* world.verbs.human.create({
-        where: { project: "alpha" },
-        role: "lead",
-        overrides: { harness: "claude" },
-      });
-      const claude = yield* world.wake(world.claude, thread.id);
-      const hooks = hooksOf(claude);
-      yield* hooks.prompt("p1", claude.prompts[0]!);
-      yield* hooks.stop("p1", "Hi.");
-      yield* claude.result({ outcome: "completed", promptRefs: [claude.promptRefs[0]!] });
-      yield* claude.handled;
-      yield* world.dispatch("thread.set", { harness: "pi" }, thread.id);
-      yield* world.drain();
-
-      const { pi } = yield* fixture.attachRunning(thread.id);
-      yield* pi.humanTypes;
-      expect(pi.sent).toHaveLength(1);
-      expect(pi.sent[0]!.content).toContain("changed harness from claude");
-      expect(pi.sent[0]!.content).toContain(LEAD_BLOCK);
-      yield* pi.settles();
-      yield* pi.humanTypes;
-      yield* pi.settles();
-      expect(pi.sent).toHaveLength(1);
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("pi: gets them once when a Message regent delivers starts its first turn", () =>
     Effect.gen(function* () {
       const { human, thread, pi } = yield* piBornAttached;
@@ -468,6 +435,110 @@ describe.each(["codex", "opencode"] as const)(
     );
   },
 );
+
+describe("a Thread whose TUI opens before the first Message after a harness swap (#851)", () => {
+  const BRIEF = "The parser is half ported.";
+  /** A lead on pi, or on Claude for a swap to pi, that has written its brief and changed harness. */
+  const swappedTo = (harness: "pi" | "claude" | "codex" | "opencode") =>
+    Effect.gen(function* () {
+      const from = harness === "pi" ? "claude" : "pi";
+      const fixture = yield* setupAttach({
+        roles: { lead: LEAD_ROLE },
+        drivers: ({ pi, claude, codex, opencode }) => ({
+          pi: pi.driver,
+          claude: claude.driver,
+          codex: codex.driver,
+          opencode: opencode.driver,
+        }),
+      });
+      const { world } = fixture;
+      const { thread } = yield* world.verbs.human.create({
+        where: { project: "alpha" },
+        role: "lead",
+        name: "lead",
+        overrides: { harness: from },
+      });
+      const process = yield* world.wake(world[from], thread.id);
+      const turn = (n: number, final: string) =>
+        from === "pi"
+          ? piTurn(process, final)
+          : Effect.gen(function* () {
+              const hooks = hooksOf(process);
+              yield* hooks.prompt(`p${n}`, process.prompts[n]!);
+              yield* hooks.stop(`p${n}`, final);
+              yield* process.result({
+                outcome: "completed",
+                promptRefs: [process.promptRefs[n]!],
+              });
+              yield* process.handled;
+            });
+      yield* turn(0, "Hi.");
+      yield* world.dispatch("thread.set", { harness, brief: true }, thread.id);
+      yield* world.drain();
+      yield* turn(1, BRIEF);
+      yield* world.drain();
+      expect(yield* world.regent.show(thread.id)).toMatchObject({ harness });
+      return { ...fixture, thread };
+    });
+
+  it.effect("pi: the turn the user types has the brief and the role, once", () =>
+    Effect.gen(function* () {
+      const { thread, world, attachRunning } = yield* swappedTo("pi");
+      const { pi } = yield* attachRunning(thread.id);
+      yield* pi.humanTypes;
+      expect(pi.sent).toHaveLength(1);
+      expect(pi.sent[0]!.content).toContain(BRIEF);
+      expect(pi.sent[0]!.content).toContain(LEAD_BLOCK);
+      yield* pi.settles();
+      yield* pi.humanTypes;
+      yield* pi.settles();
+      expect(pi.sent).toHaveLength(1);
+
+      const refused = yield* rejected(
+        world.dispatch("thread.set", { harness: "claude" }, thread.id),
+      );
+      expect(refused.error.message).toContain(
+        "it is attached. Run `regent detach alpha:lead`, or close its TUI, and then run this again",
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("Claude: the turn the user types has the brief and the role, once", () =>
+    Effect.gen(function* () {
+      const { thread, world, wrapperFor } = yield* swappedTo("claude");
+      yield* world.verbs.human.attach({ thread: { ref: thread.id } });
+      yield* world.layout.opened(1);
+      const wrapper = wrapperFor(world.layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.started;
+      const sessionRef = (yield* world.regent.show(thread.id)).session.current as string;
+      const hooks = hooksOf({ sessionRef, spec: { env: wrapper.env } });
+      const first = yield* hooks.prompt("t1", "Where are we?");
+      expect(first).toContain(BRIEF);
+      expect(blocksIn([first])).toBe(1);
+      yield* hooks.stop("t1", "Half way.");
+      expect(yield* hooks.prompt("t2", "Go on.")).not.toContain(BRIEF);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["codex", "opencode"] as const)(
+    "%s: the session's instructions have the brief, and the next Message keeps it",
+    (harness) =>
+      Effect.gen(function* () {
+        const { thread, world } = yield* swappedTo(harness);
+        yield* world.verbs.human.attach({ thread: { ref: thread.id } });
+        const process = yield* world.processOf(world[harness], thread.id);
+        expect(process.spec.seed).toContain(BRIEF);
+        expect(process.spec.roleInstructions).toBe(LEAD_BLOCK);
+
+        yield* world.verbs.human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+        yield* world.drain();
+        expect(process.prompts).toHaveLength(1);
+        expect(process.prompts[0]).toContain(BRIEF);
+        expect(process.prompts[0]).toContain("Take ticket 7.");
+      }).pipe(Effect.scoped),
+  );
+});
 
 describe("a Codex Thread", () => {
   it.effect("opens its next prompt with the reminder after its driver reports compaction", () =>

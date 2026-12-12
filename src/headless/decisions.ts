@@ -306,6 +306,8 @@ export const PendingSwap = Schema.Struct({
   by: Schema.String,
   /** The Message that asks the outgoing agent for its brief. */
   brief: Schema.optionalKey(Schema.String),
+  /** The last turn known to have completed since: Claude's later check may fail one (ADR-0007). */
+  completedTurn: Schema.optionalKey(Schema.String),
   /** Why the harness it changed to could not start: this swap returns it. */
   failure: Schema.optionalKey(Schema.String),
 });
@@ -316,12 +318,16 @@ export const SwapOrigin = Schema.Struct({
   sessionRef: Schema.NullOr(Schema.String),
   leftAt: Schema.NullOr(Schema.Number),
   seed: Schema.NullOr(Schema.String),
+  seedReminds: Schema.Boolean,
   /** The brief the new harness's first prompt carries. */
   brief: Schema.optionalKey(Schema.String),
 });
 export type SwapOrigin = typeof SwapOrigin.Type;
 /** The Thread will change harness; its inbox is held until it has. */
 export const HarnessSwapAsked = eventDefinition("harness-swap.asked", { payload: PendingSwap });
+export const HarnessSwapTurnCompleted = eventDefinition("harness-swap.turn-completed", {
+  payload: Schema.Struct({ turnId: Schema.String }),
+});
 export const HarnessSwapCancelled = eventDefinition("harness-swap.cancelled", {
   payload: Schema.Struct({ reason: Schema.String }),
 });
@@ -346,9 +352,12 @@ export const HarnessSwapped = eventDefinition("harness-swap.swapped", {
 export const HarnessSwapProven = eventDefinition("harness-swap.proven", {
   payload: Schema.Struct({}),
 });
-/** What the Thread's next prompt opens with, replacing any seed; null clears it. */
+/**
+ * What the Thread's next prompt opens with, replacing any seed; null clears it. `reminds`: the
+ * context reminder of that moment follows it.
+ */
 export const ThreadSeeded = eventDefinition("thread.seeded", {
-  payload: Schema.Struct({ text: Schema.NullOr(Schema.String) }),
+  payload: Schema.Struct({ text: Schema.NullOr(Schema.String), reminds: Schema.Boolean }),
 });
 
 /** The headless process has exited for an attach: the yield reports it to the attach module. */
@@ -445,8 +454,8 @@ export const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
 export const HEADLESS_RELEASE_EFFECT = "headless.release";
 
 /**
- * Changes a Thread's harness to the one its pending swap names (`./harnessSwap.ts`, #851). Replay-safe: it
- * reads the pending swap again, and does nothing without one.
+ * Changes a Thread's harness to the one its pending swap names (`./harnessSwap.ts`, #851).
+ * Replay-safe: it reads the pending swap again, and does nothing without one.
  */
 export const HEADLESS_SWAP_EFFECT = "headless.swap";
 export const swapEffect = (key: string | number): NewEffect => ({
@@ -459,10 +468,6 @@ export const BRIEF_MESSAGE = "swap-brief:";
 
 /** The sender of a continuation: regent itself, neither the user nor a Thread. */
 export const REGENT_SENDER = "regent";
-
-/** Whether a seed carries the role's instructions, so the prompt it opens does not repeat them. */
-export const seedGivesRole = (seed: string | null): boolean =>
-  seed?.includes("\n<regent-role name=") === true;
 
 export const make = (sql: SqlClient.SqlClient) => {
   const readModel = ReadModel.make(sql);

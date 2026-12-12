@@ -36,7 +36,7 @@ An attached Claude Code Thread lists its live [children](../reference/glossary.m
 
 ## Change a Thread's harness
 
-`regent set <thread> --harness pi --model <model>` changes the harness of an idle, headless Thread. It keeps its name, children, Requests, and inbox, and starts a new session without the earlier conversation. Add `--brief` to have its agent brief the next one first. If the new harness can't start, the Thread goes back and Regent flags you.
+`regent set <thread> --harness pi --model <model>` changes the harness of an idle, headless Thread. It keeps its name, children, Requests, and [inbox](../reference/glossary.md#inbox), and starts a new session without the earlier conversation. Add `--brief` to have its agent brief the next one first. If the new harness can't start, the Thread goes back and Regent flags you.
 
 ## pi has no permission prompts
 

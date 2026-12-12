@@ -69,7 +69,6 @@ import {
   RoleGiven,
   type SendOutcome,
   SessionReleased,
-  seedGivesRole,
   ThreadSeeded,
 } from "./decisions.ts";
 import * as Accounts from "./accounts.ts";
@@ -78,6 +77,7 @@ import * as Due from "./due.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import { formatHeadline, formatPrompt } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
+import { seedOpening } from "../requests/reminder.ts";
 import { threadRoleBlock } from "../roles/Roles.ts";
 import { isLive, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT, nameSeenFrom } from "../threads/vocabulary.ts";
@@ -858,7 +858,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * What a harness hook adds to the prompt that starts a turn (Claude's `UserPromptSubmit`, #227;
    * the pi extension's `before_agent_start`, #231), as text: the role's instructions, when still
-   * due (#842), then the quiet Messages waiting, delivered with it. One behind a waiting Message
+   * due (#842), a replacement session's seed (#851), then the quiet Messages waiting, delivered with it. One behind a waiting Message
    * from its sender stays. Should the hook give up before the daemon answers, they are lost.
    */
   const joinPrompt = Effect.fn("inbox.joinPrompt")(function* (
@@ -869,19 +869,23 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   ) {
     const blockedSenders = new Set<string>();
     const joining: Array<ReadModel.InboxRow> = [];
-    for (const row of (yield* readModel.inbox(threadId)).filter(deliverable)) {
+    // During a harness swap they wait for the incoming agent (#851).
+    const swapping = ((yield* threadById(threadId))?.pending_swap ?? null) !== null;
+    const waiting = swapping ? [] : (yield* readModel.inbox(threadId)).filter(deliverable);
+    for (const row of waiting) {
       if (!isQuiet(row)) blockedSenders.add(row.sender);
       else if (!blockedSenders.has(row.sender)) joining.push(row);
     }
-    // A replacement session's seed joins too (#851). One from a harness swap holds the role.
     const seed =
-      startedBy === undefined ? ((yield* threadById(threadId))?.session_seed ?? null) : null;
-    const role =
-      startedBy === undefined && !seedGivesRole(seed) ? yield* joiningRole(threadId) : undefined;
-    const parts = [role, seed].filter((part) => part !== undefined && part !== null);
+      startedBy === undefined
+        ? yield* seedOpening(sql, { configDir, harnesses }, threadId)
+        : undefined;
+    const givesRole = seed?.givesRole === true;
+    const role = startedBy === undefined && !givesRole ? yield* joiningRole(threadId) : undefined;
+    const parts = [role, seed?.text].filter((part) => part !== undefined);
     const events: Array<NewEvent> = [
-      ...(role === undefined && !seedGivesRole(seed) ? [] : [newEvent(RoleGiven, {})]),
-      ...(seed === null ? [] : [newEvent(ThreadSeeded, { text: null })]),
+      ...(role === undefined && !givesRole ? [] : [newEvent(RoleGiven, {})]),
+      ...(seed === undefined ? [] : [newEvent(ThreadSeeded, { text: null, reminds: false })]),
     ];
     if (joining.length > 0) {
       parts.push((yield* promptFor(threadId, joining)).prompt);

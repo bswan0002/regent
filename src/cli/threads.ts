@@ -819,6 +819,11 @@ const showCommand = Command.make("show", {
             ...(thread.swap === undefined
               ? []
               : [`  Harness swap     ${swapLine(thread, thread.swap)}`]),
+            ...(thread.returnsTo === undefined
+              ? []
+              : [
+                  `  Harness swap     from ${thread.returnsTo.harness} (${thread.returnsTo.model ?? "its default model"}), which it goes back to if ${thread.harness} cannot start`,
+                ]),
             ...thread.approvals.map(
               (approval) =>
                 `    Approval ${approval.id} waits: ${approval.tool}${approval.title === null ? "" : ` (${approval.title})`}. \`regent approve ${approval.id}\` or \`regent deny ${approval.id}\`.`,

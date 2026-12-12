@@ -712,7 +712,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       approvalPolicy: policy.approvalPolicy,
       approvalsReviewer: policy.approvalsReviewer,
       sandbox: policy.sandbox,
-      developerInstructions: sessionInstructions(CODEX_HARNESS.subagentTool, spec.roleInstructions),
+      developerInstructions: sessionInstructions(CODEX_HARNESS.subagentTool, spec),
       config: threadConfig(spec, effort, adapter),
     };
     const startThread = server
