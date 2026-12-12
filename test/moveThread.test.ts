@@ -332,7 +332,7 @@ describe("a moved Thread in its old parent's isolated workspace", () => {
       });
       const refused = yield* rejected(fixture.regent.removeWorkspace(lead.id, true));
       expect(refused.error.message).toBe(
-        `alpha:advisor still works in ${path}. Archive it first, then remove the workspace.`,
+        `alpha:advisor still works in ${path}. Archive first what works there, then remove the workspace.`,
       );
       expect(NodeFS.existsSync(path)).toBe(true);
 
@@ -367,12 +367,18 @@ describe("a moved Thread in its old parent's isolated workspace", () => {
       const standalone = { thread: { ref: advisor.id }, parent: null };
       const gone = yield* rejected(human.unarchive(standalone));
       expect(gone.error.message).toBe(
-        `alpha:advisor worked in alpha:lead's workspace ${path}, which is gone. Unarchive alpha:lead first (\`regent unarchive ${lead.id}\`), which makes it again, then unarchive alpha:advisor.`,
+        `alpha:advisor worked in alpha:lead's workspace ${path}, which is gone. Unarchive alpha:lead first (\`regent unarchive ${lead.id}\`), which makes it again, then unarchive alpha:advisor. With alpha:advisor in it, the workspace stays when you archive alpha:lead again.`,
       );
       expect((yield* fixture.regent.show(advisor.id)).archivedAt).not.toBeNull();
       yield* human.unarchive({ thread: { ref: lead.id } });
       yield* human.unarchive(standalone);
-      expect(yield* parentOf(fixture, "advisor")).toBeNull();
+      yield* fixture.world.regent.archive(lead.id);
+      expect(yield* fixture.regent.settled(lead.id)).toMatchObject({ state: "kept" });
+      expect(yield* fixture.regent.show("advisor")).toMatchObject({
+        parent: null,
+        archivedAt: null,
+      });
+      expect(NodeFS.existsSync(path)).toBe(true);
     }).pipe(Effect.scoped),
   );
 });

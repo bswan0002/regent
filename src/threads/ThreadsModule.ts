@@ -1075,11 +1075,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     `.pipe(Effect.map((rows) => rows.map((row) => row.name)));
 
   /**
-   * Decides a Thread's new parent (#850, ADR-0024), for `regent set` and `regent unarchive`: the
-   * events, and what to report. Undefined when it is there already. The whole subtree moves.
-   * Requests keep their recipients, and each live parent hears of it quietly with its next turn
-   * (#227), unless it made the move. `row` is the Thread as the command leaves it otherwise. The
-   * command holds both parents' locks (`parentLocks`).
+   * A Thread's new parent (#850, ADR-0024); undefined when it is there already. `row` is the
+   * Thread as the command leaves it otherwise. The command holds both parents' `parentLocks`.
    */
   const planMove = Effect.fn("ThreadsModule.planMove")(function* (input: {
     readonly sent: Pick<Command, "commandId" | "hook" | "unidentifiedAgent">;
@@ -2578,17 +2575,17 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   `${named} works in ${qualifiedName(owner)}'s workspace, which is being ${owner.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
                 );
               }
-              if (owner !== undefined && Config.realDirectory(row.cwd) === undefined) {
+              if (Config.realDirectory(row.cwd) === undefined) {
+                // A directory the user made is theirs to put back, as for a Thread outside any
+                // project (#242).
+                if (owner === undefined) {
+                  return yield* reject(
+                    `${named}'s directory ${row.cwd} is missing, and Regent makes again only a workspace it made. Put the directory back, then unarchive it.`,
+                  );
+                }
                 const whose = qualifiedName(owner);
                 return yield* reject(
-                  `${named} worked in ${whose}'s workspace ${row.cwd}, which is gone. Unarchive ${whose} first (\`regent unarchive ${owner.thread_id}\`), which makes it again, then unarchive ${named}.`,
-                );
-              }
-              // A directory the user made is theirs to put back, as for a Thread outside any
-              // project (#242).
-              if (Config.realDirectory(row.cwd) === undefined) {
-                return yield* reject(
-                  `${named}'s directory ${row.cwd} is missing, and Regent makes again only a workspace it made. Put the directory back, then unarchive it.`,
+                  `${named} worked in ${whose}'s workspace ${row.cwd}, which is gone. Unarchive ${whose} first (\`regent unarchive ${owner.thread_id}\`), which makes it again, then unarchive ${named}. With ${named} in it, the workspace stays when you archive ${whose} again.`,
                 );
               }
             } else if (row.workspace_state === "creating" || row.workspace_state === "removing") {

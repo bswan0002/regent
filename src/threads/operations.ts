@@ -845,9 +845,7 @@ export type UnarchiveResult = typeof UnarchiveResult.Type;
  * `regent unarchive` (#566). The Thread is live again with its name, parent, and harness session,
  * and the next Message resumes that session. An isolated workspace the archive removed is made
  * again on its branch at its old path first. Refused while its parent is archived, its name is
- * taken, or its directory is gone and regent did not make it. With `parent` (#850), it comes back
- * under that Thread, or with null under none, so its old parent may stay archived; a live Thread
- * is then refused unless it is there already.
+ * taken, or its directory is gone and regent did not make it. `parent` moves it (ADR-0024).
  */
 export const ThreadUnarchive = commandOperation(THREAD_UNARCHIVE, {
   payload: Schema.Struct({

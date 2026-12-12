@@ -41,6 +41,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { ThreadRow } from "../threads/row.ts";
+import { qualifiedName } from "../threads/vocabulary.ts";
 import { Checkout, type WorkspacePlan } from "./providers.ts";
 
 /** A workspace's lifecycle. Shared workspaces are always `ready` and never removed. */
@@ -233,18 +234,21 @@ export const workspaceOwner = (sql: SqlClient.SqlClient, cwd: string, except: st
   `.pipe(Effect.map((rows) => rows[0]));
 
 /**
- * The live Threads that still work in an archived Thread's workspace: shared children that moved
- * away from it (#850). It is not removed under them.
+ * The live Threads still working in an archived Thread's workspace, such as shared children that
+ * moved away from it (#850), as `alpha:a, alpha:b still work`. Undefined for none.
  */
-export const stillWorkingIn = (
+export const stillWorkingIn = Effect.fn("workspaces.stillWorkingIn")(function* (
   sql: SqlClient.SqlClient,
   row: Pick<ThreadRow, "thread_id" | "cwd">,
-) =>
-  sql<Pick<ThreadRow, "project" | "name">>`
+) {
+  const working = yield* sql<Pick<ThreadRow, "project" | "name">>`
     SELECT project, name FROM threads
     WHERE cwd = ${row.cwd} AND thread_id <> ${row.thread_id} AND archived_at IS NULL
     ORDER BY rowid
   `;
+  if (working.length === 0) return undefined;
+  return `${working.map(qualifiedName).join(", ")} still ${working.length === 1 ? "works" : "work"}`;
+});
 
 /** The `workspace-kept` attention item's cause key for a Thread. */
 export const keptCause = (threadId: string) => `workspace-kept:${threadId}`;

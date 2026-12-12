@@ -26,8 +26,8 @@ Regent never recreates a missing directory: the Thread waits for it, with an [at
 
 A Thread gets one of two workspaces:
 
-- **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory, where each sees the other's changes at once.
-- **Isolated**. A new workspace on a branch of its own, so its edits can't collide with anyone else's. The branch is the Thread's name, unless `--branch` names another, including one that already exists.
+- **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory, where each sees the other's changes at once. It stays there if it moves to another parent.
+- **Isolated**. A new workspace on its own branch, so its edits can't collide. The branch is the Thread's name, unless `--branch` names another, including one that already exists.
 
 The Thread's role chooses. `--isolation` on `regent create` overrides it, as far as the role allows an agent to. The built-in `general` role shares.
 
@@ -41,9 +41,9 @@ The project's [workspace provider](../reference/glossary.md#workspace-provider) 
 
 ## When a workspace is made and removed
 
-`regent create` returns once an isolated workspace exists, and fails if it can't be made. In a [batch](../reference/glossary.md#batch), only that task fails.
+`regent create` returns once an isolated workspace exists, and fails if it can't be made. In a [batch](../reference/glossary.md#batch), only that task does.
 
-Archiving a Thread removes its isolated workspace only if nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an attention item.
+Archiving a Thread removes its isolated workspace only if no other live Thread works there and nothing would be lost: no uncommitted files, and a branch merged or pushed. Otherwise Regent keeps it and raises an attention item.
 
 ## What you can do
 

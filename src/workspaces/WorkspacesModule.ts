@@ -214,11 +214,7 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     const branch = row.workspace_branch;
     if (branch === null) return { outcome: "removed" as const };
     const working = yield* stillWorkingIn(sql, row);
-    if (working.length > 0) {
-      return kept(
-        `Kept ${row.cwd} because ${working.map(qualifiedName).join(", ")} still ${working.length === 1 ? "works" : "work"} in it.`,
-      );
-    }
+    if (working !== undefined) return kept(`Kept ${row.cwd} because ${working} in it.`);
     const recorded =
       row.workspace_checkouts === null ? undefined : decodeCheckouts(row.workspace_checkouts);
     const repos = recorded?.map((checkout) => checkout.repo) ?? project?.repos ?? [];
@@ -383,10 +379,9 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
             );
           }
           const working = yield* stillWorkingIn(sql, row);
-          if (working.length > 0) {
-            const one = working.length === 1;
+          if (working !== undefined) {
             return yield* reject(
-              `${working.map(qualifiedName).join(", ")} still ${one ? "works" : "work"} in ${row.cwd}. Archive ${one ? "it" : "them"} first, then remove the workspace.`,
+              `${working} in ${row.cwd}. Archive first what works there, then remove the workspace.`,
             );
           }
           const force = payload.force === true;
