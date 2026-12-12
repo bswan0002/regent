@@ -63,6 +63,17 @@ export const SCENARIO_TIMEOUT = 900_000;
 
 export const CLAUDE_MODEL = "claude-haiku-5-5";
 
+/**
+ * The one folder Codex's live cases run in. Codex's TUI asks to trust each new folder, and the
+ * dialog takes whatever is typed, so a fixture's temp folder starts no turn (#844). Only the user
+ * may answer it (`attachCodex.live.test.ts`).
+ */
+const CODEX_WORKSPACE =
+  process.env["REGENT_LIVE_CODEX_WORKSPACE"] ??
+  NodePath.join(NodeOS.homedir(), "Dev", ".regent-live-codex");
+/** Whether Codex's live TUI cases can run here. */
+export const CODEX_WORKSPACE_EXISTS = NodeFS.existsSync(CODEX_WORKSPACE);
+
 /** The user's default pi model, `provider/model`, from their pi settings. */
 export const piDefaultModel = (): string => {
   const settings = JSON.parse(
@@ -125,6 +136,19 @@ export const typeInto = (block: string, text: string) => {
   // A paste and its Enter in one write read as a multi-line paste.
   NodeChildProcess.execFileSync("sleep", ["0.5"]);
   rex("send-key", "-s", block, "-b", block, "Enter");
+};
+
+export const screen = (block: string) => rex("capture", "-s", block, "-b", block, "--trim");
+
+/** Waits for Codex's composer. It may ask to review the user's changed hooks; the answer writes no trust. */
+export const codexReady = async (block: string) => {
+  await expect
+    .poll(() => {
+      const text = screen(block);
+      if (text.includes("Continue without trusting")) rex("send", "-s", block, "-b", block, "3");
+      return text.includes("? for shortcuts");
+    }, POLL)
+    .toBe(true);
 };
 
 export interface Chain {
@@ -276,6 +300,8 @@ export interface LiveFixture {
     },
     parent?: string,
   ) => string;
+  /** A Codex project named `name`, in the folder Codex trusts (`CODEX_WORKSPACE_EXISTS`). */
+  readonly codexProject: (name: string) => void;
   /**
    * Every variable of each process the fixture runs, and of the daemon they start:
    * `outsideTerminalEnv`, then the fixture's own.
@@ -341,6 +367,8 @@ export interface LiveFixture {
   readonly steerEarly: (ref: string, longTurn: (seconds: number) => string) => Promise<void>;
   /** Waits until the Thread's attached TUI has its live adapter. */
   readonly attached: (ref: string) => Promise<any>;
+  /** Waits until a TUI runs on the Thread's shared process (Codex, OpenCode); returns its block. */
+  readonly sharedTui: (ref: string) => Promise<string>;
   readonly cleanup: () => Promise<void>;
 }
 
@@ -572,6 +600,14 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       startRex(root);
       return root;
     },
+    codexProject: (name) => {
+      const root = NodeFS.realpathSync(CODEX_WORKSPACE);
+      startRex(root);
+      NodeFS.writeFileSync(
+        NodePath.join(configDir, "projects", `${name}.toml`),
+        `root = "${root}"\nrex_session = "${rexSession}"\n[defaults]\nharness = "codex"\nmodel = "gpt-6-luna"\neffort = "low"\n`,
+      );
+    },
     env,
     cli,
     restartDaemonWith: async (added) => {
@@ -687,6 +723,10 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       const thread = await show(ref);
       expect(thread).toMatchObject({ mode: "attached", lease: { holder: "attached" } });
       return thread;
+    },
+    sharedTui: async (ref) => {
+      await expect.poll(async () => (await show(ref)).attach?.status, POLL).toBe("running");
+      return (await show(ref)).attach.block;
     },
     // Best effort, step by step: one failed step must not leave the rest undone.
     cleanup: async () => {

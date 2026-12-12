@@ -91,6 +91,19 @@ const AGENT_INSTRUCTIONS =
 export const agentInstructions = (subagentTool: string | undefined): string =>
   `${AGENT_INSTRUCTIONS} A Request someone sent you is answered by your final message, not by regent_send, unless it has no recipients. If you lack information you cannot find or safely assume, ask with regent_ask: it goes to your parent, or to the human if you have none. While you run headless nobody is at your terminal to answer a native question tool. ${createGuidance(subagentTool)}`;
 
+/**
+ * The instructions a driver puts in the session itself (Codex, OpenCode): the agent instructions,
+ * then the role's (#844).
+ */
+export const sessionInstructions = (
+  subagentTool: string | undefined,
+  roleInstructions: string | undefined,
+): string =>
+  [
+    agentInstructions(subagentTool),
+    ...(roleInstructions === undefined ? [] : [roleInstructions]),
+  ].join("\n\n");
+
 const SEND_INPUT_SCHEMA = {
   type: "object",
   properties: {

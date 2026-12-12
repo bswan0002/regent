@@ -1267,9 +1267,12 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
           const seeded = seed === null ? noted : `${seed}\n\n${noted}`;
           // The Thread's first Message opens with its role's instructions (#44, story 87), unless
-          // a turn the user typed took them first (`Inbox.joinPrompt`, #842).
+          // a turn the user typed took them first (`Inbox.joinPrompt`, #842) or the session holds
+          // them already (the registry's `roleInstructions`, #844).
           const role =
-            thread === undefined || !(yield* decisions.roleDue(threadId))
+            thread === undefined ||
+            options.harnesses.get(thread.harness)?.roleInstructions === "session" ||
+            !(yield* decisions.roleDue(threadId))
               ? undefined
               : threadRoleBlock(options, thread);
           const prompt = role === undefined ? seeded : `${role}\n\n${seeded}`;

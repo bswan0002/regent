@@ -104,6 +104,11 @@ export interface StartSpec {
    * to `regent_ask` instead of becoming an attention item (#51). Absent: no parent.
    */
   readonly hasParent?: boolean;
+  /**
+   * The role's `<regent-role>` block, for the session's instructions. Only for a harness whose
+   * registry entry says `roleInstructions: "session"`, and only when the role has instructions.
+   */
+  readonly roleInstructions?: string;
 }
 
 /**

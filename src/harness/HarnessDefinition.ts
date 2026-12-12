@@ -42,6 +42,16 @@ export type HarnessName = string;
  */
 export type ContextReinjection = "hook" | "adapter" | "driver";
 
+/**
+ * How a role's standing instructions reach the Thread:
+ * - `session`: the driver puts them beside regent's own in the session's instructions
+ *   (`StartSpec.roleInstructions`), so any first turn has them, the user's from a shared TUI
+ *   included (#844).
+ * - `prompt`: the first prompt carries them, a Message's or, through the harness's hook, a typed
+ *   one (`Inbox.joinPrompt`, #842).
+ */
+export type RoleInstructions = "session" | "prompt";
+
 /** A project as doctor's per-project checks see it. */
 export interface DoctorProject {
   readonly name: string;
@@ -282,6 +292,7 @@ export interface HarnessDefinition {
    */
   readonly subagentTool: string | undefined;
   readonly contextReinjection: ContextReinjection;
+  readonly roleInstructions: RoleInstructions;
   /** Undefined: its shells name no session, so `regent` there cannot act for the Thread. */
   readonly shellSession: ShellSession | undefined;
   /**
