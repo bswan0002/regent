@@ -17,6 +17,9 @@ const Entry = Schema.Struct({
   turnId: Schema.optionalKey(Schema.String),
   startedAt: Schema.optionalKey(Schema.Number),
   deliveredAt: Schema.optionalKey(Schema.Number),
+  /** The live row stays at first sight. A transcript can date it when it was saved. */
+  completedAt: Schema.optionalKey(Schema.Number),
+  clipped: Schema.optionalKey(Schema.Boolean),
 });
 export type ChatEntry = typeof Entry.Type;
 

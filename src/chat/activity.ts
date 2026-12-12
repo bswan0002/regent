@@ -72,6 +72,7 @@ export const turnActivity = (harness: string, ref: string, generation: string) =
             : textIds.get(row.id) === part.textId,
         );
         const previous = index < 0 ? undefined : rows[index];
+        if (previous?.kind === "notice") return false;
         if (previous !== undefined && part.kind === "delta" && previous.status !== "streaming")
           return false;
         const hidden = part.kind === "text" && part.hidden;
@@ -80,14 +81,17 @@ export const turnActivity = (harness: string, ref: string, generation: string) =
           : part.kind === "text"
             ? part.text
             : (previous?.text ?? "") + part.text;
-        const nativeId = part.kind === "text" ? (part.nativeId ?? part.textId) : part.textId;
+        // pi RPC's textId correlates stream blocks in one process, never a session row.
+        const nativeId =
+          (part.kind === "text" ? part.nativeId : undefined) ??
+          (harness === "pi" ? undefined : part.textId);
         const item: ChatEntry = {
           id: previous?.id ?? id(),
           at: previous?.at ?? at,
           kind: hidden ? "notice" : "assistant",
           text,
           ...(nativeId === undefined ? {} : { nativeId }),
-          ...(part.kind === "delta" ? { status: "streaming" } : {}),
+          ...(part.kind === "delta" ? { status: "streaming" } : { completedAt: at }),
         };
         if (part.textId !== undefined) textIds.set(item.id, part.textId);
         if (index < 0) rows.push(item);
@@ -108,7 +112,13 @@ export const turnActivity = (harness: string, ref: string, generation: string) =
         break;
       }
       if (row.text.length > left) {
-        rows[i] = { ...row, text: row.text.slice(-left).replace(/^[\uDC00-\uDFFF]/, "") };
+        // Follow the tail while streaming. A complete block keeps its beginning,
+        // like both the Regent final and the native page, so they can still be paired.
+        const text =
+          row.status === "streaming"
+            ? row.text.slice(-left).replace(/^[\uDC00-\uDFFF]/, "")
+            : row.text.slice(0, left).replace(/[\uD800-\uDBFF]$/, "");
+        rows[i] = { ...row, text, clipped: true };
         clipped = true;
       }
       total += row.text.length;

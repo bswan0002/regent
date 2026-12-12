@@ -67,20 +67,25 @@ const pageLimit = (items: readonly ChatEntry[]) => {
 
 /** A newer snapshot supersedes the suffix including deletions and edits. If no row
  * overlaps after a disconnect or a branch switch, use the new cursor to bridge the gap. */
-const refresh = (current: Page | undefined, incoming: Page): Page => {
+const refresh = (current: Page | undefined, incoming: Page): Page | undefined => {
   const first = incoming.items[0];
   if (!first || !current || !incoming.before) return incoming;
   const start = current.items.findIndex((row) => row.id === first.id);
   if (start < 0) return incoming;
   const items = join(current.items.slice(0, start), incoming.items);
-  if (pageLimit(items) < items.length) return incoming;
+  if (pageLimit(items) < items.length) return undefined;
   if (current.type === "native" && incoming.type === "native" && incoming.warning) {
     return { ...current, items, warning: incoming.warning };
   }
   return { ...current, items };
 };
 
-export const receive = (view: Conversation, event: ChatEvent, request?: Earlier): Conversation => {
+export const receive = (
+  view: Conversation,
+  event: ChatEvent,
+  request?: Earlier,
+  reading = false,
+): Conversation => {
   if (event.session !== view.recorded?.session) {
     if (event.type !== "recorded" || request) return view;
     return { recorded: event, latest: { recorded: event } };
@@ -98,9 +103,29 @@ export const receive = (view: Conversation, event: ChatEvent, request?: Earlier)
     return { ...view, [event.type]: page, until };
   }
   const latest = { ...view.latest, [event.type]: event };
-  if (view.until !== undefined) return { ...view, latest };
+  if (view.until !== undefined) {
+    // A detached window may outlive an item retracted by the harness.
+    const visible = view[event.type];
+    const notices = new Map(
+      event.items.filter((row) => row.kind === "notice").map((row) => [row.id, row]),
+    );
+    if (!visible || notices.size === 0) return { ...view, latest };
+    const items = visible.items.map((row) => notices.get(row.id) ?? row);
+    return { ...view, latest, [event.type]: { ...visible, items } };
+  }
   if (event.type === "live") return { ...view, latest, live: event };
-  return { ...view, latest, [event.type]: refresh(view[event.type], event) };
+  const page = refresh(view[event.type], event);
+  // A tail append must not evict the reading anchor. Like an older-page overflow,
+  // preserve the bounded reading window and expose new rows on End.
+  if (reading && !page) {
+    const until = Math.max(
+      ...[view.recorded, view.native, view.live].flatMap(
+        (part) => part?.items.map((item) => item.at) ?? [],
+      ),
+    );
+    return { ...view, latest, until };
+  }
+  return { ...view, latest, [event.type]: page ?? event };
 };
 
 export const toLatest = (view: Conversation): Conversation =>
@@ -115,25 +140,44 @@ const combine = (primary: ChatEntry, other: ConversationRow): ConversationRow =>
 });
 
 const truncated = "\n[… truncated]";
-const sameBody = (a: string, b: string) =>
-  a === b ||
-  (a.endsWith(truncated) && b.startsWith(a.slice(0, -truncated.length))) ||
-  (b.endsWith("…") && b.length > 8192 && a.startsWith(b.slice(0, -1)));
+/** Only a flagged crop can match by prefix. Never treat the author's ellipsis as truncation. */
+const prefix = (entry: ChatEntry) => {
+  const text = entry.text;
+  if (
+    !entry.clipped ||
+    text.length < 8192 ||
+    entry.status === "streaming" ||
+    entry.status === "incomplete"
+  )
+    return undefined;
+  if (text.endsWith(truncated)) return text.slice(0, -truncated.length);
+  return text.endsWith("…") ? text.slice(0, -1) : text;
+};
+
+const sameBody = (a: ChatEntry, b: ChatEntry) => {
+  if (a.text === b.text) return true;
+  const left = prefix(a);
+  const right = prefix(b);
+  return (
+    (left !== undefined && b.text.startsWith(left)) ||
+    (right !== undefined && a.text.startsWith(right))
+  );
+};
 
 const sameFinal = (entry: ChatEntry, candidate: ChatEntry) =>
   entry.startedAt !== undefined &&
   candidate.kind === "assistant" &&
   candidate.status !== "streaming" &&
-  candidate.at >= entry.startedAt - 2000 &&
-  candidate.at <= entry.at + 2000 &&
-  sameBody(entry.text, candidate.text);
+  (candidate.completedAt ?? candidate.at) >= entry.startedAt - 2000 &&
+  (candidate.completedAt ?? candidate.at) <= entry.at + 2000 &&
+  sameBody(entry, candidate);
 
 const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
   entry.deliveredAt !== undefined &&
   entry.author === "human" &&
   candidate.kind === "user" &&
   Math.abs(candidate.at - entry.deliveredAt) <= 5000 &&
-  sameBody(entry.text, candidate.text);
+  sameBody(entry, candidate);
 
 const liveKey = (entry: ChatEntry) =>
   entry.kind === "tool"
@@ -144,68 +188,98 @@ const liveKey = (entry: ChatEntry) =>
       ? undefined
       : "part:" + entry.nativeId;
 
-/**
- * Only match across sources, one to one, newest first. pi RPC has no session entry id.
- * Regent's ledger has a time interval for a final but usually no native id. Two equal
- * messages from the same source (including at exactly the same time) both survive.
- */
-export const conversationRows = (view: Conversation): readonly ConversationRow[] => {
-  const native = view.native?.items ?? [];
+/** A stable native id takes priority over a nearby message with the same text.
+ * Without an id (pi RPC), pair complete blocks once, newest first by save time. */
+const withActivity = (native: readonly ChatEntry[], activity: readonly ChatEntry[]) => {
+  const positions = new Map<string, number>();
+  for (const [i, item] of native.entries()) {
+    const key = liveKey(item);
+    if (key !== undefined) positions.set(key, i);
+  }
+  const reserved = new Set(activity.map(liveKey));
   const captured = new Map<number, ConversationRow>();
   const live: ConversationRow[] = [];
-  for (const entry of (view.live?.items ?? []).toReversed()) {
+  for (const entry of activity.toReversed()) {
     const key = liveKey(entry);
-    const index = native.findLastIndex(
-      (row, i) =>
-        !captured.has(i) &&
-        ((key !== undefined && liveKey(row) === key) ||
-          (entry.kind === "assistant" &&
-            row.kind === "assistant" &&
-            entry.status !== "streaming" &&
-            Math.abs(row.at - entry.at) <= 5000 &&
-            entry.text === row.text)),
-    );
-    if (index < 0) live.push(entry);
+    let index = key === undefined ? -1 : (positions.get(key) ?? -1);
+    if (key === undefined && entry.kind === "assistant" && entry.status === undefined) {
+      const saved = entry.completedAt ?? entry.at;
+      index = native.findLastIndex(
+        (row, i) =>
+          !captured.has(i) &&
+          row.kind === "assistant" &&
+          (row.nativeId === undefined || !reserved.has(liveKey(row))) &&
+          Math.abs(row.at - saved) <= 5000 &&
+          sameBody(entry, row),
+      );
+    }
+    if (index < 0 || captured.has(index)) live.push(entry);
     else {
       const row = native[index]!;
-      const current = row.kind === "notice" ? row : { ...entry, at: row.at, id: row.id };
+      // A withdrawn row always wins. A clipped block must not replace its complete native copy.
+      const current =
+        row.kind === "notice" ||
+        (entry.clipped &&
+          entry.kind === "assistant" &&
+          (!row.clipped || row.text.length >= entry.text.length))
+          ? row
+          : { ...entry, at: row.at, id: row.id };
       captured.set(index, combine(current, entry));
     }
   }
-  const other: ConversationRow[] = [
-    ...native.map((item, i) => captured.get(i) ?? item),
-    ...live.reverse(),
-  ];
-  const paired = new Set<number>();
-  const recorded: ConversationRow[] = [];
-  for (const entry of (view.recorded?.items ?? []).toReversed()) {
-    const index =
-      entry.kind === "assistant" || entry.kind === "message"
-        ? other.findLastIndex(
-            (row, i) =>
-              !paired.has(i) &&
-              (entry.kind === "assistant" ? sameFinal(entry, row) : sameDelivery(entry, row)),
-          )
-        : -1;
-    if (index < 0) recorded.push(entry);
-    else {
-      paired.add(index);
-      const row = other[index]!;
-      const value =
-        entry.kind === "assistant"
-          ? {
-              ...entry,
-              at: row.at,
-              text: entry.text.length < row.text.length ? row.text : entry.text,
-            }
-          : entry;
-      recorded.push(combine(value, row));
-    }
-  }
+  return {
+    rows: native.map((item, i) => captured.get(i) ?? item),
+    live: live.reverse(),
+  };
+};
+
+/** Keep OpenCode parts with the same timestamp in native order. Replace a matched
+ * assistant block or delivered prompt in place rather than appending a second copy. */
+export const conversationRows = (view: Conversation): readonly ConversationRow[] => {
   const { records, transcript } = edges(view);
   const start = Math.max(records, transcript === Number.MAX_SAFE_INTEGER ? -1 : transcript);
   const end = view.until ?? Infinity;
-  return [...recorded.reverse(), ...other.filter((_, i) => !paired.has(i))]
-    .filter((row) => row.at >= start && row.at <= end)
+  const { rows, live } = withActivity(view.native?.items ?? [], view.live?.items ?? []);
+  const other = [...rows, ...live];
+  // Restrict comparisons to plausible matches. An item may be clipped at different
+  // boundaries by the Driver, the ledger and the native transcript.
+  const byBody = new Map<string, number[]>();
+  const key = (entry: ChatEntry) => entry.text.slice(0, 64);
+  for (const [i, row] of other.entries()) {
+    if (row.kind !== "user" && row.kind !== "assistant") continue;
+    const candidates = byBody.get(key(row)) ?? [];
+    candidates.push(i);
+    byBody.set(key(row), candidates);
+  }
+  const recorded: ConversationRow[] = [];
+  for (const entry of (view.recorded?.items ?? []).toReversed()) {
+    const candidates = byBody.get(key(entry));
+    const match = entry.kind === "assistant" ? sameFinal : sameDelivery;
+    const at = candidates?.findLastIndex((i) => match(entry, other[i]!)) ?? -1;
+    if (!candidates || at < 0) {
+      recorded.push(entry);
+      continue;
+    }
+    const index = candidates.splice(at, 1)[0]!;
+    const row = other[index]!;
+    const body =
+      entry.clipped && (!row.clipped || row.text.length > entry.text.length) ? row : entry;
+    const value =
+      entry.kind === "assistant"
+        ? {
+            ...entry,
+            at: row.at < start ? entry.at : row.at,
+            text: body.text,
+            clipped: body.clipped ?? false,
+          }
+        : entry;
+    other[index] = combine(value, row);
+  }
+  return [...recorded.reverse(), ...other]
+    .filter(
+      (row) =>
+        (row.at >= start || row.status === "streaming" || row.status === "running") &&
+        row.at <= end,
+    )
     .sort((a, b) => a.at - b.at);
 };
