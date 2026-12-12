@@ -47,8 +47,8 @@
  *   `interrupted` without regent asking was the user's Esc in that TUI (`turn-ended.byHuman`).
  * - Headless only answers what the user can answer later: MCP elicitations and `request_user_input`
  *   are cancelled and reported, as the pi driver cancels extension dialogs.
- * - regent's instructions go as `developerInstructions`, which persist with the thread, in
- *   place of t3code's per-turn `additionalContext`.
+ * - regent's instructions and the role's (#844) go as `developerInstructions`, which persist with
+ *   the thread, in place of t3code's per-turn `additionalContext`.
  * - The Thread's effort (#808) goes as `model_reasoning_effort` on start and resume and `effort`
  *   on every `turn/start`, as t3code's does; `regent set` changes it from the next turn, and a
  *   cleared one restarts the app-server when idle.
@@ -62,7 +62,7 @@ import * as Predicate from "effect/Predicate";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { agentInstructions } from "../adapters/AgentLink.ts";
+import { sessionInstructions } from "../adapters/AgentLink.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
@@ -712,7 +712,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
       approvalPolicy: policy.approvalPolicy,
       approvalsReviewer: policy.approvalsReviewer,
       sandbox: policy.sandbox,
-      developerInstructions: agentInstructions(CODEX_HARNESS.subagentTool),
+      developerInstructions: sessionInstructions(CODEX_HARNESS.subagentTool, spec.roleInstructions),
       config: threadConfig(spec, effort, adapter),
     };
     const startThread = server

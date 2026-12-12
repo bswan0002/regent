@@ -91,6 +91,7 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
     steersWhileAttached: true,
     subagentTool: undefined,
     contextReinjection: "adapter",
+    roleInstructions: "prompt",
     // pi's bash tool (since 0.82.0) deletes the inherited `PI_SESSION_*` and sets its own: the
     // session file, which is the Thread's session ref, and its id. A package's shell tool that
     // replaces bash must do the same, setting `PI_SESSION_FILE` to

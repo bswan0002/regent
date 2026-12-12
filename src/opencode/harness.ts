@@ -50,6 +50,7 @@ export const makeOpenCodeHarness = (options: OpenCodeHarnessOptions = {}): Harne
     subagentTool: OPENCODE_SUBAGENT_TOOL,
     // The driver sends regent's context back with the next prompt after a compaction.
     contextReinjection: "driver",
+    roleInstructions: "session",
     // The driver sets the session in each session's shells (`session.environment`). OpenCode marks
     // its own shells with `OPENCODE_TERMINAL`.
     shellSession: {

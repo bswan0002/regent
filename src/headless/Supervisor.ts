@@ -47,7 +47,7 @@ import { launchEnv, threadEnv } from "./launchEnv.ts";
 import { isLive, readThread } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
-import { threadLaunchSettings } from "../roles/Roles.ts";
+import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import {
   type ApprovalAnswer,
   DriverError,
@@ -634,6 +634,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     // lease holder (amendment 4 of #1). Only its hash is recorded.
     const token = newToken();
     const role = threadLaunchSettings(options, thread);
+    const roleInstructions =
+      harness.roleInstructions === "session" ? threadRoleBlock(options, thread) : undefined;
     const env = launchEnv({
       threadId,
       socketPath: options.socketPath,
@@ -660,6 +662,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         env,
         launchArgs: role.args,
         hasParent: thread.parent !== null,
+        ...(roleInstructions === undefined ? {} : { roleInstructions }),
       })
       .pipe(
         Scope.provide(scope),

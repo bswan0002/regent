@@ -76,7 +76,7 @@ const RoleFile = Schema.Struct({
   isolation: Schema.optionalKey(Isolation),
   /** A layout command, as a project's `layout`: paths are absolute, `~/`, or relative to the project root. */
   layout: Schema.optionalKey(Config.LayoutValue),
-  /** Standing instructions, sent as a `<regent-role>` block ahead of the first Message. */
+  /** Standing instructions, sent as a `<regent-role>` block (the registry's `roleInstructions`). */
   instructions: Schema.optionalKey(Schema.String),
   overridable: Schema.optionalKey(Schema.Array(Schema.Literals(OVERRIDABLE_FIELDS))),
   /**
@@ -663,7 +663,8 @@ export const threadLaunchSettings = (
  * The block a Thread's first delivered prompt opens with, carrying its role's standing
  * instructions (#44, story 87), or a turn the user typed first takes from the harness's hook
  * (`Inbox.joinPrompt`, #842). In the first Message, not Claude's `--append-system-prompt`,
- * which is fixed at birth and absent from an attached TUI's resume.
+ * which is fixed at birth and absent from an attached TUI's resume. Codex and OpenCode hold it in
+ * the session's instructions instead (the registry's `roleInstructions`, #844).
  */
 const roleBlock = (role: string, instructions: string): string =>
   `<regent-role name="${role}">\n${instructions}\n</regent-role>`;

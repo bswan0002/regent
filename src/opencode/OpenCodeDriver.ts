@@ -7,7 +7,7 @@
  * commit 73c1866), MIT, see THIRD_PARTY_NOTICES.md, and its recorded event shapes
  * (`apps/server/src/orchestration-v2/testkit/fixtures/opencode2_*`):
  * - A session is created with its location, model, and permission rules, and regent's
- *   instructions go in a session instructions entry (`session.instructions.entry.put`), which
+ *   instructions, with the role's (#844), go in a session instructions entry (`session.instructions.entry.put`), which
  *   OpenCode keeps in the system prompt across compaction.
  * - A turn is an execution: `session.execution.started` to `session.execution.succeeded`,
  *   `failed`, or `interrupted`. The final text is the last `session.text.ended`.
@@ -47,7 +47,7 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import { agentInstructions } from "../adapters/AgentLink.ts";
+import { sessionInstructions } from "../adapters/AgentLink.ts";
 import {
   type ApprovalAnswer,
   type ApprovalRequest,
@@ -677,10 +677,10 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
       setModel ?? asModel(field(field(opened, "data"), "model")) ?? (yield* serverDefault);
     if (sessionModel !== undefined) yield* reportModel(sessionModel);
 
-    // regent's instructions, kept with the session's system prompt.
+    // regent's instructions and the role's (#844), kept with the session's system prompt.
     yield* server
       .request("PUT", `/api/experimental/session/${sessionId}/instructions/entries/${REGENT_KEY}`, {
-        value: agentInstructions(OPENCODE_SUBAGENT_TOOL),
+        value: sessionInstructions(OPENCODE_SUBAGENT_TOOL, spec.roleInstructions),
       })
       .pipe(Effect.mapError(toDriverError("set regent's instructions")));
     // The agent's shells name the session (the registry's `shellSession`), and a nested

@@ -97,6 +97,22 @@ describe("the Codex driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("adds the role's instructions to regent's, on a resumed thread too (#844)", () =>
+    Effect.gen(function* () {
+      const roleInstructions = '<regent-role name="lead">\nLead.\n</regent-role>';
+      const codex = yield* scriptCodex;
+      const spec = { model: "gpt-6-luna", permissionMode: "auto", roleInstructions } as const;
+      const first = yield* codex.start(spec);
+      const expected = {
+        developerInstructions: expect.stringMatching(/regent_send[^]*<regent-role name="lead">/),
+      };
+      expect(codex.server.requests("thread/start")[0]).toMatchObject(expected);
+      yield* first.stop;
+      yield* codex.start({ ...spec, sessionRef: first.sessionRef });
+      expect(codex.server.requests("thread/resume")[0]).toMatchObject(expected);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("tags each prompt as regent's, with the model and effort on its turn", () =>
     Effect.gen(function* () {
       const { server, process, events } = yield* start();

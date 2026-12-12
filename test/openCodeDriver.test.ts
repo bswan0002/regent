@@ -76,6 +76,17 @@ describe("the OpenCode driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("adds the role's instructions to regent's, in the session's entry (#844)", () =>
+    Effect.gen(function* () {
+      const roleInstructions = '<regent-role name="lead">\nLead.\n</regent-role>';
+      const { server } = yield* start({ roleInstructions });
+      const entries = server.requests(
+        "PUT /api/experimental/session/:id/instructions/entries/regent",
+      );
+      expect(entries[0]?.body?.["value"]).toMatch(/regent_ask[^]*<regent-role name="lead">/);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("gives the server regent's MCP server, naming the Thread and its session", () =>
     Effect.gen(function* () {
       const { server, process } = yield* start({

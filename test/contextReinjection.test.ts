@@ -414,6 +414,28 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
   );
 });
 
+describe.each(["codex", "opencode"] as const)(
+  "a %s Thread born attached, whose first turn the user types (#844)",
+  (harness) => {
+    it.effect("has its role's instructions in the session, so no Message repeats them", () =>
+      Effect.gen(function* () {
+        const { world } = yield* setupAttach({ harness, roles: { lead: LEAD_ROLE } });
+        const { human } = world.verbs;
+        const { thread } = yield* human.create({ where: { project: "alpha" }, role: "lead" });
+        yield* human.attach({ thread: { ref: thread.id } });
+        const process = yield* world.processOf(world[harness], thread.id);
+        expect(process.spec.roleInstructions).toBe(LEAD_BLOCK);
+
+        yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+        yield* world.drain();
+        expect(process.prompts).toHaveLength(1);
+        expect(process.prompts[0]).toContain("Take ticket 7.");
+        expect(process.prompts[0]).not.toContain("<regent-role");
+      }).pipe(Effect.scoped),
+    );
+  },
+);
+
 describe("a Codex Thread", () => {
   it.effect("opens its next prompt with the reminder after its driver reports compaction", () =>
     Effect.gen(function* () {

@@ -16,14 +16,13 @@
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Drives real processes and a real Rex session.
 import * as NodeChildProcess from "node:child_process";
-import * as NodeFS from "node:fs";
-import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import * as NodePerfHooks from "node:perf_hooks";
 import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
   CLAUDE_MODEL,
   CLEANUP_TIMEOUT,
+  CODEX_TRUSTED,
+  codexReady,
   LIVE,
   type LiveFixture,
   makeLiveFixture,
@@ -35,13 +34,6 @@ import {
 
 /** How long a closed tab's Thread may stay attached: two watch runs, and the TUI's exit. */
 const DETACH_BOUND_MS = 6_000;
-
-const CODEX_WORKSPACE =
-  process.env["REGENT_LIVE_CODEX_WORKSPACE"] ??
-  NodePath.join(NodeOS.homedir(), "Dev", ".regent-live-codex");
-const CODEX_MODEL = "gpt-6-luna";
-
-const screen = (block: string) => rex("capture", "-s", block, "-b", block, "--trim");
 
 /**
  * Closes the block's tab as the Rex app does, from a client attached to its session, which holds
@@ -89,12 +81,7 @@ describe.skipIf(!LIVE)("closing an attached TUI's tab in the Rex app, live", () 
   const project = (harness: "pi" | "claude" | "codex") => {
     if (harness === "pi") return live.project(harness, { harness, model: piDefaultModel() });
     if (harness === "claude") return live.project(harness, { harness, model: CLAUDE_MODEL });
-    // Codex asks to trust each new folder, and only the user may answer (`attachCodex.live.test.ts`).
-    live.origin();
-    NodeFS.writeFileSync(
-      NodePath.join(live.configDir, "projects", "codex.toml"),
-      `root = "${NodeFS.realpathSync(CODEX_WORKSPACE)}"\nrex_session = "${live.rexSession}"\n[defaults]\nharness = "codex"\nmodel = "${CODEX_MODEL}"\neffort = "low"\n`,
-    );
+    return live.codexProject(harness);
   };
 
   /** Attaches a new Thread and waits for its TUI. */
@@ -105,21 +92,14 @@ describe.skipIf(!LIVE)("closing an attached TUI's tab in the Rex app, live", () 
     if (harness !== "codex") return { ref, block: (await live.attached(ref)).attach.block };
     await expect.poll(async () => (await live.show(ref)).attach?.status, POLL).toBe("running");
     const block: string = (await live.show(ref)).attach.block;
-    // Codex may ask to review the user's changed hooks; the answer writes no trust.
-    await expect
-      .poll(() => {
-        const text = screen(block);
-        if (text.includes("Continue without trusting")) rex("send", "-s", block, "-b", block, "3");
-        return text.includes("? for shortcuts");
-      }, POLL)
-      .toBe(true);
+    await codexReady(block);
     return { ref, block };
   };
 
   const cases = [
     { harness: "pi", runs: true },
     { harness: "claude", runs: true },
-    { harness: "codex", runs: NodeFS.existsSync(CODEX_WORKSPACE) },
+    { harness: "codex", runs: CODEX_TRUSTED },
   ] as const;
 
   for (const { harness, runs } of cases) {
