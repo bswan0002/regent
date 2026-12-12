@@ -1,7 +1,7 @@
 /**
  * The parent tree (#44, "Thread record and parents"): a Thread's live descendants, for the stop
- * and archive cascades (#50). Parents are fixed at creation in step 4, so the tree has no
- * cycles. Who may act on a Thread does not depend on the tree: the user and every agent may act
+ * and archive cascades (#50). A move (#850) refuses a parent at or below the Thread, so the tree has
+ * no cycles. Who may act on a Thread does not depend on the tree: the user and every agent may act
  * on any (ADR-0020).
  *
  * Prior art, t3code at commit 73c1866: `stopDelegatedTasks` (`ThreadManagementService.ts:1815-1910`)

@@ -50,6 +50,6 @@ A stopped Thread is idle, not gone. Its [inbox](../reference/glossary.md#inbox) 
 
 A [settled](../reference/glossary.md#settled) Thread is done for now. `regent list` leaves it out until you add `--settled`, but it keeps its name, workspace, and any open TUI. A [Message](../reference/glossary.md#message), your attach, or `regent unsettle` brings it back.
 
-An archived Thread is never deleted, and its name is free for a new Thread. `regent unarchive <id>` brings it back.
+An archived Thread is never deleted, and its name is free for a new Thread. `regent unarchive <id>` brings it back, with `--no-parent` if its parent stays archived.
 
 To see every Thread at once, run `regent tui`. See [Watch the fleet](../guides/watch-the-fleet.md).

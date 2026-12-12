@@ -203,7 +203,7 @@ describe("regent unarchive", () => {
 
       const orphan = yield* rejected(verbs.human.unarchive({ thread: { ref: kid.id } }));
       expect(orphan.error.message).toBe(
-        `alpha:kid's parent alpha:lead is archived. Unarchive it first (\`regent unarchive ${lead.id}\`).`,
+        `alpha:kid's parent alpha:lead is archived. Unarchive it first (\`regent unarchive ${lead.id}\`), or bring alpha:kid back without it (\`regent unarchive ${kid.id} --no-parent\`).`,
       );
       const other = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;

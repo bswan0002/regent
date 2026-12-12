@@ -57,7 +57,7 @@ import { ThreadRenamed, ThreadSettled, ThreadUnarchived } from "../threads/Threa
 import { ThreadUnsettled } from "../threads/unsettled.ts";
 import { isInPlay, isLive, isSettled, readThread, type ThreadRow } from "../threads/row.ts";
 import { decodeCheckouts } from "../workspaces/providers.ts";
-import { WorkspaceReady } from "../workspaces/workspaces.ts";
+import { workspaceOwner, WorkspaceReady } from "../workspaces/workspaces.ts";
 import {
   type BranchPullRequest,
   type LastKnownHead,
@@ -247,20 +247,15 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
 
     /**
      * The Thread that owns the workspace `threadId` works in: itself if it has an isolated one,
-     * else its nearest ancestor that does, as a shared child works in its parent's workspace.
+     * else the one whose isolated workspace is its directory. Not its nearest ancestor with one: a
+     * moved Thread (#850) still works where it did.
      */
-    const ownerOf = (threadId: string) =>
-      sql<{ readonly thread_id: string }>`
-        WITH RECURSIVE up(thread_id, parent, provider, depth) AS (
-          SELECT thread_id, parent, workspace_provider, 0 FROM threads WHERE thread_id = ${threadId}
-          UNION ALL
-          SELECT t.thread_id, t.parent, t.workspace_provider, up.depth + 1
-          FROM threads t JOIN up ON t.thread_id = up.parent
-          WHERE up.depth < 64 AND (up.provider IS NULL OR up.provider = 'shared')
-        )
-        SELECT thread_id FROM up WHERE provider IS NOT NULL AND provider != 'shared'
-        ORDER BY depth LIMIT 1
-      `.pipe(Effect.map((rows) => rows[0]?.thread_id));
+    const ownerOf = Effect.fn("PullRequestsModule.ownerOf")(function* (threadId: string) {
+      const row = yield* readThread(sql, threadId);
+      if (row === undefined) return undefined;
+      if (row.workspace_provider !== null && row.workspace_provider !== "shared") return threadId;
+      return (yield* workspaceOwner(sql, row.cwd, threadId))?.thread_id;
+    });
 
     /** Live, ready isolated workspaces with a branch: the Threads that own them. */
     const owners = sql<Owner>`

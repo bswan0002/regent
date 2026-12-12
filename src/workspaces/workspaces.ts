@@ -35,7 +35,9 @@
  *   running the user's command again, so work their command does after making the worktree is skipped.
  *   Re-running would fail on the existing branch instead.
  */
+import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import type * as SqlClient from "effect/sql/SqlClient";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import type { ThreadRow } from "../threads/row.ts";
@@ -220,6 +222,29 @@ export const unarchiveWorkspace = (
     ],
   };
 };
+
+/** The Thread, other than `except`, whose isolated workspace `cwd` is: a live one first, then the newest. */
+export const workspaceOwner = (sql: SqlClient.SqlClient, cwd: string, except: string) =>
+  sql<ThreadRow>`
+    SELECT * FROM threads
+    WHERE cwd = ${cwd} AND thread_id <> ${except}
+      AND workspace_provider IS NOT NULL AND workspace_provider <> 'shared'
+    ORDER BY archived_at IS NULL DESC, created_at DESC, rowid DESC LIMIT 1
+  `.pipe(Effect.map((rows) => rows[0]));
+
+/**
+ * The live Threads that still work in an archived Thread's workspace: shared children that moved
+ * away from it (#850). It is not removed under them.
+ */
+export const stillWorkingIn = (
+  sql: SqlClient.SqlClient,
+  row: Pick<ThreadRow, "thread_id" | "cwd">,
+) =>
+  sql<Pick<ThreadRow, "project" | "name">>`
+    SELECT project, name FROM threads
+    WHERE cwd = ${row.cwd} AND thread_id <> ${row.thread_id} AND archived_at IS NULL
+    ORDER BY rowid
+  `;
 
 /** The `workspace-kept` attention item's cause key for a Thread. */
 export const keptCause = (threadId: string) => `workspace-kept:${threadId}`;

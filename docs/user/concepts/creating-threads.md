@@ -4,7 +4,7 @@
 
 ## A create sets a parent
 
-The Thread that sits above another is its parent, and the one below is its child. An agent's create makes a child of the agent, whether it uses the tool or runs `regent create` in its shell. Your own Threads have no parent unless you name one. A role with `parent = "none"` gives an agent's creates none either, unless they name one.
+The Thread that sits above another is its parent, and the one below is its child. An agent's create makes a child of the agent, from the tool or its shell. Your own Threads have no parent unless you name one. A role with `parent = "none"` gives an agent's creates none either, unless they name one.
 
 - The role sets the new Thread's [harness](../reference/glossary.md#harness), model, and [permission mode](../reference/glossary.md#permission-mode). Without `--role`, it's the project's `default_role`, else `general`.
 - The Thread shares its parent's workspace or gets an isolated one. See [projects and workspaces](./projects-and-workspaces.md).
@@ -21,11 +21,13 @@ A role with `attach = true` opens the new Thread in its native TUI, in Rex: it's
 
 The Thread's final message is its [Reply](../reference/glossary.md#reply). Who receives it is set apart from the parent: any of `parent`, `creator`, and `human` (your [inbox](../reference/glossary.md#inbox)), or nobody. By default it goes to the parent, or to your inbox when there is none. A role can set its own default with `reply`, and a create's own choice beats it.
 
-Each Thread that receives the Reply is woken by it. A Thread that doesn't is never woken by the child.
+Only the Threads that receive the Reply are woken by it.
 
 ## A child can answer to another Thread
 
 A create can name any live Thread, in any [project](../reference/glossary.md#project), as the parent, or none. The child is created in the parent's project, under its roles and limits. The parent gets a notice naming the child, its creator, and its task, with its next turn.
+
+`regent set` moves a Thread later, with every Thread below it, to another parent in its project or to none. A Reply it owes still goes where it was promised.
 
 ## Several tasks make a batch
 
@@ -49,6 +51,7 @@ A child that needs information asks a question. Its parent or you can answer, an
 | Open it in its TUI                | `regent create --attach <task>`              |
 | Give any Thread a child           | `regent create --parent <thread> <task>`     |
 | Make a Thread with no parent      | `regent create --no-parent <task>`           |
+| Move a Thread to another parent   | `regent set <thread> --parent <thread>`      |
 | Send the Reply to you and me      | `regent create --reply human,creator <task>` |
 | Hand off several tasks as a batch | `regent create <task> <task>…`               |
 | See open Requests and batches     | `regent requests`                            |
