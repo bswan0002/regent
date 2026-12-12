@@ -460,6 +460,25 @@ describe("the detail's lines", () => {
     expect(paneAt(6)).toEqual([...whole.slice(0, 3), whole[4], " Design the website.…"]);
   });
 
+  it("keeps what needs you whole at every height, where the Request is cut at a blank line (#853)", () => {
+    const asks = thread("asks", {
+      request: { text: "A", excerpt: "A\nB\n\nC\n\nD\nE", minutes: 2 },
+    });
+    const state: FleetState = {
+      loaded: true,
+      threads: [asks],
+      attention: [item(asks, "It failed.", "Look at it.")],
+    };
+    for (let height = 8; height <= 20; height += 1) {
+      const lines = text(paneLines(threadRow(asks), context(state), 48, height));
+      expect(lines.slice(-3), `${height} lines`).toEqual([
+        " Needs You  i to act",
+        " ! It failed.",
+        "   Look at it.",
+      ]);
+    }
+  });
+
   it("shows the first line from a Daemon that sends no excerpt (#853)", () => {
     const row = threadRow(
       thread("old", { request: { text: "Do it.", excerpt: null, minutes: 2 } }),

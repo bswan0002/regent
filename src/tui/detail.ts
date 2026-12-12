@@ -389,8 +389,8 @@ export const paneLines = (
   ];
   const linesIn = (form: PaneForm) => threadPane(selected.thread, context, room, form);
   const form = forms.find((each) => linesIn(each).length <= height) ?? forms.at(-1)!;
-  const free = Math.max(0, height - linesIn(form).length);
-  return inPane(linesIn({ ...form, request: form.request + free })).slice(0, height);
+  const free = height - linesIn({ ...form, request: 0 }).length;
+  return inPane(linesIn({ ...form, request: Math.max(1, free) })).slice(0, height);
 };
 
 /**
