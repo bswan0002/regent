@@ -552,6 +552,8 @@ describe("a wait across a daemon restart", () => {
       yield* process.handled;
       yield* first.world.drain();
       yield* end({ link, waitId });
+      // Moving the clock does not wake a worker slot still reading the outbox; the drain does (#858).
+      yield* first.world.drain({ held: 1 });
       yield* Deferred.await(signalled);
       yield* first.stop;
 

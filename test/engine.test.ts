@@ -7,15 +7,20 @@ import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
+import * as Database from "../src/daemon/Database.ts";
+import * as Engine from "../src/engine/Engine.ts";
+import * as Worker from "../src/engine/Worker.ts";
 import { statePaths } from "../src/paths.ts";
 import {
   command,
   effect,
   type EffectHandler,
+  type Module,
   type ModuleFactory,
   query,
 } from "../src/engine/Module.ts";
 import { queryOperation } from "../src/engine/Operation.ts";
+import { realDeadline } from "./realWait.ts";
 import { bootDaemon, connect, tempStateDir } from "./harness.ts";
 import { attentionModule } from "../src/attention/AttentionModule.ts";
 import { makeFakeNotifier } from "./fakeNotifier.ts";
@@ -282,6 +287,83 @@ describe("engine drain", () => {
 
       const exit = yield* Effect.exit(drain({ held: 2 }));
       expect(String(exit)).toContain("Every one of the 2 worker slots runs a held effect");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("runs a timer the clock passed while every slot was reading the outbox (#858)", () =>
+    Effect.gen(function* () {
+      const timerMs = 600_000;
+      const ranAt: Array<number> = [];
+      const timerModule: Module = {
+        name: "timer",
+        commands: {
+          "timer.start": command(Schema.Struct({}), () =>
+            Effect.succeed({
+              effects: [{ id: "timer", type: "timer.effect", payload: {}, delayMs: timerMs }],
+            }),
+          ),
+        },
+        effects: {
+          "timer.effect": effect(Schema.Struct({}), {
+            processBound: false,
+            execute: () =>
+              Effect.map(Clock.currentTimeMillis, (now) => {
+                ranAt.push(now);
+              }),
+          }),
+        },
+      };
+      const { database } = statePaths(yield* tempStateDir);
+      const engine = yield* Engine.make(yield* Database.open(database, () => {}, "crash"), [
+        timerModule,
+      ]);
+      yield* engine.dispatch({ commandId: "c-1", type: "timer.start", payload: {} });
+      // The commit's notification, which would wake a slot and hide the lost wakeup.
+      yield* engine.outbox.awaitAvailable;
+
+      const slots = 2;
+      const reading = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const asleep = yield* Deferred.make<void>();
+      let reads = 0;
+      let sleeps = 0;
+      const worker = Worker.make(
+        {
+          ...engine,
+          outbox: {
+            ...engine.outbox,
+            // Only a slot reads without `skip`; the drain passes one.
+            nextClaimableAt: (skip) =>
+              engine.outbox.nextClaimableAt(skip).pipe(
+                Effect.tap(() => {
+                  if (skip !== undefined) return Effect.void;
+                  reads += 1;
+                  return (
+                    reads === slots ? Deferred.succeed(reading, undefined) : Effect.void
+                  ).pipe(Effect.andThen(Deferred.await(release)));
+                }),
+              ),
+            awaitAvailable: Effect.suspend(() => {
+              sleeps += 1;
+              return (sleeps === slots ? Deferred.succeed(asleep, undefined) : Effect.void).pipe(
+                Effect.andThen(engine.outbox.awaitAvailable),
+              );
+            }),
+          },
+        },
+        { workerId: "w-1", slots },
+      );
+      yield* Effect.forkScoped(worker.run);
+      yield* Deferred.await(reading);
+      yield* TestClock.adjust(timerMs);
+      yield* Deferred.succeed(release, undefined);
+      yield* Deferred.await(asleep);
+      // Due, yet each slot sleeps on a clock that nothing moves again.
+      expect(ranAt).toEqual([]);
+
+      const deadline = { ms: 5_000, wait: realDeadline(5_000) };
+      expect(yield* worker.drain({ deadline })).toBe(1);
+      expect(ranAt).toEqual([timerMs]);
     }).pipe(Effect.scoped),
   );
 });
