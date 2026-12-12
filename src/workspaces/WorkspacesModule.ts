@@ -66,6 +66,7 @@ import {
   createEffect,
   isSettled,
   keptCause,
+  stillWorkingIn,
   removable,
   WORKSPACE_CLEANED,
   WORKSPACE_BEGIN,
@@ -212,6 +213,8 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
     const kept = (reason: string) => ({ outcome: "kept" as const, reason });
     const branch = row.workspace_branch;
     if (branch === null) return { outcome: "removed" as const };
+    const working = yield* stillWorkingIn(sql, row);
+    if (working !== undefined) return kept(`Kept ${row.cwd} because ${working} in it.`);
     const recorded =
       row.workspace_checkouts === null ? undefined : decodeCheckouts(row.workspace_checkouts);
     const repos = recorded?.map((checkout) => checkout.repo) ?? project?.repos ?? [];
@@ -373,6 +376,12 @@ export const makeWorkspacesModule: (options: WorkspacesModuleOptions) => ModuleF
           if (row.workspace_state === "removing" || row.workspace_state === "creating") {
             return yield* reject(
               `${qualifiedName(row)}'s workspace is being ${row.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
+            );
+          }
+          const working = yield* stillWorkingIn(sql, row);
+          if (working !== undefined) {
+            return yield* reject(
+              `${working} in ${row.cwd}. Archive first what works there, then remove the workspace.`,
             );
           }
           const force = payload.force === true;

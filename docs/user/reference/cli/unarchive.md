@@ -2,7 +2,7 @@
 
 # regent unarchive
 
-Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing.
+Bring an archived Thread back, named by its id, under its old name and parent, which must be live, or under --parent's Thread, or with --no-parent under none. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing; `regent set` moves one.
 
 ```sh
 regent unarchive [flags] <thread>
@@ -18,6 +18,8 @@ regent unarchive [flags] <thread>
 
 | Flag | Value | Description |
 | --- | --- | --- |
+| `--parent` | `string` | Bring it back under this live Thread of its project (name, project:name, :name, or id) instead of its old parent. |
+| `--no-parent` |  | Bring it back with no parent, so its old one can stay archived. Off by default: it keeps its old parent. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

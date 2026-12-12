@@ -647,6 +647,11 @@ export const ThreadRename = commandOperation(THREAD_RENAME, {
   }),
 });
 
+const MovedParent = Schema.NullOr(Schema.Struct({ id: Schema.String, thread: Schema.String }));
+/** A Thread's old and new parent (#850), each by id and address, or null for none. */
+export const ThreadMove = Schema.Struct({ from: MovedParent, to: MovedParent });
+export type ThreadMove = typeof ThreadMove.Type;
+
 export const SetResult = Schema.Struct({
   thread: ThreadView,
   /** What changed, from what. */
@@ -658,18 +663,25 @@ export const SetResult = Schema.Struct({
       to: Schema.NullOr(Schema.String),
     }),
   ),
+  /** Present when its parent changed (#850). */
+  moved: Schema.optionalKey(ThreadMove),
   /** Set for a pi Thread's permission mode, which pi records but does not enforce. */
   note: Schema.optionalKey(Schema.String),
 });
 export type SetResult = typeof SetResult.Type;
 
-/** A Thread's model, effort, and permission mode, set by the user or any agent (ADR-0020). */
+/**
+ * A Thread's model, effort, permission mode, and parent (#850), set by the user or any agent
+ * (ADR-0020).
+ */
 export const ThreadSet = commandOperation(THREAD_SET, {
   payload: Schema.Struct({
     model: Schema.optionalKey(Schema.String),
     /** In the harness's own words (#808); null clears it back to the harness's default. */
     effort: Schema.optionalKey(Schema.NullOr(Schema.String)),
     permissionMode: Schema.optionalKey(PermissionMode),
+    /** The new parent's Thread id, or null for none; absent leaves it (ADR-0024). */
+    parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
     /** An agent's credentials, when an agent asks: the change records its Thread (#765). */
     from: Schema.optionalKey(AgentCredentials),
   }),
@@ -824,6 +836,8 @@ export const UnarchiveResult = Schema.Struct({
   outcome: Schema.Literals(["unarchived", "not-archived"]),
   /** The Thread as it is now: its workspace `creating` while a restore makes it again. */
   thread: ThreadView,
+  /** Present when it came back under another parent, or none (#850). */
+  moved: Schema.optionalKey(ThreadMove),
 });
 export type UnarchiveResult = typeof UnarchiveResult.Type;
 
@@ -831,10 +845,12 @@ export type UnarchiveResult = typeof UnarchiveResult.Type;
  * `regent unarchive` (#566). The Thread is live again with its name, parent, and harness session,
  * and the next Message resumes that session. An isolated workspace the archive removed is made
  * again on its branch at its old path first. Refused while its parent is archived, its name is
- * taken, or its directory is gone and regent did not make it.
+ * taken, or its directory is gone and regent did not make it. `parent` moves it (ADR-0024).
  */
 export const ThreadUnarchive = commandOperation(THREAD_UNARCHIVE, {
   payload: Schema.Struct({
+    /** The new parent's Thread id, or null for none; absent keeps the old one. */
+    parent: Schema.optionalKey(Schema.NullOr(Schema.String)),
     /** An agent's credentials, when an agent asks. */
     from: Schema.optionalKey(AgentCredentials),
   }),

@@ -71,6 +71,7 @@ import {
   type ArchiveDone,
   Fleet,
   type SettleResult,
+  type SetResult,
   type UnarchiveResult,
   type UnsettleResult,
   type CreatedChild,
@@ -84,6 +85,7 @@ import {
   ThreadRename,
   ThreadResolve,
   ThreadSettle,
+  ThreadSet,
   ThreadUnarchive,
   ThreadUnsettle,
   type ThreadView,
@@ -212,7 +214,7 @@ export type ResolveError = ThreadNotFound | AmbiguousThread;
 
 const CallErrors = [CallFailed, ConnectionLost, UnreadableResult] as const;
 
-/** A create's `parent` did not resolve, so no Thread was created. */
+/** A create's, set's, or unarchive's `parent` did not resolve, so the verb changed nothing. */
 export class ParentUnresolved extends Schema.TaggedError<ParentUnresolved>()("ParentUnresolved", {
   reference: Schema.String,
   error: Schema.Union([ThreadNotFound, AmbiguousThread, ...CallErrors]),
@@ -354,9 +356,19 @@ export interface UnsettleInput {
   readonly thread: ThreadReference;
 }
 
+/** A Thread's new parent (#850), found as a create's is; null for none, omitted to leave it. */
+type NewParent = ThreadReference | null | undefined;
+
 export interface UnarchiveInput {
   /** An archived Thread's name no longer resolves: name it by id. */
   readonly thread: ThreadReference;
+  /** Brings it back under this Thread instead of its old parent, which may stay archived. */
+  readonly parent?: NewParent;
+}
+
+export interface SetInput extends Omit<PayloadOf<typeof ThreadSet>, "from" | "parent"> {
+  readonly thread: ThreadReference;
+  readonly parent?: NewParent;
 }
 
 /** How an attach is asked for. */
@@ -431,7 +443,13 @@ export type StopError = SessionUnknown | ResolveError | CallError;
 export type RenameError = SessionUnknown | ResolveError | CallError;
 export type ArchiveError = SessionUnknown | ResolveError | StillAttached | CallError;
 export type SettleError = SessionUnknown | ResolveError | CallError;
-export type UnarchiveError = SessionUnknown | ResolveError | WorkspaceFailed | CallError;
+export type UnarchiveError =
+  | SessionUnknown
+  | ResolveError
+  | ParentUnresolved
+  | WorkspaceFailed
+  | CallError;
+export type SetError = SessionUnknown | ResolveError | ParentUnresolved | CallError;
 export type AttachError = SessionUnknown | ResolveError | CallError;
 export type RequestsError = SessionUnknown | CallError;
 
@@ -595,6 +613,10 @@ export interface Verbs<E, R> extends Path<E, R> {
     UnarchiveError | E,
     R
   >;
+  /** Changes a Thread's model, effort, permission mode, or parent (#850). */
+  readonly set: (
+    input: SetInput,
+  ) => Effect.Effect<{ readonly thread: ThreadView; readonly set: SetResult }, SetError | E, R>;
   /** Puts a settled Thread back in play (#511). */
   readonly unsettle: (
     input: UnsettleInput,
@@ -735,6 +757,22 @@ export const make = <E = never, R = never>(
         },
       }),
     );
+  });
+
+  /** The id of the Thread a parent reference names: a bare name is looked up in the agent's home. */
+  const parentIdOf = (client: DaemonClient, parent: ThreadReference) =>
+    resolve(client, parent, parent.where?.project === undefined).pipe(
+      Effect.map(({ id }) => id),
+      Effect.mapError((error) => new ParentUnresolved({ reference: parent.ref, error })),
+    );
+
+  /** A `NewParent` as the payload carries it. */
+  const newParent = Effect.fn("Verbs.newParent")(function* (
+    client: DaemonClient,
+    parent: NewParent,
+  ) {
+    if (parent === undefined) return {};
+    return { parent: parent === null ? null : yield* parentIdOf(client, parent) };
   });
 
   /**
@@ -930,7 +968,7 @@ export const make = <E = never, R = never>(
     const { from, client, thread } = yield* reach({ reference: input.thread });
     const unarchived = yield* client.dispatch(
       ThreadUnarchive,
-      { ...from },
+      { ...(yield* newParent(client, input.parent)), ...from },
       { threadId: thread.id },
     );
     const view = unarchived.thread;
@@ -958,6 +996,17 @@ export const make = <E = never, R = never>(
     };
   });
 
+  const set = Effect.fn("Verbs.set")(function* (input: SetInput) {
+    const { thread: reference, parent, ...settings } = input;
+    const { from, client, thread } = yield* reach({ reference });
+    const result = yield* client.dispatch(
+      ThreadSet,
+      { ...settings, ...(yield* newParent(client, parent)), ...from },
+      { threadId: thread.id },
+    );
+    return { thread, set: result };
+  });
+
   const unsettle = (input: UnsettleInput) =>
     command(ThreadUnsettle, {}, { to: { reference: input.thread } }).pipe(
       Effect.map(({ thread, result }) => ({ thread, unsettled: result })),
@@ -983,9 +1032,7 @@ export const make = <E = never, R = never>(
       parent === null
         ? undefined
         : parent !== undefined && !everyTargetPlaced
-          ? (yield* resolve(client, parent, parent.where?.project === undefined).pipe(
-              Effect.mapError((error) => new ParentUnresolved({ reference: parent.ref, error })),
-            )).id
+          ? yield* parentIdOf(client, parent)
           : speaker.kind === "agent"
             ? speaker.threadId
             : undefined;
@@ -1109,6 +1156,7 @@ export const make = <E = never, R = never>(
     archive,
     settle,
     unarchive,
+    set,
     unsettle,
     create: create as Verbs<E, R>["create"],
     attach,

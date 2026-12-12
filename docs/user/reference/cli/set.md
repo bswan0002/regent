@@ -2,7 +2,7 @@
 
 # regent set
 
-Change a Thread's model, effort, or permission mode. A running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them.
+Change a Thread's model, effort, permission mode, or parent. For the first three, a running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them. A Thread that moves to a new parent, or to none, takes the Threads below it along and keeps its session, open TUI, inbox, project, and workspace, and a Reply it owes still goes where it was promised. Stopping or archiving the old parent no longer reaches it. An agent's move is limited by the new parent's max_child_depth and max_live_children; yours is not.
 
 ```sh
 regent set [flags] <thread>
@@ -22,6 +22,8 @@ regent set [flags] <thread>
 | `--effort` | `string` | The new effort, in the harness's own words: claude takes low, medium, high, xhigh, or max; pi takes off, minimal, low, medium, high, xhigh, or max; codex takes any level its model has; opencode takes any level its model has. |
 | `--clear-effort` |  | Clear the Thread's effort, so it runs at its harness's own default. Off by default. |
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | The new permission mode. pi records it but does not enforce it. |
+| `--parent` | `string` | Move the Thread under this live Thread of its project (name, project:name, :name, or id), which may not be below it. |
+| `--no-parent` |  | Move the Thread out from under its parent, to none. Off by default. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

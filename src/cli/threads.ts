@@ -53,11 +53,11 @@ import {
   RoleList,
   ThreadList,
   ThreadResolve,
-  ThreadSet,
   ThreadShow,
   type ThreadView,
   type TurnView,
   type SetResult,
+  type ThreadMove,
   WakePolicy,
 } from "../threads/operations.ts";
 import type { FailureClass, FailureView } from "../headless/turnFailure.ts";
@@ -449,6 +449,41 @@ export const threadRef = (thread: string, goneProject: Option.Option<string>) =>
 
 /** The human, which `--parent` refuses: it names a Thread, and the human is none (#771). */
 const HUMAN_PARENT = "human";
+
+/** `--parent` and `--no-parent` that name no one parent. */
+class InvalidParent extends Schema.TaggedError<InvalidParent>()("InvalidParent", {
+  reason: Schema.String,
+}) {
+  override get message(): string {
+    return this.reason;
+  }
+}
+
+/**
+ * The parent `--parent` or `--no-parent` asks for: a Thread, null for none, or undefined without
+ * either. `human` is refused, with `forHuman` as the way to what it likely meant.
+ */
+const parentAsked = Effect.fn("cli/threads.parentAsked")(function* (
+  flags: { readonly parent: Option.Option<string>; readonly noParent: boolean },
+  forHuman = "",
+) {
+  if (Option.isNone(flags.parent)) return flags.noParent ? null : undefined;
+  if (flags.noParent) {
+    return yield* new InvalidParent({
+      reason: "--parent names a parent and --no-parent asks for none. Give one of them.",
+    });
+  }
+  if (flags.parent.value.trim() === HUMAN_PARENT) {
+    return yield* new InvalidParent({
+      reason: `--parent names a Thread, and the human is none. ${forHuman}For a Thread with no parent, give --no-parent.`,
+    });
+  }
+  return yield* threadIn(flags.parent.value, Option.none());
+});
+
+/** A move's outcome, as `regent set` prints it: `alpha:lead -> none`. */
+const moveLabel = ({ from, to }: ThreadMove) =>
+  `${from?.thread ?? "none"} -> ${to?.thread ?? "none"}`;
 
 /** `partyNamer` for this shell. */
 const partyHere = CliHost.useSync(({ env }) => partyNamer(env));
@@ -1064,32 +1099,54 @@ const unsettleCommand = Command.make("unsettle", {
 
 const unarchiveCommand = Command.make("unarchive", {
   thread: threadArgument,
+  parent: Flag.String("parent").pipe(
+    Flag.withDescription(
+      "Bring it back under this live Thread of its project (name, project:name, :name, or id) instead of its old parent.",
+    ),
+    Flag.optional,
+  ),
+  noParent: Flag.Boolean("no-parent").pipe(
+    Flag.withDescription(
+      "Bring it back with no parent, so its old one can stay archived. Off by default: it keeps its old parent.",
+    ),
+    Flag.withDefault(false),
+  ),
   project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Bring an archived Thread back, named by its id, under its old name and parent. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing.",
+    "Bring an archived Thread back, named by its id, under its old name and parent, which must be live, or under --parent's Thread, or with --no-parent under none. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing; `regent set` moves one.",
   ),
   Command.withHandler((flags) =>
-    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
-      verbs.unarchive({ thread }).pipe(
-        asCommand,
-        Effect.flatMap(({ thread: target, unarchived: result, workspaceRestored }) => {
-          if (flags.json) return printJson(result);
-          const named = `${qualifiedName(target)} (${target.id})`;
-          if (result.outcome === "not-archived") {
-            return Console.log(`${named} is not archived. Nothing changed.`);
-          }
-          return Console.log(
-            [
-              `Unarchived ${named}.`,
-              ...(workspaceRestored
-                ? [`Made its workspace again at ${result.thread.workspace.path}.`]
-                : []),
-            ].join(" "),
-          );
-        }),
-      ),
+    Effect.flatMap(
+      Effect.all([verbsOn(flags.thread, flags.project), parentAsked(flags)]),
+      ([[verbs, thread], parent]) =>
+        verbs.unarchive({ thread, parent }).pipe(
+          asCommand,
+          Effect.catchTags({
+            ParentUnresolved: (failure) => Effect.fail(parentUnresolved(failure)),
+          }),
+          Effect.flatMap(({ thread: target, unarchived: result, workspaceRestored }) => {
+            if (flags.json) return printJson(result);
+            const named = `${qualifiedName(target)} (${target.id})`;
+            if (result.outcome === "not-archived") {
+              return Console.log(`${named} is not archived. Nothing changed.`);
+            }
+            return Console.log(
+              [
+                `Unarchived ${named}.`,
+                ...(workspaceRestored
+                  ? [`Made its workspace again at ${result.thread.workspace.path}.`]
+                  : []),
+                ...(result.moved === undefined
+                  ? []
+                  : [
+                      `Its parent was ${result.moved.from?.thread ?? "none"}; it ${result.moved.to === null ? "has none now" : `is ${result.moved.to.thread} now`}.`,
+                    ]),
+              ].join(" "),
+            );
+          }),
+        ),
     ),
   ),
 );
@@ -1154,22 +1211,34 @@ const setCommand = Command.make("set", {
     Flag.withDescription("The new permission mode. pi records it but does not enforce it."),
     Flag.optional,
   ),
+  parent: Flag.String("parent").pipe(
+    Flag.withDescription(
+      "Move the Thread under this live Thread of its project (name, project:name, :name, or id), which may not be below it.",
+    ),
+    Flag.optional,
+  ),
+  noParent: Flag.Boolean("no-parent").pipe(
+    Flag.withDescription("Move the Thread out from under its parent, to none. Off by default."),
+    Flag.withDefault(false),
+  ),
   project: goneProjectFlag,
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Change a Thread's model, effort, or permission mode. A running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them.",
+    "Change a Thread's model, effort, permission mode, or parent. For the first three, a running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them. A Thread that moves to a new parent, or to none, takes the Threads below it along and keeps its session, open TUI, inbox, project, and workspace, and a Reply it owes still goes where it was promised. Stopping or archiving the old parent no longer reaches it. An agent's move is limited by the new parent's max_child_depth and max_live_children; yours is not.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
       refuseEffortConflict(Option.isSome(flags.effort) && flags.clearEffort).pipe(
         Effect.andThen(refuseInHookShell("change a Thread's settings")),
       ),
-      Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
-        asCommand(
-          verbs.command(
-            ThreadSet,
-            {
+      Effect.flatMap(
+        Effect.all([verbsOn(flags.thread, flags.project), parentAsked(flags)]),
+        ([[verbs, thread], parent]) =>
+          asCommand(
+            verbs.set({
+              thread,
+              parent,
               ...Option.match(flags.model, {
                 onNone: () => ({}),
                 onSome: (model) => ({ model }),
@@ -1182,28 +1251,29 @@ const setCommand = Command.make("set", {
                 onNone: () => ({}),
                 onSome: (permissionMode) => ({ permissionMode }),
               }),
-            },
-            { to: { reference: thread } },
-          ),
-        ).pipe(
-          Effect.flatMap(({ result }) =>
-            Effect.gen(function* () {
-              if (flags.json) return yield* printJson(result);
-              const name = qualifiedName(result.thread);
-              yield* Console.log(
-                result.changed.length === 0
-                  ? `${name} already has those settings.`
-                  : result.changed
-                      .map((change) => {
-                        const label = change.setting === "effort" ? effortLabel : modelLabel;
-                        return `${name}: ${SETTING_LABEL[change.setting]} ${label(change.from, result.thread.harness)} -> ${label(change.to, result.thread.harness)}.`;
-                      })
-                      .join("\n"),
-              );
-              if (result.note !== undefined) yield* Console.log(result.note);
             }),
+          ).pipe(
+            Effect.catchTags({
+              ParentUnresolved: (failure) => Effect.fail(parentUnresolved(failure)),
+            }),
+            Effect.flatMap(({ set: result }) =>
+              Effect.gen(function* () {
+                if (flags.json) return yield* printJson(result);
+                const name = qualifiedName(result.thread);
+                const lines = result.changed.map((change) => {
+                  const label = change.setting === "effort" ? effortLabel : modelLabel;
+                  return `${name}: ${SETTING_LABEL[change.setting]} ${label(change.from, result.thread.harness)} -> ${label(change.to, result.thread.harness)}.`;
+                });
+                if (result.moved !== undefined) {
+                  lines.push(`${name}: parent ${moveLabel(result.moved)}.`);
+                }
+                yield* Console.log(
+                  lines.length === 0 ? `${name} already has those settings.` : lines.join("\n"),
+                );
+                if (result.note !== undefined) yield* Console.log(result.note);
+              }),
+            ),
           ),
-        ),
       ),
     ),
   ),
@@ -1904,17 +1974,10 @@ const createCommand = Command.make("create", {
       const targets =
         listed?.targets ??
         (flags.tasks.length > 1 ? flags.tasks.map((task) => ({ task })) : undefined);
-      if (flags.noParent && Option.isSome(flags.parent)) {
-        return yield* new InvalidTargets({
-          reason: "--parent names a parent and --no-parent asks for none. Give one of them.",
-        });
-      }
-      if (Option.isSome(flags.parent) && flags.parent.value.trim() === HUMAN_PARENT) {
-        return yield* new InvalidTargets({
-          reason:
-            "--parent names a Thread, and the human is none. To send the Reply to the human, give --reply human; for a Thread with no parent, give --no-parent.",
-        });
-      }
+      const parent = yield* parentAsked(
+        flags,
+        "To send the Reply to the human, give --reply human. ",
+      );
       const reply = Option.isSome(flags.reply) ? parseReply(flags.reply.value) : undefined;
       if (reply !== undefined && "problem" in reply) {
         return yield* new InvalidTargets({ reason: reply.problem });
@@ -1927,11 +1990,7 @@ const createCommand = Command.make("create", {
       const created = yield* verbs
         .create({
           where: yield* scopeOf(flags.project),
-          parent: flags.noParent
-            ? null
-            : Option.isNone(flags.parent)
-              ? undefined
-              : yield* threadIn(flags.parent.value, Option.none()),
+          parent,
           ...(reply === undefined ? {} : { reply: reply.reply }),
           task,
           summary: Option.getOrUndefined(flags.summary),

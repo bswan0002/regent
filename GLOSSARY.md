@@ -141,8 +141,12 @@ To make a **Thread** from a **role**, with `regent create` or the agent tool `re
 _Avoid_: Delegate (the retired name of an agent's create), spawn, fork, subagent, new
 
 **parent**:
-The one **Thread** that supervises another: stopping it stops its children, and its children appear under it. A **child** created with a task has its parent as its **Request**'s requester, and by default the parent gets the **Reply**. A child's depth and its parent's live children count against the parent's limits. Parents form a tree, though **Requests** may run between any Threads.
+The one **Thread** that supervises another: stopping it stops its children, and its children appear under it. A **child** created with a task has its parent as its **Request**'s requester, and by default the parent gets the **Reply**. A child's depth and its parent's live children count against the parent's limits. Parents form a tree, though **Requests** may run between any Threads. A Thread's parent can change after its create, or go (**move**).
 _Avoid_: Owner, supervisor
+
+**move**:
+To give a **Thread** another **parent** in its **project**, or none, with `regent set`, or with `regent unarchive` as it comes back. The Threads below it go along. Its **harness session**, **workspace**, **inbox**, and open **Requests** stay as they are, each Request with the recipients it had (ADR-0024).
+_Avoid_: Reparent, transfer, adopt
 
 **child**:
 A **Thread** with a **parent**. Usually created by its parent through **create**, which parents the new Thread on its creator by default, also from an agent's shell, unless the role says none. A create that names another Thread as the parent creates the child in the parent's **project**, which may differ from the creating Thread's.
@@ -241,7 +245,7 @@ The single directory a **Thread** runs in. For a multi-repo **project**, it hold
 _Avoid_: Worktree (one way to make a workspace), checkout, sandbox
 
 **isolated workspace** / **shared workspace**:
-A **Thread**'s **workspace** is either a new one from the **project**'s **workspace provider** (isolated) or one it shares: its **parent**'s, or the project's directory for a Thread with no parent. The Thread's **role** picks, unless it is started with an override. A Thread outside any project is always shared. An isolated workspace's branch is the Thread's name, or a branch named with `--branch`; removing the workspace deletes the branch only where it is merged, and never with `--force`.
+A **Thread**'s **workspace** is either a new one from the **project**'s **workspace provider** (isolated) or one it shares: its **parent**'s, or the project's directory for a Thread created with no parent. A **move** leaves it where it works, and an isolated workspace is not removed while another live Thread works in it. The Thread's **role** picks, unless it is started with an override. A Thread outside any project is always shared. An isolated workspace's branch is the Thread's name, or a branch named with `--branch`; removing the workspace deletes the branch only where it is merged, and never with `--force`.
 
 **workspace provider**:
 The configured way a **project** creates and removes **workspaces**, such as sharing the **project**'s directories, plain git worktrees, or a user command like wt.

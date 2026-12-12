@@ -45,7 +45,7 @@
  * where t3code waits for the thread's next turn (`restoreMissingWorktree.ts`), so the unarchive
  * reports a failure; it unarchives one Thread, where t3code also restores the side chats its
  * archive took; and it refuses under an archived parent, which would leave a live child under
- * an archived one.
+ * an archived one, unless `--parent` or `--no-parent` brings it back elsewhere (#850).
  *
  * `regent settle` (#511, `docs/research/settled-vs-archive.md`) marks a live Thread done for now,
  * beside archive: the default views leave it out, and nothing else changes. It follows t3code's
@@ -71,7 +71,8 @@
  * Deviations: pi's process is restarted when idle for a new model instead of calling `set_model`,
  * which needs pi's provider and model split apart; and pi's permission mode is recorded only
  * (#1, "approvals and attention"), so changing it alone never touches the process. The user or any
- * agent may set them (ADR-0020); a hook may not.
+ * agent may set them (ADR-0020); a hook may not. `regent set --parent` (#850, ADR-0024) moves the
+ * Thread in the tree; t3code fixes a thread's `parentThreadId` when it is created.
  */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -136,14 +137,20 @@ import {
   reposWithUpstream,
 } from "../workspaces/providers.ts";
 import { resolveWorkspaceSettings } from "../workspaces/workspaceConfig.ts";
-import { keptCause, startEffect, unarchiveWorkspace } from "../workspaces/workspaces.ts";
+import {
+  keptCause,
+  startEffect,
+  unarchiveWorkspace,
+  workspaceOwner,
+} from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
-import type { NewEffect, NewEvent } from "../engine/Module.ts";
+import type { Command, NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import * as Phase from "../attach/phase.ts";
 import type { RequestedBy } from "../attach/operations.ts";
 import type { PendingWait } from "../waits/operations.ts";
 import { isWaitSender, pendingWaits, waitIdOfSender } from "../waits/waits.ts";
+import { liveDescendants } from "./tree.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import { effortProblem } from "../harness/effort.ts";
@@ -176,6 +183,7 @@ import {
   type MessageView,
   type ServedRequest,
   type SettleResult,
+  type ThreadMove,
   type UnarchiveResult,
   type UnsettleResult,
   RECENT_HUMAN_PROMPT_MS,
@@ -372,6 +380,10 @@ const parentNotice = (input: {
   ].join("\n\n");
 };
 
+/** The CLI flag that asks for this parent. */
+const parentFlag = (parent: string | null) =>
+  parent === null ? "--no-parent" : `--parent ${parent}`;
+
 /** How a refusal names a target: its place in the list, and its name if the call gave one. */
 const targetLabel = (index: number, name: string | undefined) =>
   `targets[${index}]${name === undefined ? "" : ` ("${name}")`}`;
@@ -481,6 +493,10 @@ const ThreadSettingsChanged = eventDefinition("thread.settings-changed", {
     permissionMode: PermissionMode,
     by: Schema.optionalKey(Schema.String),
   }),
+});
+/** The Thread has another parent, or with null none (#850). `by` as `ThreadSettingsChanged`'s. */
+const ThreadMoved = eventDefinition("thread.moved", {
+  payload: Schema.Struct({ parent: Schema.NullOr(Schema.String), by: Schema.String }),
 });
 const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
@@ -1034,6 +1050,139 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     return rows.map((row) => row.thread_id);
   });
 
+  /** The live Thread a create or a move names as the parent. */
+  const parentRow = Effect.fn("ThreadsModule.parentRow")(function* (id: string) {
+    const row = yield* threadById(id);
+    if (row === undefined) {
+      return yield* reject(`No Thread has id ${id}, so it cannot be a parent.`);
+    }
+    if (isArchived(row)) {
+      return yield* reject(`${qualifiedName(row)} is archived, so it cannot be a parent.`);
+    }
+    return row;
+  });
+
+  /**
+   * The names of the Threads that count against `threadId`'s `max_live_children`. A settled child
+   * is done for now, so it leaves room (#511). A child with no parent counts against the agent that
+   * created it (#771). `except` is a Thread about to move, which its move counts itself.
+   */
+  const countedChildren = (threadId: string, except = "") =>
+    sql<Pick<ThreadRow, "name">>`
+      SELECT name FROM threads
+      WHERE (parent = ${threadId} OR (parent IS NULL AND creator = ${threadId}))
+        AND archived_at IS NULL AND settled_at IS NULL AND thread_id <> ${except}
+    `.pipe(Effect.map((rows) => rows.map((row) => row.name)));
+
+  /**
+   * A Thread's new parent (#850, ADR-0024); undefined when it is there already. `row` is the
+   * Thread as the command leaves it otherwise. The command holds both parents' `parentLocks`.
+   */
+  const planMove = Effect.fn("ThreadsModule.planMove")(function* (input: {
+    readonly sent: Pick<Command, "commandId" | "hook" | "unidentifiedAgent">;
+    readonly caller: ThreadRow | undefined;
+    readonly row: ThreadRow;
+    readonly to: string | null;
+    readonly config: Config.LoadedConfig;
+    readonly settings: Config.DaemonSettings;
+  }) {
+    const { sent, caller, row, to } = input;
+    if (to === row.parent) return undefined;
+    const named = qualifiedName(row);
+    const from = row.parent === null ? undefined : yield* threadById(row.parent);
+    const parent = to === null ? undefined : yield* parentRow(to);
+    if (parent !== undefined) {
+      const into = qualifiedName(parent);
+      if (parent.thread_id === row.thread_id) {
+        return yield* reject(`${named} cannot be its own parent.`);
+      }
+      const below = yield* liveDescendants(sql, row.thread_id);
+      if (below.some((thread) => thread.thread_id === parent.thread_id)) {
+        return yield* reject(`${into} is below ${named}, so it cannot be its parent.`);
+      }
+      if (parent.project !== row.project) {
+        return yield* reject(
+          `${into} is ${inProject(parent.project)}, and ${named} is ${inProject(row.project)}. A child belongs to its parent's project, and a move keeps the Thread's own.`,
+        );
+      }
+      // The user is unlimited, as in a create.
+      if (caller !== undefined || sent.hook !== undefined) {
+        const home = yield* homeOfThread(input.config, parent);
+        const limits = { ...input.settings.limits, ...home.project?.limits };
+        // Each descendant comes before its parent, so the reverse meets every parent first.
+        const levels = new Map([[row.thread_id, 0]]);
+        for (const thread of below.toReversed()) {
+          levels.set(thread.thread_id, levels.get(thread.parent!)! + 1);
+        }
+        const depth =
+          (yield* ancestorsOf(parent.thread_id)).length + 1 + Math.max(...levels.values());
+        if (depth > limits.maxChildDepth) {
+          return yield* reject(
+            `max_child_depth (${limits.maxChildDepth}) refuses this move: ${below.length === 0 ? named : `the deepest Thread below ${named}`} would sit ${depth} levels below a Thread with no parent. Name a parent higher up, or none.`,
+          );
+        }
+        const live = yield* countedChildren(parent.thread_id, row.thread_id);
+        if (!isSettled(row) && live.length + 1 > limits.maxLiveChildren) {
+          return yield* reject(
+            `max_live_children (${limits.maxLiveChildren}) refuses this move: ${into} already has ${live.length} live ${live.length === 1 ? "child" : "children"} (${live.join(", ")}). Settle or archive finished children (\`regent settle <name>\` or \`regent archive <name>\`) to make room.`,
+          );
+        }
+      }
+    }
+    const who =
+      caller !== undefined
+        ? threadLabel(caller)
+        : sent.hook !== undefined
+          ? `Hook "${sent.hook.name}"`
+          : sent.unidentifiedAgent === true
+            ? "An agent"
+            : "The human";
+    const notice = (to: ThreadRow, text: string): ReadonlyArray<NewEvent> =>
+      !isLive(to) || to.thread_id === caller?.thread_id
+        ? []
+        : [
+            {
+              threadId: to.thread_id,
+              ...Inbox.quiet({
+                messageId: `notice:${sent.commandId}:${to.thread_id}`,
+                sender: Decisions.REGENT_SENDER,
+                senderName: Decisions.REGENT_SENDER,
+                body: `[regent: ${who} ${text} Open Requests keep their recipients. Nothing is needed from you.]`,
+              }),
+            },
+          ];
+    const seen = (thread: ThreadRow) => `"${nameSeenFrom(thread, row.project)}"`;
+    const asMoved = (thread: ThreadRow | undefined) =>
+      thread === undefined ? null : { id: thread.thread_id, thread: qualifiedName(thread) };
+    return {
+      events: [
+        newEvent(ThreadMoved, { parent: to, by: actorOf(sent, caller) }),
+        ...(from === undefined
+          ? []
+          : notice(
+              from,
+              `moved your child ${seen(row)} ${parent === undefined ? "out from under you" : `under ${seen(parent)}`}, so you are no longer its parent.`,
+            )),
+        ...(parent === undefined
+          ? []
+          : notice(
+              parent,
+              `moved ${seen(row)} under you${from === undefined ? "" : ` from ${seen(from)}`}, so you are its parent now.`,
+            )),
+      ],
+      moved: { from: asMoved(from), to: asMoved(parent) } satisfies ThreadMove,
+    };
+  });
+
+  /** The parents a `set` or `unarchive` reads or sends a notice: the old one and the named one. */
+  const parentLocks = Effect.fn("ThreadsModule.parentLocks")(function* (
+    threadId: string | undefined,
+    to: string | null | undefined,
+  ) {
+    const row = threadId === undefined ? undefined : yield* threadById(threadId);
+    return [row?.parent, to].filter((id) => typeof id === "string");
+  });
+
   /**
    * A new Thread from a role, as `thread.create` makes it: resolve the
    * role for its creator (the caller, or the user), name it, and place it. A child shares its parent's
@@ -1477,18 +1626,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             if (caller !== undefined && threadId === undefined && !noParent) {
               return yield* reject("An agent's create is addressed to its parent's Thread.");
             }
-            const parentRow = Effect.fn("ThreadsModule.createParent")(function* (id: string) {
-              const row = yield* threadById(id);
-              if (row === undefined) {
-                return yield* reject(`No Thread has id ${id}, so it cannot be a parent.`);
-              }
-              if (isArchived(row)) {
-                return yield* reject(
-                  `${qualifiedName(row)} is archived, so it cannot be a parent.`,
-                );
-              }
-              return row;
-            });
             // Looked up only when a target takes it (#777), so a missing one blocks nothing.
             let callParentRow: ThreadRow | undefined;
             const callParent = Effect.fn("ThreadsModule.callParent")(function* () {
@@ -1799,20 +1936,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 (plan) => plan.placement.limited?.thread_id === limited.thread_id,
               ).length;
               if (adding === 0) continue;
-              // A settled child is done for now, so it leaves room (#511). A child with no parent
-              // counts against the agent that created it (#771).
-              const live = yield* sql<Pick<ThreadRow, "name">>`
-                SELECT name FROM threads
-                WHERE (parent = ${limited.thread_id}
-                    OR (parent IS NULL AND creator = ${limited.thread_id}))
-                  AND archived_at IS NULL AND settled_at IS NULL
-              `;
+              const live = yield* countedChildren(limited.thread_id);
               if (live.length + adding > limits.maxLiveChildren) {
                 const asked = batched
                   ? `, and ${adding === plans.length ? "its" : `${adding} of its`} ${plans.length} targets would make ${live.length + adding}`
                   : "";
                 return yield* reject(
-                  `max_live_children (${limits.maxLiveChildren}) refuses this create: ${namedParent === undefined ? "you already have" : `${namedParent} already has`} ${live.length} live children${live.length === 0 ? "" : ` (${live.map((row) => row.name).join(", ")})`}${asked}. Settle or archive finished children (\`regent settle <name>\` or \`regent archive <name>\`) to make room.`,
+                  `max_live_children (${limits.maxLiveChildren}) refuses this create: ${namedParent === undefined ? "you already have" : `${namedParent} already has`} ${live.length} live children${live.length === 0 ? "" : ` (${live.join(", ")})`}${asked}. Settle or archive finished children (\`regent settle <name>\` or \`regent archive <name>\`) to make room.`,
                 );
               }
             }
@@ -2083,94 +2213,112 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           return {};
         }),
       ),
-      [THREAD_SET]: command(ThreadSet, (sent) =>
-        Effect.gen(function* () {
-          const { commandId, threadId, payload } = sent;
-          const { settings } = yield* loadValidConfig;
-          if (threadId === undefined) return yield* reject("Set needs a Thread.");
-          if (
-            payload.model === undefined &&
-            payload.effort === undefined &&
-            payload.permissionMode === undefined
-          ) {
-            return yield* reject(
-              "Nothing to set. Pass --model, --effort, --clear-effort, or --permission-mode.",
-            );
-          }
-          if (payload.model !== undefined && payload.model.trim() === "") {
-            return yield* reject("The model cannot be empty.");
-          }
-          // Anyone may set any Thread's (ADR-0020); the event records an agent's Thread (#765).
-          const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
-          const row = yield* threadById(threadId);
-          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (isArchived(row)) {
-            return yield* reject(
-              `Thread ${qualifiedName(row)} (${row.thread_id}) is archived, so its settings cannot change.`,
-            );
-          }
-          const definition = harnesses.get(row.harness);
-          if (typeof payload.effort === "string") {
-            const refusal = effortProblem(
-              definition,
-              payload.effort,
-              roleLaunchSettings(row.launch).args,
-            );
-            if (refusal !== undefined) return yield* reject(refusal);
-          }
-          const newModel =
-            payload.model === undefined || payload.model === row.model ? undefined : payload.model;
-          const model = newModel ?? row.model;
-          // Null clears it (#808): `none` is a real Codex level, so it cannot mean "clear".
-          const effortChanged = payload.effort !== undefined && payload.effort !== row.effort;
-          const effort = effortChanged ? payload.effort! : row.effort;
-          const permissionMode = payload.permissionMode ?? row.permission_mode;
-          const changed: Array<SetResult["changed"][number]> = [];
-          if (newModel !== undefined) {
-            changed.push({ setting: "model", from: row.model, to: newModel });
-          }
-          if (effortChanged) changed.push({ setting: "effort", from: row.effort, to: effort });
-          if (permissionMode !== row.permission_mode) {
-            changed.push({
-              setting: "permissionMode",
-              from: row.permission_mode,
-              to: permissionMode,
-            });
-          }
-          const updated = { ...row, model, effort, permission_mode: permissionMode };
-          // A harness with no permission prompts only records a new mode, so it never restarts.
-          const enforces = definition?.enforcesPermissionModes !== false;
-          const live = {
-            ...(newModel === undefined ? {} : { model: newModel }),
-            ...(effortChanged ? { effort } : {}),
-            ...(permissionMode === row.permission_mode || !enforces ? {} : { permissionMode }),
-          };
-          const view = yield* viewOf(updated, settings);
-          yield* stage(
-            changed.length === 0
-              ? []
-              : [
-                  newEvent(ThreadSettingsChanged, {
-                    model,
-                    effort,
-                    permissionMode,
-                    by: actorOf(sent, caller),
-                  }),
-                ],
-          );
-          return {
-            effects: Object.keys(live).length === 0 ? [] : settingsContribution(commandId, live),
-            result: {
-              thread: view,
-              changed,
-              ...(!enforces && payload.permissionMode !== undefined
-                ? {
-                    note: `${row.harness} records the permission mode but does not enforce it: ${row.harness} has no permission prompts.`,
-                  }
-                : {}),
-            } satisfies SetResult,
-          };
-        }),
+      [THREAD_SET]: command(
+        ThreadSet,
+        (sent) =>
+          Effect.gen(function* () {
+            const { commandId, threadId, payload } = sent;
+            const { config, settings } = yield* loadValidConfig;
+            if (threadId === undefined) return yield* reject("Set needs a Thread.");
+            if (
+              payload.model === undefined &&
+              payload.effort === undefined &&
+              payload.permissionMode === undefined &&
+              payload.parent === undefined
+            ) {
+              return yield* reject(
+                "Nothing to set. Pass --model, --effort, --clear-effort, --permission-mode, --parent, or --no-parent.",
+              );
+            }
+            if (payload.model !== undefined && payload.model.trim() === "") {
+              return yield* reject("The model cannot be empty.");
+            }
+            // Anyone may set any Thread's (ADR-0020); the event records an agent's Thread (#765).
+            const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
+            const row = yield* threadById(threadId);
+            if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+            if (isArchived(row)) {
+              return yield* reject(
+                `Thread ${qualifiedName(row)} (${row.thread_id}) is archived, so its settings cannot change.${payload.parent === undefined ? "" : ` To bring it back there, run \`regent unarchive ${row.thread_id} ${parentFlag(payload.parent)}\`.`}`,
+              );
+            }
+            const definition = harnesses.get(row.harness);
+            if (typeof payload.effort === "string") {
+              const refusal = effortProblem(
+                definition,
+                payload.effort,
+                roleLaunchSettings(row.launch).args,
+              );
+              if (refusal !== undefined) return yield* reject(refusal);
+            }
+            const newModel =
+              payload.model === undefined || payload.model === row.model
+                ? undefined
+                : payload.model;
+            const model = newModel ?? row.model;
+            // Null clears it (#808): `none` is a real Codex level, so it cannot mean "clear".
+            const effortChanged = payload.effort !== undefined && payload.effort !== row.effort;
+            const effort = effortChanged ? payload.effort! : row.effort;
+            const permissionMode = payload.permissionMode ?? row.permission_mode;
+            const changed: Array<SetResult["changed"][number]> = [];
+            if (newModel !== undefined) {
+              changed.push({ setting: "model", from: row.model, to: newModel });
+            }
+            if (effortChanged) changed.push({ setting: "effort", from: row.effort, to: effort });
+            if (permissionMode !== row.permission_mode) {
+              changed.push({
+                setting: "permissionMode",
+                from: row.permission_mode,
+                to: permissionMode,
+              });
+            }
+            const move =
+              payload.parent === undefined
+                ? undefined
+                : yield* planMove({ sent, caller, row, to: payload.parent, config, settings });
+            const updated = {
+              ...row,
+              model,
+              effort,
+              permission_mode: permissionMode,
+              parent: payload.parent === undefined ? row.parent : payload.parent,
+            };
+            // A harness with no permission prompts only records a new mode, so it never restarts.
+            const enforces = definition?.enforcesPermissionModes !== false;
+            const live = {
+              ...(newModel === undefined ? {} : { model: newModel }),
+              ...(effortChanged ? { effort } : {}),
+              ...(permissionMode === row.permission_mode || !enforces ? {} : { permissionMode }),
+            };
+            const view = yield* viewOf(updated, settings);
+            yield* stage([
+              ...(changed.length === 0
+                ? []
+                : [
+                    newEvent(ThreadSettingsChanged, {
+                      model,
+                      effort,
+                      permissionMode,
+                      by: actorOf(sent, caller),
+                    }),
+                  ]),
+              ...(move?.events ?? []),
+            ]);
+            return {
+              effects: Object.keys(live).length === 0 ? [] : settingsContribution(commandId, live),
+              result: {
+                thread: view,
+                changed,
+                ...(move === undefined ? {} : { moved: move.moved }),
+                ...(!enforces && payload.permissionMode !== undefined
+                  ? {
+                      note: `${row.harness} records the permission mode but does not enforce it: ${row.harness} has no permission prompts.`,
+                    }
+                  : {}),
+              } satisfies SetResult,
+            };
+          }),
+        { lockThreads: ({ threadId, payload }) => parentLocks(threadId, payload.parent) },
       ),
       // Archive cascades (#44, story 61; #50): each live child is archived, and so stopped,
       // before its parent, all in this one transaction, under every archived Thread's lock.
@@ -2354,97 +2502,137 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         }),
       ),
       // What the archive ended (Requests, inbox, approvals, process) stays ended.
-      [THREAD_UNARCHIVE]: command(ThreadUnarchive, ({ commandId, threadId, payload }) =>
-        Effect.gen(function* () {
-          const { config, settings } = yield* loadValidConfig;
-          if (threadId === undefined) return yield* reject("Unarchive needs a Thread.");
-          const row = yield* threadById(threadId);
-          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-          if (payload.from !== undefined) yield* callerOf(payload.from);
-          const named = qualifiedName(row);
-          if (isLive(row)) {
+      [THREAD_UNARCHIVE]: command(
+        ThreadUnarchive,
+        (sent) =>
+          Effect.gen(function* () {
+            const { commandId, threadId, payload } = sent;
+            const { config, settings } = yield* loadValidConfig;
+            if (threadId === undefined) return yield* reject("Unarchive needs a Thread.");
+            const row = yield* threadById(threadId);
+            if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+            const caller = payload.from === undefined ? undefined : yield* callerOf(payload.from);
+            const named = qualifiedName(row);
+            if (isLive(row)) {
+              if (payload.parent !== undefined && payload.parent !== row.parent) {
+                return yield* reject(
+                  `${named} is not archived. To move it, run \`regent set ${row.thread_id} ${parentFlag(payload.parent)}\`.`,
+                );
+              }
+              return {
+                result: {
+                  outcome: "not-archived",
+                  thread: yield* viewOf(row, settings),
+                } satisfies UnarchiveResult,
+              };
+            }
+            if (
+              row.project !== NO_PROJECT &&
+              !config.projects.some((project) => project.name === row.project)
+            ) {
+              return yield* reject(
+                `${named} is in project ${row.project}, which is no longer in the config, so it cannot be unarchived.`,
+              );
+            }
+            // It comes back in play, so it counts against a new parent's limits even if it was settled.
+            const move =
+              payload.parent === undefined
+                ? undefined
+                : yield* planMove({
+                    sent,
+                    caller,
+                    row: { ...row, settled_at: null },
+                    to: payload.parent,
+                    config,
+                    settings,
+                  });
+            const parent =
+              move !== undefined || row.parent === null ? undefined : yield* threadById(row.parent);
+            if (isArchived(parent)) {
+              return yield* reject(
+                `${named}'s parent ${qualifiedName(parent)} is archived. Unarchive it first (\`regent unarchive ${parent.thread_id}\`), or bring ${named} back without it (\`regent unarchive ${row.thread_id} --no-parent\`).`,
+              );
+            }
+            const taken = (yield* liveInProject(row.project)).find(
+              (live) => live.name === row.name,
+            );
+            if (taken !== undefined) {
+              return yield* reject(
+                `A live Thread already has the name ${named} (${taken.thread_id}). Rename or archive it, then unarchive ${row.thread_id}.`,
+              );
+            }
+            const isolated = row.workspace_provider !== null && row.workspace_provider !== "shared";
+            let workspace: { events: ReadonlyArray<NewEvent>; effects: ReadonlyArray<NewEffect> } =
+              {
+                events: [],
+                effects: [],
+              };
+            if (!isolated) {
+              // It may share the workspace of a Thread that stays archived (#850).
+              const owner = yield* workspaceOwner(sql, row.cwd, row.thread_id);
+              if (owner?.workspace_state === "creating" || owner?.workspace_state === "removing") {
+                return yield* reject(
+                  `${named} works in ${qualifiedName(owner)}'s workspace, which is being ${owner.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
+                );
+              }
+              if (Config.realDirectory(row.cwd) === undefined) {
+                // A directory the user made is theirs to put back, as for a Thread outside any
+                // project (#242).
+                if (owner === undefined) {
+                  return yield* reject(
+                    `${named}'s directory ${row.cwd} is missing, and Regent makes again only a workspace it made. Put the directory back, then unarchive it.`,
+                  );
+                }
+                const whose = qualifiedName(owner);
+                return yield* reject(
+                  `${named} worked in ${whose}'s workspace ${row.cwd}, which is gone. Unarchive ${whose} first (\`regent unarchive ${owner.thread_id}\`), which makes it again, then unarchive ${named}. With ${named} in it, the workspace stays when you archive ${whose} again.`,
+                );
+              }
+            } else if (row.workspace_state === "creating" || row.workspace_state === "removing") {
+              return yield* reject(
+                `${named}'s workspace is being ${row.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
+              );
+            } else if (row.workspace_checkouts === null || row.workspace_branch === null) {
+              return yield* reject(
+                `${named}'s workspace was never made, so it has no session to go back to.`,
+              );
+            } else {
+              const checkouts = decodeCheckouts(row.workspace_checkouts);
+              const onDisk = (path: string) => Config.realDirectory(path) !== undefined;
+              const foreign = checkouts.find(
+                (checkout) => onDisk(checkout.path) && !isCheckoutOf(checkout.repo, checkout.path),
+              );
+              if (foreign !== undefined) {
+                return yield* reject(
+                  `${foreign.path} is no longer a checkout of ${foreign.repo}, so ${named}'s workspace cannot come back there. Move it away, then unarchive it.`,
+                );
+              }
+              workspace = unarchiveWorkspace(commandId, row, checkouts, onDisk);
+            }
+            const resolved = yield* resolveAttention(
+              sql,
+              { causeKeys: [keptCause(row.thread_id)] },
+              "The Thread was unarchived.",
+            );
+            yield* stage([
+              newEvent(ThreadUnarchived, {}),
+              // The Thread as this unarchive leaves it: live, and settled if it was.
+              ...unsettle({ archived_at: null, settled_at: row.settled_at }, "unarchive"),
+              ...workspace.events,
+              ...resolved,
+              ...(move?.events ?? []),
+            ]);
+            const after = yield* threadById(row.thread_id);
             return {
+              effects: workspace.effects,
               result: {
-                outcome: "not-archived",
-                thread: yield* viewOf(row, settings),
+                outcome: "unarchived",
+                thread: yield* viewOf(after ?? { ...row, archived_at: null }, settings),
+                ...(move === undefined ? {} : { moved: move.moved }),
               } satisfies UnarchiveResult,
             };
-          }
-          if (
-            row.project !== NO_PROJECT &&
-            !config.projects.some((project) => project.name === row.project)
-          ) {
-            return yield* reject(
-              `${named} is in project ${row.project}, which is no longer in the config, so it cannot be unarchived.`,
-            );
-          }
-          const parent = row.parent === null ? undefined : yield* threadById(row.parent);
-          if (isArchived(parent)) {
-            return yield* reject(
-              `${named}'s parent ${qualifiedName(parent)} is archived. Unarchive it first (\`regent unarchive ${parent.thread_id}\`).`,
-            );
-          }
-          const taken = (yield* liveInProject(row.project)).find((live) => live.name === row.name);
-          if (taken !== undefined) {
-            return yield* reject(
-              `A live Thread already has the name ${named} (${taken.thread_id}). Rename or archive it, then unarchive ${row.thread_id}.`,
-            );
-          }
-          const isolated = row.workspace_provider !== null && row.workspace_provider !== "shared";
-          let workspace: { events: ReadonlyArray<NewEvent>; effects: ReadonlyArray<NewEffect> } = {
-            events: [],
-            effects: [],
-          };
-          if (!isolated) {
-            // A directory the user made is theirs to put back, as for a Thread outside any
-            // project (#242).
-            if (Config.realDirectory(row.cwd) === undefined) {
-              return yield* reject(
-                `${named}'s directory ${row.cwd} is missing, and Regent makes again only a workspace it made. Put the directory back, then unarchive it.`,
-              );
-            }
-          } else if (row.workspace_state === "creating" || row.workspace_state === "removing") {
-            return yield* reject(
-              `${named}'s workspace is being ${row.workspace_state === "creating" ? "created" : "removed"}. Try again when that ends.`,
-            );
-          } else if (row.workspace_checkouts === null || row.workspace_branch === null) {
-            return yield* reject(
-              `${named}'s workspace was never made, so it has no session to go back to.`,
-            );
-          } else {
-            const checkouts = decodeCheckouts(row.workspace_checkouts);
-            const onDisk = (path: string) => Config.realDirectory(path) !== undefined;
-            const foreign = checkouts.find(
-              (checkout) => onDisk(checkout.path) && !isCheckoutOf(checkout.repo, checkout.path),
-            );
-            if (foreign !== undefined) {
-              return yield* reject(
-                `${foreign.path} is no longer a checkout of ${foreign.repo}, so ${named}'s workspace cannot come back there. Move it away, then unarchive it.`,
-              );
-            }
-            workspace = unarchiveWorkspace(commandId, row, checkouts, onDisk);
-          }
-          const resolved = yield* resolveAttention(
-            sql,
-            { causeKeys: [keptCause(row.thread_id)] },
-            "The Thread was unarchived.",
-          );
-          yield* stage([
-            newEvent(ThreadUnarchived, {}),
-            // The Thread as this unarchive leaves it: live, and settled if it was.
-            ...unsettle({ archived_at: null, settled_at: row.settled_at }, "unarchive"),
-            ...workspace.events,
-            ...resolved,
-          ]);
-          const after = yield* threadById(row.thread_id);
-          return {
-            effects: workspace.effects,
-            result: {
-              outcome: "unarchived",
-              thread: yield* viewOf(after ?? { ...row, archived_at: null }, settings),
-            } satisfies UnarchiveResult,
-          };
-        }),
+          }),
+        { lockThreads: ({ threadId, payload }) => parentLocks(threadId, payload.parent) },
       ),
       // A delivery woke a settled Thread (#511), from anyone: it is in play again. By the time
       // this runs it may be archived, unsettled, or settled again since, and then that stands.
@@ -2550,6 +2738,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid);
       }),
+      projector(ThreadMoved, (event) =>
+        sql`
+            UPDATE threads SET parent = ${event.payload.parent} WHERE thread_id = ${event.threadId!}
+          `.pipe(Effect.asVoid),
+      ),
       projector(ThreadModelRecorded, (event) =>
         sql`
             UPDATE threads SET model = ${event.payload.model}
