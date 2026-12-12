@@ -1,5 +1,5 @@
 /**
- * Moving a Thread to another harness in place (#851, ADR-0024), at the daemon socket: `thread.set`
+ * Moving a Thread to another harness in place (#851, ADR-0025), at the daemon socket: `thread.set`
  * with a harness. pi and Codex run on one fake driver, so their sessions have distinct names, as
  * real ones do; Claude, whose turns come from its hooks, runs on its own.
  */

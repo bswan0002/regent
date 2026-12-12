@@ -366,24 +366,29 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
 
   it.effect("pi: gets them once, with what a harness swap tells it (#851)", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
+      const fixture = yield* setupAttach({
+        roles: { lead: LEAD_ROLE },
+        drivers: ({ pi, claude }) => ({ pi: pi.driver, claude: claude.driver }),
+      });
       const { world } = fixture;
       const { thread } = yield* world.verbs.human.create({
         where: { project: "alpha" },
         role: "lead",
-        overrides: { harness: "codex" },
+        overrides: { harness: "claude" },
       });
-      const codex = yield* world.wake(world.codex, thread.id);
-      yield* codex.startTurn;
-      yield* codex.endTurn("completed", "Hi.");
-      yield* codex.handled;
+      const claude = yield* world.wake(world.claude, thread.id);
+      const hooks = hooksOf(claude);
+      yield* hooks.prompt("p1", claude.prompts[0]!);
+      yield* hooks.stop("p1", "Hi.");
+      yield* claude.result({ outcome: "completed", promptRefs: [claude.promptRefs[0]!] });
+      yield* claude.handled;
       yield* world.dispatch("thread.set", { harness: "pi" }, thread.id);
       yield* world.drain();
 
       const { pi } = yield* fixture.attachRunning(thread.id);
       yield* pi.humanTypes;
       expect(pi.sent).toHaveLength(1);
-      expect(pi.sent[0]!.content).toContain("moved from codex");
+      expect(pi.sent[0]!.content).toContain("moved from claude");
       expect(pi.sent[0]!.content).toContain(LEAD_BLOCK);
       yield* pi.settles();
       yield* pi.humanTypes;

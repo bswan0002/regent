@@ -1,5 +1,5 @@
 /**
- * Moving a Thread to another harness in place (#851, ADR-0024): `regent set --harness`. The Thread
+ * Moving a Thread to another harness in place (#851, ADR-0025): `regent set --harness`. The Thread
  * keeps its id, so its name, parent, children, Requests, inbox, waits, and workspace stay put. Only
  * its harness, its model settings, and its harness session change.
  *
