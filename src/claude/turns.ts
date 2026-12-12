@@ -255,8 +255,9 @@ export const claudeTurns: TurnTranslator = ({
             delivered: deliveryId !== undefined,
             attached,
           });
-          // The quiet Messages waiting join this turn as context the hook adds (#227), read
-          // as the turn found the inbox: the user starting it may release a held Message.
+          // The role's instructions, when still due (#842), and the quiet Messages waiting join
+          // this turn as context the hook adds (#227), read as the turn found the inbox: the user
+          // starting it may release a held Message.
           const joined = yield* inbox.joinPrompt(commandId, threadId);
           const started = yield* record({
             type: "turn-started",

@@ -30,8 +30,9 @@ export const AdapterEventPayload = Schema.Struct({
   event: Schema.Union([
     Schema.Struct({ type: Schema.Literal("input"), source: Schema.String }),
     /**
-     * pi is about to start a turn, whatever started it. The quiet Messages waiting join it
-     * (#231): the result carries them as text, and they count as delivered.
+     * pi is about to start a turn, whatever started it. The role's instructions, when still due
+     * (#842), and the quiet Messages waiting join it (#231): the result carries them as text, and
+     * they count as given.
      */
     Schema.Struct({ type: Schema.Literal("turn-starting") }),
     Schema.Struct({
@@ -62,7 +63,7 @@ export const AdapterEventPayload = Schema.Struct({
 });
 export type AdapterEvent = typeof AdapterEventPayload.Type.event;
 
-/** `joined`: the quiet Messages a `turn-starting` report took, as text for the turn's prompt. */
+/** `joined`: what a `turn-starting` report took (`Inbox.joinPrompt`), as text for the turn's prompt. */
 export const AdapterEventReport = commandOperation(ADAPTER_EVENT, {
   payload: AdapterEventPayload,
   result: Schema.NullOr(Schema.Struct({ joined: Schema.String })),

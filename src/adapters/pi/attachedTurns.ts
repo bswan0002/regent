@@ -4,7 +4,8 @@
  * source, where `interactive` is the user typing), who stopped one, and which pushed deliveries pi
  * dropped unread, since pi folds prompts it holds into the running turn. This file states only
  * that translation; the rules are `../../headless/TurnLedger.ts`'s. A turn about to start also
- * takes the quiet Messages waiting (`Inbox.joinPrompt`, #231), which the extension adds to it.
+ * takes the role's instructions when still due (#842) and the quiet Messages waiting
+ * (`Inbox.joinPrompt`, #231), which the extension adds to it.
  *
  * A headless process's adapter only exposes tools: its driver keeps the ledger.
  */

@@ -1266,9 +1266,10 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const { prompt: messagesPrompt, headline } = yield* inbox.promptFor(threadId, messages);
           const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
           const seeded = seed === null ? noted : `${seed}\n\n${noted}`;
-          // The Thread's first Message opens with its role's instructions (#44, story 87).
+          // The Thread's first Message opens with its role's instructions (#44, story 87), unless
+          // a turn the user typed took them first (`Inbox.joinPrompt`, #842).
           const role =
-            thread === undefined || (yield* decisions.anyDelivered(threadId))
+            thread === undefined || !(yield* decisions.roleDue(threadId))
               ? undefined
               : threadRoleBlock(options, thread);
           const prompt = role === undefined ? seeded : `${role}\n\n${seeded}`;

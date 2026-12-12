@@ -542,8 +542,9 @@ export interface AgentLink {
     session?: string,
   ) => Effect.Effect<void>;
   /**
-   * Reports that the harness is about to start a turn, and returns the quiet Messages that join
-   * it as text (#231), or undefined when none wait or the daemon cannot say within a second.
+   * Reports that the harness is about to start a turn, and returns what joins it as text,
+   * the role's instructions when still due (#842) and the quiet Messages waiting (#231), or
+   * undefined when nothing does or the daemon cannot say within a second.
    */
   readonly turnStarting: Effect.Effect<string | undefined>;
   /**

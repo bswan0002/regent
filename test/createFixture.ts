@@ -184,7 +184,10 @@ const runHook = (
   );
 
 /** A headless Claude process's hooks: one turn is `prompt`, `stop`, then the SDK `result`. */
-export const hooksOf = (process: FakeProcess) => {
+export const hooksOf = (process: {
+  readonly sessionRef: string;
+  readonly spec: { readonly env: FakeProcess["spec"]["env"] };
+}) => {
   const fire = (event: string, input: Record<string, unknown> = {}) =>
     runHook(
       event,

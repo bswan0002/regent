@@ -66,6 +66,7 @@ import {
   MessageReleased,
   type MessageOutcome,
   REGENT_SENDER,
+  RoleGiven,
   type SendOutcome,
   SessionReleased,
 } from "./decisions.ts";
@@ -75,6 +76,7 @@ import * as Due from "./due.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import { formatHeadline, formatPrompt } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
+import { threadRoleBlock } from "../roles/Roles.ts";
 import { isLive, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT, nameSeenFrom } from "../threads/vocabulary.ts";
 import { type DeliveryMode, isDeliveryMode, isQuiet, QUIET_MODE } from "./operations.ts";
@@ -187,7 +189,7 @@ const HOLD_FALLBACK: Record<Hold, string> = {
 };
 
 export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: HarnessRegistry) => {
-  const { readModel, threadById } = Decisions.make(sql);
+  const { readModel, threadById, roleDue } = Decisions.make(sql);
   const phases = Phase.make(sql);
   const accounts = Accounts.make(sql, configDir, harnesses);
   const budgetSize = () => WakeBudget.budgetSize(configDir);
@@ -837,10 +839,21 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   });
 
   /**
-   * The quiet Messages waiting, as text a harness hook adds to the prompt that starts a turn
-   * (Claude's `UserPromptSubmit`, #227; the pi extension's `before_agent_start`, #231), and
-   * delivered with it. One behind a waiting Message from its sender stays. Should the hook give
-   * up before the daemon answers, they are lost.
+   * The role block a turn regent did not deliver must carry, when the Thread has not had it: the
+   * user typed the first turn of an attached TUI (#842). A delivery under way carries it itself.
+   */
+  const joiningRole = Effect.fn("inbox.joiningRole")(function* (threadId: string) {
+    const thread = yield* threadById(threadId);
+    if (thread === undefined || !(yield* roleDue(threadId))) return undefined;
+    if ((yield* readModel.unfinishedDeliveries(threadId)).length > 0) return undefined;
+    return threadRoleBlock({ configDir, harnesses }, thread);
+  });
+
+  /**
+   * What a harness hook adds to the prompt that starts a turn (Claude's `UserPromptSubmit`, #227;
+   * the pi extension's `before_agent_start`, #231), as text: the role's instructions, when still
+   * due (#842), then the quiet Messages waiting, delivered with it. One behind a waiting Message
+   * from its sender stays. Should the hook give up before the daemon answers, they are lost.
    */
   const joinPrompt = Effect.fn("inbox.joinPrompt")(function* (commandId: string, threadId: string) {
     const blockedSenders = new Set<string>();
@@ -849,11 +862,17 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       if (!isQuiet(row)) blockedSenders.add(row.sender);
       else if (!blockedSenders.has(row.sender)) joining.push(row);
     }
-    if (joining.length === 0) return { ...NOTHING(), text: undefined };
+    const role = yield* joiningRole(threadId);
+    const parts = role === undefined ? [] : [role];
+    const events: Array<NewEvent> = role === undefined ? [] : [newEvent(RoleGiven, {})];
+    if (joining.length > 0) {
+      parts.push((yield* promptFor(threadId, joining)).prompt);
+      events.push(...Transitions.joined(`delivery:${commandId}:joined`, joining));
+    }
     return {
-      events: [...Transitions.joined(`delivery:${commandId}:joined`, joining)],
+      events,
       effects: [] as Array<NewEffect>,
-      text: (yield* promptFor(threadId, joining)).prompt,
+      text: parts.length === 0 ? undefined : parts.join("\n\n"),
     };
   });
 

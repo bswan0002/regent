@@ -9,9 +9,10 @@
  * `pi.sendMessage(..., {triggerTurn, deliverAs})`, aborts the turn for an interrupt, and
  * reports `input{source}`, each turn's start (with what started it), each delivery pi read,
  * and each turn's end at `agent_settled`, with who stopped an aborted one. As each turn starts
- * (`before_agent_start`), it fetches the quiet Messages waiting and adds them to the turn as a
- * `nextTurn` message, as Claude's `UserPromptSubmit` hook does (#231). Headless pi Threads
- * get their Messages from the driver's RPC prompt, and the driver keeps their ledger.
+ * (`before_agent_start`), it fetches the role's instructions when still due (#842) and the quiet
+ * Messages waiting, and adds them to the turn as a `nextTurn` message, as Claude's
+ * `UserPromptSubmit` hook does (#231). Headless pi Threads get their Messages from the driver's
+ * RPC prompt, and the driver keeps their ledger.
  *
  * In both modes it puts regent's context back (#44, "Context after compaction and `/clear`";
  * the registry's `adapter` method): after a compaction, and after `/new`, it sends the context
@@ -331,8 +332,9 @@ export const makeExtension =
             ? {}
             : { source: lastInput };
       lastInput = undefined;
-      // The quiet Messages waiting join this turn, however it started (#231). The daemon counts
-      // them delivered when it answers, so only a pi that can take them asks.
+      // The role's instructions, when still due (#842), and the quiet Messages waiting join this
+      // turn, however it started (#231). The daemon counts them given when it answers, so only a
+      // pi that can take them asks.
       if (pi.sendMessage === undefined) return;
       const joined = await inTurn(link.turnStarting);
       if (joined !== undefined) forNextTurn(DELIVERY_MESSAGE_TYPE, joined);
