@@ -11,7 +11,9 @@ import type { ReactElement } from "react";
 /** Runs the app full screen until it exits, unmounting it if interrupted first. */
 export const runFullScreen = (app: ReactElement, options: RenderOptions = {}) =>
   Effect.acquireUseRelease(
-    Effect.sync(() => render(app, { ...options, alternateScreen: true })),
+    Effect.sync(() =>
+      render(app, { maxFps: 60, incrementalRendering: true, ...options, alternateScreen: true }),
+    ),
     (instance) => Effect.promise(() => instance.waitUntilExit()),
     (instance) => Effect.sync(() => instance.unmount()),
   );

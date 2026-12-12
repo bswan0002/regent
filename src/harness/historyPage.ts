@@ -147,14 +147,15 @@ export const historyPage = (source: string, before?: string) => {
       }
       let text = cleanText(row.text);
       if (text.trim() === "") continue;
-      if (Buffer.byteLength(text) > TEXT_BYTES) {
+      const clipped = Buffer.byteLength(text) > TEXT_BYTES;
+      if (clipped) {
         text = `${Buffer.from(text)
           .subarray(0, TEXT_BYTES)
           .toString()
           .replace(/\uFFFD$/u, "")}…`;
         warn("Long messages shortened");
       }
-      const item = { ...row, text };
+      const item = { ...row, text, ...(clipped ? { clipped: true } : {}) };
       const cost = Buffer.byteLength(JSON.stringify(item)) + 1;
       if (items.length >= ITEMS || bytes + cost > PAGE_BYTES) {
         if (count === 0) {

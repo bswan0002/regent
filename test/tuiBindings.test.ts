@@ -89,6 +89,8 @@ const press = (
     foldThread: record("foldThread"),
     foldSettled: record("foldSettled"),
     open: record("open"),
+    native: record("native"),
+    chat: record("chat"),
     peek: record("peek"),
     settle: record("settle"),
     unsettle: record("unsettle"),
@@ -297,6 +299,8 @@ describe("the binding table", () => {
       "fleet ⏎: 0",
       "fleet ⏎: 0",
       "fleet i: 0",
+      "fleet o: 2",
+      "fleet,inbox C: 1",
       "fleet v: 1",
       "fleet s: 2",
       "fleet u: 1",
@@ -325,6 +329,7 @@ describe("the binding table", () => {
       "inbox x: 1",
       "inbox b: 1",
       "inbox v: 1",
+      "inbox ⏎: 0",
       "inbox o: 2",
       "inbox i: 0",
       "inbox a: 6",
@@ -433,10 +438,10 @@ describe("the help's entries", () => {
       ),
     ).toEqual([
       "Move: ↑↓ jk: ←→ hl: n  N: g  G",
-      "Act on the selected Thread: ⏎: v: s: u: c: m: X",
+      "Act on the selected Thread: ⏎: o: C: v: s: u: c: m: X",
       "Menu: ↑↓ jk: ⏎: → ←: Esc",
       "View: p: a: R: r: ?: q Esc",
-      "Inbox: i Tab: y  Y: d: r: x: b: o: a",
+      "Inbox: i Tab: y  Y: d: r: x: b: ⏎: o: a",
     ]);
   });
 });
@@ -479,16 +484,19 @@ describe("the Inbox's bindings", () => {
     expect(press("x", itemOf("message"), "inbox", IN_INBOX)).toEqual(["markRead message:lead"]);
     expect(press("x", itemOf("approval"), "inbox", IN_INBOX)).toEqual([]);
     expect(press("x", { ...itemOf("message"), item: null }, "inbox", IN_INBOX)).toEqual([]);
-    expect(press("o", itemOf("approval"), "inbox", IN_INBOX)).toEqual(["open fix-peek-scroll"]);
+    expect(press("o", itemOf("approval"), "inbox", IN_INBOX)).toEqual(["native fix-peek-scroll"]);
     expect(press("v", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["peek band-dots"]);
-    // v peeks only where it is hinted: at a problem.
-    expect(press("v", itemOf("message"), "inbox", IN_INBOX)).toEqual([]);
+    expect(press("v", itemOf("message"), "inbox", IN_INBOX)).toEqual(["peek lead"]);
+    expect(press("return", itemOf("message"), "inbox", IN_INBOX)).toEqual(["open lead"]);
+    expect(press("C", itemOf("question"), "inbox", IN_INBOX)).toEqual([
+      "chat " + itemOf("question").thread!.name,
+    ]);
     expect(press("o", { ...itemOf("failure"), thread: null }, "inbox", IN_INBOX)).toEqual([]);
     expect(press("a", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["toggleRead"]);
     expect(press("down", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["move 1"]);
     expect(press("G", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["selectEnd last"]);
     // The Fleet's keys do nothing here.
-    for (const key of ["s", "u", "p", "n", "return", "left"]) {
+    for (const key of ["s", "u", "p", "n", "left"]) {
       expect(press(key, itemOf("message"), "inbox", IN_INBOX), key).toEqual([]);
     }
   });

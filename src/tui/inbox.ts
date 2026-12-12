@@ -170,13 +170,7 @@ export const emptyInboxLines = (showRead: boolean): ReadonlyArray<Line> => [
   [seg("   Nothing needs you.")],
   ...(showRead
     ? []
-    : [
-        [
-          seg("   Press ", "muted"),
-          seg("a", "accent", true),
-          seg(" to see the Messages you have read.", "muted"),
-        ],
-      ]),
+    : [[seg("   Press ", "muted"), seg("a", "accent", true), seg(" for read Messages.", "muted")]]),
 ];
 
 /** What the detail reads beside the selected row. */

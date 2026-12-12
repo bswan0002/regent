@@ -31,6 +31,7 @@ interface RecordRow extends Position {
   readonly current_session: number;
   readonly paired_at: number | null;
   readonly prompt_id: string | null;
+  readonly question: string | null;
 }
 
 const entry = (row: RecordRow): ChatEntry => {
@@ -40,6 +41,7 @@ const entry = (row: RecordRow): ChatEntry => {
       ? body
       : body.slice(0, ITEM_CHARS).replace(/[\uD800-\uDBFF]$/, "") + "\n[… truncated]";
   const at = row.at;
+  const clip = body.length > ITEM_CHARS ? { clipped: true } : {};
   if (row.source === 0) {
     const sender = row.sender!;
     const author =
@@ -49,6 +51,8 @@ const entry = (row: RecordRow): ChatEntry => {
           ? "regent"
           : sender;
     return {
+      ...clip,
+      ...(row.question ? { question: row.question } : {}),
       id: "message:" + row.id,
       kind: "message",
       at,
@@ -60,6 +64,7 @@ const entry = (row: RecordRow): ChatEntry => {
   }
   if (row.source === 1) {
     return {
+      ...clip,
       id: "turn:" + row.id,
       kind: text ? "assistant" : "notice",
       at,
@@ -70,7 +75,9 @@ const entry = (row: RecordRow): ChatEntry => {
       ...(row.status === "completed" ? {} : { status: row.status! }),
     };
   }
+  if (row.source === 3) return { id: "approval:" + row.id, kind: "notice", at, text };
   return {
+    ...clip,
     id: "reply:" + row.id,
     kind: "reply",
     at,
@@ -85,7 +92,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
   before?: Position,
 ) {
   const id = thread.thread_id;
-  const { at, source, row } = before ?? { at: Number.MAX_SAFE_INTEGER, source: 3, row: 0 };
+  const { at, source, row } = before ?? { at: Number.MAX_SAFE_INTEGER, source: 4, row: 0 };
   // An exact timestamp may straddle a page. Each arm walks (time, rowid) backwards.
   const edge = (kind: number) =>
     kind < source ? Number.MAX_SAFE_INTEGER : kind === source ? row : 0;
@@ -93,7 +100,8 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
     WITH incoming AS (
       SELECT created_at AS at, 0 AS source, m.rowid AS row, message_id AS id,
         substr(m.body, 1, ${ITEM_CHARS + 1}) AS body, sender, status, 0 AS unread,
-        possible_repeat, 0 AS current_session, delivered_at AS paired_at, NULL AS prompt_id
+        possible_repeat, 0 AS current_session, delivered_at AS paired_at, NULL AS prompt_id,
+        CASE WHEN request_part='ending' THEN request_id END AS question_id
       FROM messages m WHERE m.thread_id = ${id} AND (created_at, m.rowid) < (${at}, ${edge(0)})
       ORDER BY created_at DESC, m.rowid DESC LIMIT ${PAGE_ROWS + 1}
     ), finals AS (
@@ -101,7 +109,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
         CASE WHEN unverified_final = 0 THEN substr(final_text, 1, ${ITEM_CHARS + 1}) END AS body,
         NULL AS sender, status,
         0 AS unread, 0 AS possible_repeat, session_ref IS ${thread.session_ref} AS current_session,
-        started_at AS paired_at, prompt_id
+        started_at AS paired_at, prompt_id, NULL AS question_id
       FROM turns WHERE thread_id = ${id} AND ended_at IS NOT NULL
         AND (ended_at, rowid) < (${at}, ${edge(1)})
         AND ((unverified_final = 0 AND length(final_text) > 0) OR status <> 'completed')
@@ -109,21 +117,34 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
     ), outgoing AS (
       SELECT created_at AS at, 2 AS source, rowid AS row, message_id AS id,
         substr(body, 1, ${ITEM_CHARS + 1}) AS body, NULL AS sender, NULL AS status,
-        read_at IS NULL AS unread, 0 AS possible_repeat, 0 AS current_session, NULL AS paired_at, NULL AS prompt_id
+        read_at IS NULL AS unread, 0 AS possible_repeat, 0 AS current_session, NULL AS paired_at, NULL AS prompt_id, NULL AS question_id
       FROM human_messages WHERE sender_thread_id = ${id} AND (created_at, rowid) < (${at}, ${edge(2)})
       ORDER BY created_at DESC, rowid DESC LIMIT ${PAGE_ROWS + 1}
+    ), decisions AS (
+      SELECT answered_at AS at, 3 AS source, rowid AS row, approval_id AS id,
+        substr(tool,1,128) || CASE WHEN status='denied' THEN ' · denied'
+          WHEN scope='session' THEN ' · allowed for session' ELSE ' · allowed once' END AS body,
+        NULL AS sender, status, 0 AS unread, 0 AS possible_repeat, 0 AS current_session,
+        NULL AS paired_at, NULL AS prompt_id, NULL AS question_id
+      FROM approvals WHERE thread_id = ${id} AND answered_at IS NOT NULL
+        AND status IN ('approved','denied') AND (answered_at,rowid) < (${at},${edge(3)})
+      ORDER BY answered_at DESC,rowid DESC LIMIT ${PAGE_ROWS + 1}
     ), recent AS (
       SELECT * FROM incoming UNION ALL SELECT * FROM finals UNION ALL SELECT * FROM outgoing
+      UNION ALL SELECT * FROM decisions
       ORDER BY at DESC, source DESC, row DESC LIMIT ${PAGE_ROWS + 1}
     )
-    SELECT r.*, t.name, t.project FROM recent r LEFT JOIN threads t ON t.thread_id = r.sender
+    SELECT r.*, t.name, t.project,
+      CASE WHEN length(q.task)>4096 THEN substr(q.task,1,4096) || '…' ELSE q.task END AS question
+    FROM recent r LEFT JOIN threads t ON t.thread_id = r.sender
+    LEFT JOIN requests q ON q.request_id=r.question_id AND q.kind='question' AND q.requester=${id}
     ORDER BY r.at DESC, r.source DESC, r.row DESC
   `;
   const items: ChatEntry[] = [];
   let size = 0;
   for (const result of rows) {
     const item = entry(result);
-    size += item.text.length;
+    size += item.text.length + (item.question?.length ?? 0);
     if (items.length >= PAGE_ROWS || size > PAGE_CHARS) break;
     items.push(item);
   }

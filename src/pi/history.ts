@@ -51,6 +51,7 @@ export const readHistory = (spec: TranscriptSpec, before?: string) =>
   jsonlPage(spec.sessionRef, before, {
     header: (row) =>
       row.type === "session" &&
+      row.version !== 1 &&
       idOf(row.id) !== undefined &&
       typeof row.cwd === "string" &&
       (row.cwd === spec.cwd || NodeFS.realpathSync(row.cwd) === NodeFS.realpathSync(spec.cwd)),

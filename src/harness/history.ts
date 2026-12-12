@@ -10,7 +10,7 @@ export interface NativeHistoryItem {
   readonly text: string;
   readonly turnId?: string;
   readonly toolId?: string;
-  readonly deliveryId?: string;
+  readonly clipped?: boolean;
 }
 
 export interface NativeHistoryPage {

@@ -1,0 +1,187 @@
+/**
+ * Reading and following are distinct, as in t3code's timelineScrollAnchoring.
+ * In a terminal the anchor is a message and a source offset, not distance to the end.
+ */
+import type { ConversationRow } from "../chat/conversation.ts";
+import { chatMarkdown, safeChatText } from "./chatMarkdown.ts";
+import { cells, clipLine, flat, type Line, type Seg, seg } from "./line.ts";
+import type { Role } from "./theme.ts";
+
+export interface Anchor {
+  readonly id: string;
+  readonly offset: number;
+  readonly at: number;
+}
+
+export interface ChatLine extends Anchor {
+  readonly line: Line;
+  readonly aliases?: readonly string[];
+  readonly unread?: string;
+}
+
+const clock = (at: number) => {
+  // @effect-diagnostics-next-line globalDate:off -- Format a recorded timestamp in the local terminal's time zone.
+  const date = new Date(at);
+  return [date.getHours(), date.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+};
+
+const tool = (entry: ConversationRow): Line => {
+  const [icon, role] = ((): [string, Role] => {
+    switch (entry.status) {
+      case "running":
+        return ["◌", "info"];
+      case "done":
+        return ["✓", "ok"];
+      case "failed":
+        return ["×", "err"];
+      case "incomplete":
+        return ["?", "warn"];
+      default:
+        return ["·", "muted"];
+    }
+  })();
+  return [
+    seg("↳ Tool · ", "muted"),
+    seg(flat(safeChatText(entry.text)), "muted"),
+    ...(entry.status
+      ? [seg("  " + icon + (entry.status === "done" ? "" : " " + entry.status), role)]
+      : []),
+  ];
+};
+
+const identify = (entry: ConversationRow, name: string, human: boolean) => {
+  if (entry.kind === "message" || entry.kind === "user") {
+    const author = entry.author ?? "human";
+    return author === "human" ? (human ? "You" : "Human") : flat(safeChatText(author));
+  }
+  return name;
+};
+
+// The page is bounded. Reuse stable rows while the last assistant message streams.
+export const makeTimeline = () => {
+  let saved = new Map<string, { key: string; body: readonly ChatLine[] }>();
+  return (
+    rows: readonly ConversationRow[],
+    width: number,
+    name: string,
+    human: boolean,
+  ): readonly ChatLine[] => {
+    const next = new Map<string, { key: string; body: readonly ChatLine[] }>();
+    const result: ChatLine[] = [];
+    let prior: ConversationRow | undefined;
+    for (const entry of rows) {
+      const { id, at, status, kind, text, aliases } = entry;
+      const base = { id, at, ...(aliases ? { aliases } : {}) };
+      const add = (line: Line, offset: number) =>
+        result.push({ ...base, offset, line: clipLine(line, width, { ellipsis: true }) });
+      if (kind === "tool") {
+        add(tool(entry), 0);
+      } else if (kind === "notice") {
+        add([seg("· " + flat(safeChatText(text || "Turn " + (status ?? "ended"))), "muted")], 0);
+      } else {
+        const incoming = kind === "assistant" || kind === "reply";
+        const label = identify(entry, name, human);
+        const details: Seg[] = [];
+        if (entry.unread) details.push(seg(" ●", "info"));
+        if (kind === "reply") details.push(seg("  Inbox", "info"));
+        if (entry.question) details.push(seg("  Answer", "info"));
+        if (status && status !== "delivered" && status !== "streaming")
+          details.push(
+            seg("  " + flat(safeChatText(status)), status === "failed" ? "err" : "warn"),
+          );
+        if (status === "streaming") details.push(seg("  ◌", "info"));
+        if (entry.question) {
+          if (prior) add([], -8194);
+          add([seg("Question · " + name, "muted", true)], -8193);
+          for (const part of chatMarkdown(entry.question, width, true))
+            add(part.line, part.offset - 8192);
+        }
+        if (entry.question || (prior && prior.kind !== "tool")) add([], -2);
+        const tag = [seg(label, incoming ? "text" : "info", true), ...details];
+        if (cells(tag) + 7 <= width) tag.push(seg("  " + clock(at), "muted"));
+        add(tag, -1);
+        const key = JSON.stringify([width, at, text, kind, entry.unread, aliases]);
+        let cached = saved.get(id);
+        if (!cached || cached.key !== key) {
+          const body = chatMarkdown(text, width, kind === "message" || kind === "user").map(
+            (item) => ({
+              ...base,
+              ...item,
+              ...(entry.unread ? { unread: entry.unread } : {}),
+            }),
+          );
+          cached = { key, body };
+        }
+        next.set(id, cached);
+        for (const line of cached.body) result.push(line);
+      }
+      prior = entry;
+    }
+    saved = next;
+    return result;
+  };
+};
+
+export const anchorAt = (lines: readonly ChatLine[], index: number): Anchor | null => {
+  const row = lines[Math.max(0, index)];
+  return row ? { id: row.id, offset: row.offset, at: row.at } : null;
+};
+
+export const topIndex = (lines: readonly ChatLine[], height: number, anchor: Anchor | null) => {
+  const end = Math.max(0, lines.length - height);
+  if (!anchor) return end;
+  let match = -1;
+  for (let index = 0; index < lines.length; index++) {
+    const row = lines[index]!;
+    if (row.id === anchor.id || row.aliases?.includes(anchor.id)) {
+      if (row.offset > anchor.offset && match >= 0) break;
+      match = index;
+    } else if (match >= 0) break;
+  }
+  // A branch switch or a disappearing tool can remove the anchored row.
+  const found = match >= 0 ? match : lines.findIndex((row) => row.at >= anchor.at);
+  return found < 0 ? end : Math.min(end, found);
+};
+
+export interface Point {
+  readonly row: number;
+  readonly col: number;
+}
+
+const glyphs = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+/** Select from the first touched cell through the last, including either half of a wide glyph. */
+export const selectText = (lines: readonly Line[], from: Point, to: Point) => {
+  const [a, b] =
+    from.row < to.row || (from.row === to.row && from.col <= to.col) ? [from, to] : [to, from];
+  const parts: string[] = [];
+  const selected = lines.map((line, index) => {
+    if (index < a.row || index > b.row) return line;
+    let col = 0;
+    let text = "";
+    const row: Seg[] = [];
+    for (const part of line) {
+      let kept = "";
+      let marked = false;
+      const push = () => {
+        if (kept)
+          row.push(marked ? { ...part, text: kept, tint: "selection" } : { ...part, text: kept });
+      };
+      for (const { segment } of glyphs.segment(part.text)) {
+        const end = col + cells(segment);
+        const selected = (index !== a.row || end > a.col) && (index !== b.row || col <= b.col);
+        if (selected !== marked) {
+          push();
+          kept = "";
+          marked = selected;
+        }
+        kept += segment;
+        if (marked) text += segment;
+        col = end;
+      }
+      push();
+    }
+    parts.push(text);
+    return row;
+  });
+  return { lines: selected, text: parts.join("\n") };
+};

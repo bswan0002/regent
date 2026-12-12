@@ -1300,6 +1300,8 @@ const chatHistory = Effect.gen(function* () {
         AND e.sequence > p.start AND e.sequence < p.finish AND e.event_type = 'turn.started'
     )
   `;
+  yield* sql`CREATE INDEX approvals_by_answer ON approvals (thread_id, answered_at)
+    WHERE answered_at IS NOT NULL AND status IN ('approved','denied')`;
   yield* sql`CREATE INDEX messages_by_time ON messages (thread_id, created_at)`;
   yield* sql`CREATE INDEX human_messages_by_time ON human_messages (sender_thread_id, created_at)`;
   yield* sql`

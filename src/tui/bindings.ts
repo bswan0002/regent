@@ -69,7 +69,9 @@ export interface FleetActions {
   readonly foldThread: (row: ThreadRow, collapse: boolean) => void;
   /** Collapses a settled fold line, or with false expands it. */
   readonly foldSettled: (row: SettledRow, collapse: boolean) => void;
-  readonly open: (thread: FleetThread) => void;
+  readonly open: (thread: FleetThread | null) => void;
+  readonly chat: (thread: FleetThread) => void;
+  readonly native: (thread: FleetThread) => void;
   readonly peek: (thread: FleetThread) => void;
   readonly settle: (thread: FleetThread) => void;
   readonly unsettle: (thread: FleetThread) => void;
@@ -119,6 +121,7 @@ export interface FleetActions {
 
 /** What a binding may depend on beside the selected row. */
 export interface BindingContext {
+  readonly open?: "chat" | "attach" | "peek";
   /** Every project is shown, not only the TUI's own. */
   readonly everyProject: boolean;
   /** A Thread shown has open attention items. */
@@ -272,10 +275,16 @@ export const BINDINGS: ReadonlyArray<Binding> = [
   onThread({
     keys: ["return"],
     hint: "⏎",
-    label: (selected) =>
-      isThread(selected) && selected.thread.mode === "attached" ? "focus" : "open",
+    label: (selected, context) =>
+      context.open === "chat"
+        ? "chat"
+        : context.open === "peek"
+          ? "peek"
+          : isThread(selected) && selected.thread.mode === "attached"
+            ? "focus"
+            : "open",
     priority: 0,
-    help: { group: "Act on the selected Thread", keys: "⏎", text: "open its TUI (focus if open)" },
+    help: { group: "Act on the selected Thread", keys: "⏎", text: "open Thread (Chat by default)" },
     view: "fleet",
     run: (actions, row) => actions.open(row.thread),
   }),
@@ -304,6 +313,29 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     whileLost: "run",
     when: always,
     run: (actions, selected) => actions.showInbox(isThread(selected) ? selected.thread : null),
+  },
+  onThread({
+    keys: ["o"],
+    hint: "o",
+    label: "attach",
+    priority: 2,
+    shown: (_, context) => context.open !== undefined && context.open !== "attach",
+    help: { group: "Act on the selected Thread", keys: "o", text: "attach or focus native TUI" },
+    view: "fleet",
+    run: (actions, row) => actions.native(row.thread),
+  }),
+  {
+    keys: ["C"],
+    hint: "C",
+    label: "chat",
+    priority: 1,
+    help: { group: "Act on the selected Thread", keys: "C", text: "Chat here, Esc to return" },
+    view: ["fleet", "inbox"],
+    when: (selected) => isThread(selected) || onItsThread(selected),
+    shown: (_, context) => context.open !== undefined && context.open !== "chat",
+    run: (actions, selected) => {
+      if (isThread(selected) || onItsThread(selected)) actions.chat(selected.thread);
+    },
   },
   onThread({
     keys: ["v"],
@@ -626,25 +658,38 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     hint: "v",
     label: "peek",
     priority: 1,
-    // On a problem, where the Thread's turns say what went wrong.
     view: "inbox",
     forItem: true,
-    when: (selected) => onItsThread(selected) && selected.group === "problems",
+    shown: (selected) => isItem(selected) && selected.group === "problems",
+    when: onItsThread,
     run: (actions, selected) => {
       if (onItsThread(selected)) actions.peek(selected.thread);
     },
   },
   {
+    keys: ["return"],
+    hint: "⏎",
+    label: (_, context) => (context.open === "chat" ? "chat" : (context.open ?? "open")),
+    shown: (selected, context) => onItsThread(selected) && context.open !== undefined,
+    priority: 0,
+    help: { group: "Inbox", keys: "⏎", text: "open the item's Thread" },
+    view: "inbox",
+    when: isItem,
+    run: (actions, selected) => {
+      if (isItem(selected)) actions.open(selected.thread);
+    },
+  },
+  {
     keys: ["o"],
     hint: "o",
-    label: "open Thread",
+    label: (_, context) => (context.open ? "attach" : "open Thread"),
     short: "open",
     priority: 2,
-    help: { group: "Inbox", keys: "o", text: "open its Thread" },
+    help: { group: "Inbox", keys: "o", text: "attach to its native TUI" },
     view: "inbox",
     when: onItsThread,
     run: (actions, selected) => {
-      if (onItsThread(selected)) actions.open(selected.thread);
+      if (onItsThread(selected)) actions.native(selected.thread);
     },
   },
   {

@@ -8,6 +8,8 @@ const Entry = Schema.Struct({
   kind: Schema.Literals(["user", "assistant", "tool", "notice", "message", "reply"]),
   text: Schema.String,
   author: Schema.optionalKey(Schema.String),
+  /** Only for a Message carrying the answer back to the Thread that asked. */
+  question: Schema.optionalKey(Schema.String),
   status: Schema.optionalKey(Schema.String),
   /** Only a Message to the user can be marked read. */
   unread: Schema.optionalKey(Schema.String),

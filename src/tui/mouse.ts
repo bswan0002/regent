@@ -120,8 +120,8 @@ export const useMouse = (handlers: {
     if (
       !active ||
       (size &&
-        ((stdout.columns && size.columns !== stdout.columns) ||
-          (stdout.rows && size.rows !== stdout.rows) ||
+        (("columns" in stdout && stdout.columns && size.columns !== stdout.columns) ||
+          ("rows" in stdout && stdout.rows && size.rows !== stdout.rows) ||
           report.row > size.rows ||
           report.column > size.columns))
     )

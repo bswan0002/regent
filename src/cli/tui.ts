@@ -67,12 +67,25 @@ const loadApp = () =>
     import("../tui/App.ts"),
     import("../tui/screen.ts"),
     import("../tui/daemonCalls.ts"),
-  ]).then(([{ createElement }, { App }, { runFullScreen }, { tuiDaemonCalls }]) => ({
-    createElement,
-    App,
-    runFullScreen,
-    tuiDaemonCalls,
-  }));
+    import("../tui/chatLifecycle.ts"),
+    import("../tui/chatSource.ts"),
+  ]).then(
+    ([
+      { createElement },
+      { App },
+      { runFullScreen },
+      { tuiDaemonCalls },
+      { makeChatLifecycle },
+      { makeChatSource },
+    ]) => ({
+      makeChatSource,
+      makeChatLifecycle,
+      createElement,
+      App,
+      runFullScreen,
+      tuiDaemonCalls,
+    }),
+  );
 
 /** The app's clock, for ages: React renders outside any Effect runtime. */
 // @effect-diagnostics-next-line globalDate:off -- Called by React to age rows, outside any Effect runtime.
@@ -143,7 +156,27 @@ export const tuiCommand = Command.make("tui", {
         regent: regentCommand(env, paths.stateDir),
         configDir: defaultConfigDir(env),
       });
-      const { createElement, App, runFullScreen, tuiDaemonCalls } = yield* Effect.promise(loadApp);
+      const {
+        createElement,
+        App,
+        runFullScreen,
+        tuiDaemonCalls,
+        makeChatLifecycle,
+        makeChatSource,
+      } = yield* Effect.promise(loadApp);
+      const lifecycle = makeChatLifecycle(block, env);
+      const chat = makeChatSource({
+        current: link.current,
+        connect: DaemonClient.connect(paths.socket, cliConnectOptions(env)),
+        configDir: defaultConfigDir(env),
+        lifecycle,
+        speaker:
+          identity.kind === "agent"
+            ? identity.speaker
+            : identity.kind === "unidentified"
+              ? { kind: "human", unidentifiedAgent: true }
+              : { kind: "human" },
+      });
       const { attach, archive, settle, unsettle, cancelWait, refreshPullRequests, inbox } =
         tuiDaemonCalls({
           current: link.current,
@@ -152,6 +185,7 @@ export const tuiCommand = Command.make("tui", {
         });
       yield* runFullScreen(
         createElement(App, {
+          chat,
           feed: yield* connectionFeed(link),
           attach,
           archive,
@@ -168,7 +202,7 @@ export const tuiCommand = Command.make("tui", {
           now: wallClock,
           glyphs: ascii ? "ascii" : "nerd",
         }),
-      );
+      ).pipe(Effect.ensuring(Effect.promise(() => lifecycle.drain())));
     }).pipe(Effect.scoped),
   ),
 );
