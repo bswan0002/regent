@@ -8,7 +8,7 @@ Build seven workflows from [roles](../reference/glossary.md#role), [hooks](../co
 - an Advisor that floats over whichever Rex tab you're in, talks through next steps with you, and is archived when you close it
 - an implementor that hands work in another [project](../reference/glossary.md#project) to that project's orchestrator, and is settled once it replies
 - a [hook](../reference/glossary.md#hook) that nudges a stalled Thread once, then tells its [parent](../reference/glossary.md#parent)
-- a hook that has a small model sum up each Request, for `regent tui` to show
+- a hook that has a small model sum up each new Thread's task, for `regent tui` to show
 
 Regent supplies the pieces and you own the result, so change any of it. The example files are in [Regent's repository](https://github.com/bswan0002/regent/tree/main/docs/user/examples), under `docs/user/examples`. They use `jq`.
 
@@ -134,11 +134,11 @@ nudge = "hooks/nudge-stalled.sh"
 
 It records what it did for each Request under `~/.local/state/regent-examples/`, or under `$XDG_STATE_HOME` if you set it. Its Messages use up the receiving Thread's [Wake budget](../concepts/hooks.md#a-hook-acts-as-itself).
 
-## 8. Summarize each Request
+## 8. Summarize each task
 
-`regent tui` shows a Request's first line, which often holds context rather than the task. A Request can have a summary to show instead. Whoever creates the Thread can give one, with `--summary` or the `summary` of `regent_create`, and `regent summarize <request> "<summary>"` sets one later.
+`regent tui` shows the first line of the [Request](../reference/glossary.md#request) a Thread serves, which often holds context rather than the task. A Request can have a summary to show instead. Whoever creates the Thread can give one, with `--summary` or the `summary` of `regent_create`, and `regent summarize <request> "<summary>"` sets one later. A summary is written once: the first one stays.
 
-This hook has Claude Haiku write the missing ones. **It sends the start of each task's text, up to 8,000 characters, to the provider your `claude` command uses: Anthropic, unless you set up another.** Leave it out of projects whose tasks must not go there. Add it to `~/.config/regent/config.toml`, or to a project's file for that project only:
+This hook has Claude Haiku write the missing ones, for the tasks Threads are created with. It skips [questions](../reference/glossary.md#question). **It sends the start of each task's text, up to 8,000 characters, to the provider your `claude` command uses: Anthropic, unless you set up another.** Leave it out of projects whose tasks must not go there. Add it to `~/.config/regent/config.toml`, or to a project's file for that project only:
 
 ```toml
 [hooks.post-request-start]

@@ -159,7 +159,7 @@ A **Message** that expects a **Reply**. A create's task is always one. It is ope
 _Avoid_: Task, job, ask
 
 **summary**:
-What a **Request** asks, in one line, shown in the Fleet's row in place of the first line of its task. Its **creator** may give one, and the user, an agent, or a **hook** may set it later. It says what was asked, not how the work is going, and its responder never reads it. Regent writes none itself.
+What a **Request** asks, in one line, shown in the Fleet's row in place of the first line of its task. Its **creator** may give one, and the user, an agent, or a **hook** may set one that is missing. It is written once, and says what was asked, not how the work is going, and its responder never reads it. Regent writes none itself.
 _Avoid_: Title, description, status
 
 **Reply**:

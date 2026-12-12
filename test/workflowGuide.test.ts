@@ -532,6 +532,7 @@ describe("summarize-request.sh, against a fake claude and a fake regent", () => 
   it.effect.each([
     { when: "claude fails", claude: { says: REPLY, code: 1 } },
     { when: "its reply has no summary", claude: { says: '{"result":"I cannot."}' } },
+    { when: "its summary is no string", claude: { says: '{"structured_output":{"summary":[1]}}' } },
     { when: "its reply is not JSON", claude: { says: "API Error: 500" } },
   ])("fails and sets nothing when $when", ({ claude }) =>
     Effect.gen(function* () {

@@ -11,6 +11,8 @@ import { makeCli } from "./cliInProcess.ts";
 import { type CreateFixture, field, piTurn, setupCreate, single } from "./createFixture.ts";
 
 const OK: HookOutcome = { ok: true };
+/** A world whose Requests run one `post-request-start` hook. */
+const HOOKED = { config: '[hooks]\npost-request-start = ["sum"]' };
 const TASK = "Ben has commissioned a redesign.\n\nDesign a prototype.";
 
 const cliOf = (fixture: CreateFixture) =>
@@ -90,11 +92,11 @@ describe("a create's summary", () => {
 });
 
 describe("regent summarize", () => {
-  it.effect("sets and replaces a Request's summary, which the Fleet's row carries", () =>
+  it.effect("sets a Request's summary once, for the Fleet's row to show", () =>
     Effect.gen(function* () {
       const fixture = yield* setupCreate();
       const { run, json } = cliOf(fixture);
-      const { requestId, thread } = yield* userCreate(fixture, "kid");
+      const { requestId } = yield* userCreate(fixture, "kid");
       yield* fixture.world.drain();
       const served = () =>
         fixture.regent.show("kid").pipe(Effect.map((shown) => shown.servedRequest));
@@ -112,8 +114,8 @@ describe("regent summarize", () => {
       });
       expect(
         yield* json(["summarize", requestId, "-"], { stdin: "Draw\nthe prototype\n" }),
-      ).toEqual({ requestId, summary: "Draw the prototype" });
-      expect((yield* served())?.summary).toBe("Draw the prototype");
+      ).toEqual({ requestId, summary: "Build the prototype", status: "already set" });
+      expect((yield* served())?.summary).toBe("Build the prototype");
 
       expect(yield* run(["summarize", requestId, "\n"])).toMatchObject({
         code: 1,
@@ -125,10 +127,18 @@ describe("regent summarize", () => {
       });
 
       // A hook that finishes after the Request ended has not failed.
-      yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, thread.id), "Done.");
+      const late = yield* userCreate(fixture, "late");
+      yield* piTurn(yield* fixture.world.processOf(fixture.world.pi, late.thread.id), "Done.");
       yield* fixture.world.drain();
-      expect((yield* run(["summarize", requestId, "Late"])).code).toBe(0);
-      expect((yield* fixture.regent.request(requestId)).summary).toBe("Late");
+      expect(yield* json(["summarize", late.requestId, "-"], { stdin: "Draw\nit\n" })).toEqual({
+        requestId: late.requestId,
+        summary: "Draw it",
+        status: "set",
+      });
+      expect(yield* fixture.regent.request(late.requestId)).toMatchObject({
+        state: "replied",
+        summary: "Draw it",
+      });
     }).pipe(Effect.scoped),
   );
 });
@@ -136,7 +146,7 @@ describe("regent summarize", () => {
 describe("post-request-start", () => {
   it.effect("gives the whole task and its summary, and never holds back the Thread's turn", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupCreate({ config: '[hooks]\npost-request-start = ["sum"]' });
+      const fixture = yield* setupCreate(HOOKED);
       const { hooks, pi, drain, verbs } = fixture.world;
       const gate = yield* Deferred.make<void>();
       hooks.play(() => Deferred.await(gate).pipe(Effect.as(OK)));
@@ -178,7 +188,7 @@ describe("post-request-start", () => {
 
   it.effect("a hook sets the summary as itself; one that fails leaves the first line", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupCreate({ config: '[hooks]\npost-request-start = ["sum"]' });
+      const fixture = yield* setupCreate(HOOKED);
       const { hooks, drain } = fixture.world;
       hooks.play((run) =>
         run.payload.thread?.name === "fails"
@@ -213,7 +223,7 @@ describe("post-request-start", () => {
 
   it.effect("runs for a question a Thread is asked, not for one the user is", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupCreate({ config: '[hooks]\npost-request-start = ["sum"]' });
+      const fixture = yield* setupCreate(HOOKED);
       const { verbs, pi, wake, linkOf, processOf, drain } = fixture.world;
       const lead = (yield* verbs.human.create({ where: { project: "alpha" }, name: "lead" }))
         .thread;
@@ -239,7 +249,7 @@ describe("post-request-start", () => {
 
   it.effect("regent hooks test shows the last Request the Thread was sent", () =>
     Effect.gen(function* () {
-      const fixture = yield* setupCreate({ config: '[hooks]\npost-request-start = ["sum"]' });
+      const fixture = yield* setupCreate(HOOKED);
       const { run, json } = cliOf(fixture);
       const at = { cwd: fixture.alpha };
       const { requestId } = yield* userCreate(fixture, "kid");

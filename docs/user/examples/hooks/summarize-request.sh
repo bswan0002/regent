@@ -1,6 +1,6 @@
 #!/bin/sh
-# Hook (post-request-start): have Claude Haiku write a Request's one-line summary,
-# unless it has one. It sends the start of the task's text to Anthropic, or to
+# Hook (post-request-start): have Claude Haiku write the one-line summary of the
+# task a Thread is created with, unless it has one. It sends the start of the task's text to Anthropic, or to
 # whichever provider your `claude` is set up to use. If it fails, or until it is
 # done, `regent tui` shows the task's first line.
 set -eu
@@ -22,5 +22,5 @@ reply=$(
       --output-format json --json-schema "$schema"
   )
 )
-summary=$(printf '%s' "$reply" | jq -er .structured_output.summary)
+summary=$(printf '%s' "$reply" | jq -er '.structured_output.summary | strings')
 printf '%s' "$summary" | regent summarize "$id" -

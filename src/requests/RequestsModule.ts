@@ -680,10 +680,14 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           if (request === undefined) return yield* reject(`No Request ${requestId}.`);
           const summary = summaryLine(payload.summary);
           if (summary === "") return yield* reject("The summary is empty.");
-          if (summary !== request.summary) {
-            yield* stage([newEvent(RequestSummarized, { requestId, summary })]);
+          // Written once: a slow hook never replaces what somebody else gave meanwhile.
+          if (request.summary !== null) {
+            return {
+              result: { requestId, summary: request.summary, status: "already set" as const },
+            };
           }
-          return { result: { requestId, summary } };
+          yield* stage([newEvent(RequestSummarized, { requestId, summary })]);
+          return { result: { requestId, summary, status: "set" as const } };
         }),
       ),
       /**

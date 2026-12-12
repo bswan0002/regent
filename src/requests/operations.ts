@@ -20,7 +20,8 @@ export const REQUEST_CANCEL = "request.cancel";
 /** `regent_fail` (#389): a responder that can't do its task ends the Request it serves as failed. */
 export const REQUEST_FAIL = "request.fail";
 /**
- * Sets a Request's summary (#854): `regent summarize`. The user, a hook, or any agent may, whatever
+ * Sets a Request's summary, once (#854): `regent summarize`. The first wins, and a later one is
+ * told what it is rather than refused, so a hook that runs twice has not failed. The user, a hook, or any agent may, whatever
  * the Request's state, so a hook that finishes after the Request ended has not failed.
  */
 export const REQUEST_SUMMARIZE = "request.summarize";
@@ -112,8 +113,9 @@ export const RequestSummarize = commandOperation(REQUEST_SUMMARIZE, {
   }),
   result: Schema.Struct({
     requestId: Schema.String,
-    /** The summary as kept: one line, bounded. */
+    /** The summary as kept: one line, bounded. With `already set`, the one it had. */
     summary: Schema.String,
+    status: Schema.Literals(["set", "already set"]),
   }),
 });
 

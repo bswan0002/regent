@@ -88,7 +88,7 @@ export const RequestOpened = eventDefinition("request.opened", {
     summary: Schema.optionalKey(Schema.String),
   }),
 });
-/** A Request's summary was set or replaced (#854). */
+/** A Request opened without a summary was given one (#854). */
 export const RequestSummarized = eventDefinition("request.summarized", {
   payload: Schema.Struct({ requestId: Schema.String, summary: Schema.String }),
 });

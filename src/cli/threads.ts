@@ -2159,7 +2159,7 @@ const summarizeCommand = Command.make("summarize", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Set a Request's summary: what it asks, in one line, which `regent tui` shows in place of the task's first line. Line breaks become spaces, and it is cut at 120 characters. It replaces any summary the Request has, and changes nothing the Thread reads.",
+    "Set a Request's summary: what it asks, in one line, which `regent tui` shows in place of the task's first line. Line breaks become spaces, and it is cut at 120 characters. It is written once: a Request that has one keeps it, and the command prints that one and exits 0. The Thread never reads it.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {
@@ -2170,7 +2170,11 @@ const summarizeCommand = Command.make("summarize", {
         summary,
       });
       if (flags.json) return yield* printJson(result);
-      yield* Console.log(`Summarized ${result.requestId}: ${result.summary}`);
+      yield* Console.log(
+        result.status === "set"
+          ? `Summarized ${result.requestId}: ${result.summary}`
+          : `${result.requestId} already has a summary, so it is unchanged: ${result.summary}`,
+      );
     }).pipe(Effect.scoped),
   ),
 );
