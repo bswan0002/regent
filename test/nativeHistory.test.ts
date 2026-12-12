@@ -95,6 +95,35 @@ describe("a native history page", () => {
       }),
   );
 
+  it.effect("uses the launch HOME, rejects another Claude session, and refuses a symlink", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tempStateDir;
+      const spec = { ...session(cwd), env: { HOME: cwd } };
+      const path = claudeTranscriptPath(
+        { CLAUDE_CONFIG_DIR: NodePath.join(cwd, ".claude") },
+        cwd,
+        spec.sessionRef,
+      );
+      NodeFS.mkdirSync(NodePath.dirname(path), { recursive: true });
+      const entry = {
+        type: "user",
+        message: { role: "user", content: "Typed" },
+        uuid: "a",
+        parentUuid: null,
+        timestamp: time,
+        sessionId: spec.sessionRef,
+      };
+      NodeFS.writeFileSync(path, lines([entry]));
+      expect(visible(yield* CLAUDE_HARNESS.history!(spec))).toEqual(["Typed"]);
+      NodeFS.writeFileSync(path, lines([{ ...entry, sessionId: "other" }]));
+      expect(yield* CLAUDE_HARNESS.history!(spec)).toEqual(absent);
+      NodeFS.renameSync(path, `${path}.old`);
+      NodeFS.writeFileSync(`${path}.old`, lines([entry]));
+      NodeFS.symlinkSync(`${path}.old`, path);
+      expect(yield* CLAUDE_HARNESS.history!(spec)).toEqual(absent);
+    }),
+  );
+
   it.effect("follows pi parentId across pages even as the active session grows", () =>
     Effect.gen(function* () {
       const cwd = yield* tempStateDir;
@@ -115,13 +144,18 @@ describe("a native history page", () => {
             text('<regent-role name="test">\nprivate\n</regent-role>\n\nTUI prompt'),
           ]),
           entry("rewound", "first", "assistant", [text("discarded")]),
+          entry("skill", "first", "user", [
+            text(
+              '<skill name="check" location="private">\nprivate instructions\n</skill>\n\ncheck this',
+            ),
+          ]),
           {
             type: "custom_message",
             customType: "regent",
             content: "delivered",
             details: { deliveryId: "d" },
             id: "custom",
-            parentId: "first",
+            parentId: "skill",
             timestamp: time,
           },
           {
@@ -150,7 +184,13 @@ describe("a native history page", () => {
       expect(first.before).not.toContain(cwd);
       NodeFS.appendFileSync(spec.sessionRef, lines([entry("last", "r63", "user", "New")]));
       const older = yield* PI_HARNESS.history!(spec, first.before);
-      expect(visible(older)).toEqual(["TUI prompt", "Context compacted", "Before read", "read"]);
+      expect(visible(older)).toEqual([
+        "TUI prompt",
+        "/skill:check check this",
+        "Context compacted",
+        "Before read",
+        "read",
+      ]);
       expect(older.before).toBeUndefined();
       expect(older.warning).toBeUndefined();
       const latest = yield* PI_HARNESS.history!(spec);

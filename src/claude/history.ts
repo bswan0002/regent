@@ -56,7 +56,12 @@ export const readHistory = (
   transcriptPath: typeof claudeTranscriptPath,
 ) => {
   if (!idOf(spec.sessionRef)) throw new Error("Invalid session");
-  return jsonlPage(transcriptPath(spec.env, spec.cwd, spec.sessionRef), before, {
+  // HOME can differ between the Daemon and a role's launch.
+  const env =
+    spec.env.HOME && !spec.env.CLAUDE_CONFIG_DIR
+      ? { ...spec.env, CLAUDE_CONFIG_DIR: `${spec.env.HOME}/.claude` }
+      : spec.env;
+  return jsonlPage(transcriptPath(env, spec.cwd, spec.sessionRef), before, {
     entry: (row) => {
       const id = idOf(row.uuid);
       if (!id || row.isSidechain === true || row.parent_tool_use_id != null) return undefined;

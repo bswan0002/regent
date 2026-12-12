@@ -15,6 +15,19 @@ import {
 } from "../harness/historyPage.ts";
 import { jsonlPage } from "../harness/jsonlHistory.ts";
 
+// pi 1.10 agent-session.js expands /skill:name to a user message containing
+// the skill's local path and entire file. Keep the invocation and arguments.
+const userText = (content: unknown) => {
+  const text = promptText(contentText(content));
+  if (!text.startsWith("<skill ")) return text;
+  const name = idOf(/^<skill name="([^"]+)" location="/.exec(text)?.[1]);
+  const close = "\n</skill>";
+  const end = text.lastIndexOf(close);
+  if (!name || end === -1) return "";
+  const args = text.slice(end + close.length).trim();
+  return args ? `/skill:${name} ${args}` : `/skill:${name}`;
+};
+
 const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
   const at = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN;
   if (row.type === "compaction") return [{ id, at, ...compacted }];
@@ -31,7 +44,7 @@ const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
       .map((block) => (block === first ? { ...block, text: contentText(message.content) } : block));
   }
   if (message?.role !== "user") return [];
-  return [{ id, at, kind: "user", text: promptText(contentText(message.content)) }];
+  return [{ id, at, kind: "user", text: userText(message.content) }];
 };
 
 export const readHistory = (spec: TranscriptSpec, before?: string) =>
