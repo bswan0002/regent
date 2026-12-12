@@ -661,7 +661,8 @@ export const threadLaunchSettings = (
 
 /**
  * The block a Thread's first delivered prompt opens with, carrying its role's standing
- * instructions (#44, story 87). In the first Message, not Claude's `--append-system-prompt`,
+ * instructions (#44, story 87), or a turn the user typed first takes from the harness's hook
+ * (`Inbox.joinPrompt`, #842). In the first Message, not Claude's `--append-system-prompt`,
  * which is fixed at birth and absent from an attached TUI's resume.
  */
 const roleBlock = (role: string, instructions: string): string =>

@@ -25,7 +25,7 @@ The file name is the role's name. The fields in this example do the following:
 - `permission_mode = "manual"` makes the reviewer ask for an [approval](../reference/glossary.md#approval) before it edits a file or runs a command.
 - `isolation = "shared"` runs it in its [parent](../reference/glossary.md#parent)'s workspace, so it sees the change it reviews.
 - `overridable = ["model"]` lets an agent that [creates](../reference/glossary.md#create) a Thread from it pick a cheaper or stronger model. It can't change anything else.
-- `instructions` reach the Thread ahead of its first Message.
+- `instructions` reach the Thread with its first prompt, whether that is a [Message](../reference/glossary.md#message) or one you type in its TUI.
 
 [Config files](../reference/config.md#roles-name-toml) gives what each field falls back to when you leave it out.
 

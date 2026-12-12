@@ -232,6 +232,11 @@ export const TurnEndedEvent = eventDefinition("turn.ended", {
 export const TurnOriginCorrected = eventDefinition("turn.origin-corrected", {
   payload: Schema.Struct({ turnId: Schema.String, origin: TurnOrigin }),
 });
+/**
+ * A turn regent did not deliver took the role's instructions (`Inbox.joinPrompt`, #842).
+ * `roleDue` reads it; nothing projects it.
+ */
+export const RoleGiven = eventDefinition("role.given", { payload: Schema.Struct({}) });
 /** The user stopped the Thread's turn: its inbox waits until they next speak to it (amendment 11). */
 export const InboxHeld = eventDefinition("inbox.held", {
   /** Absent: the user stopped it. */
@@ -386,13 +391,19 @@ export const make = (sql: SqlClient.SqlClient) => {
 
   const threadById = (threadId: string) => Row.readThread(sql, threadId);
 
-  /** Whether any Message has reached the Thread yet: until one has, its role block is still due. */
-  const anyDelivered = (threadId: string) =>
+  /**
+   * Whether the Thread's role block is still due: until a Message has reached it, which the block
+   * opened, or a turn regent did not deliver took the block (#842).
+   */
+  const roleDue = (threadId: string) =>
     sql`
-      SELECT 1 FROM messages WHERE thread_id = ${threadId} AND status = 'delivered' LIMIT 1
-    `.pipe(Effect.map((rows) => rows.length > 0));
+      SELECT 1 FROM messages WHERE thread_id = ${threadId} AND status = 'delivered'
+      UNION ALL
+      SELECT 1 FROM events WHERE thread_id = ${threadId} AND event_type = ${RoleGiven.name}
+      LIMIT 1
+    `.pipe(Effect.map((rows) => rows.length === 0));
 
-  return { readModel, threadById, anyDelivered };
+  return { readModel, threadById, roleDue };
 };
 
 export type Decisions = ReturnType<typeof make>;

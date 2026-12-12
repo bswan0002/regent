@@ -323,6 +323,97 @@ describe("a pi Thread", () => {
   );
 });
 
+/** Instructions written over several lines, as a role file's multiline string gives them. */
+const LEAD_ROLE = `instructions = """\nLead the project.\n\nDelegate each ticket.\n"""\n`;
+const LEAD_BLOCK =
+  '<regent-role name="lead">\nLead the project.\n\nDelegate each ticket.\n</regent-role>';
+const blocksIn = (prompts: ReadonlyArray<string>) =>
+  prompts.join("\n").split("<regent-role ").length - 1;
+
+describe("a Thread born attached, whose first turn the user types (#842)", () => {
+  const piBornAttached = Effect.gen(function* () {
+    const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
+    const human = fixture.world.verbs.human;
+    const { thread } = yield* human.create({ where: { project: "alpha" }, role: "lead" });
+    const { pi } = yield* fixture.attachRunning(thread.id);
+    return { human, thread, pi };
+  });
+
+  it.effect("pi: gets its role's instructions in that turn, and only once", () =>
+    Effect.gen(function* () {
+      const { human, thread, pi } = yield* piBornAttached;
+      expect(pi.sent).toHaveLength(0);
+
+      yield* pi.humanTypes;
+      expect(pi.sent).toHaveLength(1);
+      expect(pi.sent[0]).toMatchObject({
+        content: LEAD_BLOCK,
+        deliverAs: "nextTurn",
+        triggerTurn: false,
+      });
+      yield* pi.settles();
+
+      // Neither the next typed turn nor the first Message regent delivers repeats them.
+      yield* pi.humanTypes;
+      yield* pi.settles();
+      expect(pi.sent).toHaveLength(1);
+      yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+      yield* pi.received(2);
+      expect(pi.sent[1]!.content).toContain("Take ticket 7.");
+      expect(pi.sent[1]!.content).not.toContain("<regent-role");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("pi: gets them once when a Message regent delivers starts its first turn", () =>
+    Effect.gen(function* () {
+      const { human, thread, pi } = yield* piBornAttached;
+      yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+      yield* pi.received(1);
+      expect(pi.sent[0]!.content).toContain(LEAD_BLOCK);
+      yield* pi.runsDelivery(pi.sent[0]!.deliveryId);
+      yield* pi.settles();
+      yield* pi.humanTypes;
+      expect(blocksIn(pi.sent.map((sent) => sent.content))).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("pi: gets them in a turn typed while a Message pushed to pi is still unread", () =>
+    Effect.gen(function* () {
+      const { human, thread, pi } = yield* piBornAttached;
+      yield* human.send({ to: { ref: thread.id }, body: "Take ticket 7." });
+      yield* pi.received(1);
+      yield* pi.humanTypes;
+      expect(pi.sent).toHaveLength(2);
+      expect(pi.sent[1]).toMatchObject({ content: LEAD_BLOCK, deliverAs: "nextTurn" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("Claude: gets them from the UserPromptSubmit hook, and only once", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({ harness: "claude", roles: { lead: LEAD_ROLE } });
+      const { verbs, layout, regent } = fixture.world;
+      const { thread } = yield* verbs.human.create({ where: { project: "alpha" }, role: "lead" });
+      yield* verbs.human.attach({ thread: { ref: thread.id } });
+      yield* layout.opened(1);
+      const wrapper = fixture.wrapperFor(layout.opens[0]!.request);
+      yield* wrapper.ready();
+      yield* wrapper.started;
+      const sessionRef = (yield* regent.show(thread.id)).session.current as string;
+      const hooks = hooksOf({ sessionRef, spec: { env: wrapper.env } });
+
+      const printed = JSON.parse(yield* hooks.prompt("p1", "What is your role?")) as {
+        hookSpecificOutput: { hookEventName: string; additionalContext: string };
+      };
+      expect(printed.hookSpecificOutput).toEqual({
+        hookEventName: "UserPromptSubmit",
+        additionalContext: LEAD_BLOCK,
+      });
+      yield* hooks.stop("p1", "The lead.");
+      expect(yield* hooks.prompt("p2", "Again?")).toBe("");
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("a Codex Thread", () => {
   it.effect("opens its next prompt with the reminder after its driver reports compaction", () =>
     Effect.gen(function* () {
