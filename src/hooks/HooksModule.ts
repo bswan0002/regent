@@ -70,6 +70,11 @@ import { CommandRejected, query } from "../engine/Module.ts";
 import { newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { hookEnv } from "../env.ts";
+import {
+  lastStateChange,
+  PullRequestChange,
+  PullRequestStateChanged,
+} from "../pullRequests/stateChange.ts";
 import { RequestEnded, RequestOpened } from "../requests/requests.ts";
 import { ThreadArchived } from "../threads/archive.ts";
 import { ThreadCreated, ThreadSettled } from "../threads/ThreadsModule.ts";
@@ -129,6 +134,7 @@ const HookRunPayload = Schema.Struct({
   attention: Schema.optionalKey(Schema.Unknown),
   /** The attach whose TUI opened or closed: the Thread's own, or its parent's. */
   attach: Schema.optionalKey(HookAttach),
+  pullRequest: Schema.optionalKey(PullRequestChange),
 });
 type HookRunPayload = typeof HookRunPayload.Type;
 
@@ -212,7 +218,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     stored: StoredEvent,
     cause: Command,
     how: {
-      readonly data?: Pick<HookRunPayload, "requestId" | "attention" | "attach">;
+      readonly data?: Pick<HookRunPayload, "requestId" | "attention" | "attach" | "pullRequest">;
       readonly maxDepth?: number;
       /** The hook the event's causation runs back to, when not the command's own sender. */
       readonly hook?: HookPrincipal | undefined;
@@ -289,7 +295,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
   const payloadOf = Effect.fn("HooksModule.payloadOf")(function* (
     run: Pick<
       HookRunPayload,
-      "event" | "name" | "threadId" | "depth" | "requestId" | "attention" | "attach"
+      "event" | "name" | "threadId" | "depth" | "requestId" | "attention" | "attach" | "pullRequest"
     >,
   ) {
     const thread = run.threadId === null ? null : yield* show(run.threadId);
@@ -301,6 +307,7 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         : { request: yield* ask("request.get", { requestId: run.requestId }) };
     const attention = run.attention === undefined ? {} : { attention: run.attention };
     const attach = run.attach === undefined ? {} : { attach: run.attach };
+    const pullRequest = run.pullRequest === undefined ? {} : { pullRequest: run.pullRequest };
     return {
       payload: {
         version: 1,
@@ -311,13 +318,14 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         ...request,
         ...attention,
         ...attach,
+        ...pullRequest,
         depth: run.depth,
       },
       cwd: cwdOf(thread),
     };
   });
 
-  /** The data `event` would carry for the Thread now: its latest such Request or attention item. */
+  /** The data `event` would carry for the Thread now: its latest Request, item, or the like. */
   const testData = Effect.fn("HooksModule.testData")(function* (
     event: Config.HookEvent,
     threadId: string,
@@ -348,6 +356,15 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
         });
       }
       return { requestId };
+    }
+    if (event === "post-pr-change") {
+      const pullRequest = yield* lastStateChange(sql, threadId);
+      if (pullRequest === undefined) {
+        return yield* new CommandRejected({
+          reason: `${label} has had no pull request change, so post-pr-change has nothing to show. Test it once its workspace's branch has a pull request.`,
+        });
+      }
+      return { pullRequest };
     }
     if (event === "post-attention") {
       const rows = yield* sql<AttentionRow>`
@@ -565,6 +582,13 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
             data: { requestId },
             byHuman: endedBy === "human",
           });
+        }),
+      ),
+      // The sweep or a turn's end found it, so nobody caused it: the hook is capped at the mode of
+      // the Thread that owns the workspace.
+      reaction(PullRequestStateChanged, (event, cause) =>
+        hooksFor("post-pr-change", event.payload.threadId, event, cause, {
+          data: { pullRequest: event.payload.pullRequest },
         }),
       ),
       reaction(

@@ -17,11 +17,11 @@ regent hooks <subcommand> [flags]
 
 ## Subcommands
 
-- [`regent hooks test`](#regent-hooks-test): Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-start uses the last Request the Thread was sent, post-request-end the last it served to its end, and post-attention its last attention item.
+- [`regent hooks test`](#regent-hooks-test): Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-start uses the last Request the Thread was sent, post-request-end the last it served to its end, post-pr-change the last change in its pull request, and post-attention its last attention item.
 
 ## regent hooks test
 
-Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-start uses the last Request the Thread was sent, post-request-end the last it served to its end, and post-attention its last attention item.
+Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-start uses the last Request the Thread was sent, post-request-end the last it served to its end, post-pr-change the last change in its pull request, and post-attention its last attention item.
 
 ```sh
 regent hooks test [flags] <event> <thread>

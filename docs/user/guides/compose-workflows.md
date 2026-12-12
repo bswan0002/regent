@@ -36,7 +36,19 @@ The reviewer role runs on Codex and opens with the minimized float layout. It wo
 
 <<< @/examples/roles/reviewer.toml
 
-Its four hooks run one script, which makes the reviewer follow its parent:
+### Start the reviewer from a hook
+
+The skill is a step the implementor can skip. A [role](../reference/glossary.md#role)'s `post-pr-change` hook starts the reviewer instead, once, when the pull request opens or a draft is marked ready. The implementor needs its own [workspace](../reference/glossary.md#workspace), so this one is `isolated`. Copy `docs/user/examples/roles/worker.toml` to `~/.config/regent/roles/`, and leave out the skill:
+
+<<< @/examples/roles/worker.toml
+
+<<< @/examples/hooks/review-pr.sh{sh}
+
+The script names the worker as the reviewer's parent, so the [Reply](../reference/glossary.md#reply) wakes the worker. Regent looks for the pull request when the worker's turn ends. The worker ends it with `regent_wait` watching the checks, which holds the worker's own Reply while the reviewer starts, and the open review holds it from then on. A worker that ends its turn with nothing pending sends its Reply first, and the review wakes it afterwards.
+
+### Follow the implementor
+
+The reviewer role's four hooks run one script, which makes the reviewer follow its parent:
 
 <<< @/examples/hooks/follow-parent.sh{sh}
 

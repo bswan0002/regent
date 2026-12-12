@@ -17,6 +17,17 @@ A Thread's first turn now runs Headless (ADR-0007's #208 amendment), not in a hi
 
 `post-request-start` runs as a Request opens, for the Thread it is sent to. It is a `post-` Hook on the Thread's Hook queue, so the turn never waits for it. Its first use is a Request's summary. t3code calls a configured model for short text such as Thread titles (`apps/server/src/textGeneration/`). regent names no model and has no summary setting: it has a field on the Request, `regent summarize` to set it, and this event, and Ben's script calls the model he picks. A question's Hook is capped at the mode of the Thread that asks, whose event it is.
 
+## Amendment: a pull request's change (ticket #828)
+
+`post-pr-change` runs when the pull request on the branch of a Thread's isolated workspace is found or changes state, for the Thread that owns the workspace. Its input has the pull request with its base branch and its `previousState`. Its first use is a reviewer that starts when a worker opens a pull request.
+
+- **It is a fact, not a workflow.** ADR-0013 keeps a reviewer fired after a pull request in the user's skill. The Daemon already follows each branch's pull request for the Fleet's badges (ADR-0022), and the event exposes what it knows. The script decides what a change means: regent starts no reviewer and has no word for a review.
+- **One event, not one per state.** `post-request-end` runs for a Reply, a failure, and a cancel alike, and its script reads the state. This one does the same, so "archive the worker when its pull request merges" needs no second event. Worktrunk has an event per operation, but none for a pull request, and t3code's pull request watch is a built-in wake with no user hook.
+- **Drafts are a state.** A draft runs the Hook as `draft`, and marking it ready runs it again as `open` after `draft`. The script chooses.
+- **Once per change.** The change is recorded in the transaction that records the read, against the state the Thread's last record of that pull request gives. Two reads of one change, a restart, and a pull request lost sight of and found again unchanged record nothing. The Hook itself runs at least once, as every `post-` Hook does.
+- **Latency is the badge's.** A turn's end finds the pull request; a tool call finds nothing, as ADR-0022 decided. That is soon enough for a reviewer: a worker that waits on CI does so through `regent_wait`, which ends its turn and holds its Reply while the Hook starts the review. `regent pr refresh` asks for a look mid-turn, but only queues it, so a Reply cannot rely on it.
+- **The cap is the owner's mode.** A read has no one who asked for it, so a Thread the Hook creates is no broader than the workspace's owner.
+
 ## Considered Options
 
 - **Built-in Following and `on_detach` Role fields** (the first form of spec #156, and an ADR-0014 now deleted): dropped. They covered two policies and only those two. Hooks cover both plus `notify_command`, which becomes `post-attention`, and workflows nobody has named yet. The built-in's advantage, birth in the visible TUI, is kept by `pre-start`.

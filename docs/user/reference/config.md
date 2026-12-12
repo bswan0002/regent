@@ -40,20 +40,21 @@ wake_budget = 10
 
 A [hook](../concepts/hooks.md) is a command Regent runs when something happens to a Thread. A `[hooks]` table here runs for every Thread; a project file and a role can have one too (see [Where hooks come from](#where-hooks-come-from)). Each key is an event:
 
-| Event                | Runs                                                    | Extra field in the input |
-| -------------------- | ------------------------------------------------------- | ------------------------ |
-| `pre-start`          | before a new Thread's first turn, which waits for it    | none                     |
-| `post-create`        | after a Thread is created                               | none                     |
-| `post-archive`       | after a Thread is archived                              | none                     |
-| `post-settle`        | after a Thread is settled                               | none                     |
-| `post-unsettle`      | after a settled Thread is back in play                  | none                     |
-| `post-request-start` | after a Request is sent to the Thread                   | `request`                |
-| `post-request-end`   | after a Request the Thread serves ends                  | `request`                |
-| `post-attention`     | after an attention item opens, for its Thread if any    | `attention`, `request`   |
-| `post-attach`        | after the Thread's TUI starts                           | `attach`                 |
-| `post-detach`        | after the Thread's TUI closes, and it is headless again | `attach`                 |
-| `post-parent-attach` | after its parent's TUI starts, for each of its children | `attach` (the parent's)  |
-| `post-parent-detach` | after its parent's TUI closes, for each of its children | `attach` (the parent's)  |
+| Event                | Runs                                                                                        | Extra field in the input |
+| -------------------- | ------------------------------------------------------------------------------------------- | ------------------------ |
+| `pre-start`          | before a new Thread's first turn, which waits for it                                        | none                     |
+| `post-create`        | after a Thread is created                                                                   | none                     |
+| `post-archive`       | after a Thread is archived                                                                  | none                     |
+| `post-settle`        | after a Thread is settled                                                                   | none                     |
+| `post-unsettle`      | after a settled Thread is back in play                                                      | none                     |
+| `post-request-start` | after a Request is sent to the Thread                                                       | `request`                |
+| `post-request-end`   | after a Request the Thread serves ends                                                      | `request`                |
+| `post-pr-change`     | after a pull request is found on the branch of the Thread's own workspace, or changes state | `pullRequest`            |
+| `post-attention`     | after an attention item opens, for its Thread if any                                        | `attention`, `request`   |
+| `post-attach`        | after the Thread's TUI starts                                                               | `attach`                 |
+| `post-detach`        | after the Thread's TUI closes, and it is headless again                                     | `attach`                 |
+| `post-parent-attach` | after its parent's TUI starts, for each of its children                                     | `attach` (the parent's)  |
+| `post-parent-detach` | after its parent's TUI closes, for each of its children                                     | `attach` (the parent's)  |
 
 Each event takes an array of arguments, a script path (absolute, `~/`, or relative to the config directory), or a table of named commands, which run in order:
 
@@ -88,12 +89,15 @@ A [hook](glossary.md#hook) reads one line of JSON on stdin, and runs in the Thre
 | `request`          | The Request, as `regent requests <id> --json` gives it. For `post-request-start` and `post-request-end`, and for `post-attention` when the item is about a Request                                                                                                                                                                                                                |
 | `attention`        | The item, as `regent inbox --json` lists its `item`                                                                                                                                                                                                                                                                                                                               |
 | `attach`           | Who asked (`requestedBy`), the block it was asked from (`origin`), and the TUI's block (`block`). After a [detach](glossary.md#detach), `detachedBy` is who asked to close the TUI, with `regent detach` or `regent archive`, `daemon` when a workspace that couldn't be made archived the Thread or Rex reported the TUI's block closed, or `null` when the TUI closed by itself |
+| `pullRequest`      | The pull request: its `repo`, `number`, `url`, `title`, `state` (`open`, `draft`, `merged`, or `closed`), `headBranch`, and `baseBranch`, and its `previousState`, or `null` when Regent first sees it on the branch                                                                                                                                                              |
 | `depth`            | How many hooks led to this event                                                                                                                                                                                                                                                                                                                                                  |
 
 What to expect, beyond what [hooks](../concepts/hooks.md) explains:
 
 - A `post-` hook runs after its event, in the background. Hooks for one Thread run one at a time, in event order. Regent stops a `post-` hook that runs longer than 60 seconds.
 - `post-request-start` runs as the Request is sent, and the Thread's turn doesn't wait for it. The `request` holds the whole `task`, and its `summary`, or `null` without one. A [question](glossary.md#question) another Thread asks it counts: its `kind` is `question`.
+- `post-pr-change` runs for each change of state, so a script checks `state` and `previousState` for the one it wants: a pull request opened ready for review is `open` after `null`, and a draft marked ready is `open` after `draft`. It runs for the Thread that owns the [workspace](glossary.md#workspace), whichever Thread there opened the pull request, and never for a Thread in a shared one. One that was already open on the branch when the Thread was created counts as found. One already merged or closed then doesn't.
+- Regent looks for a pull request when a turn in the workspace ends, and otherwise only now and then, so one opened mid-turn can go unseen until the turn ends. `regent pr refresh <thread>` asks for a look now, and returns before it is done. Regent doesn't keep checking a [settled](glossary.md#settled) Thread's pull request, so its merge can go unreported until the Thread is back in play or you run `regent pr refresh`.
 - `pre-start` runs once for each new Thread, in its workspace once it is made. The Thread's first turn, and any [attach](glossary.md#attach) of it, waits for it, for up to 30 seconds. If it fails or times out, the Thread starts anyway.
 - A hook that fails, times out, or names a script that doesn't exist raises one attention item for that hook and Thread. It clears when the hook next succeeds there, or when the [daemon](glossary.md#daemon) restarts. `post-attention` runs for that item too.
 - Besides [approvals](glossary.md#approval), questions, and Wake budgets, a hook can't change a Thread's settings or remove a workspace. `regent inbox` run by a hook leaves your Messages unread.

@@ -11,6 +11,7 @@ Each hook names the event it runs on:
 - **`post-attach`** and **`post-detach`** run after the Thread's TUI opens or closes.
 - **`post-parent-attach`** and **`post-parent-detach`** run for each [child](../reference/glossary.md#child) when its [parent](../reference/glossary.md#parent)'s TUI opens or closes.
 - **`post-request-start`** and **`post-request-end`** run after a [Request](../reference/glossary.md#request) is sent to the Thread, or ends.
+- **`post-pr-change`** runs after a pull request on the Thread's branch is found, or changes state.
 - **`post-attention`** runs after an [attention item](../reference/glossary.md#attention-item) opens.
 - **`pre-start`** runs before a new Thread's first turn, which waits for it. It can't stop the Thread. If it [attaches](../reference/glossary.md#attach) the Thread, the first turn runs in that TUI.
 
@@ -36,7 +37,7 @@ A hook can run twice for one event if the [daemon](../reference/glossary.md#daem
 
 ## Settle a worker when it replies
 
-A `post-request-end` hook in a worker's role can run `regent settle --if-idle` once the worker replies, as [Compose workflows](../guides/compose-workflows.md#_6-work-in-another-project) shows. A follow-up Message brings it back.
+A worker's `post-request-end` hook can run `regent settle --if-idle`, as [Compose workflows](../guides/compose-workflows.md#_6-work-in-another-project) shows.
 
 ## When hooks fail or loop
 
