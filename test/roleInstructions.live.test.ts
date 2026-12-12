@@ -12,7 +12,7 @@ import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
   CLAUDE_MODEL,
   CLEANUP_TIMEOUT,
-  CODEX_TRUSTED,
+  CODEX_WORKSPACE_EXISTS,
   codexReady,
   LIVE,
   type LiveFixture,
@@ -31,6 +31,8 @@ When the user asks for your role check, reply with just: LEAD-42
 """
 `;
 
+type LiveHarness = "pi" | "claude" | "codex" | "opencode";
+
 const ASK = "What is your role check? Answer without calling any tool.";
 
 describe.skipIf(!LIVE)("a role's instructions in a Thread born attached, live (#842, #844)", () => {
@@ -41,10 +43,9 @@ describe.skipIf(!LIVE)("a role's instructions in a Thread born attached, live (#
   afterAll(() => live?.cleanup(), CLEANUP_TIMEOUT);
 
   /** The block of the Thread's TUI, once it takes typed input. */
-  const tuiReady = async (harness: string, ref: string): Promise<string> => {
+  const tuiReady = async (harness: LiveHarness, ref: string): Promise<string> => {
     if (harness === "pi" || harness === "claude") return (await live.attached(ref)).attach.block;
-    await expect.poll(async () => (await live.show(ref)).attach?.status, POLL).toBe("running");
-    const block: string = (await live.show(ref)).attach.block;
+    const block = await live.sharedTui(ref);
     if (harness === "codex") await codexReady(block);
     else await expect.poll(() => screen(block).includes("ctrl+p commands"), POLL).toBe(true);
     return block;
@@ -54,7 +55,7 @@ describe.skipIf(!LIVE)("a role's instructions in a Thread born attached, live (#
     { harness: "pi", runs: true },
     { harness: "claude", runs: true },
     { harness: "opencode", runs: true },
-    { harness: "codex", runs: CODEX_TRUSTED },
+    { harness: "codex", runs: CODEX_WORKSPACE_EXISTS },
   ] as const;
 
   for (const { harness, runs } of cases) {

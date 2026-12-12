@@ -69,7 +69,11 @@ export const contextReminder = Effect.fn("requests.contextReminder")(function* (
   if (thread === undefined) return undefined;
   const served = yield* servedRequests(sql, input.threadId);
   const outgoing = yield* openOutgoing(sql, input.threadId);
-  const role = threadRoleBlock(roles, thread);
+  // A replacement session that holds the role in its own instructions starts with it (#844).
+  const role =
+    input.kind === "reseed" && harnesses.get(thread.harness)?.roleInstructions === "session"
+      ? undefined
+      : threadRoleBlock(roles, thread);
   if (role === undefined && served.length === 0 && outgoing.length === 0) return undefined;
 
   const ids = [...served.map((r) => r.requester), ...outgoing.map((r) => r.responder)].filter(

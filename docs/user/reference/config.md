@@ -190,7 +190,7 @@ The `[launch]` table passes extra settings to the harness:
 | `args` | none    | Extra command-line flags. Regent refuses a flag it sets itself, and a positional argument                                                                                            |
 | `env`  | none    | Extra environment variables, over the daemon's. A `PATH` goes before the daemon's, which is your login shell's, instead of replacing it. Names that start with `REGENT_` are refused |
 
-A Thread reads `env` and `instructions` from its role as you last saved it, so an edit reaches the role's existing Threads: `env` at their next launch, headless or attached, and `instructions` the next time Regent sends them. A Thread keeps the `args` it was created with.
+A Thread reads `env` and `instructions` from its role as you last saved it, so an edit reaches the role's existing Threads: `env` at their next launch, headless or attached, and `instructions` the next time Regent sends them. On Codex and OpenCode, that is each time the harness process starts. A Thread keeps the `args` it was created with.
 
 A `[hooks]` table adds [hooks](#hooks) for Threads started from this role.
 

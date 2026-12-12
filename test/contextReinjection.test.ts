@@ -482,6 +482,34 @@ describe("a Codex Thread", () => {
 });
 
 describe("a re-seeded lost session", () => {
+  it.effect("on Codex, has its role in the new session's instructions alone (#844)", () =>
+    Effect.gen(function* () {
+      const { world } = yield* setupCreate({ roles: { lead: LEAD_ROLE } });
+      const { human } = world.verbs;
+      const { thread } = yield* human.create({
+        where: { project: "alpha" },
+        role: "lead",
+        task: "Rename the module.",
+        overrides: { harness: "codex", model: "gpt-6-luna", effort: "low" },
+      });
+      const first = yield* world.processOf(world.codex, thread.id);
+      yield* piTurn(first, "Halfway.", "interrupted");
+      yield* first.exit(0);
+      yield* first.released;
+      yield* world.drain();
+      world.codex.loseSession(first.sessionRef);
+
+      yield* human.send({ to: { ref: thread.id }, body: "Carry on." });
+      yield* world.drain();
+      const second = world.codex.latest;
+      expect(second).not.toBe(first);
+      expect(second.spec.roleInstructions).toBe(LEAD_BLOCK);
+      expect(second.prompts[0]).toContain("could not be resumed");
+      expect(second.prompts[0]).toContain("Carry on.");
+      expect(second.prompts[0]).not.toContain("<regent-role");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("opens with the reminder, the whole task included, after the Thread's record", () =>
     Effect.gen(function* () {
       const fixture = yield* setupCreate();

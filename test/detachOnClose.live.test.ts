@@ -21,7 +21,7 @@ import { afterAll, beforeAll, describe, expect, it } from "@effect/vitest";
 import {
   CLAUDE_MODEL,
   CLEANUP_TIMEOUT,
-  CODEX_TRUSTED,
+  CODEX_WORKSPACE_EXISTS,
   codexReady,
   LIVE,
   type LiveFixture,
@@ -90,8 +90,7 @@ describe.skipIf(!LIVE)("closing an attached TUI's tab in the Rex app, live", () 
     const created = await live.regent("create", "--project", harness, "--attach");
     const ref = `${harness}:${created.thread.name}`;
     if (harness !== "codex") return { ref, block: (await live.attached(ref)).attach.block };
-    await expect.poll(async () => (await live.show(ref)).attach?.status, POLL).toBe("running");
-    const block: string = (await live.show(ref)).attach.block;
+    const block = await live.sharedTui(ref);
     await codexReady(block);
     return { ref, block };
   };
@@ -99,7 +98,7 @@ describe.skipIf(!LIVE)("closing an attached TUI's tab in the Rex app, live", () 
   const cases = [
     { harness: "pi", runs: true },
     { harness: "claude", runs: true },
-    { harness: "codex", runs: CODEX_TRUSTED },
+    { harness: "codex", runs: CODEX_WORKSPACE_EXISTS },
   ] as const;
 
   for (const { harness, runs } of cases) {

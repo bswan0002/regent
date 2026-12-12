@@ -72,7 +72,7 @@ const CODEX_WORKSPACE =
   process.env["REGENT_LIVE_CODEX_WORKSPACE"] ??
   NodePath.join(NodeOS.homedir(), "Dev", ".regent-live-codex");
 /** Whether Codex's live TUI cases can run here. */
-export const CODEX_TRUSTED = NodeFS.existsSync(CODEX_WORKSPACE);
+export const CODEX_WORKSPACE_EXISTS = NodeFS.existsSync(CODEX_WORKSPACE);
 
 /** The user's default pi model, `provider/model`, from their pi settings. */
 export const piDefaultModel = (): string => {
@@ -300,7 +300,7 @@ export interface LiveFixture {
     },
     parent?: string,
   ) => string;
-  /** A Codex project named `name`, in the folder Codex trusts (`CODEX_TRUSTED`). */
+  /** A Codex project named `name`, in the folder Codex trusts (`CODEX_WORKSPACE_EXISTS`). */
   readonly codexProject: (name: string) => void;
   /**
    * Every variable of each process the fixture runs, and of the daemon they start:
@@ -367,6 +367,8 @@ export interface LiveFixture {
   readonly steerEarly: (ref: string, longTurn: (seconds: number) => string) => Promise<void>;
   /** Waits until the Thread's attached TUI has its live adapter. */
   readonly attached: (ref: string) => Promise<any>;
+  /** Waits until a TUI runs on the Thread's shared process (Codex, OpenCode); returns its block. */
+  readonly sharedTui: (ref: string) => Promise<string>;
   readonly cleanup: () => Promise<void>;
 }
 
@@ -721,6 +723,10 @@ export const makeLiveFixture = (label: string): LiveFixture => {
       const thread = await show(ref);
       expect(thread).toMatchObject({ mode: "attached", lease: { holder: "attached" } });
       return thread;
+    },
+    sharedTui: async (ref) => {
+      await expect.poll(async () => (await show(ref)).attach?.status, POLL).toBe("running");
+      return (await show(ref)).attach.block;
     },
     // Best effort, step by step: one failed step must not leave the rest undone.
     cleanup: async () => {
