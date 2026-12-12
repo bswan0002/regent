@@ -103,6 +103,7 @@ export interface FakeProcess {
   pendingWork: boolean;
   /** As pi with a prompt an extension consumes: a prompt starts no turn (`handled`). */
   handlesPrompts: boolean;
+  readonly delta: (textId: string, text: string) => Effect.Effect<void>;
   readonly activity: (
     activity: Extract<DriverEvent, { readonly type: "activity" }>["activity"],
   ) => Effect.Effect<void>;
@@ -407,6 +408,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
               promptRefs: promptRefs ?? [],
               ...(failure === undefined ? {} : { failure }),
             }),
+          delta: (textId, text) => emit({ type: "text-delta", textId, text }),
           activity: (activity) => emit({ type: "activity", activity }),
           changeSession: (ref) => emit({ type: "session-changed", sessionRef: ref }),
           reportModel: (model) => emit({ type: "model-reported", model }),

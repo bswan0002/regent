@@ -1,0 +1,203 @@
+/** Chat over the same socket and projections as the TUI, on a synthetic pi session. */
+import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
+import type { ChatEvent, Earlier } from "../src/chat/operations.ts";
+import { turnActivity } from "../src/chat/activity.ts";
+import type { NativeHistoryReader } from "../src/harness/history.ts";
+import { makeWorld } from "./world.ts";
+
+const setup = (history: NativeHistoryReader = () => Effect.succeed({ items: [] })) =>
+  Effect.gen(function* () {
+    const world = yield* makeWorld({
+      projects: { alpha: '[defaults]\nharness = "pi"\nmodel = "openai-codex/gpt-6.2-sol"\n' },
+      definitions: (builtIn) => builtIn.map((d) => ({ ...d, history })),
+    });
+    const { thread } = yield* world.verbs.human.create({ where: { project: "alpha" } });
+    yield* world.drain();
+    const follow = (earlier?: Earlier) =>
+      world.subscribe("thread.chat", {
+        threadId: thread.id,
+        ...(earlier ? { earlier } : {}),
+      });
+    const open = Effect.gen(function* () {
+      const events = yield* Queue.unbounded<ChatEvent>();
+      yield* follow().pipe(
+        Stream.runForEach((e) => Queue.offer(events, e)),
+        Effect.forkScoped,
+      );
+      return Queue.take(events);
+    });
+    return { ...world, thread, follow, open };
+  });
+
+describe("Chat on a Thread", () => {
+  it.effect("opens an idle Thread without starting or taking over a harness", () =>
+    Effect.gen(function* () {
+      const world = yield* setup();
+      const event = yield* world.open;
+      expect(yield* event).toMatchObject({ type: "recorded", items: [] });
+      expect(yield* event).toMatchObject({ type: "live", items: [] });
+      expect(yield* event).toMatchObject({ type: "native", items: [] });
+      yield* world.drain();
+      expect(world.pi.processes).toHaveLength(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "delivers recorded history and the retained turn before a cold native page, then catches up without a new token",
+    () =>
+      Effect.gen(function* () {
+        const cold = yield* Deferred.make<void>();
+        const world = yield* setup(() =>
+          Deferred.await(cold).pipe(
+            Effect.as({
+              items: [{ kind: "user", text: "Typed while attached", id: "attached", at: 1 }],
+            }),
+          ),
+        );
+        const proc = yield* world.wake(world.pi, world.thread.id, "Review this.");
+        yield* proc.startTurn;
+        yield* proc.delta("segment", "First ");
+        yield* proc.handled;
+        yield* world.drain();
+        const event = yield* world.open;
+        expect(yield* event).toMatchObject({
+          type: "recorded",
+          items: [{ kind: "message", text: "Review this.", author: "human" }],
+        });
+        expect(yield* event).toMatchObject({
+          type: "live",
+          items: [{ text: "First ", status: "streaming" }],
+        });
+        yield* proc.delta("segment", "draft");
+        yield* proc.activity({
+          kind: "tool-started",
+          tool: "read",
+          toolId: "call",
+          summary: "private input",
+        });
+        yield* proc.handled;
+        yield* world.drain();
+        yield* Deferred.succeed(cold, undefined);
+        expect(yield* event).toMatchObject({
+          type: "native",
+          items: [{ text: "Typed while attached" }],
+        });
+        const more = yield* event;
+        expect(more).toMatchObject({
+          type: "live",
+          items: [{ text: "First draft" }, { text: "read", status: "running" }],
+        });
+        expect(JSON.stringify(more)).not.toContain("private input");
+        yield* proc.activity({ kind: "tool-ended", tool: "read", toolId: "call", isError: false });
+        yield* proc.activity({ kind: "text", text: "Done", textId: "segment" });
+        yield* proc.endTurn("completed", "Done");
+        yield* proc.handled;
+        yield* world.drain();
+        const reopen = yield* world.open;
+        expect(yield* reopen).toMatchObject({
+          type: "recorded",
+          items: [{ text: "Review this." }, { text: "Done" }],
+        });
+        expect(yield* reopen).toMatchObject({
+          type: "live",
+          items: [{ text: "Done" }, { text: "read", status: "done" }],
+        });
+        expect(world.pi.processes).toHaveLength(1);
+        expect(proc.prompts).toHaveLength(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "pages through same-millisecond Messages, replies and a final without acknowledging any or replaying the seam",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* setup((_spec, before) =>
+          Effect.succeed(
+            before
+              ? { items: [{ id: "old", kind: "notice", text: "Context compacted", at: 0 }] }
+              : { items: [], before: "opaque" },
+          ),
+        );
+        const proc = yield* world.wake(world.pi, world.thread.id);
+        yield* proc.startTurn;
+        yield* proc.handled;
+        yield* world.drain();
+        const link = yield* world.linkOf(proc);
+        for (let index = 0; index < 41; index++) {
+          yield* link.send({ to: "human", body: "Note " + index });
+        }
+        yield* proc.endTurn("completed", "Result.");
+        yield* proc.handled;
+        yield* world.drain();
+        const next = yield* world.open;
+        const latest = yield* next;
+        if (latest.type !== "recorded" || !latest.before) throw new Error("missing recorded page");
+        expect(latest.items).toHaveLength(40);
+        expect(latest.items[0]?.text).toBe("Note 1");
+        expect(latest.items.every((i) => i.unread)).toBe(true);
+        yield* next;
+        const native = yield* next;
+        if (native.type !== "native" || !native.before) throw new Error("missing native page");
+        const earlier = { session: latest.session, recorded: latest.before, native: native.before };
+        const page = yield* world.follow(earlier).pipe(Stream.runCollect);
+        expect(page).toMatchObject([
+          {
+            type: "recorded",
+            items: [{ text: "Start." }, { text: "Result." }, { text: "Note 0" }],
+          },
+          { type: "native", items: [{ text: "Context compacted" }] },
+        ]);
+        expect(yield* yield* world.open).toEqual(latest);
+        const stale = yield* world
+          .follow({ ...earlier, session: "different" })
+          .pipe(Stream.runCollect, Effect.flip);
+        expect(stale.message).toContain("session changed");
+      }).pipe(Effect.scoped),
+  );
+});
+
+describe("volatile activity", () => {
+  it("retracts hidden text, pairs parallel tools and bounds the projection", () => {
+    const chat = turnActivity("codex", "session", "epoch");
+    chat.update({ type: "text-delta", textId: "one", text: "private" }, 0);
+    chat.update(
+      { type: "activity", activity: { kind: "text", textId: "one", text: "", hidden: true } },
+      1,
+    );
+    chat.update({ type: "text-delta", textId: "one", text: "private late delta" }, 2);
+    for (const toolId of ["first", "second"])
+      chat.update(
+        {
+          type: "activity",
+          activity: { kind: "tool-started", tool: "read", toolId, summary: "private" },
+        },
+        2,
+      );
+    chat.update(
+      {
+        type: "activity",
+        activity: { kind: "tool-ended", tool: "read", toolId: "first", isError: true },
+      },
+      3,
+    );
+    expect(chat.snapshot().items).toMatchObject([
+      { kind: "notice" },
+      { status: "failed" },
+      { status: "running" },
+    ]);
+    expect(JSON.stringify(chat.snapshot())).not.toContain("private");
+    for (let i = 0; i < 200; i++)
+      chat.update({ type: "activity", activity: { kind: "text", text: "👋".repeat(400) } }, i);
+    const tail = chat.snapshot();
+    expect(tail.clipped).toBe(true);
+    expect(tail.items.length).toBeLessThanOrEqual(64);
+    expect(tail.items.map((i) => i.text).join("").length).toBeLessThanOrEqual(32768);
+    chat.update({ type: "session-changed", sessionRef: "other" }, 300);
+    expect(chat.snapshot().session).not.toBe(tail.session);
+    expect(chat.snapshot().items).toEqual([]);
+  });
+});

@@ -39,6 +39,7 @@ import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import { turnActivity } from "../chat/activity.ts";
 import * as Config from "../config/Config.ts";
 import type { CommandOperation, PayloadOf } from "../engine/Operation.ts";
 import * as KeyedLock from "../engine/KeyedLock.ts";
@@ -154,6 +155,7 @@ interface Silence {
 }
 
 interface Live {
+  readonly chat: ReturnType<typeof turnActivity>;
   readonly threadId: string;
   readonly generation: string;
   readonly process: HeadlessProcess;
@@ -244,6 +246,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const readModel = ReadModel.make(sql);
   const lock = yield* KeyedLock.make<string>();
   const live = new Map<string, Live>();
+  const chatListeners = new Map<string, Set<() => void>>();
   const hubs = new Map<string, PubSub.PubSub<Activity>>();
 
   const hub = Effect.fn("Supervisor.hub")(function* (threadId: string) {
@@ -520,6 +523,9 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
 
   const onEvent = Effect.fn("Supervisor.onEvent")(function* (entry: Live, event: DriverEvent) {
     yield* applyEvent(entry, event);
+    if (entry.chat.update(event, yield* Clock.currentTimeMillis)) {
+      for (const notify of chatListeners.get(entry.threadId) ?? []) notify();
+    }
     yield* trackSilence(entry, event);
   });
 
@@ -601,10 +607,20 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         );
       case "text-delta":
         return;
-      case "activity":
-        yield* trackTool(entry, event.activity);
-        if (event.activity.kind === "tool-ended") yield* entry.interrupter.toolBoundary;
-        return yield* PubSub.publish(yield* hub(threadId), event.activity);
+      case "activity": {
+        const part = event.activity;
+        if (part.kind === "text" && part.hidden) return;
+        yield* trackTool(entry, part);
+        if (part.kind === "tool-ended") yield* entry.interrupter.toolBoundary;
+        // Peek receives complete blocks only. Transcript and stream ids belong to Chat.
+        const activity: Activity =
+          part.kind === "text"
+            ? { kind: part.kind, text: part.text }
+            : part.kind === "tool-started"
+              ? { kind: part.kind, tool: part.tool, summary: part.summary }
+              : { kind: part.kind, tool: part.tool, isError: part.isError };
+        return yield* PubSub.publish(yield* hub(threadId), activity);
+      }
     }
   });
 
@@ -704,6 +720,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       });
     }
     const entry: Live = {
+      chat: turnActivity(thread.harness, spawned.sessionRef, generation),
       threadId,
       generation,
       process: spawned,
@@ -1115,6 +1132,22 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           return entry === undefined ? Effect.void : stopEntry(entry);
         }),
       ),
+    /** Watch a Thread across process changes. Joining Chat never starts a process. */
+    onChatActivity: (threadId: string, notify: () => void) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const group = chatListeners.get(threadId) ?? new Set<() => void>();
+          group.add(notify);
+          chatListeners.set(threadId, group);
+          return group;
+        }),
+        (group) =>
+          Effect.sync(() => {
+            group.delete(notify);
+            if (group.size === 0) chatListeners.delete(threadId);
+          }),
+      ),
+    chatActivity: (threadId: string) => live.get(threadId)?.chat.snapshot(),
     /** Live tool and text activity for peek, from the moment of subscribing. */
     activity: (threadId: string) =>
       hub(threadId).pipe(Effect.flatMap(PubSub.subscribe), Effect.map(Stream.fromSubscription)),

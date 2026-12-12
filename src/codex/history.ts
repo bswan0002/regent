@@ -19,6 +19,8 @@ import {
 import { jsonlPage } from "../harness/jsonlHistory.ts";
 import { readDatabase, sqlitePage } from "../harness/sqliteHistory.ts";
 
+import { hiddenAgentMessage } from "./agentMessage.ts";
+
 const ITEMS = `
   SELECT rollout_ordinal AS position, created_at_ms AS at, turn_id, item_id,
     CASE WHEN octet_length(item_json) <= 262144 THEN item_json END AS body
@@ -46,9 +48,7 @@ const items = (
     case "agent_message":
     case "AgentMessage":
     case "agentMessage": {
-      const moderation = record(row.moderation);
-      const display = record(moderation?.display);
-      if (moderation?.moderated === true || (display !== undefined && display.mode !== "show")) {
+      if (hiddenAgentMessage(row)) {
         return [{ ...base, kind: "notice", text: "Assistant message unavailable" }];
       }
       return [

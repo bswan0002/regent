@@ -8,6 +8,7 @@ import * as Approvals from "../src/approvals/operations.ts";
 import * as Attach from "../src/attach/operations.ts";
 import * as Attention from "../src/attention/operations.ts";
 import type { CommandOperation, QueryOperation, StreamOperation } from "../src/engine/Operation.ts";
+import { ThreadChat } from "../src/chat/operations.ts";
 import * as Headless from "../src/headless/operations.ts";
 import * as Hooks from "../src/hooks/operations.ts";
 import * as Projects from "../src/projects/operations.ts";
@@ -44,6 +45,7 @@ const operations = [
   Headless.WakeBudgetReset,
   AdapterEvents.AdapterEventReport,
   Headless.ThreadPeek,
+  ThreadChat,
   Headless.DeliveriesStuck,
   Headless.DeliveriesSettleStuck,
   Hooks.HookList,

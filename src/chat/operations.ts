@@ -1,0 +1,65 @@
+/** Chat reads one Thread without acquiring its Lease. Only the Daemon knows its transcript path. */
+import * as Schema from "effect/Schema";
+import { streamOperation } from "../engine/Operation.ts";
+
+const Entry = Schema.Struct({
+  id: Schema.String,
+  at: Schema.Number,
+  kind: Schema.Literals(["user", "assistant", "tool", "notice", "message", "reply"]),
+  text: Schema.String,
+  author: Schema.optionalKey(Schema.String),
+  status: Schema.optionalKey(Schema.String),
+  /** Only a Message to the user can be marked read. */
+  unread: Schema.optionalKey(Schema.String),
+  /** Keys supplied by the harness for reconciling live and recorded activity. */
+  toolId: Schema.optionalKey(Schema.String),
+  nativeId: Schema.optionalKey(Schema.String),
+  turnId: Schema.optionalKey(Schema.String),
+  startedAt: Schema.optionalKey(Schema.Number),
+  deliveredAt: Schema.optionalKey(Schema.Number),
+});
+export type ChatEntry = typeof Entry.Type;
+
+const Position = Schema.Struct({ at: Schema.Int, source: Schema.Int, row: Schema.Int });
+export type Position = typeof Position.Type;
+
+/** Pages advance independently: a turn may contain hundreds of native tool calls. */
+const Earlier = Schema.Struct({
+  session: Schema.String,
+  recorded: Schema.optionalKey(Position),
+  native: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
+});
+export type Earlier = typeof Earlier.Type;
+
+const ChatEvent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("recorded"),
+    session: Schema.String,
+    items: Schema.Array(Entry),
+    before: Schema.optionalKey(Position),
+    previousSession: Schema.Boolean,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("native"),
+    session: Schema.String,
+    items: Schema.Array(Entry),
+    before: Schema.optionalKey(Schema.String),
+    warning: Schema.optionalKey(Schema.String),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("live"),
+    session: Schema.String,
+    items: Schema.Array(Entry),
+    clipped: Schema.Boolean,
+  }),
+]);
+export type ChatEvent = typeof ChatEvent.Type;
+export type LiveEvent = Extract<ChatEvent, { readonly type: "live" }>;
+export type RecordedEvent = Extract<ChatEvent, { readonly type: "recorded" }>;
+export type NativeEvent = Extract<ChatEvent, { readonly type: "native" }>;
+
+/** Without a cursor follows the tail. With one, ends after the requested pages. */
+export const ThreadChat = streamOperation("thread.chat", {
+  input: Schema.Struct({ threadId: Schema.String, earlier: Schema.optionalKey(Earlier) }),
+  event: ChatEvent,
+});

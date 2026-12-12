@@ -168,8 +168,12 @@ const testMachineHarnesses = (
         },
       }),
   }),
-  makeCodexHarness({ appServer: makeScriptedAppServers(codexHome).factory }),
-  makeOpenCodeHarness({ server: makeScriptedOpenCodeServers().factory }),
+  // The scripted servers have no native database. Never look in the developer’s home.
+  {
+    ...makeCodexHarness({ appServer: makeScriptedAppServers(codexHome).factory }),
+    history: undefined,
+  },
+  { ...makeOpenCodeHarness({ server: makeScriptedOpenCodeServers().factory }), history: undefined },
 ];
 
 let counter = 0;

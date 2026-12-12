@@ -1264,6 +1264,17 @@ const harnessSwap = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads ADD COLUMN seed_reminds INTEGER NOT NULL DEFAULT 0`;
 });
 
+/** The recent conversation and earlier pages, walked backwards by time and rowid. */
+const chatHistory = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`CREATE INDEX messages_by_time ON messages (thread_id, created_at)`;
+  yield* sql`CREATE INDEX human_messages_by_time ON human_messages (sender_thread_id, created_at)`;
+  yield* sql`
+    CREATE INDEX turns_by_end ON turns (thread_id, ended_at)
+    WHERE ended_at IS NOT NULL AND (length(final_text) > 0 OR status <> 'completed')
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1316,4 +1327,5 @@ export const migrations = {
   "49_request_awaits_attach": requestAwaitsAttach,
   "50_request_summary": requestSummary,
   "51_harness_swap": harnessSwap,
+  "52_chat_history": chatHistory,
 };

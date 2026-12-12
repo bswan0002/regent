@@ -156,6 +156,8 @@ import {
   expireApprovals,
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
+import { chatStream } from "../chat/feed.ts";
+import { ThreadChat } from "../chat/operations.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { isArchived, isLive, readThread, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT, PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
@@ -2722,6 +2724,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     },
     queries: { ...approvals.queries, ...attachedRecovery.queries },
     streams: {
+      [ThreadChat.name]: chatStream(sql, options, engine, supervisor),
       [THREAD_PEEK]: stream(ThreadPeek, ({ threadId }) =>
         Effect.gen(function* () {
           const thread = yield* threadById(threadId);
