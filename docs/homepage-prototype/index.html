@@ -1,15 +1,37 @@
 <!doctype html>
-<!-- Throwaway, Engraved: can fine linework frame a readable Rex workspace? -->
+<!-- Throwaway, Engraved: compare the same hero on paper and ink via ?theme=light or ?theme=dark. -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Regent — Coding agents, in conversation</title>
+    <script>
+      const systemDark = matchMedia("(prefers-color-scheme: dark)");
+      function applyTheme() {
+        const theme = new URLSearchParams(location.search).get("theme");
+        const dark = theme === "dark" || (theme !== "light" && systemDark.matches);
+        document.documentElement.dataset.theme = dark ? "dark" : "light";
+        document.querySelector("#theme")?.setAttribute("aria-pressed", dark);
+      }
+      applyTheme();
+      systemDark.addEventListener("change", applyTheme);
+      window.addEventListener("popstate", applyTheme);
+    </script>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="hero.css" />
     <script type="module">
       const $ = (selector) => document.querySelector(selector);
       const all = (selector) => [...document.querySelectorAll(selector)];
+      applyTheme();
+      $("#theme").onclick = () => {
+        const url = new URL(location.href);
+        url.searchParams.set(
+          "theme",
+          document.documentElement.dataset.theme === "dark" ? "light" : "dark",
+        );
+        history.replaceState(null, "", url);
+        applyTheme();
+      };
       const range = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
       const frames = [
         [
@@ -17,7 +39,7 @@
           "────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────",
           "  ◐ lead O #42 ◆                             lead      claude       │ check-api  ● working",
           "▌ ├ ● check-api  Check API compatibility     reviewer  codex     2m │ reviewer · codex",
-          "  └ ● check-tests  Check timezone coverage   reviewer  pi        2m │ headless",
+          "  └ ● check-tests  Check timezone coverage   reviewer  Pi        2m │ headless",
           "                                                                    │ Request  from lead · 2m",
           "                                                                    │ Check API compatibility",
           "────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────────",
@@ -322,13 +344,13 @@
         $("#workflow").textContent = prompt;
         $("#workflow").nextElementSibling.textContent = "Copy prompt";
       });
-      $("#tools").innerHTML = ["Claude Code", "pi", "Codex", "OpenCode"]
+      $("#tools").innerHTML = ["Claude Code", "Codex", "OpenCode", "Pi"]
         .map((name) => `<button aria-pressed="false">${name}</button>`)
         .join("");
       function personalize() {
         const tools = all("#tools [aria-pressed=true]").map((el) => el.textContent);
         $("#install").nextElementSibling.textContent = "Copy prompt";
-        const list = new Intl.ListFormat("en").format(tools);
+        const list = new Intl.ListFormat("en-GB").format(tools);
         $("#install").textContent =
           `Set up Regent for me. ${list ? "I use " + list + ". " : ""}Follow https://regent.benswanson.dev/get-started/install`;
       }
@@ -360,24 +382,30 @@
   </head>
   <body>
     <header id="top">
+      <button id="theme" aria-label="Dark mode" title="Toggle dark mode">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20">
+          <circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="1.5" />
+          <path fill="currentColor" d="M10 2a8 8 0 0 1 0 16Z" />
+        </svg>
+      </button>
       <div class="spread">
         <div class="intro">
           <h1>Regent</h1>
           <p class="definition">A programmable orchestration layer for coding agents.</p>
           <p>
-            Run Claude Code, pi, Codex and OpenCode as durable threads. Let them communicate,
+            Run Claude Code, Codex, OpenCode and Pi as durable threads. Let them communicate,
             delegate work and run in the background. Open any conversation in Rex whenever you need
             it.
           </p>
           <div class="actions">
-            <a class="primary" href="#setup">Set up Regent <span>↓</span></a
+            <a class="primary" href="#setup">Set up Regent</a
             ><a class="secondary" href="https://regent.benswanson.dev/concepts/threads-and-modes"
-              >Documentation <span>↗</span></a
+              >Documentation</a
             >
           </div>
           <div class="requirements">
-            <a href="https://www.superlogical.com/rex">Requires Rex ↗</a> and any one of
-            <div>Claude Code <span>✦</span> pi <span>✦</span> Codex <span>✦</span> OpenCode</div>
+            <a href="https://www.superlogical.com/rex">Requires Rex</a> and any one of
+            <div>Claude Code <span>✦</span> Codex <span>✦</span> OpenCode <span>✦</span> Pi</div>
           </div>
         </div>
         <div class="study">
@@ -430,20 +458,22 @@
                     <div class="pane">
                       <span><i class="tile cube" aria-hidden="true"></i>regent</span>
                     </div>
-                    <div class="scope">
-                      <span
-                        ><b>Regent</b><span class="projects"> · all projects</span
-                        ><span class="tabs"> <u>Fleet</u> Inbox</span></span
-                      >
-                    </div>
+                    <pre
+                      class="scope"
+                    ><span> <b>Regent</b> · all projects   <u>Fleet</u>  <span class="inactive">Inbox</span></span></pre>
                     <div>▾ <b>storefront</b> 2</div>
-                    <div class="thread">○ lead <b>◆</b></div>
-                    <button class="thread" data-worker="frontend">
-                      <strong>●</strong> frontend <b hidden>◆</b>
+                    <div class="thread">
+                      <span>○ lead <b>◆</b></span>
+                      <span class="role">lead</span><span>Claude Code</span>
+                    </div>
+                    <button class="thread" data-worker="frontend" aria-description="Worker, Codex">
+                      <span><strong>●</strong> frontend <b hidden>◆</b></span>
+                      <span class="role">worker</span><span>Codex</span>
                     </button>
                     <div>▾ <b>design-system</b> 1</div>
-                    <button class="thread" data-worker="components">
-                      <strong>●</strong> components <b hidden>◆</b>
+                    <button class="thread" data-worker="components" aria-description="Worker, Pi">
+                      <span><strong>●</strong> components <b hidden>◆</b></span>
+                      <span class="role">worker</span><span>Pi</span>
                     </button>
                     <div class="keys">
                       <span
@@ -480,7 +510,7 @@
                 </div>
                 <div class="conversation pi" id="components" aria-hidden="true">
                   <div class="pane">
-                    <span><i class="tile pixel" aria-hidden="true"></i>pi</span>Snapshot build<span
+                    <span><i class="tile pixel" aria-hidden="true"></i>Pi</span>Snapshot build<span
                       class="working"
                       aria-hidden="true"
                       ><i></i><i></i><i></i

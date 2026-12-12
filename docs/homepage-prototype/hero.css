@@ -1,9 +1,66 @@
 header {
+  position: relative;
+  color-scheme: light;
   --forest: #113e34;
   background: #f4f3e9;
   color: var(--forest);
   font-family: var(--serif);
   overflow: clip;
+}
+#theme {
+  position: absolute;
+  top: clamp(4px, 2vw, 26px);
+  right: 2vw;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+}
+#theme:hover {
+  background: #819d8c26;
+}
+#theme:focus-visible,
+.intro a:focus-visible {
+  outline-color: var(--forest);
+}
+[data-theme="dark"] header {
+  color-scheme: dark;
+  --forest: #f4efde;
+  background: #101e19;
+}
+[data-theme="dark"] .intro p:not(.definition) {
+  color: #ced9cc;
+}
+[data-theme="dark"] .actions .primary {
+  color: #12281f;
+  background: #b7d6bd;
+  border-color: transparent;
+}
+[data-theme="dark"] .actions .primary:hover {
+  background: #cee6ce;
+}
+[data-theme="dark"] .actions .secondary:hover {
+  background: #b7d6bd20;
+}
+[data-theme="dark"] .requirements {
+  color: #b1c5b6;
+  border-color: #b1c5b64d;
+}
+[data-theme="dark"] .requirements span,
+[data-theme="dark"] #theme {
+  color: #98bfa7;
+}
+[data-theme="dark"] #lace {
+  stroke: #95ceaa;
+  opacity: 0.47;
+}
+[data-theme="dark"] .rex {
+  border-color: #68776e;
+  box-shadow:
+    0 16px 36px -12px #0009,
+    0 2px 6px #0005;
 }
 .spread {
   width: min(88%, clamp(1100px, 162svh, 1480px));
@@ -131,13 +188,41 @@ h1 {
   padding: 0.33em 0.45em;
   margin-bottom: 0.3em;
 }
-.monitor > div:not(.keys, .scope, .pane) {
+.monitor .scope {
+  padding-inline: 0;
+  word-spacing: normal;
+  white-space: pre;
+}
+.scope b,
+.scope u {
+  font-weight: bold;
+  color: #96d3f7;
+}
+.scope .inactive {
+  color: #aaa;
+}
+.monitor > div:not(.keys, .scope, .pane, .thread) {
   padding-left: 0.5ch;
 }
 .monitor .thread {
-  padding-left: 0.5ch;
+  display: grid;
+  grid-template-columns: 1fr 8ch 11ch;
+  align-items: center;
+  padding-inline: 1.5ch 1ch;
   border-left: 0.4ch solid transparent;
-  text-indent: 1ch;
+}
+.thread > span:not(:first-child) {
+  color: #b4b8b6;
+  word-spacing: normal;
+  white-space: nowrap;
+}
+@container (width < 330px) {
+  .monitor .thread {
+    grid-template-columns: 1fr 11ch;
+  }
+  .thread .role {
+    display: none;
+  }
 }
 .monitor .keys {
   border: 0;
@@ -501,7 +586,6 @@ mark {
   outline-offset: -2px;
 }
 .monitor button {
-  display: block;
   width: 100%;
   text-align: left;
   min-height: 24px;
@@ -598,8 +682,10 @@ mark {
   .track:has(.slot:not([inert]) ~ .slot:not([inert])) #home > span:last-child {
     opacity: 0;
   }
-  .monitor .keys > span:last-child,
-  .projects {
+  .monitor .scope {
+    font-size: min(1em, 3.95cqw);
+  }
+  .monitor .keys > span:last-child {
     display: none;
   }
 }
