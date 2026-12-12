@@ -64,6 +64,10 @@ const OVERRIDABLE_FIELDS = [
 ] as const;
 export type OverridableField = (typeof OVERRIDABLE_FIELDS)[number];
 
+/** A role's default parent: the Thread that creates, or none. Its own words, never Thread names. */
+const DefaultParent = Schema.Literals(["creator", "none"]);
+type DefaultParent = typeof DefaultParent.Type;
+
 const NonEmptyString = Schema.String.check(Schema.isNonEmpty());
 
 const RoleFile = Schema.Struct({
@@ -84,6 +88,11 @@ const RoleFile = Schema.Struct({
    * and human, or none. A create's own `reply` beats it, whatever `overridable` lists.
    */
   reply: Schema.optionalKey(Schema.Array(ReplyTo)),
+  /**
+   * The new Thread's parent when the create names none (#852). Defaults to creator. A create's own
+   * `parent`, a Thread or null, beats it, whatever `overridable` lists.
+   */
+  parent: Schema.optionalKey(DefaultParent),
   /** Whether a create opens the new Thread's TUI through its layout (#830). Defaults to false. */
   attach: Schema.optionalKey(Schema.Boolean),
   /** Harness-specific: checked against the harness's `roleLaunch` Schema. */
@@ -441,6 +450,17 @@ export const listRoles = (context: RoleContext): RoleList => {
     });
   }
   return { defaultRole, roles, problems };
+};
+
+/**
+ * The parent role `name` gives a create that names none (#852). It is read before the role is
+ * resolved, since the parent decides where the Thread is created; a role that is missing or
+ * disabled gives the default, and `resolveRole` then refuses it.
+ */
+export const defaultParentOf = (context: RoleContext, name: string | undefined): DefaultParent => {
+  const loaded = loadRole(context, name ?? defaultRoleName(context.project));
+  if (loaded === undefined || "problem" in loaded) return "creator";
+  return ((loaded as Merged).parent?.value as DefaultParent | undefined) ?? "creator";
 };
 
 const roleRefusal = (problem: RoleProblem) =>

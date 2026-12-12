@@ -228,7 +228,7 @@ const CREATE_INPUT_SCHEMA = {
     parent: {
       type: ["string", "null"],
       description:
-        "Where the child sits in the tree: another Thread, in any project or none (a name, project:name, :name, or id), or null for no parent, which creates it in your project. A child of another Thread is created in that Thread's project, from its roles, or outside any project in its directory. Defaults to you. Who gets the Reply is reply's: by default the parent.",
+        "Where the child sits in the tree: another Thread, in any project or none (a name, project:name, :name, or id), or null for no parent, which creates it in your project. A child of another Thread is created in that Thread's project, from its roles, or outside any project in its directory. Defaults to the role's parent (none: no parent), else you. Who gets the Reply is reply's: by default the parent.",
     },
     client_request_id: {
       type: "string",
@@ -874,6 +874,7 @@ export const make = (options: AgentLinkOptions): AgentLink => {
             ...ifSet("reply", (value) =>
               Array.isArray(value) && value.length === 0 ? "nobody" : bracketed(value),
             ),
+            ...ifSet("parent"),
             // Its keys only: `launch.env` values may be secrets.
             ...ifSet("launch", (value) => bracketed(Object.keys(value as object))),
             ...(role.hookEvents === undefined ? [] : [`hooks ${bracketed(role.hookEvents)}`]),

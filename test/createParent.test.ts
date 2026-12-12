@@ -614,6 +614,137 @@ describe("a create with no parent (#771)", () => {
   );
 });
 
+describe("a role's default parent (#852)", () => {
+  const ADVISOR = `[roles.advisor]\nparent = "none"\n`;
+
+  it.effect(
+    "parent = none makes an agent's new Thread top-level; the create's own parent beats it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupCreate({ project: ADVISOR });
+        const lead = yield* agent(fixture, "alpha", "lead");
+        const impl = yield* agent(fixture, "alpha", "impl");
+        const reply = yield* impl.link.create({ role: "advisor", name: "top", task: "Think." });
+        expect(reply.isError, reply.text).toBe(false);
+        expect(field(reply.text, "next")).toContain(
+          "Its Reply goes to the human's inbox, not to you.",
+        );
+        const top = yield* fixture.regent.show("top");
+        expect(top).toMatchObject({ project: "alpha", creator: impl.thread.id });
+        expect(top.parent ?? null).toBeNull();
+
+        // Naming itself is not the same as naming no parent.
+        for (const [name, parent, id] of [
+          ["mine", "impl", impl.thread.id],
+          ["theirs", "lead", lead.thread.id],
+        ] as const) {
+          const own = yield* impl.link.create({ role: "advisor", name, task: "Think.", parent });
+          expect(own.isError, own.text).toBe(false);
+          expect((yield* fixture.regent.show(name)).parent).toBe(id);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("from an agent's shell, --parent beats it, and --json names the parent it got", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({ project: ADVISOR });
+      const { thread, cli, env } = yield* agentShell(fixture);
+      const create = (...args: ReadonlyArray<string>) =>
+        cli
+          .run(["create", "--role", "advisor", "--json", ...args], { env, cwd: fixture.alpha })
+          .pipe(
+            Effect.map((run) => {
+              expect(run.stderr).toBe("");
+              return JSON.parse(run.stdout) as { parentId?: string; thread: { parent: unknown } };
+            }),
+          );
+      const top = yield* create();
+      expect(top.thread.parent).toBeNull();
+      expect(top.parentId).toBeUndefined();
+      const mine = yield* create("--parent", "impl");
+      expect(mine.thread.parent).toBe(thread.id);
+      expect(mine.parentId).toBe(thread.id);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("each target takes its own role's, unless the call or the target names a parent", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({ project: ADVISOR });
+      const lead = yield* agent(fixture, "alpha", "lead");
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const parents = (...names: ReadonlyArray<string>) =>
+        Effect.forEach(names, (name) =>
+          fixture.regent.show(name).pipe(Effect.map((thread) => thread.parent ?? null)),
+        );
+      const mixed = yield* impl.link.create({
+        task: "Go.",
+        targets: [
+          { name: "one", role: "advisor" },
+          { name: "two" },
+          { name: "three", role: "advisor", parent: "lead" },
+        ],
+      });
+      expect(mixed.isError, mixed.text).toBe(false);
+      expect(yield* parents("one", "two", "three")).toEqual([null, impl.thread.id, lead.thread.id]);
+      const named = yield* impl.link.create({
+        task: "Go.",
+        parent: "lead",
+        targets: [{ name: "four", role: "advisor" }, { name: "five" }],
+      });
+      expect(named.isError, named.text).toBe(false);
+      expect(yield* parents("four", "five")).toEqual([lead.thread.id, lead.thread.id]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("a project's role may set creator over a global none", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({ project: `[roles.advisor]\nparent = "creator"\n` });
+      fixture.world.writeRole("advisor", `parent = "none"\n`);
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const reply = yield* impl.link.create({ role: "advisor", task: "Go." });
+      expect(reply.isError, reply.text).toBe(false);
+      expect((yield* fixture.regent.show("advisor-1")).parent).toBe(impl.thread.id);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("the role is the named project's, where the Thread is created", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({ projects: { beta: `${BETA}${ADVISOR}` } });
+      const { cli, env } = yield* agentShell(fixture);
+      const create = (role: string) =>
+        cli.run(["create", "--project", "beta", "--role", role], { env, cwd: fixture.alpha });
+      expect((yield* create("advisor")).stderr).toBe("");
+      const top = yield* fixture.regent.show("beta:advisor-1");
+      expect(top.parent ?? null).toBeNull();
+      // Without it, the agent is the parent, and its child belongs to its own project.
+      expect((yield* create("implementor")).stderr).toContain("give it no parent (--no-parent");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("the Thread counts against the agent that made it", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({ project: `max_live_children = 1\n${ADVISOR}` });
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const first = yield* impl.link.create({ role: "advisor", task: "One." });
+      expect(first.isError, first.text).toBe(false);
+      const second = yield* impl.link.create({ role: "advisor", task: "Two." });
+      expect(second.text).toContain("you already have 1 live children (advisor-1)");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("regent_roles lists it, and a value that is neither disables the role", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({
+        project: `${ADVISOR}[roles.lost]\nparent = "lead"\n`,
+      });
+      const impl = yield* agent(fixture, "alpha", "impl");
+      const { text } = yield* impl.link.roles;
+      expect(text).toContain("parent none");
+      expect(text).toContain("- lost: disabled");
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("a target's own parent (#773)", () => {
   it.effect(
     "targets {parent: lead} and {parent: null} make one child under lead and one top-level",

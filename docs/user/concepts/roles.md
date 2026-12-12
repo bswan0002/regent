@@ -1,6 +1,6 @@
 # Roles
 
-A role is a named preset that a new [Thread](../reference/glossary.md#thread) starts from. It captures how a kind of agent works, such as a reviewer on a cheap model in a read-only mode, so nobody repeats its flags.
+A role is a named preset that a new [Thread](../reference/glossary.md#thread) starts from. It captures how a kind of agent works, such as a read-only reviewer.
 
 ## What a role sets
 
@@ -18,13 +18,14 @@ Each field is optional:
 | `instructions`    | Standing instructions the Thread gets with its first prompt, typed or a [Message](../reference/glossary.md#message)                |
 | `attach`          | Whether a new Thread opens straight in its TUI                                                                                     |
 | `overridable`     | Which of these fields an agent may change when it [creates](../reference/glossary.md#create) a Thread with this role               |
+| `parent`          | Whether an agent becomes its new Thread's parent                                                                                   |
 | `reply`           | Who gets a child's [Reply](../reference/glossary.md#reply) when the create doesn't say                                             |
 | `[launch]`        | Extra arguments and environment for the harness itself                                                                             |
 | `[hooks]`         | [Hooks](../reference/glossary.md#hook) that run only for Threads started from this role                                            |
 
 When a role leaves out the harness, model, effort, or permission mode, the new Thread usually takes the creating Thread's. Then come the [project](../reference/glossary.md#project)'s defaults, then Regent's and the harness's own.
 
-Flags on `regent create` override these fields. An agent may change only the fields the role lists as `overridable`; you may change any of them.
+Flags on `regent create` override these fields. An agent may always set `parent` and `reply`, and otherwise only fields listed as `overridable`. You may change any.
 
 ## The built-in role is `general`
 
@@ -37,7 +38,7 @@ Regent ships one role, `general`. It sets no harness, model, effort, or permissi
 
 When both set a field, the project's value wins. A global `general.toml` replaces the built-in `general`.
 
-An edit applies at the next command. A role with a mistake is disabled alone.
+An edit applies at the next command. A mistake disables only its role.
 
 ## A role's hooks shape how its Threads behave
 
