@@ -147,7 +147,7 @@ import {
   workspaceOwner,
 } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
-import type { Command, NewEffect, NewEvent } from "../engine/Module.ts";
+import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import * as Phase from "../attach/phase.ts";
 import type { RequestedBy } from "../attach/operations.ts";
@@ -679,7 +679,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     Inbox.make(sql, options.configDir, harnesses),
   );
 
-  /** `thread.set` with a new harness: the Thread moves to it in place (#851). */
+  /** `thread.set` with a new harness: the Thread changes to it in place (#851). */
   const moveToHarness = Effect.fn("ThreadsModule.moveToHarness")(function* (
     sent: Command & { readonly payload: typeof ThreadSet.payload.Type },
     row: ThreadRow,
@@ -710,7 +710,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       }
       if ((yield* accounts.pauseView(row.thread_id)) !== undefined) {
         return yield* reject(
-          `${name}'s account hit its usage limit, so it cannot write a brief now. Drop --brief to move it without one.`,
+          `${name}'s account hit its usage limit, so it cannot write a brief now. Drop --brief to change its harness without one.`,
         );
       }
     }
@@ -726,7 +726,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       brief: payload.brief === true,
     });
     yield* stage(asked.events);
-    const moving = (yield* threadById(row.thread_id)) ?? row;
+    const changing = (yield* threadById(row.thread_id)) ?? row;
     const notes = [
       ...(threadLaunchArgs(row).length > 0 && args.length === 0
         ? [`Its role's [launch] args are for ${row.harness}, so ${harness} runs without them.`]
@@ -740,7 +740,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     return {
       effects: asked.effects,
       result: {
-        thread: yield* viewOf(moving, settings),
+        thread: yield* viewOf(changing, settings),
         changed: [],
         ...(notes.length === 0 ? {} : { note: notes.join("\n") }),
       } satisfies SetResult,
@@ -2332,7 +2332,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             const { from: _, parent: __, ...settingsAsked } = payload;
             if (row.pending_swap !== null && Object.keys(settingsAsked).length > 0) {
               return yield* reject(
-                `${qualifiedName(row)} is already moving to another harness. Wait until it has: \`regent show ${qualifiedName(row)}\` says.`,
+                `${qualifiedName(row)} is already changing harness. Wait until it has: \`regent show ${qualifiedName(row)}\` says.`,
               );
             }
             const move =
@@ -2347,7 +2347,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             }
             if (payload.brief === true) {
               return yield* reject(
-                `--brief goes with a move to another harness, and ${qualifiedName(row)} ${payload.harness === undefined ? "gets none: pass --harness" : `already runs on ${row.harness}`}.`,
+                `--brief goes with a change of harness, and ${qualifiedName(row)} ${payload.harness === undefined ? "gets none: pass --harness" : `already runs on ${row.harness}`}.`,
               );
             }
             const definition = harnesses.get(row.harness);

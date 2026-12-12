@@ -133,7 +133,7 @@ export const DUE_CAUSES = {
   },
   "harness-swapped": {
     rule: "idle",
-    why: "The Thread moved to another harness, or its swap was called off: what arrived meanwhile goes to the harness it is on now.",
+    why: "The Thread changed harness, or its swap was called off: what arrived meanwhile goes to the harness it is on now.",
     tickets: ["#851"],
   },
   detached: {

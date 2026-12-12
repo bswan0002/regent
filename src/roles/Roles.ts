@@ -667,7 +667,7 @@ const roleNow = (source: RoleSource, thread: ThreadRole) => {
 
 /**
  * The role's `[launch] args` the Thread was created with, on the harness it had then; none once it
- * has moved to another (#851), whose flags are its own.
+ * has changed harness (#851), whose flags are its own.
  */
 export const threadLaunchArgs = (
   thread: Pick<ThreadRow, "launch" | "launch_harness" | "harness">,

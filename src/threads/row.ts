@@ -39,7 +39,7 @@ export interface ThreadRow {
   readonly layout: string | null;
   /** The role's `[launch]` table, as JSON, as the Thread was created with it. */
   readonly launch: string | null;
-  /** The harness the `launch` args are for, once the Thread moved to another (#851). */
+  /** The harness the `launch` args are for, once the Thread changed harness (#851). */
   readonly launch_harness: string | null;
   readonly role_instructions: string | null;
   readonly parent: string | null;

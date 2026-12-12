@@ -1,5 +1,5 @@
 /**
- * Moving a Thread to another harness in place (#851, ADR-0025): `regent set --harness`. The Thread
+ * Changing a Thread's harness in place (#851, ADR-0025): `regent set --harness`. The Thread
  * keeps its id, so its name, parent, children, Requests, inbox, waits, and workspace stay put. Only
  * its harness, its model settings, and its harness session change.
  *
@@ -49,7 +49,7 @@ import type { Inbox } from "./inbox.ts";
 import type { TurnRow } from "./readModel.ts";
 
 const BRIEF_ASK = (to: string) =>
-  `[regent: The human or an agent is moving this Thread to ${to}. Another agent takes over from you, in a new session: it sees none of this conversation. Regent gives it the Thread's role, its open Requests, and its inbox. Write it a brief of what only you know: the goal, what is done, what is in progress and the next step, decisions and why, what your children are doing, and files or commands that matter. Leave out what it can read in the repository. Your final message is the brief, as you write it. Do no other work in this turn.]`;
+  `[regent: The human or an agent is changing this Thread's harness to ${to}. Another agent takes over from you, in a new session: it sees none of this conversation. Regent gives it the Thread's role, its open Requests, and its inbox. Write it a brief of what only you know: the goal, what is done, what is in progress and the next step, decisions and why, what your children are doing, and files or commands that matter. Leave out what it can read in the repository. Your final message is the brief, as you write it. Do no other work in this turn.]`;
 
 const decodePending = Schema.decodeUnknownOption(Schema.fromJsonString(PendingSwap));
 const decodeOrigin = Schema.decodeUnknownOption(Schema.fromJsonString(SwapOrigin));
@@ -86,7 +86,7 @@ export const make = (
   const { readModel, threadById } = Decisions.make(sql);
   const phases = Phase.make(sql);
 
-  /** Whether a turn ran in the Thread's session: the harness it moved to has started then. */
+  /** Whether a turn ran in the Thread's session: the harness it changed to has started then. */
   const started = (threadId: string) =>
     sql`
       SELECT 1 FROM turns t JOIN threads h ON h.thread_id = t.thread_id
@@ -190,7 +190,7 @@ export const make = (
     );
     const name = qualifiedName(thread);
     return [
-      `[regent] Thread ${name} moved from ${label(from)} to ${label(thread)}, and you run it now, in a new session without the earlier conversation. It is the same Thread: its name, parent, children, Requests, inbox, and workspace are yours. \`regent show ${name}\` lists its recent turns and Messages.`,
+      `[regent] Thread ${name} changed harness from ${label(from)} to ${label(thread)}, and you run it now, in a new session without the earlier conversation. It is the same Thread: its name, parent, children, Requests, inbox, and workspace are yours. \`regent show ${name}\` lists its recent turns and Messages.`,
       ...(brief === undefined
         ? []
         : [
@@ -219,7 +219,7 @@ export const make = (
   });
 
   /**
-   * Moves the Thread, which no process holds any more, and delivers what waited. It stages as it
+   * Changes the harness of the Thread, which no process holds any more, and delivers what waited. It stages as it
    * goes: the seed reads the Thread on its new harness.
    */
   const apply = Effect.fn("harnessSwap.apply")(function* (
@@ -239,7 +239,7 @@ export const make = (
     const origin = originOf(thread);
     const back = origin?.harness === to.harness ? origin : undefined;
     const turn = pending.brief === undefined ? undefined : yield* briefTurn(pending.brief);
-    // A brief the harness it moved to never read goes on to the next one.
+    // A brief the harness it changed to never read goes on to the next one.
     const brief = turn?.final_text?.trim() ?? origin?.brief;
     const left: SwapOrigin = origin ?? {
       harness: thread.harness,
@@ -272,7 +272,7 @@ export const make = (
             "session-diverged",
           ],
         },
-        `The Thread moved to ${to.harness}.`,
+        `The Thread changed harness to ${to.harness}.`,
       )),
     ]);
     const moved = yield* threadById(threadId);
@@ -290,7 +290,7 @@ export const make = (
         kind: "swap-failed",
         threadId,
         causeKey: `swap-failed:${threadId}`,
-        summary: `${name} moved to ${label(thread)}, which could not start: ${pending.failure}. Regent moved it back to ${label(to)}${back?.sessionRef == null ? "" : " and its earlier session"}. Its Messages and Requests are kept.`,
+        summary: `${name} changed harness to ${label(thread)}, which could not start: ${pending.failure}. Regent returned it to ${label(to)}${back?.sessionRef == null ? "" : " and its earlier session"}. Its Messages and Requests are kept.`,
         hint: `Check that ${thread.harness} runs and takes that model (\`regent doctor\`), then run \`regent set ${name} --harness ${thread.harness}\` again. Messaging the Thread clears this.`,
       });
       yield* stage(raised.events);
@@ -327,7 +327,7 @@ export const make = (
       kind: "swap-failed",
       threadId,
       causeKey: `swap-failed:${threadId}`,
-      summary: `${name} did not move to ${label(pending.to)}, because ${reason}. It stays on ${label(thread)}, with everything it had.`,
+      summary: `${name} did not change harness to ${label(pending.to)}, because ${reason}. It stays on ${label(thread)}, with everything it had.`,
       hint: `${pending.brief === undefined ? "Run the same `regent set` again" : "Run the same `regent set` again, without --brief if its agent cannot write one"}. Messaging the Thread clears this.`,
     });
     yield* stage([

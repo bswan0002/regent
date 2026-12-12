@@ -388,7 +388,7 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
       const { pi } = yield* fixture.attachRunning(thread.id);
       yield* pi.humanTypes;
       expect(pi.sent).toHaveLength(1);
-      expect(pi.sent[0]!.content).toContain("moved from claude");
+      expect(pi.sent[0]!.content).toContain("changed harness from claude");
       expect(pi.sent[0]!.content).toContain(LEAD_BLOCK);
       yield* pi.settles();
       yield* pi.humanTypes;

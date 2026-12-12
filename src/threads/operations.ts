@@ -156,8 +156,8 @@ const threadViewFields = {
    */
   pullRequests: Schema.optionalKey(Schema.Array(PullRequestView)),
   /**
-   * The harness it is moving to (#851), and whether its agent first writes a brief. Absent when it
-   * is not moving, and from an older Daemon.
+   * The harness it is changing to (#851), and whether its agent first writes a brief. Absent when it
+   * is not changing harness, and from an older Daemon.
    */
   swap: Schema.optionalKey(
     Schema.Struct({
@@ -665,7 +665,7 @@ export const ThreadMove = Schema.Struct({ from: MovedParent, to: MovedParent });
 export type ThreadMove = typeof ThreadMove.Type;
 
 export const SetResult = Schema.Struct({
-  /** As it is now: a Thread that moves to another harness is still on its old one. */
+  /** As it is now: a Thread that changes harness is still on its old one. */
   thread: ThreadView,
   /** What changed, from what. */
   changed: Schema.Array(
@@ -685,7 +685,7 @@ export type SetResult = typeof SetResult.Type;
 
 /**
  * A Thread's harness, model, effort, permission mode, and parent (#850), set by the user or any
- * agent (ADR-0020). A new harness moves the Thread to it (#851): only while it is idle, and the
+ * agent (ADR-0020). The harness changes (#851) only while it is idle, and the
  * result's `thread.swap` says where to while a brief is written.
  */
 export const ThreadSet = commandOperation(THREAD_SET, {

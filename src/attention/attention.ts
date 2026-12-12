@@ -72,9 +72,9 @@ export const AttentionKind = Schema.Literals([
    */
   "session-held",
   /**
-   * A Thread did not stay on the harness it was to move to (#851): its agent wrote no brief, or the
-   * new harness could not start, so regent moved it back. Resolved when the user next messages the
-   * Thread, or it moves again.
+   * A Thread did not stay on the harness it was to change to (#851): its agent wrote no brief, or the
+   * new harness could not start, so regent returned it. Resolved when the user next messages the
+   * Thread, or it changes harness again.
    */
   "swap-failed",
   /**

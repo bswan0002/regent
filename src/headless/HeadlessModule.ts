@@ -705,7 +705,7 @@ export const STOP_CANCELS_EFFECTS: ReadonlyArray<string> = [
   Decisions.HEADLESS_STEER_EFFECT,
 ];
 
-/** The outgoing process of a harness swap is gone (#851): move the Thread. */
+/** The outgoing process of a harness swap is gone (#851): change the Thread's harness. */
 const HARNESS_SWAP_APPLY = "harness-swap.apply";
 const HarnessSwapApply = commandOperation(HARNESS_SWAP_APPLY, {
   payload: Schema.Struct({}),
@@ -993,9 +993,9 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   });
 
   /**
-   * The harness the Thread just moved to could not start (#851): it goes back to the one it left,
+   * The harness the Thread just changed to could not start (#851): it goes back to the one it left,
    * with these deliveries' Messages in its inbox. Undefined, and nothing staged, when it did not
-   * just move.
+   * just change.
    */
   const returnFromSwap = Effect.fn("HeadlessModule.returnFromSwap")(function* (
     commandId: string,
@@ -1146,7 +1146,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     // The daemon is stopping: the next start settles what was sent, and continues what this
     // cut (#13).
     if (payload.stoppedBy === "daemon") return { effects };
-    // A harness the Thread just moved to died before it ran a turn: the Thread goes back.
+    // A harness the Thread just changed to died before it ran a turn: the Thread goes back.
     if (payload.stoppedBy === undefined && !(yield* swap.started(threadId))) {
       const returned = yield* returnFromSwap(
         commandId,
@@ -1205,7 +1205,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       plan,
       verdict,
     );
-    // Past the crash-loop cap, a Thread that just moved harness goes back instead of stopping.
+    // Past the crash-loop cap, a Thread that just changed harness goes back instead of stopping.
     if (resumed.events.some((event) => event.type === InboxHeld.name) && "why" in plan) {
       const returned = yield* returnFromSwap(commandId, threadId, [], plan.detail);
       if (returned !== undefined) return returned;
@@ -1648,7 +1648,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const found = yield* moves.movable(payload.deliveryId, "retries-exhausted");
           if (found === undefined) return {};
-          // A harness the Thread just moved to could not start: it goes back, with its Messages.
+          // A harness the Thread just changed to could not start: it goes back, with its Messages.
           const returned = yield* returnFromSwap(
             commandId,
             threadId,

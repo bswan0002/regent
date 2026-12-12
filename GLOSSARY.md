@@ -29,7 +29,7 @@ The harness's own conversation, identified by a Claude session id, a pi session 
 _Avoid_: Transcript (that is its stored form)
 
 **harness swap**:
-Moving an idle, **headless** **Thread** to another **harness** in place, with `regent set --harness` (ADR-0025). The Thread keeps its identity, **children**, **Requests**, **inbox**, and **workspace**, and starts a new **harness session** without the earlier conversation. Until the new harness completes a turn, the Thread goes back to the old harness and session if the new one cannot start.
+Changing the **harness** of an idle, **headless** **Thread** in place, with `regent set --harness` (ADR-0025). The Thread keeps its identity, **children**, **Requests**, **inbox**, and **workspace**, and starts a new **harness session** without the earlier conversation. Until the new harness completes a turn, the Thread goes back to the old harness and session if the new one cannot start.
 _Avoid_: handoff (that is an **attach** passing the **lease**), provider switch
 
 **brief**:

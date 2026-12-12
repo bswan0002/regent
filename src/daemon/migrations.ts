@@ -1252,8 +1252,8 @@ const requestSummary = Effect.gen(function* () {
 });
 
 /**
- * Moving a Thread to another harness (#851): the swap it waits for, what its last one left, and,
- * once it has moved, the harness its role's `[launch] args` are for.
+ * Changing a Thread's harness (#851): the swap it waits for, what its last one left, and,
+ * once it has changed harness, the one its role's `[launch] args` are for.
  */
 const harnessSwap = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

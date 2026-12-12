@@ -1,5 +1,5 @@
 /**
- * Moving a Thread to another harness in place (#851, ADR-0025), at the daemon socket: `thread.set`
+ * Changing a Thread's harness in place (#851, ADR-0025), at the daemon socket: `thread.set`
  * with a harness. pi and Codex run on one fake driver, so their sessions have distinct names, as
  * real ones do; Claude, whose turns come from its hooks, runs on its own.
  */
@@ -41,6 +41,7 @@ const setup = (options: WorldOptions = {}) =>
         readonly brief?: boolean;
         readonly model?: string;
         readonly effort?: string | null;
+        readonly parent?: string | null;
       },
     ) => world.dispatch("thread.set", payload, threadId);
     const { human } = world.verbs;
@@ -76,58 +77,66 @@ const newest = (processes: ReadonlyArray<FakeProcess>, threadId: string) =>
   processes.findLast((process) => process.spec.threadId === threadId)!;
 
 describe("regent set --harness", () => {
-  it.effect("moves an idle Thread in place, with its identity, children, and Requests", () =>
-    Effect.gen(function* () {
-      const { world, set, show, send, requests, lead, first, child } = yield* leadWithChild();
-      const before = yield* show(lead.id);
+  it.effect(
+    "changes an idle Thread's harness in place, with its identity, children, and Requests",
+    () =>
+      Effect.gen(function* () {
+        const { world, set, show, send, requests, lead, first, child } = yield* leadWithChild();
+        const before = yield* show(lead.id);
 
-      const result = yield* set(lead.id, { harness: "codex", model: "gpt-6.3", effort: "medium" });
-      expect(result.thread.swap).toEqual({
-        harness: "codex",
-        model: "gpt-6.3",
-        effort: "medium",
-        brief: false,
-      });
-      yield* world.drain();
+        const result = yield* set(lead.id, {
+          harness: "codex",
+          model: "gpt-6.3",
+          effort: "medium",
+        });
+        expect(result.thread.swap).toEqual({
+          harness: "codex",
+          model: "gpt-6.3",
+          effort: "medium",
+          brief: false,
+        });
+        yield* world.drain();
 
-      expect(first.exited).toBe(true);
-      const after = yield* show(lead.id);
-      expect(after).toMatchObject({
-        id: before.id,
-        name: before.name,
-        parent: before.parent,
-        role: "lead",
-        workspace: before.workspace,
-        harness: "codex",
-        model: "gpt-6.3",
-        effort: "medium",
-        session: { current: null, superseded: [first.sessionRef] },
-      });
-      expect(after.swap).toBeUndefined();
-      expect((yield* show(child.spec.threadId)).parent).toBe(lead.id);
-      expect(yield* requests).toMatchObject([{ state: "open", requester: "alpha:lead" }]);
+        expect(first.exited).toBe(true);
+        const after = yield* show(lead.id);
+        expect(after).toMatchObject({
+          id: before.id,
+          name: before.name,
+          parent: before.parent,
+          role: "lead",
+          workspace: before.workspace,
+          harness: "codex",
+          model: "gpt-6.3",
+          effort: "medium",
+          session: { current: null, superseded: [first.sessionRef] },
+        });
+        expect(after.swap).toBeUndefined();
+        expect((yield* show(child.spec.threadId)).parent).toBe(lead.id);
+        expect(yield* requests).toMatchObject([{ state: "open", requester: "alpha:lead" }]);
 
-      // The child's Reply wakes the Thread on its new harness, in a new session.
-      yield* piTurn(child, "The changelog is written.");
-      yield* world.drain();
-      const second = newest(world.pi.processes, lead.id);
-      expect(second.spec).toMatchObject({ model: "gpt-6.3", effort: "medium" });
-      expect(second.spec.sessionRef).toBeUndefined();
-      // Codex holds the role in its session's instructions.
-      expect(second.spec.roleInstructions).toContain("Lead the work.");
-      expect(second.prompts).toHaveLength(1);
-      expect(second.prompts[0]).toContain("moved from pi (pi/model) to codex (gpt-6.3)");
-      expect(second.prompts[0]).toContain("The changelog is written.");
-      // No earlier conversation is translated into the new session.
-      expect(second.prompts[0]).not.toContain("Plan the release.");
-      expect(second.prompts[0]).not.toContain("Waiting for the worker.");
+        // The child's Reply wakes the Thread on its new harness, in a new session.
+        yield* piTurn(child, "The changelog is written.");
+        yield* world.drain();
+        const second = newest(world.pi.processes, lead.id);
+        expect(second.spec).toMatchObject({ model: "gpt-6.3", effort: "medium" });
+        expect(second.spec.sessionRef).toBeUndefined();
+        // Codex holds the role in its session's instructions.
+        expect(second.spec.roleInstructions).toContain("Lead the work.");
+        expect(second.prompts).toHaveLength(1);
+        expect(second.prompts[0]).toContain(
+          "changed harness from pi (pi/model) to codex (gpt-6.3)",
+        );
+        expect(second.prompts[0]).toContain("The changelog is written.");
+        // No earlier conversation is translated into the new session.
+        expect(second.prompts[0]).not.toContain("Plan the release.");
+        expect(second.prompts[0]).not.toContain("Waiting for the worker.");
 
-      yield* piTurn(second, "Released.");
-      yield* send(lead.id, "Thanks.");
-      yield* world.drain();
-      expect(second.prompts[1]).toBe("Thanks.");
-      expect(yield* world.regent.attention()).toEqual([]);
-    }).pipe(Effect.scoped),
+        yield* piTurn(second, "Released.");
+        yield* send(lead.id, "Thanks.");
+        yield* world.drain();
+        expect(second.prompts[1]).toBe("Thanks.");
+        expect(yield* world.regent.attention()).toEqual([]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("gives the role again to a harness that takes it in a prompt, once", () =>
@@ -146,7 +155,7 @@ describe("regent set --harness", () => {
       yield* world.drain();
       const back = newest(world.pi.processes, lead.id);
       expect(back.spec.model).toBe("other/model:medium");
-      // A finished move is not undone: pi starts a new session too.
+      // A finished swap is not undone: pi starts a new session too.
       expect(back.spec.sessionRef).toBeUndefined();
       expect(back.prompts[0]!.split("Lead the work.")).toHaveLength(2);
     }).pipe(Effect.scoped),
@@ -165,7 +174,7 @@ describe("regent set --harness", () => {
       yield* first.startTurn;
       expect((yield* send(lead.id, "How is it going?")).sent).toMatchObject({
         outcome: "queued",
-        fallback: expect.stringContaining("moving to another harness"),
+        fallback: expect.stringContaining("changing harness"),
       });
       yield* piTurn(child, "The changelog is written.");
       yield* world.drain();
@@ -223,7 +232,7 @@ describe("regent set --harness", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("waits for Claude's check of the brief's turn before it moves the Thread", () =>
+  it.effect("waits for Claude's check of the brief's turn before it changes the harness", () =>
     Effect.gen(function* () {
       const { world, set, create, show } = yield* setup({
         roles: { lead: `harness = "claude"\ninstructions = "Lead the work."\n` },
@@ -368,7 +377,7 @@ describe("regent set --harness", () => {
       const refusal = (payload: Parameters<typeof set>[1]) =>
         rejected(set(lead.id, payload)).pipe(Effect.map((error) => error.error.message));
       expect(yield* refusal({ harness: "gemini" })).toContain("gemini");
-      expect(yield* refusal({ brief: true, model: "m" })).toContain("--brief goes with a move");
+      expect(yield* refusal({ brief: true, model: "m" })).toContain("--brief goes with a change");
       expect(yield* refusal({ harness: "codex", brief: true })).toContain("has not run yet");
       const process = yield* world.wake(world.pi, lead.id);
       yield* process.startTurn;
@@ -383,6 +392,28 @@ describe("regent set --harness", () => {
       expect(yield* show(lead.id)).toMatchObject({ harness: "pi", model: "pi/model" });
       expect(process.exited).toBe(false);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("takes a new parent with it, and another while the brief is written (#850)", () =>
+    Effect.gen(function* () {
+      const { world, set, create, show, lead } = yield* leadWithChild();
+      const boss = yield* create({ role: "worker" });
+
+      const result = yield* set(lead.id, {
+        harness: "codex",
+        model: "gpt-6.3",
+        brief: true,
+        parent: boss.id,
+      });
+      expect(result.moved).toMatchObject({ from: null, to: { id: boss.id } });
+      yield* world.drain();
+      expect(yield* show(lead.id)).toMatchObject({ harness: "pi", parent: boss.id });
+
+      yield* set(lead.id, { parent: null });
+      yield* piTurn(newest(world.pi.processes, lead.id), "The brief.");
+      yield* world.drain();
+      expect(yield* show(lead.id)).toMatchObject({ harness: "codex", parent: null });
+    }),
   );
 
   it.effect("leaves out role launch args the new harness does not take, and says so", () =>

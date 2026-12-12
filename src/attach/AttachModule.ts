@@ -618,7 +618,7 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     }
     if (thread.pending_swap !== null) {
       return yield* reject(
-        `${qualifiedName(thread)} is moving to another harness. Attach it once it has: \`regent show ${qualifiedName(thread)}\` says.`,
+        `${qualifiedName(thread)} is changing harness. Attach it once it has: \`regent show ${qualifiedName(thread)}\` says.`,
       );
     }
     return thread;

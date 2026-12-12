@@ -297,7 +297,7 @@ const swapTargetFields = {
   effort: Schema.NullOr(Schema.String),
   permissionMode: PermissionMode,
 };
-/** The harness a Thread moves to, and its settings there (#851). */
+/** The harness a Thread changes to, and its settings there (#851). */
 const SwapTarget = Schema.Struct(swapTargetFields);
 export type SwapTarget = typeof SwapTarget.Type;
 /** A swap asked for and not yet made, as `threads.pending_swap` keeps it. */
@@ -306,7 +306,7 @@ export const PendingSwap = Schema.Struct({
   by: Schema.String,
   /** The Message that asks the outgoing agent for its brief. */
   brief: Schema.optionalKey(Schema.String),
-  /** Why the harness it moved to could not start: this swap returns it. */
+  /** Why the harness it changed to could not start: this swap returns it. */
   failure: Schema.optionalKey(Schema.String),
 });
 export type PendingSwap = typeof PendingSwap.Type;
@@ -320,12 +320,12 @@ export const SwapOrigin = Schema.Struct({
   brief: Schema.optionalKey(Schema.String),
 });
 export type SwapOrigin = typeof SwapOrigin.Type;
-/** The Thread will move to another harness; its inbox is held until it has. */
+/** The Thread will change harness; its inbox is held until it has. */
 export const HarnessSwapAsked = eventDefinition("harness-swap.asked", { payload: PendingSwap });
 export const HarnessSwapCancelled = eventDefinition("harness-swap.cancelled", {
   payload: Schema.Struct({ reason: Schema.String }),
 });
-/** The Thread moved to another harness. `sessionRef`: the session it returns to, if any. */
+/** The Thread changed harness. `sessionRef`: the session it returns to, if any. */
 export const HarnessSwapped = eventDefinition("harness-swap.swapped", {
   payload: Schema.Struct({
     from: Schema.Struct({
@@ -445,7 +445,7 @@ export const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
 export const HEADLESS_RELEASE_EFFECT = "headless.release";
 
 /**
- * Moves a Thread to the harness its pending swap names (`./harnessSwap.ts`, #851). Replay-safe: it
+ * Changes a Thread's harness to the one its pending swap names (`./harnessSwap.ts`, #851). Replay-safe: it
  * reads the pending swap again, and does nothing without one.
  */
 export const HEADLESS_SWAP_EFFECT = "headless.swap";

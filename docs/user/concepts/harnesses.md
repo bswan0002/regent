@@ -34,9 +34,9 @@ A Codex or OpenCode Thread's headless process keeps running while you're attache
 
 An attached Claude Code Thread lists its live [children](../reference/glossary.md#child), and theirs, above the prompt: name, harness, turn state, the [Request](../reference/glossary.md#request) it works on, and its open [attention items](../reference/glossary.md#attention-item). Click a line to attach that child. For other harnesses, `regent tui` shows the same tree.
 
-## Move a Thread to another harness
+## Change a Thread's harness
 
-`regent set <thread> --harness pi --model <model>` moves an idle, headless Thread. It keeps its name, children, Requests, and inbox, and starts a new session without the earlier conversation. Add `--brief` to have its agent brief the next one first. If the new harness can't start, the Thread goes back and Regent flags you.
+`regent set <thread> --harness pi --model <model>` changes the harness of an idle, headless Thread. It keeps its name, children, Requests, and inbox, and starts a new session without the earlier conversation. Add `--brief` to have its agent brief the next one first. If the new harness can't start, the Thread goes back and Regent flags you.
 
 ## pi has no permission prompts
 

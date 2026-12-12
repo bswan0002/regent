@@ -189,7 +189,7 @@ const HOLD_FALLBACK: Record<Hold, string> = {
   stopped: `the Thread was stopped, so ${UNTIL_HUMAN}`,
   "directory-missing": `the Thread's directory is missing, so ${UNTIL_HUMAN}`,
   "human-stopped": `the human stopped the Thread's last turn, so ${UNTIL_HUMAN}`,
-  swapping: "the Thread is moving to another harness, so Messages wait until it has",
+  swapping: "the Thread is changing harness, so Messages wait until it has",
   "usage-limit": "the Thread's account hit its usage limit, so Messages wait until it resets",
 };
 

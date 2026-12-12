@@ -1195,18 +1195,18 @@ const SETTING_LABEL: Readonly<Record<SetResult["changed"][number]["setting"], st
   permissionMode: "permission mode",
 };
 
-/** Where a Thread is moving, and what it waits for. */
+/** The harness a Thread is changing to, and what it waits for. */
 const swapLine = (
   thread: Pick<ThreadView, "harness">,
   swap: NonNullable<ThreadView["swap"]>,
 ): string =>
-  `moving from ${thread.harness} to ${swap.harness} (${swap.model ?? "its default model"}${swap.effort === null ? "" : `, effort ${swap.effort}`})${swap.brief ? ", once its agent has written the brief" : ""}`;
+  `changing harness from ${thread.harness} to ${swap.harness} (${swap.model ?? "its default model"}${swap.effort === null ? "" : `, effort ${swap.effort}`})${swap.brief ? ", once its agent has written the brief" : ""}`;
 
 const setCommand = Command.make("set", {
   thread: threadArgument,
   harness: Flag.String("harness").pipe(
     Flag.withDescription(
-      `Move the Thread to this harness: ${BUILT_IN_HARNESSES.map(({ name }) => name).join(", ")}. It must be idle and headless. It keeps its name, parent, children, Requests, inbox, and workspace, and starts a new harness session without the earlier conversation. Without --model or --effort it runs at the new harness's defaults. If the new harness cannot start, the Thread goes back to the old one.`,
+      `Change the Thread's harness to this one: ${BUILT_IN_HARNESSES.map(({ name }) => name).join(", ")}. It must be idle and headless. It keeps its name, parent, children, Requests, inbox, and workspace, and starts a new harness session without the earlier conversation. Without --model or --effort it runs at the new harness's defaults. If the new harness cannot start, the Thread goes back to the old one.`,
     ),
     Flag.optional,
   ),
