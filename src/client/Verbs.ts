@@ -382,7 +382,7 @@ export type CreatedOne = SingleCreateResult & {
   readonly attached?: AttachResult;
   /**
    * The parent the create was addressed to; undefined for none, or when the creator was only the
-   * default and no child took it (#852).
+   * default and a role's `parent = "none"` displaced it (#852).
    */
   readonly parentId: string | undefined;
 };
@@ -1027,6 +1027,7 @@ export const make = <E = never, R = never>(
     );
     const parentId =
       parentDefaulted &&
+      !everyTargetPlaced &&
       !createdChildren(started).some((child) => child.thread.parent === addressedTo)
         ? undefined
         : addressedTo;

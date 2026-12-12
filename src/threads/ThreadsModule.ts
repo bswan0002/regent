@@ -1503,12 +1503,11 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             // Several targets wake their sender once, when all have ended, unless it asks for each.
             const wake = payload.wake ?? "all";
             /**
-             * Where a child with no parent sits: an agent's in its creator's project (#771), or
+             * Where a Thread with no parent sits: an agent's in its creator's project (#771), or
              * beside its creator outside any, unless the call names another.
              */
             const homeWithoutParent = () =>
-              caller !== undefined &&
-              (payload.project === undefined || payload.project === caller.project)
+              caller !== undefined && payload.project === undefined
                 ? homeOfThread(config, caller)
                 : homeForNewThread(config, payload);
             /**
@@ -1597,7 +1596,10 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               caller !== undefined &&
               payload.parentDefaulted === true &&
               targets.list.some((target) => target.parent === undefined)
-                ? yield* homeWithoutParent()
+                ? // Its own project named is its home, even `~`, which only its children may name.
+                  payload.project === caller.project
+                  ? yield* homeOfThread(config, caller)
+                  : yield* homeWithoutParent()
                 : undefined;
             /** Each target's own parent: an id, null for none, or undefined for the call's. */
             const targetParents = targets.list.map((target) =>

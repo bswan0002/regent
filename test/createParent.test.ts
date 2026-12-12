@@ -618,7 +618,7 @@ describe("a role's default parent (#852)", () => {
   const ADVISOR = `[roles.advisor]\nparent = "none"\n`;
 
   it.effect(
-    "parent = none makes an agent's child top-level; the create's own parent beats it",
+    "parent = none makes an agent's new Thread top-level; the create's own parent beats it",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupCreate({ project: ADVISOR });
@@ -721,7 +721,7 @@ describe("a role's default parent (#852)", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("the child counts against the agent that made it", () =>
+  it.effect("the Thread counts against the agent that made it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupCreate({ project: `max_live_children = 1\n${ADVISOR}` });
       const impl = yield* agent(fixture, "alpha", "impl");
