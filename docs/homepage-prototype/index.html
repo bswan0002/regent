@@ -78,13 +78,81 @@
         band(28, 294, 3.8, 30, 32, 0.12) +
         band(29, 390, 1.25, 26, 48, -0.216) +
         band(4, 443, 3, 6, 48, 0);
-      const workers = ["lead", "components", "frontend"];
-      select(".threads button", (index) => {
-        all(".transcript").forEach((el, i) => (el.hidden = i !== index));
-        all("[data-worker]").forEach((el) =>
-          el.classList.toggle("focused", el.dataset.worker === workers[index]),
-        );
-      });
+      const home = $("#home");
+      const rows = all("[data-worker]");
+      function show(panel, tab) {
+        all(".workspace > *").forEach((el) => el.setAttribute("aria-hidden", el !== panel));
+        all(".chrome [aria-pressed]").forEach((el) => el.setAttribute("aria-pressed", el === tab));
+        tab.focus({ preventScroll: true });
+      }
+      home.onclick = () => show($("#lead"), home);
+
+      function highlight(row) {
+        rows.forEach((el) => el.classList.toggle("current", el === row));
+        $("#hint").textContent = row.querySelector("b").hidden ? "attach in new tab" : "focus tab";
+      }
+      highlight(rows[1]);
+      for (const row of rows) {
+        const name = row.dataset.worker;
+        const panel = document.getElementById(name);
+        const marker = row.querySelector("b");
+        const result = panel.querySelector(".result");
+        let tab;
+        let tests;
+        function finishTests() {
+          result.previousElementSibling.textContent =
+            name === "frontend" ? "• Ran pnpm test checkout" : "✓ pnpm test Button";
+          result.textContent =
+            name === "frontend"
+              ? "8 passed · Keyboard navigation verified."
+              : "12 passed · All button variants covered.";
+          result.classList.add("passed");
+          row.querySelector("strong").textContent = "○";
+        }
+        row.setAttribute("aria-label", "Attach " + name + " in new tab");
+        row.onpointerenter = row.onfocus = () => highlight(row);
+        row.onclick = () => {
+          highlight(row);
+          if (tab) return show(panel, tab);
+          const group = document.createElement("div");
+          group.innerHTML =
+            '<button aria-pressed="false">' +
+            name +
+            '</button><button aria-label="Close ' +
+            name +
+            ' tab">×</button>';
+          home.after(group);
+          tab = group.firstElementChild;
+          tab.onclick = () => show(panel, tab);
+          group.lastElementChild.onclick = () => {
+            group.remove();
+            tab = null;
+            marker.hidden = true;
+            row.setAttribute("aria-label", "Attach " + name + " in new tab");
+            highlight(row);
+            home.click();
+            row.focus({ preventScroll: true });
+            if (!result.classList.contains("passed")) {
+              clearTimeout(tests);
+              tests = setTimeout(finishTests, 1100);
+            }
+          };
+          tests ??= setTimeout(finishTests, 8000);
+          marker.hidden = false;
+          row.setAttribute("aria-label", "Focus " + name + " tab");
+          highlight(row);
+          show(panel, tab);
+          if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            panel.animate(
+              [
+                { opacity: 0, transform: "translateY(4px)" },
+                { opacity: 1, transform: "none" },
+              ],
+              { duration: 240, delay: 120, fill: "backwards" },
+            );
+          }
+        };
+      }
       function select(selector, fn) {
         const buttons = all(selector);
         buttons.forEach(
@@ -313,88 +381,96 @@
             <div class="rex">
               <div class="chrome">
                 <span class="lights" aria-hidden="true"></span>
-                <span aria-hidden="true">⬢</span> regent <span>~/storefront</span>
+                <button id="home" aria-pressed="true">lead</button>
               </div>
-              <div class="monitor">
-                <div class="scope">
-                  <span
-                    ><b>Regent</b> · all projects<span class="tabs"> <u>Fleet</u> Inbox</span></span
-                  ><span class="count"><strong>●</strong><span> 1 working</span></span>
-                </div>
-                <div class="tree">
-                  <div>▾ <b>design-system</b> 1</div>
-                  <div data-worker="components">○ components</div>
-                  <div>▾ <b>storefront</b> 2 <strong>●1</strong></div>
-                  <div data-worker="lead">○ lead</div>
-                  <div data-worker="frontend"><strong>●</strong> frontend</div>
-                </div>
-                <div class="hints">
-                  <span
-                    ><b>⏎</b> focus <b>v</b> peek <span class="settle"><b>s</b> settle </span
-                    ><span class="project"><b>p</b> scope </span
-                    ><span class="archive"><b>a</b> archived </span><b>q</b> quit</span
-                  ><span><b>?</b> help</span>
-                </div>
-              </div>
-              <div class="pane" aria-live="polite">
-                <div class="transcript">
-                  <div class="chrome">
-                    <span class="sun">✳</span> Claude Code · lead
-                    <span class="icons" aria-hidden="true">◫ ⊟ ⤢ ×</span>
+              <div class="workspace">
+                <div id="lead">
+                  <div class="monitor">
+                    <div class="scope">
+                      <span
+                        ><b>Regent</b><span class="projects"> · all projects</span
+                        ><span class="tabs"> <u>Fleet</u> Inbox</span></span
+                      >
+                    </div>
+                    <div>▾ <b>storefront</b> 2</div>
+                    <div class="thread">○ lead <b>◆</b></div>
+                    <button class="thread" data-worker="frontend">
+                      <strong>●</strong> frontend <b hidden>◆</b>
+                    </button>
+                    <div>▾ <b>design-system</b> 1</div>
+                    <button class="thread" data-worker="components">
+                      <strong>●</strong> components <b hidden>◆</b>
+                    </button>
+                    <div class="keys">
+                      <span
+                        ><b>⏎</b> <span id="hint">attach in new tab</span> <b>v</b> peek<span
+                          class="more"
+                        >
+                          <b>s</b> settle <b>p</b> scope</span
+                        ></span
+                      ><span><b>?</b> help</span>
+                    </div>
                   </div>
-                  <div class="turn">❯ Can we try the new buttons in checkout?</div>
-                  <div class="response">
-                    I’ll ask <b>components</b> to publish a snapshot and send the exact version to
-                    <b>frontend</b> in storefront.
+
+                  <div class="conversation">
+                    <div class="pane">
+                      <span><mark>✳</mark> Claude Code</span>Checkout buttons
+                    </div>
+                    <div class="ask">❯ Can we try the new buttons in checkout?</div>
+                    <div class="answer">● I’ll ask components to publish a snapshot.</div>
+                    <div class="tool">
+                      <strong>●</strong> regent_send <b>design-system:components</b>
+                    </div>
+                    <div class="message">
+                      Publish a snapshot of @shop/ui and send the exact version to frontend in
+                      storefront.
+                    </div>
+                    <div class="answer">
+                      ● Frontend installed <b>@shop/ui@2.4.0-dev.38</b>. The diff from Vercel’s
+                      agent-browser shows only the new button corners.
+                    </div>
+                    <div class="input">❯ ▊</div>
+                    <div class="status"><b>~/storefront</b> main · <mark>Opus</mark></div>
                   </div>
-                  <div class="tool">
-                    <strong>●</strong> regent_send <span>design-system:components</span>
+                </div>
+                <div class="conversation pi" id="components" aria-hidden="true">
+                  <div class="pane"><span>π pi</span>Snapshot build</div>
+                  <div class="ask">
+                    lead: Publish a snapshot of @shop/ui and send the exact version to frontend in
+                    storefront.
                   </div>
-                  <div class="response">
-                    Frontend installed <b>@shop/ui@2.4.0-snapshot.7</b> and is checking for visual
+                  <div class="tool"><strong>$</strong> pnpm publish --tag snapshot</div>
+                  <div class="message">+ @shop/ui@2.4.0-dev.38</div>
+                  <div class="tool"><strong>✓</strong> regent_send <b>storefront:frontend</b></div>
+                  <div class="message">
+                    Try @shop/ui@2.4.0-dev.38 in checkout. Check for visual regressions with
+                    Vercel’s agent-browser.
+                  </div>
+                  <div class="tool">$ pnpm test Button</div>
+                  <div class="message result">Running button tests…</div>
+                  <div class="input">▊</div>
+                  <div class="status">~/design-system (main)</div>
+                </div>
+                <div class="conversation codex" id="frontend" aria-hidden="true">
+                  <div class="pane"><span>›_ Codex</span>Checkout comparison</div>
+                  <div class="ask">
+                    › components: Try @shop/ui@2.4.0-dev.38 in checkout. Check for visual
                     regressions with Vercel’s agent-browser.
                   </div>
-                  <div class="entry">❯ ▊</div>
-                  <div class="status"><b>~/storefront</b> main <span class="sun">Opus</span></div>
-                </div>
-                <div class="transcript">
-                  <div class="chrome">
-                    π &nbsp; pi · components <span class="icons" aria-hidden="true">◫ ⊟ ⤢ ×</span>
+                  <div class="tool">
+                    • Ran pnpm add @shop/ui@2.4.0-dev.38<br />• Ran agent-browser diff screenshot
+                    --baseline before.png
                   </div>
-                  <div class="turn">
-                    lead: Publish a snapshot of the button changes. Message frontend in storefront
-                    with the exact version.
+                  <div class="answer">
+                    • Only the button corners changed. I sent lead the comparison.
                   </div>
-                  <div class="shell">
-                    $ pnpm publish --tag snapshot<br /><strong>+ @shop/ui@2.4.0-snapshot.7</strong>
-                  </div>
-                  <div class="tool">regent_send <span>storefront:frontend</span></div>
-                  <div>Sent the version and asked frontend to check checkout.</div>
-                  <div class="entry">▊</div>
-                  <div class="status">~/design-system (buttons)</div>
-                </div>
-                <div class="transcript">
-                  <div class="chrome">
-                    ◉ &nbsp; Codex · frontend <span class="icons" aria-hidden="true">◫ ⊟ ⤢ ×</span>
-                  </div>
-                  <div class="turn">
-                    › components: Try @shop/ui@2.4.0-snapshot.7 in checkout. Any visual regressions?
-                  </div>
-                  <div class="shell">
-                    • Ran pnpm add @shop/ui@2.4.0-snapshot.7<br />• Ran agent-browser diff
-                    screenshot --baseline checkout.png
-                  </div>
-                  <div>• Only the buttons changed on desktop. I’m checking mobile now.</div>
-                  <div class="entry">› ▊</div>
-                  <div class="status">gpt-5.4 · ~/storefront</div>
+                  <div class="tool">• Running pnpm test checkout</div>
+                  <div class="message result">Checking keyboard navigation…</div>
+                  <div class="input">› ▊</div>
+                  <div class="status">~/storefront · main</div>
                 </div>
               </div>
             </div>
-          </div>
-          <div class="threads" role="group" aria-label="Show a staged conversation in Rex">
-            <button>lead<span>Claude Code</span></button>
-            <button>components<span>pi</span></button>
-            <button>frontend<span>Codex</span></button>
           </div>
         </div>
       </div>
