@@ -518,9 +518,9 @@ describe("summarize-request.sh, against a fake claude and a fake regent", () => 
   );
 
   it.effect.each([
-    ["one that has a summary", { ...request, summary: "Given" }],
-    ["a question", { ...request, kind: "question" }],
-  ])("asks no model about %s", ([, skipped]) =>
+    { what: "one that has a summary", skipped: { ...request, summary: "Given" } },
+    { what: "a question", skipped: { ...request, kind: "question" } },
+  ])("asks no model about $what", ({ skipped }) =>
     Effect.gen(function* () {
       const { run, calls, read } = yield* summarize(skipped, { says: REPLY });
       expect(run.code).toBe(0);
@@ -530,10 +530,10 @@ describe("summarize-request.sh, against a fake claude and a fake regent", () => 
   );
 
   it.effect.each([
-    ["claude fails", { says: REPLY, code: 1 }],
-    ["its reply has no summary", { says: '{"result":"I cannot."}' }],
-    ["its reply is not JSON", { says: "API Error: 500" }],
-  ])("fails and sets nothing when %s", ([, claude]) =>
+    { when: "claude fails", claude: { says: REPLY, code: 1 } },
+    { when: "its reply has no summary", claude: { says: '{"result":"I cannot."}' } },
+    { when: "its reply is not JSON", claude: { says: "API Error: 500" } },
+  ])("fails and sets nothing when $when", ({ claude }) =>
     Effect.gen(function* () {
       const { run, calls } = yield* summarize(request, claude);
       expect(run.code).not.toBe(0);
