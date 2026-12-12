@@ -467,6 +467,7 @@ describe("settle-when-replied.sh, against a fake regent", () => {
 
 describe("summarize-request.sh, against a fake claude and a fake regent", () => {
   const TASK = 'Ben wants a redesign.\n\nBuild "the" prototype: $(touch /nope) \\n.';
+  const REPLY = JSON.stringify({ structured_output: { summary: "Build the prototype" } });
   /** Runs the script with a `claude` that records its call, prints `says`, and exits `code`. */
   const summarize = (
     request: Record<string, unknown>,
@@ -503,7 +504,7 @@ describe("summarize-request.sh, against a fake claude and a fake regent", () => 
 
   it.effect("gives claude the task and nothing of Regent's, then sets what it wrote", () =>
     Effect.gen(function* () {
-      const { run, calls, read } = yield* summarize(request, { says: "Build the prototype" });
+      const { run, calls, read } = yield* summarize(request, { says: REPLY });
       expect(run).toEqual({ code: 0, stdout: "", stderr: "" });
       expect(calls).toEqual(["summarize r-1 -"]);
       expect(read("stdin")).toBe(`<task>\n${TASK}\n</task>\n`);
@@ -521,17 +522,21 @@ describe("summarize-request.sh, against a fake claude and a fake regent", () => 
     ["a question", { ...request, kind: "question" }],
   ])("asks no model about %s", ([, skipped]) =>
     Effect.gen(function* () {
-      const { run, calls, read } = yield* summarize(skipped, { says: "Build it" });
+      const { run, calls, read } = yield* summarize(skipped, { says: REPLY });
       expect(run.code).toBe(0);
       expect(calls).toEqual([]);
       expect(read("argv")).toBeUndefined();
     }).pipe(Effect.scoped),
   );
 
-  it.effect("fails when claude fails, and sets nothing it printed", () =>
+  it.effect.each([
+    ["claude fails", { says: REPLY, code: 1 }],
+    ["its reply has no summary", { says: '{"result":"I cannot."}' }],
+    ["its reply is not JSON", { says: "API Error: 500" }],
+  ])("fails and sets nothing when %s", ([, claude]) =>
     Effect.gen(function* () {
-      const { run, calls } = yield* summarize(request, { says: "API Error: 500", code: 1 });
-      expect(run.code).toBe(1);
+      const { run, calls } = yield* summarize(request, claude);
+      expect(run.code).not.toBe(0);
       expect(calls).toEqual([]);
     }).pipe(Effect.scoped),
   );
