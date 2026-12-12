@@ -1,0 +1,554 @@
+<!doctype html>
+<!-- Throwaway, pass 1: can you see both the workspace and who decides how it works? -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Regent — Coding agents, in conversation</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module">
+      const $ = (selector) => document.querySelector(selector);
+      const all = (selector) => [...document.querySelectorAll(selector)];
+      const range = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
+      const frames = [
+        [
+          " Regent · regent   Fleet  Inbox                        ● 1 working",
+          "───────────────────────────────────────────────────────────────────",
+          "▌ ● lead O #42 ◆                                lead  claude",
+          "───────────────────────────────────────────────────────────────────",
+          " lead  ● working  lead · claude · date-filter",
+          "───────────────────────────────────────────────────────────────────",
+          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
+        ],
+        [
+          " Regent · regent   Fleet  Inbox           ● 1 working  ◐ 1 waiting",
+          "───────────────────────────────────────────────────────────────────",
+          "▌ ◐ lead O #42 ◆                            lead      claude",
+          "  └ ● check-api  Check API compatibility    reviewer  codex     2m",
+          "───────────────────────────────────────────────────────────────────",
+          " lead  ◐ waiting  lead · claude · date-filter",
+          "───────────────────────────────────────────────────────────────────",
+          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
+        ],
+        [
+          " Regent · regent   Fleet  Inbox           ● 2 working  ◐ 1 waiting",
+          "───────────────────────────────────────────────────────────────────",
+          "▌ ◐ lead O #42 ◆                            lead      claude",
+          "  ├ ● check-api  Check API compatibility    reviewer  codex     2m",
+          "  └ ● check-tests  Check timezone coverage  reviewer  pi        2m",
+          "───────────────────────────────────────────────────────────────────",
+          " lead  ◐ waiting  lead · claude · date-filter",
+          "───────────────────────────────────────────────────────────────────",
+          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
+        ],
+        [
+          " Regent · regent   Fleet  Inbox           ● 1 working  ◐ 1 waiting",
+          "───────────────────────────────────────────────────────────────────",
+          "▌ ◐ lead O #42 ◆                            lead      claude",
+          "  ├ ○ check-api                             reviewer  codex",
+          "  └ ● check-tests  Check timezone coverage  reviewer  pi        2m",
+          "───────────────────────────────────────────────────────────────────",
+          " lead  ◐ waiting  lead · claude · date-filter",
+          "───────────────────────────────────────────────────────────────────",
+          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
+        ],
+        [
+          " Regent · regent   Fleet  Inbox                        ● 1 working",
+          "───────────────────────────────────────────────────────────────────",
+          "▌ ● lead O #42 ◆                            lead      claude",
+          "  ├ ○ check-api                             reviewer  codex",
+          "  └ ○ check-tests                           reviewer  pi",
+          "───────────────────────────────────────────────────────────────────",
+          " lead  ● working  lead · claude · date-filter",
+          "───────────────────────────────────────────────────────────────────",
+          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
+        ],
+        [
+          " Regent · regent   Fleet  Inbox                                                                 ● 2 working  ◐ 1 waiting",
+          "────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────",
+          "  ◐ lead O #42 ◆                             lead      claude       │ check-api  ● working",
+          "▌ ├ ● check-api  Check API compatibility     reviewer  codex     2m │ reviewer · codex",
+          "  └ ● check-tests  Check timezone coverage   reviewer  pi        2m │ headless",
+          "                                                                    │ Request  from lead · 2m",
+          "                                                                    │ Check API compatibility",
+          "────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────────",
+          " ⏎ open  v peek  s settle  p all projects                                                                         ? help",
+        ],
+        [
+          " Regent · regent   Fleet  Inbox 1                                                    1 Message",
+          "───────────────────────────────────────────────────────────────────────────────────────────────",
+          " For you · 1",
+          "▌ »  lead  Both reviews are in. Shall I add a test for midnight UTC?                        5m",
+          "───────────────────────────────────────────────────────────────────────────────────────────────",
+          " » lead  Message · 5m ago",
+          " Both reviews are in. Shall I add a test for midnight UTC?",
+          "───────────────────────────────────────────────────────────────────────────────────────────────",
+          " r reply  x mark read  o open Thread  i fleet  a read Messages  q quit                  ? help",
+        ],
+      ];
+
+      // Ink fixture frames, cropped through blank columns and rows; ANSI colours restyled for the page.
+      function render(index) {
+        const lines = [...frames[index]];
+        if (index < 2) lines.splice(3 + index, 0, ...Array(2 - index).fill(" "));
+        return lines
+          .map((line, i) => {
+            const text = line.replace(/Regent|[◆◐▌]|●|O #42|Fleet|Inbox|[─┬┴│]+/g, (token) => {
+              if (token === "Fleet" || token === "Inbox")
+                return (token === "Inbox") === (index === 6) ? `<u>${token}</u>` : token;
+              if (token === "●" || token.startsWith("O")) return `<strong>${token}</strong>`;
+              if (/[─┬┴│]/.test(token)) return `<small>${token}</small>`;
+              return `<b>${token}</b>`;
+            });
+            return `<span class="${line.startsWith("▌") ? "selected" : i === lines.length - 1 ? "keys" : ""}">${text}</span>`;
+          })
+          .join("\n");
+      }
+
+      const wave = range(154, (i) => {
+        const t = i / 153;
+        return `<path d="M-50 ${-280 + 1430 * t} C180 ${280 + 920 * t} 380 ${-410 + 1460 * t} 760 ${40 + 1070 * t}"/>`;
+      });
+      all(".field").forEach((svg) => (svg.innerHTML = wave));
+      function bloom() {
+        return range(23, (i) => {
+          const points = range(481, (j) => {
+            const a = (j * Math.PI) / 240;
+            const r =
+              42 + i * 0.95 + Math.sin(a * 16 + i * 0.17) * 8 + Math.cos(a * 8 - i * 0.32) * 3;
+            return `${(Math.cos(a) * r).toFixed(1)},${(Math.sin(a) * r).toFixed(1)} `;
+          });
+          return `<polygon points="${points}"/>`;
+        });
+      }
+      const petals = bloom();
+      const agents = [
+        ["lead", "Claude Code", 180, 106, "L"],
+        ["check-api", "Codex", 93, 380, "A"],
+        ["check-tests", "pi", 267, 380, "T"],
+      ];
+      const routes = ["M180 106 C180 272 93 232 93 380", "M180 106 C180 272 267 232 267 380"];
+      $("#engraving").innerHTML =
+        range(
+          2,
+          (i) =>
+            `<g class="route">${range(41, (j) => `<path d="M${180 + (j - 20) * 0.65} 106 C${180 + (j - 20) * 3} ${275 + j} ${agents[i + 1][2] - (j - 20) * 2} ${195 + j} ${agents[i + 1][2]} 380"/>`)}<path class="signal" d="${routes[i]}"/></g>`,
+        ) +
+        agents
+          .map(
+            ([name, tool, x, y, letter]) =>
+              `<g class="agent" transform="translate(${x} ${y})"><g class="petals">${petals}</g><circle r="33"/><circle r="29"/><text class="letter" y="12">${letter}</text><g transform="translate(0 ${name === "lead" ? -109 : 100})"><text>${name}</text><text class="note" y="20">${tool}</text></g></g>`,
+          )
+          .join("");
+      const scenes = [
+        ["Lead asks for two reviews.", "✳ Preparing review requests…"],
+        ["Codex checks the API.", "● regent_create  check-api"],
+        [
+          "pi checks the tests in parallel.",
+          "● regent_create  check-api\n● regent_create  check-tests",
+        ],
+        [
+          "Codex replies. The API holds.",
+          "✓ check-api  No breaking changes.\n◐ Waiting for check-tests…",
+        ],
+        [
+          "pi spots a missing test.",
+          "✓ check-api  No breaking changes.\n✓ check-tests  Midnight UTC isn’t covered.\n\n● I’ll check with you before I add that test.",
+        ],
+      ];
+      const motion = matchMedia("(prefers-reduced-motion: reduce)");
+      let current = 0,
+        timer,
+        paused = motion.matches;
+      $("#steps").innerHTML = range(
+        5,
+        (i) => `<button aria-label="Show step ${i + 1}: ${scenes[i][0]}"></button>`,
+      );
+      function show(i) {
+        clearTimeout(timer);
+        current = i;
+        $("#story").textContent = scenes[i][0];
+        $("#turn").textContent = scenes[i][1];
+        $("#tree").innerHTML = render(i);
+        all("#steps button").forEach((el, n) => el.setAttribute("aria-pressed", n === i));
+        all(".agent").forEach((el, n) => {
+          el.classList.toggle("active", i >= n);
+          el.classList.toggle("done", n > 0 && i >= n + 2);
+        });
+        all(".route").forEach((el, n) => {
+          el.classList.toggle("active", i > n);
+          el.classList.toggle("return", i >= n + 3);
+        });
+        $(".plate").classList.toggle("paused", paused);
+        $("#pause").textContent = paused ? "▶" : "Ⅱ";
+        $("#pause").setAttribute("aria-label", paused ? "Play" : "Pause");
+        if (!paused) timer = setTimeout(() => show((i + 1) % 5), i === 4 ? 5600 : 3200);
+      }
+      all("#steps button").forEach(
+        (el, i) =>
+          (el.onclick = () => {
+            paused = true;
+            show(i);
+          }),
+      );
+      $("#pause").onclick = () => {
+        paused = !paused;
+        show(current);
+      };
+      $("#replay").onclick = () => {
+        paused = false;
+        show(0);
+      };
+      motion.onchange = () => {
+        paused = motion.matches;
+        show(current);
+      };
+      show(2);
+
+      function select(selector, fn) {
+        const buttons = all(selector);
+        buttons.forEach(
+          (button, i) =>
+            (button.onclick = () => {
+              buttons.forEach((el) => el.setAttribute("aria-pressed", el === button));
+              fn(i);
+            }),
+        );
+        buttons[0].click();
+      }
+      select(".switch button", (i) => {
+        $("#zoom").innerHTML = render(5 + i);
+        $("#detail").textContent = i
+          ? "Questions, approvals and messages land in one place. Reply here without opening a single agent."
+          : "Follow the tree from a lead to its reviewers. Select a Thread to see its request, harness and state.";
+        $(".screen").scrollLeft = 0;
+      });
+
+      const pieces = [
+        [
+          "Create a Thread",
+          "Give a task its own conversation. Add an isolated worktree if it needs to edit files.",
+          'regent create --name audit "Check PR #42"',
+          ["You", "audit"],
+          ["New Thread"],
+        ],
+        [
+          "Send a message",
+          "An idle Thread wakes up with its history intact. No need to explain the PR again.",
+          'regent send audit "Look at UTC dates too"',
+          ["You", "audit"],
+          ["Message"],
+        ],
+        [
+          "Ask for an answer",
+          "A task sent as a Request expects a Reply. The agent’s final message becomes the answer.",
+          'regent create --role reviewer "Check the API"',
+          ["You", "reviewer"],
+          ["Request"],
+        ],
+        [
+          "Wait for a reply",
+          "Pass the Request ID to a script and wait for the answer. An agent can end its turn and wake on the Reply.",
+          'regent wait "$request" --timeout 2h',
+          ["reviewer", "You"],
+          ["Reply"],
+        ],
+        [
+          "Work across projects",
+          "Start a Thread in another registered project. Let the SDK agent check what the API change means for its callers.",
+          'regent create --project sdk "Check API PR #42"',
+          ["API", "SDK"],
+          ["Request"],
+        ],
+        [
+          "Compose a workflow",
+          "Have a lead ask two reviewers in parallel, then wake it with both answers. Choose your own roles and tools.",
+          'regent create --role reviewer "Check API" "Check tests"',
+          ["lead", "check-api", "check-tests", "lead"],
+          ["Requests", "Replies"],
+        ],
+      ];
+      $("#list").innerHTML = pieces
+        .map(([name, body]) => `<button aria-expanded="false">${name}<span>${body}</span></button>`)
+        .join("");
+      function diagram(i) {
+        const [, , command, names, labels] = pieces[i];
+        const fan = i === 5;
+        const points = fan
+          ? [
+              [240, 40],
+              [120, 170],
+              [360, 170],
+              [240, 300],
+            ]
+          : [
+              [240, 80],
+              [240, 260],
+            ];
+        const edges = fan
+          ? [
+              [0, 1],
+              [0, 2],
+              [1, 3],
+              [2, 3],
+            ]
+          : [[0, 1]];
+        $("#graph").innerHTML =
+          edges
+            .map(([a, b]) => {
+              const [x, y] = points[a],
+                [u, v] = points[b];
+              return `<path class="signal" d="M${x} ${y} C${x} ${(v + y) / 2} ${u} ${(v + y) / 2} ${u} ${v}"/><path fill="#c5a567" d="M${u - 6} ${v - 37}h12l-6 10z"/>`;
+            })
+            .join("") +
+          names
+            .map(
+              (name, n) =>
+                `<g transform="translate(${points[n].join(" ")})"><rect x="-84" y="-24" width="168" height="48" rx="24"/><text y="6">${name}</text></g>`,
+            )
+            .join("") +
+          labels
+            .map(
+              (l, n) =>
+                `<text class="label" x="${fan ? 240 : 310}" y="${fan ? 112 + n * 130 : 175}">${l}</text>`,
+            )
+            .join("");
+        $("#command").textContent = command;
+        all("#list button").forEach((el, n) => el.setAttribute("aria-expanded", i === n));
+      }
+      select("#list button", diagram);
+
+      const workflows = [
+        [
+          "Second opinion",
+          "A fresh pair of eyes",
+          "Get a critique from a different harness before you commit.",
+          "Use Regent to ask a different coding agent to review my diff. Have it report one risk and the smallest test that would expose it. Don’t change files.",
+        ],
+        [
+          "Implementation",
+          "One change, two reviews",
+          "Keep the implementation on its own branch. Let reviewers disagree before you decide.",
+          "Use Regent to put a date filter on its own branch. Ask one reviewer to check API compatibility and another to check time zones. Bring me both replies before merging.",
+        ],
+        [
+          "Advisor",
+          "A sounding board on call",
+          "Give design questions a home outside the implementation conversation.",
+          "Set up a Regent advisor Thread for this project. Give it a floating Rex layout. Ask it to challenge my plan before I start coding, without editing files.",
+        ],
+        [
+          "Cross-repo",
+          "Check both ends of the API",
+          "Give the SDK project a say before changing the server contract.",
+          "Use Regent to ask a Thread in the SDK project which callers rely on the old date format. Send the findings back to the API Thread before proposing a migration.",
+        ],
+        [
+          "Parallel research",
+          "Compare the evidence",
+          "Send independent readers into the code, the docs and the issue history.",
+          "Use three Regent Threads to trace our slow builds. Check CI logs, recent dependency changes and cache settings separately. Compare the evidence and suggest one experiment.",
+        ],
+        [
+          "Overnight",
+          "Come back to a diagnosis",
+          "Let the agent wait for CI instead of watching a progress bar yourself.",
+          "Use Regent to wait on tonight’s CI run. If it fails, investigate the first failing test. Send me a morning summary in my Inbox. Don’t push or merge.",
+        ],
+      ];
+      $("#gallery").innerHTML = workflows.map(([title]) => `<button>${title}</button>`).join("");
+      select("#gallery button", (i) => {
+        const [, title, body, prompt] = workflows[i];
+        $("#example").textContent = title;
+        $("#benefit").textContent = body;
+        $("#workflow").textContent = prompt;
+        $("#workflow").nextElementSibling.textContent = "Copy prompt";
+      });
+      $("#tools").innerHTML = ["Claude Code", "pi", "Codex", "OpenCode"]
+        .map((name) => `<button aria-pressed="false">${name}</button>`)
+        .join("");
+      function personalize() {
+        const tools = all("#tools [aria-pressed=true]").map((el) => el.textContent);
+        $("#install").nextElementSibling.textContent = "Copy prompt";
+        const list = new Intl.ListFormat("en").format(tools);
+        $("#install").textContent =
+          `Set up Regent for me. ${list ? "I use " + list + ". " : ""}Follow https://regent.benswanson.dev/get-started/install`;
+      }
+      all("#tools button").forEach(
+        (el) =>
+          (el.onclick = () => {
+            el.setAttribute("aria-pressed", el.getAttribute("aria-pressed") !== "true");
+            personalize();
+          }),
+      );
+      personalize();
+      all(".copy").forEach((button) => {
+        let reset;
+        button.setAttribute("aria-live", "polite");
+        button.onclick = async () => {
+          const code = button.previousElementSibling;
+          try {
+            await navigator.clipboard.writeText(code.textContent);
+            button.textContent = "Copied ✓";
+          } catch {
+            window.getSelection().selectAllChildren(code);
+            button.textContent = "Selected · copy manually";
+          }
+          clearTimeout(reset);
+          reset = setTimeout(() => (button.textContent = "Copy prompt"), 1700);
+        };
+      });
+    </script>
+  </head>
+  <body>
+    <header id="top">
+      <section class="intro">
+        <div class="brand"><span class="seal">R</span> Regent</div>
+        <h1>Your agents.<br /><em>Your rules.</em></h1>
+        <p>
+          Program how your coding agents work together across tools, branches and projects. Or ask
+          them to do it for you.
+        </p>
+        <div class="actions">
+          <a class="primary" href="#setup">Set up Regent <span>↓</span></a
+          ><a class="secondary" href="https://regent.benswanson.dev/concepts/threads-and-modes"
+            >Docs ↗</a
+          >
+        </div>
+      </section>
+      <section class="stage" aria-label="Staged workspace">
+        <svg
+          class="field"
+          aria-hidden="true"
+          viewBox="0 0 700 900"
+          preserveAspectRatio="none"
+        ></svg>
+        <div class="eyebrow">01 &nbsp; / &nbsp; One Rex layout</div>
+        <div class="window">
+          <div class="bar"><i></i><i></i><i></i> <b>◈</b> regent <span>~/work/regent</span></div>
+          <div class="fleet" tabindex="0" aria-label="Fleet, scroll for more columns">
+            <pre id="tree"></pre>
+          </div>
+          <div class="claude">
+            <div class="title"><b>✳</b> Claude Code &nbsp; <span>lead</span></div>
+            <div class="dialog">
+              <div class="user">❯ Get two opinions on PR #42 before we merge.</div>
+              <div>● I’ll ask Codex to check the API and pi to look for missing tests.</div>
+              <div id="turn"></div>
+            </div>
+            <div class="cursor">❯ ▊</div>
+            <span>~/work/regent <b>date-filter</b></span>
+          </div>
+        </div>
+        <div class="caption">Fleet above Claude Code &nbsp; · &nbsp; Staged session</div>
+      </section>
+      <section class="plate" aria-label="Illustration of the conversation">
+        <div class="eyebrow">02 &nbsp; / &nbsp; Message flow</div>
+        <svg id="engraving" viewBox="0 0 360 540" aria-hidden="true"></svg>
+        <div class="transport">
+          <div id="story"></div>
+          <div class="buttons">
+            <div id="steps"></div>
+            <button id="pause" aria-label="Pause"></button
+            ><button id="replay" aria-label="Replay">↺</button>
+          </div>
+        </div>
+      </section>
+    </header>
+    <nav>
+      <a class="brand" href="#top"><span class="seal">R</span> Regent</a
+      ><a href="#pieces">How it works</a><a href="#workflows">Workflows</a
+      ><a href="https://regent.benswanson.dev/concepts/threads-and-modes">Docs ↗</a
+      ><a class="primary" href="#setup">Set up</a>
+    </nav>
+    <main>
+      <section class="philosophy">
+        <h2>
+          Stop carrying messages<br />
+          <em>between agents.</em>
+        </h2>
+        <p>
+          When Claude needs a second opinion, let it ask Codex directly. Regent gives each agent a
+          conversation that lasts, called a Thread. Threads can pass work back and forth even when
+          they use different harnesses.
+        </p>
+      </section>
+      <section class="panel closeup">
+        <div>
+          <div class="eyebrow">Inside Regent</div>
+          <h2>See who’s waiting <em>on whom.</em></h2>
+          <div class="switch">
+            <button aria-pressed="true">Fleet</button><button aria-pressed="false">Inbox</button>
+          </div>
+          <p id="detail"></p>
+        </div>
+        <div class="screen" tabindex="0" aria-label="Scrollable terminal close-up">
+          <pre id="zoom"></pre>
+        </div>
+      </section>
+      <section class="panel split" id="pieces">
+        <div>
+          <div class="eyebrow">The building blocks</div>
+          <h2>Program the way <em>you work.</em></h2>
+          <p>Use the CLI yourself, or ask an agent to put the pieces together for you.</p>
+          <div id="list"></div>
+        </div>
+        <div class="diagram">
+          <svg viewBox="0 0 480 340" id="graph" aria-hidden="true"></svg><code id="command"></code>
+        </div>
+      </section>
+      <section id="workflows">
+        <div class="eyebrow">A few starting points</div>
+        <h2>What would <em>you</em> delegate?</h2>
+        <p>Choose an example. Copy the prompt into an agent with Regent set up.</p>
+        <div id="gallery"></div>
+        <div class="panel example">
+          <div>
+            <h3 id="example"></h3>
+            <p id="benefit"></p>
+            <a class="inline" href="https://regent.benswanson.dev/guides/compose-workflows"
+              >Read the workflow guide ↗</a
+            >
+          </div>
+          <div class="prompt">
+            <code id="workflow"></code><button class="copy">Copy prompt</button>
+          </div>
+        </div>
+      </section>
+      <section class="continuity panel">
+        <div class="eyebrow">In and out of the terminal</div>
+        <h2>Close the pane.<br /><em>Keep the Thread.</em></h2>
+        <p>
+          Press Enter in Fleet to open the agent’s own terminal UI in Rex. Talk to it there. Close
+          it and the agent can keep working in the background.
+        </p>
+        <a class="inline" href="https://regent.benswanson.dev/guides/watch-the-fleet"
+          >Explore Fleet and Inbox ↗</a
+        >
+        <svg
+          class="field"
+          aria-hidden="true"
+          viewBox="0 0 700 900"
+          preserveAspectRatio="none"
+        ></svg>
+      </section>
+      <section id="setup">
+        <div class="brand"><span class="seal">R</span> Regent</div>
+        <h2>Ask an agent <em>to set it up.</em></h2>
+        <p>Which coding agents do you use? Choose any, or skip this.</p>
+        <div id="tools"></div>
+        <div class="prompt">
+          <code id="install"></code><button class="copy">Copy prompt</button>
+        </div>
+        <p>Requires Node 24.15+, Rex 1.0+ and at least one of the agents above.</p>
+        <a class="inline" href="https://regent.benswanson.dev/get-started/install"
+          >Install manually ↗</a
+        >
+      </section>
+    </main>
+    <footer>
+      <a href="#top">Regent ↑</a><a href="https://github.com/bswan0002/regent">GitHub ↗</a
+      ><a href="https://www.superlogical.com/rex">Design inspired by Rex ↗</a>
+    </footer>
+  </body>
+</html>
