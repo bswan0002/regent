@@ -208,6 +208,27 @@ export const wrapLine = (
 /** Daemon text on one line: a body, summary, or hint may hold newlines. */
 export const flat = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/**
+ * Daemon text wrapped with its line breaks kept, and a run of blank lines drawn as one. A word too
+ * long for a line is broken, not cut. The last line ends in `…` when text is left over.
+ */
+export const wrapText = (
+  text: string,
+  width: number,
+  maxLines = Number.POSITIVE_INFINITY,
+): ReadonlyArray<Line> => {
+  const lines = text
+    .trim()
+    .replace(/\n\s*\n/g, "\n\n")
+    .split("\n")
+    .flatMap((line) => wrapLine(breakingWords([seg(flat(line))], width), width));
+  if (lines.length <= maxLines) return lines;
+  const kept = lines.slice(0, maxLines);
+  while (kept.at(-1)?.length === 0) kept.pop();
+  const last = kept.pop();
+  return last === undefined ? [] : [...kept, [...clipLine(last, width - 1), seg("…")]];
+};
+
 /** `text` padded with spaces to at least `width` cells, as `padEnd` pads characters. */
 export const padCells = (text: string, width: number): string =>
   text + " ".repeat(Math.max(0, width - cells(text)));

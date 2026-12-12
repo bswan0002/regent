@@ -398,7 +398,7 @@ The detail area follows the selection. Moving the selection never changes anythi
 1. Name in bold, then the state glyph and word in its colour.
 2. `role · harness · model`, muted.
 3. `◆ attached in Rex` or `headless`, then `⎇ <branch>` for an isolated workspace.
-4. `REQUEST  from <requester> · <age>`, then the Request's first line, wrapped, up to 3 lines. The requester `human` shows as `you`.
+4. `REQUEST  from <requester> · <age>`, then the Request, wrapped with its line breaks kept, in the height the other parts leave (#853). When it doesn't fit, its last line ends in `…`. The requester `human` shows as `you`.
 5. `NEEDS YOU  i to act`, then each open attention item: its `summary` after a bold `!`, and its `hint` in muted text, each wrapped to 2 lines.
 6. `UNDELIVERED  N Messages to it · wake <left>/<budget>`.
 

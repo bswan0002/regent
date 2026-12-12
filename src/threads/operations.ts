@@ -53,6 +53,11 @@ export const ServedRequest = Schema.Struct({
   /** `human`, or the requesting Thread's name (`project:name` in another project). */
   requester: Schema.String,
   firstLine: Schema.String,
+  /**
+   * The task's start, past its first line, bounded (#853). Optional only because a busy older
+   * Daemon, which a newer CLI keeps using (#210), leaves it out.
+   */
+  excerpt: Schema.optionalKey(Schema.String),
   openedAt: Schema.String,
 });
 export type ServedRequest = typeof ServedRequest.Type;

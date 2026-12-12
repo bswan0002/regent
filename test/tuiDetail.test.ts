@@ -388,7 +388,7 @@ describe("the detail's lines", () => {
     expect(text(stripLines(threadRow(archived), context(), 80))[0]).toMatch(/^ gone {2}○ archived/);
   });
 
-  it("wraps the Request to 3 lines and each item to 2, ending a cut one in …", () => {
+  it("wraps each item to 2 lines and the Request to the lines left, ending a cut one in …", () => {
     const long = thread("long", {
       attach: "running",
       held: 2,
@@ -401,7 +401,7 @@ describe("the detail's lines", () => {
       threads: [long],
       attention: [item(long, "summary ".repeat(20).trim(), "hint ".repeat(30).trim())],
     };
-    const lines = text(paneLines(threadRow(long), context(state), 30));
+    const lines = text(paneLines(threadRow(long), context(state), 30, 14));
     expect(lines).toEqual([
       " long  ○ idle",
       " worker · claude",
@@ -421,6 +421,107 @@ describe("the detail's lines", () => {
     for (const line of paneLines(threadRow(long), context(state), 30)) {
       expect(cells(line)).toBeLessThanOrEqual(29);
     }
+  });
+
+  it("fills the pane's free height with the Request, its line breaks kept (#853)", () => {
+    const excerpt = [
+      "Design the website.\r",
+      "",
+      "  ",
+      "Read these:",
+      "-\tthe brief, at https://example.com/a/long/path/to/the/brief",
+      "- the old site",
+    ].join("\n");
+    const row = threadRow(
+      thread("site", { request: { text: "Design the website.", excerpt, minutes: 2 } }),
+    );
+    const paneAt = (height?: number) => text(paneLines(row, context(), 30, height));
+    const whole = [
+      " site  ○ idle",
+      " worker · claude",
+      " headless",
+      "",
+      " Request  from lead · 2m",
+      " Design the website.",
+      "",
+      " Read these:",
+      " - the brief, at",
+      " https://example.com/a/long/p",
+      " ath/to/the/brief",
+      " - the old site",
+    ];
+    expect(paneAt()).toEqual(whole);
+    expect(paneAt(40)).toEqual(whole);
+    expect(paneAt(12)).toEqual(whole);
+    expect(paneAt(11)).toEqual([...whole.slice(0, 10), " ath/to/the/brief…"]);
+    expect(paneAt(9)).toEqual([...whole.slice(0, 8), " - the brief, at…"]);
+    expect(paneAt(7)).toEqual([...whole.slice(0, 3), ...whole.slice(4, 7), " Read these:…"]);
+    // Cut at a blank line, the text before it ends in the mark.
+    expect(paneAt(6)).toEqual([...whole.slice(0, 3), whole[4], " Design the website.…"]);
+  });
+
+  it("keeps what needs you whole at every height, where the Request is cut at a blank line (#853)", () => {
+    const asks = thread("asks", {
+      request: { text: "A", excerpt: "A\nB\n\nC\n\nD\nE", minutes: 2 },
+    });
+    const state: FleetState = {
+      loaded: true,
+      threads: [asks],
+      attention: [item(asks, "It failed.", "Look at it.")],
+    };
+    for (let height = 8; height <= 20; height += 1) {
+      const lines = text(paneLines(threadRow(asks), context(state), 48, height));
+      expect(lines.slice(-3), `${height} lines`).toEqual([
+        " Needs You  i to act",
+        " ! It failed.",
+        "   Look at it.",
+      ]);
+    }
+  });
+
+  it("shows the first line from a Daemon that sends no excerpt (#853)", () => {
+    const row = threadRow(
+      thread("old", { request: { text: "Do it.", excerpt: null, minutes: 2 } }),
+    );
+    expect(text(paneLines(row, context(), 48)).at(-1)).toBe(" Do it.");
+  });
+
+  it("cuts the Request before what needs you, the pull requests, and the waits (#853)", () => {
+    const busy: FleetThread = {
+      ...thread("busy", {
+        request: { text: "word ".repeat(400).trim(), minutes: 2 },
+        pullRequests: [
+          { repo: "a/b", number: 7, state: "open", url: "https://github.com/a/b/pull/7" },
+        ],
+      }),
+      waits: [
+        {
+          id: "wait-1",
+          command: ["make"],
+          startedAt: DateTime.formatIso(DateTime.makeUnsafe(NOW - 5_000)),
+          timeoutMs: null,
+          logPath: "/tmp/wait-1.log",
+        },
+      ],
+    };
+    const state: FleetState = {
+      loaded: true,
+      threads: [busy],
+      attention: [item(busy, "summary ".repeat(6).trim(), "hint ".repeat(8).trim())],
+    };
+    const paneAt = (height: number) => text(paneLines(threadRow(busy), context(state), 32, height));
+    const rest = (lines: ReadonlyArray<string>) => lines.filter((line) => !/^ word/.test(line));
+    const words = (lines: ReadonlyArray<string>) => lines.length - rest(lines).length;
+    const tall = paneAt(60);
+    expect(tall).toHaveLength(60);
+    // Everything but the Request is whole: 3 about the Thread, 5 pull request, 2 for the
+    // Request's gap and heading, 6 for what needs you, and 3 of waits.
+    expect(words(tall)).toBe(41);
+    expect(words(paneAt(22))).toBe(3);
+    expect(rest(paneAt(22))).toEqual(rest(tall));
+    // Shorter, the gaps go, and then the Request gives way while the item keeps its lines.
+    expect(words(paneAt(16))).toBe(1);
+    expect(rest(paneAt(16))).toEqual(rest(tall).filter((line) => line !== ""));
   });
 
   it("keeps daemon text that holds newlines to its lines", () => {

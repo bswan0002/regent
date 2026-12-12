@@ -19,7 +19,7 @@ import { ageOf } from "../fleet/age.ts";
 import type { RequestView } from "../requests/operations.ts";
 import { parseAddress } from "../threads/vocabulary.ts";
 import type { FleetThread } from "./fleetModel.ts";
-import { cells, clipLine, flat, type Line, padCells, seg, wrapLine } from "./line.ts";
+import { cells, clipLine, flat, type Line, padCells, seg, wrapLine, wrapText } from "./line.ts";
 import type { Role } from "./theme.ts";
 
 /** What an item is, as the Inbox sorts and draws it. */
@@ -493,7 +493,7 @@ export const itemPaneLines = (
                 ],
                 1,
               ),
-              ...wrap([seg(served.firstLine)], 3),
+              ...wrapText(served.excerpt ?? served.firstLine, room),
             ]),
       );
       break;

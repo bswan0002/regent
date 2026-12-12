@@ -657,6 +657,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       id: served.request_id,
       requester,
       firstLine: Requests.firstLine(served.task),
+      excerpt: Requests.excerpt(served.task),
       openedAt: iso(served.created_at)!,
     } satisfies ServedRequest;
   });

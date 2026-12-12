@@ -29,6 +29,7 @@ import {
   READ_MESSAGE,
   SAMPLE,
   sampleInbox,
+  thread,
 } from "./tuiSample.ts";
 
 /** The selected item's Thread name, after its bar and glyph. */
@@ -631,6 +632,30 @@ describe("the Inbox's rows", () => {
       " new_string: c",
       " in /x",
     ]);
+  });
+
+  it("shows an approval's Request past its first line, as far as the pane's height goes (#853)", () => {
+    const [approval] = rowsOf(INBOX_SAMPLE.attention);
+    const worker = thread("fix-peek-scroll", {
+      request: { text: "Fix #540.", excerpt: `Fix #540.\n\n${"word ".repeat(60)}`, minutes: 31 },
+    });
+    const paneAt = (height?: number) =>
+      text(
+        itemPaneLines(
+          { ...approval!, thread: worker },
+          { now: NOW, details: DETAILS, homeDir: HOME_DIR },
+          [],
+          30,
+          height,
+        ),
+      );
+    const whole = paneAt();
+    const at = whole.indexOf(" Fix #540.");
+    expect(whole.slice(at, at + 3)).toEqual([" Fix #540.", "", " word word word word word"]);
+    expect(whole.slice(at + 2)).toHaveLength(12);
+    const short = paneAt(at + 4);
+    expect(short).toHaveLength(at + 4);
+    expect(short.at(-1)).toBe(" word word word word word…");
   });
 
   it("ends a pane too short for the whole text in …, and keeps the item's keys", () => {
