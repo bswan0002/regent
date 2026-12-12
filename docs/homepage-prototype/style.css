@@ -66,28 +66,12 @@ em {
   color: var(--sage);
   font-weight: 400;
 }
-header {
-  display: grid;
-  grid-template-columns: 28fr 48fr 24fr;
-  gap: var(--g);
-  height: 100svh;
-  min-height: 640px;
-  padding: var(--g);
-}
-header section,
 .panel {
   position: relative;
   min-width: 0;
   background: var(--panel);
   border-radius: 18px;
   overflow: hidden;
-}
-.intro {
-  display: flex;
-  flex-direction: column;
-  justify-content: end;
-  align-items: start;
-  padding: 2.35vw 2.1vw 5.4vh;
 }
 .brand {
   display: inline-flex;
@@ -109,13 +93,7 @@ header section,
     inset 0 0 0 4px #315943;
   letter-spacing: 0;
 }
-h1 {
-  font-size: 4.28vw;
-  margin: 5vh 0 2.6vh;
-}
 .actions,
-.buttons,
-#steps,
 nav,
 footer,
 #tools,
@@ -126,9 +104,6 @@ footer,
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-}
-.actions {
-  margin-top: 5vh;
 }
 .primary,
 .secondary,
@@ -165,16 +140,6 @@ footer,
 .switch button:hover {
   background: #ffffff22;
 }
-.stage,
-.plate {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  isolation: isolate;
-  background:
-    radial-gradient(ellipse at 10% 0, #87b095, transparent 65%),
-    linear-gradient(145deg, #527863, #163b2f 66%, #38634d);
-}
 .field {
   position: absolute;
   inset: 0;
@@ -186,8 +151,6 @@ footer,
   fill: none;
   z-index: -1;
 }
-.stage:after,
-.plate:after,
 .continuity:after {
   content: "";
   position: absolute;
@@ -204,23 +167,6 @@ footer,
   text-transform: uppercase;
   color: var(--brass);
 }
-header .eyebrow,
-.caption {
-  position: absolute;
-  top: 26px;
-  left: 26px;
-}
-.stage .eyebrow {
-  color: #0a261a;
-}
-.caption {
-  top: auto;
-  bottom: 28px;
-  color: #e5f2e4;
-  font-size: 10px;
-  letter-spacing: 0.05em;
-}
-.window,
 .screen {
   background: #1d1e1e;
   color: #dfdfdd;
@@ -234,27 +180,6 @@ header .eyebrow,
   min-width: 0;
   width: 94%;
 }
-.window {
-  max-width: 76ch;
-}
-.bar {
-  font-size: 0.92em;
-  padding: 0.35em 0.4em 1.25em;
-  gap: 0.52em;
-}
-i {
-  width: 0.78em;
-  height: 0.78em;
-  border-radius: 50%;
-  background: #f9746d;
-}
-i + i {
-  background: #eabb52;
-}
-i + i + i {
-  background: #63ca69;
-  margin-right: 1.5em;
-}
 b,
 u {
   color: #96d3f7;
@@ -264,12 +189,9 @@ strong {
   color: #a6d99f;
   font-weight: 400;
 }
-.bar span,
-.claude span,
 .keys {
   color: #a3a4a5;
 }
-.fleet,
 .screen {
   overflow: auto;
   scrollbar-width: thin;
@@ -288,82 +210,10 @@ small {
   display: inline-block;
   width: 100%;
 }
-.claude {
-  border: 1px solid #86bfe5;
-  border-radius: 7px;
-  padding: 0.7em;
-  margin-top: 0.8em;
-}
-.title {
-  margin-bottom: 1.7em;
-}
-.title b {
-  color: #ec9c70;
-}
-.user {
-  background: #383838;
-  padding: 0.16em 0.3em;
-  margin-bottom: 1em;
-}
-#turn {
-  white-space: pre-line;
-  color: #a6d6b8;
-  margin-top: 0.9em;
-  min-height: 6em;
-}
-.cursor {
-  border-block: 1px solid #474849;
-  padding: 0.48em 0;
-  margin: 0.6em 0;
-}
-.plate {
-  background: radial-gradient(ellipse at center, #17392d, #11251e 75%);
-  color: var(--sage);
-}
-#engraving {
-  width: 100%;
-  height: 70%;
-  overflow: visible;
-  transform: translateY(-3%);
-}
 svg text {
   text-anchor: middle;
   fill: var(--paper);
   font: 17px var(--mono);
-}
-.note {
-  fill: #b4c3b6;
-  font-size: 14px;
-}
-.letter {
-  font: italic 38px var(--serif);
-  fill: var(--brass);
-}
-.agent,
-.route {
-  opacity: 0.53;
-  transition: opacity 0.5s;
-}
-.active {
-  opacity: 1;
-}
-.petals,
-.route {
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 0.48;
-}
-.agent circle {
-  fill: #10241d;
-  stroke: currentColor;
-  stroke-width: 0.8;
-}
-.agent:nth-of-type(3),
-.done {
-  color: var(--brass);
-}
-.route {
-  stroke-opacity: 0.58;
 }
 .signal {
   stroke: var(--brass);
@@ -374,61 +224,10 @@ svg text {
   animation: flow 2.2s linear infinite;
   fill: none;
 }
-.route:not(.active) .signal {
-  opacity: 0;
-}
-.return .signal {
-  animation-direction: reverse;
-  stroke: var(--paper);
-}
-.paused .signal {
-  animation-play-state: paused;
-}
 @keyframes flow {
   to {
     stroke-dashoffset: -52;
   }
-}
-.transport {
-  position: absolute;
-  bottom: 22px;
-  left: 8%;
-  width: 84%;
-}
-#story {
-  font-size: clamp(14px, 1.1vw, 19px);
-  color: var(--paper);
-  margin-bottom: 10px;
-}
-.buttons {
-  flex-wrap: nowrap;
-}
-.buttons button {
-  width: 32px;
-  height: 34px;
-  font: 18px Arial;
-}
-.buttons button:hover {
-  color: white;
-}
-#steps {
-  flex: 1;
-  gap: 4px;
-  flex-wrap: nowrap;
-}
-#steps button {
-  flex: 1;
-  width: auto;
-}
-#steps button:after {
-  content: "";
-  display: block;
-  height: 2px;
-  background: #ffffff36;
-}
-#steps button[aria-pressed="true"]:after,
-#steps button:hover:after {
-  background: var(--brass);
 }
 nav,
 footer {
@@ -647,39 +446,7 @@ footer {
   border-top: 1px solid var(--rule);
   padding-block: 36px;
 }
-@media (max-height: 760px) and (min-width: 1001px) {
-  .window {
-    font-size: min(1vw, 1.7vh);
-  }
-  #engraving {
-    height: 63%;
-  }
-}
 @media (max-width: 1000px) {
-  header {
-    grid-template-columns: 60fr 40fr;
-    grid-template-rows: auto 1fr;
-    height: auto;
-    min-height: 100svh;
-  }
-  .intro {
-    grid-column: span 2;
-    padding: 40px;
-  }
-  h1 {
-    font-size: clamp(52px, 8vw, 74px);
-    margin: 28px 0 18px;
-  }
-  .actions {
-    margin-top: 24px;
-  }
-  .stage,
-  .plate {
-    min-height: 600px;
-  }
-  .window {
-    font-size: 11px;
-  }
   .philosophy,
   .closeup,
   .split,
@@ -708,61 +475,6 @@ footer {
 @media (max-width: 680px) {
   :root {
     --g: 5px;
-  }
-  header {
-    display: flex;
-    flex-direction: column;
-  }
-  .intro {
-    padding: 32px 24px;
-  }
-  .brand {
-    font-size: 25px;
-  }
-  header section {
-    border-radius: 14px;
-  }
-  header .eyebrow,
-  .caption {
-    left: 18px;
-    top: 18px;
-    font-size: 10px;
-  }
-  .caption {
-    top: auto;
-    bottom: 18px;
-    font-size: 9px;
-  }
-  .stage {
-    min-height: 0;
-    padding: 58px 0;
-    justify-content: end;
-  }
-  .window {
-    width: 96%;
-    border-radius: 12px 0 0 12px;
-    font-size: 12px;
-    border-right: 0;
-  }
-  .plate {
-    min-height: 0;
-    height: 460px;
-  }
-  #engraving {
-    height: 66%;
-    transform: translateY(-2%);
-  }
-  #engraving text:not(.letter) {
-    font-size: 23px;
-  }
-  #engraving .note {
-    font-size: 19px;
-  }
-  .transport {
-    bottom: 10px;
-  }
-  #story {
-    margin: 0;
   }
   nav {
     gap: 16px;

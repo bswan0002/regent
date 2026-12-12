@@ -1,68 +1,17 @@
 <!doctype html>
-<!-- Throwaway, pass 1: can you see both the workspace and who decides how it works? -->
+<!-- Throwaway, Engraved: can fine linework frame a readable Rex workspace? -->
 <html lang="en">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Regent — Coding agents, in conversation</title>
     <link rel="stylesheet" href="style.css" />
+    <link rel="stylesheet" href="hero.css" />
     <script type="module">
       const $ = (selector) => document.querySelector(selector);
       const all = (selector) => [...document.querySelectorAll(selector)];
       const range = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
       const frames = [
-        [
-          " Regent · regent   Fleet  Inbox                        ● 1 working",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ● lead O #42 ◆                                lead  claude",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ● working  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
-        [
-          " Regent · regent   Fleet  Inbox           ● 1 working  ◐ 1 waiting",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ◐ lead O #42 ◆                            lead      claude",
-          "  └ ● check-api  Check API compatibility    reviewer  codex     2m",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ◐ waiting  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
-        [
-          " Regent · regent   Fleet  Inbox           ● 2 working  ◐ 1 waiting",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ◐ lead O #42 ◆                            lead      claude",
-          "  ├ ● check-api  Check API compatibility    reviewer  codex     2m",
-          "  └ ● check-tests  Check timezone coverage  reviewer  pi        2m",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ◐ waiting  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
-        [
-          " Regent · regent   Fleet  Inbox           ● 1 working  ◐ 1 waiting",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ◐ lead O #42 ◆                            lead      claude",
-          "  ├ ○ check-api                             reviewer  codex",
-          "  └ ● check-tests  Check timezone coverage  reviewer  pi        2m",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ◐ waiting  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
-        [
-          " Regent · regent   Fleet  Inbox                        ● 1 working",
-          "───────────────────────────────────────────────────────────────────",
-          "▌ ● lead O #42 ◆                            lead      claude",
-          "  ├ ○ check-api                             reviewer  codex",
-          "  └ ○ check-tests                           reviewer  pi",
-          "───────────────────────────────────────────────────────────────────",
-          " lead  ● working  lead · claude · date-filter",
-          "───────────────────────────────────────────────────────────────────",
-          " ⏎ focus  v peek  s settle  ←→ fold  p scope  q quit         ? help",
-        ],
         [
           " Regent · regent   Fleet  Inbox                                                                 ● 2 working  ◐ 1 waiting",
           "────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────────",
@@ -90,12 +39,12 @@
       // Ink fixture frames, cropped through blank columns and rows; ANSI colours restyled for the page.
       function render(index) {
         const lines = [...frames[index]];
-        if (index < 2) lines.splice(3 + index, 0, ...Array(2 - index).fill(" "));
+
         return lines
           .map((line, i) => {
             const text = line.replace(/Regent|[◆◐▌]|●|O #42|Fleet|Inbox|[─┬┴│]+/g, (token) => {
               if (token === "Fleet" || token === "Inbox")
-                return (token === "Inbox") === (index === 6) ? `<u>${token}</u>` : token;
+                return (token === "Inbox") === (index === 1) ? `<u>${token}</u>` : token;
               if (token === "●" || token.startsWith("O")) return `<strong>${token}</strong>`;
               if (/[─┬┴│]/.test(token)) return `<small>${token}</small>`;
               return `<b>${token}</b>`;
@@ -110,101 +59,32 @@
         return `<path d="M-50 ${-280 + 1430 * t} C180 ${280 + 920 * t} 380 ${-410 + 1460 * t} 760 ${40 + 1070 * t}"/>`;
       });
       all(".field").forEach((svg) => (svg.innerHTML = wave));
-      function bloom() {
-        return range(23, (i) => {
-          const points = range(481, (j) => {
-            const a = (j * Math.PI) / 240;
+      // A rose engine: shift the cutter's phase between passes to braid the lines.
+      function band(count, radius, spacing, amplitude, lobes, twist) {
+        return range(count, (i) => {
+          const points = range(901, (j) => {
+            const a = (j * Math.PI) / 450;
             const r =
-              42 + i * 0.95 + Math.sin(a * 16 + i * 0.17) * 8 + Math.cos(a * 8 - i * 0.32) * 3;
-            return `${(Math.cos(a) * r).toFixed(1)},${(Math.sin(a) * r).toFixed(1)} `;
+              radius +
+              spacing * i +
+              amplitude * Math.cos(lobes * a + twist * i) +
+              13 * Math.cos(8 * a);
+            return (r * Math.cos(a)).toFixed(2) + "," + (r * Math.sin(a)).toFixed(2) + " ";
           });
-          return `<polygon points="${points}"/>`;
+          return '<polygon points="' + points + '"/>';
         });
       }
-      const petals = bloom();
-      const agents = [
-        ["lead", "Claude Code", 180, 106, "L"],
-        ["check-api", "Codex", 93, 380, "A"],
-        ["check-tests", "pi", 267, 380, "T"],
-      ];
-      const routes = ["M180 106 C180 272 93 232 93 380", "M180 106 C180 272 267 232 267 380"];
-      $("#engraving").innerHTML =
-        range(
-          2,
-          (i) =>
-            `<g class="route">${range(41, (j) => `<path d="M${180 + (j - 20) * 0.65} 106 C${180 + (j - 20) * 3} ${275 + j} ${agents[i + 1][2] - (j - 20) * 2} ${195 + j} ${agents[i + 1][2]} 380"/>`)}<path class="signal" d="${routes[i]}"/></g>`,
-        ) +
-        agents
-          .map(
-            ([name, tool, x, y, letter]) =>
-              `<g class="agent" transform="translate(${x} ${y})"><g class="petals">${petals}</g><circle r="33"/><circle r="29"/><text class="letter" y="12">${letter}</text><g transform="translate(0 ${name === "lead" ? -109 : 100})"><text>${name}</text><text class="note" y="20">${tool}</text></g></g>`,
-          )
-          .join("");
-      const scenes = [
-        ["Lead asks for two reviews.", "✳ Preparing review requests…"],
-        ["Codex checks the API.", "● regent_create  check-api"],
-        [
-          "pi checks the tests in parallel.",
-          "● regent_create  check-api\n● regent_create  check-tests",
-        ],
-        [
-          "Codex replies. The API holds.",
-          "✓ check-api  No breaking changes.\n◐ Waiting for check-tests…",
-        ],
-        [
-          "pi spots a missing test.",
-          "✓ check-api  No breaking changes.\n✓ check-tests  Midnight UTC isn’t covered.\n\n● I’ll check with you before I add that test.",
-        ],
-      ];
-      const motion = matchMedia("(prefers-reduced-motion: reduce)");
-      let current = 0,
-        timer,
-        paused = motion.matches;
-      $("#steps").innerHTML = range(
-        5,
-        (i) => `<button aria-label="Show step ${i + 1}: ${scenes[i][0]}"></button>`,
-      );
-      function show(i) {
-        clearTimeout(timer);
-        current = i;
-        $("#story").textContent = scenes[i][0];
-        $("#turn").textContent = scenes[i][1];
-        $("#tree").innerHTML = render(i);
-        all("#steps button").forEach((el, n) => el.setAttribute("aria-pressed", n === i));
-        all(".agent").forEach((el, n) => {
-          el.classList.toggle("active", i >= n);
-          el.classList.toggle("done", n > 0 && i >= n + 2);
-        });
-        all(".route").forEach((el, n) => {
-          el.classList.toggle("active", i > n);
-          el.classList.toggle("return", i >= n + 3);
-        });
-        $(".plate").classList.toggle("paused", paused);
-        $("#pause").textContent = paused ? "▶" : "Ⅱ";
-        $("#pause").setAttribute("aria-label", paused ? "Play" : "Pause");
-        if (!paused) timer = setTimeout(() => show((i + 1) % 5), i === 4 ? 5600 : 3200);
-      }
-      all("#steps button").forEach(
-        (el, i) =>
-          (el.onclick = () => {
-            paused = true;
-            show(i);
-          }),
-      );
-      $("#pause").onclick = () => {
-        paused = !paused;
-        show(current);
-      };
-      $("#replay").onclick = () => {
-        paused = false;
-        show(0);
-      };
-      motion.onchange = () => {
-        paused = motion.matches;
-        show(current);
-      };
-      show(2);
-
+      $("#lace").innerHTML =
+        band(28, 294, 3.8, 30, 32, 0.12) +
+        band(29, 390, 1.25, 26, 48, -0.216) +
+        band(4, 443, 3, 6, 48, 0);
+      const workers = ["lead", "components", "frontend"];
+      select(".threads button", (index) => {
+        all(".transcript").forEach((el, i) => (el.hidden = i !== index));
+        all("[data-worker]").forEach((el) =>
+          el.classList.toggle("focused", el.dataset.worker === workers[index]),
+        );
+      });
       function select(selector, fn) {
         const buttons = all(selector);
         buttons.forEach(
@@ -217,7 +97,7 @@
         buttons[0].click();
       }
       select(".switch button", (i) => {
-        $("#zoom").innerHTML = render(5 + i);
+        $("#zoom").innerHTML = render(i);
         $("#detail").textContent = i
           ? "Questions, approvals and messages land in one place. Reply here without opening a single agent."
           : "Follow the tree from a lead to its reviewers. Select a Thread to see its request, harness and state.";
@@ -402,58 +282,122 @@
   </head>
   <body>
     <header id="top">
-      <section class="intro">
-        <div class="brand"><span class="seal">R</span> Regent</div>
-        <h1>Your agents.<br /><em>Your rules.</em></h1>
-        <p>
-          Program how your coding agents work together across tools, branches and projects. Or ask
-          them to do it for you.
-        </p>
-        <div class="actions">
-          <a class="primary" href="#setup">Set up Regent <span>↓</span></a
-          ><a class="secondary" href="https://regent.benswanson.dev/concepts/threads-and-modes"
-            >Docs ↗</a
-          >
-        </div>
-      </section>
-      <section class="stage" aria-label="Staged workspace">
-        <svg
-          class="field"
-          aria-hidden="true"
-          viewBox="0 0 700 900"
-          preserveAspectRatio="none"
-        ></svg>
-        <div class="eyebrow">01 &nbsp; / &nbsp; One Rex layout</div>
-        <div class="window">
-          <div class="bar"><i></i><i></i><i></i> <b>◈</b> regent <span>~/work/regent</span></div>
-          <div class="fleet" tabindex="0" aria-label="Fleet, scroll for more columns">
-            <pre id="tree"></pre>
+      <div class="spread">
+        <div class="intro">
+          <h1>Regent</h1>
+          <p class="definition">A programmable orchestration layer for coding agents.</p>
+          <p>
+            Run Claude Code, pi, Codex and OpenCode as durable threads. Let them communicate,
+            delegate work and run in the background. Open any conversation in Rex whenever you need
+            it.
+          </p>
+          <div class="actions">
+            <a class="primary" href="#setup">Set up Regent <span>↓</span></a
+            ><a class="secondary" href="https://regent.benswanson.dev/concepts/threads-and-modes"
+              >Documentation <span>↗</span></a
+            >
           </div>
-          <div class="claude">
-            <div class="title"><b>✳</b> Claude Code &nbsp; <span>lead</span></div>
-            <div class="dialog">
-              <div class="user">❯ Get two opinions on PR #42 before we merge.</div>
-              <div>● I’ll ask Codex to check the API and pi to look for missing tests.</div>
-              <div id="turn"></div>
+          <div class="requirements">
+            <a href="https://www.superlogical.com/rex">Requires Rex ↗</a> and any one of
+            <div>Claude Code <span>✦</span> pi <span>✦</span> Codex <span>✦</span> OpenCode</div>
+          </div>
+        </div>
+        <div class="study">
+          <div class="mount">
+            <svg
+              id="lace"
+              viewBox="-500 -480 1000 960"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            ></svg>
+            <div class="rex">
+              <div class="chrome">
+                <span class="lights" aria-hidden="true"></span>
+                <span aria-hidden="true">⬢</span> regent <span>~/storefront</span>
+              </div>
+              <div class="monitor">
+                <div class="scope">
+                  <span
+                    ><b>Regent</b> · all projects<span class="tabs"> <u>Fleet</u> Inbox</span></span
+                  ><span class="count"><strong>●</strong><span> 1 working</span></span>
+                </div>
+                <div class="tree">
+                  <div>▾ <b>design-system</b> 1</div>
+                  <div data-worker="components">○ components</div>
+                  <div>▾ <b>storefront</b> 2 <strong>●1</strong></div>
+                  <div data-worker="lead">○ lead</div>
+                  <div data-worker="frontend"><strong>●</strong> frontend</div>
+                </div>
+                <div class="hints">
+                  <span
+                    ><b>⏎</b> focus <b>v</b> peek <span class="settle"><b>s</b> settle </span
+                    ><span class="project"><b>p</b> scope </span
+                    ><span class="archive"><b>a</b> archived </span><b>q</b> quit</span
+                  ><span><b>?</b> help</span>
+                </div>
+              </div>
+              <div class="pane" aria-live="polite">
+                <div class="transcript">
+                  <div class="chrome">
+                    <span class="sun">✳</span> Claude Code · lead
+                    <span class="icons" aria-hidden="true">◫ ⊟ ⤢ ×</span>
+                  </div>
+                  <div class="turn">❯ Can we try the new buttons in checkout?</div>
+                  <div class="response">
+                    I’ll ask <b>components</b> to publish a snapshot and send the exact version to
+                    <b>frontend</b> in storefront.
+                  </div>
+                  <div class="tool">
+                    <strong>●</strong> regent_send <span>design-system:components</span>
+                  </div>
+                  <div class="response">
+                    Frontend installed <b>@shop/ui@2.4.0-snapshot.7</b> and is checking for visual
+                    regressions with Vercel’s agent-browser.
+                  </div>
+                  <div class="entry">❯ ▊</div>
+                  <div class="status"><b>~/storefront</b> main <span class="sun">Opus</span></div>
+                </div>
+                <div class="transcript">
+                  <div class="chrome">
+                    π &nbsp; pi · components <span class="icons" aria-hidden="true">◫ ⊟ ⤢ ×</span>
+                  </div>
+                  <div class="turn">
+                    lead: Publish a snapshot of the button changes. Message frontend in storefront
+                    with the exact version.
+                  </div>
+                  <div class="shell">
+                    $ pnpm publish --tag snapshot<br /><strong>+ @shop/ui@2.4.0-snapshot.7</strong>
+                  </div>
+                  <div class="tool">regent_send <span>storefront:frontend</span></div>
+                  <div>Sent the version and asked frontend to check checkout.</div>
+                  <div class="entry">▊</div>
+                  <div class="status">~/design-system (buttons)</div>
+                </div>
+                <div class="transcript">
+                  <div class="chrome">
+                    ◉ &nbsp; Codex · frontend <span class="icons" aria-hidden="true">◫ ⊟ ⤢ ×</span>
+                  </div>
+                  <div class="turn">
+                    › components: Try @shop/ui@2.4.0-snapshot.7 in checkout. Any visual regressions?
+                  </div>
+                  <div class="shell">
+                    • Ran pnpm add @shop/ui@2.4.0-snapshot.7<br />• Ran agent-browser diff
+                    screenshot --baseline checkout.png
+                  </div>
+                  <div>• Only the buttons changed on desktop. I’m checking mobile now.</div>
+                  <div class="entry">› ▊</div>
+                  <div class="status">gpt-5.4 · ~/storefront</div>
+                </div>
+              </div>
             </div>
-            <div class="cursor">❯ ▊</div>
-            <span>~/work/regent <b>date-filter</b></span>
+          </div>
+          <div class="threads" role="group" aria-label="Show a staged conversation in Rex">
+            <button>lead<span>Claude Code</span></button>
+            <button>components<span>pi</span></button>
+            <button>frontend<span>Codex</span></button>
           </div>
         </div>
-        <div class="caption">Fleet above Claude Code &nbsp; · &nbsp; Staged session</div>
-      </section>
-      <section class="plate" aria-label="Illustration of the conversation">
-        <div class="eyebrow">02 &nbsp; / &nbsp; Message flow</div>
-        <svg id="engraving" viewBox="0 0 360 540" aria-hidden="true"></svg>
-        <div class="transport">
-          <div id="story"></div>
-          <div class="buttons">
-            <div id="steps"></div>
-            <button id="pause" aria-label="Pause"></button
-            ><button id="replay" aria-label="Replay">↺</button>
-          </div>
-        </div>
-      </section>
+      </div>
     </header>
     <nav>
       <a class="brand" href="#top"><span class="seal">R</span> Regent</a

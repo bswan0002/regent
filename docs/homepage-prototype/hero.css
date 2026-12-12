@@ -1,0 +1,363 @@
+header {
+  --forest: #113e34;
+  background: #f4f3e9;
+  color: var(--forest);
+  font-family: var(--serif);
+  overflow: clip;
+}
+.spread {
+  width: min(88%, clamp(1100px, 162svh, 1480px));
+  min-height: 100svh;
+  margin: auto;
+  padding: clamp(28px, 5vh, 68px) 0;
+  display: grid;
+  grid-template-columns: 37% 53%;
+  justify-content: space-between;
+  align-items: center;
+}
+h1 {
+  font-size: clamp(108px, min(10vw, 18svh), 166px);
+  letter-spacing: -0.056em;
+  margin-left: -0.04em;
+}
+.intro p {
+  font-size: clamp(18px, min(1.44vw, 2.65svh), 24px);
+  line-height: 1.47;
+  color: #354e45;
+  letter-spacing: -0.013em;
+}
+.intro .definition {
+  font-size: clamp(30px, min(2.48vw, 4.5svh), 42px);
+  line-height: 1.12;
+  letter-spacing: -0.037em;
+  color: inherit;
+  margin: 0.77em 0 0.67em;
+}
+.actions {
+  margin: 2em 0 2.6em;
+}
+.actions a {
+  font-size: clamp(16px, 1.22vw, 20px);
+  border: 1px solid #688278;
+  padding: 0.83em 1.2em;
+}
+.actions .primary {
+  color: #faf8ec;
+  background: var(--forest);
+  border-color: var(--forest);
+}
+.actions .primary:hover {
+  background: #256251;
+}
+.actions .secondary:hover,
+.threads button:hover {
+  background: #174d3912;
+}
+.requirements {
+  border-top: 1px solid #174d3940;
+  padding-top: 1.1em;
+  font-size: clamp(16px, 1.2vw, 21px);
+  color: #50665b;
+}
+.requirements a {
+  color: var(--forest);
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.requirements a:hover {
+  text-decoration-thickness: 2px;
+}
+.requirements div {
+  color: var(--forest);
+  margin-top: 0.42em;
+}
+.requirements span {
+  font-size: 0.65em;
+  margin: 0 0.56em;
+  color: #518272;
+}
+.study {
+  position: relative;
+  isolation: isolate;
+}
+.mount {
+  position: relative;
+  container-type: inline-size;
+}
+#lace {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: 128%;
+  height: clamp(111%, calc(100svh - 116px), 133%);
+  fill: none;
+  stroke: #337a61;
+  stroke-width: 0.65;
+  opacity: 0.61;
+  z-index: -1;
+  pointer-events: none;
+}
+.rex {
+  font: max(13px, 2.34cqw)/1.36 var(--mono);
+  color: #e1e0df;
+  background: #202020;
+  border-radius: 0.84em;
+  border: 1px solid #494949;
+  padding: 0.32em;
+  box-shadow:
+    0 22px 38px -10px #0a302549,
+    0 4px 7px #08281e28;
+}
+.chrome {
+  font:
+    500 0.93em/2 system-ui,
+    sans-serif;
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+  padding: 0 0.58em;
+}
+.chrome span,
+.tool span,
+.status,
+.hints,
+.count {
+  color: #b4b4b4;
+}
+.chrome .sun,
+.sun {
+  color: #f79465;
+}
+.lights {
+  width: 0.72em;
+  height: 0.72em;
+  border-radius: 50%;
+  background: #ff6058;
+  box-shadow:
+    1.16em 0 #febc2f,
+    2.32em 0 #28c840;
+  margin-right: 3.3em;
+}
+.icons {
+  margin-left: auto;
+  word-spacing: 0.3em;
+}
+.monitor {
+  container: fleet / inline-size;
+  padding: 0.22em 0.45em 0.62em;
+}
+.scope,
+.hints {
+  display: flex;
+  justify-content: space-between;
+  white-space: pre;
+  padding: 0 1ch;
+}
+.tree {
+  margin: 0.45em 0;
+  padding: 0.46em 0 0.95em;
+  border-block: 1px solid #414141;
+}
+.tree > div {
+  padding-left: 1ch;
+}
+.tree > [data-worker] {
+  padding-left: 2ch;
+}
+.tree b,
+.tabs u {
+  margin-right: 1ch;
+}
+.tree > :not([data-worker]) strong,
+.tabs {
+  margin-left: 1ch;
+}
+.hints b {
+  margin-left: 1ch;
+}
+.hints > span > b:first-child {
+  margin-left: 0;
+}
+.focused {
+  background: #2c3540;
+  box-shadow: inset 0.37ch 0 #8ed0f6;
+}
+.focused:after {
+  content: " ◆";
+  color: #98d1f4;
+}
+.pane {
+  display: grid;
+  grid-template-columns: 100%;
+  border: 1.5px solid #669fcc;
+  border-radius: 0.65em;
+}
+.transcript {
+  grid-area: 1/1;
+  display: flex;
+  flex-direction: column;
+  padding: 0 0.8em 0.53em;
+  overflow-wrap: anywhere;
+}
+.transcript[hidden] {
+  visibility: hidden;
+}
+.entry:before {
+  content: "";
+  display: block;
+  border-top: 1px solid #555;
+  margin-bottom: 0.35em;
+}
+.transcript .chrome {
+  padding: 0;
+  margin-bottom: 0.5em;
+}
+.turn {
+  background: #383838;
+  margin-inline: -0.32em;
+  padding: 0.18em 0.32em;
+}
+.response,
+.shell,
+.tool {
+  margin-top: 0.82em;
+}
+.response {
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+.response:before {
+  content: "● ";
+}
+.tool {
+  margin-bottom: 0.8em;
+}
+.shell + div:not(.tool) {
+  margin-top: 0.8em;
+}
+.entry {
+  margin: auto 0 0.38em;
+  padding: 1.1em 0 0.35em;
+  border-bottom: 1px solid #555;
+}
+.threads {
+  display: flex;
+  position: relative;
+  justify-content: center;
+  margin: 2em auto 0;
+  width: fit-content;
+  border: 1px solid #739284;
+  border-radius: 2.3em;
+  background: #f4f3e9;
+  padding: 4px;
+}
+.threads button {
+  font-size: clamp(17px, 1.32vw, 22px);
+  line-height: 1.12;
+  width: 7.3em;
+  padding: 0.45em 0.3em;
+  border-radius: 2em;
+}
+.threads span {
+  display: block;
+  font-size: 0.78em;
+  opacity: 0.85;
+  margin-top: 0.15em;
+}
+.threads button[aria-pressed="true"] {
+  background: var(--forest);
+  color: #fffdf4;
+}
+/* Fleet's compact header and hint ladder, measured in terminal cells. */
+@container fleet (width < 64ch) {
+  .archive {
+    display: none;
+  }
+}
+@container fleet (width < 53ch) {
+  .count span {
+    display: none;
+  }
+  .count:after {
+    content: "1";
+  }
+}
+@container fleet (width < 52ch) {
+  .project {
+    display: none;
+  }
+}
+@container fleet (width < 44ch) {
+  .count {
+    display: none;
+  }
+}
+@container fleet (width < 43ch) {
+  .settle {
+    display: none;
+  }
+}
+@container fleet (width < 39ch) {
+  .tabs {
+    display: none;
+  }
+}
+@media (max-width: 1080px) {
+  #lace {
+    width: 114%;
+  }
+  .spread {
+    width: 92%;
+    grid-template-columns: 39% 54%;
+  }
+  .actions a {
+    padding: 0.76em 0.9em;
+  }
+}
+@media (max-width: 930px) {
+  .spread {
+    grid-template-columns: 100%;
+    max-width: 670px;
+    gap: 70px;
+    width: 90%;
+  }
+  .intro {
+    max-width: 550px;
+    margin: auto;
+  }
+  #lace {
+    width: 118%;
+    height: 120%;
+  }
+}
+@media (max-width: 550px) {
+  .spread {
+    padding: 44px 0;
+  }
+  h1 {
+    font-size: 25vw;
+  }
+  .intro .definition {
+    font-size: clamp(25px, 7vw, 31px);
+  }
+  .actions {
+    margin: 1.5em 0 1.8em;
+  }
+  .actions a {
+    font-size: clamp(14px, 4vw, 17px);
+    padding: 0.85em 0.8em;
+    gap: 0.38em;
+  }
+  .threads {
+    width: 100%;
+    margin-top: 1.25em;
+  }
+  .threads button {
+    font-size: clamp(15px, 4.2vw, 18px);
+    flex: 1;
+  }
+  .requirements span {
+    margin: 0 0.2em;
+  }
+}
