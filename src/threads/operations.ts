@@ -397,6 +397,11 @@ export const ThreadCreate = commandOperation(THREAD_CREATE, {
      */
     noParent: Schema.optionalKey(Schema.Literal(true)),
     /**
+     * The call names no parent, so the agent the command is addressed to is only the default
+     * (#852): a target whose role sets `parent = "none"` gets none.
+     */
+    parentDefaulted: Schema.optionalKey(Schema.Literal(true)),
+    /**
      * The call says how each Thread's TUI opens (`--here`, `--layout`), so each must be attached
      * (#833): refused, before anything is made, for a Thread whose `attach` is false.
      */
@@ -599,6 +604,7 @@ export const createPayload = (
     readonly targets?: ReadonlyArray<CreateTargetInput> | undefined;
     readonly wake?: string | undefined;
     readonly noParent?: boolean | undefined;
+    readonly parentDefaulted?: boolean | undefined;
     readonly needsAttach?: boolean | undefined;
     readonly from?: AgentCredentials | undefined;
   },
@@ -610,6 +616,7 @@ export const createPayload = (
     ...(input.targets === undefined ? {} : { targets: input.targets.map(targetPayload) }),
     ...(input.wake === undefined ? {} : { wake: input.wake }),
     ...(input.noParent === true ? { noParent: true } : {}),
+    ...(input.parentDefaulted === true ? { parentDefaulted: true } : {}),
     ...(input.needsAttach === true ? { needsAttach: true } : {}),
     ...(input.from === undefined ? {} : { from: input.from }),
   }) as CreatePayload;

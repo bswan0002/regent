@@ -4,18 +4,18 @@
 
 ## A create sets a parent
 
-The Thread that sits above another is its parent, and the one below is its child. An agent's create makes a child of the agent, whether it uses the tool or runs `regent create` in its shell. Your own Threads have no parent unless you name one, as you are no Thread.
+The Thread that sits above another is its parent, and the one below is its child. An agent's create makes a child of the agent, whether it uses the tool or runs `regent create` in its shell. Your own Threads have no parent unless you name one. A role with `parent = "none"` gives an agent's creates none either, unless they name one.
 
 - The role sets the new Thread's [harness](../reference/glossary.md#harness), model, and [permission mode](../reference/glossary.md#permission-mode). Without `--role`, it's the project's `default_role`, else `general`.
 - The Thread shares its parent's workspace or gets an isolated one. See [projects and workspaces](./projects-and-workspaces.md).
-- An agent's child gets the permission mode its role or flags say, even one broader than the agent's.
+- An agent's child gets the permission mode its role or flags say, even a broader one.
 - Stopping a parent stops every child below it.
 
 ## A task is optional
 
 With a task, the Thread runs its first turn on it as a Request. Without one, it's idle until someone sends it a [Message](../reference/glossary.md#message).
 
-A role with `attach = true` opens the new Thread in its native TUI, in Rex: it's [attached](../reference/glossary.md#attached). `--attach` and `--no-attach` change that for one create.
+A role with `attach = true` opens the new Thread in its native TUI, in Rex: it's [attached](../reference/glossary.md#attached). `--attach` and `--no-attach` override that.
 
 ## The Reply goes where you say
 
@@ -55,4 +55,4 @@ A child that needs information asks a question. Its parent or you can answer, an
 | Block a script until they end     | `regent wait <request or batch>`             |
 | Answer a question                 | `regent answer <question> <answer>`          |
 
-For a full walk-through, see [hand off and walk away](../guides/hand-off-and-walk-away.md).
+For a walk-through, see [hand off and walk away](../guides/hand-off-and-walk-away.md).

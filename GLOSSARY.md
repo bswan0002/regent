@@ -13,7 +13,7 @@ The human-facing handle of a **Thread**, unique among the **live** Threads of it
 _Avoid_: Alias, handle, title
 
 **role**:
-A named preset that a **Thread** starts from: its **harness** and launch settings, **permission mode**, **layout**, default **workspace** isolation, whether it is created **attached** (`attach`), who gets its **Reply** (`reply`), and standing instructions.
+A named preset that a **Thread** starts from: its **harness** and launch settings, **permission mode**, **layout**, default **workspace** isolation, whether it is created **attached** (`attach`), who gets its **Reply** (`reply`), whether its **creator** is its **parent** by default (`parent`), and standing instructions.
 _Avoid_: Profile, agent type, persona
 
 **harness**:
@@ -137,7 +137,7 @@ _Avoid_: Adapter (the adapter lives inside the harness; the driver lives in the 
 ## Orchestration
 
 **create**:
-To make a **Thread** from a **role**, with `regent create` or the agent tool `regent_create` (ADR-0023). The one who creates it is its **creator**. Its **parent** is the creator unless the create names another Thread, in any **project**, or none. With a task, the new Thread runs its first turn on it as a **Request**; without one, it is idle. Who gets the **Reply** is set apart from the parent (ADR-0021). The role's `attach` says whether it is born **attached**; the call may change that.
+To make a **Thread** from a **role**, with `regent create` or the agent tool `regent_create` (ADR-0023). The one who creates it is its **creator**. Its **parent** is the creator unless the create names another Thread, in any **project**, or none, or the create names no parent and the role sets `parent = "none"`. With a task, the new Thread runs its first turn on it as a **Request**; without one, it is idle. Who gets the **Reply** is set apart from the parent (ADR-0021). The role's `attach` says whether it is born **attached**; the call may change that.
 _Avoid_: Delegate (the retired name of an agent's create), spawn, fork, subagent, new
 
 **parent**:
@@ -145,11 +145,11 @@ The one **Thread** that supervises another: stopping it stops its children, and 
 _Avoid_: Owner, supervisor
 
 **child**:
-A **Thread** with a **parent**. Usually created by its parent through **create**, which parents the new Thread on its creator by default, also from an agent's shell. A create that names another Thread as the parent creates the child in the parent's **project**, which may differ from the creating Thread's.
+A **Thread** with a **parent**. Usually created by its parent through **create**, which parents the new Thread on its creator by default, also from an agent's shell, unless the role says none. A create that names another Thread as the parent creates the child in the parent's **project**, which may differ from the creating Thread's.
 _Avoid_: Subagent, worker
 
 **creator**:
-Who created a **Thread**: the user, another Thread, a **hook** (`hook:<name>`), or an agent whose shell cannot show its Thread (`agent:unidentified`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). A **create**'s creator is the new Thread's default **parent**, may receive its **Reply**, and may cancel its **Request**. A Thread an agent creates with no parent is no **child**, and counts against the agent's limits (`max_child_depth`, `max_live_children`) as one.
+Who created a **Thread**: the user, another Thread, a **hook** (`hook:<name>`), or an agent whose shell cannot show its Thread (`agent:unidentified`). A hook passes on the cap of the event that ran it to the new Thread's **permission mode**; a Thread caps nothing (ADR-0020). A **create**'s creator is the new Thread's default **parent** (unless its role's `parent` is none), may receive its **Reply**, and may cancel its **Request**. A Thread an agent creates with no parent is no **child**, and counts against the agent's limits (`max_child_depth`, `max_live_children`) as one.
 
 **Message**:
 Anything one **Thread** sends another. A plain Message expects nothing back. Agents send the user Messages at the address `human` (`ben`, the earlier address, still works); agent-facing text calls the user "the human", and stored ids and `--json` output say `human`.

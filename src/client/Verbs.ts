@@ -263,9 +263,10 @@ export interface CreateInput extends Omit<CreateTargetInput, "parent" | "attach"
    */
   readonly where?: Where | undefined;
   /**
-   * The child's parent, in any project. Omitted: the creator, so an agent is the parent, and the
-   * user's or a hook's Thread has none. An agent finds a bare name in its own project unless
-   * `where` names one (#226). `null`: no parent, whoever creates it (#771).
+   * The child's parent, in any project. Omitted: the creator, so an agent is the parent unless the
+   * role sets `parent = "none"` (#852), and the user's or a hook's Thread has none. An agent finds
+   * a bare name in its own project unless `where` names one (#226). `null`: no parent, whoever
+   * creates it (#771).
    */
   readonly parent?: ThreadReference | null | undefined;
   /**
@@ -379,7 +380,10 @@ export type CreatedChildAttached = CreatedChild & { readonly attached?: AttachRe
 /** A single-target create, its workspace made and its TUI asked for. */
 export type CreatedOne = SingleCreateResult & {
   readonly attached?: AttachResult;
-  /** The parent the create was addressed to; undefined for none. */
+  /**
+   * The parent the create was addressed to; undefined for none, or when the creator was only the
+   * default and no child took it (#852).
+   */
   readonly parentId: string | undefined;
 };
 
@@ -969,12 +973,13 @@ export const make = <E = never, R = never>(
     // An agent's outcome is read against its home project: learn it before anything is created.
     if (speaker.kind === "agent") yield* homeOf(client, speaker.threadId);
     const noParent = parent === null;
+    const parentDefaulted = parent === undefined && speaker.kind === "agent";
     // A parent no target takes is not looked up, so a missing one blocks nothing (#777).
     const everyTargetPlaced =
       targets !== undefined &&
       targets.length > 0 &&
       targets.every((target) => target.parent !== undefined);
-    const parentId =
+    const addressedTo =
       parent === null
         ? undefined
         : parent !== undefined && !everyTargetPlaced
@@ -1010,12 +1015,21 @@ export const make = <E = never, R = never>(
         targets: resolvedTargets,
         wake,
         noParent,
+        parentDefaulted,
         // Where the TUI opens means nothing without an attach, the call's or the role's (#833).
         needsAttach: asked?.here === true || asked?.layout !== undefined,
         ...from,
       }),
-      { ...(parentId === undefined ? {} : { threadId: parentId }), ...withCommandId(commandId) },
+      {
+        ...(addressedTo === undefined ? {} : { threadId: addressedTo }),
+        ...withCommandId(commandId),
+      },
     );
+    const parentId =
+      parentDefaulted &&
+      !createdChildren(started).some((child) => child.thread.parent === addressedTo)
+        ? undefined
+        : addressedTo;
     // Each Thread the create attaches has its Request held until this attach begins, so it is
     // born in its TUI (#830). One whose workspace is still being made waits for it in the attach.
     const ask = attachAsk(asked ?? {});

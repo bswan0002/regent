@@ -1779,13 +1779,13 @@ const createCommand = Command.make("create", {
   ),
   parent: Flag.String("parent").pipe(
     Flag.withDescription(
-      "A Thread to be the new Thread's parent, in any project or none (name, project:name, :name, or id): it is created in the parent's project, or outside any project in its directory. Without it, the creator is the parent: from an agent's shell the agent, and from yours no Thread.",
+      "A Thread to be the new Thread's parent, in any project or none (name, project:name, :name, or id): it is created in the parent's project, or outside any project in its directory. Without it, the creator is the parent: from an agent's shell the agent, unless the role sets parent = \"none\", and from yours no Thread.",
     ),
     Flag.optional,
   ),
   noParent: Flag.Boolean("no-parent").pipe(
     Flag.withDescription(
-      "No parent, even from an agent's shell, where the Thread is created in the agent's project unless --project names one. Off by default: the creator is the parent.",
+      "No parent, even from an agent's shell, where the Thread is created in the agent's project unless --project names one. Off by default: the role's parent says, else the creator is the parent.",
     ),
     Flag.withDefault(false),
   ),
@@ -1850,7 +1850,7 @@ const createCommand = Command.make("create", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Create a Thread from a role, in a project, or, outside every project's directories, with no project in this directory. With a task, it runs its first turn on it as a Request, whose Reply, once it has nothing outstanding, goes to --reply's recipients: by default its parent, or your inbox when it has none. Without one, it is created idle. Several tasks, or --targets, create several at once as one batch. With --attach, or a role that sets attach and no --no-attach, its TUI opens: through its layout, --layout's, or with --here in this terminal. Your own creates may set any role field and are not limited by max_child_depth or max_live_children. From an agent's shell, the agent creates as itself: the Thread is its child, limited as one, unless --parent or --no-parent says otherwise.",
+    "Create a Thread from a role, in a project, or, outside every project's directories, with no project in this directory. With a task, it runs its first turn on it as a Request, whose Reply, once it has nothing outstanding, goes to --reply's recipients: by default its parent, or your inbox when it has none. Without one, it is created idle. Several tasks, or --targets, create several at once as one batch. With --attach, or a role that sets attach and no --no-attach, its TUI opens: through its layout, --layout's, or with --here in this terminal. Your own creates may set any role field and are not limited by max_child_depth or max_live_children. From an agent's shell, the agent creates as itself: the Thread is its child, limited as one, unless --parent, --no-parent, or the role's parent says otherwise.",
   ),
   Command.withHandler((flags) =>
     Effect.gen(function* () {

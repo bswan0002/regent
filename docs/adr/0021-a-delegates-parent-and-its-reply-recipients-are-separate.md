@@ -8,6 +8,8 @@
 > | `regent delegate` | `regent create`                  |
 > | `regent_delegate` | `regent_create`                  |
 
+> **Amended** by #852: a role may set the default parent, `parent = "creator"` (the default) or `"none"`, as it may set `reply`. It applies only when the create, and the batch's target, name no parent: naming one, even the creator itself, beats it, whatever `overridable` lists. The Daemon reads it from the role where the Thread would be created with no parent: the Project the create names, else the creator's. A child it leaves with no parent follows the rules below for `parent: null`. The role's words are a fixed set, never Thread names, so `none` is not the ambiguous keyword rejected below.
+
 Regent does not tell its users how to structure their work: everything is configurable, with defaults that keep the common case short (#771). A delegate used to tie two things together. Its parent was where the child sat in the tree, whose limits it counted against, and also the one party that got its Reply. #761 added `parent: "human"` so an agent could send a child's Reply to the user, at the cost of giving the child no parent and putting a special word where a Thread name goes.
 
 So a delegate sets them separately:

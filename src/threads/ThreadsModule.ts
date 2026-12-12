@@ -118,6 +118,7 @@ import { recentHookRuns } from "../hooks/hookHistory.ts";
 import {
   GENERAL_ROLE,
   listRoles,
+  defaultParentOf,
   resolveRole,
   type RoleCreator,
   type RoleOverrides,
@@ -1502,6 +1503,15 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             // Several targets wake their sender once, when all have ended, unless it asks for each.
             const wake = payload.wake ?? "all";
             /**
+             * Where a child with no parent sits: an agent's in its creator's project (#771), or
+             * beside its creator outside any, unless the call names another.
+             */
+            const homeWithoutParent = () =>
+              caller !== undefined &&
+              (payload.project === undefined || payload.project === caller.project)
+                ? homeOfThread(config, caller)
+                : homeForNewThread(config, payload);
+            /**
              * Where a child with this parent sits (#773): each target's parent, the call's by
              * default, places it, limits it, and is its requester.
              */
@@ -1536,9 +1546,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               const home =
                 parent !== undefined
                   ? yield* homeOfThread(config, parent)
-                  : caller !== undefined && payload.project === undefined
-                    ? yield* homeOfThread(config, caller)
-                    : yield* homeForNewThread(config, payload);
+                  : yield* homeWithoutParent();
               // An agent's create counts against its parent: itself, or the Thread it names
               // (#226), or with no parent against the agent itself (#771). A hook's counts against
               // the parent it names, as if that parent had created it (#187). The user's, and a
@@ -1583,7 +1591,26 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               placements.set(key, placement);
               return placement;
             });
-            const usesCallParent = targets.list.some((target) => target.parent === undefined);
+            // A target whose role sets no parent has none, unless it or the call names one (#852).
+            // The role is read where the Thread would be created without a parent.
+            const roleHome =
+              caller !== undefined &&
+              payload.parentDefaulted === true &&
+              targets.list.some((target) => target.parent === undefined)
+                ? yield* homeWithoutParent()
+                : undefined;
+            /** Each target's own parent: an id, null for none, or undefined for the call's. */
+            const targetParents = targets.list.map((target) =>
+              target.parent === undefined &&
+              roleHome !== undefined &&
+              defaultParentOf(
+                { configDir: options.configDir, project: roleHome.project, harnesses },
+                target.role,
+              ) === "none"
+                ? null
+                : target.parent,
+            );
+            const usesCallParent = targetParents.includes(undefined);
             // The call's own placement is checked first, when any target takes it.
             if (usesCallParent) yield* placed(yield* callParent());
             /** A batch's refusal names the target it is about. */
@@ -1595,10 +1622,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             for (const [index, target] of targets.list.entries()) {
               targetPlacements.push(
                 yield* Effect.gen(function* () {
-                  if (target.parent === undefined) return yield* placed(yield* callParent());
-                  return yield* placed(
-                    target.parent === null ? undefined : yield* parentRow(target.parent),
-                  );
+                  const parent = targetParents[index];
+                  if (parent === undefined) return yield* placed(yield* callParent());
+                  return yield* placed(parent === null ? undefined : yield* parentRow(parent));
                 }).pipe(
                   batched
                     ? Effect.catchTags({ CommandRejected: relabel(index, target.name) })
