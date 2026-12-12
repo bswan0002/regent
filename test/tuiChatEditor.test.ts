@@ -1,0 +1,190 @@
+import { describe, expect, it } from "@effect/vitest";
+import type { Key } from "ink";
+import {
+  clickDraft,
+  type Draft,
+  editDraft,
+  editorView,
+  emptyDraft,
+  pasteDraft,
+} from "../src/tui/chatEditor.ts";
+import { cells, type Line } from "../src/tui/line.ts";
+
+const draft = (text: string) => pasteDraft(emptyDraft, text);
+const key = (d: Draft, fields: Partial<Key>, input = "", width = 18, rows = 4) =>
+  editDraft(d, input, fields as Key, width, rows);
+const ctrl = (d: Draft, input: string) => key(d, { ctrl: true }, input);
+const text = (lines: ReadonlyArray<Line>) =>
+  lines.map((line) => line.map((part) => part.text).join(""));
+const selected = (d: Draft) =>
+  d.text.slice(Math.min(d.anchor, d.cursor), Math.max(d.anchor, d.cursor));
+
+describe("draft editing", () => {
+  it("keeps indentation and pasted breaks, removes terminal controls and normalizes CRLF", () => {
+    const d = draft("  1\r\n\t2\r3  \n\x1b[31mred\x1b[0m\0\x7f\x9f\u202e!");
+    expect(d.text).toBe("  1\n\t2\n3  \nred!");
+    expect(text(editorView(d, 24, 4).lines)).toEqual(["  1", "    2", "3  ", "red! "]);
+    const range = key(d, { home: true, shift: true });
+    expect(pasteDraft(range, "\x1b[2J\x07")).toBe(range);
+  });
+
+  it("keeps Return for the owner, accepts Ink linefeed, Ctrl+J and modified Return", () => {
+    const d = draft("hi");
+    expect(key(d, { return: true }, "\r")).toBe(d);
+    expect(key(d, { return: true, shift: true }, "\r").text).toBe("hi\n");
+    expect(key(d, { return: true, meta: true }, "\r").text).toBe("hi\n");
+    expect(ctrl(d, "j").text).toBe("hi\n");
+    expect(key(d, {}, "\n").text).toBe("hi\n");
+    expect(key(d, { tab: true }).text).toBe("hi\t");
+    expect(key(d, { eventType: "release" }, "i")).toBe(d);
+  });
+
+  it("moves through and deletes whole graphemes assembled in separate input events", () => {
+    let d = emptyDraft;
+    for (const value of ["a", "\u0301", "👩", "🏽", "\u200d", "💻", "界"]) {
+      d = key(d, {}, value);
+    }
+    const left = key(d, { leftArrow: true });
+    expect(left.cursor).toBe("á👩🏽‍💻".length);
+    expect(key(left, { delete: true }).text).toBe("á👩🏽‍💻");
+    const back = key(left, { backspace: true });
+    expect(back.text).toBe("á界");
+    expect(key(back, { backspace: true }).text).toBe("界");
+    const joined = pasteDraft(key(draft("👩💻"), { leftArrow: true }), "\u200d");
+    expect(joined.cursor).toBe("👩‍💻".length);
+    expect(key(joined, { backspace: true }).text).toBe("");
+  });
+
+  it("snaps word motions to graphemes even when the segmenters disagree", () => {
+    // An Arabic number sign and the following symbol form one grapheme but separate words.
+    const d = draft("\u0600漢");
+    const left = key(d, { ctrl: true, leftArrow: true });
+    expect(left.cursor).toBe(0);
+    expect(key(left, { meta: true, rightArrow: true }).cursor).toBe(2);
+    expect(ctrl(d, "w").text).toBe("");
+  });
+
+  it("uses logical home and end, document boundaries and word deletion", () => {
+    const d = draft("one two\nthree four");
+    const start = ctrl(d, "a");
+    expect(start.cursor).toBe(8);
+    expect(ctrl(start, "e").cursor).toBe(d.text.length);
+    expect(key(start, { home: true, ctrl: true }).cursor).toBe(0);
+    const word = key(d, { leftArrow: true, meta: true });
+    expect(word.cursor).toBe(14);
+    expect(key(word, { rightArrow: true, ctrl: true }).cursor).toBe(d.text.length);
+    expect(ctrl(word, "w").text).toBe("one two\nfour");
+    expect(key(word, { ctrl: true, delete: true }).text).toBe("one two\nthree ");
+    expect(ctrl(start, "k").text).toBe("one two\n");
+    expect(ctrl(word, "u").text).toBe("one two\nfour");
+    expect(key(start, { backspace: true }).text).toBe("one twothree four");
+  });
+
+  it("extends and replaces selections in either direction, with undo and redo", () => {
+    const range = key(draft("alpha\nbeta"), { shift: true, home: true });
+    expect(selected(range)).toBe("beta");
+    expect(key(range, { rightArrow: true }).cursor).toBe(10);
+    expect(key(range, { leftArrow: true }).cursor).toBe(6);
+    expect(key(range, { delete: true }).text).toBe("alpha\n");
+    const changed = pasteDraft(range, "B\nC");
+    expect(changed.text).toBe("alpha\nB\nC");
+    const undone = ctrl(changed, "z");
+    expect(selected(undone)).toBe("beta");
+    expect(ctrl(undone, "y").text).toBe(changed.text);
+    expect(ctrl(key(undone, {}, "d"), "y").text).toBe("alpha\nd");
+    const all = key(key(undone, { ctrl: true, home: true }), {
+      ctrl: true,
+      shift: true,
+      end: true,
+    });
+    expect(selected(all)).toBe(all.text);
+  });
+
+  it("caps history without retaining a linked chain of prior drafts", () => {
+    let d = emptyDraft;
+    for (let i = 0; i < 40; i++) d = key(d, {}, "x");
+    for (let i = 0; i < 40; i++) d = ctrl(d, "z");
+    expect(d.text).toBe("x".repeat(8));
+    for (let i = 0; i < 40; i++) d = ctrl(d, "y");
+    expect(d.text).toBe("x".repeat(40));
+  });
+
+  it("accepts a large block and visibly declines an oversized edit as a unit", () => {
+    const full = draft("x".repeat(65536));
+    expect(full.text).toHaveLength(65536);
+    const { lines, above, below } = editorView(full, 48, 3);
+    expect(above).toBeGreaterThan(1000);
+    expect(below).toBe(0);
+    expect(lines).toHaveLength(3);
+    const declined = pasteDraft(full, "suffix");
+    expect(declined.warning).toBeTruthy();
+    expect(declined.text).toBe(full.text);
+    expect(key(declined, { backspace: true }).warning).toBeUndefined();
+    expect(ctrl(full, "z").text).toBe("");
+  });
+});
+
+describe("draft layout and hit testing", () => {
+  it("keeps the requested column across short lines and wide glyphs", () => {
+    const d = draft("abcde\n1\n界abc");
+    const left = key(d, { leftArrow: true });
+    const short = key(left, { upArrow: true });
+    expect(editorView(short, 18, 4)).toMatchObject({ cursorRow: 1, cursorColumn: 1 });
+    const top = key(short, { upArrow: true });
+    expect(editorView(top, 18, 4)).toMatchObject({ cursorRow: 0, cursorColumn: 4 });
+    const range = key(key(top, { downArrow: true, shift: true }), { downArrow: true, shift: true });
+    expect(selected(range)).toBe("e\n1\n界ab");
+    expect(
+      editorView(range, 18, 4)
+        .lines.flat()
+        .some((part) => part.tint === "selection"),
+    ).toBe(true);
+  });
+
+  it("addresses both cells of a wide glyph, tabs and a soft-wrapped range without drift", () => {
+    const d = draft("a界b\tc");
+    const caret = clickDraft(d, 5, 3, 2, 0);
+    expect(caret.cursor).toBe(1);
+    expect(editorView(caret, 5, 3)).toMatchObject({ cursorRow: 0, cursorColumn: 1 });
+    const across = clickDraft(caret, 5, 3, 3, 1, true);
+    expect(selected(across)).toBe("界b");
+    expect(clickDraft(across, 5, 3, 8, 2).cursor).toBe(d.text.length);
+    expect(key(caret, { downArrow: true }, "", 5, 3).cursor).toBe(3);
+    expect(clickDraft(caret, 12, 3, 8, 0).cursor).toBe(4);
+  });
+
+  it("scrolls only at the viewport edge and ignores clicks outside the drawn rows", () => {
+    const bottom = draft("a\nb\nc\nd\ne\nf");
+    const at = (d: Draft) => editorView(d, 10, 3);
+    const move = (d: Draft, fields: Partial<Key>) => key(d, fields, "", 10, 3);
+    expect(at(bottom)).toMatchObject({ above: 3, below: 0, cursorRow: 2 });
+    const top = clickDraft(bottom, 10, 3, 0, 0);
+    expect(at(top)).toMatchObject({ above: 3, below: 0, cursorRow: 0 });
+    const earlier = move(top, { upArrow: true });
+    expect(at(earlier)).toMatchObject({ above: 2, below: 1, cursorRow: 0 });
+    expect(at(move(earlier, { downArrow: true }))).toMatchObject({
+      above: 2,
+      below: 1,
+      cursorRow: 1,
+    });
+    expect(clickDraft(top, 10, 3, 0, 3)).toBe(top);
+    expect(clickDraft(top, 10, 3, 0, -1)).toBe(top);
+  });
+
+  it("always shows one complete cursor through narrow, wide and narrow wraps", () => {
+    const d = draft("  \n🇫🇷 🧑🏾‍🔧\ná\t界\n\nxyz  ");
+    for (const width of [1, 2, 3, 4, 8, 39, 5, 3]) {
+      let current = d;
+      for (let index = 0; index <= 18; index++) {
+        const view = editorView(current, width, 3);
+        expect(view.lines.length).toBeLessThanOrEqual(3);
+        expect(view.lines.every((line) => cells(line) <= width)).toBe(true);
+        expect(view.lines.flat().filter((part) => part.role === "cursor")).toHaveLength(1);
+        expect(clickDraft(current, width, 3, view.cursorColumn, view.cursorRow).cursor).toBe(
+          current.cursor,
+        );
+        current = key(current, { leftArrow: true }, "", width, 3);
+      }
+    }
+  });
+});
