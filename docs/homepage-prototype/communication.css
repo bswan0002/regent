@@ -1,0 +1,283 @@
+#communication {
+  --c-paper: #f4f3e9;
+  --c-ink: #113e34;
+  --c-soft: #466359;
+  --c-land: #e1e8d9;
+  --c-line: color-mix(in srgb, currentColor 22%, transparent);
+  color-scheme: light;
+  background: var(--c-paper);
+  color: var(--c-ink);
+  font: 400 clamp(18px, 1.38vw, 22px)/1.42 var(--serif);
+  padding: clamp(42px, 7vh, 94px) 6%;
+  text-align: center;
+}
+
+[data-theme="dark"] #communication {
+  color-scheme: dark;
+  --c-paper: #101e19;
+  --c-ink: #f4efde;
+  --c-soft: #b1c5b6;
+  --c-land: #1c352c;
+}
+
+#communication p {
+  font: inherit;
+  margin: 0;
+  max-width: none;
+  color: inherit;
+  letter-spacing: -0.01em;
+}
+#communication h2 {
+  font-size: clamp(40px, 4.8vw, 80px);
+  letter-spacing: -0.047em;
+  line-height: 1.05;
+}
+#communication .comm-intro {
+  max-width: 56ch;
+  margin: 0.75em auto 0;
+  text-wrap: balance;
+  color: var(--c-soft);
+}
+#communication .comm-spread {
+  display: grid;
+  grid-template-columns: 47% 47%;
+  justify-content: space-between;
+  max-width: 1240px;
+  margin: clamp(28px, 5vh, 64px) auto 0;
+}
+#communication ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  text-align: left;
+  align-self: center;
+}
+#communication li {
+  display: flex;
+  position: relative;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 0.6em;
+  justify-content: space-between;
+  padding: 1.05em 0 1.05em 2.75em;
+  border-top: 1px solid var(--c-line);
+}
+#communication li:last-child {
+  border-bottom: 1px solid var(--c-line);
+}
+#communication li svg {
+  width: 2em;
+  position: absolute;
+  left: 0;
+  top: 0.85em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.72;
+}
+#communication li div {
+  font-size: 1.07em;
+  letter-spacing: -0.025em;
+}
+#communication li strong {
+  color: inherit;
+  font-weight: 700;
+}
+#communication li div span {
+  font-size: 0.94em;
+}
+#communication li span {
+  color: var(--c-soft);
+  font-size: 0.8em;
+}
+#communication li p {
+  width: 100%;
+  margin-top: 0.43em;
+  color: color-mix(in srgb, var(--c-ink) 72%, var(--c-soft));
+}
+#communication mark {
+  color: inherit;
+  background: linear-gradient(transparent 52%, #82ad833e 52%);
+  white-space: nowrap;
+}
+#communication figure {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  margin: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  background: var(--c-land);
+  box-shadow: inset 0 0 0 1px var(--c-line);
+  padding: 1.6em 0.8em 1em;
+}
+#communication .comm-map {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  height: 100%;
+  width: 100%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 0.65;
+  opacity: 0.32;
+  mask-image: linear-gradient(#000 50%, transparent 97%);
+}
+#communication .comm-receipt {
+  width: min(100%, 19em);
+  background: #fffcf2;
+  color: #14382f;
+  padding: 1.15em 1.45em 1.45em;
+  position: relative;
+  text-align: left;
+  font-size: clamp(17px, 1.32vw, 21px);
+  box-shadow:
+    0 14px 26px -10px #081e1952,
+    0 2px 6px #081e1914;
+}
+#communication .comm-receipt::after {
+  content: "";
+  position: absolute;
+  inset: calc(100% - 1px) 0 auto;
+  height: 7px;
+  background: radial-gradient(circle at 50% 100%, transparent 4px, #fffcf2 4.5px) 50% 0 / 12px;
+}
+#communication .comm-shop,
+#communication .comm-total,
+#communication .comm-product {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+#communication .comm-shop {
+  font-size: 1.5em;
+  letter-spacing: -0.04em;
+}
+#communication .comm-product {
+  gap: 0.5em;
+  padding: 0.7em 0;
+  margin: 0.6em 0 0.8em;
+  border-block: 1px dashed #14382f47;
+}
+#communication .comm-product div {
+  margin-right: auto;
+}
+#communication .comm-product span {
+  display: block;
+  color: #51695d;
+  font-size: 0.82em;
+}
+#communication .comm-pay {
+  margin-top: 0.85em;
+  text-align: center;
+  line-height: 2.7;
+  position: relative;
+  isolation: isolate;
+  color: #fffcf2;
+}
+#communication [data-view="diff"] .comm-pay {
+  background: #cf5225;
+}
+#communication .comm-pay::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: #164e3d;
+  border-radius: 2em;
+}
+#communication [data-view="before"] .comm-pay::before {
+  border-radius: 0;
+}
+#communication .comm-controls {
+  display: flex;
+  border-radius: 2em;
+  padding: 3px;
+  margin: 1.5em 0 0.5em;
+  background: var(--c-paper);
+  border: 1px solid var(--c-line);
+  font-size: max(16px, 0.88em);
+}
+#communication button {
+  border-radius: inherit;
+  width: clamp(72px, 7vw, 98px);
+  min-height: 44px;
+}
+#communication button:hover {
+  background: var(--c-line);
+}
+#communication button[aria-pressed="true"] {
+  background: var(--c-ink);
+  color: var(--c-paper);
+}
+#communication button:focus-visible {
+  outline-color: var(--c-ink);
+}
+#communication figcaption {
+  font-size: max(15px, 0.8em);
+  text-wrap: balance;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #communication .comm-pay::before {
+    transition: border-radius 0.32s ease;
+  }
+}
+@media (min-width: 901px) and (max-height: 780px) {
+  #communication {
+    padding-block: 4vh;
+    font-size: 18px;
+  }
+  #communication .comm-spread {
+    margin-top: 3.5vh;
+  }
+  #communication .comm-receipt {
+    font-size: 17px;
+  }
+}
+@media (min-width: 901px) and (max-width: 990px) {
+  #communication li > span {
+    width: 100%;
+  }
+}
+@media (max-width: 900px) {
+  #communication .comm-spread {
+    max-width: 570px;
+    grid-template-columns: 100%;
+    gap: 24px;
+  }
+}
+@media (max-width: 560px) {
+  #communication {
+    font-size: 17px;
+    padding-block: 36px;
+    padding-inline: 5%;
+  }
+  #communication li {
+    padding-left: 0;
+  }
+  #communication li div,
+  #communication li > span {
+    width: 100%;
+    padding-left: 46px;
+  }
+  #communication li svg {
+    top: 1.42em;
+  }
+  #communication .comm-receipt {
+    padding: 1em;
+  }
+  #communication figure {
+    padding-inline: 10px;
+  }
+  #communication figcaption {
+    min-height: 2.85em;
+  }
+}
+@media (max-width: 370px) {
+  #communication .comm-product svg {
+    width: 40px;
+  }
+  #communication .comm-receipt {
+    font-size: 16px;
+  }
+}

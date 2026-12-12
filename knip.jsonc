@@ -10,6 +10,8 @@
   // plugin's mod by path (plugins/regent/hooks/hooks.json), and `claude plugin test` runs its
   // tests.
   "entry": [
+    // The standalone homepage prototype loads this module from index.html.
+    "docs/homepage-prototype/communication.js",
     "src/daemon/main.ts!",
     "src/adapters/claude/main.ts!",
     "src/adapters/pi/extension.ts!",

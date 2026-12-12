@@ -19,6 +19,8 @@
     </script>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="hero.css" />
+    <link rel="stylesheet" href="communication.css" />
+    <script type="module" src="communication.js"></script>
     <script type="module">
       const $ = (selector) => document.querySelector(selector);
       const all = (selector) => [...document.querySelectorAll(selector)];
@@ -589,6 +591,94 @@
         </div>
         <div class="screen" tabindex="0" aria-label="Scrollable terminal close-up">
           <pre id="zoom"></pre>
+        </div>
+      </section>
+      <section id="communication" aria-labelledby="comm-title">
+        <h2 id="comm-title">Messages across projects</h2>
+        <p class="comm-intro">
+          Ask one agent to publish a build and send the version directly to the agent testing it in
+          another project.
+        </p>
+        <div class="comm-spread">
+          <ol aria-label="Checkout button conversation">
+            <li>
+              <div><strong>lead</strong> <span>to components</span></div>
+              <span>Claude Code in storefront</span>
+              <p>
+                Publish a snapshot of @shop/ui and send the exact version to frontend in storefront.
+              </p>
+            </li>
+            <li>
+              <div><strong>components</strong> <span>to frontend</span></div>
+              <span>Pi in design-system</span>
+              <p>
+                Try <mark>@shop/ui@2.4.0-dev.38</mark> in checkout. Check for visual regressions
+                with Vercel’s agent-browser.
+              </p>
+            </li>
+            <li>
+              <div><strong>frontend</strong> <span>to lead</span></div>
+              <span>Codex in storefront</span>
+              <p>
+                I installed the snapshot. Here’s the comparison. Only the button corners changed.
+              </p>
+            </li>
+          </ol>
+          <figure
+            data-view="diff"
+            aria-label="Checkout comparison from frontend: Place order button"
+          >
+            <svg
+              class="comm-map"
+              viewBox="0 0 600 480"
+              preserveAspectRatio="xMidYMid slice"
+              aria-hidden="true"
+            ></svg>
+            <div class="comm-receipt" aria-hidden="true">
+              <div class="comm-shop">
+                Checkout
+                <svg
+                  width="22"
+                  height="24"
+                  viewBox="0 0 22 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.4"
+                >
+                  <path d="M3 8h16l1 14H2ZM7 11V6a4 4 0 0 1 8 0v5" />
+                </svg>
+              </div>
+              <div class="comm-product">
+                <svg width="56" height="66" viewBox="0 0 56 66" fill="none" stroke="currentColor">
+                  <g transform="rotate(9 28 33)">
+                    <rect x="7" y="6" width="42" height="55" rx="3" fill="#fdf7e5" />
+                    <path d="M10 59H48M11 57H46" />
+                    <rect x="7" y="4" width="42" height="51" rx="3" fill="#225644" />
+                    <g stroke="#f1d799" stroke-width=".75">
+                      <path
+                        d="M12 4V55M16 9H45V50H16ZM19 39L28 24L35 34L39 28L43 35M19 34L25 29M28 24L26 33L31 29M19 42H42M23 45H38"
+                      />
+                      <circle cx="35" cy="19" r="3" />
+                      <path
+                        d="M20 37L25 33M22 38L26 35M24 39L28 36M30 38L32 32M32 39L34 34M36 37L39 31M38 38L40 34"
+                      />
+                    </g>
+                    <path d="M38 56V64L41 62L44 64V56" fill="#c36a42" stroke="none" />
+                  </g>
+                </svg>
+                <div>Field journal<span>Forest green</span></div>
+                $24.00
+              </div>
+              <div class="comm-total">Total <span>$24.00</span></div>
+              <div class="comm-pay">Place order</div>
+            </div>
+            <div class="comm-controls" role="group" aria-label="Compare checkout screenshots">
+              <button data-mode="before" aria-pressed="false">Before</button>
+              <button data-mode="after" aria-pressed="false">After</button>
+              <button data-mode="diff" aria-pressed="true">Diff</button>
+            </div>
+            <figcaption aria-live="polite">Orange shows the pixels removed.</figcaption>
+          </figure>
         </div>
       </section>
       <section class="panel split" id="pieces">
