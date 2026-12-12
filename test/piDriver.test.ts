@@ -203,12 +203,75 @@ describe("the pi driver", () => {
         { type: "turn-started" },
         {
           type: "activity",
-          activity: { kind: "tool-started", tool: "bash", summary: '{"command":"echo hi"}' },
+          activity: {
+            kind: "tool-started",
+            toolId: "c1",
+            tool: "bash",
+            summary: '{"command":"echo hi"}',
+          },
         },
-        { type: "activity", activity: { kind: "tool-ended", tool: "bash", isError: false } },
+        {
+          type: "activity",
+          activity: { kind: "tool-ended", toolId: "c1", tool: "bash", isError: false },
+        },
         { type: "activity", activity: { kind: "text", text: "thinking aloud" } },
         { type: "activity", activity: { kind: "text", text: "echo: hello" } },
         { type: "turn-ended", outcome: "completed", finalText: "echo: hello" },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("streams only text and pairs all blocks of a message with one full snapshot", () =>
+    Effect.gen(function* () {
+      const { scripted, process, pi, events } = yield* start();
+      const update = (type: string, delta: string, contentIndex = 0) => ({
+        type: "message_update",
+        assistantMessageEvent: { type, contentIndex, delta },
+      });
+      yield* pi.write(update("text_delta", "idle"));
+      yield* process.prompt(delivering("Check."));
+      yield* scripted.harness.beginTurn;
+      yield* pi.write(
+        { type: "message_start", message: { role: "assistant", content: [] } },
+        { ...update("text_delta", "private"), message: { role: "user" } },
+        update("thinking_delta", "private"),
+        update("toolcall_delta", "private"),
+        update("text_delta", "Hello", 1),
+      );
+      expect(yield* events.next("text-delta")).toEqual({
+        type: "text-delta",
+        textId: "pi:1",
+        text: "Hello",
+      });
+      pi.state.isStreaming = false;
+      yield* pi.write(
+        update("text_delta", " ", 1),
+        update("text_delta", "東京", 2),
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [
+              { type: "thinking", thinking: "private" },
+              { type: "text", text: "Hello " },
+              { type: "text", text: "東京!" },
+            ],
+          },
+        },
+        update("text_delta", "Next"),
+        ...settled("Next."),
+      );
+      expect(yield* events.next("turn-ended")).toMatchObject({ finalText: "Next." });
+      yield* process.stop;
+      expect(
+        (yield* events.all).filter((e) => e.type === "text-delta" || e.type === "activity"),
+      ).toEqual([
+        { type: "text-delta", textId: "pi:1", text: "Hello" },
+        { type: "text-delta", textId: "pi:1", text: " " },
+        { type: "text-delta", textId: "pi:1", text: "東京" },
+        { type: "activity", activity: { kind: "text", textId: "pi:1", text: "Hello 東京!" } },
+        { type: "text-delta", textId: "pi:2", text: "Next" },
+        { type: "activity", activity: { kind: "text", textId: "pi:2", text: "Next." } },
       ]);
     }).pipe(Effect.scoped),
   );

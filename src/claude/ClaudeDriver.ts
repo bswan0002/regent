@@ -37,6 +37,8 @@
  *   would cancel the tool calls in flight. It is read once Claude starts it (`command_lifecycle`
  *   `started`) or echoes its uuid, and dropped if Claude cancels, discards, or refuses it
  *   (`markSteersAccepted`, `:10279-10328`).
+ * - Match partial text to its complete snapshot by API message and text block ordinal
+ *   (`:11947-12094`). Regent omits thinking, tool arguments and child streams.
  * - Interrupt is `query.interrupt()` (`:15161-15247`); the Supervisor times it out.
  * - Pending background work keeps the process warm (`hasPendingBackgroundWork`,
  *   `:15576-15609`): the `background_tasks_changed` level and a pending `ScheduleWakeup`
@@ -573,6 +575,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         ...(role.appendSystemPrompt === undefined ? {} : { append: role.appendSystemPrompt }),
       },
       settingSources: ["user", "project", "local"],
+      includePartialMessages: true,
       permissionMode: spec.permissionMode as SdkPermissionMode,
       cwd: spec.cwd,
       pathToClaudeCodeExecutable: claudePath,
@@ -640,6 +643,9 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
     const startedCommands = new Set<string>();
     let interruptRequested = false;
     let currentSession = sessionRef;
+    let partial: { id: string; started: number; blocks: Map<number, string> } | undefined;
+    // A snapshot can follow the next message_start. Keep only outstanding ids, never text.
+    const pendingText = new Map<string, Array<string>>();
     const toolNames = new Map<string, string>();
     const wakeupCalls = new Set<string>();
     let wakeupAt: number | undefined;
@@ -664,6 +670,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       Effect.suspend(() => {
         if (!inTurn) return Effect.void;
         inTurn = false;
+        partial = undefined;
+        pendingText.clear();
         // A steer still unread is late: Claude runs it next, as a prompt of its own.
         pendingSteers.clear();
         // Whatever ended it, the turn an interrupt was asked for is over: a later steer's
@@ -714,6 +722,38 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         if (ref !== undefined && state !== undefined) yield* onLifecycle(ref, state);
         return;
       }
+      if (message.type === "stream_event") {
+        if (!inTurn || message.parent_tool_use_id !== null || message.session_id !== currentSession)
+          return;
+        const event = message.event;
+        if (event.type === "message_start") {
+          partial = { id: event.message.id, started: 0, blocks: new Map() };
+          return;
+        }
+        if (partial === undefined) return;
+        if (event.type === "message_stop") {
+          partial = undefined;
+          return;
+        }
+        if (event.type === "content_block_stop") {
+          partial.blocks.delete(event.index);
+          return;
+        }
+        if (event.type === "content_block_start" && event.content_block.type === "text") {
+          const textId = `${partial.id}:text:${partial.started++}`;
+          partial.blocks.set(event.index, textId);
+          const ids = pendingText.get(partial.id) ?? [];
+          ids.push(textId);
+          pendingText.set(partial.id, ids);
+          const text = event.content_block.text;
+          if (text) yield* emit({ type: "text-delta", textId, text });
+        } else if (event.type === "content_block_delta" && event.delta.type === "text_delta") {
+          const textId = partial.blocks.get(event.index);
+          const text = event.delta.text;
+          if (textId !== undefined && text) yield* emit({ type: "text-delta", textId, text });
+        }
+        return;
+      }
       if (message.type !== "result") {
         const echoed = field(message, "user_message_uuids");
         if (Array.isArray(echoed)) {
@@ -725,6 +765,8 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
           if (message.subtype === "init") {
             yield* emit({ type: "model-reported", model: message.model });
             if (message.session_id !== currentSession) {
+              partial = undefined;
+              pendingText.clear();
               currentSession = message.session_id;
               yield* emit({ type: "session-changed", sessionRef: message.session_id });
             }
@@ -742,14 +784,26 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         }
         case "assistant": {
           if (message.parent_tool_use_id !== null) return;
+          if (message.session_id && message.session_id !== currentSession) return;
           yield* startTurn;
           if (message.error !== undefined) turnErrors = { ...turnErrors, error: message.error };
-          for (const block of contentBlocks(message.message)) {
+          for (const [index, block] of contentBlocks(message.message).entries()) {
             const type = stringField(block, "type");
             if (type === "text") {
               const text = stringField(block, "text") ?? "";
+              const ids = pendingText.get(message.message.id);
+              const textId = ids?.shift();
+              if (ids?.length === 0) pendingText.delete(message.message.id);
               if (text.length > 0)
-                yield* emit({ type: "activity", activity: { kind: "text", text } });
+                yield* emit({
+                  type: "activity",
+                  activity: {
+                    kind: "text",
+                    text,
+                    ...(textId === undefined ? {} : { textId }),
+                    ...(message.uuid ? { nativeId: `${message.uuid}:${index}` } : {}),
+                  },
+                });
             } else if (type === "tool_use") {
               const id = stringField(block, "id") ?? "";
               const tool = stringField(block, "name") ?? "tool";
@@ -759,6 +813,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
                 type: "activity",
                 activity: {
                   kind: "tool-started",
+                  ...(id === "" ? {} : { toolId: id }),
                   tool,
                   summary: summarize(field(block, "input")),
                 },
@@ -790,6 +845,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
               type: "activity",
               activity: {
                 kind: "tool-ended",
+                ...(id === "" ? {} : { toolId: id }),
                 tool: toolNames.get(id) ?? "tool",
                 isError: field(block, "is_error") === true,
               },

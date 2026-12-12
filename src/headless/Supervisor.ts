@@ -599,6 +599,8 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           threadId,
           { generation, requestId: event.requestId },
         );
+      case "text-delta":
+        return;
       case "activity":
         yield* trackTool(entry, event.activity);
         if (event.activity.kind === "tool-ended") yield* entry.interrupter.toolBoundary;

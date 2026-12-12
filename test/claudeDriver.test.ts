@@ -43,6 +43,7 @@ describe("the Claude driver", () => {
       expect(sdk.options).toMatchObject({
         systemPrompt: { type: "preset", preset: "claude_code" },
         settingSources: ["user", "project", "local"],
+        includePartialMessages: true,
         permissionMode: "manual",
         cwd: claude.cwd,
         pathToClaudeCodeExecutable: "/usr/local/bin/claude-fake",
@@ -269,6 +270,115 @@ describe("the Claude driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "pairs top-level streamed text blocks with their snapshots across tool and thinking blocks",
+    () =>
+      Effect.gen(function* () {
+        const { sdk, process, events } = yield* start();
+        yield* process.prompt(delivering("Work."));
+        const stream = (
+          event: unknown,
+          parent: string | null = null,
+          session = process.sessionRef,
+        ) =>
+          sdk.push({
+            type: "stream_event",
+            session_id: session,
+            parent_tool_use_id: parent,
+            event,
+          });
+        const fragment = (index: number, text: string) => ({
+          type: "content_block_delta",
+          index,
+          delta: { type: "text_delta", text },
+        });
+        const complete = (uuid: string, text: string) =>
+          sdk.push({
+            type: "assistant",
+            parent_tool_use_id: null,
+            uuid,
+            message: { id: "msg_1", content: [{ type: "text", text }] },
+          });
+        stream({ type: "message_start", message: { id: "msg_1" } });
+        stream({
+          type: "content_block_start",
+          index: 0,
+          content_block: { type: "thinking", thinking: "" },
+        });
+        stream({
+          type: "content_block_delta",
+          index: 0,
+          delta: { type: "thinking_delta", thinking: "private" },
+        });
+        stream({
+          type: "content_block_start",
+          index: 1,
+          content_block: { type: "text", text: "The" },
+        });
+        stream(fragment(1, "child"), "tool-1");
+        stream(fragment(1, "old session"), null, "other");
+        stream(fragment(1, " **result"));
+        stream(fragment(1, "**"));
+        stream({ type: "content_block_stop", index: 1 });
+        stream(fragment(1, "late"));
+        expect(yield* events.next("text-delta")).toEqual({
+          type: "text-delta",
+          textId: "msg_1:text:0",
+          text: "The",
+        });
+        complete("row-1", "The **result**");
+        stream({
+          type: "content_block_start",
+          index: 2,
+          content_block: { type: "tool_use", id: "tool-1" },
+        });
+        stream({
+          type: "content_block_delta",
+          index: 2,
+          delta: { type: "input_json_delta", partial_json: "private" },
+        });
+        stream({
+          type: "content_block_start",
+          index: 3,
+          content_block: { type: "text", text: "" },
+        });
+        stream(fragment(3, "東"));
+        stream({ type: "message_stop" });
+        stream({ type: "message_start", message: { id: "msg_2" } });
+        sdk.push({
+          type: "assistant",
+          parent_tool_use_id: null,
+          session_id: "stale",
+          message: { id: "msg_1", content: [{ type: "text", text: "private" }] },
+        });
+        complete("row-2", "東京");
+        sdk.push(result({ result: "東京" }));
+        expect(yield* events.next("turn-ended")).toMatchObject({ finalText: "東京" });
+        yield* process.stop;
+        expect(
+          (yield* events.all).filter((e) => e.type === "text-delta" || e.type === "activity"),
+        ).toEqual([
+          { type: "text-delta", textId: "msg_1:text:0", text: "The" },
+          { type: "text-delta", textId: "msg_1:text:0", text: " **result" },
+          { type: "text-delta", textId: "msg_1:text:0", text: "**" },
+          {
+            type: "activity",
+            activity: {
+              kind: "text",
+              textId: "msg_1:text:0",
+              nativeId: "row-1:0",
+              text: "The **result**",
+            },
+          },
+          { type: "text-delta", textId: "msg_1:text:1", text: "東" },
+          {
+            type: "activity",
+            activity: { kind: "text", textId: "msg_1:text:1", nativeId: "row-2:0", text: "東京" },
+          },
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("counts a turn Claude starts by itself", () =>
     Effect.gen(function* () {
       const { sdk, process, events } = yield* start();
@@ -292,9 +402,17 @@ describe("the Claude driver", () => {
       expect(all.filter((event) => event.type === "activity")).toEqual([
         {
           type: "activity",
-          activity: { kind: "tool-started", tool: "Bash", summary: '{"command":"ls"}' },
+          activity: {
+            kind: "tool-started",
+            toolId: "t1",
+            tool: "Bash",
+            summary: '{"command":"ls"}',
+          },
         },
-        { type: "activity", activity: { kind: "tool-ended", tool: "Bash", isError: false } },
+        {
+          type: "activity",
+          activity: { kind: "tool-ended", toolId: "t1", tool: "Bash", isError: false },
+        },
       ]);
     }).pipe(Effect.scoped),
   );

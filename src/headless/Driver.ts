@@ -190,13 +190,36 @@ export type DriverEvent =
    * an answer can no longer reach it.
    */
   | { readonly type: "approval-withdrawn"; readonly requestId: string }
-  /** Live activity for peek only. Not recorded. */
+  /**
+   * Provisional assistant text for Chat. Only deltas with the same textId in this turn go
+   * together. The complete text activity replaces them, including after a partial stream.
+   */
+  | { readonly type: "text-delta"; readonly textId?: string; readonly text: string }
+  /** Live activity for Chat and peek. Not recorded. */
   | {
       readonly type: "activity";
       readonly activity:
-        | { readonly kind: "tool-started"; readonly tool: string; readonly summary: string }
-        | { readonly kind: "tool-ended"; readonly tool: string; readonly isError: boolean }
-        | { readonly kind: "text"; readonly text: string };
+        | {
+            readonly kind: "tool-started";
+            readonly tool: string;
+            readonly toolId?: string;
+            readonly summary: string;
+          }
+        | {
+            readonly kind: "tool-ended";
+            readonly tool: string;
+            readonly toolId?: string;
+            readonly isError: boolean;
+          }
+        | {
+            readonly kind: "text";
+            readonly text: string;
+            readonly textId?: string;
+            /** The transcript row when its id differs from the stream's, as Claude's does. */
+            readonly nativeId?: string;
+            /** Retract any provisional text. No reply body is available to present or record. */
+            readonly hidden?: true;
+          };
     };
 
 /** A tool call waiting for the user's answer. */

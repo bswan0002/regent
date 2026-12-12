@@ -223,6 +223,43 @@ describe("the OpenCode driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("streams the main execution's text and takes the complete value at each ordinal", () =>
+    Effect.gen(function* () {
+      const { server, process, events } = yield* start();
+      yield* process.setTuiAttached!(true);
+      yield* server.userPrompt("Check.");
+      const part = { assistantMessageID: "message-1", ordinal: 0 };
+      yield* server.emitSession("session.text.delta", { ...part, delta: "idle" });
+      yield* server.startExecution;
+      expect(yield* events.next("turn-started")).toEqual({ type: "turn-started", byHuman: true });
+      yield* server.emit("session.created", { sessionID: "child", parentID: server.sessionId() });
+      yield* server.emit("session.text.delta", { ...part, sessionID: "child", delta: "private" });
+      yield* server.emitSession("session.text.delta", { ...part, ordinal: -1, delta: "invalid" });
+      yield* server.emitSession("session.reasoning.delta", { ...part, delta: "private" });
+      yield* server.emitSession("session.tool.input.delta", { ...part, delta: "private" });
+      yield* server.emitSession("session.text.delta", { ...part, delta: "one" });
+      expect(yield* events.next("text-delta")).toEqual({
+        type: "text-delta",
+        textId: "message-1:0",
+        text: "one",
+      });
+      yield* server.emitSession("session.text.ended", { ...part, text: "one!" });
+      yield* server.emitSession("session.text.delta", { ...part, ordinal: 1, delta: "two" });
+      yield* server.emitSession("session.text.ended", { ...part, ordinal: 1, text: "two." });
+      yield* server.endExecution("succeeded");
+      expect(yield* events.next("turn-ended")).toMatchObject({ finalText: "two." });
+      yield* process.stop;
+      expect(
+        (yield* events.all).filter((e) => e.type === "text-delta" || e.type === "activity"),
+      ).toEqual([
+        { type: "text-delta", textId: "message-1:0", text: "one" },
+        { type: "activity", activity: { kind: "text", textId: "message-1:0", text: "one!" } },
+        { type: "text-delta", textId: "message-1:1", text: "two" },
+        { type: "activity", activity: { kind: "text", textId: "message-1:1", text: "two." } },
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("reports tools, text and compaction as the turn runs", () =>
     Effect.gen(function* () {
       const { server, events } = yield* runningTurn();
@@ -230,12 +267,12 @@ describe("the OpenCode driver", () => {
       yield* server.emitSession("session.tool.called", { id: "call_1", input: { command: "ls" } });
       expect(yield* events.next("activity")).toEqual({
         type: "activity",
-        activity: { kind: "tool-started", tool: "bash", summary: "ls" },
+        activity: { kind: "tool-started", toolId: "call_1", tool: "bash", summary: "ls" },
       });
       yield* server.emitSession("session.tool.failed", { id: "call_1" });
       expect(yield* events.next("activity")).toEqual({
         type: "activity",
-        activity: { kind: "tool-ended", tool: "bash", isError: true },
+        activity: { kind: "tool-ended", toolId: "call_1", tool: "bash", isError: true },
       });
       yield* server.emitSession("session.compaction.ended");
       yield* events.next("context-compacted");
