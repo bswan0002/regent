@@ -7,6 +7,8 @@ import * as Stream from "effect/Stream";
 import type { ChatEvent, Earlier } from "../src/chat/operations.ts";
 import { turnActivity } from "../src/chat/activity.ts";
 import type { NativeHistoryReader } from "../src/harness/history.ts";
+import { hiddenAgentMessage } from "../src/codex/agentMessage.ts";
+import { piTurn, startedBatch } from "./createFixture.ts";
 import { makeWorld } from "./world.ts";
 
 const setup = (history: NativeHistoryReader = () => Effect.succeed({ items: [] })) =>
@@ -34,6 +36,68 @@ const setup = (history: NativeHistoryReader = () => Effect.succeed({ items: [] }
   });
 
 describe("Chat on a Thread", () => {
+  it.effect(
+    "follows a batch Reply from the first child when the last child finishes, and an unaddressed Inbox read",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* setup();
+        const batch = startedBatch(
+          yield* world.verbs.human.create({
+            where: { project: "alpha" },
+            targets: [{ task: "First task." }, { task: "Last task." }],
+          }),
+        );
+        yield* world.drain();
+        const [first, last] = yield* Effect.forEach(batch.children, (child) =>
+          world.processOf(world.pi, child.thread.id),
+        );
+        yield* piTurn(first!, "First result.");
+        yield* world.drain();
+        const events = yield* Queue.unbounded<ChatEvent>();
+        yield* world.subscribe("thread.chat", { threadId: first!.spec.threadId }).pipe(
+          Stream.runForEach((event) => Queue.offer(events, event)),
+          Effect.forkScoped,
+        );
+        const next = Queue.take(events);
+        expect((yield* next).type).toBe("recorded");
+        expect((yield* next).type).toBe("live");
+        expect((yield* next).type).toBe("native");
+        yield* piTurn(last!, "Last result.");
+        yield* world.drain();
+        const reply = yield* next;
+        expect(reply.type).toBe("recorded");
+        const item = reply.items.find((row) => row.kind === "reply");
+        expect(item?.text).toContain("Last result.");
+        expect(item?.unread).toBe("batch:" + batch.batchId);
+        yield* next;
+        yield* next;
+        yield* world.dispatch("human.inbox.read", { messageIds: [item!.unread!] });
+        yield* world.drain();
+        const read = yield* next;
+        expect(read.type).toBe("recorded");
+        const changed = read.items.find((row) => row.id === item!.id);
+        expect(changed).toBeDefined();
+        expect(changed).not.toHaveProperty("unread");
+      }).pipe(Effect.scoped),
+  );
+
+  it("only accepts known Codex display versions", () => {
+    for (const version of [undefined, null, 0, 2, "1"]) {
+      expect(
+        hiddenAgentMessage({
+          moderation: { moderated: false, display: { mode: "show", version } },
+        }),
+      ).toBe(true);
+    }
+    expect(
+      hiddenAgentMessage({
+        moderation: { moderated: false, display: { mode: "show", version: 1 } },
+      }),
+    ).toBe(false);
+    expect(hiddenAgentMessage({ moderation: { moderated: false, display: null } })).toBe(false);
+    expect(hiddenAgentMessage({})).toBe(false);
+  });
+
   it.effect("opens an idle Thread without starting or taking over a harness", () =>
     Effect.gen(function* () {
       const world = yield* setup();

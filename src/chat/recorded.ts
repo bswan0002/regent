@@ -98,12 +98,13 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       ORDER BY created_at DESC, m.rowid DESC LIMIT ${PAGE_ROWS + 1}
     ), finals AS (
       SELECT ended_at AS at, 1 AS source, rowid AS row, turn_id AS id,
-        substr(final_text, 1, ${ITEM_CHARS + 1}) AS body, NULL AS sender, status,
+        CASE WHEN unverified_final = 0 THEN substr(final_text, 1, ${ITEM_CHARS + 1}) END AS body,
+        NULL AS sender, status,
         0 AS unread, 0 AS possible_repeat, session_ref IS ${thread.session_ref} AS current_session,
         started_at AS paired_at, prompt_id
       FROM turns WHERE thread_id = ${id} AND ended_at IS NOT NULL
         AND (ended_at, rowid) < (${at}, ${edge(1)})
-        AND (length(final_text) > 0 OR status <> 'completed')
+        AND ((unverified_final = 0 AND length(final_text) > 0) OR status <> 'completed')
       ORDER BY ended_at DESC, rowid DESC LIMIT ${PAGE_ROWS + 1}
     ), outgoing AS (
       SELECT created_at AS at, 2 AS source, rowid AS row, message_id AS id,

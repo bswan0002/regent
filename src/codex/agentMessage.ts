@@ -6,5 +6,12 @@ export const hiddenAgentMessage = (item: unknown): boolean => {
   if ("moderated" in moderation && moderation.moderated === true) return true;
   if (!("display" in moderation) || moderation.display == null) return false;
   const display = moderation.display;
-  return typeof display !== "object" || !("mode" in display) || display.mode !== "show";
+  // Codex protocol/src/items/display.rs treats unreadable instructions as restricted.
+  return (
+    typeof display !== "object" ||
+    !("version" in display) ||
+    display.version !== 1 ||
+    !("mode" in display) ||
+    display.mode !== "show"
+  );
 };

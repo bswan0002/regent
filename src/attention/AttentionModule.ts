@@ -57,16 +57,21 @@ import {
 } from "./operations.ts";
 
 const ATTENTION_DAEMON_STARTED = "attention.daemon-started";
+const encodeIds = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 
-const HumanMessageReceived = eventDefinition("human.message-received", {
+export const HumanMessageReceived = eventDefinition("human.message-received", {
   payload: Schema.Struct({
     messageId: Schema.String,
     senderThreadId: Schema.String,
     body: Schema.String,
   }),
 });
-const HumanMessagesRead = eventDefinition("human.messages-read", {
-  payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
+export const HumanMessagesRead = eventDefinition("human.messages-read", {
+  // The Inbox can read Messages from several Threads in one unaddressed command.
+  payload: Schema.Struct({
+    messageIds: Schema.Array(Schema.String),
+    senderThreadIds: Schema.Array(Schema.String),
+  }),
 });
 
 /** The cause key of a Message to `human`'s attention item. */
@@ -146,7 +151,10 @@ export const readMessagesFrom = Effect.fn("AttentionModule.readMessagesFrom")(fu
     { causeKeys: unread.map(humanMessageCause) },
     "You opened its TUI.",
   );
-  return [newEvent(HumanMessagesRead, { messageIds: unread }), ...resolved];
+  return [
+    newEvent(HumanMessagesRead, { messageIds: unread, senderThreadIds: [senderThreadId] }),
+    ...resolved,
+  ];
 });
 
 export const attentionModule: ModuleFactory = Effect.gen(function* () {
@@ -177,18 +185,24 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
   const inboxRead = Effect.fn("attention.inboxRead")(function* ({
     payload,
   }: Command<typeof HumanInboxRead.payload.Type>) {
-    const unread = (yield* sql<{ readonly message_id: string }>`
-      SELECT message_id FROM human_messages WHERE read_at IS NULL
-    `)
-      .map((row) => row.message_id)
-      .filter((id) => payload.messageIds.includes(id));
-    if (unread.length === 0) return { result: { read: [] } };
+    const ids = yield* encodeIds(payload.messageIds).pipe(Effect.orDie);
+    const messages = yield* sql<Pick<HumanMessageRow, "message_id" | "sender_thread_id">>`
+      SELECT message_id, sender_thread_id FROM human_messages
+      WHERE read_at IS NULL AND message_id IN (SELECT value FROM json_each(${ids}))
+      ORDER BY rowid
+    `;
+    if (messages.length === 0) return { result: { read: [] } };
+    const unread = messages.map((row) => row.message_id);
+    const senderThreadIds = [...new Set(messages.map((row) => row.sender_thread_id))];
     const resolved = yield* resolveAttention(
       sql,
       { causeKeys: unread.map(humanMessageCause) },
       "You read the Message.",
     );
-    yield* stage([newEvent(HumanMessagesRead, { messageIds: unread }), ...resolved]);
+    yield* stage([
+      newEvent(HumanMessagesRead, { messageIds: unread, senderThreadIds }),
+      ...resolved,
+    ]);
     return { result: { read: unread } };
   });
   const inbox = ({ all }: typeof HumanInbox.input.Type) =>

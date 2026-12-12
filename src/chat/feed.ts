@@ -7,6 +7,8 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import type * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import { HumanMessageReceived, HumanMessagesRead } from "../attention/AttentionModule.ts";
+import { isEvent } from "../engine/Event.ts";
 import { CommandRejected, type EngineHandle, stream } from "../engine/Module.ts";
 import { threadEnv } from "../headless/launchEnv.ts";
 import type { Supervisor } from "../headless/Supervisor.ts";
@@ -101,7 +103,14 @@ export const chatStream = (
         yield* committed.pipe(
           Stream.runForEach((event) =>
             Effect.sync(() => {
-              if (event.threadId === threadId) {
+              // A batch Reply belongs to the first responder but can commit on another.
+              if (
+                event.threadId === threadId ||
+                (isEvent(HumanMessageReceived, event) &&
+                  event.payload.senderThreadId === threadId) ||
+                (isEvent(HumanMessagesRead, event) &&
+                  event.payload.senderThreadIds.includes(threadId))
+              ) {
                 dirty = true;
                 signal();
               }

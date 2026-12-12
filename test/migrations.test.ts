@@ -13,6 +13,8 @@ import * as Layer from "effect/Layer";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import { manifestKeys, misnumbered } from "../scripts/check-migration-order.ts";
+import { recordedPage } from "../src/chat/recorded.ts";
+import { readThread } from "../src/threads/row.ts";
 import { migrations } from "../src/daemon/migrations.ts";
 import * as NodeSqliteClient from "../src/sqlite/NodeSqliteClient.ts";
 
@@ -530,4 +532,80 @@ describe("the migration order check", () => {
       "src/daemon/migrations.ts adds 27_b, but main already has migrations up to 27, so a database that ran 27 never runs it. Renumber it above 27.",
     ]);
   });
+});
+
+describe("52_chat_history", () => {
+  it.live(
+    "withholds unverified Codex finals from Chat across swaps without touching correspondence, other harnesses or new turns",
+    () =>
+      withClient((sql) =>
+        Effect.gen(function* () {
+          const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+            migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+              Effect.provideService(SqlClient.SqlClient, sql),
+            );
+          yield* run(upTo(51));
+          for (const [id, current, original] of [
+            ["codex", "codex", null],
+            ["pi", "pi", null],
+            ["mixed", "claude", "pi"],
+            ["returned", "codex", "codex"],
+          ] as const) {
+            yield* sql`
+              INSERT INTO threads (
+                thread_id, project, name, harness, launch_harness, model, permission_mode, cwd, created_at, session_ref
+              ) VALUES (${id}, 'p', ${id}, ${current}, ${original}, 'm', 'auto', '/w', 0, ${id})
+            `;
+          }
+          const event = (thread: string, type: string, payload: object) => sql`
+            INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
+            VALUES ('test', ${thread}, ${type}, ${JSON.stringify(payload)}, 123)
+          `;
+          const turn = (thread: string, turnId: string, status = "completed") =>
+            Effect.gen(function* () {
+              yield* event(thread, "turn.started", { turnId });
+              yield* sql`
+                INSERT INTO turns (
+                  turn_id, thread_id, origin, status, started_at, ended_at, final_text, session_ref
+                ) VALUES (${turnId}, ${thread}, 'regent', ${status}, 123, 123, ${turnId}, ${thread})
+              `;
+            });
+          const swap = (thread: string, harness: string) =>
+            event(thread, "harness-swap.swapped", { to: { harness } });
+          yield* turn("pi", "ordinary");
+          yield* turn("codex", "private-old");
+          yield* turn("codex", "private-failed", "failed");
+          yield* sql`
+            INSERT INTO human_messages (message_id, sender_thread_id, body, created_at)
+            VALUES ('readable', 'codex', 'Real Message', 123)
+          `;
+          yield* turn("mixed", "pre-swap");
+          yield* swap("mixed", "codex");
+          yield* turn("mixed", "private-intermediate");
+          yield* swap("mixed", "claude");
+          yield* turn("mixed", "post-swap");
+          yield* turn("returned", "private-first");
+          yield* swap("returned", "pi");
+          yield* turn("returned", "visible");
+          yield* swap("returned", "codex");
+          yield* turn("returned", "private-last");
+          yield* run(migrations);
+          yield* turn("codex", "checked-new");
+          const page = (id: string) =>
+            Effect.gen(function* () {
+              const thread = yield* readThread(sql, id);
+              return (yield* recordedPage(sql, thread!)).items;
+            });
+          expect((yield* page("pi")).map((row) => row.text)).toEqual(["ordinary"]);
+          const codex = yield* page("codex");
+          expect(codex.map((row) => row.text)).toEqual(["", "checked-new", "Real Message"]);
+          expect(codex[0]).toMatchObject({ kind: "notice", status: "failed" });
+          expect((yield* page("mixed")).map((row) => row.text)).toEqual(["pre-swap", "post-swap"]);
+          expect((yield* page("returned")).map((row) => row.text)).toEqual(["visible"]);
+          expect(
+            yield* sql`SELECT COUNT(*) AS n FROM turns WHERE final_text LIKE 'private-%'`,
+          ).toEqual([{ n: 5 }]);
+        }),
+      ),
+  );
 });

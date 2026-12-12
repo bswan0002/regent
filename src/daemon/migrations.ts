@@ -1267,11 +1267,44 @@ const harnessSwap = Effect.gen(function* () {
 /** The recent conversation and earlier pages, walked backwards by time and rowid. */
 const chatHistory = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
+  // Earlier Codex Drivers retained text without its display instruction. Only the
+  // native reader can verify those answers. Preserve the original text for other readers.
+  yield* sql`ALTER TABLE turns ADD COLUMN unverified_final INTEGER NOT NULL DEFAULT 0`;
+  yield* sql`
+    UPDATE turns SET unverified_final = 1
+    WHERE final_text IS NOT NULL AND thread_id IN (
+      SELECT thread_id FROM threads WHERE launch_harness IS NULL AND harness = 'codex'
+    )
+  `;
+  // Only Threads that swapped need their events. Sequences distinguish even multiple
+  // swaps in one millisecond. Both walks seek by events_by_thread (thread_id, sequence).
+  yield* sql`
+    WITH changes AS (
+      SELECT thread_id, 0 AS start, launch_harness AS harness
+      FROM threads WHERE launch_harness IS NOT NULL
+      UNION ALL
+      SELECT t.thread_id, e.sequence, json_extract(e.payload_json, '$.to.harness')
+      FROM threads t CROSS JOIN events e
+      WHERE t.launch_harness IS NOT NULL AND e.thread_id = t.thread_id
+        AND e.event_type = 'harness-swap.swapped'
+    ), periods AS (
+      SELECT *, lead(start, 1, 9223372036854775807)
+        OVER (PARTITION BY thread_id ORDER BY start) AS finish
+      FROM changes
+    )
+    UPDATE turns SET unverified_final = 1
+    WHERE final_text IS NOT NULL AND turn_id IN (
+      SELECT json_extract(e.payload_json, '$.turnId')
+      FROM periods p CROSS JOIN events e
+      WHERE p.harness = 'codex' AND e.thread_id = p.thread_id
+        AND e.sequence > p.start AND e.sequence < p.finish AND e.event_type = 'turn.started'
+    )
+  `;
   yield* sql`CREATE INDEX messages_by_time ON messages (thread_id, created_at)`;
   yield* sql`CREATE INDEX human_messages_by_time ON human_messages (sender_thread_id, created_at)`;
   yield* sql`
     CREATE INDEX turns_by_end ON turns (thread_id, ended_at)
-    WHERE ended_at IS NOT NULL AND (length(final_text) > 0 OR status <> 'completed')
+    WHERE ended_at IS NOT NULL AND ((unverified_final = 0 AND length(final_text) > 0) OR status <> 'completed')
   `;
 });
 
