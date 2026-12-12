@@ -5,7 +5,7 @@ Regent orchestrates coding agents across harnesses as durable **Threads** that k
 ## Threads
 
 **Thread**:
-One agent's durable record, owned by the **daemon** and independent of any running process. It belongs to one **harness**, one **harness session**, and at most one **project**: one created outside every project's directories belongs to none.
+One agent's durable record, owned by the **daemon** and independent of any running process. It runs in one **harness** at a time, which a **harness swap** changes, continues one **harness session**, and belongs to at most one **project**: one created outside every project's directories belongs to none.
 _Avoid_: Agent (for the record), session, conversation
 
 **Thread name**:
@@ -27,6 +27,13 @@ _Avoid_: Reasoning level, thinking budget
 **harness session**:
 The harness's own conversation, identified by a Claude session id, a pi session file, a Codex thread id, or an OpenCode session id, that a **Thread** continues across **modes**.
 _Avoid_: Transcript (that is its stored form)
+
+**harness swap**:
+Changing the **harness** of an idle, **headless** **Thread** in place, with `regent set --harness` (ADR-0025). The Thread keeps its identity, **children**, **Requests**, **inbox**, and **workspace**, and starts a new **harness session** without the earlier conversation. Until the new harness completes a turn, the Thread goes back to the old harness and session if the new one cannot start.
+_Avoid_: handoff (that is an **attach** passing the **lease**), provider switch
+
+**brief**:
+What the outgoing agent of a **harness swap** writes for the incoming one, in a turn of its own, when asked with `--brief`. It opens the incoming agent's first turn.
 
 **lost session**:
 A **harness session** with turns that the **harness** can no longer resume: its transcript or session file is gone or holds no conversation. The **Thread** gets a new session seeded with its own record (its **Messages** and turn finals) and the user gets an **attention item**. If the old session might still be running, the Thread is **on hold** instead.
@@ -95,7 +102,7 @@ _Avoid_: Proceed, resume message, nudge
 A **continuation** Regent sends on its own after a crash, a lost **headless** process, a planned restart, a **detach** that left a **Request** unfinished, or a **paused account**'s resume. Those after a lost process or such a detach count against the **crash-loop cap**; those after `regent daemon stop` or `regent daemon restart`, or a paused account's resume, are free. The detach one never spends the **Wake budget**.
 
 **context reminder**:
-What Regent puts back into a **Thread**'s context after its **harness** compacts or clears it, or when a lost session is re-seeded: the **role**'s instructions, the create guidance, the **Request** it serves, and its open outgoing Requests. Each harness's registry entry says how it gets in.
+What Regent puts back into a **Thread**'s context after its **harness** compacts or clears it, when a lost session is re-seeded, or after a **harness swap**: the **role**'s instructions, the create guidance, the **Request** it serves, and its open outgoing Requests. Each harness's registry entry says how it gets in.
 _Avoid_: Re-injection block, context dump
 
 **account**:

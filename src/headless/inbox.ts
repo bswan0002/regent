@@ -69,6 +69,7 @@ import {
   RoleGiven,
   type SendOutcome,
   SessionReleased,
+  ThreadSeeded,
 } from "./decisions.ts";
 import * as Accounts from "./accounts.ts";
 import * as Decisions from "./decisions.ts";
@@ -76,6 +77,7 @@ import * as Due from "./due.ts";
 import * as Transitions from "./deliveryTransitions.ts";
 import { formatHeadline, formatPrompt } from "./envelope.ts";
 import { realDirectory } from "../config/Config.ts";
+import { seedOpening } from "../requests/reminder.ts";
 import { threadRoleBlock } from "../roles/Roles.ts";
 import { isLive, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT, nameSeenFrom } from "../threads/vocabulary.ts";
@@ -159,6 +161,8 @@ export type DeliverReport =
 export interface ContinueOptions {
   /** Spends no wake: a planned restart's (prior-art comment on #1, section 18). */
   readonly free?: boolean;
+  /** Its Message's id, when not a continuation's own. */
+  readonly messageId?: string;
 }
 
 /** What a send or a composed Message did at once, and the events and effects that do it. */
@@ -185,6 +189,7 @@ const HOLD_FALLBACK: Record<Hold, string> = {
   stopped: `the Thread was stopped, so ${UNTIL_HUMAN}`,
   "directory-missing": `the Thread's directory is missing, so ${UNTIL_HUMAN}`,
   "human-stopped": `the human stopped the Thread's last turn, so ${UNTIL_HUMAN}`,
+  swapping: "the Thread is changing harness, so Messages wait until it has",
   "usage-limit": "the Thread's account hit its usage limit, so Messages wait until it resets",
 };
 
@@ -210,8 +215,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   const holdOf = Effect.fn("inbox.holdOf")(function* (threadId: string) {
     const stored = yield* storedHold(threadId);
     if (stored !== undefined) return stored;
-    if ((yield* accounts.pauseOf(threadId)) !== undefined) return "usage-limit" as const;
     const thread = yield* threadById(threadId);
+    if ((thread?.pending_swap ?? null) !== null) return "swapping" as const;
+    if ((yield* accounts.pauseOf(threadId)) !== undefined) return "usage-limit" as const;
     if (thread?.project !== NO_PROJECT || realDirectory(thread.cwd) !== undefined) return undefined;
     const open = yield* sql`
       SELECT 1 FROM attention_items
@@ -803,7 +809,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     options: ContinueOptions,
   ) {
     const free = options.free === true;
-    const messageId = `continuation:${commandId}`;
+    const messageId = options.messageId ?? `continuation:${commandId}`;
     const queued = (outcome: "woke" | "held" | "queued"): NewEvent =>
       newEvent(MessageQueued, {
         messageId,
@@ -852,7 +858,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   /**
    * What a harness hook adds to the prompt that starts a turn (Claude's `UserPromptSubmit`, #227;
    * the pi extension's `before_agent_start`, #231), as text: the role's instructions, when still
-   * due (#842), then the quiet Messages waiting, delivered with it. One behind a waiting Message
+   * due (#842), a replacement session's seed (#851), then the quiet Messages waiting, delivered with it. One behind a waiting Message
    * from its sender stays. Should the hook give up before the daemon answers, they are lost.
    */
   const joinPrompt = Effect.fn("inbox.joinPrompt")(function* (
@@ -863,13 +869,24 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   ) {
     const blockedSenders = new Set<string>();
     const joining: Array<ReadModel.InboxRow> = [];
-    for (const row of (yield* readModel.inbox(threadId)).filter(deliverable)) {
+    // During a harness swap they wait for the incoming agent (#851).
+    const swapping = ((yield* threadById(threadId))?.pending_swap ?? null) !== null;
+    const waiting = swapping ? [] : (yield* readModel.inbox(threadId)).filter(deliverable);
+    for (const row of waiting) {
       if (!isQuiet(row)) blockedSenders.add(row.sender);
       else if (!blockedSenders.has(row.sender)) joining.push(row);
     }
-    const role = startedBy === undefined ? yield* joiningRole(threadId) : undefined;
-    const parts = role === undefined ? [] : [role];
-    const events: Array<NewEvent> = role === undefined ? [] : [newEvent(RoleGiven, {})];
+    const seed =
+      startedBy === undefined
+        ? yield* seedOpening(sql, { configDir, harnesses }, threadId)
+        : undefined;
+    const givesRole = seed?.givesRole === true;
+    const role = startedBy === undefined && !givesRole ? yield* joiningRole(threadId) : undefined;
+    const parts = [role, seed?.text].filter((part) => part !== undefined);
+    const events: Array<NewEvent> = [
+      ...(role === undefined && !givesRole ? [] : [newEvent(RoleGiven, {})]),
+      ...(seed === undefined ? [] : [newEvent(ThreadSeeded, { text: null, reminds: false })]),
+    ];
     if (joining.length > 0) {
       parts.push((yield* promptFor(threadId, joining)).prompt);
       events.push(...Transitions.joined(`delivery:${commandId}:joined`, joining));

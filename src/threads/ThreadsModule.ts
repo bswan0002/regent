@@ -83,8 +83,9 @@ import { SqlError } from "effect/sql/SqlError";
 import { type AttentionKind, listItems, resolveAttention } from "../attention/attention.ts";
 import { pendingApprovals, toApprovalView } from "../approvals/approvals.ts";
 import * as Config from "../config/Config.ts";
-import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
+import { type HarnessRegistry, unknownHarness } from "../harness/HarnessRegistry.ts";
 import {
+  type Command,
   command,
   CommandRejected,
   actorOf,
@@ -109,6 +110,7 @@ import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
 import { settingsContribution } from "../headless/HeadlessModule.ts";
 import * as Accounts from "../headless/accounts.ts";
 import * as Decisions from "../headless/decisions.ts";
+import * as HarnessSwap from "../headless/harnessSwap.ts";
 import * as Inbox from "../headless/inbox.ts";
 import { isQuiet } from "../headless/operations.ts";
 import { HEADLESS_MODEL_REPORTED, HeadlessModelReported } from "../headless/reports.ts";
@@ -123,6 +125,7 @@ import {
   resolveRole,
   type RoleCreator,
   type RoleOverrides,
+  threadLaunchArgs,
 } from "../roles/Roles.ts";
 import * as Requests from "../requests/requests.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
@@ -144,7 +147,7 @@ import {
   workspaceOwner,
 } from "../workspaces/workspaces.ts";
 import * as WakeBudget from "../headless/wakeBudget.ts";
-import type { Command, NewEffect, NewEvent } from "../engine/Module.ts";
+import type { NewEffect, NewEvent } from "../engine/Module.ts";
 import { decodeLayout } from "../attach/Layout.ts";
 import * as Phase from "../attach/phase.ts";
 import type { RequestedBy } from "../attach/operations.ts";
@@ -154,7 +157,6 @@ import { liveDescendants } from "./tree.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import { effortProblem } from "../harness/effort.ts";
-import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import {
   isArchived,
   isInPlay,
@@ -527,6 +529,8 @@ type ViewedRow = Pick<
   | "created_at"
   | "archived_at"
   | "settled_at"
+  | "pending_swap"
+  | "swapped_from"
 >;
 
 const reject = (reason: string) => Effect.fail(new CommandRejected({ reason }));
@@ -579,6 +583,28 @@ const fresh = (settings: Config.DaemonSettings): Runtime => ({
   pullRequests: [],
 });
 
+const swapView = (
+  row: Pick<ThreadRow, "pending_swap" | "swapped_from">,
+): Pick<ThreadView, "swap" | "returnsTo"> => {
+  const pending = HarnessSwap.pendingSwap(row);
+  const origin = HarnessSwap.originOf(row);
+  return {
+    ...(pending === undefined
+      ? {}
+      : {
+          swap: {
+            harness: pending.to.harness,
+            model: pending.to.model,
+            effort: pending.to.effort,
+            brief: pending.brief !== undefined,
+          },
+        }),
+    ...(origin === undefined
+      ? {}
+      : { returnsTo: { harness: origin.harness, model: origin.model } }),
+  };
+};
+
 const toView = (
   row: ViewedRow,
   settings: Config.DaemonSettings,
@@ -619,6 +645,7 @@ const toView = (
   archivedAt: iso(row.archived_at),
   settledAt: iso(row.settled_at),
   ...(runtime.pullRequests.length === 0 ? {} : { pullRequests: runtime.pullRequests }),
+  ...swapView(row),
 });
 
 const RECENT_TURNS = 5;
@@ -661,6 +688,80 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   const readModel = ReadModel.make(sql);
   const accounts = Accounts.make(sql, options.configDir, harnesses);
+  const harnessSwap = HarnessSwap.make(
+    sql,
+    options.configDir,
+    harnesses,
+    Inbox.make(sql, options.configDir, harnesses),
+  );
+
+  /** `thread.set` with a new harness: the Thread changes to it in place (#851). */
+  const moveToHarness = Effect.fn("ThreadsModule.moveToHarness")(function* (
+    sent: Command & { readonly payload: typeof ThreadSet.payload.Type },
+    row: ThreadRow,
+    harness: string,
+    caller: ThreadRow | undefined,
+    settings: Config.DaemonSettings,
+  ) {
+    const { payload } = sent;
+    const name = qualifiedName(row);
+    const definition = harnesses.get(harness);
+    if (definition === undefined) return yield* reject(unknownHarness(harness, harnesses.names));
+    const args = threadLaunchArgs({
+      ...row,
+      launch_harness: row.launch_harness ?? row.harness,
+      harness,
+    });
+    if (typeof payload.effort === "string") {
+      const refusal = effortProblem(definition, payload.effort, args);
+      if (refusal !== undefined) return yield* reject(refusal);
+    }
+    const busy = yield* harnessSwap.busy(row);
+    if (busy !== undefined) {
+      return yield* reject(`${name} can change harness only while it is idle, and ${busy}.`);
+    }
+    if (payload.brief === true) {
+      if (row.session_ref === null) {
+        return yield* reject(`${name} has not run yet, so it has nothing to brief. Drop --brief.`);
+      }
+      if ((yield* accounts.pauseView(row.thread_id)) !== undefined) {
+        return yield* reject(
+          `${name}'s account hit its usage limit, so it cannot write a brief now. Drop --brief to change its harness without one.`,
+        );
+      }
+    }
+    const to = {
+      harness,
+      model: payload.model ?? null,
+      effort: payload.effort ?? null,
+      permissionMode: payload.permissionMode ?? row.permission_mode,
+    };
+    const asked = yield* harnessSwap.ask(sent.commandId, row, {
+      to,
+      by: actorOf(sent, caller),
+      brief: payload.brief === true,
+    });
+    yield* stage(asked.events);
+    const changing = (yield* threadById(row.thread_id)) ?? row;
+    const notes = [
+      ...(threadLaunchArgs(row).length > 0 && args.length === 0
+        ? [`Its role's [launch] args are for ${row.harness}, so ${harness} runs without them.`]
+        : []),
+      ...(definition.enforcesPermissionModes || to.permissionMode === "bypassPermissions"
+        ? []
+        : [
+            `${harness} has no permission prompts, so it records permission mode ${to.permissionMode} but does not enforce it.`,
+          ]),
+    ];
+    return {
+      effects: asked.effects,
+      result: {
+        thread: yield* viewOf(changing, settings),
+        changed: [],
+        ...(notes.length === 0 ? {} : { note: notes.join("\n") }),
+      } satisfies SetResult,
+    };
+  });
 
   /** The open Request whose Message the Thread has received or is receiving (#44, "serving"). */
   const servedRequestOf = Effect.fn("ThreadsModule.servedRequestOf")(function* (threadId: string) {
@@ -1306,6 +1407,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       created_at: input.now,
       archived_at: null,
       settled_at: null,
+      pending_swap: null,
+      swapped_from: null,
     };
     return {
       created,
@@ -2221,13 +2324,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             const { config, settings } = yield* loadValidConfig;
             if (threadId === undefined) return yield* reject("Set needs a Thread.");
             if (
+              payload.harness === undefined &&
               payload.model === undefined &&
               payload.effort === undefined &&
               payload.permissionMode === undefined &&
               payload.parent === undefined
             ) {
               return yield* reject(
-                "Nothing to set. Pass --model, --effort, --clear-effort, --permission-mode, --parent, or --no-parent.",
+                "Nothing to set. Pass --harness, --model, --effort, --clear-effort, --permission-mode, --parent, or --no-parent.",
               );
             }
             if (payload.model !== undefined && payload.model.trim() === "") {
@@ -2242,13 +2346,30 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 `Thread ${qualifiedName(row)} (${row.thread_id}) is archived, so its settings cannot change.${payload.parent === undefined ? "" : ` To bring it back there, run \`regent unarchive ${row.thread_id} ${parentFlag(payload.parent)}\`.`}`,
               );
             }
+            const { from: _, parent: __, ...settingsAsked } = payload;
+            if (row.pending_swap !== null && Object.keys(settingsAsked).length > 0) {
+              return yield* reject(
+                `${qualifiedName(row)} is already changing harness. Wait until it has: \`regent show ${qualifiedName(row)}\` says.`,
+              );
+            }
+            const move =
+              payload.parent === undefined
+                ? undefined
+                : yield* planMove({ sent, caller, row, to: payload.parent, config, settings });
+            const moved = move === undefined ? {} : { moved: move.moved };
+            if (payload.harness !== undefined && payload.harness !== row.harness) {
+              yield* stage(move?.events ?? []);
+              const swap = yield* moveToHarness(sent, row, payload.harness, caller, settings);
+              return { ...swap, result: { ...swap.result, ...moved } };
+            }
+            if (payload.brief === true) {
+              return yield* reject(
+                `--brief goes with a change of harness, and ${qualifiedName(row)} ${payload.harness === undefined ? "gets none: pass --harness" : `already runs on ${row.harness}`}.`,
+              );
+            }
             const definition = harnesses.get(row.harness);
             if (typeof payload.effort === "string") {
-              const refusal = effortProblem(
-                definition,
-                payload.effort,
-                roleLaunchSettings(row.launch).args,
-              );
+              const refusal = effortProblem(definition, payload.effort, threadLaunchArgs(row));
               if (refusal !== undefined) return yield* reject(refusal);
             }
             const newModel =
@@ -2272,10 +2393,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 to: permissionMode,
               });
             }
-            const move =
-              payload.parent === undefined
-                ? undefined
-                : yield* planMove({ sent, caller, row, to: payload.parent, config, settings });
             const updated = {
               ...row,
               model,
@@ -2309,7 +2426,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
               result: {
                 thread: view,
                 changed,
-                ...(move === undefined ? {} : { moved: move.moved }),
+                ...moved,
                 ...(!enforces && payload.permissionMode !== undefined
                   ? {
                       note: `${row.harness} records the permission mode but does not enforce it: ${row.harness} has no permission prompts.`,
@@ -2761,7 +2878,8 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       ),
       projector(ThreadArchived, (event) =>
         sql`
-            UPDATE threads SET archived_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}
+            UPDATE threads SET archived_at = ${event.occurredAt}, pending_swap = NULL
+            WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
       ),
       projector(ThreadUnarchived, (event) =>

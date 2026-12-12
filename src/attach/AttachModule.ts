@@ -616,6 +616,11 @@ export const makeAttachModule: (options: AttachModuleOptions) => ModuleFactory =
     if (isArchived(thread)) {
       return yield* reject(`Thread ${qualifiedName(thread)} is archived and cannot be attached.`);
     }
+    if (thread.pending_swap !== null) {
+      return yield* reject(
+        `${qualifiedName(thread)} is changing harness. Attach it once it has: \`regent show ${qualifiedName(thread)}\` says.`,
+      );
+    }
     return thread;
   });
 

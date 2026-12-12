@@ -132,6 +132,7 @@ import {
   type NewEffect,
   type NewEvent,
   projector,
+  reaction,
   stage,
   Staging,
   type StoredEvent,
@@ -173,10 +174,11 @@ import * as Accounts from "./accounts.ts";
 import * as Continuations from "./continuations.ts";
 import * as Decisions from "./decisions.ts";
 import * as Transitions from "./deliveryTransitions.ts";
+import * as HarnessSwap from "./harnessSwap.ts";
 import * as Inbox from "./inbox.ts";
 import * as Resume from "./resume.ts";
 import * as Requests from "../requests/requests.ts";
-import { contextReminder } from "../requests/reminder.ts";
+import { contextReminder, seedOpening } from "../requests/reminder.ts";
 import {
   AccountTurnCompleted,
   AccountLifted,
@@ -254,6 +256,9 @@ import * as TurnLedger from "./TurnLedger.ts";
 import { failureView } from "./turnFailure.ts";
 import { cutOpenTurn, type TurnSource } from "./TurnLedger.ts";
 import * as WakeBudget from "./wakeBudget.ts";
+
+const encodeJsonEffect = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const encodeJson = (value: unknown) => encodeJsonEffect(value).pipe(Effect.orDie);
 
 /** A session file written this recently may have a live writer, so it is never replaced (#14). */
 const RECENT_SESSION_WRITE_MS = 5 * 60_000;
@@ -700,6 +705,18 @@ export const STOP_CANCELS_EFFECTS: ReadonlyArray<string> = [
   Decisions.HEADLESS_STEER_EFFECT,
 ];
 
+/** The outgoing process of a harness swap is gone (#851): change the Thread's harness. */
+const HARNESS_SWAP_APPLY = "harness-swap.apply";
+const HarnessSwapApply = commandOperation(HARNESS_SWAP_APPLY, {
+  payload: Schema.Struct({}),
+  result: Schema.Unknown,
+});
+const HARNESS_SWAP_CANCEL = "harness-swap.cancel";
+const HarnessSwapCancel = commandOperation(HARNESS_SWAP_CANCEL, {
+  payload: Schema.Struct({ reason: Schema.String }),
+  result: Schema.Unknown,
+});
+
 const ApplySettingsPayload = Schema.Struct({
   model: Schema.optionalKey(Schema.String),
   effort: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -743,6 +760,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
   const moves = Transitions.make(sql);
   const continuations = Continuations.make(sql, inbox);
   const accounts = Accounts.make(sql, options.configDir, options.harnesses);
+  const swap = HarnessSwap.make(sql, options.configDir, options.harnesses, inbox);
   const { adapters } = options;
   const supervisor = yield* Supervisor.make({
     sql,
@@ -974,6 +992,24 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     return { effects: [...replaced.effects, ...next.effects] };
   });
 
+  /**
+   * The harness the Thread just changed to could not start (#851): it goes back to the one it left,
+   * with these deliveries' Messages in its inbox. Undefined, and nothing staged, when it did not
+   * just change.
+   */
+  const returnFromSwap = Effect.fn("HeadlessModule.returnFromSwap")(function* (
+    commandId: string,
+    threadId: string | undefined,
+    deliveryIds: ReadonlyArray<string>,
+    failure: string,
+  ) {
+    const back =
+      threadId === undefined ? undefined : yield* swap.goBack(commandId, threadId, failure);
+    if (back === undefined) return undefined;
+    yield* stage([...(yield* moves.move("harness-failed", deliveryIds)).events, ...back.events]);
+    return { effects: back.effects };
+  });
+
   /** A headless process started: it takes the lease. */
   const decideStarted: (
     commandId: string,
@@ -1110,6 +1146,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
     // The daemon is stopping: the next start settles what was sent, and continues what this
     // cut (#13).
     if (payload.stoppedBy === "daemon") return { effects };
+    // A harness the Thread just changed to died before it ran a turn: the Thread goes back. With
+    // deliveries sent, only once those are settled (`afterSettle`): it may have read them.
+    if (sent.length === 0 && payload.stoppedBy === undefined && !(yield* swap.started(threadId))) {
+      const returned = yield* returnFromSwap(
+        commandId,
+        threadId,
+        unfinished.map((delivery) => delivery.delivery_id),
+        payload.detail,
+      );
+      if (returned !== undefined) return { effects: [...effects, ...returned.effects] };
+    }
     const plan: SettlePlan = {
       after: "exit",
       ...(payload.stoppedBy === undefined ? {} : { stoppedBy: payload.stoppedBy }),
@@ -1159,6 +1206,15 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       plan,
       verdict,
     );
+    // A Thread that just changed harness goes back when the new one ran no turn, and past the
+    // crash-loop cap, instead of stopping.
+    const ranNoTurn =
+      plan.after === "exit" && plan.stoppedBy === undefined && !(yield* swap.started(threadId));
+    const capped = resumed.events.some((event) => event.type === InboxHeld.name);
+    if ((ranNoTurn || capped) && "why" in plan) {
+      const returned = yield* returnFromSwap(commandId, threadId, [], plan.detail);
+      if (returned !== undefined) return returned;
+    }
     yield* stage(resumed.events);
     return { effects: resumed.effects };
   });
@@ -1260,18 +1316,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           // A replacement session's first prompt opens with its seed (#14), and the first prompt
           // after a driver-reported compaction with the context reminder (`ContextOwed`).
           const thread = yield* threadById(threadId);
-          const seed = thread?.session_seed ?? null;
+          const seed = yield* seedOpening(sql, options, threadId);
           // A stopped Thread hears why with whatever next wakes it (#50).
           const note = thread?.pending_note ?? null;
           const { prompt: messagesPrompt, headline } = yield* inbox.promptFor(threadId, messages);
           const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
-          const seeded = seed === null ? noted : `${seed}\n\n${noted}`;
+          const seeded = seed === undefined ? noted : `${seed.text}\n\n${noted}`;
           // The Thread's first Message opens with its role's instructions (#44, story 87), unless
           // a turn the user typed took them first (`Inbox.joinPrompt`, #842) or the session holds
           // them already (the registry's `roleInstructions`, #844).
           const role =
             thread === undefined ||
             options.harnesses.get(thread.harness)?.roleInstructions === "session" ||
+            seed?.givesRole === true ||
             !(yield* decisions.roleDue(threadId))
               ? undefined
               : threadRoleBlock(options, thread);
@@ -1364,8 +1421,23 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
     });
 
+  /** A swap waiting for a brief hears how its turn or delivery ended (#851). */
+  const nudgeSwap = Effect.fn("HeadlessModule.nudgeSwap")(function* (event: StoredEvent) {
+    const thread = event.threadId == null ? undefined : yield* threadById(event.threadId);
+    return (thread?.pending_swap ?? null) === null ? [] : [Decisions.swapEffect(event.sequence)];
+  });
+
   return {
     name: "headless",
+    reactions: [
+      // A completed turn may yet be failed by its harness's later check: the ledger reports it.
+      reaction(TurnEndedEvent, (event) =>
+        event.payload.outcome === "completed" ? Effect.succeed([]) : nudgeSwap(event),
+      ),
+      reaction(Decisions.DeliveryFailed, nudgeSwap),
+      reaction(Decisions.DeliveryCancelled, nudgeSwap),
+      reaction(LeaseReleased, nudgeSwap),
+    ],
     commands: {
       ...approvals.commands,
       ...attachedRecovery.commands,
@@ -1417,6 +1489,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                       // No longer raised (#208), but items from before still clear.
                       "birth-fallback",
                       "lost-session",
+                      "swap-failed",
                       "session-held",
                       "crash-loop",
                       "usage-limit-loop",
@@ -1456,6 +1529,16 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             },
           };
         }),
+      ),
+      [HARNESS_SWAP_APPLY]: command(HarnessSwapApply, ({ commandId, threadId }, { now }) =>
+        threadId === undefined ? Effect.succeed({}) : swap.apply(commandId, threadId, now),
+      ),
+      [HARNESS_SWAP_CANCEL]: command(
+        HarnessSwapCancel,
+        ({ commandId, threadId, payload }, { now }) =>
+          threadId === undefined
+            ? Effect.succeed({})
+            : swap.cancel(commandId, threadId, now, payload.reason),
       ),
       [MESSAGE_RELEASE]: command(MessageRelease, ({ commandId, threadId, payload }) =>
         Effect.gen(function* () {
@@ -1570,6 +1653,14 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         Effect.gen(function* () {
           const found = yield* moves.movable(payload.deliveryId, "retries-exhausted");
           if (found === undefined) return {};
+          // A harness the Thread just changed to could not start: it goes back, with its Messages.
+          const returned = yield* returnFromSwap(
+            commandId,
+            threadId,
+            [payload.deliveryId],
+            payload.error,
+          );
+          if (returned !== undefined) return returned;
           const messageIds = found.messages.map((message) => message.message_id);
           const failed = (yield* moves.move("retries-exhausted", [payload.deliveryId], {
             error: payload.error,
@@ -1598,6 +1689,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       // refuses every prompt cannot loop. The user sees why until a delivery reaches the Thread.
       [DELIVERY_REFUSED]: command(DeliveryRefused, ({ commandId, threadId, payload }, { now }) =>
         Effect.gen(function* () {
+          const returned = yield* returnFromSwap(
+            commandId,
+            threadId,
+            [payload.deliveryId],
+            payload.error,
+          );
+          if (returned !== undefined) return returned;
           const requeued = yield* moves.move("refused", [payload.deliveryId]);
           if (requeued.deliveryIds.size === 0) return {};
           yield* stage(requeued.events);
@@ -2245,19 +2343,85 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               VALUES (${event.threadId!}, ${p.previous}, ${event.occurredAt})
             `;
           yield* sql`
-              UPDATE threads SET session_ref = NULL, session_seed = ${p.seed}, session_ending = NULL,
+              UPDATE threads SET session_ref = NULL, session_seed = ${p.seed}, seed_reminds = 0, session_ending = NULL,
                 session_ending_generation = NULL, session_held = NULL, session_released = NULL,
                 session_left_at = NULL
               WHERE thread_id = ${event.threadId!}
             `;
         }),
       ),
+      projector(Decisions.HarnessSwapAsked, (event) =>
+        encodeJson(event.payload).pipe(
+          Effect.flatMap(
+            (pending) =>
+              sql`UPDATE threads SET pending_swap = ${pending} WHERE thread_id = ${event.threadId!}`,
+          ),
+          Effect.asVoid,
+        ),
+      ),
+      projector(Decisions.HarnessSwapTurnCompleted, (event) =>
+        sql`
+          UPDATE threads
+          SET pending_swap = json_set(pending_swap, '$.completedTurn', ${event.payload.turnId})
+          WHERE thread_id = ${event.threadId!} AND pending_swap IS NOT NULL
+        `.pipe(Effect.asVoid),
+      ),
+      projector(Decisions.HarnessSwapCancelled, (event) =>
+        sql`UPDATE threads SET pending_swap = NULL WHERE thread_id = ${event.threadId!}`.pipe(
+          Effect.asVoid,
+        ),
+      ),
+      projector(Decisions.HarnessSwapProven, (event) =>
+        sql`UPDATE threads SET swapped_from = NULL WHERE thread_id = ${event.threadId!}`.pipe(
+          Effect.asVoid,
+        ),
+      ),
+      projector(
+        Decisions.HarnessSwapped,
+        Effect.fn("HeadlessModule.projectHarnessSwapped")(function* (event) {
+          const p = event.payload;
+          const origin = p.origin === null ? null : yield* encodeJson(p.origin);
+          yield* sql`
+            UPDATE threads SET launch_harness = COALESCE(launch_harness, harness),
+              harness = ${p.to.harness}, model = ${p.to.model},
+              effort = ${p.to.effort}, permission_mode = ${p.to.permissionMode},
+              session_ref = ${p.sessionRef}, session_left_at = ${p.leftAt},
+              session_ending = NULL, session_ending_generation = NULL, session_held = NULL,
+              session_released = NULL, pending_swap = NULL, swapped_from = ${origin}
+            WHERE thread_id = ${event.threadId!}
+          `;
+          if (p.from.sessionRef !== null) {
+            yield* sql`
+              INSERT INTO superseded_sessions (thread_id, session_ref, superseded_at)
+              VALUES (${event.threadId!}, ${p.from.sessionRef}, ${event.occurredAt})
+            `;
+          }
+          if (p.sessionRef !== null) {
+            yield* sql`
+              DELETE FROM superseded_sessions
+              WHERE thread_id = ${event.threadId!} AND session_ref = ${p.sessionRef}
+            `;
+          }
+          // Its subagents went with its process, and would hold a Reply of the new harness's.
+          yield* sql`
+            UPDATE subagents SET ended_at = ${event.occurredAt}
+            WHERE thread_id = ${event.threadId!} AND ended_at IS NULL
+          `;
+        }),
+      ),
+      projector(Decisions.ThreadSeeded, (event) =>
+        sql`
+          UPDATE threads SET session_seed = ${event.payload.text},
+            seed_reminds = ${event.payload.reminds ? 1 : 0}
+          WHERE thread_id = ${event.threadId!}
+        `.pipe(Effect.asVoid),
+      ),
       // The next prompt opens with it, as with a replacement session's seed, and the turn it
       // starts clears it. A second compaction before then replaces the first's reminder; a
       // replacement session's seed, which carries its own, stays.
       projector(ContextOwed, (event) =>
         sql`
-          UPDATE threads SET session_seed = ${event.payload.text}
+          UPDATE threads SET session_seed = ${event.payload.text}, seed_reminds = 0
           WHERE thread_id = ${event.threadId!}
             AND (session_seed IS NULL OR session_seed LIKE '<regent-context>%')
         `.pipe(Effect.asVoid),
@@ -2536,6 +2700,19 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
         processBound: false,
         execute: ({ payload }) =>
           Effect.succeed({ type: WAKE_BUDGET_RESET, threadId: payload.threadId, payload: {} }),
+      }),
+      [Decisions.HEADLESS_SWAP_EFFECT]: effect(Schema.Struct({}), {
+        processBound: false,
+        execute: Effect.fn("HeadlessModule.executeSwap")(function* ({ threadId }) {
+          if (threadId === undefined) return;
+          const next = yield* swap.next(threadId);
+          if (next.step === "wait") return;
+          if (next.step === "cancel") {
+            return { type: HARNESS_SWAP_CANCEL, threadId, payload: { reason: next.reason } };
+          }
+          yield* supervisor.stop(threadId);
+          return { type: HARNESS_SWAP_APPLY, threadId, payload: {} };
+        }),
       }),
       [HEADLESS_STOP_EFFECT]: effect(Schema.Struct({}), {
         processBound: true,

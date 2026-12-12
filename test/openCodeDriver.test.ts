@@ -76,6 +76,16 @@ describe("the OpenCode driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("adds what a TUI's first prompt would open with to the entry (#851)", () =>
+    Effect.gen(function* () {
+      const { server } = yield* start({ seed: "The brief." });
+      const entries = server.requests(
+        "PUT /api/experimental/session/:id/instructions/entries/regent",
+      );
+      expect(entries[0]?.body?.["value"]).toMatch(/regent_ask[^]*The brief\.$/);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("adds the role's instructions to regent's, in the session's entry (#844)", () =>
     Effect.gen(function* () {
       const roleInstructions = '<regent-role name="lead">\nLead.\n</regent-role>';

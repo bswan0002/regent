@@ -47,6 +47,7 @@ import { launchEnv, threadEnv } from "./launchEnv.ts";
 import { isLive, readThread } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import type { HarnessRegistry } from "../harness/HarnessRegistry.ts";
+import { seedOpening } from "../requests/reminder.ts";
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import {
   type ApprovalAnswer,
@@ -609,7 +610,11 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
    * Uninterruptible: once the lease is recorded, the exit watcher must be running, or an
    * interrupt (an archive cancelling the delivery) would orphan the process and its lease.
    */
-  const start = Effect.fn("Supervisor.start")(function* (threadId: string) {
+  const start = Effect.fn("Supervisor.start")(function* (
+    threadId: string,
+    /** Whether a TUI joins it at once, where the user may type the first prompt. */
+    forTui = false,
+  ) {
     const thread = yield* readThread(sql, threadId).pipe(Effect.orDie);
     if (!isLive(thread)) {
       return yield* new DriverError({ operation: "start", detail: "the Thread is archived" });
@@ -636,6 +641,10 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     const role = threadLaunchSettings(options, thread);
     const roleInstructions =
       harness.roleInstructions === "session" ? threadRoleBlock(options, thread) : undefined;
+    const seed =
+      forTui && harness.roleInstructions === "session"
+        ? yield* seedOpening(sql, options, threadId).pipe(Effect.orDie)
+        : undefined;
     const env = launchEnv({
       threadId,
       socketPath: options.socketPath,
@@ -663,6 +672,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         launchArgs: role.args,
         hasParent: thread.parent !== null,
         ...(roleInstructions === undefined ? {} : { roleInstructions }),
+        ...(seed === undefined ? {} : { seed: seed.text }),
       })
       .pipe(
         Scope.provide(scope),
@@ -1054,7 +1064,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         threadId,
         Effect.gen(function* () {
           const existing = live.get(threadId);
-          const entry = existing ?? (yield* start(threadId));
+          const entry = existing ?? (yield* start(threadId, true));
           const endpoint = entry.process.attachEndpoint;
           if (endpoint === undefined || entry.process.setTuiAttached === undefined) {
             if (existing === undefined) yield* stopEntry(entry);

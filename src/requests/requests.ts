@@ -45,7 +45,7 @@ import { humanReceives } from "../attention/AttentionModule.ts";
 import { openAttention, resolveAttention } from "../attention/attention.ts";
 import { isHookSender, type NewEffect, type NewEvent } from "../engine/Module.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
-import { MessageFailed } from "../headless/decisions.ts";
+import { BRIEF_MESSAGE, MessageFailed } from "../headless/decisions.ts";
 import type { TurnRow } from "../headless/readModel.ts";
 import { WakePolicy } from "../threads/operations.ts";
 import { readThread, readThreads } from "../threads/row.ts";
@@ -512,6 +512,19 @@ export interface EndingTurn {
   readonly backgroundPending: boolean;
 }
 
+/** Whether a Claude subagent the Thread started has not stopped. */
+export const hasSubagentsOpen = (sql: SqlClient.SqlClient, threadId: string) =>
+  sql`
+    SELECT 1 FROM subagents WHERE thread_id = ${threadId} AND ended_at IS NULL LIMIT 1
+  `.pipe(Effect.map((rows) => rows.length > 0));
+
+/** Whether the turn answered a harness swap's ask for a brief (#851). */
+const wroteBrief = (sql: SqlClient.SqlClient, turnId: string) =>
+  sql`
+    SELECT 1 FROM turns t JOIN messages m ON m.delivery_id = t.delivery_id
+    WHERE t.turn_id = ${turnId} AND m.message_id LIKE ${`${BRIEF_MESSAGE}%`} LIMIT 1
+  `.pipe(Effect.map((rows) => rows.length > 0));
+
 /**
  * The implicit Reply (#44, "Requests"; ADR-0006's amendment): the ending turn's final message
  * becomes the Reply when all of these hold:
@@ -522,7 +535,8 @@ export interface EndingTurn {
  * - the user did not start it;
  * - the Thread has no open outgoing Requests (tasks or questions);
  * - no background subagent or background task the Thread started is pending;
- * - no wait the Thread started is pending (#714).
+ * - no wait the Thread started is pending (#714);
+ * - the turn did not write a brief for a harness swap (#851).
  * Otherwise nothing: a later turn's end tries again.
  */
 export const implicitReply = Effect.fn("requests.implicitReply")(function* (
@@ -543,10 +557,8 @@ export const implicitReply = Effect.fn("requests.implicitReply")(function* (
   if ((yield* openOutgoing(sql, threadId)).length > 0) return NOTHING();
   // A Claude subagent started and not yet stopped runs in the background: its hand-back starts
   // another turn, which may reply.
-  const subagents = yield* sql`
-    SELECT 1 FROM subagents WHERE thread_id = ${threadId} AND ended_at IS NULL LIMIT 1
-  `;
-  if (subagents.length > 0) return NOTHING();
+  if (yield* hasSubagentsOpen(sql, threadId)) return NOTHING();
+  if (yield* wroteBrief(sql, turn.turnId)) return NOTHING();
   // A wait's end wakes the Thread with a Message, and the turn that acts on it may reply.
   if (yield* hasPendingWait(sql, threadId)) return NOTHING();
   return yield* endRequest(sql, commandId, now, {

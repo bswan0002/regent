@@ -1,6 +1,6 @@
 # Harnesses
 
-A harness is the agent program a [Thread](../reference/glossary.md#thread) runs in: Claude Code, pi, Codex, or OpenCode. You pick one per Thread with `--harness`, or let the Thread's [role](../reference/glossary.md#role) or [project](../reference/glossary.md#project) pick it. A Thread keeps its harness for life.
+A harness is the agent program a [Thread](../reference/glossary.md#thread) runs in: Claude Code, pi, Codex, or OpenCode. You pick one per Thread with `--harness`, or let the Thread's [role](../reference/glossary.md#role) or [project](../reference/glossary.md#project) pick it.
 
 Each harness runs as itself, with its own tools and settings. Regent adds messaging, creating Threads, and the handoff between [headless](../reference/glossary.md#headless) and [attached](../reference/glossary.md#attached).
 
@@ -33,6 +33,10 @@ A Codex or OpenCode Thread's headless process keeps running while you're attache
 ## Claude Code lists a Thread's children
 
 An attached Claude Code Thread lists its live [children](../reference/glossary.md#child), and theirs, above the prompt: name, harness, turn state, the [Request](../reference/glossary.md#request) it works on, and its open [attention items](../reference/glossary.md#attention-item). Click a line to attach that child. For other harnesses, `regent tui` shows the same tree.
+
+## Change a Thread's harness
+
+`regent set <thread> --harness pi --model <model>` changes the harness of an idle, headless Thread. It keeps its name, children, Requests, and [inbox](../reference/glossary.md#inbox), and starts a new session without the earlier conversation. Add `--brief` to have its agent brief the next one first. If the new harness can't start, the Thread goes back and Regent flags you.
 
 ## pi has no permission prompts
 

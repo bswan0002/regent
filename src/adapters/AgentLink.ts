@@ -42,6 +42,7 @@ import {
   type SendResult,
 } from "../headless/operations.ts";
 import type { AdapterFrame } from "./AdapterHub.ts";
+import type { StartSpec } from "../headless/Driver.ts";
 import { parseCreateArgs, RoleList, ThreadList } from "../threads/operations.ts";
 import {
   QuestionAsk,
@@ -93,15 +94,16 @@ export const agentInstructions = (subagentTool: string | undefined): string =>
 
 /**
  * The instructions a driver puts in the session itself (Codex, OpenCode): the agent instructions,
- * then the role's (#844).
+ * then the role's (#844), then the seed of a session a TUI opens (#851).
  */
 export const sessionInstructions = (
   subagentTool: string | undefined,
-  roleInstructions: string | undefined,
+  spec: Pick<StartSpec, "roleInstructions" | "seed">,
 ): string =>
   [
     agentInstructions(subagentTool),
-    ...(roleInstructions === undefined ? [] : [roleInstructions]),
+    ...(spec.roleInstructions === undefined ? [] : [spec.roleInstructions]),
+    ...(spec.seed === undefined ? [] : [spec.seed]),
   ].join("\n\n");
 
 const SEND_INPUT_SCHEMA = {

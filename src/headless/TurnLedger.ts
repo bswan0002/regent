@@ -34,7 +34,10 @@ import * as Requests from "../requests/requests.ts";
 import { unsettle } from "../threads/unsettled.ts";
 import {
   REGENT_SENDER,
+  HarnessSwapProven,
+  HarnessSwapTurnCompleted,
   SessionChanged,
+  swapEffect,
   TurnEndedEvent,
   TurnOriginCorrected,
   TurnStartedEvent,
@@ -436,9 +439,16 @@ export const make = (
   const turnCompleted = Effect.fn("TurnLedger.turnCompleted")(function* (
     commandId: string,
     threadId: string,
+    turnId: string,
   ) {
     yield* stage(yield* failureAttention.completed(threadId));
-    return yield* staged(accounts.completed(commandId, threadId));
+    const thread = yield* threadById(threadId);
+    if ((thread?.swapped_from ?? null) !== null) yield* stage([newEvent(HarnessSwapProven, {})]);
+    const lifted = yield* staged(accounts.completed(commandId, threadId));
+    // The turn may have written the brief a swap waits for (#851).
+    if ((thread?.pending_swap ?? null) === null) return lifted;
+    yield* stage([newEvent(HarnessSwapTurnCompleted, { turnId })]);
+    return [...lifted, swapEffect(commandId)];
   });
 
   /**
@@ -506,7 +516,7 @@ export const make = (
         effects.push(...(yield* turnFailed(commandId, threadId, now, input.failure, !checkPauses)));
       } else if (input.outcome === "completed" && !source.endCheckedLater) {
         // A source that checks later may yet fail this turn, so `turnChecked` resolves then.
-        effects.push(...(yield* turnCompleted(commandId, threadId)));
+        effects.push(...(yield* turnCompleted(commandId, threadId, input.turnId)));
       }
       const human = yield* confirmHuman(threadId, source, [ending], input.typedBy);
       yield* stage(human.events);
@@ -595,7 +605,7 @@ export const make = (
       paused.push(...(yield* staged(accounts.failed(commandId, threadId, now, firstReport))));
     }
     const completed = turn.status === "completed" && input.outcome === "completed";
-    if (completed) paused.push(...(yield* turnCompleted(commandId, threadId)));
+    if (completed) paused.push(...(yield* turnCompleted(commandId, threadId, turn.turn_id)));
     const reply = completed
       ? yield* Requests.implicitReply(sql, commandId, now, threadId, {
           turnId: turn.turn_id,

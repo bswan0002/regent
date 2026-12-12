@@ -109,6 +109,12 @@ export interface StartSpec {
    * registry entry says `roleInstructions: "session"`, and only when the role has instructions.
    */
   readonly roleInstructions?: string;
+  /**
+   * What the session's first prompt would open with (`threads.session_seed`), for the session's
+   * instructions too: a TUI is about to join the process, so the user may type that prompt, and
+   * regent cannot add to it (#851). Only for a harness that takes `roleInstructions`.
+   */
+  readonly seed?: string;
 }
 
 /**

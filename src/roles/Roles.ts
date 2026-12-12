@@ -666,18 +666,28 @@ const roleNow = (source: RoleSource, thread: ThreadRole) => {
 };
 
 /**
+ * The role's `[launch] args` the Thread was created with, on the harness it had then; none once it
+ * has changed harness (#851), whose flags are its own.
+ */
+export const threadLaunchArgs = (
+  thread: Pick<ThreadRow, "launch" | "launch_harness" | "harness">,
+): ReadonlyArray<string> =>
+  (thread.launch_harness ?? thread.harness) === thread.harness
+    ? roleLaunchSettings(thread.launch).args
+    : [];
+
+/**
  * The `[launch]` settings a Thread's next launch applies: its role's env as the config sets it now,
- * and the args it was created with, which were checked against its harness then (#497).
+ * and the args it was created with (#497).
  */
 export const threadLaunchSettings = (
   source: RoleSource,
   /** `launch`: the role's `[launch]` table the Thread was created with, as JSON. */
-  thread: ThreadRole & Pick<ThreadRow, "launch">,
-): RoleLaunchSettings => {
-  const stored = roleLaunchSettings(thread.launch);
-  const now = roleNow(source, thread);
-  return now === undefined ? stored : { args: stored.args, env: now.env };
-};
+  thread: ThreadRole & Pick<ThreadRow, "launch" | "launch_harness" | "harness">,
+): RoleLaunchSettings => ({
+  args: threadLaunchArgs(thread),
+  env: roleNow(source, thread)?.env ?? roleLaunchSettings(thread.launch).env,
+});
 
 /**
  * The block a Thread's first delivered prompt opens with, carrying its role's standing

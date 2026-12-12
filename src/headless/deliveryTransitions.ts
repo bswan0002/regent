@@ -88,6 +88,8 @@ export const DELIVERY_TRANSITIONS = {
   "session-lost": { from: ["scheduled", "sent"], to: "cancelled", requeues: true },
   /** The delivery's start found the Thread's directory missing (#242). */
   "directory-missing": { from: ["scheduled"], to: "cancelled", requeues: true },
+  /** The harness the Thread changed to could not start (#851): its Messages go to the one it left. */
+  "harness-failed": { from: ["scheduled", "sent"], to: "cancelled", requeues: true },
   /** Its process exited with deliveries sent before it, which are settled first (#413). */
   settling: { from: ["scheduled"], to: "cancelled", requeues: true },
   /** Crash recovery: the effect that would have sent it was cancelled. */

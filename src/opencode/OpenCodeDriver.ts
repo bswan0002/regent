@@ -680,7 +680,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
     // regent's instructions and the role's (#844), kept with the session's system prompt.
     yield* server
       .request("PUT", `/api/experimental/session/${sessionId}/instructions/entries/${REGENT_KEY}`, {
-        value: sessionInstructions(OPENCODE_SUBAGENT_TOOL, spec.roleInstructions),
+        value: sessionInstructions(OPENCODE_SUBAGENT_TOOL, spec),
       })
       .pipe(Effect.mapError(toDriverError("set regent's instructions")));
     // The agent's shells name the session (the registry's `shellSession`), and a nested

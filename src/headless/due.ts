@@ -11,9 +11,9 @@ import type { InboxHoldReason } from "./decisions.ts";
 
 /**
  * A recorded hold on the inbox, or one derived and never recorded: a missing directory outside
- * any project (#242), or a paused account (#421).
+ * any project (#242), a paused account (#421), or a pending harness swap (#851).
  */
-export type Hold = InboxHoldReason | "directory-missing" | "usage-limit";
+export type Hold = InboxHoldReason | "directory-missing" | "usage-limit" | "swapping";
 
 /** Whether a Message from `sender` goes out despite the hold: the user's get through a pause (#425). */
 export const passesHold = (hold: Hold | undefined, sender: string): boolean =>
@@ -130,6 +130,11 @@ export const DUE_CAUSES = {
     rule: "past-under-way",
     why: "A crash or exit cut deliveries on their way and no continuation is due: a delivery scheduled before the loss still reads as under way. A turn open at a late settle's verdict is a new process's: its end delivers. The caller chooses which Messages it put back stay waiting.",
     tickets: ["#13", "#413", "#635"],
+  },
+  "harness-swapped": {
+    rule: "idle",
+    why: "The Thread changed harness, or its swap was called off: what arrived meanwhile goes to the harness it is on now.",
+    tickets: ["#851"],
   },
   detached: {
     rule: "past-under-way",

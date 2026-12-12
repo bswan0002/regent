@@ -281,7 +281,7 @@ export const recordingConnection = (
  */
 export interface AttachSetupOptions extends Omit<
   WorldOptions,
-  "projects" | "drivers" | "pi" | "claude" | "codex" | "opencode"
+  "projects" | "pi" | "claude" | "codex" | "opencode"
 > {
   /**
    * The project's harness. Defaults to pi. Claude's Turn ledger comes from hooks. Codex's and
@@ -334,7 +334,7 @@ export const setupAttach = ({
         alpha: `rex_session = "alpha-rex"\n${projectKeys ?? ""}[defaults]\nharness = "${harness}"\n${noModel === true ? "" : `model = "${model}"\n`}${harness === "codex" ? `effort = "low"\n` : ""}${projectToml ?? ""}`,
       },
       ...(driver === undefined ? {} : { [harness]: driver }),
-      drivers: (fakes) => ({ [harness]: fakes[harness].driver }),
+      drivers: options.drivers ?? ((fakes) => ({ [harness]: fakes[harness].driver })),
       definitions: (builtIn) =>
         (options.definitions?.(builtIn) ?? builtIn).map((definition) =>
           tui !== undefined && definition.name === harness && definition.attach !== undefined
