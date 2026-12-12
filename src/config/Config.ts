@@ -64,7 +64,23 @@ export type HookEvent = typeof HookEvent.Type;
 /** A `layout` as written: a script path, or an argv. */
 export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
 
+const OpenAction = Schema.Literals(["chat", "attach", "peek"]);
+const TuiTable = Schema.Struct({
+  open: Schema.optionalKey(OpenAction),
+  click: Schema.optionalKey(Schema.Union([OpenAction, Schema.Literal("select")])),
+  chat_enter: Schema.optionalKey(LayoutValue),
+  chat_leave: Schema.optionalKey(LayoutValue),
+});
+
+export interface TuiSettings {
+  readonly open: typeof OpenAction.Type;
+  readonly click: typeof OpenAction.Type | "select";
+  readonly chatEnter?: ReadonlyArray<string>;
+  readonly chatLeave?: ReadonlyArray<string>;
+}
+
 const SettingsFile = Schema.Struct({
+  tui: Schema.optionalKey(TuiTable),
   wake_budget: Schema.optionalKey(PositiveInt),
   headless_idle_timeout_seconds: Schema.optionalKey(NonNegativeInt),
   hooks: Schema.optionalKey(Schema.Unknown),
@@ -81,6 +97,8 @@ const SettingsFile = Schema.Struct({
 });
 
 export interface DaemonSettings {
+  /** Local to the user's TUI. Only the user config can supply its commands. */
+  readonly tui: TuiSettings;
   /** Unsolicited Messages that may wake a Thread before the user next speaks to it. */
   readonly wakeBudget: number;
   /** How long a headless process stays warm after a turn. */
@@ -128,6 +146,7 @@ export interface ChildLimits {
  * sets the child limits and the attention timers; #385 the turn-silent ones.
  */
 export const DEFAULT_SETTINGS: DaemonSettings = {
+  tui: { open: "chat", click: "chat" },
   wakeBudget: 20,
   headlessIdleTimeoutSeconds: 120,
   hooks: undefined,
@@ -360,14 +379,26 @@ export const resolveLayout = (
     : { problem: `${argv[0]} does not exist` };
 };
 
-const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
+export const loadSettings = (configDir: string): DaemonSettings | ConfigProblem => {
   const file = NodePath.join(configDir, "config.toml");
   if (!NodeFS.existsSync(file)) return DEFAULT_SETTINGS;
   const parsed = readToml(file);
   if (!parsed.ok) return parsed.problem;
   const decoded = decode(SettingsFile, file, parsed.value);
   if (!decoded.ok) return decoded.problem;
+  const tui = decoded.value.tui;
+  const open = tui?.open ?? DEFAULT_SETTINGS.tui.open;
   return {
+    tui: {
+      open,
+      click: tui?.click ?? open,
+      ...(tui?.chat_enter === undefined
+        ? {}
+        : { chatEnter: commandArgv(tui.chat_enter, configDir) }),
+      ...(tui?.chat_leave === undefined
+        ? {}
+        : { chatLeave: commandArgv(tui.chat_leave, configDir) }),
+    },
     wakeBudget: decoded.value.wake_budget ?? DEFAULT_SETTINGS.wakeBudget,
     headlessIdleTimeoutSeconds:
       decoded.value.headless_idle_timeout_seconds ?? DEFAULT_SETTINGS.headlessIdleTimeoutSeconds,
