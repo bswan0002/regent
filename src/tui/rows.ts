@@ -279,7 +279,9 @@ const threadLine = (
   }
   const request =
     served !== null && widths.width >= REQUEST_FROM && free - GAP.length >= REQUEST_MIN
-      ? clipLine([seg(served.firstLine, "muted")], free - GAP.length, { ellipsis: true })
+      ? clipLine([seg(served.summary ?? served.firstLine, "muted")], free - GAP.length, {
+          ellipsis: true,
+        })
       : [];
   const middle: Line = request.length === 0 ? [] : [seg(GAP), ...request];
   const filler = " ".repeat(Math.max(0, free - cells(middle)));

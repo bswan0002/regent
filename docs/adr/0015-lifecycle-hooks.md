@@ -13,6 +13,10 @@ Four rules make Hooks safe to compose:
 
 A Thread's first turn now runs Headless (ADR-0007's #208 amendment), not in a hidden TUI. `pre-start` keeps its reason: a `post-create` Attach would cut the Headless first turn off and resume it in the TUI, after the Agent SDK had already made the session's first request. An Attach from `pre-start` births the Thread in its visible TUI, so that TUI makes the first request.
 
+## Amendment: a Request's start (ticket #854)
+
+`post-request-start` runs as a Request opens, for the Thread it is sent to. It is a `post-` Hook on the Thread's Hook queue, so the turn never waits for it. Its first use is a Request's summary. t3code calls a configured model for short text such as Thread titles (`apps/server/src/textGeneration/`). regent names no model and has no summary setting: it has a field on the Request, `regent summarize` to set it, and this event, and Ben's script calls the model he picks. A question's Hook is capped at the mode of the Thread that asks, whose event it is.
+
 ## Considered Options
 
 - **Built-in Following and `on_detach` Role fields** (the first form of spec #156, and an ADR-0014 now deleted): dropped. They covered two policies and only those two. Hooks cover both plus `notify_command`, which becomes `post-attention`, and workflows nobody has named yet. The built-in's advantage, birth in the visible TUI, is kept by `pre-start`.

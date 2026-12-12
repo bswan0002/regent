@@ -58,6 +58,8 @@ export const ServedRequest = Schema.Struct({
    * Daemon, which a newer CLI keeps using (#210), leaves it out.
    */
   excerpt: Schema.optionalKey(Schema.String),
+  /** What it asks, in one line (#854). Absent when nobody has said, or from an older Daemon. */
+  summary: Schema.optionalKey(Schema.String),
   openedAt: Schema.String,
 });
 export type ServedRequest = typeof ServedRequest.Type;
@@ -336,6 +338,8 @@ const CreateOverrides = Schema.Struct({
 const targetFields = {
   /** The first input, sent as a Request (#830). Absent: the Thread is created idle. */
   task: Schema.optionalKey(Schema.String),
+  /** What the task beside it asks, in one line (#854). The call's is only for the call's task. */
+  summary: Schema.optionalKey(Schema.String),
   role: Schema.optionalKey(Schema.String),
   isolation: Schema.optionalKey(Isolation),
   /** Role fields to override: an agent only those its role's `overridable` lists. */
@@ -411,6 +415,8 @@ type CreatePayload = (typeof ThreadCreate.payload)["Encoded"];
 /** A target as the CLI and the agent tools take it, before the daemon checks its values. */
 export interface CreateTargetInput {
   readonly task?: string | undefined;
+  /** What the task asks, in one line (#854). */
+  readonly summary?: string | undefined;
   /** Who receives the Reply (#771): any of parent, creator, and human, or none. Checked by the daemon. */
   readonly reply?: ReadonlyArray<string> | undefined;
   readonly role?: string | undefined;
@@ -431,6 +437,7 @@ export interface CreateTargetInput {
 
 const TARGET_KEYS: ReadonlyArray<string> = [
   "task",
+  "summary",
   "role",
   "name",
   "branch",
@@ -464,7 +471,7 @@ const parseTarget = (
       };
     }
   }
-  for (const key of ["task", "role", "name", "branch", "isolation"]) {
+  for (const key of ["task", "summary", "role", "name", "branch", "isolation"]) {
     if (fields[key] !== undefined && typeof fields[key] !== "string") {
       return { problem: `${where}.${key} must be a string.` };
     }
@@ -510,6 +517,7 @@ const parseTarget = (
   return {
     target: {
       task: text(fields["task"]),
+      summary: text(fields["summary"]),
       role: text(fields["role"]),
       name: text(fields["name"]),
       branch: text(fields["branch"]),
@@ -569,6 +577,7 @@ const targetPayload = (input: CreateTargetInput) => {
   );
   return {
     ...optional("task", input.task),
+    ...optional("summary", input.summary),
     ...optional("role", input.role),
     ...optional("name", input.name),
     ...optional("branch", input.branch),

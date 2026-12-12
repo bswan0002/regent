@@ -140,6 +140,11 @@ const TARGET_PROPERTIES = {
     description:
       "Everything the child needs: it starts with only this task, not your conversation, sent as a Request. Leave it out to create the child idle; each target of a batch needs one.",
   },
+  summary: {
+    type: "string",
+    description:
+      "What the task asks, in one short line, such as \"Build the redesign prototype\": the human's list of Threads shows it in place of the task's first line.",
+  },
   role: {
     type: "string",
     description: "A role from regent_roles. Defaults to the project's default role.",
@@ -201,7 +206,7 @@ const CREATE_INPUT_SCHEMA = {
     targets: {
       type: "array",
       description:
-        "Several children at once, one per target, sent as one batch. task, role, isolation, attach, overrides, reply, and parent above are every target's defaults; a target's own value wins.",
+        "Several children at once, one per target, sent as one batch. task, role, isolation, attach, overrides, reply, and parent above are every target's defaults; a target's own value wins. summary is only for the task beside it.",
       items: {
         type: "object",
         properties: {

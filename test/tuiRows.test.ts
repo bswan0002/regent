@@ -84,6 +84,16 @@ describe("rowLines", () => {
     ]);
   });
 
+  it("shows a Request's summary in place of its first line, cut like one (#854)", () => {
+    const row = (summary: string) => {
+      const worker = thread("site", { request: { text: "Ben has asked.", summary, minutes: 2 } });
+      const state = { ...SAMPLE, threads: [worker] };
+      return draw(treeRows(state, view({ project: null })), 80, null).at(-1);
+    };
+    expect(row("Build the prototype")).toMatch(/site {2}Build the prototype +2m$/);
+    expect(row("word ".repeat(24).trim())).toMatch(/site {2}word .*… +2m$/);
+  });
+
   it("draws the spec's 100-column frame, with the harness aligned", () => {
     expect(frame(100, "fix-peek-scroll")).toEqual([
       "  ● lead ◆ !1                                                                          claude",

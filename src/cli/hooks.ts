@@ -83,7 +83,7 @@ const testCommand = Command.make("test", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-end uses the last Request the Thread served, and post-attention its last attention item.",
+    "Print the commands an event would run for a Thread, with the cwd and the JSON each would read on stdin, and run nothing. post-request-start uses the last Request the Thread was sent, post-request-end the last it served to its end, and post-attention its last attention item.",
   ),
   Command.withHandler((flags) =>
     withDaemon((daemon) =>

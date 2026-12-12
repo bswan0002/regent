@@ -19,6 +19,12 @@ export const THREAD_STOP = "thread.stop";
 export const REQUEST_CANCEL = "request.cancel";
 /** `regent_fail` (#389): a responder that can't do its task ends the Request it serves as failed. */
 export const REQUEST_FAIL = "request.fail";
+/**
+ * Sets a Request's summary, once (#854): `regent summarize`. The first wins, and a later one is
+ * told what it is rather than refused, so a hook that runs twice has not failed. The user, a hook, or any agent may, whatever
+ * the Request's state, so a hook that finishes after the Request ended has not failed.
+ */
+export const REQUEST_SUMMARIZE = "request.summarize";
 /** One Request's full state, or one batch's with every Request in it (#148). */
 export const REQUEST_GET = "request.get";
 /** `regent wait`: the endings of one Request, or of every Request in one batch (#387). */
@@ -98,6 +104,21 @@ export const RequestFail = commandOperation(REQUEST_FAIL, {
   result: Schema.Struct({ requestId: Schema.String }),
 });
 
+export const RequestSummarize = commandOperation(REQUEST_SUMMARIZE, {
+  payload: Schema.Struct({
+    requestId: Schema.String,
+    summary: Schema.String,
+    /** An agent's credentials, when an agent asks. */
+    from: Schema.optionalKey(AgentCredentials),
+  }),
+  result: Schema.Struct({
+    requestId: Schema.String,
+    /** The summary as kept: one line, bounded. With `already set`, the one it had. */
+    summary: Schema.String,
+    status: Schema.Literals(["set", "already set"]),
+  }),
+});
+
 /** What `regent_ask` returns at once. */
 const AskResult = Schema.Struct({
   questionId: Schema.String,
@@ -143,6 +164,11 @@ export const RequestView = Schema.Struct({
   recipients: Schema.Array(Schema.String),
   task: Schema.String,
   firstLine: Schema.String,
+  /**
+   * What it asks, in one line (#854), or null when nobody has said. Optional only because a busy
+   * older Daemon, which a newer CLI keeps using (#210), leaves it out.
+   */
+  summary: Schema.optionalKey(Schema.NullOr(Schema.String)),
   batchId: Schema.NullOr(Schema.String),
   state: RequestState,
   /** The Reply, or why it failed or was cancelled, once it ended. */

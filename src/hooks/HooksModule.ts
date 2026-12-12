@@ -70,7 +70,7 @@ import { CommandRejected, query } from "../engine/Module.ts";
 import { newEvent } from "../engine/Event.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { hookEnv } from "../env.ts";
-import { RequestEnded } from "../requests/requests.ts";
+import { RequestEnded, RequestOpened } from "../requests/requests.ts";
 import { ThreadArchived } from "../threads/archive.ts";
 import { ThreadCreated, ThreadSettled } from "../threads/ThreadsModule.ts";
 import { ThreadUnsettled } from "../threads/unsettled.ts";
@@ -323,6 +323,19 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
     threadId: string,
     label: string,
   ) {
+    if (event === "post-request-start") {
+      const rows = yield* sql<{ readonly request_id: string }>`
+        SELECT request_id FROM requests WHERE responder = ${threadId}
+        ORDER BY rowid DESC LIMIT 1
+      `;
+      const requestId = rows[0]?.request_id;
+      if (requestId === undefined) {
+        return yield* new CommandRejected({
+          reason: `${label} has been sent no Request, so post-request-start has nothing to show. Test it once it has one.`,
+        });
+      }
+      return { requestId };
+    }
     if (event === "post-request-end") {
       const rows = yield* sql<{ readonly request_id: string }>`
         SELECT request_id FROM requests WHERE responder = ${threadId} AND state != 'open'
@@ -517,6 +530,26 @@ export const makeHooksModule: (options: HooksModuleOptions) => ModuleFactory = E
       reaction(ThreadUnsettled, (event, cause) =>
         hooksFor("post-unsettle", event.threadId ?? null, event, cause, {
           byHuman: event.payload.cause === "attach",
+        }),
+      ),
+      // As the Request opens, before its Message is delivered: the hook runs on the Thread's hook
+      // queue, so its turn waits for nothing.
+      reaction(
+        RequestOpened,
+        Effect.fn("HooksModule.requestOpened")(function* (event, cause) {
+          const { requestId, kind, requester, responder } = event.payload;
+          // A question asked of the user has no Thread serving it.
+          if (responder === "human") return [];
+          // A create's is caused by whoever created the Thread, as its post-create is. A question's
+          // is caused by the Thread that asks, which the hook's creates may not outrank.
+          const how =
+            kind === "question"
+              ? { eventThread: requester }
+              : { byHuman: (yield* Row.readThread(sql, responder))?.creator === "human" };
+          return yield* hooksFor("post-request-start", responder, event, cause, {
+            data: { requestId },
+            ...how,
+          });
         }),
       ),
       reaction(

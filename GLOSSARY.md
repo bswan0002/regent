@@ -158,6 +158,10 @@ Anything one **Thread** sends another. A plain Message expects nothing back. Age
 A **Message** that expects a **Reply**. A create's task is always one. It is open until it ends as replied, failed (by Regent, or by its responder when it can't do the task), or cancelled; it never stays open because its responder died. The responder serves it from the turn that receives it until it ends, however many turns that takes.
 _Avoid_: Task, job, ask
 
+**summary**:
+What a **Request** asks, in one line, shown in the Fleet's row in place of the first line of its task. Its **creator** may give one, and the user, an agent, or a **hook** may set one that is missing. It is written once, and says what was asked, not how the work is going, and its responder never reads it. Regent writes none itself.
+_Avoid_: Title, description, status
+
 **Reply**:
 The answer to one **Request**: its responder's final message. For a create's task, it goes to each of the Request's recipients, any of the new Thread's **parent**, its **creator**, and the human, or to nobody, when it stays on the Request (ADR-0021). The create's `reply` picks them, else its role's, else the parent, or the human's **inbox** when the Thread has no parent, attached or not. A Request with no recipients does not tell its responder about a Reply. Each recipient is woken by it; any other Thread is neither woken nor held.
 _Avoid_: Result, response
@@ -220,7 +224,7 @@ Something only the user can unblock or should know, surfaced rather than left si
 _Avoid_: Notification, alert
 
 **hook**:
-A command from the user's own config that Regent runs when something happens to a **Thread**: it is created, attached, detached, settled, unsettled, or archived, a **Request** it serves ends, an **attention item** is raised, or its **parent** attaches or detaches. A hook acts as itself, neither the user nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless the user caused that event. One kind runs before a Thread's first turn, and Regent waits for it.
+A command from the user's own config that Regent runs when something happens to a **Thread**: it is created, attached, detached, settled, unsettled, or archived, a **Request** is sent to it or ends, an **attention item** is raised, or its **parent** attaches or detaches. A hook acts as itself, neither the user nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless the user caused that event. One kind runs before a Thread's first turn, and Regent waits for it.
 _Avoid_: Trigger, callback, listener, automation
 
 ## Projects and workspaces

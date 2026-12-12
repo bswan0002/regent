@@ -177,7 +177,7 @@ describe("a create with several targets", () => {
         },
         {
           target: { tsk: "Typo." },
-          text: "targets[1] has no field tsk. A target takes task, role, name, branch, isolation, attach, overrides, reply, parent.",
+          text: "targets[1] has no field tsk. A target takes task, summary, role, name, branch, isolation, attach, overrides, reply, parent.",
         },
       ];
       for (const { target, text } of refusals) {

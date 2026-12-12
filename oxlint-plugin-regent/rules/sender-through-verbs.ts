@@ -24,6 +24,7 @@ export const SENDER_OPERATIONS: ReadonlySet<string> = new Set([
   "RequestFail",
   "RequestGet",
   "RequestList",
+  "RequestSummarize",
   "ThreadArchive",
   "ThreadAttach",
   "ThreadCreate",

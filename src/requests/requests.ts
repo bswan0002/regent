@@ -84,7 +84,13 @@ export const RequestOpened = eventDefinition("request.opened", {
      * born in its TUI, even when its workspace is ready first.
      */
     awaitsAttach: Schema.optionalKey(Schema.Boolean),
+    /** What it asks, in one line (#854), when its creator gave one: `summaryLine`'s. */
+    summary: Schema.optionalKey(Schema.String),
   }),
+});
+/** A Request opened without a summary was given one (#854). */
+export const RequestSummarized = eventDefinition("request.summarized", {
+  payload: Schema.Struct({ requestId: Schema.String, summary: Schema.String }),
 });
 export const BatchOpened = eventDefinition("batch.opened", {
   payload: Schema.Struct({
@@ -128,6 +134,8 @@ export interface RequestRow {
   readonly quiet: number;
   /** 1 when only the attach its creator asks for next sends it (#833). */
   readonly awaits_attach: number;
+  /** What it asks, in one line (#854), or null when nobody has said. */
+  readonly summary: string | null;
   readonly created_at: number;
   readonly ended_at: number | null;
 }
@@ -164,6 +172,26 @@ const EXCERPT_MAX = 4_000;
 
 /** A task's start, its line breaks kept, for a list that carries every Thread (#853). */
 export const excerpt = (task: string): string => shortened(task.trim(), EXCERPT_MAX);
+
+/** The most characters of a summary, as of a first line. */
+const SUMMARY_MAX = 120;
+
+/**
+ * A summary as Regent keeps it (#854): one line, without control or text-direction characters,
+ * and cut to a bounded length. It may be a model's output, shown in a one-line row. Empty when
+ * the text says nothing.
+ */
+export const summaryLine = (text: string): string => {
+  const line = text
+    .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+    .replace(/[\p{Cc}\s]+/gu, " ")
+    .trim();
+  // By code point, so the cut never halves an emoji.
+  const characters = [...line];
+  return characters.length > SUMMARY_MAX
+    ? `${characters.slice(0, SUMMARY_MAX - 1).join("")}…`
+    : line;
+};
 
 export const requestById = (sql: SqlClient.SqlClient, requestId: string) =>
   sql<RequestRow>`SELECT * FROM requests WHERE request_id = ${requestId}`.pipe(
@@ -268,6 +296,8 @@ export const openRequest = (
     readonly recipients?: ReadonlyArray<string>;
     /** Only the attach its creator asks for next sends it (#833): implies `deferSend`. */
     readonly awaitsAttach?: true;
+    /** What it asks, in one line (#854), as `summaryLine` gives it. */
+    readonly summary?: string;
   },
   options: { readonly deferSend?: boolean } = {},
 ): Planned => ({
