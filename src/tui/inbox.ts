@@ -67,6 +67,7 @@ const FAILURES: ReadonlySet<AttentionKind> = new Set([
   "attach-failed",
   "hook-failed",
   "turn-failed",
+  "swap-failed",
 ]);
 
 const whatOf = (kind: AttentionKind): ItemWhat => {

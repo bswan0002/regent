@@ -117,6 +117,13 @@ const ROWS: Record<DeliveryCause, Row> = {
     requeues: true,
     ticket: "#242",
   },
+  "harness-failed": {
+    from: ["scheduled", "sent"],
+    to: "cancelled",
+    event: CANCELLED,
+    requeues: true,
+    ticket: "#851",
+  },
   settling: {
     from: ["scheduled"],
     to: "cancelled",
@@ -246,6 +253,7 @@ describe("the delivery transition table", () => {
       "refused",
       "settle-cancelled",
       "session-lost",
+      "harness-failed",
       "settled-unread",
       "settled-unknown",
     ]);

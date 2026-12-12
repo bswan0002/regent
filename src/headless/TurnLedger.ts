@@ -34,7 +34,9 @@ import * as Requests from "../requests/requests.ts";
 import { unsettle } from "../threads/unsettled.ts";
 import {
   REGENT_SENDER,
+  HarnessSwapProven,
   SessionChanged,
+  swapEffect,
   TurnEndedEvent,
   TurnOriginCorrected,
   TurnStartedEvent,
@@ -438,7 +440,11 @@ export const make = (
     threadId: string,
   ) {
     yield* stage(yield* failureAttention.completed(threadId));
-    return yield* staged(accounts.completed(commandId, threadId));
+    const thread = yield* threadById(threadId);
+    if ((thread?.swapped_from ?? null) !== null) yield* stage([newEvent(HarnessSwapProven, {})]);
+    const lifted = yield* staged(accounts.completed(commandId, threadId));
+    // The turn may have written the brief a swap waits for (#851).
+    return (thread?.pending_swap ?? null) === null ? lifted : [...lifted, swapEffect(commandId)];
   });
 
   /**

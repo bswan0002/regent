@@ -12,6 +12,7 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { eventDefinition } from "../engine/Event.ts";
 import type { NewEffect } from "../engine/Module.ts";
 import * as Row from "../threads/row.ts";
+import { PermissionMode } from "../threads/vocabulary.ts";
 import * as ReadModel from "./readModel.ts";
 import { TurnFailure } from "./turnFailure.ts";
 
@@ -290,6 +291,66 @@ export const ResumePlanned = eventDefinition("resume.planned", {
 /** The next start took the planned resume. */
 export const ResumeTaken = eventDefinition("resume.taken", { payload: Schema.Struct({}) });
 
+const swapTargetFields = {
+  harness: Schema.String,
+  model: Schema.NullOr(Schema.String),
+  effort: Schema.NullOr(Schema.String),
+  permissionMode: PermissionMode,
+};
+/** The harness a Thread moves to, and its settings there (#851). */
+const SwapTarget = Schema.Struct(swapTargetFields);
+export type SwapTarget = typeof SwapTarget.Type;
+/** A swap asked for and not yet made, as `threads.pending_swap` keeps it. */
+export const PendingSwap = Schema.Struct({
+  to: SwapTarget,
+  by: Schema.String,
+  /** The Message that asks the outgoing agent for its brief. */
+  brief: Schema.optionalKey(Schema.String),
+  /** Why the harness it moved to could not start: this swap returns it. */
+  failure: Schema.optionalKey(Schema.String),
+});
+export type PendingSwap = typeof PendingSwap.Type;
+/** What a Thread left, as `threads.swapped_from` keeps it until its new harness completes a turn. */
+export const SwapOrigin = Schema.Struct({
+  ...swapTargetFields,
+  sessionRef: Schema.NullOr(Schema.String),
+  leftAt: Schema.NullOr(Schema.Number),
+  seed: Schema.NullOr(Schema.String),
+  /** The brief the new harness's first prompt carries. */
+  brief: Schema.optionalKey(Schema.String),
+});
+export type SwapOrigin = typeof SwapOrigin.Type;
+/** The Thread will move to another harness; its inbox is held until it has. */
+export const HarnessSwapAsked = eventDefinition("harness-swap.asked", { payload: PendingSwap });
+export const HarnessSwapCancelled = eventDefinition("harness-swap.cancelled", {
+  payload: Schema.Struct({ reason: Schema.String }),
+});
+/** The Thread moved to another harness. `sessionRef`: the session it returns to, if any. */
+export const HarnessSwapped = eventDefinition("harness-swap.swapped", {
+  payload: Schema.Struct({
+    from: Schema.Struct({
+      harness: Schema.String,
+      model: Schema.NullOr(Schema.String),
+      sessionRef: Schema.NullOr(Schema.String),
+    }),
+    to: SwapTarget,
+    by: Schema.String,
+    sessionRef: Schema.NullOr(Schema.String),
+    leftAt: Schema.NullOr(Schema.Number),
+    /** What it can return to; null once it has returned. */
+    origin: Schema.NullOr(SwapOrigin),
+    failure: Schema.optionalKey(Schema.String),
+  }),
+});
+/** The new harness completed a turn, so the Thread no longer remembers what it left. */
+export const HarnessSwapProven = eventDefinition("harness-swap.proven", {
+  payload: Schema.Struct({}),
+});
+/** What the Thread's next prompt opens with, replacing any seed; null clears it. */
+export const ThreadSeeded = eventDefinition("thread.seeded", {
+  payload: Schema.Struct({ text: Schema.NullOr(Schema.String) }),
+});
+
 /** The headless process has exited for an attach: the yield reports it to the attach module. */
 export const ATTACH_HANDED_OFF = "attach.handed-off";
 /**
@@ -383,8 +444,25 @@ export const HEADLESS_INTERRUPT_EFFECT = "headless.interrupt";
 /** A delayed Message's timer (#388): due at its time, it sends the Message. */
 export const HEADLESS_RELEASE_EFFECT = "headless.release";
 
+/**
+ * Moves a Thread to the harness its pending swap names (`./harnessSwap.ts`, #851). Replay-safe: it
+ * reads the pending swap again, and does nothing without one.
+ */
+export const HEADLESS_SWAP_EFFECT = "headless.swap";
+export const swapEffect = (key: string | number): NewEffect => ({
+  id: `effect:swap:${key}`,
+  type: HEADLESS_SWAP_EFFECT,
+  payload: {},
+});
+/** How the id of the Message that asks an outgoing agent for its brief starts. */
+export const BRIEF_MESSAGE = "swap-brief:";
+
 /** The sender of a continuation: regent itself, neither the user nor a Thread. */
 export const REGENT_SENDER = "regent";
+
+/** Whether a seed carries the role's instructions, so the prompt it opens does not repeat them. */
+export const seedGivesRole = (seed: string | null): boolean =>
+  seed?.includes("\n<regent-role name=") === true;
 
 export const make = (sql: SqlClient.SqlClient) => {
   const readModel = ReadModel.make(sql);

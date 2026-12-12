@@ -1251,6 +1251,17 @@ const requestSummary = Effect.gen(function* () {
   yield* sql`ALTER TABLE requests ADD COLUMN summary TEXT`;
 });
 
+/**
+ * Moving a Thread to another harness (#851): the swap it waits for, what its last one left, and,
+ * once it has moved, the harness its role's `[launch] args` are for.
+ */
+const harnessSwap = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads ADD COLUMN pending_swap TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN swapped_from TEXT`;
+  yield* sql`ALTER TABLE threads ADD COLUMN launch_harness TEXT`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1302,4 +1313,5 @@ export const migrations = {
   "48_request_kind_create": requestKindCreate,
   "49_request_awaits_attach": requestAwaitsAttach,
   "50_request_summary": requestSummary,
+  "51_harness_swap": harnessSwap,
 };

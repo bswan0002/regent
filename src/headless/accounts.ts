@@ -59,7 +59,7 @@ export interface PausedAccountRow {
 
 type LaunchRow = Pick<
   ThreadRow,
-  "thread_id" | "project" | "name" | "harness" | "model" | "launch" | "role"
+  "thread_id" | "project" | "name" | "harness" | "model" | "launch" | "launch_harness" | "role"
 >;
 
 const iso = (at: number) => DateTime.formatIso(DateTime.makeUnsafe(at));
@@ -118,7 +118,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   };
 
   const liveThreads = sql<LaunchRow>`
-    SELECT thread_id, project, name, harness, model, launch, role FROM threads
+    SELECT thread_id, project, name, harness, model, launch, launch_harness, role FROM threads
     WHERE archived_at IS NULL ORDER BY created_at, rowid
   `;
 

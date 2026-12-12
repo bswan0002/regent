@@ -34,6 +34,7 @@ const CAUSE_RULES: ReadonlyArray<readonly [DueCause, DueRule]> = [
   // #635: a turn open at a late settle's verdict is a new process's, and its end delivers.
   ["process-exited", "idle"],
   ["resumed-after-loss", "past-under-way"],
+  ["harness-swapped", "idle"],
   ["detached", "past-under-way"],
 ];
 

@@ -613,7 +613,7 @@ export interface Verbs<E, R> extends Path<E, R> {
     UnarchiveError | E,
     R
   >;
-  /** Changes a Thread's model, effort, permission mode, or parent (#850). */
+  /** Changes a Thread's harness (#851), model, effort, permission mode, or parent (#850). */
   readonly set: (
     input: SetInput,
   ) => Effect.Effect<{ readonly thread: ThreadView; readonly set: SetResult }, SetError | E, R>;

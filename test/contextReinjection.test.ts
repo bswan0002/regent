@@ -364,6 +364,34 @@ describe("a Thread born attached, whose first turn the user types (#842)", () =>
     }).pipe(Effect.scoped),
   );
 
+  it.effect("pi: gets them once, with what a harness swap tells it (#851)", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupAttach({ roles: { lead: LEAD_ROLE } });
+      const { world } = fixture;
+      const { thread } = yield* world.verbs.human.create({
+        where: { project: "alpha" },
+        role: "lead",
+        overrides: { harness: "codex" },
+      });
+      const codex = yield* world.wake(world.codex, thread.id);
+      yield* codex.startTurn;
+      yield* codex.endTurn("completed", "Hi.");
+      yield* codex.handled;
+      yield* world.dispatch("thread.set", { harness: "pi" }, thread.id);
+      yield* world.drain();
+
+      const { pi } = yield* fixture.attachRunning(thread.id);
+      yield* pi.humanTypes;
+      expect(pi.sent).toHaveLength(1);
+      expect(pi.sent[0]!.content).toContain("moved from codex");
+      expect(pi.sent[0]!.content).toContain(LEAD_BLOCK);
+      yield* pi.settles();
+      yield* pi.humanTypes;
+      yield* pi.settles();
+      expect(pi.sent).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("pi: gets them once when a Message regent delivers starts its first turn", () =>
     Effect.gen(function* () {
       const { human, thread, pi } = yield* piBornAttached;

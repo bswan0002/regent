@@ -98,6 +98,32 @@ describe("regent and a Thread's effort (#808)", () => {
   );
 });
 
+describe("regent set --harness", () => {
+  it.effect("says where the Thread moves, and show names its new harness (#851)", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { demo: OPUS } });
+      const { run } = makeCli(world);
+      const at = { cwd: world.dir("demo") };
+      yield* run(["create", "--name", "lead"], at);
+      expect(
+        (yield* run(
+          ["set", "lead", "--harness", "pi", "--model", "openai-codex/gpt-6.3-astra:medium"],
+          at,
+        )).stdout,
+      ).toBe(
+        "demo:lead: moving from claude to pi (openai-codex/gpt-6.3-astra:medium).\npi has no permission prompts, so it records permission mode auto but does not enforce it.\n",
+      );
+      yield* world.drain();
+      expect((yield* run(["show", "lead"], at)).stdout).toContain(
+        "openai-codex/gpt-6.3-astra:medium",
+      );
+      expect((yield* run(["set", "lead", "--brief", "--model", "x"], at)).stderr).toContain(
+        "--brief goes with a move to another harness",
+      );
+    }).pipe(Effect.scoped),
+  );
+});
+
 describe("regent exit codes", () => {
   it.effect("exit 2 when archive --if-idle leaves a busy Thread live, after printing why", () =>
     Effect.gen(function* () {

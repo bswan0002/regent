@@ -138,6 +138,7 @@ const archiveOne = Effect.fn("archive.archiveOne")(function* (
         "dialog-cancelled",
         "session-held",
         "lost-session",
+        "swap-failed",
         "approval-expired",
         "directory-missing",
         "turn-failed",

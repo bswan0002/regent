@@ -816,6 +816,9 @@ const showCommand = Command.make("show", {
             ),
             `  Mode             ${thread.mode}`,
             `  turn state       ${thread.turnState}`,
+            ...(thread.swap === undefined
+              ? []
+              : [`  Harness swap     ${swapLine(thread, thread.swap)}`]),
             ...thread.approvals.map(
               (approval) =>
                 `    Approval ${approval.id} waits: ${approval.tool}${approval.title === null ? "" : ` (${approval.title})`}. \`regent approve ${approval.id}\` or \`regent deny ${approval.id}\`.`,
@@ -1192,8 +1195,27 @@ const SETTING_LABEL: Readonly<Record<SetResult["changed"][number]["setting"], st
   permissionMode: "permission mode",
 };
 
+/** Where a Thread is moving, and what it waits for. */
+const swapLine = (
+  thread: Pick<ThreadView, "harness">,
+  swap: NonNullable<ThreadView["swap"]>,
+): string =>
+  `moving from ${thread.harness} to ${swap.harness} (${swap.model ?? "its default model"}${swap.effort === null ? "" : `, effort ${swap.effort}`})${swap.brief ? ", once its agent has written the brief" : ""}`;
+
 const setCommand = Command.make("set", {
   thread: threadArgument,
+  harness: Flag.String("harness").pipe(
+    Flag.withDescription(
+      `Move the Thread to this harness: ${BUILT_IN_HARNESSES.map(({ name }) => name).join(", ")}. It must be idle and headless. It keeps its name, parent, children, Requests, inbox, and workspace, and starts a new harness session without the earlier conversation. Without --model or --effort it runs at the new harness's defaults. If the new harness cannot start, the Thread goes back to the old one.`,
+    ),
+    Flag.optional,
+  ),
+  brief: Flag.Boolean("brief").pipe(
+    Flag.withDescription(
+      "With --harness: the outgoing agent first runs one turn to write a brief, which opens the incoming agent's first turn. Off by default.",
+    ),
+    Flag.withDefault(false),
+  ),
   model: Flag.String("model").pipe(Flag.withDescription("The new model."), Flag.optional),
   effort: Flag.String("effort").pipe(
     Flag.withDescription(
@@ -1225,7 +1247,7 @@ const setCommand = Command.make("set", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Change a Thread's model, effort, permission mode, or parent. For the first three, a running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them. A Thread that moves to a new parent, or to none, takes the Threads below it along and keeps its session, open TUI, inbox, project, and workspace, and a Reply it owes still goes where it was promised. Stopping or archiving the old parent no longer reaches it. An agent's move is limited by the new parent's max_child_depth and max_live_children; yours is not.",
+    "Change a Thread's harness, model, effort, permission mode, or parent. For the model, effort, and permission mode, a running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them. A Thread that moves to a new parent, or to none, takes the Threads below it along and keeps its session, open TUI, inbox, project, and workspace, and a Reply it owes still goes where it was promised. Stopping or archiving the old parent no longer reaches it. An agent's move is limited by the new parent's max_child_depth and max_live_children; yours is not.",
   ),
   Command.withHandler((flags) =>
     Effect.andThen(
@@ -1239,6 +1261,11 @@ const setCommand = Command.make("set", {
             verbs.set({
               thread,
               parent,
+              ...Option.match(flags.harness, {
+                onNone: () => ({}),
+                onSome: (harness) => ({ harness }),
+              }),
+              ...(flags.brief ? { brief: true } : {}),
               ...Option.match(flags.model, {
                 onNone: () => ({}),
                 onSome: (model) => ({ model }),
@@ -1264,6 +1291,8 @@ const setCommand = Command.make("set", {
                   const label = change.setting === "effort" ? effortLabel : modelLabel;
                   return `${name}: ${SETTING_LABEL[change.setting]} ${label(change.from, result.thread.harness)} -> ${label(change.to, result.thread.harness)}.`;
                 });
+                const { swap } = result.thread;
+                if (swap !== undefined) lines.push(`${name}: ${swapLine(result.thread, swap)}.`);
                 if (result.moved !== undefined) {
                   lines.push(`${name}: parent ${moveLabel(result.moved)}.`);
                 }

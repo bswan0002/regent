@@ -69,6 +69,8 @@ import {
   RoleGiven,
   type SendOutcome,
   SessionReleased,
+  seedGivesRole,
+  ThreadSeeded,
 } from "./decisions.ts";
 import * as Accounts from "./accounts.ts";
 import * as Decisions from "./decisions.ts";
@@ -159,6 +161,8 @@ export type DeliverReport =
 export interface ContinueOptions {
   /** Spends no wake: a planned restart's (prior-art comment on #1, section 18). */
   readonly free?: boolean;
+  /** Its Message's id, when not a continuation's own. */
+  readonly messageId?: string;
 }
 
 /** What a send or a composed Message did at once, and the events and effects that do it. */
@@ -185,6 +189,7 @@ const HOLD_FALLBACK: Record<Hold, string> = {
   stopped: `the Thread was stopped, so ${UNTIL_HUMAN}`,
   "directory-missing": `the Thread's directory is missing, so ${UNTIL_HUMAN}`,
   "human-stopped": `the human stopped the Thread's last turn, so ${UNTIL_HUMAN}`,
+  swapping: "the Thread is moving to another harness, so Messages wait until it has",
   "usage-limit": "the Thread's account hit its usage limit, so Messages wait until it resets",
 };
 
@@ -210,8 +215,9 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
   const holdOf = Effect.fn("inbox.holdOf")(function* (threadId: string) {
     const stored = yield* storedHold(threadId);
     if (stored !== undefined) return stored;
-    if ((yield* accounts.pauseOf(threadId)) !== undefined) return "usage-limit" as const;
     const thread = yield* threadById(threadId);
+    if ((thread?.pending_swap ?? null) !== null) return "swapping" as const;
+    if ((yield* accounts.pauseOf(threadId)) !== undefined) return "usage-limit" as const;
     if (thread?.project !== NO_PROJECT || realDirectory(thread.cwd) !== undefined) return undefined;
     const open = yield* sql`
       SELECT 1 FROM attention_items
@@ -803,7 +809,7 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
     options: ContinueOptions,
   ) {
     const free = options.free === true;
-    const messageId = `continuation:${commandId}`;
+    const messageId = options.messageId ?? `continuation:${commandId}`;
     const queued = (outcome: "woke" | "held" | "queued"): NewEvent =>
       newEvent(MessageQueued, {
         messageId,
@@ -867,9 +873,16 @@ export const make = (sql: SqlClient.SqlClient, configDir: string, harnesses: Har
       if (!isQuiet(row)) blockedSenders.add(row.sender);
       else if (!blockedSenders.has(row.sender)) joining.push(row);
     }
-    const role = startedBy === undefined ? yield* joiningRole(threadId) : undefined;
-    const parts = role === undefined ? [] : [role];
-    const events: Array<NewEvent> = role === undefined ? [] : [newEvent(RoleGiven, {})];
+    // A replacement session's seed joins too (#851). One from a harness swap holds the role.
+    const seed =
+      startedBy === undefined ? ((yield* threadById(threadId))?.session_seed ?? null) : null;
+    const role =
+      startedBy === undefined && !seedGivesRole(seed) ? yield* joiningRole(threadId) : undefined;
+    const parts = [role, seed].filter((part) => part !== undefined && part !== null);
+    const events: Array<NewEvent> = [
+      ...(role === undefined && !seedGivesRole(seed) ? [] : [newEvent(RoleGiven, {})]),
+      ...(seed === null ? [] : [newEvent(ThreadSeeded, { text: null })]),
+    ];
     if (joining.length > 0) {
       parts.push((yield* promptFor(threadId, joining)).prompt);
       events.push(...Transitions.joined(`delivery:${commandId}:joined`, joining));
