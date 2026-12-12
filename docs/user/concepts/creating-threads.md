@@ -19,15 +19,15 @@ A role with `attach = true` opens the new Thread in its native TUI, in Rex: it's
 
 ## The Reply goes where you say
 
-The Thread's final message is its [Reply](../reference/glossary.md#reply). Who receives it is set apart from the parent: any of `parent`, `creator`, and `human` (your [inbox](../reference/glossary.md#inbox)), or nobody. By default it goes to the parent, or to your inbox when there is none. A role can set its own default with `reply`, and a create's own choice beats it.
+The Thread's final message is its [Reply](../reference/glossary.md#reply). Who receives it is set apart from the parent: any of `parent`, `creator`, and `human` (your [inbox](../reference/glossary.md#inbox)), or nobody. By default it goes to the parent, or to your inbox when there is none. A role can set its own default with `reply`; a create's choice beats it.
 
 Only the Threads that receive the Reply are woken by it.
 
 ## A child can answer to another Thread
 
-A create can name any live Thread, in any [project](../reference/glossary.md#project), as the parent, or none. The child is created in the parent's project, under its roles and limits. The parent gets a notice naming the child, its creator, and its task, with its next turn.
+A create can name any live Thread, in any [project](../reference/glossary.md#project), as the parent, or none. The child is created in the parent's project, under its roles and limits. The parent's next turn brings a notice of it.
 
-`regent set` moves a Thread later, with every Thread below it, to another parent in its project or to none. A Reply it owes still goes where it was promised.
+`regent set` moves a Thread, with those below it, to another parent in its project or to none. A Reply it owes still goes where promised.
 
 ## Several tasks make a batch
 
@@ -51,7 +51,7 @@ A child that needs information asks a question. Its parent or you can answer, an
 | Open it in its TUI                | `regent create --attach <task>`              |
 | Give any Thread a child           | `regent create --parent <thread> <task>`     |
 | Make a Thread with no parent      | `regent create --no-parent <task>`           |
-| Move a Thread to another parent   | `regent set <thread> --parent <thread>`      |
+| Move a Thread                     | `regent set <thread> --parent <thread>`      |
 | Send the Reply to you and me      | `regent create --reply human,creator <task>` |
 | Hand off several tasks as a batch | `regent create <task> <task>…`               |
 | See open Requests and batches     | `regent requests`                            |
