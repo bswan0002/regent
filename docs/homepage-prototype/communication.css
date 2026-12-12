@@ -1,0 +1,263 @@
+#communication {
+  --sheet: #f4f3e9;
+  --print: #113e34;
+  --note: #41665b;
+  --line: color-mix(in srgb, var(--print) 32%, transparent);
+  --thread: #227559;
+  background: var(--sheet);
+  color: var(--print);
+  font: clamp(18px, 1.5vw, 23px)/1.42 var(--serif);
+  letter-spacing: -0.014em;
+  padding: clamp(38px, min(6vw, 8vh), 100px) 6%;
+}
+[data-theme="dark"] #communication {
+  --sheet: #101e19;
+  --print: #f4efde;
+  --note: #b9d1c1;
+  --thread: #9dd4b1;
+}
+#communication h2 {
+  font-size: clamp(38px, 4.3vw, 74px);
+  letter-spacing: -0.048em;
+  text-align: center;
+  line-height: 1.05;
+}
+#communication p {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
+#communication > p {
+  margin: 0.9em auto 2em;
+  text-align: center;
+  max-width: 59ch;
+  text-wrap: balance;
+  color: var(--note);
+}
+#communication .dispatch {
+  margin: auto;
+  max-width: 1180px;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  padding-block: 1.6em;
+  border-block: 4px double var(--line);
+}
+#communication .dispatch > div {
+  padding: 0.3em 9%;
+  min-width: 0;
+}
+#communication .dispatch > div + div {
+  border-left: 1px dashed var(--line);
+}
+#communication dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  margin: 0;
+  align-items: center;
+}
+#communication :is(dt, dd) {
+  margin: 0;
+  border-bottom: 1px solid var(--line);
+  padding-block: 0.32em;
+}
+#communication dd {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-size: 1.16em;
+  letter-spacing: -0.028em;
+  overflow-wrap: anywhere;
+}
+#communication :is(dt, dd span, .delivery-time span) {
+  color: var(--note);
+  font-size: 0.85em;
+  letter-spacing: 0;
+}
+#communication dt {
+  padding-right: 1em;
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+}
+#communication dd span {
+  font-size: 0.73em;
+  margin-left: 0.4em;
+}
+#communication blockquote {
+  margin: 1em 0 0;
+  text-indent: -0.38em;
+  font-size: clamp(23px, 2vw, 32px);
+  letter-spacing: -0.024em;
+  line-height: 1.28;
+  text-wrap: pretty;
+  overflow-wrap: anywhere;
+}
+#communication blockquote span {
+  display: inline-block;
+  text-indent: 0;
+  max-width: 100%;
+}
+#communication .recipient {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#communication label {
+  display: grid;
+  place-items: center;
+  position: relative;
+  border: 1px solid var(--line);
+  border-radius: 2em;
+  font-size: 0.92em;
+  padding-inline: 1em;
+  min-height: 44px;
+  cursor: pointer;
+}
+#communication label:first-child {
+  margin-left: auto;
+}
+#communication input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+}
+#communication label:hover {
+  border-color: currentColor;
+}
+#communication label:has(:checked) {
+  color: var(--sheet);
+  background: var(--print);
+}
+#communication label:has(:focus-visible) {
+  outline: 2px solid var(--print);
+  outline-offset: 3px;
+}
+#communication .delivery-time {
+  margin: 1.15em 0;
+  position: relative;
+  --arrival: 16%;
+}
+#communication .delivery-time span {
+  display: block;
+  width: max-content;
+  position: relative;
+  left: 16%;
+  translate: -50%;
+}
+#communication .delivery-time span:last-child {
+  left: var(--arrival);
+}
+#communication .delivery-time::before,
+#communication .delivery-time::after {
+  content: "";
+  position: absolute;
+  left: 16%;
+  top: 1.3em;
+  height: calc(50% - 1.3em);
+  border-left: 1px solid var(--note);
+}
+#communication .delivery-time::after {
+  left: var(--arrival);
+  top: 50%;
+}
+#communication svg {
+  width: 100%;
+  height: 2.8em;
+  display: block;
+  background: linear-gradient(var(--line), var(--line)) left center / 100% 1px no-repeat;
+  stroke: var(--thread);
+  stroke-width: 0.75;
+  fill: none;
+}
+#communication .incoming {
+  transform: translateX(var(--arrival)) scaleX(var(--duration, 1));
+}
+#communication path {
+  vector-effect: non-scaling-stroke;
+}
+#communication .current {
+  stroke: var(--note);
+  opacity: 0;
+  transform: scaleX(0.7);
+}
+#communication:has(label:last-child :checked) .delivery-time {
+  --arrival: 59%;
+  --duration: 0.488;
+}
+#communication:has(label:last-child :checked) .current {
+  opacity: 0.62;
+}
+#communication [aria-live] {
+  display: grid;
+}
+#communication [aria-live] p {
+  grid-area: 1 / 1;
+}
+#communication strong {
+  color: var(--thread);
+  font-weight: bold;
+}
+#communication:has(label:first-child :checked) p + p,
+#communication:has(label:last-child :checked) [aria-live] p:first-child {
+  visibility: hidden;
+}
+@media (forced-colors: active) {
+  #communication label:has(:checked) {
+    outline: 2px solid Highlight;
+    text-decoration: underline;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  #communication .delivery-time :is(span, g),
+  #communication .delivery-time::after {
+    transition:
+      left 480ms ease,
+      transform 480ms ease,
+      opacity 380ms;
+  }
+}
+@media (max-width: 960px) {
+  #communication .dispatch {
+    grid-template-columns: 100%;
+    max-width: 550px;
+    padding-block: 1em;
+  }
+  #communication .dispatch > div {
+    padding: 0;
+  }
+  #communication .dispatch > div + div {
+    border: none;
+    border-top: 1px dashed var(--line);
+    padding-top: 1.15em;
+    margin-top: 1.15em;
+  }
+  #communication > p {
+    margin-bottom: 1.3em;
+  }
+}
+@media (max-width: 430px) {
+  #communication h2 {
+    font-size: 34px;
+  }
+  #communication > p {
+    margin: 0.65em auto 1em;
+    text-wrap: pretty;
+  }
+  #communication blockquote {
+    font-size: 21px;
+    margin-top: 0.7em;
+  }
+  #communication dd {
+    font-size: 1em;
+  }
+  #communication dt {
+    padding-right: 0.5em;
+  }
+  #communication label {
+    padding-inline: 0.75em;
+  }
+}

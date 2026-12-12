@@ -19,6 +19,7 @@
     </script>
     <link rel="stylesheet" href="style.css" />
     <link rel="stylesheet" href="hero.css" />
+    <link rel="stylesheet" href="communication.css" />
     <script type="module">
       const $ = (selector) => document.querySelector(selector);
       const all = (selector) => [...document.querySelectorAll(selector)];
@@ -590,6 +591,69 @@
         <div class="screen" tabindex="0" aria-label="Scrollable terminal close-up">
           <pre id="zoom"></pre>
         </div>
+      </section>
+      <section id="communication" aria-labelledby="communication-title">
+        <h2 id="communication-title">Message an agent in another project</h2>
+        <p>
+          Ask Pi to send the snapshot version to Codex. Regent finds the existing thread by project
+          and name, even with both tabs closed.
+        </p>
+        <div class="dispatch">
+          <div>
+            <dl>
+              <dt>From</dt>
+              <dd>design-system:components <span>Pi</span></dd>
+              <dt>To</dt>
+              <dd>storefront:frontend <span>Codex</span></dd>
+            </dl>
+            <blockquote>
+              “Try <span>@shop/ui@2.4.0-dev.38</span> in checkout. Check for visual regressions with
+              Vercel’s agent-browser.”
+            </blockquote>
+          </div>
+          <div>
+            <div class="recipient" role="radiogroup" aria-label="Codex when Pi sends the message">
+              Codex is
+              <label><input type="radio" name="recipient" checked />Idle</label>
+              <label><input type="radio" name="recipient" />Working</label>
+            </div>
+            <div class="delivery-time" aria-hidden="true">
+              <span>Pi sends</span>
+              <svg viewBox="0 0 500 60" preserveAspectRatio="none"></svg>
+              <span>Codex reads</span>
+            </div>
+            <div aria-live="polite" aria-atomic="true">
+              <p>
+                <strong>Delivered.</strong> Regent wakes Codex to read the message and start work in
+                the background.
+              </p>
+              <p>
+                <strong>Queued.</strong> By default, Regent waits for Codex to finish this turn,
+                then delivers the message on the next turn.
+              </p>
+            </div>
+          </div>
+        </div>
+        <script type="module">
+          // Engrave each turn as a family of curves that meet at the turn boundary.
+          const trace = document.querySelector("#communication svg");
+          for (const turn of ["current", "incoming"]) {
+            const group = document.createElementNS(trace.namespaceURI, "g");
+            group.setAttribute("class", turn);
+            for (let i = 0; i < 28; i++) {
+              const path = document.createElementNS(trace.namespaceURI, "path");
+              const height = Math.sin((i * Math.PI) / 14) * 27;
+              const phase = Math.cos((i * Math.PI) / 14) * 20;
+              path.setAttribute(
+                "d",
+                `M0 30 C70 ${30 + height} 90 ${30 + phase} 140 ${30 + phase}
+                S250 ${30 - height} 300 ${30 - height} S380 30 420 30`,
+              );
+              group.append(path);
+            }
+            trace.append(group);
+          }
+        </script>
       </section>
       <section class="panel split" id="pieces">
         <div>
