@@ -2378,8 +2378,13 @@ describe("built-in Chat", () => {
       yield* world.drain();
       return { world, thread, process, link, asked };
     });
-    const open = Effect.fn("open")(function* (world: ChatWorld, columns = 60, rows = 24) {
-      const tui = yield* renderTui(world, { chat: chatFrom(world), columns, rows });
+    const open = Effect.fn("open")(function* (world: ChatWorld, options: TuiOptions = {}) {
+      const tui = yield* renderTui(world, {
+        chat: chatFrom(world),
+        columns: 60,
+        rows: 24,
+        ...options,
+      });
       yield* tui.renders("the Thread", () => !!tui.row("ours"));
       return tui;
     });
@@ -2467,6 +2472,111 @@ describe("built-in Chat", () => {
         yield* tui.press("Check the docs");
         yield* tui.renders("the new draft", () => tui.text().includes("› Check the docs"));
         expect(tui.text()).toContain("Message · Tab for question");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("remembers a chosen Message when the Question drops out on a reconnect", () =>
+      Effect.gen(function* () {
+        const { world } = yield* waiting("Coffee or tea?");
+        let listener!: FeedListener;
+        const tui = yield* open(world, {
+          wrapFeed: (feed) => ({
+            follow: (archived, next) => {
+              listener = next;
+              return feed.follow(archived, next);
+            },
+          }),
+        });
+        yield* tui.renders("one item", () => tui.footer().includes("i inbox 1"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the Question", () => tui.text().includes("Your answer…"));
+        yield* tui.press("\t");
+        yield* tui.renders("the Message", () => tui.text().includes("Write a message…"));
+        yield* tui.press("no");
+        yield* tui.renders("the draft", () => tui.text().includes("› no"));
+        const [item] = yield* world.regent.attention();
+        listener.onEvent({ type: "update", threads: [], removed: [], attention: [] });
+        yield* tui.renders("no Question", () => !tui.text().includes("Coffee or tea?"));
+        yield* tui.press("\u007f");
+        yield* tui.press("\u007f");
+        yield* tui.renders("an empty draft", () => tui.text().includes("Write a message…"));
+        listener.onEvent({ type: "update", threads: [], removed: [], attention: [item!] });
+        yield* tui.renders("the Question again", () => tui.text().includes("Coffee or tea?"));
+        yield* tui.press("Check the docs");
+        yield* tui.renders("the new draft", () => tui.text().includes("› Check the docs"));
+        expect(tui.text()).toContain("Message · Tab for question");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("pastes after Tab into the Question that Tab leads to from a closed one", () =>
+      Effect.gen(function* () {
+        const { world, asked } = yield* waiting("Coffee or tea?", "Which station?");
+        const tui = yield* open(world);
+        yield* tui.renders("two items", () => tui.footer().includes("i inbox 2"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the first Question", () => tui.text().includes("Coffee or tea?"));
+        yield* tui.press("coffee");
+        yield* tui.renders("the answer", () => tui.text().includes("› coffee"));
+        yield* world.verbs.human.answer({ questionId: asked[0]!, answer: "Tea." });
+        yield* tui.renders("the closed Question", () => tui.text().includes("no longer open"));
+        yield* tui.press("\t\u001b[200~Central\u001b[201~");
+        yield* tui.renders(
+          "the paste as the second answer",
+          () =>
+            tui.text().includes("› Central") &&
+            tui.text().includes("Which station?") &&
+            tui.text().includes("Answer question"),
+        );
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps the Question opened from the Inbox in sight and Tab reaches the other", () =>
+      Effect.gen(function* () {
+        const { world } = yield* waiting("Coffee or tea?", "Which station?");
+        const tui = yield* open(world);
+        yield* tui.press("i");
+        yield* tui.renders("the Inbox", () => tui.text().includes("Coffee or tea?"));
+        yield* tui.press(KEYS.down);
+        yield* tui.renders("the second item", () => tui.text().includes("Which station?"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the second Question", () => tui.text().includes("Question 2 of 2"));
+        yield* tui.press("\t");
+        yield* tui.renders("the Message", () => tui.text().includes("Write a message…"));
+        expect(tui.text()).toContain("Question 2 of 2");
+        expect(tui.text()).toContain("Which station?");
+        expect(tui.text()).toContain("Tab for question 1 of 2");
+        yield* tui.press("\t");
+        yield* tui.renders("the first Question", () => tui.text().includes("Question 1 of 2"));
+        expect(tui.text()).toContain("Coffee or tea?");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("answers the Question first when an approval waits too", () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({
+          projects: { alpha: '[defaults]\nharness = "claude"\nmodel = "model-a"\n' },
+        });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+        );
+        const process = yield* world.wake(world.claude, thread.id);
+        yield* (yield* world.linkOf(process)).ask({ question: "Coffee or tea?" });
+        yield* process.requestApproval({
+          requestId: "one",
+          tool: "Write",
+          input: { file_path: "one.ts" },
+        });
+        yield* process.handled;
+        yield* world.drain();
+        const tui = yield* open(world);
+        yield* tui.renders("two items", () => tui.footer().includes("i inbox 2"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the Question", () => tui.text().includes("Your answer…"));
+        expect(tui.text()).toContain("Coffee or tea?");
+        expect(tui.text()).toContain("Answer question · Tab for approval");
+        yield* tui.press("\t");
+        yield* tui.renders("the approval", () => tui.text().includes("one.ts"));
+        expect(process.answers).toEqual([]);
       }).pipe(Effect.scoped),
     );
 

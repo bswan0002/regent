@@ -98,9 +98,9 @@ You'll see recent [Messages](../reference/glossary.md#message) and replies, plus
 | Ctrl+R              | Retry a lost connection                                         |
 | Ctrl+O              | Open or close the scrollable key list without losing your place |
 
-An open question appears under the conversation, and what you type answers it. To write a separate Message instead, press Tab. Chat stays on Messages until the Thread asks something new. A question that arrives while you're writing a Message leaves your draft alone and waits until you send it. If you opened chat from a Message in the Inbox, you reply to that Message.
+An open question appears under the conversation, and what you type answers it. To write a separate Message instead, press Tab until the line above the draft says Message. Tab also moves between several questions and approvals. Chat stays on Messages until the Thread asks something new. A question that arrives while you're writing a Message leaves your draft alone and waits until you send it. If you opened chat from a Message in the Inbox tab, you reply to that Message.
 
-The line above the draft names the target. For an approval, use PgUp to review a long call. Choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. If someone else answers first, or the question is withdrawn, Enter sends nothing. Your text stays, and Tab switches targets.
+For an approval, use PgUp to review a long call. Choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. If someone else answers first, or the question is withdrawn, Enter sends nothing. Your text stays, and Tab switches targets.
 
 Esc keeps recent drafts in this TUI. A Message can wake the Thread or wait in its inbox. If delivery is uncertain, reconnect and retry the unchanged draft so Regent can check the same send.
 

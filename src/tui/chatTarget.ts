@@ -17,10 +17,8 @@ export interface Visit {
   readonly homeDir?: string;
 }
 
-const promptsFor = (items: readonly InboxRow[], id: string) =>
-  items.filter(
-    (item) => item.threadId === id && (item.what === "question" || item.what === "approval"),
-  );
+const open = (what: InboxRow["what"], items: readonly InboxRow[], id: string) =>
+  items.filter((item) => item.threadId === id && item.what === what);
 
 export const chatField = (id: string, target: InboxRow | null) =>
   JSON.stringify([id, target?.key ?? null]);
@@ -33,15 +31,12 @@ const messageHeld = (drafts: Drafts, id: string) => {
 
 /** The Question that plain typing answers, unless a Message is under way: the one
  * with a saved answer, else the oldest. */
-const questionFor = (pending: readonly InboxRow[], id: string, drafts: Drafts) => {
-  if (messageHeld(drafts, id)) return null;
-  const questions = pending.filter((item) => item.what === "question");
-  return (
-    questions.find((item) => drafts.get(chatField(id, item)).draft.text !== "") ??
-    questions[0] ??
-    null
-  );
-};
+const questionFor = (questions: readonly InboxRow[], id: string, drafts: Drafts) =>
+  messageHeld(drafts, id)
+    ? null
+    : (questions.find((item) => drafts.get(chatField(id, item)).draft.text !== "") ??
+      questions[0] ??
+      null);
 
 export const firstTarget = (
   items: readonly InboxRow[],
@@ -52,8 +47,10 @@ export const firstTarget = (
   if (origin?.what === "question" || origin?.what === "approval") return origin;
   // The reader picked this Message, so the reply goes to it.
   if (origin?.what === "message") return null;
-  const pending = promptsFor(items, id);
-  return pending[0]?.what === "approval" ? pending[0] : questionFor(pending, id, drafts);
+  const questions = open("question", items, id);
+  return questions.length
+    ? questionFor(questions, id, drafts)
+    : (open("approval", items, id)[0] ?? null);
 };
 
 // The fallback must never accept a hidden approval.
@@ -125,36 +122,44 @@ export const useTarget = (
   const { id } = visit.thread;
   // An item stays in the Inbox for a moment after this visit resolves it.
   const [resolved, resolve] = useState<readonly string[]>([]);
-  const pending = promptsFor(items, id).filter((item) => !resolved.includes(item.key));
-  const questions = pending.filter((item) => item.what === "question");
+  const unresolved = items.filter((item) => !resolved.includes(item.key));
+  const questions = open("question", unresolved, id);
+  const pending = [...questions, ...open("approval", unresolved, id)];
   // Questions the reader chose to leave for a separate Message. Only a newer one
-  // may take the composer back.
-  const [passed, pass] = useState<readonly string[]>(() =>
-    visit.origin?.what === "message" ? questions.map((item) => item.key) : [],
+  // may take the composer back, even if a reconnect briefly empties the Inbox.
+  const seen = useRef(new Set<string>());
+  const [passed, pass] = useState<ReadonlySet<string>>(
+    () => new Set(visit.origin?.what === "message" ? questions.map((item) => item.key) : []),
   );
   const [selected, select, latest] = useInputState(visit.initial);
   const { status } = useField(drafts, chatField(id, null));
   const held = messageHeld(drafts, id);
   const wasHeld = useRef(held);
   const next = questionFor(
-    questions.filter((item) => !passed.includes(item.key)),
+    questions.filter((item) => !passed.has(item.key)),
     id,
     drafts,
   );
+  // Writing a Message keeps the Question last read in sight.
+  const read = useRef<string | null>(null);
   useLayoutEffect(() => {
+    for (const { key } of questions) seen.current.add(key);
+    if (selected) read.current = selected.key;
     const cleared = wasHeld.current && !held && status?.kind !== "ok";
     wasHeld.current = held;
     if (latest.current) return;
     // Someone who clears a Message may be about to retype it. Only sending it
     // hands the composer back.
-    if (cleared) return pass(questions.map((item) => item.key));
+    if (cleared) return pass(new Set(seen.current));
     // A key read since this render may have started a Message.
     if (next && !messageHeld(drafts, id)) select(next);
   });
-  const shown = selected ?? questions[0] ?? null;
+  const shown =
+    selected ?? questions.find((item) => item.key === read.current) ?? questions[0] ?? null;
   const [detail, setDetail] = useState<Detail | null>(null);
   const [attempt, refresh] = useState(0);
-  const stale = !!selected && !pending.some((item) => item.key === selected.key);
+  const isOpen = (row: InboxRow) => pending.some((item) => item.key === row.key);
+  const stale = !!selected && !isOpen(selected);
   // A Question's task is fixed by its id. Switching to a Message and back
   // must not turn a reviewed Question into a loading placeholder while the
   // user is answering. The live Inbox and the answer command check closure.
@@ -183,7 +188,16 @@ export const useTarget = (
     };
   }, [inbox, shown, online, stale, knownQuestion, attempt, visit.homeDir]);
   const loaded = detail?.key === shown?.key ? detail : null;
-  const at = selected ? pending.findIndex((item) => item.key === selected.key) : -1;
+  /** Where Tab goes from an item, or from the Message. Null is the Message. */
+  const after = (from: InboxRow | null) => {
+    if (from && !isOpen(from)) return next;
+    return pending[pending.findIndex((item) => item.key === from?.key) + 1] ?? null;
+  };
+  const place = (row: InboxRow | null) => {
+    const at = questions.findIndex((item) => item.key === row?.key);
+    return at < 0 || questions.length < 2 ? "" : ` ${at + 1} of ${questions.length}`;
+  };
+  const following = after(selected);
   return {
     selected,
     /** The target, or the Question that stays in sight while writing a Message. */
@@ -191,17 +205,12 @@ export const useTarget = (
     current: () => latest.current,
     stale,
     pending,
-    /** The shown Question's place among the open ones, when there are several. */
-    place:
-      shown && questions.length > 1 && questions.includes(shown)
-        ? ` ${questions.indexOf(shown) + 1} of ${questions.length}`
-        : "",
-    /** Where Tab goes. */
-    next: pending[at + 1]?.what ?? "message",
+    /** " 1 of 2", when several Questions are open. */
+    place: place(shown),
+    next: following ? following.what + place(following) : "message",
     tool: loaded?.tool,
     body: !shown ? "" : stale && !knownQuestion ? unavailable : (loaded?.body ?? "Loading…"),
     ready: !selected || (!stale && loaded?.ready === true),
-    /** This visit resolved the item. */
     resolved: (row: InboxRow) => {
       resolve((keys) => [...keys, row.key]);
       if (latest.current?.key === row.key) select(null);
@@ -212,11 +221,9 @@ export const useTarget = (
     },
     cycle: () => {
       const from = latest.current;
-      const index = from ? pending.findIndex((row) => row.key === from.key) : -1;
-      // Leaving a closed item declines nothing: an open Question may take its place.
-      if (from && index < 0) return select(null);
-      const to = pending[index + 1] ?? null;
-      if (!to) pass(questions.map((item) => item.key));
+      const to = after(from);
+      // Leaving a closed item for a Message declines no open Question.
+      if (!to && (!from || isOpen(from))) pass(new Set(seen.current));
       select(to);
     },
   };
