@@ -3,7 +3,7 @@
  * unacknowledged token deltas. Earlier pages extend those windows at the opposite end.
  * As with t3code's threadSnapshotBody, the cursor advances only with the page it describes.
  */
-import { combine, type ConversationRow, pairRows } from "./reconcile.ts";
+import { combine, type ConversationRow, pairRows, withActivity } from "./reconcile.ts";
 export type { ConversationRow } from "./reconcile.ts";
 import { MAX_RECORDED_ROWS } from "./operations.ts";
 import type {
@@ -24,6 +24,8 @@ interface Windows {
 export interface Conversation extends Windows {
   /** A bounded, fresh landing place even when reading thousands of rows back. */
   readonly latest: Windows;
+  /** Previously paired legacy offsets still present in either window. */
+  readonly legacyKeys?: ReadonlyMap<string, string>;
   /** Newer rows fell out of the reading window. End returns to latest. */
   readonly until?: number;
 }
@@ -108,16 +110,21 @@ const rewind = (view: Conversation, event: NativeEvent) => {
   return !event.before || (event.items[0]?.at ?? Infinity) < last.at;
 };
 
+const changedSource = (current: NativeEvent | undefined, event: NativeEvent) =>
+  current?.source !== undefined && event.source !== undefined && current.source !== event.source;
+
 /** Decisions follow identity across all three projections, including pages
  * detached from the tail. Don't infer withdrawal from matching prose. Only
  * an existing one-to-one link can name a final that lacks its own item id. */
 const respectWithdrawals = (view: Conversation, incoming: ChatEvent) => {
+  const replaced = incoming.type === "native" && changedSource(view.native, incoming);
   const notices = new Map<string, ChatEntry>();
   const aliases = new Map<string, ChatEntry>();
   const inspect = (page: ChatEvent | undefined) => {
     if (!page) return;
     for (const row of page.items) {
-      if (row.kind !== "notice" || (page.type === "recorded" && !row.nativeId)) continue;
+      if (row.kind !== "notice" || ((page.type === "recorded" || replaced) && !row.nativeId))
+        continue;
       if (row.nativeId) notices.set(row.nativeId, row);
       aliases.set(row.id, row);
     }
@@ -133,6 +140,13 @@ const respectWithdrawals = (view: Conversation, incoming: ChatEvent) => {
   ]))
     inspect(page);
   if (!aliases.size) return { view, event: incoming };
+  for (const [id, key] of replaced ? [] : (view.legacyKeys ?? [])) {
+    const notice = notices.get(key) ?? aliases.get(id);
+    if (!notice) continue;
+    const decision = notice.nativeId ? notice : { ...notice, nativeId: key };
+    aliases.set(id, decision);
+    notices.set(key, decision);
+  }
   const identify = (windows: Windows) => {
     const { entries, other, linked } = pairRows(
       windows.recorded?.items ?? [],
@@ -158,13 +172,15 @@ const respectWithdrawals = (view: Conversation, incoming: ChatEvent) => {
       if (i !== undefined) mark(other[i]!, item);
     }
   };
-  if (incoming.items.some((item) => item.kind === "notice" && aliases.has(item.id))) {
+  if (!replaced && incoming.items.some((item) => item.kind === "notice" && aliases.has(item.id))) {
     identify(view);
     if (view.until !== undefined) identify(view.latest);
   }
 
   const redact = <T extends ChatEvent>(page: T): T => {
     const decision = (row: ChatEntry) => {
+      // File offsets can be reused after replacing the rollout in the same session.
+      if (replaced && !row.nativeId) return undefined;
       if (row.kind === "assistant")
         return row.nativeId ? notices.get(row.nativeId) : aliases.get(row.id);
       if (row.kind === "notice" && !row.nativeId) {
@@ -200,8 +216,7 @@ const nativeBoundary = (
 ): Conversation | undefined => {
   const current = view.native;
   if (!current) return;
-  const replaced =
-    event.source !== undefined && current.source !== undefined && event.source !== current.source;
+  const replaced = changedSource(current, event);
   const held = current.items.length || current.before || view.latest.native?.items.length;
   if (event.invalidated && !held) return;
   if (
@@ -241,7 +256,7 @@ const nativeBoundary = (
   };
 };
 
-export const receive = (
+const advance = (
   view: Conversation,
   event: ChatEvent,
   request?: PageRequest,
@@ -288,8 +303,54 @@ export const receive = (
   return { ...view, latest, [event.type]: page ?? event };
 };
 
+/** A new turn can evict the only Driver copy of a commentary block.
+ * Retain its established link just as long as we retain the unkeyed row.
+ * Remember identity only, never text or proof that it is safe to display. */
+export const receive = (
+  view: Conversation,
+  event: ChatEvent,
+  request?: PageRequest,
+  reading = false,
+): Conversation => {
+  const next = advance(view, event, request, reading);
+  if (next === view || event.type === "recorded") return next;
+  const links = new Map<string, string>();
+  const remember = (windows: Windows) => {
+    const native = windows.native?.items;
+    if (!native) return;
+    const unkeyed = new Set<string>();
+    for (const row of native) {
+      if (row.kind !== "assistant" || row.nativeId) continue;
+      const key = next.legacyKeys?.get(row.id);
+      if (key) links.set(row.id, key);
+      else unkeyed.add(row.id);
+    }
+    const live = windows.live?.items;
+    if (
+      !unkeyed.size ||
+      !live?.some((row) => row.kind === "assistant" && row.nativeId && !row.status)
+    )
+      return;
+    for (const row of withActivity(native, live).rows) {
+      if (row.nativeId && unkeyed.has(row.id)) links.set(row.id, row.nativeId);
+    }
+  };
+  remember(next);
+  if (next.until !== undefined) remember(next.latest);
+  if (links.size) return { ...next, legacyKeys: links };
+  if (!next.legacyKeys) return next;
+  const { legacyKeys: _, ...rest } = next;
+  return rest;
+};
+
 export const toLatest = (view: Conversation): Conversation =>
-  view.until === undefined ? view : { ...view.latest, latest: view.latest };
+  view.until === undefined
+    ? view
+    : {
+        ...view.latest,
+        latest: view.latest,
+        ...(view.legacyKeys ? { legacyKeys: view.legacyKeys } : {}),
+      };
 
 /** Keep OpenCode parts with a shared timestamp in native order. The displayed
  * entry owns the Inbox receipt. Its aliases tie together all reading anchors. */

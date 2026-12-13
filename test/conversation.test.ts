@@ -689,6 +689,38 @@ describe("final identity", () => {
     expect(JSON.stringify(receive(receive(hidden, recorded([turn])), ongoing))).not.toContain(text);
   });
 
+  it("keeps a learned legacy link when the next turn evicts the live commentary", () => {
+    const a = row("event:84", 102, { text });
+    const independent = row("event:2", 1, { text });
+    const original = viewOf(recorded([]), native([independent, a]));
+    const shown = receive(original, ongoing);
+    expect(conversationRows(shown)).toMatchObject([independent, { id: a.id, aliases: [block.id] }]);
+    const evicted = receive(shown, { ...ongoing, items: [] });
+    const refreshed = receive(evicted, native([independent, a]));
+    for (const view of [refreshed, { ...refreshed, until: 200 }]) {
+      const hidden = receive(view, native([independent, a, withheld]));
+      expect(conversationRows(hidden).map((r) => r.text)).toEqual([text, withheld.text]);
+      expect(conversationRows(toLatest(hidden)).map((r) => r.text)).toEqual([text, withheld.text]);
+      expect(
+        conversationRows(receive(hidden, native([independent, a]))).map((r) => r.text),
+      ).toEqual([text, withheld.text]);
+    }
+    const another = { ...recorded([]), session: "new" };
+    const replacement = receive(receive(refreshed, another), {
+      ...native([a, withheld]),
+      session: "new",
+    });
+    expect(conversationRows(replacement).map((r) => r.text)).toEqual([text, withheld.text]);
+  });
+
+  it("does not carry a learned offset onto another rollout in the same session", () => {
+    const copy = row("event:84", 102, { text });
+    const shown = receive(viewOf(recorded([]), { ...native([copy]), source: "old" }), ongoing);
+    const evicted = receive(shown, { ...ongoing, items: [] });
+    const replacement = receive(evicted, { ...native([copy, withheld]), source: "new" });
+    expect(conversationRows(replacement).map((r) => r.text)).toEqual([text, withheld.text]);
+  });
+
   it("keeps the Driver key when a full legacy block replaces a clipped live copy", () => {
     const full = row("offset:123", 102, { text: text.repeat(6000) });
     const clipped = { ...block, text: full.text.slice(0, 32768), clipped: true };

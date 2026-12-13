@@ -63,7 +63,7 @@ const differentTurns = (a: ChatEntry, b: ChatEntry) =>
 
 /** A stable native id takes priority over a nearby message with the same text.
  * Where either side lacks an id, pair complete blocks once by save time. */
-const withActivity = (native: readonly ChatEntry[], activity: readonly ChatEntry[]) => {
+export const withActivity = (native: readonly ChatEntry[], activity: readonly ChatEntry[]) => {
   const positions = new Map<string, number>();
   for (const [i, item] of native.entries()) {
     const key = liveKey(item);
