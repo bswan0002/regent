@@ -61,8 +61,15 @@ export const readHistory = (spec: TranscriptSpec, before?: string): NativeHistor
         }
       }
       // session.text.* ordinals count text fragments separately from reasoning and tools.
-      let ordinal = 0;
-      return assistantItems({ id, at }, content, "tool").map((item): NativeHistoryItem =>
+      const items = assistantItems({ id, at }, content, "tool");
+      // A very large message can retain only its tail. Count even omitted text
+      // parts so saved fragments still line up with their live counterparts.
+      const texts = content.reduce<number>((n, value) => {
+        const block = record(value);
+        return block?.type === "text" && typeof block.text === "string" ? n + 1 : n;
+      }, 0);
+      let ordinal = texts - items.filter((item) => item.kind === "assistant").length;
+      return items.map((item): NativeHistoryItem =>
         item.kind === "assistant"
           ? { ...item, id: `${id}:${ordinal++}` }
           : { ...item, id: `tool:${item.id}` },

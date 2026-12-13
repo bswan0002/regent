@@ -357,6 +357,36 @@ describe("a native history page", () => {
     }),
   );
 
+  it.effect("keeps the final answer after an oversized group of calls in one pi message", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tempStateDir;
+      const spec = session(cwd, NodePath.join(cwd, "long.jsonl"));
+      const content = Array.from({ length: 70 }, (_, i) => ({
+        type: "toolCall",
+        id: String(i),
+        name: "read",
+      }));
+      NodeFS.writeFileSync(
+        spec.sessionRef,
+        lines([
+          { type: "session", version: 3, id: "long", cwd },
+          {
+            id: "first",
+            type: "message",
+            parentId: null,
+            timestamp: time,
+            message: { role: "assistant", content: [...content, text("Done.")] },
+          },
+        ]),
+      );
+      const page = yield* PI_HARNESS.history!(spec);
+      expect(page.items).toHaveLength(64);
+      expect(page.items.at(-1)?.text).toBe("Done.");
+      expect(page.items[0]?.toolId).toBe("7");
+      expect(page.warning).toBeDefined();
+    }),
+  );
+
   it.effect("reads one indexed Codex rollout without duplicating raw model records", () =>
     Effect.gen(function* () {
       const spec = session(yield* tempStateDir);
@@ -373,9 +403,23 @@ describe("a native history page", () => {
         { type: "response_item", timestamp: time, payload: { role: "user", content: "injected" } },
         event({ type: "agent_message", message: "answer" }),
         event({
+          type: "item_completed",
+          turn_id: "t0",
+          item: {
+            id: "msg-1",
+            type: "AgentMessage",
+            content: [{ type: "Text", text: "withdrawn" }],
+          },
+        }),
+        event({
           type: "agent_message",
           message: "withdrawn",
           moderation: { item_id: "msg-1", moderated: true },
+        }),
+        event({
+          type: "agent_message",
+          message: "new format",
+          moderation: { item_id: "a", moderated: false },
         }),
         event({
           type: "item_completed",
@@ -395,6 +439,15 @@ describe("a native history page", () => {
       expect(legacy.items[2]).toMatchObject({ id: "msg-1", kind: "notice" });
       expect(legacy.items[2]?.unkeyed).toBeUndefined();
       expect(legacy.items[3]?.unkeyed).toBeUndefined();
+      expect(legacy.items[3]?.turnId).toBe("t1");
+      // Both representations can be present in either order.
+      NodeFS.writeFileSync(
+        path,
+        lines([...rows.slice(0, 4), ...rows.slice(4, 6).reverse(), ...rows.slice(6).reverse()]),
+      );
+      const reordered = yield* CODEX_HARNESS.history!(spec);
+      expect(visible(reordered)).toEqual(visible(legacy));
+      expect(reordered.items[3]?.turnId).toBe("t1");
       NodeFS.writeFileSync(
         path,
         lines([{ type: "session_meta", payload: { id: "wrong-session" } }, ...rows.slice(1)]),
@@ -458,6 +511,18 @@ describe("a native history page", () => {
         expect(page.items.at(-1)?.id).toBe("msg_6:2");
         expect(page.warning).toBeDefined();
         const undo = new NodeSqlite.DatabaseSync(NodePath.join(root, "opencode.db"));
+        const more = Array.from({ length: 70 }, (_, i) => text("Step " + i));
+        undo.prepare("INSERT INTO session_message VALUES ('msg_7', ?, 7, ?, 'assistant', ?)").run(
+          spec.sessionRef,
+          at,
+          JSON.stringify({
+            content: [text(""), { type: "tool", id: "tool", name: "read" }, ...more],
+          }),
+        );
+        const tail = yield* OPENCODE_HARNESS.history!(spec);
+        expect(tail.items).toHaveLength(64);
+        expect(tail.items.at(-1)).toMatchObject({ id: "msg_7:70", text: "Step 69" });
+        expect(tail.warning).toBeDefined();
         undo.exec("UPDATE session_v2 SET revert='{}'");
         undo.close();
         expect(yield* OPENCODE_HARNESS.history!(spec)).toEqual(absent);

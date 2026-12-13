@@ -90,7 +90,9 @@ export const assistantItems = (
   if (typeof content === "string") return [{ ...base, kind: "assistant", text: content }];
   const rows: Array<NativeHistoryItem> = [];
   if (!Array.isArray(content)) return rows;
-  for (let index = 0; index < content.length; index++) {
+  // Keep the newest blocks, including a final after a large group of tools.
+  // One extra lets the page budget report that it dropped part of the record.
+  for (let index = content.length - 1; index >= 0; index--) {
     const block = record(content[index]);
     if (!block) continue;
     const id = `${base.id}:${index}`;
@@ -101,7 +103,7 @@ export const assistantItems = (
     }
     if (rows.length > ITEMS) break;
   }
-  return rows;
+  return rows.reverse();
 };
 
 export const fingerprint = (source: string): string =>

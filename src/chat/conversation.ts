@@ -198,6 +198,9 @@ export const receive = (
     for (const page of held) {
       if (page) event = retract({ native: event }, page).native;
     }
+    // An older page can contain the display decision for an item on the
+    // current page. Apply it before join discards the overlapping older row.
+    if (request) view = retract({ ...view, latest: retract(view.latest, event) }, event);
     const replacement = nativeBoundary(view, event, request);
     if (replacement) return replacement;
   }

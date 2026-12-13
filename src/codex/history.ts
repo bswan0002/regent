@@ -79,6 +79,18 @@ const items = (
   }
 };
 
+// A rollout may describe one reply both as item_completed and as a legacy
+// agent_message. Honor a restriction in either record before sending any text.
+const distinctItems = (page: NativeHistoryPage): NativeHistoryPage => {
+  const seen = new Map<string, NativeHistoryItem>();
+  for (const item of page.items) {
+    const prior = seen.get(item.id);
+    if (!prior || item.kind === "notice" || (prior.kind !== "notice" && !prior.turnId))
+      seen.set(item.id, item);
+  }
+  return { ...page, items: [...seen.values()] };
+};
+
 const rollout = (root: string, path: string, session: string, before?: string) => {
   const relative = NodePath.relative(NodeFS.realpathSync(root), NodeFS.realpathSync(path));
   if (!/^(?:sessions|archived_sessions)\//.test(relative))
@@ -165,7 +177,7 @@ export const readHistory = async (
       });
     });
   }
-  history ??= await rollout(root, file, sessionRef, before);
+  history ??= distinctItems(await rollout(root, file, sessionRef, before));
   return replacement && !history.before && !history.warning
     ? { ...history, warning: "History before revert unavailable" }
     : history;

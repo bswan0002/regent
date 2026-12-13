@@ -308,6 +308,21 @@ describe("native order and withdrawn text", () => {
     expect(conversationRows(view).map((item) => item.aliases)).toEqual([["legacy"], ["exact"]]);
   });
 
+  it("lets a restriction straddling a page boundary withdraw both saved and live copies", () => {
+    const reply = row("log", 51, { text: "withdrawn", nativeId: "x" });
+    const prior = receive(viewOf(recorded([]), native([reply], "older")), {
+      type: "live",
+      session,
+      clipped: false,
+      driven: true,
+      items: [{ ...reply, id: "draft" }],
+    });
+    const restriction = row("log", 50, { text: "Unavailable", nativeId: "x", kind: "notice" });
+    const view = receive(prior, native([restriction]), previousPage(prior));
+    expect(conversationRows(view)).toMatchObject([{ kind: "notice", text: "Unavailable" }]);
+    expect(JSON.stringify(view)).not.toContain("withdrawn");
+  });
+
   it("keeps an unavailable notice even after a duplicate authoritative text event", () => {
     const chat = turnActivity("codex", "fixture", "gen");
     const complete = { kind: "text" as const, text: "withdrawn", nativeId: "x" };
