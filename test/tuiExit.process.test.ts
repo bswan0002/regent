@@ -5,6 +5,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the TUI in a process of its own and signals it.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
+import * as NodeUtil from "node:util";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
@@ -38,6 +39,28 @@ type TuiRun = Effect.Success<typeof startTui>;
 const type = (run: TuiRun, keys: string) => run.child.stdin.write(`${JSON.stringify(keys)}\n`);
 
 describe("regent tui's terminal", () => {
+  it.effect("repaints unchanged rows when a narrower terminal wraps the old frame", () =>
+    Effect.gen(function* () {
+      const run = yield* startTui;
+      const connecting = "Connecting to the Daemon…";
+      yield* waitOutsideDaemon(
+        "the TUI process fills its original 40 columns",
+        () => run.output.includes(MOUSE_ON) && run.output.includes(connecting),
+        { timeoutMs: 15_000 },
+      );
+      const start = run.output.length;
+      run.child.stdin.write("columns 32\n");
+      const resized = () => NodeUtil.stripVTControlCharacters(run.output.slice(start));
+      yield* waitOutsideDaemon("the 32-column footer", () => resized().includes("p scope  q quit"));
+      // Ink can render the old 40-cell rules on the narrower terminal before
+      // useWindowSize commits. They wrap, so skipping unchanged rows leaves
+      // rule fragments in place of the connection status or approval details.
+      expect(resized()).toMatch(/(?:^|[^─])─{32}\r?\n +◌ Connecting to the Daemon…/);
+      type(run, "q");
+      yield* waitOutsideDaemon("the resized TUI exits", () => run.closed, { timeoutMs: 15_000 });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     ["q", (run: TuiRun) => type(run, "q")],
     ["Esc", (run: TuiRun) => type(run, "\u001B")],

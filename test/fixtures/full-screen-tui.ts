@@ -1,8 +1,8 @@
 /**
  * `regent tui` in a process of its own, as `tuiExit.process.test.ts` runs it: the real app and
  * `runFullScreen` under `NodeRuntime.runMain`, as the CLI runs them, on a terminal that writes to
- * stdout. No daemon: the fleet never loads. Each line on stdin is `crash`, which throws an uncaught
- * error, or a JSON string the terminal types.
+ * stdout. No daemon: the fleet never loads. Lines on stdin are `columns N` for a width change,
+ * `crash` for an uncaught error, or a JSON string the terminal types.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Plays a terminal on this process's stdout.
 import * as NodeEvents from "node:events";
@@ -51,6 +51,11 @@ const input = new TerminalInput();
 
 process.stdin.setEncoding("utf8").on("data", (lines: string) => {
   for (const line of lines.split("\n").filter((line) => line !== "")) {
+    if (line.startsWith("columns ")) {
+      terminal.columns = Number(line.slice("columns ".length));
+      terminal.emit("resize");
+      continue;
+    }
     if (line !== "crash") {
       input.write(JSON.parse(line) as string);
       continue;

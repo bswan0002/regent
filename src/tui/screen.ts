@@ -13,9 +13,24 @@ export const runFullScreen = (app: ReactElement, options: RenderOptions = {}) =>
   Effect.acquireUseRelease(
     // A ceiling, not a timer. Leave room for immediate keystrokes between the
     // streaming text updates paced by Chat. An idle screen does no extra work.
-    Effect.sync(() =>
-      render(app, { maxFps: 120, incrementalRendering: true, ...options, alternateScreen: true }),
-    ),
-    (instance) => Effect.promise(() => instance.waitUntilExit()),
-    (instance) => Effect.sync(() => instance.unmount()),
+    Effect.sync(() => {
+      const stdout = options.stdout ?? process.stdout;
+      const instance = render(app, {
+        maxFps: 120,
+        incrementalRendering: true,
+        ...options,
+        alternateScreen: true,
+      });
+      // Ink's resize listener can paint the old tree at the new width before
+      // useWindowSize commits. A wrapped rule displaces even unchanged rows.
+      // Invalidate that frame so the next paint writes every row.
+      stdout.on("resize", instance.clear);
+      return { stdout, instance };
+    }),
+    ({ instance }) => Effect.promise(() => instance.waitUntilExit()),
+    ({ instance, stdout }) =>
+      Effect.sync(() => {
+        stdout.off("resize", instance.clear);
+        instance.unmount();
+      }),
   );
