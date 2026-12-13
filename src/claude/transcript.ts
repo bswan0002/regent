@@ -241,7 +241,14 @@ export const transcriptFacts = (path: string, endingPromptId?: string): Transcri
 
 /** Claude truncates long project keys at 200 UTF-16 units and appends the
  * base-36 magnitude of the original path's signed 32-bit string hash. */
-const projectKey = (cwd: string) => {
+const projectKey = (cwd: string, override?: string) => {
+  // The Agent SDK permits a single portable directory component under an explicit config.
+  if (
+    override &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(override) &&
+    !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(override)
+  )
+    return override;
   const key = cwd.replace(/[^A-Za-z0-9]/g, "-");
   if (key.length <= 200) return key;
   let hash = 0;
@@ -261,9 +268,9 @@ export const claudeTranscriptPath = (
 ): string =>
   NodePath.resolve(
     cwd,
-    env["CLAUDE_CONFIG_DIR"] ?? NodePath.join(NodeOS.homedir(), ".claude"),
+    env["CLAUDE_CONFIG_DIR"] ?? NodePath.join(env["HOME"] || NodeOS.homedir(), ".claude"),
     "projects",
-    projectKey(cwd),
+    projectKey(cwd, env["CLAUDE_CONFIG_DIR"] && env["CLAUDE_CODE_PROJECT_DIR_NAME"]),
     `${sessionId}.jsonl`,
   );
 

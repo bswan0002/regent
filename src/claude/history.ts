@@ -28,18 +28,19 @@ const visibleBlocks = (content: unknown, hidden: unknown) => {
 
 // A channel push and an SDK prompt (Regent supplies a UUIDv5) already have a
 // Message. A steer can arrive as an attachment bearing the original source_uuid.
-const humanText = (row: Row, id: string, message: Row | undefined) => {
+const humanPrompt = (row: Row, id: string, message: Row | undefined) => {
   if (delivered(id) || row.promptSource === "sdk") return undefined;
   const queued = row.type === "attachment" ? record(row.attachment) : undefined;
   if (queued?.type === "queued_command") {
+    const source = idOf(queued.source_uuid) ?? id;
     if (
       queued.isMeta ||
       queued.forwardedIntent != null ||
       record(queued.origin)?.kind !== "human" ||
-      delivered(idOf(queued.source_uuid) ?? "")
+      delivered(source)
     )
       return undefined;
-    return contentText(queued.prompt);
+    return { id: source, text: contentText(queued.prompt) };
   }
   if (
     !isClaudePrompt(row) ||
@@ -48,7 +49,7 @@ const humanText = (row: Row, id: string, message: Row | undefined) => {
     (row.turnOrigin !== undefined && row.turnOrigin !== "human")
   )
     return undefined;
-  return contentText(message.content);
+  return { id, text: contentText(message.content) };
 };
 
 const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
@@ -70,27 +71,23 @@ const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
       return [];
     return assistantItems(base, content, "tool_use");
   }
-  const text = humanText(row, id, message);
-  if (!text) return [];
+  const prompt = humanPrompt(row, id, message);
+  if (!prompt) return [];
+  const { text } = prompt;
   if (/^<(?:agent-message|task-notification|system-reminder|local-command-)/.test(text.trimStart()))
     return [];
   if (text.startsWith("[Request interrupted by user"))
     return [{ ...base, kind: "notice", text: "Interrupted" }];
-  return [{ ...base, kind: "user", text: promptText(text) }];
+  return [{ ...base, id: prompt.id, kind: "user", text: promptText(text) }];
 };
 
-export const readHistory = (
+export const readHistory = async (
   spec: TranscriptSpec,
   before: string | undefined,
   transcriptPath: typeof claudeTranscriptPath,
 ) => {
   if (!idOf(spec.sessionRef)) throw new Error("Invalid session");
-  // HOME can differ between the Daemon and a role's launch.
-  const env =
-    spec.env.HOME && !spec.env.CLAUDE_CONFIG_DIR
-      ? { ...spec.env, CLAUDE_CONFIG_DIR: `${spec.env.HOME}/.claude` }
-      : spec.env;
-  return jsonlPage(transcriptPath(env, spec.cwd, spec.sessionRef), before, {
+  const page = await jsonlPage(transcriptPath(spec.env, spec.cwd, spec.sessionRef), before, {
     entry: (row) => {
       const id = idOf(row.uuid);
       if (!id) return undefined;
@@ -114,4 +111,14 @@ export const readHistory = (
       return { id, parent: parent ?? null, items: items(row, id) };
     },
   });
+  // A queued copy and its original share one key across pages. Keep the
+  // original when both are on this page, as the SDK does for source_uuid.
+  const seen = new Set<string>();
+  const unique = page.items.filter((item) => {
+    if (item.kind !== "user") return true;
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
+  return { ...page, items: unique };
 };

@@ -146,6 +146,51 @@ describe("Claude Code Chat history", () => {
     }),
   );
 
+  it.effect(
+    "a queued copy uses its original human prompt id, on either side of a page boundary",
+    () =>
+      Effect.gen(function* () {
+        const { write, read } = yield* session;
+        const queued = queue("echo", "answer", "Typed", { source_uuid: "start" });
+        write([...branch, queued]);
+        const one = yield* read();
+        expect(one.items.map((item) => item.id)).toEqual(["start", "answer"]);
+
+        write([
+          ...branch,
+          queued,
+          ...Array.from({ length: 63 }, (_, index) =>
+            row("r" + index, index === 0 ? "echo" : "r" + (index - 1), "assistant", "Reply"),
+          ),
+        ]);
+        const tail = yield* read();
+        expect(tail.items[0]?.id).toEqual("start");
+        expect(tail.before).toBeDefined();
+        const prior = yield* read(tail.before);
+        expect(prior.items[0]?.id).toEqual("start");
+      }),
+  );
+
+  it("uses a valid project override only when a config directory is set", () => {
+    const dir = (override: string, config = true) =>
+      claudeTranscriptPath(
+        {
+          HOME: "/fixture",
+          ...(config ? { CLAUDE_CONFIG_DIR: "custom" } : {}),
+          CLAUDE_CODE_PROJECT_DIR_NAME: override,
+        },
+        "/work",
+        sessionId,
+      );
+    for (const key of ["slug_2", "A".repeat(64)]) {
+      expect(dir(key)).toBe("/work/custom/projects/" + key + "/transcript.jsonl");
+    }
+    for (const key of ["../escape", "a.b", "A".repeat(65), "NUL", "lpt7", "com1"]) {
+      expect(dir(key)).toBe("/work/custom/projects/-work/transcript.jsonl");
+    }
+    expect(dir("slug", false)).toBe("/fixture/.claude/projects/-work/transcript.jsonl");
+  });
+
   it("matches Claude's project directory name past 200 UTF-16 units", () => {
     const prefix = "/" + "a".repeat(199);
     const dir = (cwd: string) =>
