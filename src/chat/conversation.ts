@@ -5,6 +5,7 @@
  */
 import { combine, type ConversationRow, pairRows } from "./reconcile.ts";
 export type { ConversationRow } from "./reconcile.ts";
+import { MAX_RECORDED_ROWS } from "./operations.ts";
 import type {
   ChatEntry,
   ChatEvent,
@@ -29,7 +30,6 @@ export interface Conversation extends Windows {
 
 export const emptyConversation: Conversation = { latest: {} };
 
-const MAX_ROWS = 1024;
 const MAX_CHARS = 1024 * 1024;
 const MAX_BREAKS = 16_384;
 const breaks = new WeakMap<ChatEntry, number>();
@@ -77,7 +77,7 @@ const pageLimit = (items: readonly ChatEntry[]) => {
     const row = items[i]!;
     size += row.text.length + (row.question?.length ?? 0);
     lines += hardBreaks(row);
-    if (i >= MAX_ROWS || size > MAX_CHARS || lines > MAX_BREAKS) return i;
+    if (i >= MAX_RECORDED_ROWS || size > MAX_CHARS || lines > MAX_BREAKS) return i;
   }
   return items.length;
 };

@@ -116,6 +116,7 @@ describe("Chat history during reconnect", () => {
             snapshot();
             return {
               stop: () => {},
+              receipts: () => Promise.resolve([]),
               page: () => {
                 const page = Promise.withResolvers<readonly ChatEvent[]>();
                 pages.push(page);

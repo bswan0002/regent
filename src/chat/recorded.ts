@@ -10,7 +10,9 @@ import type * as SqlClient from "effect/sql/SqlClient";
 import { type ThreadRow } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import { isWaitSender } from "../waits/waits.ts";
-import type { ChatEntry, Position, RecordedEvent } from "./operations.ts";
+import { ChatReceipts, type ChatEntry, type Position, type RecordedEvent } from "./operations.ts";
+import { query } from "../engine/Module.ts";
+import { deliveryFields } from "./receipts.ts";
 
 const PAGE_ROWS = 40;
 const ITEM_CHARS = 32_768;
@@ -25,6 +27,7 @@ interface RecordRow extends Position {
   readonly body: string | null;
   readonly sender: string | null;
   readonly requested_mode: string | null;
+  readonly request_part: string | null;
   readonly project: string | null;
   readonly name: string | null;
   readonly status: string | null;
@@ -62,12 +65,12 @@ const entry = (row: RecordRow): ChatEntry => {
       kind: "message",
       at,
       author,
-      ...(row.paired_at !== null &&
-      barePrompt({ sender, body, requested_mode: row.requested_mode! })
-        ? { deliveredAt: row.paired_at }
-        : {}),
       text,
-      status: row.possible_repeat ? row.status! + " · possible repeat" : row.status!,
+      ...deliveryFields(
+        { status: row.status!, repeat: !!row.possible_repeat, deliveredAt: row.paired_at },
+        row.request_part === null &&
+          barePrompt({ sender, body, requested_mode: row.requested_mode! }),
+      ),
     };
   }
   // Only native ids can be compared across projections. The ledger's own
@@ -121,7 +124,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
     WITH incoming AS (
       SELECT created_at AS at, 0 AS source, m.rowid AS row, message_id AS id,
         substr(m.body, 1, ${ITEM_CHARS + 1}) AS body, sender, status, 0 AS unread,
-        possible_repeat, CASE WHEN request_part IS NULL THEN delivered_at END AS paired_at,
+        possible_repeat, delivered_at AS paired_at,
         CASE WHEN request_part='ending' THEN request_id END AS question_id
       FROM messages m WHERE m.thread_id = ${id} AND (created_at, m.rowid) < (${at}, ${edge(0)})
       ORDER BY created_at DESC, m.rowid DESC LIMIT ${PAGE_ROWS + 1}
@@ -154,7 +157,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       UNION ALL SELECT * FROM decisions
       ORDER BY at DESC, source DESC, row DESC LIMIT ${PAGE_ROWS + 1}
     )
-    SELECT r.*, t.name, t.project, m.requested_mode,
+    SELECT r.*, t.name, t.project, m.requested_mode, m.request_part,
       CASE WHEN r.source=2 THEN final.turn_id END AS reply_turn_id,
       CASE WHEN r.source=2 THEN substr(final.final_text, 1, ${ITEM_CHARS + 1}) END AS reply_text,
       CASE WHEN final.session_ref IS ${thread.session_ref} THEN final.started_at END AS started_at,
@@ -194,3 +197,36 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       : {}),
   } satisfies RecordedEvent;
 });
+
+/** Drive each lookup by the bounded set of requested keys, even on a very long
+ * Thread. No bodies, transcripts or read side effects. Read receipts only advance. */
+export const chatReceipts = (sql: SqlClient.SqlClient) =>
+  query(ChatReceipts, ({ threadId, ids }) =>
+    Effect.gen(function* () {
+      const keys = (prefix: string) =>
+        JSON.stringify(
+          ids.filter((id) => id.startsWith(prefix)).map((id) => id.slice(prefix.length)),
+        );
+      const rows = yield* sql<{
+        readonly id: string;
+        readonly status: string | null;
+        readonly possible_repeat: number;
+        readonly delivered_at: number | null;
+      }>`
+      SELECT 'message:' || m.message_id AS id, m.status, m.possible_repeat, m.delivered_at
+      FROM json_each(${keys("message:")}) AS k
+      CROSS JOIN messages m ON m.message_id = k.value
+      WHERE m.thread_id = ${threadId}
+      UNION ALL
+      SELECT 'reply:' || h.message_id, NULL, 0, NULL
+      FROM json_each(${keys("reply:")}) AS k
+      CROSS JOIN human_messages h ON h.message_id = k.value
+      WHERE h.sender_thread_id = ${threadId} AND h.read_at IS NOT NULL
+    `;
+      return rows.map(({ id, status, possible_repeat, delivered_at }) =>
+        status === null
+          ? { id, read: true as const }
+          : { id, status, repeat: !!possible_repeat, deliveredAt: delivered_at },
+      );
+    }),
+  );

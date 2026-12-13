@@ -1,6 +1,6 @@
 /** Chat reads one Thread without acquiring its Lease. Only the Daemon knows its transcript path. */
 import * as Schema from "effect/Schema";
-import { streamOperation } from "../engine/Operation.ts";
+import { queryOperation, streamOperation } from "../engine/Operation.ts";
 
 const Entry = Schema.Struct({
   id: Schema.String,
@@ -24,6 +24,8 @@ const Entry = Schema.Struct({
   startedAt: Schema.optionalKey(Schema.Number),
   /** Set only for a Message that could have appeared as bare native input. */
   deliveredAt: Schema.optionalKey(Schema.Number),
+  /** Retain eligibility for a bare native echo while delivery is still pending. */
+  pendingDelivery: Schema.optionalKey(Schema.Literals(["bare", "wrapped"])),
   /** The live row stays at first sight. A transcript can date it when it was saved. */
   completedAt: Schema.optionalKey(Schema.Number),
   clipped: Schema.optionalKey(Schema.Boolean),
@@ -76,4 +78,27 @@ export type NativeEvent = Extract<ChatEvent, { readonly type: "native" }>;
 export const ThreadChat = streamOperation("thread.chat", {
   input: Schema.Struct({ threadId: Schema.String, page: Schema.optionalKey(PageRequest) }),
   event: ChatEvent,
+});
+
+export const MAX_RECORDED_ROWS = 1024;
+const Receipt = Schema.Union([
+  Schema.Struct({ id: Schema.String, read: Schema.Literal(true) }),
+  Schema.Struct({
+    id: Schema.String,
+    status: Schema.String,
+    repeat: Schema.Boolean,
+    deliveredAt: Schema.NullOr(Schema.Number),
+  }),
+]);
+export type Receipt = typeof Receipt.Type;
+
+/** Only the mutable metadata of entries still in the caller's reading window. */
+export const ChatReceipts = queryOperation("thread.chat.receipts", {
+  input: Schema.Struct({
+    threadId: Schema.String,
+    ids: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).check(
+      Schema.isMaxLength(MAX_RECORDED_ROWS),
+    ),
+  }),
+  result: Schema.Array(Receipt),
 });

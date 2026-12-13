@@ -157,7 +157,8 @@ import {
 } from "../approvals/approvals.ts";
 import { makeApprovalCommands } from "../approvals/ApprovalCommands.ts";
 import { chatStream } from "../chat/feed.ts";
-import { ThreadChat } from "../chat/operations.ts";
+import { ChatReceipts, ThreadChat } from "../chat/operations.ts";
+import { chatReceipts } from "../chat/recorded.ts";
 import { roleLaunchSettings } from "../harness/roleLaunch.ts";
 import { isArchived, isLive, readThread, readThreads, type ThreadRow } from "../threads/row.ts";
 import { NO_PROJECT, PermissionMode, qualifiedName } from "../threads/vocabulary.ts";
@@ -2724,7 +2725,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           threadId === undefined ? Effect.void : supervisor.stop(threadId),
       }),
     },
-    queries: { ...approvals.queries, ...attachedRecovery.queries },
+    queries: {
+      ...approvals.queries,
+      ...attachedRecovery.queries,
+      [ChatReceipts.name]: chatReceipts(sql),
+    },
     streams: {
       [ThreadChat.name]: chatStream(sql, options, engine, supervisor),
       [THREAD_PEEK]: stream(ThreadPeek, ({ threadId }) =>

@@ -1,7 +1,8 @@
 /** The subscription lives exactly as long as its Chat. Reads and live frames share a
  * bounded view. A slow page for a previous session never splices into a new one. */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { emptyConversation, previousPage, receive, toLatest } from "../chat/conversation.ts";
+import { applyReceipts, receiptIds } from "../chat/receipts.ts";
 import type { ChatEvent, LiveEvent } from "../chat/operations.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import type { ChatConnection, ChatSource } from "./chatSource.ts";
@@ -57,13 +58,20 @@ export const coalesceStreamingText = (
 
 // One set of outstanding reads per connection. Drop it on disconnect even
 // when the next socket will follow the same session and cursors.
-const requests = () => ({ waitingForTail: true, paging: false, refreshing: false });
+const requests = () => ({
+  waitingForTail: true,
+  paging: false,
+  refreshing: false,
+  checking: false,
+  again: false,
+});
 
 export const useHistory = (source: ChatSource, thread: FleetThread) => {
   const threadId = thread.id;
   const [view, setView] = useState(emptyConversation);
   const [lost, setLost] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [stale, setStale] = useState(false);
   const [loading, setLoading] = useState(false);
   const [retry, setRetry] = useState(0);
   const connection = useRef<ChatConnection | null>(null);
@@ -143,18 +151,55 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
       clearInterval(timer);
     };
   }, [attached, tail, lost, interval, retry]);
-  // A receipt for an older page may never appear in a fresh tail window.
-  const acknowledge = useCallback((ids: readonly string[]) => {
-    setView((current) => {
-      const recorded = current.recorded;
-      if (!recorded) return current;
-      const items = recorded.items.map((item) => {
-        if (!item.unread || !ids.includes(item.unread)) return item;
-        const { unread: _, ...seen } = item;
-        return seen;
+  // Only a committed snapshot or a page change can invalidate receipts.
+  // Coalesce a burst into at most one further check on this connection.
+  const refreshReceipts = useEffectEvent(() => {
+    const reads = pending.current;
+    const link = connection.current;
+    if (!link || lost) return;
+    if (reads.checking) {
+      reads.again = true;
+      return;
+    }
+    const recorded = view.latest.recorded;
+    const ids = receiptIds(view);
+    if (!ids.length) {
+      setStale(false);
+      return;
+    }
+    reads.checking = true;
+    void link
+      .receipts(ids)
+      .then(
+        (changes) => {
+          if (pending.current !== reads) return;
+          setStale(false);
+          setView((current) =>
+            current.latest.recorded === recorded ? applyReceipts(current, changes) : current,
+          );
+        },
+        () => {
+          if (pending.current === reads) setStale(true);
+        },
+      )
+      .finally(() => {
+        reads.checking = false;
+        if (reads.again && pending.current === reads) {
+          reads.again = false;
+          refreshReceipts();
+        }
       });
-      return { ...current, recorded: { ...recorded, items } };
-    });
+  });
+  useEffect(() => {
+    refreshReceipts();
+  }, [view.latest.recorded, view.recorded?.before, view.until, lost]);
+  const acknowledge = useCallback((ids: readonly string[]) => {
+    setView((current) =>
+      applyReceipts(
+        current,
+        ids.map((id) => ({ id: "reply:" + id, read: true })),
+      ),
+    );
   }, []);
   const earlier = previousPage(view);
   const load = () => {
@@ -188,7 +233,7 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
     view,
     loading,
     lost,
-    error,
+    error: error ?? (stale ? "Earlier receipts unavailable · Ctrl R retry" : null),
     reading,
     acknowledge,
     more: !!earlier,
