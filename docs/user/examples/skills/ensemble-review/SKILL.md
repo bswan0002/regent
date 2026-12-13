@@ -6,9 +6,9 @@ description: Has Claude Code, Codex, and pi review the same pull request at once
 # Ensemble review
 
 1. Create the reviewers with the `regent_create` tool: role `ensemble-reviewer`, the task "Review pull request <its URL>. Its branch is <branch>; compare it with <base branch>.", `wake` `all`, and these three targets:
-   - `{"overrides": {"harness": "claude", "model": "<your Claude model>"}}`
-   - `{"overrides": {"harness": "codex", "model": "<your Codex model>"}}`
-   - `{"overrides": {"harness": "pi", "model": "<your pi model>"}}`
+   - `{"overrides": {"harness": "claude", "model": "<your Claude model>", "effort": "high"}}`
+   - `{"overrides": {"harness": "codex", "model": "<your Codex model>", "effort": "high"}}`
+   - `{"overrides": {"harness": "pi", "model": "<your pi model>", "effort": "high"}}`
 2. Note which child runs on which harness: the tool's result lists each one. Go on with other work, or end your turn. The three Replies come to you together, as one Message.
 3. Merge the Replies into one report, in this order:
    1. **Agreements**: problems that two or more reviewers found.

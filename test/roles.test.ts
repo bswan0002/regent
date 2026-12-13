@@ -97,7 +97,6 @@ describe("regent roles", () => {
         default: true,
         fields: {
           isolation: { value: "shared", source: "built-in" },
-          overridable: { source: "built-in" },
         },
       });
     }),
@@ -165,6 +164,7 @@ describe("regent roles", () => {
       const { roles, writeRole, writeProject, roleFile, projectFile } = yield* setup;
       writeRole("good", `model = "m"\n`);
       writeRole("typo", `modle = "m"\n`);
+      writeRole("retired", `overridable = ["model"]\n`);
       writeRole("nowhere", `harness = "nope"\n`);
       writeRole("launcher", `harness = "pi"\n[launch]\nargs = "--fast"\n`);
       writeRole("broken", `model = \n`);
@@ -173,6 +173,7 @@ describe("regent roles", () => {
       expect(list.roles.map((role) => role.name)).toEqual(["general", "good"]);
       const problems = Object.fromEntries(list.problems.map((problem) => [problem.role, problem]));
       expect(problems.typo).toMatchObject({ file: roleFile("typo"), key: "modle" });
+      expect(problems.retired).toMatchObject({ file: roleFile("retired"), key: "overridable" });
       expect(problems.nowhere).toMatchObject({
         key: "harness",
         problem: expect.stringContaining('Unknown harness "nope"'),
@@ -383,7 +384,6 @@ describe("regent create --role", () => {
     Effect.gen(function* () {
       const { create, roles, writeRole, writeProject, roleFile, projectFile } = yield* setup;
       writeRole("tui", `harness = "claude"\nborn = "tui"\n`);
-      writeRole("lets", `overridable = ["model", "born"]\n`);
       writeProject(`[roles.local]\nborn = "headless"\n`);
       const problems = Object.fromEntries(
         (yield* roles()).problems.map((problem) => [problem.role, problem]),
@@ -392,11 +392,6 @@ describe("regent create --role", () => {
         "no longer runs a Claude Thread's first turn in a hidden TUI",
       );
       expect(problems.tui).toMatchObject({ file: roleFile("tui"), key: "born", problem: retired });
-      expect(problems.lets).toMatchObject({
-        file: roleFile("lets"),
-        key: "overridable",
-        problem: retired,
-      });
       expect(problems.local).toMatchObject({
         file: projectFile,
         key: "roles.local.born",
@@ -491,13 +486,21 @@ describe("permission modes from an agent's shell", () => {
     }),
   );
 
-  it.effect("refuses an agent's override the role does not allow", () =>
+  it.effect("an agent's override beats the role's field, and the fields it leaves out stay", () =>
     Effect.gen(function* () {
       const { create, writeRole, agent } = yield* setup;
-      writeRole("fixed", `model = "m"\noverridable = ["isolation"]\n`);
+      writeRole("fixed", `model = "m"\neffort = "low"\npermission_mode = "plan"\n`);
       const { from } = yield* agent({ name: "parent" });
-      const refused = yield* rejected(create({ role: "fixed", from, model: "other" }));
-      expect(refused.error.message).toContain('Role "fixed" does not let an agent override model');
+      expect(yield* create({ role: "fixed", from })).toMatchObject({
+        model: "m",
+        effort: "low",
+        permissionMode: "plan",
+      });
+      expect(yield* create({ role: "fixed", from, effort: "high" })).toMatchObject({
+        model: "m",
+        effort: "high",
+        permissionMode: "plan",
+      });
     }),
   );
 });
@@ -524,17 +527,23 @@ describe("effort (#808)", () => {
     }),
   );
 
-  it.effect("refuses an agent's effort the role's overridable does not list, naming the role", () =>
+  it.effect("an agent's override to another harness still has to fit that harness", () =>
     Effect.gen(function* () {
       const { create, writeRole, agent } = yield* setup;
-      writeRole("pinned", `effort = "low"\noverridable = ["model"]\n`);
+      writeRole("pinned", `harness = "pi"\nmodel = "m"\neffort = "minimal"\n`);
+      writeRole("short", `harness = "pi"\n[launch]\nargs = ["-d"]\n`);
       const { from } = yield* agent({ name: "parent" });
-      const refused = yield* rejected(create({ role: "pinned", from, effort: "high" }));
-      expect(refused.error.message).toContain(
-        'Role "pinned" does not let an agent override effort',
+      const toClaude = { harness: "claude", model: "claude-opus-5-5" } as const;
+      const effort = yield* rejected(create({ role: "pinned", from, ...toClaude }));
+      expect(effort.error.message).toBe(
+        'The claude harness takes effort low, medium, high, xhigh, or max, not "minimal" (role "pinned"\'s effort).',
       );
-      // general lists every field.
-      expect(yield* create({ from, effort: "high" })).toMatchObject({ effort: "high" });
+      const launch = yield* rejected(create({ role: "short", from, ...toClaude }));
+      expect(launch.error.message).toContain('Role "short" does not fit the claude harness.');
+      expect(yield* create({ role: "pinned", from, ...toClaude, effort: "medium" })).toMatchObject({
+        ...toClaude,
+        effort: "medium",
+      });
     }),
   );
 

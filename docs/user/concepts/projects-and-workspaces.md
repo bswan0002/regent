@@ -29,7 +29,7 @@ A Thread gets one of two workspaces:
 - **Shared**. Its [parent](../reference/glossary.md#parent)'s workspace, or the project's directory, where each sees the other's changes at once. It stays there if its parent changes.
 - **Isolated**. A new workspace on its own branch, so its edits can't collide. The branch is the Thread's name, unless `--branch` names another, including one that already exists.
 
-The Thread's role chooses. `--isolation` on `regent create` overrides it, as far as the role allows an agent to. The built-in `general` role shares.
+The Thread's role chooses. `--isolation` on `regent create` overrides it. The built-in `general` role shares.
 
 The project's [workspace provider](../reference/glossary.md#workspace-provider) decides how an isolated workspace is made. Set it with `workspace_provider` in the project file, or in a repo's `.regent.toml`:
 

@@ -52,18 +52,6 @@ export const GENERAL_ROLE = "general";
 export const Isolation = Schema.Literals(["shared", "isolated"]);
 export type Isolation = typeof Isolation.Type;
 
-/** The fields a role may let an agent's create override (`overridable`). */
-const OVERRIDABLE_FIELDS = [
-  "harness",
-  "model",
-  "effort",
-  "permission_mode",
-  "isolation",
-  "layout",
-  "attach",
-] as const;
-export type OverridableField = (typeof OVERRIDABLE_FIELDS)[number];
-
 /** A role's default parent: the Thread that creates, or none. Its own words, never Thread names. */
 const DefaultParent = Schema.Literals(["creator", "none"]);
 type DefaultParent = typeof DefaultParent.Type;
@@ -82,15 +70,14 @@ const RoleFile = Schema.Struct({
   layout: Schema.optionalKey(Config.LayoutValue),
   /** Standing instructions, sent as a `<regent-role>` block (the registry's `roleInstructions`). */
   instructions: Schema.optionalKey(Schema.String),
-  overridable: Schema.optionalKey(Schema.Array(Schema.Literals(OVERRIDABLE_FIELDS))),
   /**
    * Who receives a create's Reply when the create does not say (#771): any of parent, creator,
-   * and human, or none. A create's own `reply` beats it, whatever `overridable` lists.
+   * and human, or none. A create's own `reply` beats it.
    */
   reply: Schema.optionalKey(Schema.Array(ReplyTo)),
   /**
    * The new Thread's parent when the create names none (#852). Defaults to creator. A create's own
-   * `parent`, a Thread or null, beats it, whatever `overridable` lists.
+   * `parent`, a Thread or null, beats it.
    */
   parent: Schema.optionalKey(DefaultParent),
   /** Whether a create opens the new Thread's TUI through its layout (#830). Defaults to false. */
@@ -188,16 +175,6 @@ export interface RoleOverrides {
   readonly attach?: boolean | undefined;
 }
 
-const OVERRIDE_FIELD: Record<keyof RoleOverrides, OverridableField> = {
-  harness: "harness",
-  model: "model",
-  effort: "effort",
-  permissionMode: "permission_mode",
-  isolation: "isolation",
-  layout: "layout",
-  attach: "attach",
-};
-
 export interface RoleContext {
   readonly configDir: string;
   /** The project the Thread is created in, or undefined to list global roles only. */
@@ -209,8 +186,6 @@ const GENERAL: RoleFile = {
   description:
     "The creator's harness, model, effort, and permission mode in its own project, else the project's, in a shared workspace. The default role.",
   isolation: "shared",
-  // Everything; the permission cap still refuses a broader mode.
-  overridable: [...OVERRIDABLE_FIELDS],
 };
 
 interface Layer {
@@ -257,13 +232,6 @@ const retiredBorn = (fields: unknown): { key: string; problem: string } | undefi
   if (fields === null || typeof fields !== "object") return undefined;
   if (Object.hasOwn(fields, "born")) {
     return { key: "born", problem: `\`born\` was removed. ${BORN_RETIRED} Delete the key.` };
-  }
-  const overridable = (fields as { readonly overridable?: unknown }).overridable;
-  if (Array.isArray(overridable) && overridable.includes("born")) {
-    return {
-      key: "overridable",
-      problem: `lists "born", which was removed. ${BORN_RETIRED} Take it out of the list.`,
-    };
   }
   return undefined;
 };
@@ -468,16 +436,15 @@ const roleRefusal = (problem: RoleProblem) =>
 
 /**
  * The role `name` resolved for a new Thread created by `creator` with `overrides`, or why it
- * cannot be: an unknown or disabled role, an override the role does not allow an agent, or a
- * mode broader than a hook's cap. The user's overrides (`overridesBy: "human"`) are not
- * subject to the role's `overridable` list. Only a hook is capped (ADR-0020).
+ * cannot be: an unknown or disabled role, a setting its harness does not take, or a mode broader
+ * than a hook's cap. Only a hook is capped (ADR-0020). A field `overrides` leaves out keeps the
+ * role's value, even when they name another harness.
  */
 export const resolveRole = (
   context: RoleContext & {
     readonly name: string;
     readonly creator: RoleCreator;
     readonly overrides: RoleOverrides;
-    readonly overridesBy: "human" | "agent";
   },
 ): { readonly role: ResolvedRole } | { readonly refused: string } => {
   const { name, creator, overrides, harnesses } = context;
@@ -492,19 +459,6 @@ export const resolveRole = (
   if ("problem" in loaded) return { refused: roleRefusal(loaded as RoleProblem) };
   const merged = loaded;
   const value = <A>(field: RoleField) => merged[field]?.value as A | undefined;
-
-  if (context.overridesBy === "agent") {
-    const allowed = new Set(value<ReadonlyArray<OverridableField>>("overridable") ?? []);
-    const refused = (Object.keys(overrides) as Array<keyof RoleOverrides>)
-      .filter((key) => overrides[key] !== undefined)
-      .map((key) => OVERRIDE_FIELD[key])
-      .filter((field) => !allowed.has(field));
-    if (refused.length > 0) {
-      return {
-        refused: `Role "${name}" does not let an agent override ${refused.join(", ")}. It allows: ${allowed.size === 0 ? "nothing" : [...allowed].join(", ")}.`,
-      };
-    }
-  }
 
   const fromCreator = creator === "human" || !("harness" in creator) ? undefined : creator;
   const harness =

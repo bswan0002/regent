@@ -38,8 +38,8 @@ const childProcess = (fixture: CreateFixture, name: string) =>
   });
 
 const ROLES = {
-  reviewer: 'description = "Reviews."\noverridable = ["model"]\n',
-  scout: 'description = "Scouts."\noverridable = ["model"]\n',
+  reviewer: 'description = "Reviews."\n',
+  scout: 'description = "Scouts."\n',
 };
 
 describe("a create with several targets", () => {
@@ -86,6 +86,42 @@ describe("a create with several targets", () => {
       expect(tasks[2]).toMatch(/Review the lexer\.$/);
       const open = yield* fixture.regent.requests();
       expect(open.map((request) => request.id)).toEqual(requestIds);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("merges a target's overrides over the call's, field by field, over the role's", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({
+        roles: {
+          advisor: 'harness = "pi"\nmodel = "m"\neffort = "low"\nattach = true\n',
+        },
+      });
+      const parent = yield* piParent(fixture);
+      const reply = yield* parent.link.create({
+        role: "advisor",
+        attach: false,
+        overrides: { harness: "claude", model: "claude-opus-5-5", effort: "medium" },
+        targets: [
+          { task: "One." },
+          { task: "Two.", overrides: { effort: "high" } },
+          { task: "Three.", attach: true, overrides: { model: "claude-sonnet-5-5" } },
+        ],
+      });
+      expect(reply.isError, reply.text).toBe(false);
+      const opus = { harness: "claude", model: "claude-opus-5-5" };
+      expect(yield* fixture.regent.show("advisor-1")).toMatchObject({
+        ...opus,
+        effort: "medium",
+        attach: null,
+      });
+      expect(yield* fixture.regent.show("advisor-2")).toMatchObject({
+        ...opus,
+        effort: "high",
+        attach: null,
+      });
+      const third = yield* fixture.regent.show("advisor-3");
+      expect(third).toMatchObject({ model: "claude-sonnet-5-5", effort: "medium" });
+      expect(third.attach).not.toBeNull();
     }).pipe(Effect.scoped),
   );
 
@@ -172,8 +208,8 @@ describe("a create with several targets", () => {
           text: 'targets[1]: No role named "nobody"',
         },
         {
-          target: { role: "reviewer", overrides: { harness: "claude" } },
-          text: 'targets[1]: Role "reviewer" does not let an agent override harness. It allows: model.',
+          target: { role: "reviewer", overrides: { harness: "claude", effort: "off" } },
+          text: 'targets[1]: The claude harness takes effort low, medium, high, xhigh, or max, not "off".',
         },
         {
           target: { tsk: "Typo." },

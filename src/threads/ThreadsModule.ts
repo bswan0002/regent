@@ -1304,7 +1304,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
     /** Sent from an agent's shell that cannot show its Thread (#773): its creator is recorded so. */
     readonly unidentifiedAgent: true | undefined;
     readonly overrides: RoleOverrides;
-    readonly overridesBy: "human" | "agent";
     readonly parent: ThreadRow | undefined;
     /** Names this command gives other new Threads, which a default name must skip. */
     readonly reserved?: ReadonlySet<string>;
@@ -1336,7 +1335,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       name: input.roleName,
       creator,
       overrides: input.overrides,
-      overridesBy: input.overridesBy,
     });
     if ("refused" in resolved) return yield* reject(resolved.refused);
     const { role } = resolved;
@@ -1933,7 +1931,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                     isolation: target.isolation,
                     attach: target.attach,
                   },
-                  overridesBy: caller === undefined ? "human" : "agent",
                   parent,
                   reserved,
                 });

@@ -483,24 +483,62 @@ describe("Create refusals", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("refuses an override the role does not allow, naming what it allows", () =>
+  it.effect("takes every override an agent gives, over a role that sets each field", () =>
     Effect.gen(function* () {
       const fixture = yield* setupCreate({
-        roles: { reviewer: 'description = "Reviews."\noverridable = ["model"]\n' },
+        git: true,
+        roles: {
+          advisor: [
+            'description = "Advises."',
+            'harness = "pi"',
+            'model = "openai-codex/gpt-6.3-astra"',
+            'effort = "minimal"',
+            'permission_mode = "manual"',
+            'isolation = "shared"',
+            'layout = "tab"',
+            "attach = true",
+            "reply = []",
+            'instructions = "Advise only."',
+            "",
+          ].join("\n"),
+        },
       });
       const parent = yield* piParent(fixture);
-      const refused = yield* parent.link.create({
-        task: "Review.",
-        role: "reviewer",
-        overrides: { harness: "claude" },
+      const created = yield* parent.link.create({
+        task: "Think it through.",
+        role: "advisor",
+        isolation: "isolated",
+        attach: false,
+        overrides: {
+          harness: "claude",
+          model: "claude-opus-5-5",
+          effort: "medium",
+          permission_mode: "plan",
+          layout: "float",
+        },
       });
-      expect(refused).toEqual({
-        isError: true,
-        text: 'Role "reviewer" does not let an agent override harness. It allows: model.',
+      expect(created.isError, created.text).toBe(false);
+      expect(created.text).not.toMatch(/^attach: /m);
+      const child = yield* fixture.regent.show("advisor-1");
+      expect(child).toMatchObject({
+        role: "advisor",
+        parent: parent.thread.id,
+        harness: "claude",
+        model: "claude-opus-5-5",
+        effort: "medium",
+        permissionMode: "plan",
+        layout: "float",
+        attach: null,
+        workspace: { branch: "advisor-1", state: "ready" },
       });
-      const roles = yield* parent.link.roles;
-      expect(roles.text).toContain("- reviewer: Reviews.");
-      expect(roles.text).toContain("overridable: model");
+      // Headless, with the role's own instructions and `reply = []`.
+      yield* fixture.world.drain();
+      const process = yield* fixture.world.processOf(fixture.world.claude, child.id);
+      expect(process.spec).toMatchObject({ model: "claude-opus-5-5", effort: "medium" });
+      expect(process.prompts[0]).toContain("Advise only.");
+      expect(process.prompts[0]).toContain("Think it through.");
+      const requestId = /^request_id: (.+)$/m.exec(created.text)![1]!;
+      expect((yield* fixture.regent.request(requestId)).recipients).toEqual([]);
     }).pipe(Effect.scoped),
   );
 
@@ -520,7 +558,7 @@ describe("Create refusals", () => {
             'reply = ["parent", "human"]',
             'instructions = "Secret child text."',
             'launch = { env = { TOKEN = "s3cret" } }',
-            'overridable = ["model", "effort"]',
+            "attach = true",
             "[hooks]",
             'post-settle = ["true"]',
             'post-create = { a = ["true"], b = ["true"] }',
@@ -531,14 +569,12 @@ describe("Create refusals", () => {
       });
       const parent = yield* piParent(fixture);
       const lines = (yield* parent.link.roles).text.split("\n");
+      expect(lines).toContain("- plain: Plain. harness yours, isolation shared.");
       expect(lines).toContain(
-        "- plain: Plain. harness yours, isolation shared, overridable: nothing.",
+        "- full: Does it all. harness pi, model big, effort high, permission_mode acceptEdits, isolation isolated, layout split, reply [parent, human], attach true, launch [env], hooks [post-create, post-settle].",
       );
       expect(lines).toContain(
-        "- full: Does it all. harness pi, model big, effort high, permission_mode acceptEdits, isolation isolated, layout split, reply [parent, human], launch [env], hooks [post-create, post-settle], overridable: model, effort.",
-      );
-      expect(lines).toContain(
-        "- silent: Replies to nobody. harness yours, isolation shared, reply nobody, overridable: nothing.",
+        "- silent: Replies to nobody. harness yours, isolation shared, reply nobody.",
       );
       expect(lines.join("\n")).not.toMatch(/Secret child text|s3cret/);
     }).pipe(Effect.scoped),

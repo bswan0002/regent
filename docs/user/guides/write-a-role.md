@@ -10,9 +10,9 @@ A global role is one file in the `roles` directory of Regent's config directory.
 description = "Reviews a change and reports problems. Edits nothing."
 harness = "claude"
 model = "opus"
+effort = "high"
 permission_mode = "manual"
 isolation = "shared"
-overridable = ["model"]
 instructions = """
 Review the change you are given. Read the code and run the tests, but don't edit files.
 Reply with a list of problems, most severe first, each with its file and line.
@@ -24,14 +24,14 @@ The file name is the role's name. The fields in this example do the following:
 
 - `permission_mode = "manual"` makes the reviewer ask for an [approval](../reference/glossary.md#approval) before it edits a file or runs a command.
 - `isolation = "shared"` runs it in its [parent](../reference/glossary.md#parent)'s workspace, so it sees the change it reviews.
-- `overridable = ["model"]` lets an agent that [creates](../reference/glossary.md#create) a Thread from it pick a cheaper or stronger model. It can't change anything else.
+- `model` and `effort` are defaults. You, or an agent that [creates](../reference/glossary.md#create) a Thread from it, can pick others for one Thread.
 - `instructions` reach the Thread with its first prompt, whether that is a [Message](../reference/glossary.md#message) or one you type in its TUI.
 
 [Config files](../reference/config.md#roles-name-toml) gives what each field falls back to when you leave it out.
 
 ## 2. Pass your harness's own settings
 
-Regent passes `model` to the [harness](../reference/glossary.md#harness) unchanged. Write it as your harness takes it, with any provider prefix your setup uses. Set how hard the model reasons with `effort`, in the harness's own words, such as `effort = "high"`. Put every other harness setting in a `[launch]` table, shaped like this:
+Regent passes `model` to the [harness](../reference/glossary.md#harness) unchanged. Write it as your harness takes it, with any provider prefix your setup uses. Set how hard the model reasons with `effort`, in the harness's own words. Put every other harness setting in a `[launch]` table, shaped like this:
 
 ```toml
 [launch]
@@ -72,10 +72,10 @@ general (default): The creator's harness, model, effort, and permission mode in 
 reviewer: Reviews a change and reports problems. Edits nothing.
   harness          claude                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
   model            opus                                                                                        global (/Users/you/.config/regent/roles/reviewer.toml)
+  effort           high                                                                                        global (/Users/you/.config/regent/roles/reviewer.toml)
   permission_mode  manual                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
   isolation        shared                                                                                      global (/Users/you/.config/regent/roles/reviewer.toml)
   instructions     "Review the change you are given. Read the code and run the tests, but don't edit files."…  global (/Users/you/.config/regent/roles/reviewer.toml)
-  overridable      ["model"]                                                                                   global (/Users/you/.config/regent/roles/reviewer.toml)
   layout           (the project's)                                                                             -
 ```
 
@@ -105,7 +105,7 @@ In that project, `regent roles` now shows `model  sonnet  project (…)`. The ot
 
 ```sh
 regent create --role reviewer "Review the changes on branch fix-login against main"
-regent create --role reviewer --model sonnet "Review the last three commits"
+regent create --role reviewer --model sonnet --effort medium "Review the last three commits"
 ```
 
-Your flags override any field. To make creates that name no role start from this one, set `default_role = "reviewer"` in the project's file.
+Your flags override the role's fields, and an agent's create can override the same ones. To make creates that name no role start from this one, set `default_role = "reviewer"` in the project's file.

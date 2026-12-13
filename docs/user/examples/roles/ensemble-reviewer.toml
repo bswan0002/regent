@@ -1,6 +1,5 @@
 description = "Reviews a pull request on the harness and model it is given, as one of several reviewers."
 isolation = "shared"
-overridable = ["harness", "model"]
 instructions = """
 Review the pull request you are given. Read the diff and the code it touches, but don't edit files.
 Other reviewers share your workspace, so don't run anything that writes to it.

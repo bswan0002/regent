@@ -361,16 +361,16 @@ const targetFields = {
   summary: Schema.optionalKey(Schema.String),
   role: Schema.optionalKey(Schema.String),
   isolation: Schema.optionalKey(Isolation),
-  /** Role fields to override: an agent only those its role's `overridable` lists. */
+  /** Role fields to override; one left out keeps the role's. */
   overrides: Schema.optionalKey(CreateOverrides),
   /**
-   * Who receives the child's Reply (#771), possibly nobody: beats the role's `reply`, whatever its
-   * `overridable` lists. Absent: the role's, else the parent, else the human.
+   * Who receives the child's Reply (#771), possibly nobody: beats the role's `reply`.
+   * Absent: the role's, else the parent, else the human.
    */
   reply: Schema.optionalKey(Schema.Array(ReplyTo)),
   /**
    * Whether the creator opens the Thread's TUI next (#830): true sets, false clears, the role's
-   * `attach`. An agent may change it only where its role's `overridable` lists `attach`.
+   * `attach`.
    */
   attach: Schema.optionalKey(Schema.Boolean),
 };
@@ -535,7 +535,7 @@ const parseTarget = (
   );
   if (unknown.length > 0) {
     return {
-      problem: `${where} cannot override ${unknown.join(", ")}. Overridable fields: ${OVERRIDE_KEYS.join(", ")} (if the role allows them).`,
+      problem: `${where} cannot override ${unknown.join(", ")}. It may override ${OVERRIDE_KEYS.join(", ")}.`,
     };
   }
   return {
