@@ -239,11 +239,20 @@ export const transcriptFacts = (path: string, endingPromptId?: string): Transcri
   };
 };
 
+/** Claude truncates long project keys at 200 UTF-16 units and appends the
+ * base-36 magnitude of the original path's signed 32-bit string hash. */
+const projectKey = (cwd: string) => {
+  const key = cwd.replace(/[^A-Za-z0-9]/g, "-");
+  if (key.length <= 200) return key;
+  let hash = 0;
+  for (let i = 0; i < cwd.length; i++) hash = (Math.imul(hash, 31) + cwd.charCodeAt(i)) | 0;
+  return key.slice(0, 200) + "-" + Math.abs(hash).toString(36);
+};
+
 /**
- * Where Claude Code keeps a session's transcript: `<config>/projects/<cwd, non-alphanumerics as
- * "-">/<session>.jsonl`, with the config directory from `CLAUDE_CONFIG_DIR` (t3code
- * `claudeTranscriptState`, `ClaudeAdapterV2.ts:15529-15564`). Claude runs in `cwd`, so a relative
- * `CLAUDE_CONFIG_DIR` resolves there, not against the Daemon's own cwd (#746).
+ * Claude writes to `<config>/projects/<projectKey>/<session>.jsonl` (t3code's `claudeTranscriptState`,
+ * `ClaudeAdapterV2.ts:15529-15564`). Claude runs in `cwd`, so a relative `CLAUDE_CONFIG_DIR`
+ * resolves against that directory (#746).
  */
 export const claudeTranscriptPath = (
   env: Readonly<Record<string, string>>,
@@ -254,7 +263,7 @@ export const claudeTranscriptPath = (
     cwd,
     env["CLAUDE_CONFIG_DIR"] ?? NodePath.join(NodeOS.homedir(), ".claude"),
     "projects",
-    cwd.replace(/[^A-Za-z0-9]/g, "-"),
+    projectKey(cwd),
     `${sessionId}.jsonl`,
   );
 

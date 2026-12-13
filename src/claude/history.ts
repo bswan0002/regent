@@ -12,9 +12,44 @@ import {
   type Row,
 } from "../harness/historyPage.ts";
 import { jsonlPage } from "../harness/jsonlHistory.ts";
-import { type claudeTranscriptPath, isClaudePrompt, queuedCommandPrompt } from "./transcript.ts";
+import { type claudeTranscriptPath, isClaudePrompt } from "./transcript.ts";
 
 const delivered = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-/i.test(id);
+
+// Preserve each visible block's original index for pairing with Driver activity.
+const visibleBlocks = (content: unknown, hidden: unknown) => {
+  if (!Array.isArray(content) || !Array.isArray(hidden)) return content;
+  const ids = new Set<unknown>(hidden);
+  return content.map((part: unknown) => {
+    const block = record(part);
+    return block?.type === "tool_use" && ids.has(block.id) ? null : part;
+  });
+};
+
+// A channel push and an SDK prompt (Regent supplies a UUIDv5) already have a
+// Message. A steer can arrive as an attachment bearing the original source_uuid.
+const humanText = (row: Row, id: string, message: Row | undefined) => {
+  if (delivered(id) || row.promptSource === "sdk") return undefined;
+  const queued = row.type === "attachment" ? record(row.attachment) : undefined;
+  if (queued?.type === "queued_command") {
+    if (
+      queued.isMeta ||
+      queued.forwardedIntent != null ||
+      record(queued.origin)?.kind !== "human" ||
+      delivered(idOf(queued.source_uuid) ?? "")
+    )
+      return undefined;
+    return contentText(queued.prompt);
+  }
+  if (
+    !isClaudePrompt(row) ||
+    message?.role !== "user" ||
+    (row.origin != null && record(row.origin)?.kind !== "human") ||
+    (row.turnOrigin !== undefined && row.turnOrigin !== "human")
+  )
+    return undefined;
+  return contentText(message.content);
+};
 
 const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
   const at = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN;
@@ -22,27 +57,21 @@ const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
   const base = { id, at, ...(turnId === undefined ? {} : { turnId }) };
   if (row.type === "system" && row.subtype === "compact_boundary")
     return [{ ...base, ...compacted }];
-  if (row.isMeta === true || row.isCompactSummary === true) return [];
+  if (row.isMeta || row.isCompactSummary || row.isVisibleInTranscriptOnly) return [];
   const message = record(row.message);
   if (row.type === "assistant" && message?.role === "assistant") {
-    return assistantItems(base, message.content, "tool_use");
+    const content = visibleBlocks(message.content, row.hostHiddenToolUseIds);
+    if (
+      row.closesQuietTurn === true &&
+      Array.isArray(content) &&
+      content.length === 1 &&
+      contentText(content) === "No response requested."
+    )
+      return [];
+    return assistantItems(base, content, "tool_use");
   }
-  // A channel push and an SDK prompt (Regent supplies a UUIDv5) already have a Message.
-  const queued = queuedCommandPrompt(row);
-  if (queued !== undefined) {
-    const origin = record(record(row.attachment)?.origin);
-    if (origin?.kind !== "human") return [];
-    return [{ ...base, kind: "user", text: promptText(queued) }];
-  }
-  if (
-    !isClaudePrompt(row) ||
-    message?.role !== "user" ||
-    delivered(id) ||
-    row.promptSource === "sdk" ||
-    (row.turnOrigin !== undefined && row.turnOrigin !== "human")
-  )
-    return [];
-  const text = contentText(message.content);
+  const text = humanText(row, id, message);
+  if (!text) return [];
   if (/^<(?:agent-message|task-notification|system-reminder|local-command-)/.test(text.trimStart()))
     return [];
   if (text.startsWith("[Request interrupted by user"))
@@ -64,17 +93,25 @@ export const readHistory = (
   return jsonlPage(transcriptPath(env, spec.cwd, spec.sessionRef), before, {
     entry: (row) => {
       const id = idOf(row.uuid);
-      if (!id || row.isSidechain === true || row.parent_tool_use_id != null) return undefined;
+      if (!id) return undefined;
       // Metadata rows (last-prompt, file snapshots) do not select a conversation branch.
       if (!("parentUuid" in row) && row.type !== "user" && row.type !== "assistant")
         return undefined;
       if (row.sessionId !== spec.sessionRef) throw new Error("Wrong session");
       const parent = idOf(row.parentUuid) ?? idOf(row.logicalParentUuid);
-      return {
-        id,
-        ...(parent !== undefined ? { parent } : row.parentUuid === null ? { parent: null } : {}),
-        items: items(row, id),
-      };
+      // The SDK's getSessionMessages excludes these rows from the main leaves.
+      // A later turn can still point through one of them to its previous turn.
+      if (
+        row.isSidechain ||
+        row.teamName ||
+        row.parent_tool_use_id != null ||
+        row.type === "progress" ||
+        (row.type === "attachment" && record(row.attachment)?.type === "fork_briefing")
+      ) {
+        return { id, parent: parent ?? null, ancestorOnly: true, items: [] };
+      }
+      if (!parent && row.type !== "user" && row.type !== "assistant") return undefined;
+      return { id, parent: parent ?? null, items: items(row, id) };
     },
   });
 };

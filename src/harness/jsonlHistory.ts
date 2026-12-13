@@ -10,6 +10,8 @@ interface Entry {
   readonly id: string;
   /** Null ends a linked session. A flat log omits this field. */
   readonly parent?: string | null;
+  /** A link on an existing branch that cannot select a branch itself. */
+  readonly ancestorOnly?: boolean;
   readonly items: ReadonlyArray<NativeHistoryItem>;
 }
 
@@ -62,7 +64,10 @@ export const jsonlPage = async (
       const row = parse(bytes.toString("utf8", pos, end));
       if (row === undefined && end > pos) page.warn();
       const entry = row === undefined ? undefined : transcript.entry(row, start + pos);
-      if (entry !== undefined && (parent === undefined || parent === fingerprint(entry.id))) {
+      if (
+        entry !== undefined &&
+        (parent === undefined ? !entry.ancestorOnly : parent === fingerprint(entry.id))
+      ) {
         if (!page.take(entry.items)) break;
         if (entry.parent === null) return page.done();
         parent = entry.parent === undefined ? undefined : fingerprint(entry.parent);
