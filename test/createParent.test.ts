@@ -6,6 +6,7 @@
  * and through the CLI, in-process, from a Claude agent's shell.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Makes the other project a real git repo.
+import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -22,7 +23,7 @@ import {
 const BETA_MODEL = "openai-codex/gpt-6.2-beta";
 
 /** beta: a second project, with its own default role, model, and permission mode. */
-const BETA = `default_role = "implementor"\n[defaults]\nharness = "pi"\nmodel = "${BETA_MODEL}"\npermission_mode = "manual"\n[roles.implementor]\ndescription = "Implements."\noverridable = ["isolation"]\n`;
+const BETA = `default_role = "implementor"\n[defaults]\nharness = "pi"\nmodel = "${BETA_MODEL}"\npermission_mode = "manual"\n[roles.implementor]\ndescription = "Implements."\n`;
 
 /** Field `key` of a tool reply's `key: value` lines, every one. */
 const fields = (text: string, key: string) =>
@@ -421,8 +422,7 @@ describe("a create's Reply recipients (#771)", () => {
   it.effect("a role's reply applies when the call sets none, and the call's own beats it", () =>
     Effect.gen(function* () {
       const fixture = yield* setupCreate({
-        project:
-          '[roles.reviewer]\ndescription = "Reviews."\noverridable = []\nreply = ["human"]\n',
+        project: '[roles.reviewer]\ndescription = "Reviews."\nreply = ["human"]\n',
       });
       const impl = yield* agent(fixture, "alpha", "impl");
       const byRole = yield* impl.link.create({ task: "Review.", role: "reviewer" });
@@ -430,7 +430,6 @@ describe("a create's Reply recipients (#771)", () => {
       expect((yield* fixture.regent.request(field(byRole.text, "request_id")!)).recipients).toEqual(
         ["human"],
       );
-      // overridable = [] does not keep a call from setting its own reply.
       const byCall = yield* impl.link.create({
         task: "Review again.",
         role: "reviewer",
@@ -990,6 +989,64 @@ describe("a batch's workspace branches, claimed per project (#777)", () => {
           branch: "review",
         });
       }
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("an agent's overrides from its shell", () => {
+  it.effect("beat a role's fields, as flags and in a --targets file", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({
+        git: true,
+        roles: {
+          advisor:
+            'harness = "pi"\nmodel = "openai-codex/gpt-6.3-astra"\neffort = "low"\npermission_mode = "manual"\nattach = true\n',
+        },
+      });
+      const { thread, cli, env } = yield* agentShell(fixture);
+      const at = { env, cwd: fixture.alpha };
+      const flags = ["--harness", "claude", "--model", "claude-opus-5-5", "--effort", "medium"];
+      const run = yield* cli.run(
+        ["create", "--role", "advisor", ...flags, "--permission-mode", "plan"].concat([
+          "--isolation",
+          "isolated",
+          "--no-attach",
+          "Think.",
+          "--json",
+        ]),
+        at,
+      );
+      expect(run.stderr).toBe("");
+      expect(JSON.parse(run.stdout)).toMatchObject({
+        thread: {
+          parent: thread.id,
+          role: "advisor",
+          harness: "claude",
+          model: "claude-opus-5-5",
+          effort: "medium",
+          permissionMode: "plan",
+          attach: null,
+        },
+        workspace: { isolation: "isolated" },
+      });
+
+      const targets = NodePath.join(fixture.alpha, "targets.json");
+      NodeFS.writeFileSync(
+        targets,
+        JSON.stringify([{ task: "One." }, { task: "Two.", overrides: { effort: "high" } }]),
+      );
+      const batch = yield* cli.run(
+        ["create", "--role", "advisor", ...flags, "--no-attach", "--targets", targets, "--json"],
+        at,
+      );
+      expect(batch.stderr).toBe("");
+      const opus = { harness: "claude", model: "claude-opus-5-5", permissionMode: "manual" };
+      expect(JSON.parse(batch.stdout)).toMatchObject({
+        children: [
+          { thread: { ...opus, effort: "medium" } },
+          { thread: { ...opus, effort: "high" } },
+        ],
+      });
     }).pipe(Effect.scoped),
   );
 });

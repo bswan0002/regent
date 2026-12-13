@@ -169,7 +169,7 @@ const TARGET_PROPERTIES = {
   overrides: {
     type: "object",
     description:
-      "Role fields to change, only those the role lets you override (regent_roles lists them).",
+      'Role fields to change for this child, whatever its role; one you leave out keeps the role\'s value. Give effort apart from the model, such as {"harness": "claude", "model": "claude-opus-5-5", "effort": "medium"}. With a harness other than the role\'s, give model and effort too, since the role\'s are in its harness\'s words; its launch settings still apply.',
     properties: {
       harness: { type: "string" },
       model: { type: "string" },
@@ -396,7 +396,7 @@ export const agentTools = (subagentTool: string | undefined): ReadonlyArray<Agen
     name: ROLES_TOOL,
     label: "regent roles",
     description:
-      "List the roles regent_create can start a child from: each one's description, harness, isolation, and whatever else it sets (model, effort, permission_mode, layout, reply, attach, its launch keys, the events it hooks), the fields you may override, and which is the default.",
+      "List the roles regent_create can start a child from: each one's description, harness, isolation, and whatever else it sets (model, effort, permission_mode, layout, reply, attach, its launch keys, the events it hooks), and which is the default. regent_create can override harness, model, effort, permission_mode, layout, isolation, and attach on any of them.",
     promptSnippet: "List the roles a child can start from",
     inputSchema: EMPTY_INPUT_SCHEMA,
     readOnly: true,
@@ -857,7 +857,6 @@ export const make = (options: AgentLinkOptions): AgentLink => {
           const description = field(role, "description");
           const harness = field(role, "harness") ?? "yours";
           const isolation = field(role, "isolation") ?? "shared";
-          const overridable = field(role, "overridable");
           const ifSet = (key: string, show: (value: unknown) => string = String) => {
             const value = field(role, key);
             return value === undefined ? [] : [`${key} ${show(value)}`];
@@ -877,11 +876,12 @@ export const make = (options: AgentLinkOptions): AgentLink => {
               Array.isArray(value) && value.length === 0 ? "nobody" : bracketed(value),
             ),
             ...ifSet("parent"),
+            ...ifSet("attach"),
             // Its keys only: `launch.env` values may be secrets.
             ...ifSet("launch", (value) => bracketed(Object.keys(value as object))),
             ...(role.hookEvents === undefined ? [] : [`hooks ${bracketed(role.hookEvents)}`]),
           ];
-          return `- ${role.name}${role.default ? " (default)" : ""}: ${typeof description === "string" ? description : "no description"} ${settings.join(", ")}, overridable: ${!Array.isArray(overridable) || overridable.length === 0 ? "nothing" : overridable.join(", ")}.`;
+          return `- ${role.name}${role.default ? " (default)" : ""}: ${typeof description === "string" ? description : "no description"} ${settings.join(", ")}.`;
         }),
         ...list.problems.map(
           (problem) => `- ${problem.role}: disabled (${problem.file}: ${problem.problem})`,

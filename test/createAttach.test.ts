@@ -124,8 +124,7 @@ describe("a create that attaches", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach({
-          projectToml:
-            '[roles.advisor]\ndescription = "Advises."\nattach = true\nreply = []\noverridable = []\n',
+          projectToml: '[roles.advisor]\ndescription = "Advises."\nattach = true\nreply = []\n',
         });
         const { world, idleThread } = fixture;
         const { thread: lead, process } = yield* idleThread;

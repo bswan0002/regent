@@ -292,7 +292,7 @@ describe("a Thread outside any project as parent", () => {
   it.effect("its child has no project and shares its directory; isolated is refused", () =>
     Effect.gen(function* () {
       const { fixture, outside } = yield* setup({
-        roles: { apart: `isolation = "isolated"\noverridable = ["isolation"]\n` },
+        roles: { apart: `isolation = "isolated"\n` },
       });
       const scratch = outside("scratch");
       const lead = yield* agent(fixture, { where: { cwd: scratch }, name: "lead", overrides: PI });

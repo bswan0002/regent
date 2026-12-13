@@ -17,15 +17,14 @@ Each field is optional:
 | `layout`          | The command that places the Thread's TUI in Rex when you [attach](../reference/glossary.md#attach) it                              |
 | `instructions`    | Standing instructions the Thread gets with its first prompt, typed or a [Message](../reference/glossary.md#message)                |
 | `attach`          | Whether a new Thread opens straight in its TUI                                                                                     |
-| `overridable`     | Which of these fields an agent may change when it [creates](../reference/glossary.md#create) a Thread with this role               |
 | `parent`          | Whether an agent becomes its new Thread's parent                                                                                   |
-| `reply`           | Who gets a child's [Reply](../reference/glossary.md#reply) when the create doesn't say                                             |
+| `reply`           | Who gets a child's [Reply](../reference/glossary.md#reply) when the [create](../reference/glossary.md#create) doesn't say          |
 | `[launch]`        | Extra arguments and environment for the harness itself                                                                             |
 | `[hooks]`         | [Hooks](../reference/glossary.md#hook) that run only for Threads started from this role                                            |
 
 When a role leaves out the harness, model, effort, or permission mode, the new Thread usually takes the creating Thread's. Then come the [project](../reference/glossary.md#project)'s defaults, then Regent's and the harness's own.
 
-Flags on `regent create` override these fields. An agent may always set `parent` and `reply`, and otherwise only fields listed as `overridable`. You may change any.
+These are defaults. A create can override all but the description, instructions, `[launch]`, and `[hooks]`, whether you or an agent runs it. A role's model and effort suit its own harness, so give both when you change the harness.
 
 ## The built-in role is `general`
 

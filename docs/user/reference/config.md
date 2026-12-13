@@ -265,11 +265,10 @@ The file name is the role's name. [Write a role](../guides/write-a-role.md) buil
 | `attach`          | `false`                                                              | Whether a new Thread opens straight in its TUI, as `regent create --attach` does                                                                                                                                                     |
 | `layout`          | the project's                                                        | The [layout](#layouts) that opens the Thread's TUI, or a [named layout](#named-layouts). An agent's override must be a script path or a name                                                                                         |
 | `instructions`    | none                                                                 | Standing instructions, sent with the Thread's first prompt, a Message or one you type                                                                                                                                                |
-| `overridable`     | nothing                                                              | Which of `harness`, `model`, `effort`, `permission_mode`, `isolation`, `layout`, and `attach` an agent may change when it creates a Thread                                                                                           |
 | `parent`          | `creator`                                                            | The parent of a Thread an agent creates from the role without naming one: `creator`, the agent itself, or `none`. With `none`, stopping or archiving the agent leaves the Thread alone. A Thread you create has no parent either way |
 | `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the create doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                                                                                                               |
 
-The `[launch]` table passes extra settings to the harness:
+The `[launch]` table passes extra settings to the harness. A create that changes the role's harness passes them to the new one as they are, so keep a flag that only one harness takes in a role you don't switch:
 
 | Key    | Default | What it sets                                                                                                                                                                         |
 | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -280,7 +279,9 @@ A Thread reads `env` and `instructions` from its role as you last saved it, so a
 
 A `[hooks]` table adds [hooks](#hooks) for Threads started from this role.
 
-The built-in `general` role sets `isolation = "shared"` and lets an agent override every field. A global `general.toml` replaces it.
+The built-in `general` role sets `isolation = "shared"`. A global `general.toml` replaces it.
+
+A create may override `harness`, `model`, `effort`, `permission_mode`, `isolation`, `layout`, and `attach` on any role, whether you or an agent runs it. Roles had an `overridable` key that limited an agent's create. Delete it before you upgrade: Regent now disables a role that sets it, as for any unknown key.
 
 ## Layouts
 
