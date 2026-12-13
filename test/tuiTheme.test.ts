@@ -6,7 +6,7 @@ import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Reads the TUI's own source files.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
-import { theme } from "../src/tui/theme.ts";
+import { defaultTheme } from "../src/tui/theme.ts";
 
 const TUI = NodePath.join(import.meta.dirname, "../src/tui");
 
@@ -16,9 +16,16 @@ const COLOUR =
 
 describe("the TUI's theme", () => {
   it("names the spec's roles", () => {
-    expect(Object.keys(theme).sort()).toEqual(
+    expect(Object.keys(defaultTheme).sort()).toEqual(
       [
         "accent",
+        "action",
+        "agent",
+        "code",
+        "heading",
+        "human",
+        "link",
+        "list",
         "cursor",
         "err",
         "faint",
@@ -38,7 +45,7 @@ describe("the TUI's theme", () => {
   });
 
   it("maps the roles to the spec's colours, with tints for the selection and the hover, not inverse video", () => {
-    expect(theme).toEqual({
+    expect(defaultTheme).toEqual({
       accent: { color: "blueBright" },
       text: {},
       muted: { color: "gray" },
@@ -51,6 +58,14 @@ describe("the TUI's theme", () => {
       // Fainter than the selection's, so both can show at once (#788).
       hover: { backgroundColor: "#23272e" },
       cursor: { inverse: true },
+      // Split from info, accent, text and muted for a palette (#880), in the same colours.
+      action: { color: "cyanBright" },
+      human: { color: "cyanBright" },
+      agent: { color: "blueBright" },
+      heading: {},
+      code: { color: "cyanBright" },
+      link: { color: "blueBright" },
+      list: { color: "gray" },
       // A pull request's states (#792), as pi colours them: success, muted, purple, and error.
       prOpen: { color: "greenBright" },
       prDraft: { color: "gray" },

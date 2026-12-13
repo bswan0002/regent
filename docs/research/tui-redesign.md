@@ -859,6 +859,8 @@ A theme module names roles, and each role maps to one of the terminal's 16 ANSI 
 | err       | `redBright`          | `■` approval, `!N` when one is an approval, `✗`                 |
 | selection | `#2c313a` background | The selected row's tint                                         |
 
+Chat splits some of these for `[tui.colors]` (#880), which replaces a role's colour: `action` (Chat's own controls), `human` and `agent` (who sent a Message), `heading`, `code`, `link` and `list`. Unset, each keeps the colour of the role it came from. `src/tui/theme.ts` has the whole list.
+
 Rules:
 
 - Colour the glyph, not the word or the row.

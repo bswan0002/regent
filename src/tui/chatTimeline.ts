@@ -80,13 +80,13 @@ const speakerOf = (
   human: boolean,
 ): Speaker => {
   // A native user role alone cannot distinguish a person from an agent or a hook.
-  if (kind === "user") return { label: "Prompt", role: "info", mode: "prompt", sent: true };
+  if (kind === "user") return { label: "Prompt", role: "human", mode: "prompt", sent: true };
   if (kind !== "message") return { label: name, role: "text", mode: "markdown", sent: false };
   if (author === "human")
-    return { label: human ? "You" : "Human", role: "info", mode: "prompt", sent: true };
+    return { label: human ? "You" : "Human", role: "human", mode: "prompt", sent: true };
   // Regent quotes a command's output after a wait.
   if (author === "regent") return { label: author, role: "muted", mode: "output", sent: true };
-  return { label: flat(safeChatText(author)), role: "accent", mode: "markdown", sent: true };
+  return { label: flat(safeChatText(author)), role: "agent", mode: "markdown", sent: true };
 };
 
 const BAR = "┃ ";

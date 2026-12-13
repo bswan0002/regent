@@ -65,11 +65,34 @@ export type HookEvent = typeof HookEvent.Type;
 export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
 
 const OpenAction = Schema.Literals(["chat", "attach", "peek"]);
+const HexColour = Schema.String.check(
+  Schema.makeFilter(
+    (value: string) =>
+      /^#[0-9a-f]{6}$/i.test(value) || 'Use # and six hex digits, such as "#ce9178".',
+  ),
+);
+
+/** The `[tui.colors]` table (#880). An unset key keeps the terminal's own colour. */
+const TuiColors = Schema.Struct({
+  accent: Schema.optionalKey(HexColour),
+  speaker: Schema.optionalKey(HexColour),
+  heading: Schema.optionalKey(HexColour),
+  code: Schema.optionalKey(HexColour),
+  link: Schema.optionalKey(HexColour),
+  list: Schema.optionalKey(HexColour),
+  info: Schema.optionalKey(HexColour),
+  muted: Schema.optionalKey(HexColour),
+  selection: Schema.optionalKey(HexColour),
+  hover: Schema.optionalKey(HexColour),
+});
+export type TuiColors = typeof TuiColors.Type;
+
 const TuiTable = Schema.Struct({
   open: Schema.optionalKey(OpenAction),
   click: Schema.optionalKey(Schema.Union([OpenAction, Schema.Literal("select")])),
   chat_enter: Schema.optionalKey(LayoutValue),
   chat_leave: Schema.optionalKey(LayoutValue),
+  colors: Schema.optionalKey(TuiColors),
 });
 
 export interface TuiSettings {
@@ -77,6 +100,7 @@ export interface TuiSettings {
   readonly click: typeof OpenAction.Type | "select";
   readonly chatEnter?: ReadonlyArray<string>;
   readonly chatLeave?: ReadonlyArray<string>;
+  readonly colors?: TuiColors;
 }
 
 const SettingsFile = Schema.Struct({
@@ -398,6 +422,7 @@ export const loadSettings = (configDir: string): DaemonSettings | ConfigProblem 
       ...(tui?.chat_leave === undefined
         ? {}
         : { chatLeave: commandArgv(tui.chat_leave, configDir) }),
+      ...(tui?.colors === undefined ? {} : { colors: tui.colors }),
     },
     wakeBudget: decoded.value.wake_budget ?? DEFAULT_SETTINGS.wakeBudget,
     headlessIdleTimeoutSeconds:

@@ -62,7 +62,7 @@ const linked = (label: Line, href: string, source: string): Line => {
         ...part,
         link: url.href,
         underline: true,
-        role: "accent" as const,
+        role: "link" as const,
       }))
     : [seg(source)];
 };
@@ -84,7 +84,7 @@ const inline = (text: string): Line => {
     from = match.index + source.length;
     if (code !== undefined) {
       const padded = code.startsWith(" ") && code.endsWith(" ") && code.trim();
-      add(seg(padded ? code.slice(1, -1) : code, "info"));
+      add(seg(padded ? code.slice(1, -1) : code, "code"));
     } else if (href !== undefined)
       for (const part of linked(inline(label!), href, source)) add(part);
     else if (auto !== undefined) for (const part of linked([seg(auto)], auto, source)) add(part);
@@ -187,7 +187,7 @@ const wrap = (
   const reserve = cells(prefix);
   if (reserve + 2 > width) {
     // A list number is content. It can still lead the text it cannot hang.
-    if (marker?.trim()) line = [seg(marker.trimStart(), "muted"), ...line];
+    if (marker?.trim()) line = [seg(marker.trimStart(), "list"), ...line];
     prefix = "";
   }
   const hanging = marker && prefix ? " ".repeat(reserve) : prefix;
@@ -196,7 +196,7 @@ const wrap = (
   let join: string | undefined;
   const emit = (parts: Line) => {
     rows.push({
-      line: prefix ? [seg(prefix, "muted"), ...parts] : parts,
+      line: prefix ? [seg(prefix, marker ? "list" : "muted"), ...parts] : parts,
       offset,
       ...(join === undefined ? {} : { join }),
       ...(tabs ? { tabs } : {}),
@@ -574,7 +574,7 @@ const layout = (lines: readonly Source[], width: number, depth = 0): readonly Ma
       const style = { bold: true, ...(level!.length < 3 ? { underline: true } : {}) };
       wrap(
         rows,
-        inline(heading).map((part) => ({ ...part, ...style })),
+        inline(heading).map((part) => ({ role: "heading" as const, ...part, ...style })),
         measure,
         at,
         { wide: width },

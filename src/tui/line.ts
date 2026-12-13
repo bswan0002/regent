@@ -4,9 +4,9 @@
  */
 import chalk from "chalk";
 import { Text } from "ink";
-import { createElement as h, type ReactElement } from "react";
+import { createElement as h, type ReactElement, useContext } from "react";
 import stringWidth from "string-width";
-import { type Role, theme } from "./theme.ts";
+import { isHex, type Role, type Theme, ThemeContext } from "./theme.ts";
 
 export interface Seg {
   readonly text: string;
@@ -45,16 +45,17 @@ const hyperlink = (url: string, text: string): string =>
 
 /** Chat's rows have already been measured. Format them with the same styles
  * Ink uses, without mounting another React Text per word on each stream update. */
-export const formattedLine = (line: Line, plain: boolean) =>
+export const formattedLine = (line: Line, plain: boolean, theme: Theme) =>
   line
     .map((part) => {
       if (plain || !part.text) return part.text;
       const style = part.role && theme[part.role];
-      const background = (part.tint && theme[part.tint].backgroundColor) ?? style?.backgroundColor;
+      const tint = part.tint && theme[part.tint];
+      const background = tint?.backgroundColor ?? style?.backgroundColor;
       let paint = chalk;
-      if (style?.color) paint = paint[style.color];
+      if (style?.color) paint = isHex(style.color) ? paint.hex(style.color) : paint[style.color];
       if (background) paint = paint.bgHex(background);
-      if (style?.inverse) paint = paint.inverse;
+      if (style?.inverse || tint?.inverse) paint = paint.inverse;
       if (style?.dimColor) paint = paint.dim;
       if (part.bold) paint = paint.bold;
       if (part.underline) paint = paint.underline;
@@ -274,8 +275,9 @@ export interface TextLineProps {
 }
 
 /** Draws a line: one Ink `Text` of its segments, on one row unless it has no width to keep to. */
-export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): ReactElement =>
-  h(
+export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): ReactElement => {
+  const theme = useContext(ThemeContext);
+  return h(
     Text,
     {
       ...(role === undefined ? {} : theme[role]),
@@ -299,6 +301,7 @@ export const TextLine = ({ line, width, ellipsis, role, bold }: TextLineProps): 
       ),
     ),
   );
+};
 
 /** Where a rule meets the `│` that splits the body, and the junction drawn there. */
 export interface Split {

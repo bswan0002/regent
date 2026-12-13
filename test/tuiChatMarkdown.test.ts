@@ -35,7 +35,7 @@ describe("Chat markdown", () => {
     ]);
     expect(rows[0]!.line[0]).toMatchObject({ bold: true });
     expect(rows[2]!.line).toContainEqual(expect.objectContaining({ bold: true, text: "Build" }));
-    expect(rows[2]!.line).toContainEqual(expect.objectContaining({ role: "info", text: "vp" }));
+    expect(rows[2]!.line).toContainEqual(expect.objectContaining({ role: "code", text: "vp" }));
     expect(rows[3]!.line).toContainEqual(expect.objectContaining({ italic: true, text: "Nested" }));
   });
 
@@ -44,7 +44,7 @@ describe("Chat markdown", () => {
     const [row] = chatMarkdown(source, 80);
     expect(shown(row!)).toBe("Check src/index.ts and *escaped* or snake_case_files.");
     expect(row!.line).toContainEqual(
-      expect.objectContaining({ bold: true, text: "src/index.ts", role: "info" }),
+      expect.objectContaining({ bold: true, text: "src/index.ts", role: "code" }),
     );
   });
 
@@ -58,9 +58,11 @@ describe("Chat markdown", () => {
     }
     const rows = chatMarkdown(text, 80);
     const at = (title: string) => rows.findIndex(({ line }) => line[0]?.text === title);
-    expect(rows[0]!.line).toEqual([{ text: "Report", bold: true, underline: true }]);
+    expect(rows[0]!.line).toEqual([
+      { text: "Report", role: "heading", bold: true, underline: true },
+    ]);
     expect(rows[at("Findings")]!.line[0]).toMatchObject({ bold: true, underline: true });
-    expect(rows[at("a.ts")]!.line).toEqual([{ text: "a.ts", role: "info", bold: true }]);
+    expect(rows[at("a.ts")]!.line).toEqual([{ text: "a.ts", role: "code", bold: true }]);
     for (const title of ["Findings", "a.ts", "End"]) {
       expect(rows[at(title) - 1]!.line).toEqual([]);
       expect(rows[at(title) - 2]!.line).not.toEqual([]);
@@ -266,7 +268,7 @@ describe("Chat markdown", () => {
       "  item here",
     ]);
     expect(rows[1]!.line[0]).toMatchObject({ text: "findings", bold: true });
-    expect(rows[2]!.line[0]).toMatchObject({ text: "Chat.ts", role: "info" });
+    expect(rows[2]!.line[0]).toMatchObject({ text: "Chat.ts", role: "code" });
     expect(rows.map((row) => row.offset)).toEqual([0, 21, 45, 55, 62]);
     expect(chatMarkdown("**open\n\nclosed**", 60).map(shown)).toEqual(["**open", "", "closed**"]);
   });

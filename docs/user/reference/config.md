@@ -28,7 +28,7 @@ A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-ou
 | `resume_after_usage_limit`         | `true`                   | Whether a Thread cut off by its account's usage limit continues by itself once the limit resets                                                         |
 | `usage_limit_fallback_seconds`     | `1800`                   | How long an account waits at its usage limit when its harness gives no reset time. It grows if the limit holds                                          |
 | `peek_layout`                      | a float                  | The command that places [peek](glossary.md#peek) when you press `v` in `regent tui`. See [peek](#peek)                                                  |
-| `[tui]`                            | [chat](glossary.md#chat) | How Enter and clicks open a Thread, and commands to run when chat opens and closes. See [TUI](#tui)                                                     |
+| `[tui]`                            | [chat](glossary.md#chat) | How Enter and clicks open a Thread, commands to run when chat opens and closes, and colours. See [TUI](#tui)                                            |
 | `[layouts]`                        | none                     | Named layouts, which `regent attach --layout` and a role's `layout` name. See [Named layouts](#named-layouts)                                           |
 
 The two child limits apply to what agents create only. What you create isn't limited.
@@ -79,6 +79,35 @@ chat_leave = "chat-zoom.sh"
 ```
 
 <<< @/examples/rex/chat-zoom.sh{sh}
+
+#### Choose colours {#tui-colors}
+
+The TUI uses your terminal's own colours. To replace some of them, set any of these keys to `#` and six hex digits. A key you leave out keeps its terminal colour. Other text, the background, and the success, warning and error colours always come from the terminal.
+
+| Key         | Colours                                                                         |
+| ----------- | ------------------------------------------------------------------------------- |
+| `accent`    | Navigation: tabs, the keys in hints, the selection bar and marks for what's new |
+| `speaker`   | In chat, who sent a prompt or Message, and the bar beside it                    |
+| `heading`   | Headings in chat                                                                |
+| `code`      | Inline code in chat                                                             |
+| `link`      | Links in chat, which are also underlined                                        |
+| `list`      | Bullets and list numbers in chat                                                |
+| `info`      | Status: waiting, running, unread and questions                                  |
+| `muted`     | Tool calls, times, hints, borders and other detail                              |
+| `selection` | The background of the selected row or text                                      |
+| `hover`     | The background under the pointer                                                |
+
+For example, for a dark terminal:
+
+```toml
+[tui.colors]
+heading = "#ffffff"
+code = "#ce9178"
+link = "#9cdcfe"
+selection = "#3a3d41"
+```
+
+Changes apply the next time you open the TUI. A terminal with only 16 colours keeps its own and shows the selection in reverse video. With `NO_COLOR` set, the TUI uses no colour and marks the selection the same way.
 
 ### `[hooks]`
 

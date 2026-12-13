@@ -14,6 +14,7 @@ import {
 import {
   createElement as h,
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useImperativeHandle,
@@ -58,6 +59,7 @@ import type { InboxSource } from "./inboxSource.ts";
 import { useInputState } from "./inputState.ts";
 import { breakingWords, type Line, seg, formattedLine, clipLine, wrapLine } from "./line.ts";
 import { currentViewport, type MouseHandlers, useTerminalSelection, type Motion } from "./mouse.ts";
+import { ThemeContext } from "./theme.ts";
 
 /** The mounted view receives input as soon as Ink commits its first frame. */
 export interface ChatControls {
@@ -115,6 +117,7 @@ export const Chat = ({
   const { columns, rows } = useWindowSize();
   const { stdout } = useStdout();
   const plain = useIsScreenReaderEnabled();
+  const theme = useContext(ThemeContext);
   const { setCursorPosition } = useCursor();
   const { id } = visit.thread;
   const current = thread ?? visit.thread;
@@ -831,7 +834,7 @@ export const Chat = ({
             : editor.below && index === editor.lines.length - 1
               ? "↓ "
               : "  ",
-          "info",
+          "action",
           true,
         ),
         ...line,
@@ -850,7 +853,7 @@ export const Chat = ({
         ruleLine(
           width,
           "Chat keys" + (end ? ` · ${start + 1}–${start + visible.length} / ${lines.length}` : ""),
-          "info",
+          "action",
         ),
         ...body,
         hintLine(width, keyHints),
@@ -881,7 +884,7 @@ export const Chat = ({
         .map(
           (line) =>
             " ".repeat(tiny ? 0 : padding) +
-            (formattedLine(clipLine(line, tiny ? columns : width), plain) || " "),
+            (formattedLine(clipLine(line, tiny ? columns : width), plain, theme) || " "),
         )
         .join("\n"),
     ),

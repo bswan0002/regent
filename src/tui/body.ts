@@ -4,13 +4,13 @@
  * selection tint across the list's width.
  */
 import { Box, type DOMElement } from "ink";
-import { createElement as h, type ReactElement, type Ref } from "react";
+import { createElement as h, type ReactElement, type Ref, useContext } from "react";
 import { type FleetThread, type Row, rowKey } from "./fleetModel.ts";
 import type { ListLine } from "./inbox.ts";
 import { fitLine, type Line, seg, TextLine } from "./line.ts";
 import type { GlyphStyle } from "./pullRequestBadge.ts";
 import { rowLines } from "./rows.ts";
-import { theme } from "./theme.ts";
+import { ThemeContext } from "./theme.ts";
 
 /** A run of the list's lines, from `from` up to `to`, counted from the first one shown. */
 export interface Thumb {
@@ -165,8 +165,9 @@ export const Pane = ({
   readonly lines: ReadonlyArray<Line>;
   /** Its width in cells, the `│` not counted. */
   readonly width: number;
-}): ReactElement =>
-  h(
+}): ReactElement => {
+  const { faint } = useContext(ThemeContext);
+  return h(
     Box,
     {
       flexDirection: "column",
@@ -177,11 +178,12 @@ export const Pane = ({
       borderTop: false,
       borderRight: false,
       borderBottom: false,
-      borderColor: theme.faint.color,
-      borderDimColor: theme.faint.dimColor,
+      borderColor: faint.color,
+      borderDimColor: faint.dimColor,
     },
     // An empty Ink `Text` takes no row, so a blank line is a space.
     ...lines.map((line, at) =>
       h(TextLine, { key: at, line: line.length === 0 ? [seg(" ")] : line, width }),
     ),
   );
+};

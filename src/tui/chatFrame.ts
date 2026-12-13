@@ -108,7 +108,7 @@ export const composerRule = (width: number, context: string, behind: Behind | un
   return {
     line: [
       ...(start > 1 ? [...ruleLine(start - 1, label, "muted", "muted"), seg(" ")] : []),
-      seg(jump, "info", true),
+      seg(jump, "action", true),
     ],
     jump: { start, end: start + cells(jump) },
   };

@@ -13,7 +13,7 @@ import { layoutNamesIn, makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import type { Speaker } from "../client/Verbs.ts";
-import { defaultConfigDir } from "../config/Config.ts";
+import { defaultConfigDir, loadSettings } from "../config/Config.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { entryFile } from "../regentFiles.ts";
 import { Fleet, ThreadList } from "../threads/operations.ts";
@@ -65,23 +65,30 @@ const homeProject = (
 const loadApp = () =>
   Promise.all([
     import("react"),
+    import("chalk"),
     import("../tui/App.ts"),
     import("../tui/screen.ts"),
     import("../tui/daemonCalls.ts"),
     import("../tui/chatLifecycle.ts"),
     import("../tui/chatSource.ts"),
+    import("../tui/theme.ts"),
   ]).then(
     ([
       { createElement },
+      { default: chalk },
       { App },
       { runFullScreen },
       { tuiDaemonCalls },
       { makeChatLifecycle },
       { makeChatSource },
+      { ThemeContext, themeFor },
     ]) => ({
       makeChatSource,
       makeChatLifecycle,
       createElement,
+      ThemeContext,
+      themeFor,
+      colourLevel: chalk.level,
       App,
       runFullScreen,
       tuiDaemonCalls,
@@ -159,6 +166,9 @@ export const tuiCommand = Command.make("tui", {
       });
       const {
         createElement,
+        ThemeContext,
+        themeFor,
+        colourLevel,
         App,
         runFullScreen,
         tuiDaemonCalls,
@@ -185,25 +195,35 @@ export const tuiCommand = Command.make("tui", {
           origin: block,
           speaker,
         });
+      // A config.toml that can't be read has already failed the command, at `homeProject`.
+      const settings = loadSettings(defaultConfigDir(env));
+      const theme = themeFor("problem" in settings ? undefined : settings.tui.colors, {
+        level: colourLevel,
+        noColor: !!env["NO_COLOR"],
+      });
       yield* runFullScreen(
-        createElement(App, {
-          chat,
-          feed: yield* connectionFeed(link),
-          attach,
-          archive,
-          layouts: () => layoutNamesIn(defaultConfigDir(env)),
-          peek,
-          settle,
-          unsettle,
-          cancelWait,
-          refreshPullRequests,
-          inbox,
-          ...(env["HOME"] === undefined ? {} : { homeDir: env["HOME"] }),
-          home,
-          all,
-          now: wallClock,
-          glyphs: ascii ? "ascii" : "nerd",
-        }),
+        createElement(
+          ThemeContext,
+          { value: theme },
+          createElement(App, {
+            chat,
+            feed: yield* connectionFeed(link),
+            attach,
+            archive,
+            layouts: () => layoutNamesIn(defaultConfigDir(env)),
+            peek,
+            settle,
+            unsettle,
+            cancelWait,
+            refreshPullRequests,
+            inbox,
+            ...(env["HOME"] === undefined ? {} : { homeDir: env["HOME"] }),
+            home,
+            all,
+            now: wallClock,
+            glyphs: ascii ? "ascii" : "nerd",
+          }),
+        ),
       ).pipe(Effect.ensuring(Effect.promise(() => lifecycle.drain())));
     }).pipe(Effect.scoped),
   ),
