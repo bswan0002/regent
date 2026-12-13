@@ -1,6 +1,6 @@
 /**
  * The user's palette (#880), as the terminal gets it: which escape each part of a Chat, the Fleet
- * and the Inbox is drawn with, with a palette, without one, and where colour is limited or off.
+ * and the Inbox is drawn with, with a palette and without one.
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -8,7 +8,7 @@ import { vi } from "vite-plus/test";
 import type { ChatSource } from "../src/tui/chatSource.ts";
 import { type Theme, themeFor } from "../src/tui/theme.ts";
 import { KEYS, QUIET_CHAT, renderTui } from "./tuiRender.ts";
-import { INBOX_SAMPLE, SAMPLE, sampleInbox, thread } from "./tuiSample.ts";
+import { INBOX_SAMPLE, sampleInbox, thread } from "./tuiSample.ts";
 
 // Set before chalk reads it at import, so this file's Ink draws colours.
 vi.hoisted(() => {
@@ -27,8 +27,7 @@ const PALETTE = {
   selection: "#090909",
   hover: "#0a0a0a",
 } as const;
-const FULL = { level: 3, noColor: false };
-const custom = themeFor(PALETTE, FULL);
+const custom = themeFor(PALETTE);
 
 const fg = (n: number) => `\u001B[38;2;${n};${n};${n}m`;
 const bg = (n: number) => `\u001B[48;2;${n};${n};${n}m`;
@@ -141,39 +140,8 @@ describe("a custom palette", () => {
       expect(stock).not.toContain("\u001B[38;2;");
       expect(styleOf(stock, "inline()")).toContain("\u001B[96m");
       expect(styleOf(stock, "the docs")).toContain("\u001B[94m");
-      const partial = yield* openChat(themeFor({ code: "#040404" }, FULL));
+      const partial = yield* openChat(themeFor({ code: "#040404" }));
       expect(partial.replaceAll(fg(4), "\u001B[96m")).toBe(stock);
-    }).pipe(Effect.scoped),
-  );
-
-  it("falls back to the terminal's colours with 16 of them, and marks the selection in inverse", () => {
-    for (const colors of [undefined, PALETTE]) {
-      const limited = themeFor(colors, { level: 1, noColor: false });
-      expect(limited).toEqual({
-        ...themeFor(undefined, FULL),
-        selection: { inverse: true },
-        hover: { underline: true },
-      });
-    }
-  });
-
-  it.effect("keeps weight, underline and the selection, and no colour, under NO_COLOR", () =>
-    Effect.gen(function* () {
-      const mono = themeFor(PALETTE, { level: 3, noColor: true });
-      const chat = yield* openChat(mono);
-      const tui = yield* renderTui(100, 30, { theme: mono });
-      yield* tui.emit(SAMPLE);
-      for (const frame of [chat, tui.raw()])
-        expect(frame).not.toMatch(/\u001B\[(?:3[0-8]|4[0-8]|9\d|10\d)[;m]/);
-      expect(styleOf(chat, "Findings")).toContain("\u001B[1m");
-      expect(styleOf(chat, "the docs")).toContain("\u001B[4m");
-      expect(styleOf(tui.raw(), "▌")).toContain("\u001B[7m");
-      // The pointer over a row, then over Chat's way back.
-      const row = tui.lines().findIndex((line) => line.includes("tui-design")) + 1;
-      yield* tui.move(5, row);
-      yield* tui.renders("the hover", () =>
-        styleOf(tui.raw().split("\n")[row - 1]!, "tui-design").includes("\u001B[4m"),
-      );
     }).pipe(Effect.scoped),
   );
 });

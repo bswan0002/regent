@@ -65,7 +65,6 @@ const homeProject = (
 const loadApp = () =>
   Promise.all([
     import("react"),
-    import("chalk"),
     import("../tui/App.ts"),
     import("../tui/screen.ts"),
     import("../tui/daemonCalls.ts"),
@@ -75,7 +74,6 @@ const loadApp = () =>
   ]).then(
     ([
       { createElement },
-      { default: chalk },
       { App },
       { runFullScreen },
       { tuiDaemonCalls },
@@ -88,7 +86,6 @@ const loadApp = () =>
       createElement,
       ThemeContext,
       themeFor,
-      colourLevel: chalk.level,
       App,
       runFullScreen,
       tuiDaemonCalls,
@@ -168,7 +165,6 @@ export const tuiCommand = Command.make("tui", {
         createElement,
         ThemeContext,
         themeFor,
-        colourLevel,
         App,
         runFullScreen,
         tuiDaemonCalls,
@@ -196,10 +192,7 @@ export const tuiCommand = Command.make("tui", {
           speaker,
         });
       // An invalid config.toml has already failed the command, at `homeProject`.
-      const theme = themeFor(chat.settings()?.colors, {
-        level: colourLevel,
-        noColor: !!env["NO_COLOR"],
-      });
+      const theme = themeFor(chat.settings()?.colors);
       yield* runFullScreen(
         createElement(
           ThemeContext,

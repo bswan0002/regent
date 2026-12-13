@@ -50,15 +50,14 @@ export const formattedLine = (line: Line, plain: boolean, theme: Theme) =>
     .map((part) => {
       if (plain || !part.text) return part.text;
       const style = part.role && theme[part.role];
-      const tint = part.tint && theme[part.tint];
-      const background = tint?.backgroundColor ?? style?.backgroundColor;
+      const background = (part.tint && theme[part.tint].backgroundColor) ?? style?.backgroundColor;
       let paint = chalk;
       if (style?.color) paint = isHex(style.color) ? paint.hex(style.color) : paint[style.color];
       if (background) paint = paint.bgHex(background);
-      if (style?.inverse || tint?.inverse) paint = paint.inverse;
+      if (style?.inverse) paint = paint.inverse;
       if (style?.dimColor) paint = paint.dim;
       if (part.bold) paint = paint.bold;
-      if (part.underline || tint?.underline) paint = paint.underline;
+      if (part.underline) paint = paint.underline;
       if (part.italic) paint = paint.italic;
       return paint(part.link ? hyperlink(part.link, part.text) : part.text);
     })

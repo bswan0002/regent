@@ -44,7 +44,6 @@ export interface RoleStyle {
   readonly backgroundColor?: string;
   readonly dimColor?: boolean;
   readonly inverse?: boolean;
-  readonly underline?: boolean;
 }
 
 export type Theme = Readonly<Record<Role, RoleStyle>>;
@@ -92,33 +91,12 @@ const FOREGROUNDS: Readonly<
   muted: ["muted", "faint", "prDraft"],
 };
 
-/** In place of the tints, which need more than 16 colours. */
-const TINTLESS = {
-  selection: { inverse: true },
-  hover: { underline: true },
-} satisfies Partial<Theme>;
-
-export interface ColourSupport {
-  /** chalk's: 0 for none, 1 for the 16 ANSI colours, 2 for 256, 3 for truecolor. */
-  readonly level: number;
-  /** The user set NO_COLOR, which chalk ignores. Weight, underline and inverse stay. */
-  readonly noColor: boolean;
-}
-
 /**
- * The default theme with the user's `[tui.colors]` over it (#880), as far as the terminal can show
- * it. Keys name what a colour is for, as pi's theme does, without its variables and presets.
+ * The default theme with the user's `[tui.colors]` over it (#880). Keys name what a colour is for,
+ * as pi's theme does, without its variables and presets.
  */
-export const themeFor = (colors: TuiColors = {}, { level, noColor }: ColourSupport): Theme => {
+export const themeFor = (colors: TuiColors = {}): Theme => {
   const theme: Record<Role, RoleStyle> = { ...defaultTheme };
-  if (noColor) {
-    for (const role of Object.keys(theme) as Role[]) {
-      const { color: _, backgroundColor: __, ...style } = theme[role];
-      theme[role] = style;
-    }
-  }
-  // A hex colour rounded to one of 16 can land on the background.
-  if (noColor || level < 2) return { ...theme, ...TINTLESS };
   for (const [key, roles] of Object.entries(FOREGROUNDS)) {
     const color = colors[key as keyof typeof FOREGROUNDS];
     if (color) for (const role of roles) theme[role] = { ...theme[role], color };
