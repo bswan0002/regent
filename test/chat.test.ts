@@ -5,7 +5,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import type { ChatEvent, PageRequest } from "../src/chat/operations.ts";
+import { type ChatEvent, type PageRequest, ThreadChat } from "../src/chat/operations.ts";
 import {
   conversationRows,
   emptyConversation,
@@ -18,6 +18,7 @@ import { tool } from "../src/harness/historyPage.ts";
 import { hiddenAgentMessage } from "../src/codex/agentMessage.ts";
 import { piTurn, startedBatch } from "./createFixture.ts";
 import { makeWorld } from "./world.ts";
+import { connect } from "./harness.ts";
 
 const setup = (history: NativeHistoryReader = () => Effect.succeed({ items: [] })) =>
   Effect.gen(function* () {
@@ -32,14 +33,7 @@ const setup = (history: NativeHistoryReader = () => Effect.succeed({ items: [] }
         threadId: thread.id,
         ...(page ? { page } : {}),
       });
-    const open = Effect.gen(function* () {
-      const events = yield* Queue.unbounded<ChatEvent>();
-      yield* follow().pipe(
-        Stream.runForEach((e) => Queue.offer(events, e)),
-        Effect.forkScoped,
-      );
-      return Queue.take(events);
-    });
+    const open = follow().pipe(Stream.toQueue({ capacity: 8 }), Effect.map(Queue.take));
     return { ...world, thread, follow, open };
   });
 
@@ -200,12 +194,14 @@ describe("Chat on a Thread", () => {
   );
 
   it.effect(
-    "delivers recorded history and the retained turn before a cold native page, then catches up without a new token",
+    "delivers deltas, tool completion and withdrawal while the initial native page is held",
     () =>
       Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
         const cold = yield* Deferred.make<void>();
         const world = yield* setup(() =>
-          Deferred.await(cold).pipe(
+          Deferred.succeed(started, undefined).pipe(
+            Effect.andThen(Deferred.await(cold)),
             Effect.as({
               items: [{ kind: "user", text: "Typed while attached", id: "attached", at: 1 }],
             }),
@@ -225,7 +221,14 @@ describe("Chat on a Thread", () => {
           type: "live",
           items: [{ text: "First ", status: "streaming" }],
         });
+        yield* Deferred.await(started);
         yield* proc.delta("segment", "draft");
+        yield* proc.handled;
+        yield* world.drain();
+        expect(yield* event).toMatchObject({
+          type: "live",
+          items: [{ text: "First draft", status: "streaming" }],
+        });
         yield* proc.activity({
           kind: "tool-started",
           tool: "read",
@@ -234,11 +237,6 @@ describe("Chat on a Thread", () => {
         });
         yield* proc.handled;
         yield* world.drain();
-        yield* Deferred.succeed(cold, undefined);
-        expect(yield* event).toMatchObject({
-          type: "native",
-          items: [{ text: "Typed while attached" }],
-        });
         const more = yield* event;
         expect(more).toMatchObject({
           type: "live",
@@ -246,7 +244,27 @@ describe("Chat on a Thread", () => {
         });
         expect(JSON.stringify(more)).not.toContain("private input");
         yield* proc.activity({ kind: "tool-ended", tool: "read", toolId: "call", isError: false });
-        yield* proc.activity({ kind: "text", text: "Done", textId: "segment" });
+        yield* proc.handled;
+        yield* world.drain();
+        expect(yield* event).toMatchObject({
+          type: "live",
+          items: [{ text: "First draft" }, { text: "read", status: "done" }],
+        });
+        yield* proc.activity({ kind: "text", textId: "segment", text: "", hidden: true });
+        yield* proc.handled;
+        yield* world.drain();
+        const redacted = yield* event;
+        expect(redacted).toMatchObject({
+          type: "live",
+          items: [{ kind: "notice" }, { status: "done" }],
+        });
+        expect(JSON.stringify(redacted)).not.toContain("First draft");
+        yield* Deferred.succeed(cold, undefined);
+        expect(yield* event).toMatchObject({
+          type: "native",
+          items: [{ text: "Typed while attached" }],
+        });
+        yield* proc.activity({ kind: "text", text: "Done", textId: "different" });
         yield* proc.endTurn("completed", "Done");
         yield* proc.handled;
         yield* world.drain();
@@ -257,11 +275,93 @@ describe("Chat on a Thread", () => {
         });
         expect(yield* reopen).toMatchObject({
           type: "live",
-          items: [{ text: "Done" }, { text: "read", status: "done" }],
+          items: [{ kind: "notice" }, { text: "read", status: "done" }, { text: "Done" }],
         });
         expect(world.pi.processes).toHaveLength(1);
         expect(proc.prompts).toHaveLength(1);
       }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["same", "replaced"] as const)(
+    "coalesces native reads and rejects stale results across a burst of commits, %s session",
+    (scenario) =>
+      Effect.gen(function* () {
+        const started = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        const reads: string[] = [];
+        const world = yield* setup(({ sessionRef }) =>
+          Effect.gen(function* () {
+            const n = reads.push(sessionRef);
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(release);
+            return { items: [{ id: "input", kind: "user" as const, text: "Read " + n, at: 1 }] };
+          }),
+        );
+        const proc = yield* world.wake(world.pi, world.thread.id);
+        yield* proc.startTurn;
+        yield* proc.handled;
+        yield* world.drain();
+        const pages = yield* world.follow().pipe(
+          Stream.filter((event) => event.type !== "live"),
+          Stream.toQueue({ capacity: 4 }),
+        );
+        const next = Queue.take(pages);
+        const initial = yield* next;
+        expect(initial.type).toBe("recorded");
+        yield* Deferred.await(started);
+        const link = yield* world.linkOf(proc);
+        let session = initial.session;
+        let current = proc.sessionRef;
+        // Each commit must reach Chat while the first native read is still held.
+        for (let i = 1; i <= 4; i++) {
+          if (scenario === "replaced") {
+            current = "/fake/sessions/replaced-" + i + ".jsonl";
+            yield* proc.changeSession(current);
+            yield* proc.handled;
+          } else {
+            yield* link.send({ to: "human", body: "During the read " + i });
+          }
+          yield* world.drain();
+          const changed = yield* next;
+          expect(changed.type).toBe("recorded");
+          if (scenario === "replaced") expect(changed.session).not.toBe(session);
+          else expect(changed.items.at(-1)?.text).toBe("During the read " + i);
+          session = changed.session;
+        }
+        expect(reads).toEqual([proc.sessionRef]);
+        yield* Deferred.succeed(release, undefined);
+        expect(yield* next).toMatchObject({
+          type: "native",
+          session,
+          items: [{ text: "Read 2" }],
+        });
+        expect(reads).toEqual([proc.sessionRef, current]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("closing the Chat socket interrupts the held native read", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const stopped = yield* Deferred.make<void>();
+      const world = yield* setup(() =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.ensuring(Deferred.succeed(stopped, undefined)),
+        ),
+      );
+      yield* world.wake(world.pi, world.thread.id);
+      yield* world.drain();
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const client = yield* connect(world.socketPath);
+          yield* client
+            .subscribe(ThreadChat, { threadId: world.thread.id })
+            .pipe(Stream.runDrain, Effect.forkScoped);
+          yield* Deferred.await(started);
+        }),
+      );
+      yield* Deferred.await(stopped);
+    }).pipe(Effect.scoped),
   );
 
   it.effect(

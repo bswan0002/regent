@@ -73,33 +73,47 @@ export const chatStream = (
           ),
         );
 
-        const pages = ({ thread, session, recorded }: Effect.Success<typeof read>) => {
-          const events: ChatEvent[] = recorded ? [recorded] : [];
-          if (!page) {
-            const activity = supervisor.chatActivity(threadId);
-            events.push(
-              activity?.session === session
-                ? activity
-                : { type: "live", session, items: [], clipped: false, driven: false },
-            );
-          }
-          const ready = Stream.fromIterable(events);
-          return page?.recorded && page.native === undefined
+        type Snapshot = Effect.Success<typeof read>;
+        if (page) {
+          const { thread, session, recorded } = yield* read;
+          const ready: Stream.Stream<ChatEvent> = recorded ? Stream.make(recorded) : Stream.empty;
+          return page.recorded && page.native === undefined
             ? ready
             : Stream.concat(
                 ready,
-                Stream.fromEffect(nativePage(source, thread, session, page?.native)),
+                Stream.fromEffect(nativePage(source, thread, session, page.native)),
               );
-        };
-        if (page) return pages(yield* read);
+        }
 
         const changes = yield* Queue.dropping<void>(1);
         const signal = () => {
           Queue.offerUnsafe(changes, undefined);
         };
         let dirty = false;
+        let activity = false;
+        // One native read at a time, with just the latest request waiting.
+        // A commit supersedes both an in-flight read and an unread result.
+        type NativeRead = Pick<Snapshot, "thread" | "session">;
+        const requests = yield* Queue.sliding<NativeRead>(1);
+        let latest: NativeRead | undefined;
+        let ready: NativeEvent | undefined;
+        yield* Stream.fromQueue(requests).pipe(
+          Stream.runForEach((request) =>
+            Effect.gen(function* () {
+              if (request !== latest) return;
+              const result = yield* nativePage(source, request.thread, request.session);
+              if (request !== latest) return;
+              ready = result;
+              signal();
+            }),
+          ),
+          Effect.forkScoped,
+        );
         const committed = yield* engine.subscribe;
-        yield* supervisor.onChatActivity(threadId, signal);
+        yield* supervisor.onChatActivity(threadId, () => {
+          activity = true;
+          signal();
+        });
         yield* committed.pipe(
           Stream.runForEach((event) =>
             Effect.sync(() => {
@@ -112,21 +126,48 @@ export const chatStream = (
                   event.payload.senderThreadIds.includes(threadId))
               ) {
                 dirty = true;
+                latest = undefined;
+                ready = undefined;
                 signal();
               }
             }),
           ),
           Effect.forkScoped,
         );
-        const first = pages(yield* read);
+        const snapshot = (current: Snapshot): Stream.Stream<ChatEvent> => {
+          const { session, recorded } = current;
+          if (!dirty) {
+            latest = { thread: current.thread, session };
+            Queue.offerUnsafe(requests, latest);
+          }
+          activity = false;
+          const turn = supervisor.chatActivity(threadId);
+          return Stream.fromIterable<ChatEvent>([
+            recorded!,
+            turn?.session === session
+              ? turn
+              : { type: "live", session, items: [], clipped: false, driven: false },
+          ]);
+        };
+
+        const first = snapshot(yield* read);
         const later = Stream.fromQueue(changes).pipe(
           Stream.flatMap((): Stream.Stream<ChatEvent> => {
-            if (!dirty) {
-              const activity = supervisor.chatActivity(threadId);
-              return activity ? Stream.make(activity) : Stream.empty;
+            if (dirty) {
+              dirty = false;
+              return Stream.unwrap(read.pipe(Effect.map(snapshot), Effect.orDie));
             }
-            dirty = false;
-            return Stream.unwrap(read.pipe(Effect.map(pages), Effect.orDie));
+            const events: ChatEvent[] = [];
+            if (activity) {
+              activity = false;
+              const turn = supervisor.chatActivity(threadId);
+              if (turn && turn.session === latest?.session) events.push(turn);
+            }
+            if (ready) {
+              events.push(ready);
+              ready = undefined;
+            }
+            return Stream.fromIterable(events);
           }),
         );
         return Stream.concat(first, later);
