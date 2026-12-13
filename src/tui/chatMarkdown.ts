@@ -413,10 +413,13 @@ const columnWidths = (rows: readonly TableRow[], width: number) => {
   return sizes;
 };
 
-/** Spread the rows drawn for one source line over it. A resize returns to the same place in it. */
+/**
+ * Spread the rows drawn for one source line over it. A resize returns to the same place in it.
+ * Stop half a character short, where the space above a heading has its anchor.
+ */
 const spread = (rows: MarkdownRow[], drawn: readonly MarkdownRow[], { at, text }: Source) =>
   drawn.forEach((row, i) =>
-    rows.push({ ...row, offset: at + ((text.length + 1) * i) / drawn.length }),
+    rows.push({ ...row, offset: at + ((text.length + 0.5) * i) / drawn.length }),
   );
 
 const bordered = (
@@ -518,6 +521,11 @@ export const barred = (row: MarkdownRow, bar: string, role: Role): MarkdownRow =
     ? { ...row, line: [seg(bar + row.line[0]!.text, role), ...row.line.slice(1)] }
     : { decoration: "gutter", ...row, line: [seg(bar, role), ...row.line] };
 
+/** A receipt needs some of the Message on screen. A bar, a gutter or a space is not enough. */
+export const showsText = ({ line, decoration }: MarkdownRow) =>
+  decoration !== "spacer" &&
+  line.slice(decoration === "gutter" ? 1 : 0).some((part) => part.text.trim());
+
 const layout = (lines: readonly Source[], width: number, depth = 0): readonly MarkdownRow[] => {
   const measure = Math.min(width, PROSE);
   const rows: MarkdownRow[] = [];
@@ -562,14 +570,7 @@ const layout = (lines: readonly Source[], width: number, depth = 0): readonly Ma
     const [, level, title] = HEADING.exec(text) ?? [];
     const heading = title?.trimEnd().replace(/(?<! ) +#+$/, "");
     if (heading) {
-      const last = rows.at(-1);
-      // Its own anchor, the same at any width, but still after a table row that ends close by.
-      if (last?.line.length)
-        rows.push({
-          line: [],
-          offset: Math.max(at - 0.5, (last.offset + at) / 2),
-          decoration: "spacer",
-        });
+      if (rows.at(-1)?.line.length) rows.push({ line: [], offset: at - 0.5, decoration: "spacer" });
       const style = { bold: true, ...(level!.length < 3 ? { underline: true } : {}) };
       wrap(
         rows,
@@ -631,11 +632,17 @@ const layout = (lines: readonly Source[], width: number, depth = 0): readonly Ma
   return rows;
 };
 
+/**
+ * Markdown is what an agent wrote. A prompt and output stay as written, the prompt at a readable
+ * width. Literal text also keeps every space where it wraps.
+ */
+export type TextMode = "markdown" | "prompt" | "output" | "literal";
+
 /** A UTF-16 anchor per row: its source line, plus an offset into what that line displays. */
 export const chatMarkdown = (
   text: string,
   width: number,
-  plain: boolean | "literal" | "output" = false,
+  mode: TextMode = "markdown",
 ): readonly MarkdownRow[] => {
   if (width < 1) return [];
   const clean = safeChatText(text);
@@ -651,13 +658,13 @@ export const chatMarkdown = (
     lines.push({ text: source, at, ...(tabs ? { tabs } : {}) });
     at += source.length + 1;
   }
-  if (!plain) return layout(lines, width);
+  if (mode === "markdown") return layout(lines, width);
   const rows: MarkdownRow[] = [];
-  const measure = plain === true ? Math.min(width, PROSE) : width;
+  const measure = mode === "prompt" ? Math.min(width, PROSE) : width;
   for (const line of lines)
     wrap(rows, [seg(line.text)], measure, line.at, {
       wide: width,
-      ...(plain === "literal" ? { kind: "literal" } : {}),
+      ...(mode === "literal" ? { kind: "literal" } : {}),
     });
   return rows;
 };

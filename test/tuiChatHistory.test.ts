@@ -4,7 +4,7 @@ import { vi } from "vite-plus/test";
 import type { ChatSource } from "../src/tui/chatSource.ts";
 import { KEYS, renderTui } from "./tuiRender.ts";
 import { thread } from "./tuiSample.ts";
-import type { ChatEvent, LiveEvent } from "../src/chat/operations.ts";
+import type { ChatEvent, LiveEvent, RecordedEvent } from "../src/chat/operations.ts";
 import { coalesceStreamingText } from "../src/tui/chatHistory.ts";
 import { cells } from "../src/tui/line.ts";
 
@@ -158,6 +158,30 @@ describe("Chat history during reconnect", () => {
   );
 });
 
+interface Reading extends Pick<ChatSource, "read"> {
+  readonly items?: RecordedEvent["items"];
+  readonly opened?: (emit: (event: ChatEvent) => void) => void;
+}
+
+const readingOnly = (session: string, { items = [], opened, ...source }: Reading): ChatSource => ({
+  ...source,
+  settings: () => ({ open: "chat", click: "chat" }),
+  speaker: "human",
+  prepare: () => {
+    throw new Error("No sends while reading");
+  },
+  follow: (_, emit) => {
+    opened?.(emit);
+    emit({ type: "recorded", session, previousSession: false, items });
+    emit({ type: "native", session, items: [] });
+    return {
+      stop: () => {},
+      receipts: () => Promise.resolve([]),
+      page: () => Promise.resolve([]),
+    };
+  },
+});
+
 describe("a long review in Chat", () => {
   const review = [
     "## Standards review",
@@ -179,23 +203,7 @@ describe("a long review in Chat", () => {
     Effect.gen(function* () {
       const session = "same";
       let send!: (event: ChatEvent) => void;
-      const chat: ChatSource = {
-        settings: () => ({ open: "chat", click: "chat" }),
-        speaker: "human",
-        prepare: () => {
-          throw new Error("No sends while reading");
-        },
-        follow: (_, emit) => {
-          send = emit;
-          emit({ type: "recorded", session, previousSession: false, items: [] });
-          emit({ type: "native", session, items: [] });
-          return {
-            stop: () => {},
-            receipts: () => Promise.resolve([]),
-            page: () => Promise.resolve([]),
-          };
-        },
-      };
+      const chat = readingOnly(session, { opened: (emit) => (send = emit) });
       const tui = yield* renderTui(100, 40, { chat });
       yield* tui.emit({ loaded: true, attention: [], threads: [thread("reviewer")] });
       yield* tui.press(KEYS.enter);
@@ -264,35 +272,17 @@ describe("a long review in Chat", () => {
             "```",
           ].join("\n"),
         ).join("\n");
-        const chat: ChatSource = {
-          settings: () => ({ open: "chat", click: "chat" }),
-          speaker: "human",
-          prepare: () => {
-            throw new Error("No sends while reading");
-          },
+        const chat = readingOnly(session, {
+          items: [
+            { id: "reply:old", at: 1, kind: "reply", text: "An older reply", unread: "old" },
+            { id: "ask", at: 2, kind: "message", author: "human", text: "Review it" },
+            { id: "reply:new", at: 3, kind: "reply", text: report, unread: "new" },
+          ],
           read: (ids) => {
             read.push(...ids);
             return Promise.resolve();
           },
-          follow: (_, emit) => {
-            emit({
-              type: "recorded",
-              session,
-              previousSession: false,
-              items: [
-                { id: "reply:old", at: 1, kind: "reply", text: "An older reply", unread: "old" },
-                { id: "ask", at: 2, kind: "message", author: "human", text: "Review it" },
-                { id: "reply:new", at: 3, kind: "reply", text: report, unread: "new" },
-              ],
-            });
-            emit({ type: "native", session, items: [] });
-            return {
-              stop: () => {},
-              receipts: () => Promise.resolve([]),
-              page: () => Promise.resolve([]),
-            };
-          },
-        };
+        });
         const tui = yield* renderTui(200, 40, { chat });
         yield* tui.emit({ loaded: true, attention: [], threads: [thread("reviewer")] });
         yield* tui.press(KEYS.enter);

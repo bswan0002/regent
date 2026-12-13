@@ -3,7 +3,13 @@
  * In a terminal the anchor is a message and a source offset, not distance to the end.
  */
 import type { ConversationRow } from "../chat/conversation.ts";
-import { barred, chatMarkdown, type MarkdownRow, safeChatText } from "./chatMarkdown.ts";
+import {
+  barred,
+  chatMarkdown,
+  type MarkdownRow,
+  safeChatText,
+  type TextMode,
+} from "./chatMarkdown.ts";
 import { cells, clipLine, flat, type Line, type Seg, seg } from "./line.ts";
 import type { Role } from "./theme.ts";
 
@@ -48,29 +54,30 @@ const tool = (entry: ConversationRow): Line => {
   ];
 };
 
-const identify = (entry: ConversationRow, name: string, human: boolean) => {
+interface Speaker {
+  readonly label: string;
+  readonly role: Role;
+  readonly mode: TextMode;
+  /** Sent to the Thread, not its own words. */
+  readonly sent: boolean;
+}
+
+const speakerOf = (
+  { kind, author = "human" }: ConversationRow,
+  name: string,
+  human: boolean,
+): Speaker => {
   // A native user role alone cannot distinguish a person from an agent or a hook.
-  if (entry.kind === "user") return "Prompt";
-  if (entry.kind === "message") {
-    const author = entry.author ?? "human";
-    return author === "human" ? (human ? "You" : "Human") : flat(safeChatText(author));
-  }
-  return name;
+  if (kind === "user") return { label: "Prompt", role: "info", mode: "prompt", sent: true };
+  if (kind !== "message") return { label: name, role: "text", mode: "markdown", sent: false };
+  if (author === "human")
+    return { label: human ? "You" : "Human", role: "info", mode: "prompt", sent: true };
+  // Regent quotes a command's output after a wait.
+  if (author === "regent") return { label: author, role: "muted", mode: "output", sent: true };
+  return { label: flat(safeChatText(author)), role: "accent", mode: "markdown", sent: true };
 };
 
-/** What a person typed, and the command output that Regent quotes after a wait, stay as written. */
-const writing = ({ kind, author = "human" }: ConversationRow) =>
-  kind === "user" || (kind === "message" && author === "human")
-    ? true
-    : kind === "message" && author === "regent"
-      ? "output"
-      : false;
-
 const BAR = "┃ ";
-
-/** A receipt needs some of the Message on screen, so a bar or a gutter alone is not enough. */
-const hasText = ({ line, decoration }: MarkdownRow) =>
-  line.slice(decoration === "gutter" ? 1 : 0).some((part) => part.text.trim());
 
 const entryLines = (
   entry: ConversationRow,
@@ -90,8 +97,7 @@ const entryLines = (
   } else if (kind === "notice") {
     add([seg("· " + flat(safeChatText(text || "Turn " + (status ?? "ended"))), "muted")], 0);
   } else {
-    const incoming = kind === "assistant" || kind === "reply";
-    const label = identify(entry, name, human);
+    const { label, role, mode, sent } = speakerOf(entry, name, human);
     const details: Seg[] = [];
     if (entry.unread) details.push(seg(" ●", "info"));
     if (kind === "reply") details.push(seg("  Inbox", "info"));
@@ -107,23 +113,20 @@ const entryLines = (
     }
     if (entry.question || prior) add([], -2);
     // The bar tells what was sent to the Thread from its own words, even without colour.
-    const role = incoming
-      ? "text"
-      : label === "regent"
-        ? "muted"
-        : kind === "message" && entry.author && entry.author !== "human"
-          ? "accent"
-          : "info";
-    const bar = !incoming && width >= 24 ? BAR : "";
-    const tag = [...(bar ? [seg(bar, role)] : []), seg(label, role, true), ...details];
-    if (cells(tag) + 7 <= width) tag.push(seg("  " + clock(at), "muted"));
-    add(tag, -1);
-    for (const item of chatMarkdown(text.trimEnd(), width - cells(bar), writing(entry)))
+    const bar = sent && width >= 24 ? BAR : "";
+    const room = width - cells(bar);
+    const push = (row: MarkdownRow, unread?: string) =>
       result.push({
         ...base,
-        ...(bar ? barred(item, bar, role) : item),
-        ...(entry.unread && hasText(item) ? { unread: entry.unread } : {}),
+        ...(bar ? barred(row, bar, role) : row),
+        ...(unread ? { unread } : {}),
       });
+    const tag = [seg(label, role, true), ...details];
+    if (cells(tag) + 7 <= room) tag.push(seg("  " + clock(at), "muted"));
+    push({ line: clipLine(tag, room, { ellipsis: true }), offset: -1 });
+    // A blank end shows nothing in Markdown. What was typed or printed stays whole.
+    for (const item of chatMarkdown(mode === "markdown" ? text.trimEnd() : text, room, mode))
+      push(item, entry.unread);
   }
   return result;
 };

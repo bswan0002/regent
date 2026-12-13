@@ -17,7 +17,7 @@ describe("Chat markdown", () => {
     const lines = chatMarkdown(text, 40);
     expect(lines.map(shown)).toEqual(["a", "", "b"]);
     expect(lines.at(-1)?.offset).toBe(text.length - 1);
-    expect(chatMarkdown("a\n\n\nb", 40, true).map(shown)).toEqual(["a", "", "", "b"]);
+    expect(chatMarkdown("a\n\n\nb", 40, "prompt").map(shown)).toEqual(["a", "", "", "b"]);
     expect(chatMarkdown("~~~\na\n\n\nb\n~~~", 40).map(shown)).toEqual(["│ a", "│ ", "│ ", "│ b"]);
   });
 
@@ -361,7 +361,7 @@ describe("Chat markdown", () => {
     const source =
       "\u001b[31m**plain**\u001b[0m\r\n\u001b]52;c;hidden\u0007\tOK\u009d8;;secret\u009c\n\u202ehere\u2066\u0000";
     expect(safeChatText(source)).toEqual("**plain**\n\tOK\nhere");
-    expect(chatMarkdown(source, 16, true).map(shown)).toEqual(["**plain**", "    OK", "here"]);
+    expect(chatMarkdown(source, 16, "prompt").map(shown)).toEqual(["**plain**", "    OK", "here"]);
     expect(chatMarkdown("**almost `done", 20).map(shown)).toEqual(["**almost `done"]);
     expect(safeChatText("\u001bPpayload\u001b\\hello\u009b?25h!\u001b]unfinished")).toBe("hello!");
   });

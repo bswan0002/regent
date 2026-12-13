@@ -7,6 +7,7 @@ import {
   topIndex,
   type ChatLine,
 } from "../src/tui/chatTimeline.ts";
+import { showsText } from "../src/tui/chatMarkdown.ts";
 import { cells, seg, type Line } from "../src/tui/line.ts";
 
 const words = (line: Line) => line.map((part) => part.text).join("");
@@ -215,11 +216,39 @@ describe("reading a Chat", () => {
       unread: "m",
     };
     const rows = makeTimeline()([entry], 40, "agent", true);
-    expect(rows.filter((row) => row.unread).map((row) => words(row.line))).toEqual([
-      "┃ First",
-      "┃ │ ts",
-      "┃ │ last",
+    expect(
+      rows.filter((row) => row.unread && showsText(row)).map((row) => words(row.line)),
+    ).toEqual(["┃ First", "┃ │ ts", "┃ │ last"]);
+  });
+
+  it("keeps decoration out of receipts and copies, and typed text whole", () => {
+    const at = (row: Partial<ConversationRow>) =>
+      makeTimeline()(
+        [{ id: "m", at: 1, kind: "message", author: "app:spec", text: "", ...row }],
+        40,
+        "agent",
+        true,
+      );
+    const quoted = at({ text: "> Intro\n> # Next", unread: "m" });
+    expect(quoted.map((row) => [words(row.line), showsText(row)]).slice(1)).toEqual([
+      ["┃ │ Intro", true],
+      ["┃ │ ", false],
+      ["┃ │ Next", true],
     ]);
+    const typed = at({ author: "human", text: "one  \n  two\n\n" });
+    expect(copy(typed.slice(1))).toBe("one  \n  two\n\n");
+    expect(copy(typed)).toMatch(/^You  \d\d:\d\d\none/);
+    expect(selectText(typed, { row: 0, col: 0 }, { row: 0, col: 1 }).text).toBe("");
+  });
+
+  it("returns to the space above a heading when the table before it changes form", () => {
+    const text = `| ${"x".repeat(600)} | B |\n|---|---|\n|1|2|\n# End\nbody`;
+    const at = (width: number) => makeTimeline()([{ ...answer, text }, last], width, "agent", true);
+    const spacer = (lines: readonly ChatLine[]) =>
+      lines.findIndex((line) => line.decoration === "spacer");
+    const top = anchorAt(at(24), spacer(at(24)));
+    for (const width of [8, 23, 60, 196])
+      expect(topIndex(at(width), 5, top)).toBe(spacer(at(width)));
   });
 
   it("reuses unchanged Questions and answers but updates their content, headers and receipts", () => {

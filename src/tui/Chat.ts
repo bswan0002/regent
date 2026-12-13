@@ -27,7 +27,7 @@ import { useField, type Drafts } from "./chatDrafts.ts";
 import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
 import { approvalLine, chatKeys, chatTitle, hintLine, oneLine, ruleLine } from "./chatFrame.ts";
 import { useHistory, useReadReceipts } from "./chatHistory.ts";
-import { chatMarkdown } from "./chatMarkdown.ts";
+import { chatMarkdown, showsText, type TextMode } from "./chatMarkdown.ts";
 import type { ChatSource, Submission } from "./chatSource.ts";
 import { chatField, chatFits, type Visit, useTarget } from "./chatTarget.ts";
 import {
@@ -196,25 +196,19 @@ export const Chat = ({
       : undefined;
   const lines = useMemo(() => {
     const add: ChatLine[] = [];
-    const append = (
-      key: string,
-      label: string,
-      text: string,
-      plain: boolean | "literal",
-      unread?: string,
-    ) => {
+    const append = (key: string, label: string, text: string, mode: TextMode, unread?: string) => {
       const base = { id: key, at: Number.MAX_SAFE_INTEGER };
       add.push(
         { ...base, line: [], offset: -2 },
         { ...base, line: [seg(label, "info", true)], offset: -1 },
       );
-      for (const item of chatMarkdown(text, width, plain))
+      for (const item of chatMarkdown(text, width, mode))
         add.push({ ...base, ...item, ...(unread ? { unread } : {}) });
     };
     if (keys) {
       // The shortcuts have their own viewport. The reply target, reading
       // anchor and draft stay where they were before opening it.
-      return chatMarkdown(chatKeys.join("\n"), width, true).map((row): ChatLine => ({
+      return chatMarkdown(chatKeys.join("\n"), width, "prompt").map((row): ChatLine => ({
         ...row,
         id: "keys",
         at: 0,
@@ -228,7 +222,7 @@ export const Chat = ({
         "reply:" + quote.id,
         "From Inbox · earlier Message",
         text,
-        false,
+        "markdown",
         quote.readAt === null ? quote.id : undefined,
       );
       add.push({ id: "gap", at: 0, offset: 0, line: ruleLine(width, "Recent history") });
@@ -243,7 +237,7 @@ export const Chat = ({
         shown.key,
         longTool ? "Approval" : title,
         longTool ? "Tool  " + JSON.stringify(target.tool) + "\n" + target.body : target.body,
-        approval ? "literal" : false,
+        approval ? "literal" : "markdown",
       );
     }
     if (!above.length && !add.length && !threadLines.length)
@@ -255,7 +249,7 @@ export const Chat = ({
             ? "Reading history…"
             : "No conversation recorded",
         "",
-        true,
+        "markdown",
       );
     return [...above, ...threadLines, ...add];
   }, [
@@ -295,9 +289,7 @@ export const Chat = ({
   useReadReceipts(
     source,
     !tiny && !keys && active
-      ? visible.flatMap(({ line, unread }) =>
-          unread && line.some((part) => part.text.trim()) ? [unread] : [],
-        )
+      ? visible.flatMap((row) => (row.unread && showsText(row) ? [row.unread] : []))
       : [],
     notify,
     history.acknowledge,
