@@ -42,7 +42,6 @@ export const ActivityLine = ({
   readonly activity: Activity;
   readonly width: number;
   readonly padding: number;
-  /** Where the composer's caret is. */
   readonly cursor: { readonly x: number; readonly y: number } | undefined;
 }): ReactElement => {
   const plain = useIsScreenReaderEnabled();

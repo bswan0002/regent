@@ -116,7 +116,7 @@ export const composerRule = (width: number, context: string, behind: Behind | un
 };
 
 /** The keys after a status, which leaves room for the first one: what Enter does. */
-const hintLine = (width: number, labels: readonly string[], status: Line = []) => {
+const hintLine = (width: number, labels: readonly string[], status: Line) => {
   const room = width - (labels[0] ? cells(labels[0]) + 2 : 0);
   const line: Seg[] = [...clipLine(status, Math.max(0, room), { ellipsis: true })];
   for (const label of labels) {
@@ -132,39 +132,31 @@ const hintLine = (width: number, labels: readonly string[], status: Line = []) =
   return clipLine(line, width);
 };
 
-/** Yields its place to `? help` on a narrow screen. Every other hint and a status keep theirs. */
-const NEWLINE = "^J newline";
-
-/**
- * Chat's last row: a status and the keys that work now, then Fleet's `? help` flush right. A click
- * on it opens the keys. `?` itself is text for the draft, so the key list names Ctrl+O.
- */
+/** Chat's last row: what it says now, and Fleet's `? help` flush right, which a click opens. */
 export const keyLine = (
   width: number,
-  labels: readonly string[],
-  status: Line,
-  help: { readonly hovered: boolean } | null,
+  now: {
+    readonly hints: readonly string[];
+    /** Whether to offer a new line, where every other part leaves it room. */
+    readonly newline: boolean;
+    readonly status: Line;
+    readonly help: { readonly hovered: boolean } | null;
+  },
 ) => {
-  const size = cells(HELP_HINT);
-  const start = width - size;
-  const needed = hintLine(
-    width,
-    labels.filter((label) => label !== NEWLINE),
-    status,
-  );
-  if (!help || start < 0 || (needed.length > 0 && cells(needed) + 2 > start))
-    return { line: hintLine(width, labels, status), help: null };
-  const left = hintLine(
-    Math.max(0, start - 2),
-    labels.filter((label) => cells(label) + 2 <= start),
-    status,
-  );
+  const needed = hintLine(width, now.hints, now.status);
+  const gap = needed.length ? 2 : 0;
+  const start = width - cells(HELP_HINT);
+  const help = now.help && cells(needed) + gap <= start ? now.help : null;
+  const room = (help ? start - 2 : width) - cells(needed) - gap;
+  const newline = now.newline ? hintLine(width, ["^J newline"], []) : [];
+  const left = [
+    ...needed,
+    ...(newline.length && cells(newline) <= room ? [seg(" ".repeat(gap)), ...newline] : []),
+  ];
+  if (!help) return { line: left, help: null };
+  const hint = HELP_HINT.map((part) => (help.hovered ? { ...part, tint: "hover" as const } : part));
   return {
-    line: [
-      ...left,
-      seg(" ".repeat(start - cells(left))),
-      ...HELP_HINT.map((part) => (help.hovered ? { ...part, tint: "hover" as const } : part)),
-    ],
+    line: [...left, seg(" ".repeat(start - cells(left))), ...hint],
     help: { start, end: width },
   };
 };

@@ -87,13 +87,17 @@ interface ChatProps {
   readonly onError: (message: string) => void;
 }
 
-interface Selection {
+/** Where a drag began, with its rows counted from `start`, the conversation's top line then. */
+interface Press {
   readonly from: Point;
-  readonly to: Point;
   readonly start: Anchor;
   readonly session: string | undefined;
-  /** The conversation's rows when it was made. Activity can take one since, or give one back. */
+  /** The conversation's rows then. Activity can take one since, or give one back. */
   readonly height: number;
+}
+
+interface Selection extends Press {
+  readonly to: Point;
 }
 
 const blank: Line = [];
@@ -144,7 +148,7 @@ export const Chat = ({
   const [mouse, setMouse] = useState(true);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [selection, select] = useState<Selection | null>(null);
-  const drag = useRef<"draft" | Point | null>(null);
+  const drag = useRef<"draft" | Press | null>(null);
   const [keys, setKeys, showingKeys] = useInputState(false);
   const [keysTop, setKeysTop] = useState(0);
   const [shiftEnter, setShiftEnter] = useState(false);
@@ -387,10 +391,12 @@ export const Chat = ({
   const session = view.recorded?.session;
   const end = Math.max(0, lines.length - linesAvailable);
   const held = selection?.session === session ? selection : null;
+  const topOf = ({ start, height }: Press) =>
+    topIndex(lines, Math.min(linesAvailable, height), start);
   const start = keys
     ? Math.min(keysTop, end)
     : held
-      ? topIndex(lines, Math.min(linesAvailable, held.height), held.start)
+      ? topOf(held)
       : topIndex(lines, linesAvailable, anchor);
   const visible = lines.slice(start, start + linesAvailable);
   const detached = view.until !== undefined;
@@ -710,29 +716,19 @@ export const Chat = ({
   const dragTo = (pos: Motion) => {
     if (drag.current === "draft") moveCaret(pos, true);
     else if (drag.current) {
-      const from = drag.current;
-      const to = point(pos);
-      const first = anchorAt(lines, start);
-      select(
-        first && (from.col !== to.col || from.row !== to.row)
-          ? { from, to, start: first, session, height: held?.height ?? linesAvailable }
-          : null,
-      );
+      const press = drag.current;
+      const { row, col } = point(pos);
+      const to = { row: row + start - topOf(press), col };
+      select(press.from.col !== to.col || press.from.row !== to.row ? { ...press, to } : null);
     }
   };
+  const within = (column: number, span: { readonly start: number; readonly end: number } | null) =>
+    span !== null && column > padding + span.start && column <= padding + span.end;
   const onBack = ({ column, row }: Motion) =>
-    row === 1 && column > padding && column <= padding + title.back;
+    row === 1 && within(column, { start: 0, end: title.back });
   const onJump = ({ column, row }: Motion) =>
-    !keys &&
-    rule.jump !== null &&
-    row === editorStart &&
-    column > padding + rule.jump.start &&
-    column <= padding + rule.jump.end;
-  const onHelp = ({ column, row }: Motion) =>
-    foot.help !== null &&
-    row === rows &&
-    column > padding + foot.help.start &&
-    column <= padding + foot.help.end;
+    !keys && row === editorStart && within(column, rule.jump);
+  const onHelp = ({ column, row }: Motion) => row === rows && within(column, foot.help);
   const pointer: MouseHandlers = {
     viewport: { columns, rows },
     onWheel: (direction) => scroll(3 * direction),
@@ -749,7 +745,8 @@ export const Chat = ({
         return toggleKeys();
       }
       if (pos.row >= 3 && pos.row < 3 + content.length) {
-        drag.current = point(pos);
+        const top = anchorAt(lines, start);
+        drag.current = top && { from: point(pos), start: top, session, height: linesAvailable };
       } else if (
         pos.row > editorStart &&
         pos.row <= editorStart + editor.lines.length &&
@@ -784,18 +781,15 @@ export const Chat = ({
           ? [tab]
           : approval && !decision
             ? [...(moreAbove ? ["PgUp review"] : []), tab]
-            : [
-                ...(approval
-                  ? [
-                      decision === "deny" ? "↵ deny" : "↵ confirm",
-                      ...(moreAbove ? ["PgUp review"] : []),
-                      "Esc cancel",
-                    ]
-                  : selected
-                    ? ["↵ answer"]
-                    : []),
-                ...(showEditor && draft.text ? ["^J newline"] : []),
-              ];
+            : approval
+              ? [
+                  decision === "deny" ? "↵ deny" : "↵ confirm",
+                  ...(moreAbove ? ["PgUp review"] : []),
+                  "Esc cancel",
+                ]
+              : selected
+                ? ["↵ answer"]
+                : [];
   // Scrolled back, the composer still says which Question it is about.
   const excerpt =
     questionKey && !visible.some((line) => line.id === questionKey)
@@ -859,15 +853,15 @@ export const Chat = ({
     : target.ready
       ? [approvalLine(width, decision)]
       : [];
-  const foot = keyLine(
-    width,
-    keyHints,
-    outcome ? [outcome] : [],
-    !keys && mouse ? { hovered: hovered === "help" } : null,
-  );
+  const nothingSelected = draft.anchor === draft.cursor && !highlight;
+  const foot = keyLine(width, {
+    hints: keyHints,
+    newline: !keys && mouse && nothingSelected && target.ready && showEditor && draft.text !== "",
+    status: outcome && !keys ? [outcome] : [],
+    help: !keys && mouse ? { hovered: hovered === "help" } : null,
+  });
   const body = [...(highlight?.lines.slice(0, linesAvailable) ?? content)];
   while (body.length < linesAvailable) body.push(blank);
-  // The rows above the activity, and the composer under it.
   const upper: Line[] = keys
     ? [
         title.line,

@@ -5,7 +5,7 @@ import type { ChatSource } from "../src/tui/chatSource.ts";
 import type { FleetThread } from "../src/tui/fleetModel.ts";
 import { err, ok, type Status } from "../src/tui/statusLine.ts";
 import { realDeadline } from "./realWait.ts";
-import { KEYS, QUIET_CHAT, renderTui } from "./tuiRender.ts";
+import { KEYS, QUIET_CHAT, renderTui, SPINNER } from "./tuiRender.ts";
 import { type Fields, INBOX_SAMPLE, NOW, sampleInbox, thread } from "./tuiSample.ts";
 
 const SHIFT_ENTER = "\u001B[13;2u";
@@ -631,7 +631,7 @@ describe("the way back", () => {
 });
 
 describe("the activity above the composer", () => {
-  const WORKING = /^ *[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Working$/;
+  const WORKING = new RegExp(`^ *${SPINNER.source} Working$`);
   type Opened = Effect.Success<ReturnType<typeof openChat>>;
   /** The line right above the composer's upper rule. */
   const above = (chat: Opened) =>
@@ -720,6 +720,27 @@ describe("the activity above the composer", () => {
         yield* chat.drag(20, at);
         yield* chat.renders("the selection again", () => chat.text().includes("^G copy"));
       }
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    ["working", "idle"],
+    ["idle", "working"],
+  ] as const)("selects from the line pressed when the Thread turns %s mid-press", ([to, from]) =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ items: [steps(30)] });
+      yield* chat.turn(from);
+      const shows = (state: string) => WORKING.test(above(chat)) === (state === "working");
+      yield* chat.renders(from, () => chat.text().includes("Step 30.") && shows(from));
+      const rowOf = (text: string) => chat.lines().findIndex((line) => line.includes(text)) + 1;
+      yield* chat.click(3, rowOf("Step 27."));
+      yield* chat.turn(to);
+      yield* chat.renders(to, () => shows(to));
+      yield* chat.drag(20, rowOf("Step 29."));
+      yield* chat.renders("the selection", () => chat.text().includes("^G copy"));
+      yield* chat.press("\u0007");
+      yield* chat.renders("the copy", () => chat.copied().length > 0);
+      expect(chat.copied()).toEqual(["Step 27.\nStep 28.\nStep 29."]);
     }).pipe(Effect.scoped),
   );
 
@@ -829,6 +850,23 @@ describe("the help hint", () => {
       yield* chat.press("?");
       yield* chat.renders("the draft", () => chat.draft() === "?");
       expect(chat.text()).not.toContain("Chat keys");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("yields to an error on a narrow screen, as the newline hint does", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ size: [16, 7] });
+      yield* chat.press("a\nb");
+      yield* chat.renders("the draft", () => chat.lines().some((line) => line.trim() === "b"));
+      yield* chat.press("\u001B[200~" + "x".repeat(200_000) + "\u001B[201~");
+      yield* chat.renders("the error", () => chat.lines().at(-1)!.includes("×"));
+      // All 14 cells, where the hint and the help would have left it two.
+      expect(chat.lines().at(-1)!.trim()).toMatch(/^× .{11}…$/);
+      yield* chat.resize(24, 7);
+      yield* chat.renders("the wider pane", () => chat.lines()[1]?.length === 23);
+      yield* chat.press(CTRL_O);
+      yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
+      expect(chat.lines().at(-1)!.trim()).toBe("Esc close  ↑↓ scroll");
     }).pipe(Effect.scoped),
   );
 });

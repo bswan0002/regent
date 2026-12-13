@@ -19,6 +19,9 @@ import { HOME_DIR, NO_INBOX, NOW } from "./tuiSample.ts";
 /** The selected row's Thread name, after its bar, guides, and glyph. */
 const SELECTED_NAME = /^▌ (?:[├└│] | {2})*[●◐○◌■✓] (\S+)/;
 
+/** A frame of Chat's spinner (#885). */
+export const SPINNER = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
+
 /** How a Rex Program Status report starts (`programStatus.ts`). */
 const PROGRAM_STATUS = "\u001B]7501;";
 

@@ -9,6 +9,7 @@ import { Box, render } from "ink";
 import { createElement as h } from "react";
 import { ActivityLine, activityOf } from "../src/tui/chatActivity.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
+import { SPINNER } from "./tuiRender.ts";
 import { thread } from "./tuiSample.ts";
 
 const CARET_SHOWN = "\u001B[?25h";
@@ -49,9 +50,9 @@ it.effect("keeps the composer's caret in every frame of the spinner", () =>
       ),
       (app) => Effect.sync(() => app.unmount()),
     );
-    const frames = () => writes.filter((write) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/.test(write));
+    const frames = () => writes.filter((write) => SPINNER.test(write));
     yield* waitOutsideDaemon("Ink writes four frames", () => frames().length >= 4);
-    expect(new Set(frames().map((frame) => /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/.exec(frame)![0])).size).toBe(4);
+    expect(new Set(frames().map((frame) => SPINNER.exec(frame)![0])).size).toBe(4);
     expect(frames().filter((frame) => !frame.includes(CARET_SHOWN))).toEqual([]);
   }).pipe(Effect.scoped),
 );
