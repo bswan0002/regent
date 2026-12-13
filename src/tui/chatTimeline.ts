@@ -57,67 +57,93 @@ const identify = (entry: ConversationRow, name: string, human: boolean) => {
   return name;
 };
 
-// The page is bounded. Reuse stable rows while the last assistant message streams.
+const entryLines = (
+  entry: ConversationRow,
+  prior: ConversationRow | undefined,
+  width: number,
+  name: string,
+  human: boolean,
+) => {
+  const result: ChatLine[] = [];
+  const { id, at, status, kind, text, aliases } = entry;
+  const base = { id, at, ...(aliases ? { aliases } : {}) };
+  const add = (line: Line, offset: number) =>
+    result.push({ ...base, offset, line: clipLine(line, width, { ellipsis: true }) });
+  if (kind === "tool") {
+    add(tool(entry), 0);
+  } else if (kind === "notice") {
+    add([seg("· " + flat(safeChatText(text || "Turn " + (status ?? "ended"))), "muted")], 0);
+  } else {
+    const incoming = kind === "assistant" || kind === "reply";
+    const label = identify(entry, name, human);
+    const details: Seg[] = [];
+    if (entry.unread) details.push(seg(" ●", "info"));
+    if (kind === "reply") details.push(seg("  Inbox", "info"));
+    if (entry.question) details.push(seg("  Answer", "info"));
+    if (status && status !== "delivered" && status !== "streaming")
+      details.push(seg("  " + flat(safeChatText(status)), status === "failed" ? "err" : "warn"));
+    if (status === "streaming") details.push(seg("  ◌", "info"));
+    if (entry.question) {
+      if (prior) add([], -32770);
+      add([seg("Question · " + name, "muted", true)], -32769);
+      for (const part of chatMarkdown(entry.question, width, true))
+        add(part.line, part.offset - 32768);
+    }
+    if (entry.question || (prior && prior.kind !== "tool")) add([], -2);
+    const tag = [seg(label, incoming ? "text" : "info", true), ...details];
+    if (cells(tag) + 7 <= width) tag.push(seg("  " + clock(at), "muted"));
+    add(tag, -1);
+    for (const item of chatMarkdown(text, width, kind === "message" || kind === "user")) {
+      result.push({ ...base, ...item, ...(entry.unread ? { unread: entry.unread } : {}) });
+    }
+  }
+  return result;
+};
+
+interface Cached {
+  readonly row: ConversationRow;
+  readonly after: ConversationRow["kind"] | undefined;
+  readonly lines: readonly ChatLine[];
+}
+
+// Conversation rows with aliases are reallocated at the live/transcript seam.
+// Compare only what is drawn. Never serialize the entire history on every token.
+const matches = (a: ConversationRow, b: ConversationRow) =>
+  a === b ||
+  (a.kind === b.kind &&
+    a.at === b.at &&
+    a.status === b.status &&
+    a.author === b.author &&
+    a.unread === b.unread &&
+    a.text === b.text &&
+    a.question === b.question &&
+    a.aliases?.length === b.aliases?.length &&
+    (a.aliases === b.aliases || a.aliases?.every((alias, i) => alias === b.aliases?.[i])));
+
 export const makeTimeline = () => {
-  let saved = new Map<string, { key: string; body: readonly ChatLine[] }>();
+  let saved = new Map<string, Cached>();
+  let layout = "";
   return (
     rows: readonly ConversationRow[],
     width: number,
     name: string,
     human: boolean,
   ): readonly ChatLine[] => {
-    const next = new Map<string, { key: string; body: readonly ChatLine[] }>();
+    const key = JSON.stringify([width, name, human]);
+    const next = new Map<string, Cached>();
     const result: ChatLine[] = [];
     let prior: ConversationRow | undefined;
-    for (const entry of rows) {
-      const { id, at, status, kind, text, aliases } = entry;
-      const base = { id, at, ...(aliases ? { aliases } : {}) };
-      const add = (line: Line, offset: number) =>
-        result.push({ ...base, offset, line: clipLine(line, width, { ellipsis: true }) });
-      if (kind === "tool") {
-        add(tool(entry), 0);
-      } else if (kind === "notice") {
-        add([seg("· " + flat(safeChatText(text || "Turn " + (status ?? "ended"))), "muted")], 0);
-      } else {
-        const incoming = kind === "assistant" || kind === "reply";
-        const label = identify(entry, name, human);
-        const details: Seg[] = [];
-        if (entry.unread) details.push(seg(" ●", "info"));
-        if (kind === "reply") details.push(seg("  Inbox", "info"));
-        if (entry.question) details.push(seg("  Answer", "info"));
-        if (status && status !== "delivered" && status !== "streaming")
-          details.push(
-            seg("  " + flat(safeChatText(status)), status === "failed" ? "err" : "warn"),
-          );
-        if (status === "streaming") details.push(seg("  ◌", "info"));
-        if (entry.question) {
-          if (prior) add([], -8194);
-          add([seg("Question · " + name, "muted", true)], -8193);
-          for (const part of chatMarkdown(entry.question, width, true))
-            add(part.line, part.offset - 8192);
-        }
-        if (entry.question || (prior && prior.kind !== "tool")) add([], -2);
-        const tag = [seg(label, incoming ? "text" : "info", true), ...details];
-        if (cells(tag) + 7 <= width) tag.push(seg("  " + clock(at), "muted"));
-        add(tag, -1);
-        const key = JSON.stringify([width, at, text, kind, entry.unread, aliases]);
-        let cached = saved.get(id);
-        if (!cached || cached.key !== key) {
-          const body = chatMarkdown(text, width, kind === "message" || kind === "user").map(
-            (item) => ({
-              ...base,
-              ...item,
-              ...(entry.unread ? { unread: entry.unread } : {}),
-            }),
-          );
-          cached = { key, body };
-        }
-        next.set(id, cached);
-        for (const line of cached.body) result.push(line);
+    for (const row of rows) {
+      let cached = layout === key ? saved.get(row.id) : undefined;
+      if (!cached || cached.after !== prior?.kind || !matches(cached.row, row)) {
+        cached = { row, after: prior?.kind, lines: entryLines(row, prior, width, name, human) };
       }
-      prior = entry;
+      next.set(row.id, cached);
+      for (const line of cached.lines) result.push(line);
+      prior = row;
     }
     saved = next;
+    layout = key;
     return result;
   };
 };

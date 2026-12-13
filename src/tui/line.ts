@@ -2,6 +2,7 @@
  * Lines of styled segments, measured in terminal cells by `string-width`, as Ink measures them,
  * never by `.length`. A wide glyph takes two cells and is kept or dropped whole.
  */
+import chalk from "chalk";
 import { Text } from "ink";
 import { createElement as h, type ReactElement } from "react";
 import stringWidth from "string-width";
@@ -41,6 +42,26 @@ const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** The text wrapped in an OSC 8 hyperlink to `url`, which takes no cells. */
 const hyperlink = (url: string, text: string): string =>
   `\u001B]8;;${url}\u0007${text}\u001B]8;;\u0007`;
+
+/** Chat's rows have already been measured. Format them with the same styles
+ * Ink uses, without mounting another React Text per word on each stream update. */
+export const formattedLine = (line: Line, plain: boolean) =>
+  line
+    .map((part) => {
+      if (plain || !part.text) return part.text;
+      const style = part.role && theme[part.role];
+      const background = (part.tint && theme[part.tint].backgroundColor) ?? style?.backgroundColor;
+      let paint = chalk;
+      if (style?.color) paint = paint[style.color];
+      if (background) paint = paint.bgHex(background);
+      if (style?.inverse) paint = paint.inverse;
+      if (style?.dimColor) paint = paint.dim;
+      if (part.bold) paint = paint.bold;
+      if (part.underline) paint = paint.underline;
+      if (part.italic) paint = paint.italic;
+      return paint(part.link ? hyperlink(part.link, part.text) : part.text);
+    })
+    .join("");
 
 /** CSI and OSC escape sequences, which `string-width` gives no cells. */
 const ESCAPE = /(\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(?:\u0007|\u001B\\))/;

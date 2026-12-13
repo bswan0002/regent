@@ -2,7 +2,16 @@
  * An in-place visit, not an Attach. Fleet keeps following while this screen owns input.
  * History, the reading position and the draft each have a different lifetime.
  */
-import { Box, useCursor, useInput, usePaste, useStdout, useWindowSize } from "ink";
+import {
+  Box,
+  Text,
+  useIsScreenReaderEnabled,
+  useCursor,
+  useInput,
+  usePaste,
+  useStdout,
+  useWindowSize,
+} from "ink";
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import { conversationRows } from "../chat/conversation.ts";
 import { useDecision } from "./chatDecision.ts";
@@ -26,7 +35,7 @@ import type { FleetThread } from "./fleetModel.ts";
 import type { InboxDetails, InboxRow } from "./inboxRows.ts";
 import type { InboxSource } from "./inboxSource.ts";
 import { useInputState } from "./inputState.ts";
-import { type Line, seg, TextLine } from "./line.ts";
+import { type Line, seg, formattedLine, clipLine } from "./line.ts";
 import { currentViewport, useMouse, type Motion } from "./mouse.ts";
 
 interface ChatProps {
@@ -49,6 +58,8 @@ interface Selection {
   readonly session: string | undefined;
 }
 
+const blank: Line = [];
+
 export const Chat = ({
   visit,
   source,
@@ -63,6 +74,7 @@ export const Chat = ({
 }: ChatProps) => {
   const { columns, rows } = useWindowSize();
   const { stdout } = useStdout();
+  const plain = useIsScreenReaderEnabled();
   const { setCursorPosition } = useCursor();
   const { id } = visit.thread;
   const current = thread ?? visit.thread;
@@ -558,7 +570,7 @@ export const Chat = ({
             ],
       ];
   const body = [...(highlight?.lines ?? content)];
-  while (body.length < linesAvailable) body.push([]);
+  while (body.length < linesAvailable) body.push(blank);
   const frame: Line[] = [
     title.line,
     ruleLine(width, banner, banner && !history.loading ? "warn" : "muted"),
@@ -584,12 +596,16 @@ export const Chat = ({
   return h(
     Box,
     { flexDirection: "column", height: rows, width: columns, overflow: "hidden" },
-    ...shown.map((line, i) =>
-      h(TextLine, {
-        key: i,
-        width: columns,
-        line: [seg(" ".repeat(padding)), ...line, seg(line.length === 0 ? " " : "")],
-      }),
+    h(
+      Text,
+      { wrap: "truncate-end" },
+      shown
+        .map(
+          (line) =>
+            " ".repeat(tiny ? 0 : padding) +
+            (formattedLine(clipLine(line, tiny ? columns : width), plain) || " "),
+        )
+        .join("\n"),
     ),
   );
 };
