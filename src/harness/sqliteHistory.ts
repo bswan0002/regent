@@ -4,7 +4,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
-import type { NativeHistoryItem, NativeHistoryPage } from "./history.ts";
+import { HistoryBusy, type NativeHistoryItem, type NativeHistoryPage } from "./history.ts";
 import { historyPage, parse, type Row, SCAN_BYTES, SCAN_ROWS } from "./historyPage.ts";
 
 export const readDatabase = <A>(
@@ -15,7 +15,7 @@ export const readDatabase = <A>(
   if (!stat.isFile()) throw new Error("Not a history database");
   const wal = () => NodeFS.existsSync(`${path}-wal`);
   const live = wal();
-  if (live && !NodeFS.existsSync(`${path}-shm`)) throw new Error("Missing WAL index");
+  if (live && !NodeFS.existsSync(`${path}-shm`)) throw new HistoryBusy();
   // Even readOnly opens can create -wal and -shm files. With no WAL, read
   // the main file alone and discard the page if a writer arrived meanwhile.
   const uri = NodeURL.pathToFileURL(path);
@@ -30,7 +30,7 @@ export const readDatabase = <A>(
         NodeFS.existsSync(`${path}-journal`) ||
         NodeFS.statSync(path).mtimeMs !== stat.mtimeMs)
     ) {
-      throw new Error("Database changed");
+      throw new HistoryBusy();
     }
     return value;
   } finally {

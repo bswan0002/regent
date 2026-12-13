@@ -94,7 +94,8 @@ const rollout = (root: string, path: string, session: string, before?: string) =
       const item = event.type === "item_completed" ? record(event.item) : event;
       if (!item) return undefined;
       const at = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN;
-      const id = idOf(item.id) ?? `event:${offset}`;
+      const key = idOf(item.id);
+      const id = key ?? `event:${offset}`;
       if (event.type === "thread_rolled_back") {
         return {
           id,
@@ -102,7 +103,11 @@ const rollout = (root: string, path: string, session: string, before?: string) =
           items: [{ id, at, kind: "notice", text: "History before rollback unavailable" }],
         };
       }
-      return { id, items: items(item, id, at, idOf(event.turn_id)) };
+      const projected = items(item, id, at, idOf(event.turn_id));
+      return {
+        id,
+        items: key ? projected : projected.map((part) => ({ ...part, unkeyed: true })),
+      };
     },
   });
 };

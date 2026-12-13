@@ -107,12 +107,14 @@ export const assistantItems = (
 export const fingerprint = (source: string): string =>
   NodeCrypto.createHash("sha256").update(source).digest("hex").slice(0, 24);
 
-const cleanText = (text: string) =>
-  NodeUtil.stripVTControlCharacters(text)
-    .replace(/\r\n?/g, "\n")
-    .replace(/[\p{Cc}\p{Bidi_Control}]/gu, (value) =>
-      value === "\n" || value === "\t" ? value : "",
-    );
+export const cleanText = (text: string) =>
+  !/[^\P{Cc}\n\t]|\p{Bidi_Control}/u.test(text)
+    ? text
+    : NodeUtil.stripVTControlCharacters(text)
+        .replace(/\r\n?/g, "\n")
+        .replace(/[\p{Cc}\p{Bidi_Control}]/gu, (value) =>
+          value === "\n" || value === "\t" ? value : "",
+        );
 
 /** A cursor names neither a file nor a session. The digest binds it to the source
  * chosen by the Daemon. An append leaves both the position and the identity intact. */
@@ -179,6 +181,7 @@ export const historyPage = (source: string, before?: string) => {
 
   const done = (next?: number, target?: string): NativeHistoryPage => ({
     items: items.reverse(),
+    source: fingerprint(source),
     ...(next === undefined ? {} : { before: cursor(next, target) }),
     ...(warning === undefined ? {} : { warning }),
   });

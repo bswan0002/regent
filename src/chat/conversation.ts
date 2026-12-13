@@ -3,6 +3,7 @@
  * unacknowledged token deltas. Earlier pages extend those windows at the opposite end.
  * As with t3code's threadSnapshotBody, the cursor advances only with the page it describes.
  */
+import { cleanText } from "../harness/historyPage.ts";
 import type {
   ChatEntry,
   ChatEvent,
@@ -59,7 +60,8 @@ export const previousPage = (view: Conversation): Earlier | undefined => {
 const pageLimit = (items: readonly ChatEntry[]) => {
   let size = 0;
   for (let i = 0; i < items.length; i++) {
-    size += items[i]!.text.length;
+    const row = items[i]!;
+    size += row.text.length + (row.question?.length ?? 0);
     if (i >= MAX_ROWS || size > MAX_CHARS) return i;
   }
   return items.length;
@@ -69,15 +71,86 @@ const pageLimit = (items: readonly ChatEntry[]) => {
  * overlaps after a disconnect or a branch switch, use the new cursor to bridge the gap. */
 const refresh = (current: Page | undefined, incoming: Page): Page | undefined => {
   const first = incoming.items[0];
-  if (!first || !current || !incoming.before) return incoming;
-  const start = current.items.findIndex((row) => row.id === first.id);
-  if (start < 0) return incoming;
+  if (!current || !incoming.before) return incoming;
+  const start = current.items.findIndex((row) => row.id === first?.id);
+  if (start < 0) {
+    const last = current.items.at(-1);
+    // A burst can exceed one tail window. Do not claim adjacency across unseen rows.
+    return last && (!first || first.at >= last.at) ? undefined : incoming;
+  }
   const items = join(current.items.slice(0, start), incoming.items);
   if (pageLimit(items) < items.length) return undefined;
-  if (current.type === "native" && incoming.type === "native" && incoming.warning) {
-    return { ...current, items, warning: incoming.warning };
+  const page = { ...incoming, items };
+  if (current.before === undefined) delete page.before;
+  else page.before = current.before;
+  return page;
+};
+
+/** A missing tail before newer pages is a gap. A shorter branch is a rewind. */
+const rewind = (view: Conversation, event: NativeEvent) => {
+  const last = view.latest.native?.items.at(-1) ?? view.native?.items.at(-1);
+  if (!last || event.items.some((row) => row.id === last.id)) return false;
+  return !event.before || (event.items[0]?.at ?? Infinity) < last.at;
+};
+
+/** A withdrawn response can survive in either window, even under a different live id. */
+const retract = <A extends Windows>(windows: A, event: ChatEvent): A => {
+  if (event.type === "recorded") return windows;
+  const notices = event.items.filter((row) => row.kind === "notice");
+  if (!notices.length) return windows;
+  const byId = new Map(notices.map((n) => [n.id, n]));
+  const byNative = new Map(notices.map((n) => [n.nativeId, n]));
+  const hide = (row: ChatEntry) => {
+    const notice = byId.get(row.id) ?? (row.nativeId && byNative.get(row.nativeId));
+    return notice && row.kind !== "notice" ? { ...notice, id: row.id, at: row.at } : row;
+  };
+  const { live, native } = windows;
+  return {
+    ...windows,
+    ...(live ? { live: { ...live, items: live.items.map(hide) } } : {}),
+    ...(native ? { native: { ...native, items: native.items.map(hide) } } : {}),
+  };
+};
+
+/** Keep the cursor on a busy store. Discard superseded rows on an undo, a stale
+ * cursor, or a rollout replacement, even if the public session id did not change. */
+const nativeBoundary = (
+  view: Conversation,
+  event: NativeEvent,
+  request?: Earlier,
+): Conversation | undefined => {
+  const current = view.native;
+  if (!current) return;
+  const replaced =
+    event.source !== undefined && current.source !== undefined && event.source !== current.source;
+  const held = current.items.length || current.before || view.latest.native?.items.length;
+  if (event.invalidated && !held) return;
+  if (
+    event.warning &&
+    !event.invalidated &&
+    !event.source &&
+    !event.items.length &&
+    !event.before
+  ) {
+    const native = { ...current, warning: event.warning };
+    const latest = request
+      ? view.latest
+      : {
+          ...view.latest,
+          native: { ...(view.latest.native ?? current), warning: event.warning },
+        };
+    return { ...view, native, latest };
   }
-  return { ...current, items };
+  const reset = replaced || event.invalidated;
+  if (!reset && (request || !rewind(view, event))) return;
+  const warning = event.warning ?? "Session history changed";
+  const native: NativeEvent = request
+    ? { type: "native", session: event.session, items: [], warning }
+    : { ...event, warning };
+  const latest = { recorded: view.latest.recorded!, native };
+  if (reset || view.until !== undefined) return { ...latest, latest };
+  const page = refresh(current, native);
+  return { recorded: view.recorded!, native: page?.type === "native" ? page : native, latest };
 };
 
 export const receive = (
@@ -95,6 +168,18 @@ export const receive = (
     const current = view[event.type];
     const cursor = request[event.type];
     if (!current || cursor === undefined || current.before !== cursor) return view;
+  }
+  if (event.type === "native") {
+    const replacement = nativeBoundary(view, event, request);
+    if (replacement) return replacement;
+    // A writer may still return the old item after the Driver withdrew it.
+    const held = new Set([view.live, view.native, view.latest.live, view.latest.native]);
+    for (const page of held) {
+      if (page) event = retract({ native: event }, page).native;
+    }
+  }
+  if (request && event.type !== "live") {
+    const current = view[event.type]!;
     const items = join(event.items, current.items);
     const end = pageLimit(items);
     const page = { ...event, items: items.slice(0, end) };
@@ -102,17 +187,9 @@ export const receive = (
     const until = Math.min(view.until ?? Infinity, items[end - 1]!.at);
     return { ...view, [event.type]: page, until };
   }
-  const latest = { ...view.latest, [event.type]: event };
-  if (view.until !== undefined) {
-    // A detached window may outlive an item retracted by the harness.
-    const visible = view[event.type];
-    const notices = new Map(
-      event.items.filter((row) => row.kind === "notice").map((row) => [row.id, row]),
-    );
-    if (!visible || notices.size === 0) return { ...view, latest };
-    const items = visible.items.map((row) => notices.get(row.id) ?? row);
-    return { ...view, latest, [event.type]: { ...visible, items } };
-  }
+  const latest = retract({ ...view.latest, [event.type]: event }, event);
+  view = retract(view, event);
+  if (view.until !== undefined) return { ...view, latest };
   if (event.type === "live") return { ...view, latest, live: event };
   const page = refresh(view[event.type], event);
   // A tail append must not evict the reading anchor. Like an older-page overflow,
@@ -141,8 +218,7 @@ const combine = (primary: ChatEntry, other: ConversationRow): ConversationRow =>
 
 const truncated = "\n[… truncated]";
 /** Only a flagged crop can match by prefix. Never treat the author's ellipsis as truncation. */
-const prefix = (entry: ChatEntry) => {
-  const text = entry.text;
+const prefix = (entry: ChatEntry, text: string) => {
   if (
     !entry.clipped ||
     text.length < 8192 ||
@@ -156,11 +232,14 @@ const prefix = (entry: ChatEntry) => {
 
 const sameBody = (a: ChatEntry, b: ChatEntry) => {
   if (a.text === b.text) return true;
-  const left = prefix(a);
-  const right = prefix(b);
+  const first = cleanText(a.text);
+  const second = cleanText(b.text);
+  if (first === second) return true;
+  const left = prefix(a, first);
+  const right = prefix(b, second);
   return (
-    (left !== undefined && b.text.startsWith(left)) ||
-    (right !== undefined && a.text.startsWith(right))
+    (left !== undefined && second.startsWith(left)) ||
+    (right !== undefined && first.startsWith(right))
   );
 };
 
@@ -189,7 +268,7 @@ const liveKey = (entry: ChatEntry) =>
       : "part:" + entry.nativeId;
 
 /** A stable native id takes priority over a nearby message with the same text.
- * Without an id (pi RPC), pair complete blocks once, newest first by save time. */
+ * Where either side lacks an id, pair complete blocks once by save time. */
 const withActivity = (native: readonly ChatEntry[], activity: readonly ChatEntry[]) => {
   const positions = new Map<string, number>();
   for (const [i, item] of native.entries()) {
@@ -202,13 +281,13 @@ const withActivity = (native: readonly ChatEntry[], activity: readonly ChatEntry
   for (const entry of activity.toReversed()) {
     const key = liveKey(entry);
     let index = key === undefined ? -1 : (positions.get(key) ?? -1);
-    if (key === undefined && entry.kind === "assistant" && entry.status === undefined) {
+    if (index < 0 && entry.kind === "assistant" && entry.status === undefined) {
       const saved = entry.completedAt ?? entry.at;
       index = native.findLastIndex(
         (row, i) =>
           !captured.has(i) &&
           row.kind === "assistant" &&
-          (row.nativeId === undefined || !reserved.has(liveKey(row))) &&
+          (row.nativeId === undefined || (key === undefined && !reserved.has(liveKey(row)))) &&
           Math.abs(row.at - saved) <= 5000 &&
           sameBody(entry, row),
       );
@@ -244,12 +323,23 @@ export const conversationRows = (view: Conversation): readonly ConversationRow[]
   // Restrict comparisons to plausible matches. An item may be clipped at different
   // boundaries by the Driver, the ledger and the native transcript.
   const byBody = new Map<string, number[]>();
-  const key = (entry: ChatEntry) => entry.text.slice(0, 64);
+  const key = (entry: ChatEntry) => {
+    const head = entry.text.slice(0, 64);
+    return cleanText(head) === head ? head : cleanText(entry.text).slice(0, 64);
+  };
   for (const [i, row] of other.entries()) {
     if (row.kind !== "user" && row.kind !== "assistant") continue;
     const candidates = byBody.get(key(row)) ?? [];
     candidates.push(i);
     byBody.set(key(row), candidates);
+  }
+  // A completed live block without an id can precede its sibling already saved
+  // in the transcript. Consume repeated equal replies by completion, newest first.
+  if (live.length && rows.length) {
+    const saved = (index: number) => other[index]!.completedAt ?? other[index]!.at;
+    for (const matches of byBody.values()) {
+      if (matches.length > 1) matches.sort((a, b) => saved(a) - saved(b));
+    }
   }
   const recorded: ConversationRow[] = [];
   for (const entry of (view.recorded?.items ?? []).toReversed()) {

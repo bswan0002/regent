@@ -325,3 +325,198 @@ describe("native order and withdrawn text", () => {
     expect(conversationRows(toLatest(withdrawn)).map((item) => item.id)).toEqual(["draft", "new"]);
   });
 });
+
+describe("bounded reading and reconnection", () => {
+  const batch = (at: number) => [row(String(at), at), row(String(at + 1), at + 1)];
+  const page = (at: number) => native(batch(at), "before " + at);
+  const initial = viewOf(recorded([]), page(11));
+  const middle = receive(initial, page(9), previousPage(initial));
+  const reading = receive(middle, page(7), previousPage(middle));
+  const ids = (view: typeof initial) => conversationRows(view).map((item) => item.id);
+
+  it("preserves a deep reading position across several bursts and reconnects through the gap", () => {
+    let view = receive(reading, page(17), undefined, true);
+    expect(view.until).toBe(12);
+    expect(previousPage(view)).toEqual({ session, native: "before 7" });
+    view = receive(view, page(19), undefined, true);
+    view = receive(view, page(5), previousPage(view));
+    expect(ids(view)).toEqual(["5", "6", "7", "8", "9", "10", "11", "12"]);
+    view = toLatest(view);
+    expect(ids(view)).toEqual(["19", "20"]);
+    for (let at = 17; at >= 7; at -= 2) view = receive(view, page(at), previousPage(view));
+    expect(ids(view)).toEqual(
+      ids(reading).concat(["13", "14", "15", "16", "17", "18", "19", "20"]),
+    );
+  });
+
+  it("separates both sources at a missed seam, even when timestamps tie", () => {
+    const snapshot = viewOf(recorded([row("prompt", 4), row("answer", 11)], 4), page(9));
+    let view = receive(snapshot, recorded([row("later", 11)], 11), undefined, true);
+    view = receive(view, page(21), undefined, true);
+    expect(view.until).toBe(11);
+    expect(ids(view)).toEqual(["9", "10", "answer"]);
+    expect(ids(toLatest(view))).toEqual(["21", "22"]);
+    expect(previousPage(toLatest(view))).toEqual({ session, native: "before 21" });
+  });
+
+  it("keeps the last good transcript and retry cursor through failed reads, including while detached", () => {
+    const failed = { ...native([]), warning: "Native history unavailable" };
+    const transient = receive(reading, failed, undefined, true);
+    expect(ids(transient)).toEqual(ids(reading));
+    expect(transient.native?.warning).toBe(failed.warning);
+    const retry = receive(transient, failed, previousPage(transient));
+    expect(previousPage(retry)).toEqual(previousPage(reading));
+    const recovered = receive(retry, page(5), previousPage(retry));
+    expect(ids(recovered)).toEqual(["5", "6", ...ids(reading)]);
+    expect(recovered.native?.warning).toBeUndefined();
+    const detached = receive(recovered, page(21), undefined, true);
+    const offline = receive(detached, failed, undefined, true);
+    expect(ids(offline)).toEqual(ids(recovered));
+    expect(ids(toLatest(offline))).toEqual(["21", "22"]);
+    expect(toLatest(offline).native?.warning).toBe(failed.warning);
+    const again = receive(offline, page(22), undefined, true);
+    expect(toLatest(again).native?.warning).toBeUndefined();
+  });
+
+  it("discards held native and live text when a cursor, source or active branch has changed", () => {
+    const current = receive(reading, { ...page(11), source: "old" });
+    const active = receive(current, {
+      type: "live",
+      session,
+      clipped: false,
+      items: [row("draft", 12)],
+    });
+    const detached = receive(active, { ...page(21), source: "old" }, undefined, true);
+    expect(ids(detached)).toContain("draft");
+    const newer = receive(detached, { ...page(31), source: "new" }, undefined, true);
+    expect(ids(newer)).toEqual(["31", "32"]);
+    expect(ids(toLatest(newer))).toEqual(ids(newer));
+    expect(newer.native?.warning).toContain("changed");
+    const undo = receive(
+      detached,
+      { ...native([]), invalidated: true, warning: "undo" },
+      previousPage(detached),
+    );
+    expect(ids(undo)).toEqual([]);
+    expect(undo.native?.warning).toBe("undo");
+    const rollback = receive(detached, { ...page(3), source: "old" }, undefined, true);
+    expect(ids(rollback)).toEqual(["3", "4"]);
+    expect(rollback.until).toBeUndefined();
+    expect(ids(receive(detached, native([])))).toEqual([]);
+  });
+
+  it("keeps independent Driver activity if the harness has never stored native history", () => {
+    const noFile = { ...native([]), invalidated: true, warning: "Native history unavailable" };
+    const active = receive(start, {
+      session,
+      type: "live",
+      clipped: false,
+      items: [row("draft", 41, { status: "streaming" })],
+    });
+    const first = receive(active, noFile);
+    expect(ids(first)).toEqual(["draft"]);
+    expect(ids(receive(first, noFile))).toEqual(["draft"]);
+  });
+
+  it("never brings back a retracted item through a stale transcript refresh and idle eviction", () => {
+    const item = row("logged", 42, { nativeId: "entry", text: "withdrawn" });
+    const view = viewOf(recorded([]), native([item]));
+    const hidden = receive(view, {
+      session,
+      type: "live",
+      clipped: false,
+      items: [row("draft", 41, { nativeId: "entry", kind: "notice", text: "Unavailable" })],
+    });
+    const stale = receive(hidden, native([item]));
+    const idle = receive(stale, { session, type: "live", clipped: false, items: [] });
+    expect(conversationRows(idle)).toMatchObject([{ id: "logged", text: "Unavailable" }]);
+    expect(conversationRows(receive(idle, native([item])))).toMatchObject([
+      { id: "logged", text: "Unavailable" },
+    ]);
+  });
+
+  it("redacts the same native response across a detached live window and the reverse", () => {
+    const item = row("logged", 42, { nativeId: "entry", text: "withdrawn" });
+    const withdrawn = { nativeId: "entry", text: "Unavailable", kind: "notice" as const };
+    const view = viewOf(recorded([]), native([item]));
+    const hiddenLive = receive(
+      { ...view, until: 42 },
+      {
+        session,
+        type: "live",
+        clipped: false,
+        items: [row("draft", 41, withdrawn)],
+      },
+    );
+    expect(conversationRows(hiddenLive)).toMatchObject([{ id: "logged", text: "Unavailable" }]);
+    const draft = receive(start, {
+      session,
+      type: "live",
+      clipped: false,
+      items: [{ ...item, id: "draft" }],
+    });
+    const hiddenNative = receive({ ...draft, until: 42 }, native([row("logged", 42, withdrawn)]));
+    expect(conversationRows(hiddenNative)).toMatchObject([{ id: "draft", text: "Unavailable" }]);
+  });
+
+  it("counts the paired Question as well as each short answer against the reading budget", () => {
+    const question = "x".repeat(4096);
+    let view = viewOf(recorded([row("new", 1000)], 1000), native([]));
+    for (let i = 990; i >= 600; i -= 10) {
+      const rows = Array.from({ length: 10 }, (_, j) =>
+        row(String(i + j), i + j, {
+          kind: "message",
+          text: "Y",
+          question,
+        }),
+      );
+      view = receive(view, recorded(rows, i), previousPage(view));
+    }
+    expect(view.until).toBeDefined();
+    expect(view.recorded!.items).toHaveLength(255);
+    expect(ids(view)[0]).toBe("600");
+    expect(ids(toLatest(view))).toEqual(["new"]);
+  });
+});
+
+describe("normalization at the seam", () => {
+  it.each(["Done\r\nagain", "\x1b[32mDone\x1b[0m\nagain"])(
+    "pairs the normalized pi final through idle eviction",
+    (text) => {
+      const view = viewOf(
+        recorded([row("turn", 50, { text, startedAt: 1 })]),
+        native([row("native", 49, { text: "Done\nagain", nativeId: "n" })]),
+      );
+      expect(conversationRows(view)).toMatchObject([{ id: "turn", aliases: ["native"] }]);
+      const live = receive(view, {
+        session,
+        type: "live",
+        clipped: false,
+        items: [row("draft", 48, { text })],
+      });
+      expect(conversationRows(live)).toMatchObject([{ id: "turn", aliases: ["native", "draft"] }]);
+    },
+  );
+
+  it("pairs a keyed completion with a legacy unkeyed event only inside the save window", () => {
+    const text = "Hello there";
+    const view = viewOf(
+      recorded([row("turn", 10000, { text, startedAt: 9800 })]),
+      native([row("older", 1, { text }), row("event:123", 9900, { text })]),
+    );
+    const result = receive(view, {
+      type: "live",
+      session,
+      clipped: false,
+      items: [
+        row("unmatched", 9000, { text, nativeId: "a" }),
+        row("draft", 9900, { text, nativeId: "b" }),
+      ],
+    });
+    expect(conversationRows(result).map((item) => [item.id, item.aliases])).toEqual([
+      ["older", undefined],
+      ["unmatched", undefined],
+      ["turn", ["event:123", "draft"]],
+    ]);
+  });
+});

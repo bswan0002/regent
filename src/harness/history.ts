@@ -1,5 +1,6 @@
 /** A page of the harness's own session. The Daemon supplies the session, never the client. */
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import type { TranscriptSpec } from "./HarnessDefinition.ts";
 
 export interface NativeHistoryItem {
@@ -11,6 +12,8 @@ export interface NativeHistoryItem {
   readonly turnId?: string;
   readonly toolId?: string;
   readonly clipped?: boolean;
+  /** A location in a legacy transcript, without an id shared by the Driver. */
+  readonly unkeyed?: true;
 }
 
 export interface NativeHistoryPage {
@@ -19,12 +22,34 @@ export interface NativeHistoryPage {
   /** Pass back unchanged for the preceding page, even if this one is empty. */
   readonly before?: string;
   readonly warning?: string;
+  /** Fingerprint of the snapshot source. Never expose the underlying path. */
+  readonly source?: string;
+  /** A rewind, undo or stale cursor invalidates even a detached reading window. */
+  readonly invalidated?: true;
 }
 
 export type NativeHistoryReader = (
   spec: TranscriptSpec,
   before?: string,
 ) => Effect.Effect<NativeHistoryPage>;
+
+export class HistoryBusy extends Schema.TaggedError<HistoryBusy>()("HistoryBusy", {}) {}
+
+const isHistoryBusy = Schema.is(HistoryBusy);
+
+// Preserve an existing snapshot only for a known transient failure. A bad schema,
+// wrong session or stale cursor could otherwise expose a withdrawn answer.
+const busy = (cause: unknown) => {
+  if (isHistoryBusy(cause)) return true;
+  if (typeof cause !== "object" || cause === null) return false;
+  if ("errcode" in cause && typeof cause.errcode === "number")
+    return [5, 6].includes(cause.errcode & 0xff); // SQLITE_BUSY or SQLITE_LOCKED
+  return (
+    "code" in cause &&
+    typeof cause.code === "string" &&
+    ["EAGAIN", "EBUSY", "EMFILE", "ENFILE", "EINTR"].includes(cause.code)
+  );
+};
 
 /** Load native storage code only on a history read. Never send paths or native errors to the UI. */
 export const historyReader =
@@ -34,5 +59,8 @@ export const historyReader =
   (spec, before) =>
     Effect.tryPromise({
       try: () => read(spec, before),
-      catch: () => "Native history unavailable",
-    }).pipe(Effect.catch((warning) => Effect.succeed({ items: [], warning })));
+      catch: (cause): NativeHistoryPage =>
+        busy(cause)
+          ? { items: [], warning: "Native history busy" }
+          : { items: [], invalidated: true, warning: "Native history unavailable" },
+    }).pipe(Effect.catch(Effect.succeed));

@@ -28,17 +28,17 @@ const nativePage = Effect.fn("Chat.nativePage")(function* (
   const empty = { type: "native", session, items: [] } as const;
   if (ref === null) return empty;
   const read = source.harnesses.get(harness)?.history;
-  if (!read) return { ...empty, warning: "Native history unavailable" };
+  if (!read) return { ...empty, invalidated: true, warning: "Native history unavailable" };
   const env = threadEnv(threadLaunchSettings(source, thread).env);
   const page = yield* read({ sessionRef: ref, cwd, env }, before);
   return {
     ...page,
     type: "native",
     session,
-    items: page.items.map((item) => ({
+    items: page.items.map(({ unkeyed, ...item }) => ({
       ...item,
       id: `native:${session}:${item.id}`,
-      nativeId: item.id,
+      ...(unkeyed ? {} : { nativeId: item.id }),
     })),
   } satisfies NativeEvent;
 });

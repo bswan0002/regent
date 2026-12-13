@@ -50,6 +50,8 @@ const ChatEvent = Schema.Union([
     items: Schema.Array(Entry),
     before: Schema.optionalKey(Schema.String),
     warning: Schema.optionalKey(Schema.String),
+    source: Schema.optionalKey(Schema.String),
+    invalidated: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({
     type: Schema.Literal("live"),

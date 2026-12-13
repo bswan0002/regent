@@ -11,7 +11,7 @@ import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import { CODEX_HARNESS } from "../src/codex/harness.ts";
 import { OPENCODE_HARNESS } from "../src/opencode/harness.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
-import type { NativeHistoryPage } from "../src/harness/history.ts";
+import { historyReader, type NativeHistoryPage } from "../src/harness/history.ts";
 import { tempStateDir } from "./harness.ts";
 
 const time = "2026-11-12T01:23:45.600Z";
@@ -25,7 +25,7 @@ const session = (cwd: string, sessionRef = "sess-1") => ({
   sessionRef,
   env: { CLAUDE_CONFIG_DIR: cwd, CODEX_HOME: cwd, XDG_DATA_HOME: cwd, HOME: cwd },
 });
-const absent = { items: [], warning: "Native history unavailable" };
+const absent = { items: [], invalidated: true, warning: "Native history unavailable" };
 
 describe("a native history page", () => {
   it.effect(
@@ -124,6 +124,37 @@ describe("a native history page", () => {
     }),
   );
 
+  it.effect("permits a retry on a SQLite lock, but invalidates an unreadable snapshot", () =>
+    Effect.gen(function* () {
+      const spec = session(yield* tempStateDir);
+      const failure = (errcode: number) =>
+        historyReader(() => Promise.reject(Object.assign(new Error("private"), { errcode })))(spec);
+      expect(yield* failure(517)).toEqual({ items: [], warning: "Native history busy" });
+      expect(yield* failure(11)).toEqual(absent);
+    }),
+  );
+
+  it.effect("declines unlinked pi v1 logs without treating them as selected branches", () =>
+    Effect.gen(function* () {
+      const cwd = yield* tempStateDir;
+      const spec = session(cwd, NodePath.join(cwd, "legacy.jsonl"));
+      for (const version of [1, undefined]) {
+        NodeFS.writeFileSync(
+          spec.sessionRef,
+          lines([
+            { type: "session", version, id: "legacy", cwd },
+            {
+              type: "message",
+              timestamp: time,
+              message: { role: "assistant", content: "discarded" },
+            },
+          ]),
+        );
+        expect(yield* PI_HARNESS.history!(spec)).toEqual(absent);
+      }
+    }),
+  );
+
   it.effect("follows pi parentId across pages even as the active session grows", () =>
     Effect.gen(function* () {
       const cwd = yield* tempStateDir;
@@ -197,7 +228,11 @@ describe("a native history page", () => {
       expect(latest.items.slice(0, -1)).toEqual(first.items.slice(1));
       expect(latest.items.at(-1)?.text).toBe("New");
       NodeFS.writeFileSync(spec.sessionRef, lines([{ ...header, id: "replacement" }]));
+      expect(latest.source).toMatch(/^[0-9a-f]{24}$/);
+      expect(latest.source).toBe(first.source);
+      expect(older.source).toBe(first.source);
       expect(yield* PI_HARNESS.history!(spec, first.before)).toEqual(absent);
+      expect((yield* PI_HARNESS.history!(spec)).source).not.toBe(first.source);
     }),
   );
 
@@ -215,7 +250,7 @@ describe("a native history page", () => {
           message: { role, content: [text(content)] },
         });
         const prefix = lines([
-          { type: "session", id: "a", cwd },
+          { type: "session", version: 3, id: "a", cwd },
           row("start", null, "Begin"),
           row("long", "start", "A" + "😀".repeat(40_000)),
         ]);
@@ -305,7 +340,9 @@ describe("a native history page", () => {
         const replacement = "10000000-0000-4000-8000-000000000001";
         setPath(`_${replacement}`);
         add(71, { type: "agentMessage", text: "after revert" }, replacement);
-        expect(visible(yield* CODEX_HARNESS.history!(spec))).toEqual(["after revert"]);
+        const reverted = yield* CODEX_HARNESS.history!(spec);
+        expect(visible(reverted)).toEqual(["after revert"]);
+        expect(reverted.source).not.toBe(first.source);
         expect(yield* CODEX_HARNESS.history!(spec, first.before)).toEqual(absent);
         setPath("");
       } finally {
@@ -342,11 +379,10 @@ describe("a native history page", () => {
         }),
       ];
       NodeFS.writeFileSync(path, lines(rows));
-      expect(visible(yield* CODEX_HARNESS.history!(spec))).toEqual([
-        "typed",
-        "answer",
-        "new format",
-      ]);
+      const legacy = yield* CODEX_HARNESS.history!(spec);
+      expect(visible(legacy)).toEqual(["typed", "answer", "new format"]);
+      expect(legacy.items[1]?.unkeyed).toBe(true);
+      expect(legacy.items[2]?.unkeyed).toBeUndefined();
       NodeFS.writeFileSync(
         path,
         lines([{ type: "session_meta", payload: { id: "wrong-session" } }, ...rows.slice(1)]),
@@ -409,6 +445,10 @@ describe("a native history page", () => {
         expect(page.items.at(-2)?.id).toBe("msg_6:0");
         expect(page.items.at(-1)?.id).toBe("msg_6:2");
         expect(page.warning).toBeDefined();
+        const undo = new NodeSqlite.DatabaseSync(NodePath.join(root, "opencode.db"));
+        undo.exec("UPDATE session_v2 SET revert='{}'");
+        undo.close();
+        expect(yield* OPENCODE_HARNESS.history!(spec)).toEqual(absent);
       }),
   );
 
