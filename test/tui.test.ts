@@ -2560,13 +2560,17 @@ describe("built-in Chat", () => {
         yield* tui.press("\t");
         yield* tui.renders("the approval", () => tui.text().includes("one.ts"));
         yield* tui.press("\t");
-        yield* tui.renders("the Message", () => tui.text().includes("Write a message…"));
+        yield* tui.renders(
+          "the Message and its Question",
+          () => tui.text().includes("Write a message…") && tui.text().includes("Which station?"),
+        );
         expect(tui.text()).toContain("Question 2 of 2");
-        expect(tui.text()).toContain("Which station?");
         expect(tui.text()).toContain("Tab for question 1 of 2");
         yield* tui.press("\t");
-        yield* tui.renders("the first Question", () => tui.text().includes("Question 1 of 2"));
-        expect(tui.text()).toContain("Coffee or tea?");
+        yield* tui.renders(
+          "the first Question",
+          () => tui.text().includes("Question 1 of 2") && tui.text().includes("Coffee or tea?"),
+        );
       }).pipe(Effect.scoped),
     );
 
@@ -2602,8 +2606,10 @@ describe("built-in Chat", () => {
         const tui = yield* open(world);
         yield* tui.renders("two items", () => tui.footer().includes("i inbox 2"));
         yield* tui.press(KEYS.enter);
-        yield* tui.renders("the Question", () => tui.text().includes("Your answer…"));
-        expect(tui.text()).toContain("Coffee or tea?");
+        yield* tui.renders(
+          "the Question",
+          () => tui.text().includes("Your answer…") && tui.text().includes("Coffee or tea?"),
+        );
         expect(tui.text()).toContain("Answer question · Tab for approval");
         yield* tui.press("\t");
         yield* tui.renders("the approval", () => tui.text().includes("one.ts"));
