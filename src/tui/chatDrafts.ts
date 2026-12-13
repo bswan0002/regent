@@ -44,7 +44,12 @@ export const makeDrafts = () => {
       if (draft !== current.draft)
         set(key, { draft, ...(current.retry ? { retry: current.retry } : {}) });
     },
-    submit: async (key: string, source: ChatSource, threadId: string, input: Submission) => {
+    submit: async (
+      key: string,
+      source: Pick<ChatSource, "prepare">,
+      threadId: string,
+      input: Submission,
+    ) => {
       const current = get(key);
       if (current.status?.kind === "busy") return;
       const value = JSON.stringify(input);
