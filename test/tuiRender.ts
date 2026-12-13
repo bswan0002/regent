@@ -119,6 +119,15 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       ),
       (app) => Effect.sync(() => app.unmount()),
     );
+    // Ink flushes a confirmation by writing an empty chunk and awaiting its callback, which the
+    // test renderer drops.
+    const write = app.stdout.write;
+    let flushes = 0;
+    app.stdout.write = (chunk: string, flushed?: () => void) => {
+      if (chunk) write(chunk);
+      else if (flushed) flushes++;
+      flushed?.();
+    };
     const resize = (columns: number, rows: number) =>
       Effect.sync(() => {
         Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
@@ -144,6 +153,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
     // The feed is followed once the app has mounted.
     yield* renders("connecting", () => lines().join("\n").includes("Connecting"));
     return {
+      flushes: () => flushes,
       attached,
       archived,
       peeked,

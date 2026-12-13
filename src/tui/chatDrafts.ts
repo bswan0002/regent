@@ -31,7 +31,10 @@ const blank: Field = { draft: emptyDraft };
  * the client picks the Message's id, so the saved row replaces this one even when the
  * acknowledgement is late or lost.
  */
-export interface Outgoing extends Prepared {
+export interface Outgoing {
+  /** The Message's id: its command's, unless an older Daemon picked another. */
+  readonly id: string;
+  readonly command: Prepared;
   readonly text: string;
   readonly at: number;
   readonly state: "waiting" | "sending" | "accepted" | "refused" | "unknown";
@@ -45,6 +48,14 @@ const prepare = (source: Sender, threadId: string, input: Submission): Prepared 
   const id = SecureRandom.uuidV4Unsafe();
   return { id, input: JSON.stringify(input), run: source.prepare(threadId, input, id) };
 };
+
+/** The same command again for the same input, so that a retry never acts twice. */
+const reuse = (
+  retry: Prepared | undefined,
+  source: Sender,
+  threadId: string,
+  input: Submission,
+): Prepared => (retry?.input === JSON.stringify(input) ? retry : prepare(source, threadId, input));
 
 const run = (command: Prepared) =>
   command.run().catch((): Submitted => ({ ...err(UNCERTAIN), uncertain: true }));
@@ -75,7 +86,9 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
   };
   const outgoing = (threadId: string) => outboxes.get(threadId) ?? none;
   const setOutgoing = (threadId: string, next: readonly Outgoing[]) => {
-    if (next.length) outboxes.set(threadId, next);
+    // What failed comes last. Nothing moves when the Daemon saves the Messages after it.
+    const ordered = [...next.filter((message) => !isFailed(message)), ...next.filter(isFailed)];
+    if (next.length) outboxes.set(threadId, ordered);
     else outboxes.delete(threadId);
     changed();
   };
@@ -97,7 +110,7 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
       const next = outgoing(threadId).find(({ state }) => state === "waiting");
       if (!next) break;
       replace(threadId, next.id, { ...next, state: "sending" });
-      const result = await run(next);
+      const result = await run(next.command);
       // The Daemon's own row can settle it before the acknowledgement.
       if (!outgoing(threadId).some(({ id }) => id === next.id)) continue;
       if (result.kind === "ok") {
@@ -107,7 +120,10 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
         continue;
       }
       const state = result.uncertain ? "unknown" : "refused";
-      replace(threadId, next.id, { ...next, state, reason: result.text });
+      setOutgoing(threadId, [
+        ...outgoing(threadId).filter(({ id }) => id !== next.id),
+        { ...next, state, reason: result.text },
+      ]);
       if (!visiting.has(threadId))
         onFailure(
           state === "unknown"
@@ -135,10 +151,7 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
     submit: async (key: string, source: Sender, threadId: string, input: Submission) => {
       const current = get(key);
       if (current.status?.kind === "busy") return;
-      const retry =
-        current.retry?.input === JSON.stringify(input)
-          ? current.retry
-          : prepare(source, threadId, input);
+      const retry = reuse(current.retry, source, threadId, input);
       set(key, { draft: current.draft, status: busy("Sending…") });
       const status = await run(retry);
       set(
@@ -163,9 +176,14 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
     send: (key: string, source: Sender, threadId: string, at: number) => {
       const { draft, retry } = get(key);
       const input: Submission = { kind: "message", body: draft.text };
-      const command =
-        retry?.input === JSON.stringify(input) ? retry : prepare(source, threadId, input);
-      const message: Outgoing = { ...command, text: draft.text, at, state: "waiting" };
+      const command = reuse(retry, source, threadId, input);
+      const message: Outgoing = {
+        id: command.id,
+        command,
+        text: draft.text,
+        at,
+        state: "waiting",
+      };
       set(key, { draft: emptyDraft, sent: true });
       setOutgoing(threadId, [...outgoing(threadId), message]);
       return () => {
@@ -185,12 +203,12 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
         threadId,
         messages.map((message) => {
           if (!isFailed(message)) return message;
-          const { id, input, run, text, at, state } = message;
+          const { text, at, state } = message;
           const command =
             state === "unknown"
-              ? { id, input, run }
+              ? message.command
               : prepare(source, threadId, { kind: "message", body: text });
-          return { ...command, text, at, state: "waiting" };
+          return { id: command.id, command, text, at, state: "waiting" };
         }),
       );
       void dispatch(threadId);
@@ -200,16 +218,20 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
     recall: (key: string, threadId: string) => {
       const message = outgoing(threadId).findLast(isFailed);
       if (!message || get(key).draft.text) return;
-      const { id, input, run, text, state } = message;
-      replace(threadId, id);
+      const { command, text, state } = message;
+      replace(threadId, message.id);
       set(key, {
         draft: pasteDraft(emptyDraft, text),
-        ...(state === "unknown" ? { retry: { id, input, run } } : {}),
+        ...(state === "unknown" ? { retry: command } : {}),
       });
     },
-    /** Drop the Messages the Daemon now shows itself. */
-    settle: (threadId: string, saved: ReadonlySet<string>) =>
-      keep(threadId, ({ id }) => !saved.has(id)),
+    /** Drop the Messages the Daemon shows itself, and those it took whose rows are older than
+     * the tail it sends. */
+    settle: (threadId: string, saved: ReadonlySet<string>, tailFrom: number) =>
+      keep(
+        threadId,
+        ({ id, at, state }) => !saved.has(id) && !(state === "accepted" && at < tailFrom),
+      ),
   };
 };
 export type Drafts = ReturnType<typeof makeDrafts>;

@@ -152,8 +152,8 @@ export const Chat = ({
     visit.settings ? null : "Invalid config.toml · using defaults",
   );
   const unreadFailed = useCallback(() => notify("Could not mark the visible Messages read."), []);
-  /** Set once a Question or an approval is answered, with what an approval came to. */
-  const [answered, confirm] = useState<string | null>(null);
+  /** Set once a Question or an approval is answered. An approval says what it came to. */
+  const [answered, confirm] = useState<{ readonly outcome?: string } | null>(null);
   const [ready] = useState(() => ({ active: true }));
   useEffect(() => {
     ready.active = true;
@@ -203,28 +203,40 @@ export const Chat = ({
   // A short pane keeps these rows for the conversation.
   const closing = showEditor && rows >= 16 ? 1 : 0;
   const problem = draft.warning ?? (status?.kind === "err" ? status.text : undefined);
-  const problemLines = problem
-    ? wrapLine(breakingWords([seg("× " + oneLine(problem), "err")], width), width).slice(
-        0,
-        Math.max(0, Math.min(3, rows - 5 - inputHeight - closing)),
-      )
-    : [];
+  // An approval's last rows are what it allows. In a short pane an error leaves them alone.
+  const problemLines =
+    problem && !(approval && rows < 16)
+      ? wrapLine(breakingWords([seg("× " + oneLine(problem), "err")], width), width).slice(
+          0,
+          Math.max(0, Math.min(3, rows - 5 - inputHeight - closing)),
+        )
+      : [];
   const linesAvailable = Math.max(
     1,
     rows - (keys ? 3 : 4 + inputHeight + closing + problemLines.length),
   );
   const [timeline] = useState(makeTimeline);
-  // The Daemon's own row for a Message takes over from the one shown when it was sent.
-  const saved = view.latest.recorded;
+  // The Daemon's own row for a Message takes over from the one shown when it was sent. Older
+  // pages can hold it too.
+  const tail = view.latest.recorded;
+  const saved = useMemo(
+    () =>
+      new Set(
+        [...(view.recorded?.items ?? []), ...(tail?.items ?? [])].map((item) =>
+          item.id.replace(/^message:/, ""),
+        ),
+      ),
+    [view.recorded, tail],
+  );
   useEffect(() => {
-    if (saved && outgoing.length)
-      drafts.settle(id, new Set(saved.items.map((item) => item.id.replace(/^message:/, ""))));
-  }, [saved, outgoing, drafts, id]);
+    if (outgoing.length) drafts.settle(id, saved, tail?.before?.at ?? -Infinity);
+  }, [saved, tail, outgoing, drafts, id]);
   const editsFailed = !selected && draft.text === "";
   const entries = useMemo(() => {
     const rows = conversationRows(view);
-    const known = new Set(saved?.items.map((item) => item.id));
-    const last = outgoing.findLast(isFailed);
+    const failed = outgoing.filter(isFailed);
+    const last = failed.at(-1);
+    const all = failed.length > 1 ? " all " + failed.length : "";
     const author =
       source.speaker === "human"
         ? "human"
@@ -234,8 +246,7 @@ export const Chat = ({
     return [
       ...rows,
       ...outgoing.flatMap((message): TimelineRow[] => {
-        const key = "message:" + message.id;
-        if (known.has(key)) return [];
+        if (saved.has(message.id)) return [];
         const { at, text } = message;
         const failure = isFailed(message)
           ? [
@@ -243,10 +254,11 @@ export const Chat = ({
                 ? "Delivery unknown. A retry never sends it twice."
                 : "Not sent · " + message.reason,
               ...(message === last
-                ? ["Ctrl+R to retry" + (editsFailed ? " · ↑ to edit" : "")]
+                ? ["Ctrl+R to retry" + all + (editsFailed ? " · ↑ to edit" : "")]
                 : []),
             ]
           : undefined;
+        const key = "message:" + message.id;
         return [{ id: key, kind: "message", author, at, text, ...(failure ? { failure } : {}) }];
       }),
     ];
@@ -433,7 +445,7 @@ export const Chat = ({
     select(null);
   }, [columns, rows, session, selected, target.stale, linesAvailable]);
   useEffect(() => setBackHovered(false), [columns, rows]);
-  history.reading.current = (!!anchor && !!behind) || !!selection;
+  history.reading.current = (!!anchor && (keys || !!behind)) || !!selection;
   const latest = () => {
     focus(true);
     setAnchor(null);
@@ -497,7 +509,7 @@ export const Chat = ({
           target.resolved(selected);
           decide(null);
         }
-        confirm(input.kind === "approval" ? result.text : "");
+        confirm(input.kind === "approval" ? { outcome: result.text } : {});
         latest();
       }
     });
@@ -800,8 +812,8 @@ export const Chat = ({
   const restoredDraft = answered !== null && !selected && draft.text !== "";
   const rule = composerRule(width, restoredDraft ? "Message draft · unsent" : context, behind);
   // What came of the last answer, beside the keys so that no row moves.
-  const outcome = answered
-    ? seg("✓ " + oneLine(answered), "ok")
+  const outcome = answered?.outcome
+    ? seg("✓ " + oneLine(answered.outcome), "ok")
     : problem && !problemLines.length
       ? seg("× " + oneLine(problem), "err")
       : status?.kind === "busy"

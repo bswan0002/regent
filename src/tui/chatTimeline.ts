@@ -152,7 +152,7 @@ const entryLines = (
         ),
         room,
       ))
-        push({ line, offset: Number.MAX_SAFE_INTEGER, decoration: "language" });
+        push({ line, offset: Number.MAX_SAFE_INTEGER, decoration: "label" });
   }
   return result;
 };
@@ -240,7 +240,7 @@ export const selectText = (lines: readonly ChatLine[], from: Point, to: Point) =
   const parts: string[] = [];
   const selected = lines.map(({ line, join, decoration, tabs, offset }, index) => {
     // Like t3code's markdown-clipboard, copy only the selected content of a code block.
-    if (index < a.row || index > b.row || decoration === "language" || decoration === "spacer")
+    if (index < a.row || index > b.row || decoration === "label" || decoration === "spacer")
       return line;
     let col = 0;
     let text = "";

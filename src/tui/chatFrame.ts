@@ -164,7 +164,7 @@ export const chatKeys = (now: { readonly shiftEnter: boolean; readonly targets: 
   "Ctrl+↑/↓    Scroll one line",
   "Ctrl+L      Jump to latest",
   "Ctrl+End    Jump to latest",
-  "Ctrl+R      Reconnect, or retry a Message",
+  "Ctrl+R      Reconnect, or retry what failed",
   "↑           Edit a Message that failed",
   "Shift+←/→   Select draft text",
   "Ctrl+Z/Y    Undo / redo",

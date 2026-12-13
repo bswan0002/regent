@@ -1733,13 +1733,24 @@ describe("regent tui", () => {
 
 type ChatWorld = Effect.Success<ReturnType<typeof makeWorld>>;
 
-const chatFrom = (world: ChatWorld) =>
+const chatFrom = (world: ChatWorld, client: DaemonClient = world.client) =>
   makeChatSource({
     configDir: world.configDir,
-    current: () => world.client,
+    current: () => client,
     connect: connect(world.socketPath),
     speaker: { kind: "human" },
   });
+
+/** The world's client, counting the commands the Daemon committed. */
+const counting = (world: ChatWorld) => {
+  let committed = 0;
+  const client: DaemonClient = {
+    ...world.client,
+    dispatch: (...call) =>
+      world.client.dispatch(...call).pipe(Effect.tap(() => Effect.sync(() => committed++))),
+  };
+  return { client, committed: () => committed };
+};
 
 describe("built-in Chat", () => {
   it.effect(
@@ -1906,23 +1917,19 @@ describe("built-in Chat", () => {
         const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
         yield* world.dispatch("thread.create", { project: "alpha", name: "worker" });
         yield* world.drain();
+        const { client: daemon, committed } = counting(world);
         let lose: "nothing" | "the reply" | "the command" = "the reply";
         const lost = Effect.fail(new ConnectionLost({ socketPath: world.socketPath }));
         const client: DaemonClient = {
-          ...world.client,
-          dispatch: (operation, payload, options) => {
+          ...daemon,
+          dispatch: (...call) => {
             if (lose === "the command") return lost;
-            const sent = world.client.dispatch(operation, payload, options);
+            const sent = daemon.dispatch(...call);
             return lose === "the reply" ? sent.pipe(Effect.andThen(lost)) : sent;
           },
         };
         const tui = yield* renderTui(world, {
-          chat: makeChatSource({
-            configDir: world.configDir,
-            current: () => client,
-            connect: connect(world.socketPath),
-            speaker: { kind: "human" },
-          }),
+          chat: chatFrom(world, client),
         });
         yield* tui.renders("the worker", () => !!tui.row("worker"));
         yield* tui.press(KEYS.enter);
@@ -1932,11 +1939,14 @@ describe("built-in Chat", () => {
         yield* tui.renders("the draft", () => tui.text().includes("› Sweep the yard"));
         yield* tui.press(KEYS.enter);
         yield* tui.renders("an empty composer", () => tui.prompting());
-        yield* waitOutsideDaemon("the delivery", () => world.pi.prompts.length === 1);
+        yield* waitOutsideDaemon("the TUI's send reaches the Daemon", () => committed() === 1);
+        yield* world.drain();
+        expect(world.pi.prompts).toHaveLength(1);
         const proc = world.pi.processes[0]!;
         yield* proc.startTurn;
         yield* proc.endTurn("completed", "Swept.");
         yield* proc.handled;
+        yield* world.drain();
         yield* tui.renders(
           "the saved Message and its answer",
           () => tui.text().includes("Swept.") && !tui.text().includes("Delivery unknown"),
@@ -1954,7 +1964,7 @@ describe("built-in Chat", () => {
         yield* tui.press("\u0012");
         yield* tui.press("\u0012");
         yield* tui.renders("the retry", () => !tui.text().includes("Delivery unknown"));
-        yield* waitOutsideDaemon("the second delivery", () => world.pi.prompts.length === 2);
+        yield* waitOutsideDaemon("the TUI's retry reaches the Daemon", () => committed() === 2);
         yield* world.drain();
         expect(world.pi.prompts).toHaveLength(2);
         expect(count("Rake the leaves")).toBe(1);
@@ -2295,7 +2305,12 @@ describe("built-in Chat", () => {
           });
         }
         yield* world.drain();
-        const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 38, rows: 10 });
+        const { client, committed } = counting(world);
+        const tui = yield* renderTui(world, {
+          chat: chatFrom(world, client),
+          columns: 38,
+          rows: 10,
+        });
         yield* tui.renders("a labeled Chat key", () => tui.footer().includes("⏎ chat"));
         yield* tui.press("G");
         yield* tui.renders(
@@ -2368,7 +2383,8 @@ describe("built-in Chat", () => {
         yield* tui.renders("the saved draft", () => tui.text().includes("東京の駅"));
         yield* tui.press(KEYS.enter);
         yield* tui.renders("the sent Message", () => tui.text().includes("┃ 東京の駅"));
-        yield* waitOutsideDaemon("the send", () => world.pi.prompts.length > 0);
+        yield* waitOutsideDaemon("the TUI's send reaches the Daemon", () => committed() === 1);
+        yield* world.drain();
         expect(world.pi.prompts).toHaveLength(1);
         expect(world.pi.prompts[0]).toContain("Check café\n東京の駅");
         expect(tui.attaches).toEqual([]);

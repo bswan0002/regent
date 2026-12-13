@@ -103,7 +103,7 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 | Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                                    |
 | Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52                   |
 | Ctrl+T              | Toggle mouse handling to use your terminal's own selection              |
-| Ctrl+R              | Retry a Message that failed, or a lost connection                       |
+| Ctrl+R              | Retry every failed Message, or a lost connection                        |
 | Ctrl+O              | Open or close the scrollable key list without losing your place         |
 
 Some terminals can't tell Shift+Enter from Enter. Ctrl+O lists Shift+Enter only where it works. Ctrl+J and Alt+Enter always add a line.
@@ -114,7 +114,7 @@ An approval appears under the conversation as a card with the command or file an
 
 If someone else answers first, or the question or call is withdrawn, Enter sends nothing. Your text stays, and Tab moves on.
 
-A Message you send appears in the conversation at once. It can wake the Thread or wait in its inbox. If it fails, the reason appears under it and your text stays there. Press Ctrl+R to retry, or ↑ in an empty composer to edit it. If delivery is unknown, a retry never sends it twice. Esc keeps your recent drafts and failed Messages until you quit.
+A Message you send appears in the conversation at once. It can wake the Thread or wait in its inbox. If it fails, the reason appears under it and your text stays there. Press Ctrl+R to retry every failed Message in order, or ↑ in an empty composer to edit the last one. If delivery is unknown, a retry never sends it twice. Esc keeps your recent drafts and failed Messages until you quit.
 
 ### Attach
 

@@ -3,8 +3,8 @@ import * as Effect from "effect/Effect";
 import type { ChatEntry, ChatEvent } from "../src/chat/operations.ts";
 import type { ChatSource } from "../src/tui/chatSource.ts";
 import { err, ok, type Status } from "../src/tui/statusLine.ts";
-import { KEYS, renderTui } from "./tuiRender.ts";
-import { NOW, thread } from "./tuiSample.ts";
+import { KEYS, QUIET_CHAT, renderTui } from "./tuiRender.ts";
+import { INBOX_SAMPLE, NOW, sampleInbox, thread } from "./tuiSample.ts";
 
 const SHIFT_ENTER = "\u001B[13;2u";
 const LEGACY_SHIFT_ENTER = "\u001B[27;2;13~";
@@ -33,6 +33,8 @@ const openChat = (
     readonly items?: readonly ChatEntry[];
     readonly size?: readonly [number, number];
     readonly page?: () => Promise<readonly ChatEvent[]>;
+    /** What the Daemon saved before the tail that `tail` sends. */
+    readonly recordedPage?: () => readonly ChatEntry[];
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -62,7 +64,17 @@ const openChat = (
         return {
           stop: () => {},
           receipts: () => Promise.resolve([]),
-          page: () => options.page?.() ?? Promise.resolve([]),
+          page: () =>
+            options.recordedPage
+              ? Promise.resolve([
+                  {
+                    type: "recorded",
+                    session: "s",
+                    previousSession: false,
+                    items: [...options.recordedPage()],
+                  },
+                ])
+              : (options.page?.() ?? Promise.resolve([])),
         };
       },
     };
@@ -87,6 +99,17 @@ const openChat = (
           items = [...items, ...more];
           record();
         }),
+      /** A full page of newer history: the rows before it are a page away. */
+      tail: (...newest: readonly ChatEntry[]) =>
+        Effect.sync(() =>
+          emit({
+            type: "recorded",
+            session: "s",
+            previousSession: false,
+            items: [...newest],
+            before: { at: newest[0]!.at, source: 0, row: 0 },
+          }),
+        ),
       saved: (message: Sent, at = NOW) => ({
         id: "message:" + message.id,
         at,
@@ -195,6 +218,86 @@ describe("sending a Message", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("keeps a refused Message below later ones, so nothing moves when they are saved", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ size: [60, 30] });
+      for (const body of ["Alpha", "Beta", "Gamma"]) {
+        yield* chat.press(body);
+        yield* chat.renders("the draft", () => chat.draft() === body);
+        yield* chat.press(KEYS.enter);
+        yield* chat.renders("the Message", () => chat.text().includes("┃ " + body));
+      }
+      chat.sent[0]!.end(ok("Sent"));
+      yield* chat.renders("the second send", () => chat.sent.length === 2);
+      chat.sent[1]!.end(err("The disk is full."));
+      yield* chat.renders("the third send", () => chat.sent.length === 3);
+      yield* chat.renders("the failure", () => chat.text().includes("Not sent"));
+      chat.sent[2]!.end(ok("Sent"));
+      const order = () =>
+        chat.lines().flatMap((line) => /┃ (Alpha|Beta|Gamma)/.exec(line)?.[1] ?? []);
+      expect(order()).toEqual(["Alpha", "Gamma", "Beta"]);
+      yield* chat.save(chat.saved(chat.sent[0]!), chat.saved(chat.sent[2]!));
+      yield* chat.press("x");
+      yield* chat.renders("a later frame", () => chat.draft() === "x");
+      expect(order()).toEqual(["Alpha", "Gamma", "Beta"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("says when Ctrl+R sends several failed Messages, and sends them in order", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ size: [60, 30] });
+      for (const [at, body] of ["Alpha", "Beta"].entries()) {
+        yield* chat.press(body);
+        yield* chat.renders("the draft", () => chat.draft() === body);
+        yield* chat.press(KEYS.enter);
+        yield* chat.renders("the send", () => chat.sent.length === at + 1);
+        chat.sent[at]!.end(err("The disk is full."));
+        yield* chat.renders("the failure", () => chat.count("Not sent") === at + 1);
+      }
+      expect(chat.count("Ctrl+R")).toBe(1);
+      expect(chat.text()).toContain("Ctrl+R to retry all 2 · ↑ to edit");
+      yield* chat.press(CTRL_R);
+      yield* chat.renders("the first retry", () => chat.sent.length === 3);
+      chat.sent[2]!.end(ok("Sent"));
+      yield* chat.renders("the second retry", () => chat.sent.length === 4);
+      expect(chat.sent.slice(2).map(({ body }) => body)).toEqual(["Alpha", "Beta"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("shows a Message once when newer history pushed its saved row off the tail", () =>
+    Effect.gen(function* () {
+      let older: readonly ChatEntry[] = [];
+      const chat = yield* openChat({
+        size: [60, 24],
+        recordedPage: () => older,
+      });
+      for (const [at, body] of ["Alpha", "Beta"].entries()) {
+        yield* chat.press(body);
+        yield* chat.renders("the draft", () => chat.draft() === body);
+        yield* chat.press(KEYS.enter);
+        yield* chat.renders("the send", () => chat.sent.length === at + 1);
+        // The Daemon took both. It said so only for the first.
+        chat.sent[at]!.end(at ? unknown : ok("Sent"));
+      }
+      yield* chat.renders("the unknown delivery", () => chat.text().includes("Delivery unknown"));
+      older = chat.sent.map((message) => chat.saved(message));
+      yield* chat.tail(said("later", NOW + 60_000, "Much later.\n".repeat(30)));
+      yield* chat.renders("the tail", () => chat.text().includes("Much later."));
+      // Accepted, it has a saved row further up. The other may not.
+      yield* chat.renders("no copy of the first", () => !chat.text().includes("┃ Alpha"));
+      expect(chat.text()).toContain("Delivery unknown");
+      while (!chat.text().includes("┃ Alpha")) {
+        const before = chat.text();
+        yield* chat.press(KEYS.pageUp);
+        yield* chat.renders("rows further up", () => chat.text() !== before);
+      }
+      expect(chat.count("┃ Beta")).toBe(1);
+      yield* chat.press("\f");
+      yield* chat.renders("the tail again", () => !chat.text().includes("latest"));
+      expect(chat.text()).not.toMatch(/┃|Delivery unknown/);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("takes a failed Message back for editing only into an empty composer", () =>
     Effect.gen(function* () {
       const chat = yield* openChat();
@@ -236,6 +339,45 @@ describe("sending a Message", () => {
       yield* chat.renders("the failed Message", () => chat.text().includes("┃ Are you there?"));
       expect(chat.text()).toContain("Not sent");
       expect(chat.sent).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a failed approval", () => {
+  it.effect("leaves the operation and its directory in the smallest pane", () =>
+    Effect.gen(function* () {
+      const { source: inbox } = sampleInbox();
+      const tui = yield* renderTui(60, 7, {
+        inbox,
+        chat: {
+          ...QUIET_CHAT,
+          prepare: () => () => Promise.resolve(err("The daemon could not save it.")),
+        },
+      });
+      yield* tui.emit(INBOX_SAMPLE);
+      yield* tui.resize(100, 30);
+      while (!tui.selectedLine()?.includes("fix-peek-scroll")) {
+        const before = tui.selectedLine();
+        yield* tui.press(KEYS.down);
+        yield* tui.renders("the next row", () => tui.selectedLine() !== before);
+      }
+      yield* tui.press("C");
+      yield* tui.renders("the choices", () => tui.lines().join("\n").includes("Allow Bash?"));
+      yield* tui.resize(60, 7);
+      const call = () =>
+        ["│ vp test run test/peek.test.ts", "│ In  ~/"].every((part) =>
+          tui.lines().some((line) => line.includes(part)),
+        );
+      yield* tui.renders("the small card", () => tui.lines().length === 7 && call());
+      const unarmed = tui.flushes();
+      yield* tui.press("y");
+      yield* tui.renders(
+        "the choice",
+        () => tui.lines().join("\n").includes("Allow once?") && tui.flushes() > unarmed,
+      );
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the failure", () => tui.lines().join("\n").includes("× The daemon"));
+      expect(call()).toBe(true);
     }).pipe(Effect.scoped),
   );
 });
@@ -356,6 +498,29 @@ describe("Chat's reading position", () => {
       expect(chat.text()).not.toContain("latest");
       yield* chat.press(KEYS.pageUp);
       yield* chat.renders("somewhere to jump", () => chat.text().includes("Jump to latest"));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds the place behind the key list while newer history arrives", () =>
+    Effect.gen(function* () {
+      const entry = (i: number) => said("e" + i, i, `Entry ${i}.`);
+      const chat = yield* openChat({
+        items: Array.from({ length: 230 }, (_, i) => entry(i)),
+        size: [60, 40],
+      });
+      yield* chat.renders("the end", () => chat.text().includes("Entry 229."));
+      for (let i = 0; i < 3; i++) {
+        const before = chat.text();
+        yield* chat.press(KEYS.pageUp);
+        yield* chat.renders("older entries", () => chat.text() !== before);
+      }
+      const first = /Entry \d+\./.exec(chat.text())![0];
+      yield* chat.press(CTRL_O);
+      yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
+      yield* chat.tail(...Array.from({ length: 40 }, (_, i) => entry(i + 300)));
+      yield* chat.press(CTRL_O);
+      yield* chat.renders("the Chat", () => !chat.text().includes("Chat keys"));
+      expect(/Entry \d+\./.exec(chat.text())![0]).toBe(first);
     }).pipe(Effect.scoped),
   );
 

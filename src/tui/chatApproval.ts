@@ -207,7 +207,7 @@ export const approvalCard = (card: Card): readonly ChatLine[] => {
             ...base,
             line: edge("└", card.footer),
             offset: Number.MAX_SAFE_INTEGER,
-            decoration: "language" as const,
+            decoration: "label" as const,
           },
         ]),
   ];
