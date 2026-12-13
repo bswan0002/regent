@@ -154,7 +154,11 @@ export const keyLine = (
   );
   if (!help || start < 0 || (needed.length > 0 && cells(needed) + 2 > start))
     return { line: hintLine(width, labels, status), help: null };
-  const left = hintLine(Math.max(0, start - 2), labels, status);
+  const left = hintLine(
+    Math.max(0, start - 2),
+    labels.filter((label) => cells(label) + 2 <= start),
+    status,
+  );
   return {
     line: [
       ...left,

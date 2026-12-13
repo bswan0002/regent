@@ -7,8 +7,9 @@ import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import { Box, render } from "ink";
 import { createElement as h } from "react";
-import { ActivityLine } from "../src/tui/chatActivity.ts";
+import { ActivityLine, activityOf } from "../src/tui/chatActivity.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
+import { thread } from "./tuiSample.ts";
 
 const CARET_SHOWN = "\u001B[?25h";
 
@@ -54,3 +55,11 @@ it.effect("keeps the composer's caret in every frame of the spinner", () =>
     expect(frames().filter((frame) => !frame.includes(CARET_SHOWN))).toEqual([]);
   }).pipe(Effect.scoped),
 );
+
+it("waits for your answer while its Question is open, and still says when it works", () => {
+  const says = (state: "waiting" | "working" | "idle") =>
+    activityOf(thread("asker", { state }), true)?.text;
+  expect(says("waiting")).toBe("Waiting for your answer");
+  expect(says("working")).toBe("Working");
+  expect(says("idle")).toBeUndefined();
+});

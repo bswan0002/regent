@@ -44,6 +44,7 @@ const openChat = (
     const sent: Sent[] = [];
     let items = options.items ?? [];
     let emit: (event: ChatEvent) => void = () => {};
+    let lose: (reason: string) => void = () => {};
     const record = () =>
       emit({ type: "recorded", session: "s", previousSession: false, items: [...items] });
     const source: ChatSource = {
@@ -56,8 +57,9 @@ const openChat = (
         sent.push({ id, body: input.body, end: ended.resolve });
         return ended.promise;
       },
-      follow: (_thread, event) => {
+      follow: (_thread, event, lost) => {
         emit = event;
+        lose = lost;
         record();
         emit({
           type: "native",
@@ -103,6 +105,7 @@ const openChat = (
           items = [...items, ...more];
           record();
         }),
+      lose: (reason: string) => Effect.sync(() => lose(reason)),
       /** The Daemon reports the Thread's turn state. */
       turn: (state: Fields["state"], fields: Partial<FleetThread> = {}) =>
         tui.update({ threads: [{ ...thread("reader", { state: state! }), ...fields }] }),
@@ -761,6 +764,18 @@ describe("the activity above the composer", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("claims no work once the history connection is lost", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat();
+      yield* chat.turn("working");
+      yield* chat.renders("the spinner", () => WORKING.test(above(chat)));
+      yield* chat.lose("Chat disconnected");
+      yield* chat.renders("the loss", () => chat.text().includes("Chat disconnected"));
+      expect(chat.lines()[0]).toMatch(/offline$/);
+      expect(chat.text()).not.toContain("Working");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     [60, 7],
     [24, 10],
@@ -775,9 +790,13 @@ describe("the activity above the composer", () => {
       expect(chat.lines()).toHaveLength(rows);
       // With no room for both, the conversation and the draft come first.
       yield* chat.press("a\nb\nc");
-      yield* chat.renders("the draft", () => chat.text().includes("c"));
+      yield* chat.renders("the draft", () =>
+        chat.lines().some((line) => /^ *(?:›|↑)? *c$/.test(line)),
+      );
       expect(chat.text()).toContain("Step 30.");
       expect(chat.lines()).toHaveLength(rows);
+      // A hint shows whole or not at all.
+      expect(chat.lines().at(-1)!.trim()).toMatch(/^(?:\^J newline +)?\? help$/);
     }).pipe(Effect.scoped),
   );
 });
