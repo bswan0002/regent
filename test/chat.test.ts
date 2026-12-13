@@ -85,15 +85,32 @@ describe("Chat on a Thread", () => {
     for (const version of [undefined, null, 0, 2, "1"]) {
       expect(
         hiddenAgentMessage({
-          moderation: { moderated: false, display: { mode: "show", version } },
+          moderation: {
+            moderated: false,
+            display: { mode: "show", version, trustedContacts: "skip" },
+          },
         }),
       ).toBe(true);
     }
-    expect(
-      hiddenAgentMessage({
-        moderation: { moderated: false, display: { mode: "show", version: 1 } },
-      }),
-    ).toBe(false);
+    const show = { mode: "show", version: 1, trustedContacts: "skip" };
+    for (const display of [
+      { mode: "show", version: 1 },
+      { ...show, trustedContacts: true },
+      { ...show, annotation: "?" },
+      { ...show, annotation: { kind: "wellbeingHelpline", subject: "unknown" } },
+    ])
+      expect(hiddenAgentMessage({ moderation: { moderated: false, display } })).toBe(true);
+    for (const display of [
+      show,
+      {
+        ...show,
+        trustedContacts: "check",
+        annotation: { kind: "wellbeingHelpline", subject: "answer" },
+      },
+    ])
+      expect(hiddenAgentMessage({ moderation: { moderated: false, display } })).toBe(false);
+    expect(hiddenAgentMessage({ moderation: { display: show } })).toBe(true);
+    expect(hiddenAgentMessage({ moderation: "malformed" })).toBe(true);
     expect(hiddenAgentMessage({ moderation: { moderated: false, display: null } })).toBe(false);
     expect(hiddenAgentMessage({})).toBe(false);
   });

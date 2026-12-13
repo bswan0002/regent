@@ -734,7 +734,10 @@ describe("the Codex driver", () => {
             ...item,
             id: "note",
             text: "Checking",
-            moderation: { moderated: false, display: { mode: "show", version: 1 } },
+            moderation: {
+              moderated: false,
+              display: { mode: "show", version: 1, trustedContacts: "skip" },
+            },
           },
         });
         yield* server.notify("item/agentMessage/delta", { turnId, itemId: "a1", delta: "draft" });
