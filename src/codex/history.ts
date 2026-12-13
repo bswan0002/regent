@@ -94,7 +94,11 @@ const rollout = (root: string, path: string, session: string, before?: string) =
       const item = event.type === "item_completed" ? record(event.item) : event;
       if (!item) return undefined;
       const at = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN;
-      const key = idOf(item.id);
+      // Legacy agent_message carries its link to the app-server item on
+      // the display decision. A restriction must also withdraw live text.
+      const key =
+        idOf(item.id) ??
+        (item.type === "agent_message" ? idOf(record(item.moderation)?.item_id) : undefined);
       const id = key ?? `event:${offset}`;
       if (event.type === "thread_rolled_back") {
         return {

@@ -18,6 +18,7 @@ const Entry = Schema.Struct({
   nativeId: Schema.optionalKey(Schema.String),
   turnId: Schema.optionalKey(Schema.String),
   startedAt: Schema.optionalKey(Schema.Number),
+  /** Set only for a Message that could have appeared as bare native input. */
   deliveredAt: Schema.optionalKey(Schema.Number),
   /** The live row stays at first sight. A transcript can date it when it was saved. */
   completedAt: Schema.optionalKey(Schema.Number),

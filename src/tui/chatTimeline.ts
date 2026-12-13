@@ -50,7 +50,9 @@ const tool = (entry: ConversationRow): Line => {
 };
 
 const identify = (entry: ConversationRow, name: string, human: boolean) => {
-  if (entry.kind === "message" || entry.kind === "user") {
+  // A native user role alone cannot distinguish a person from an agent or a hook.
+  if (entry.kind === "user") return "Prompt";
+  if (entry.kind === "message") {
     const author = entry.author ?? "human";
     return author === "human" ? (human ? "You" : "Human") : flat(safeChatText(author));
   }

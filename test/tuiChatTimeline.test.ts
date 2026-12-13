@@ -43,6 +43,13 @@ describe("reading a Chat", () => {
     expect(restored.every((row) => cells(row.line) <= 23)).toBe(true);
   });
 
+  it("does not guess the sender of a bare native prompt", () => {
+    const prompt: ConversationRow = { id: "x", at: 1, kind: "user", text: "/check" };
+    const label = makeTimeline()([prompt], 30, "worker", true)[0]!.line;
+    expect(words(label)).toContain("Prompt");
+    expect(words(label)).not.toMatch(/You|Human/);
+  });
+
   it("reuses unchanged Questions and answers but updates their content, headers and receipts", () => {
     const layout = makeTimeline();
     const entry: ConversationRow = {

@@ -3,6 +3,7 @@
  * (73c1866, getThreadSnapshotWindow), limit each index walk before merging the sources.
  * The row number breaks ties even for a batch committed in the same millisecond.
  */
+import { barePrompt } from "../headless/envelope.ts";
 import { fingerprint } from "../harness/historyPage.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -23,6 +24,7 @@ interface RecordRow extends Position {
   readonly id: string;
   readonly body: string | null;
   readonly sender: string | null;
+  readonly requested_mode: string | null;
   readonly project: string | null;
   readonly name: string | null;
   readonly status: string | null;
@@ -57,7 +59,10 @@ const entry = (row: RecordRow): ChatEntry => {
       kind: "message",
       at,
       author,
-      ...(row.paired_at === null ? {} : { deliveredAt: row.paired_at }),
+      ...(row.paired_at !== null &&
+      barePrompt({ sender, body, requested_mode: row.requested_mode! })
+        ? { deliveredAt: row.paired_at }
+        : {}),
       text,
       status: row.possible_repeat ? row.status! + " · possible repeat" : row.status!,
     };
@@ -100,7 +105,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
     WITH incoming AS (
       SELECT created_at AS at, 0 AS source, m.rowid AS row, message_id AS id,
         substr(m.body, 1, ${ITEM_CHARS + 1}) AS body, sender, status, 0 AS unread,
-        possible_repeat, 0 AS current_session, delivered_at AS paired_at, NULL AS prompt_id,
+        possible_repeat, 0 AS current_session, CASE WHEN request_part IS NULL THEN delivered_at END AS paired_at, NULL AS prompt_id,
         CASE WHEN request_part='ending' THEN request_id END AS question_id
       FROM messages m WHERE m.thread_id = ${id} AND (created_at, m.rowid) < (${at}, ${edge(0)})
       ORDER BY created_at DESC, m.rowid DESC LIMIT ${PAGE_ROWS + 1}
@@ -134,9 +139,10 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       UNION ALL SELECT * FROM decisions
       ORDER BY at DESC, source DESC, row DESC LIMIT ${PAGE_ROWS + 1}
     )
-    SELECT r.*, t.name, t.project,
+    SELECT r.*, t.name, t.project, m.requested_mode,
       CASE WHEN length(q.task)>4096 THEN substr(q.task,1,4096) || '…' ELSE q.task END AS question
     FROM recent r LEFT JOIN threads t ON t.thread_id = r.sender
+    LEFT JOIN messages m ON r.source=0 AND m.rowid=r.row
     LEFT JOIN requests q ON q.request_id=r.question_id AND q.kind='question' AND q.requester=${id}
     ORDER BY r.at DESC, r.source DESC, r.row DESC
   `;

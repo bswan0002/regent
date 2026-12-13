@@ -373,6 +373,11 @@ describe("a native history page", () => {
         { type: "response_item", timestamp: time, payload: { role: "user", content: "injected" } },
         event({ type: "agent_message", message: "answer" }),
         event({
+          type: "agent_message",
+          message: "withdrawn",
+          moderation: { item_id: "msg-1", moderated: true },
+        }),
+        event({
           type: "item_completed",
           turn_id: "t1",
           item: { id: "a", type: "AgentMessage", content: [{ type: "Text", text: "new format" }] },
@@ -380,9 +385,16 @@ describe("a native history page", () => {
       ];
       NodeFS.writeFileSync(path, lines(rows));
       const legacy = yield* CODEX_HARNESS.history!(spec);
-      expect(visible(legacy)).toEqual(["typed", "answer", "new format"]);
+      expect(visible(legacy)).toEqual([
+        "typed",
+        "answer",
+        "Assistant message unavailable",
+        "new format",
+      ]);
       expect(legacy.items[1]?.unkeyed).toBe(true);
+      expect(legacy.items[2]).toMatchObject({ id: "msg-1", kind: "notice" });
       expect(legacy.items[2]?.unkeyed).toBeUndefined();
+      expect(legacy.items[3]?.unkeyed).toBeUndefined();
       NodeFS.writeFileSync(
         path,
         lines([{ type: "session_meta", payload: { id: "wrong-session" } }, ...rows.slice(1)]),

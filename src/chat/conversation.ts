@@ -262,7 +262,7 @@ const sameFinal = (entry: ChatEntry, candidate: ChatEntry) =>
 
 const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
   entry.deliveredAt !== undefined &&
-  entry.author === "human" &&
+  entry.kind === "message" &&
   candidate.kind === "user" &&
   Math.abs(candidate.at - entry.deliveredAt) <= 5000 &&
   sameBody(entry, candidate);

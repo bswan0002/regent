@@ -85,6 +85,19 @@ describe("a Chat conversation", () => {
     ).toHaveLength(3);
   });
 
+  it("attributes bare agent commands and Regent notices to the recorded sender", () => {
+    for (const [author, text] of [
+      ["fixture/reviewer", "/check quality"],
+      ["fixture/reviewer", "$review now"],
+      ["regent", "Wait finished"],
+    ] as const) {
+      const sent = row("sent", 10, { kind: "message", text, author, deliveredAt: 12 });
+      const echo = row("native", 12, { kind: "user", text });
+      const rows = conversationRows(viewOf(recorded([sent]), native([echo])));
+      expect(rows).toMatchObject([{ id: sent.id, author, aliases: [echo.id] }]);
+    }
+  });
+
   it("does not collapse a pending Message, a historical final or another equal attached prompt", () => {
     const recordedRows = [
       row("pending", 1, { kind: "message", text: "run", author: "human" }),
