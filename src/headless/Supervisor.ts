@@ -219,7 +219,7 @@ export interface SupervisorOptions {
 
 /** How long a quiet process runs before it is stopped: the setting, or its default. */
 export const idleTimeout = (configDir: string): Duration.Duration => {
-  const settings = Config.load(configDir).settings;
+  const settings = Config.loadSettings(configDir);
   return Duration.seconds(
     "problem" in settings
       ? Config.DEFAULT_SETTINGS.headlessIdleTimeoutSeconds
@@ -229,7 +229,7 @@ export const idleTimeout = (configDir: string): Duration.Duration => {
 
 /** How long a watched turn may go without a driver event, with no tool running and with one. */
 const turnSilentAfter = (configDir: string) => {
-  const loaded = Config.load(configDir).settings;
+  const loaded = Config.loadSettings(configDir);
   const settings = "problem" in loaded ? Config.DEFAULT_SETTINGS : loaded;
   return {
     quietMs: settings.turnSilentAfterSeconds * 1000,
@@ -451,6 +451,12 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
         }
         if (entry.silence !== undefined) {
           const current = entry.silence;
+          // Tokens can only postpone the existing watch. The due check corrects its
+          // deadline. Avoid reading configuration for every token, even with Chat closed.
+          if (event.type === "text-delta" && !current.reported) {
+            current.lastEventAt = now;
+            return;
+          }
           if (event.type === "activity" && event.activity.kind === "tool-started") {
             current.tools.push(event.activity.tool);
           } else if (event.type === "activity" && event.activity.kind === "tool-ended") {
