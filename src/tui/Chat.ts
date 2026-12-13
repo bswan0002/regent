@@ -454,7 +454,8 @@ export const Chat = ({
       history.load();
     }
   });
-  useEffect(() => {
+  // In the same commit, so that it never drops a drag that began on the frame it drew.
+  useLayoutEffect(() => {
     drag.current = null;
     select(null);
   }, [columns, rows, session, selected, target.stale, room]);
