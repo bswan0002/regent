@@ -7,7 +7,7 @@
 import * as Effect from "effect/Effect";
 import { ApprovalAnswer, ApprovalGet } from "../approvals/operations.ts";
 import { ThreadAttach } from "../attach/operations.ts";
-import { HumanInbox, HumanInboxRead } from "../attention/operations.ts";
+import { AttentionSee, HumanInbox, HumanInboxRead } from "../attention/operations.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
 import { MessageSend, WakeBudgetReset } from "../headless/operations.ts";
@@ -40,7 +40,8 @@ export const tuiDaemonCalls = (
   "attach" | "archive" | "settle" | "unsettle" | "cancelWait" | "refreshPullRequests" | "inbox"
 > => {
   const { current } = options;
-  const verbs = Verbs.make(options.speaker ?? { kind: "human" }, () => Effect.sync(current));
+  const speaker = options.speaker ?? { kind: "human" };
+  const verbs = Verbs.make(speaker, () => Effect.sync(current));
   const result = <A>({ result }: { readonly result: A }) => result;
   const to = (threadId: string) => ({ to: { threadId } });
   return {
@@ -134,6 +135,11 @@ export const tuiDaemonCalls = (
       messages: (all) => current().query(HumanInbox, { all }),
       approval: (approvalId) => current().query(ApprovalGet, { approvalId }),
       request: (requestId) => verbs.query(RequestGet, { requestId }).pipe(Effect.map(result)),
+      ...(Verbs.isHuman(speaker)
+        ? {
+            see: (itemIds: ReadonlyArray<string>) => current().dispatch(AttentionSee, { itemIds }),
+          }
+        : {}),
       markRead: (messageIds) => current().dispatch(HumanInboxRead, { messageIds }),
       answerApproval: (threadId, payload) =>
         verbs.command(ApprovalAnswer, payload, to(threadId)).pipe(Effect.map(result)),

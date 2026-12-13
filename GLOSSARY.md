@@ -234,7 +234,7 @@ _Avoid_: Permission prompt, confirmation
 _Avoid_: Agent scope, agent permissions
 
 **attention item**:
-Something only the user can unblock or should know, surfaced rather than left silent: a pending or expired **approval**, an unanswered **question**, a spent **Wake budget**, a long-open **Request**, a Message to the user, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a **paused account**, an **account** whose credentials or billing failed, a turn the **harness** refused, a turn the **harness** has gone quiet in for too long, a Thread outside any project whose directory is missing, a session whose **transcript tip** shows another writer, or a **hook** that failed or ran past its depth limit.
+Something only the user can unblock or should know, surfaced rather than left silent: a pending or expired **approval**, an unanswered **question**, a spent **Wake budget**, a long-open **Request**, a Message to the user, a failed delivery, a cancelled dialog, a **lost session**, a Thread **on hold**, a Thread stopped by the **crash-loop cap**, a **paused account**, an **account** whose credentials or billing failed, a turn the **harness** refused, a turn the **harness** has gone quiet in for too long, a Thread outside any project whose directory is missing, a session whose **transcript tip** shows another writer, or a **hook** that failed or ran past its depth limit. An item is _new_ until the user sees it in the TUI. A _seen_ one stays open until its cause clears. A Message's is new until read, which resolves it.
 _Avoid_: Notification, alert
 
 **hook**:

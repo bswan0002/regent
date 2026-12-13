@@ -23,6 +23,7 @@ import {
 } from "ink";
 import { createElement as h, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chat, type ChatControls } from "./Chat.ts";
+import { useReceipts } from "./chatHistory.ts";
 import { makeDrafts } from "./chatDrafts.ts";
 import type { ChatSource } from "./chatSource.ts";
 import { chatField, chatFits, firstTarget, type Visit } from "./chatTarget.ts";
@@ -38,7 +39,9 @@ import {
   type FleetThread,
   needsYou,
   nextNeedingYou,
+  isNew,
   nextUnsettled,
+  withNewItems,
   type Row,
   rowKey,
   type SettledRow,
@@ -185,6 +188,8 @@ export interface AppProps {
   readonly refreshMs?: number;
   /** How long the fleet may lag an attach's reply, in milliseconds. */
   readonly openingGraceMs?: number;
+  /** How long an Inbox item's details stay chosen and in view before it counts as seen. */
+  readonly seenAfterMs?: number;
 }
 
 const toggled = (set: ReadonlySet<string>, id: string, collapse: boolean) => {
@@ -237,6 +242,7 @@ export const App = ({
   glyphs = "nerd",
   refreshMs = 5_000,
   openingGraceMs = 2_000,
+  seenAfterMs = 500,
 }: AppProps) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
@@ -290,6 +296,12 @@ export const App = ({
   const detailsNow = useRef(details);
   detailsNow.current = details;
   const [inboxSelected, setInboxSelected, inboxNow] = useInputState<string | null>(null);
+  // The row Chat left the selection on, when the item it was opened from is gone.
+  const [landedOn, setLandedOn] = useState<string | null>(null);
+  const chooseItem = (key: string) => {
+    setLandedOn(null);
+    setInboxSelected(key);
+  };
   const [composing, setComposingState] = useState<Composing | null>(null);
   // The composer as the latest key left it: keys typed faster than a render each see the last.
   const composingNow = useRef(composing);
@@ -624,7 +636,7 @@ export const App = ({
     setStatus(null);
     if (origin) {
       inboxAt.current = Math.max(0, inboxIndex(origin.key));
-      setInboxSelected(origin.key);
+      chooseItem(origin.key);
     } else choose(thread.id);
     setVisit(next);
   };
@@ -637,6 +649,7 @@ export const App = ({
         : undefined;
       const next = same ?? items[Math.min(items.length - 1, inboxAt.current)];
       setInboxSelected(next?.key ?? null);
+      setLandedOn(next?.key ?? null);
     }
     setHover(null);
     setVisit(null);
@@ -648,7 +661,7 @@ export const App = ({
       if (modeNow.current === "inbox") {
         const next =
           items[Math.min(items.length - 1, Math.max(0, inboxIndex(inboxNow.current) + by))];
-        if (next !== undefined) setInboxSelected(next.key);
+        if (next !== undefined) chooseItem(next.key);
         return;
       }
       const next =
@@ -733,7 +746,7 @@ export const App = ({
     selectEnd: (end) => {
       if (modeNow.current === "inbox") {
         const item = end === "last" ? items.at(-1) : items[0];
-        if (item !== undefined) setInboxSelected(item.key);
+        if (item !== undefined) chooseItem(item.key);
         return;
       }
       const row = end === "last" ? selectable.at(-1) : selectable[0];
@@ -742,8 +755,9 @@ export const App = ({
     reconnect: () => following.current?.retry(),
     showInbox: (thread) => {
       setMode("inbox");
-      const oldest = thread === null ? null : oldestFor(items, thread.id);
-      if (oldest !== null) setInboxSelected(oldest.key);
+      // Opening the Inbox chooses the item it opens on, so a later arrival doesn't take its place.
+      const at = (thread && oldestFor(items, thread.id)) ?? items[inboxIndex(inboxNow.current)];
+      if (at) chooseItem(at.key);
     },
     showFleet: () => setMode("fleet"),
     markRead: (row) =>
@@ -1029,12 +1043,29 @@ export const App = ({
   }
   if (!visit && itemFirstShown !== lastItemShown) setItemShown(itemFirstShown);
 
+  // Only a row the user chose, not one that took the place of another under their cursor.
+  const legible = pane ? beside?.legible : shownStrip && preview?.legible;
+  const viewed =
+    legible &&
+    !help &&
+    connected &&
+    currentItem?.key === inboxSelected &&
+    currentItem.key !== landedOn
+      ? currentItem.item
+      : null;
+  useReceipts(
+    inbox.see,
+    viewed && viewed.kind !== "message-to-human" && isNew(viewed) ? [viewed.id] : [],
+    seenAfterMs,
+  );
+
   const attentionCount = shown.attention.length;
   const headerModel = {
     project,
     archived,
     view: mode,
     inbox: attentionCount,
+    unseen: shown.attention.filter(isNew).length,
     tallies: talliesOf(shown.threads),
     summary: summaryLine(summaryOf(items)),
   };
@@ -1166,7 +1197,7 @@ export const App = ({
           const row = items[at];
           if (!row) return setStatus(err("That item left the Inbox."));
           inboxAt.current = at;
-          setInboxSelected(row.key);
+          chooseItem(row.key);
           if (lost === null) visitThread(row.thread, "click", row);
           return;
         }
@@ -1249,6 +1280,7 @@ export const App = ({
       : h(Body, {
           rows,
           threads: fleet.threads,
+          fresh: withNewItems(fleet.attention),
           firstShown,
           listHeight,
           thumb: scrollThumb(firstShown, listHeight, rows.length),

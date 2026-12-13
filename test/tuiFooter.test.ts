@@ -179,7 +179,8 @@ const HELP_80 = `
  │ R      refresh pull requests in view    ■  needs approval                 │
  │ r      reconnect to a lost Daemon now   ✓  settled                        │
  │ ?      this help                        ◆  attached in Rex                │
- │ q Esc  quit                             !2 items in your inbox            │
+ │ q Esc  quit                             !2 open items in your inbox       │
+ │                                         •  new: you have yet to see it    │
  │                                         »  a Message to you               │
  │                                         ?  a question for you             │
  │                                           pull request open              │
@@ -243,7 +244,8 @@ const HELP_48 = `
  │ ■  needs approval                          │
  │ ✓  settled                                 │
  │ ◆  attached in Rex                         │
- │ !2 items in your inbox                     │
+ │ !2 open items in your inbox                │
+ │ •  new: you have yet to see it             │
  │ »  a Message to you                        │
  │ ?  a question for you                      │
  │   pull request open                       │

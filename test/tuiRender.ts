@@ -55,6 +55,8 @@ export interface RenderOptions {
   readonly chat?: ChatSource;
   /** How a settle ends: at once, done, unless set. */
   readonly settle?: AppProps["settle"];
+  /** `App`'s `seenAfterMs`. */
+  readonly seenAfterMs?: number;
 }
 
 /** `regent tui` over a feed the test drives, at `columns` by `rows`, in project `regent`. */
@@ -99,6 +101,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
             all: options.all ?? false,
             now: () => NOW,
             refreshMs: 0,
+            ...(options.seenAfterMs === undefined ? {} : { seenAfterMs: options.seenAfterMs }),
           }),
         ),
       ),

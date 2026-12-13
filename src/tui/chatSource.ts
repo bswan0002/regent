@@ -130,7 +130,7 @@ const followChat =
 
 export const makeChatSource = (options: Options): ChatSource => {
   const { speaker, current } = options;
-  const human = speaker.kind === "human" && !speaker.unidentifiedAgent;
+  const human = Verbs.isHuman(speaker);
   const verbs = Verbs.make(speaker, () => Effect.sync(current));
   return {
     settings: () => {

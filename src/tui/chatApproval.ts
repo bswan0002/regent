@@ -103,13 +103,16 @@ const TOOL = -4096;
 /** Whether part of the card, under its title, is above this line. */
 export const cardContinues = ({ offset }: ChatLine) => offset > TITLE;
 
+/** Whether the line is some of the operation itself, not the card's frame or the request. */
+export const showsOperation = (line: ChatLine, id: string, call: CallText | string) =>
+  typeof call !== "string" &&
+  line.id === id &&
+  line.offset >= call.operation &&
+  line.offset < call.directory;
+
 /** The index of the operation's last row, which its directory follows. */
 export const operationEnd = (lines: readonly ChatLine[], id: string, call: CallText | string) =>
-  typeof call === "string"
-    ? -1
-    : lines.findLastIndex(
-        (line) => line.id === id && line.offset >= call.operation && line.offset < call.directory,
-      );
+  lines.findLastIndex((line) => showsOperation(line, id, call));
 
 /** End a row with a mark that more was left out, on the row itself so that it cannot wrap away. */
 const unfinished = (row: MarkdownRow, width: number, mark = " …"): MarkdownRow => ({

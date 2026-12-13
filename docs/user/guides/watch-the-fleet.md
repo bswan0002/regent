@@ -7,11 +7,11 @@ See a [project](../reference/glossary.md#project)'s [Threads](../reference/gloss
 Run `regent tui` in a Rex pane inside a project's directory. It shows that project's Threads. `--project <name>` shows another project, and `--all`, or running it outside any project, shows every project.
 
 ```text
- regent · demo   Fleet  Inbox 1                       ● 2 working  ■ 1 approval
+ regent · demo   Fleet  Inbox 1 · 1 new               ● 2 working  ■ 1 approval
 ────────────────────────────────────────────────────────────────────────────────
   ● lead ◆
 ▌ ├ ● general-1  Add tests for the date parser in src/dates.ts.              4m
-  ├ ■ reviewer-1 !1  Review the date parser tests                            1m
+  ├ ■ reviewer-1 !1•  Review the date parser tests                           1m
   └ ▸ 2 settled
   ▸ settled · 1
 ────────────────────────────────────────────────────────────────────────────────
@@ -21,7 +21,7 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
  ⏎ chat  i inbox 1  v peek  o attach  s settle  n next !  q quit         ? help
 ```
 
-The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item). See [Read your inbox](#_7-read-your-inbox).
+The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item), then the ones that are new to you: `Inbox 4 · 1 new` is four open items, one of which you have yet to see. See [Read your inbox](#_7-read-your-inbox).
 
 Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/creating-threads.md#a-create-sets-a-parent). The tree updates live. When the TUI shows every project, each one gets a heading, such as `▾ demo  3  ●2 !1`: its Threads, how many are working, and its open attention items.
 
@@ -32,7 +32,7 @@ Each row leads with what you need most, so it reads at any width:
 | Mark          | `●` working, `◐` waiting on a Reply or a wait, `○` idle, `◌` cut off, `■` blocked on an [approval](../reference/glossary.md#approval), or `✓` settled. Each state has its own shape, so you can tell them apart without colour                                                                                                                                                                                                                                                                                                                                                                                                                |
 | Name          | The Thread's name, in bold when it needs you                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Pull requests | On a Thread with its own [workspace](../reference/glossary.md#workspace), its branch's pull request on GitHub or a GitHub Enterprise host: a glyph for its state (open, draft, merged, or closed), then `#12`. Cmd-click `#12` to open it in your browser. Its shared children don't repeat it. It updates when a Thread in the workspace ends a turn, often while the pull request is open and active, less often once it is quiet or closed, never once it is merged, and at once on `R`, or on Refresh pull requests in its menu. With `--ascii`, the state is a letter instead: `O`, `D`, `M`, or `C`, for a terminal without a Nerd Font |
-| Badges        | `+3` children folded away, `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), and `⏸1` [Messages](../reference/glossary.md#message) held by its [Wake budget](../concepts/messages-and-requests.md#the-wake-budget-stops-runaway-loops)                                                                                                                                                                                                                                                                                                                                                       |
+| Badges        | `+3` children folded away, `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), `!2•` when one of them is new to you, and `⏸1` [Messages](../reference/glossary.md#message) held by its [Wake budget](../concepts/messages-and-requests.md#the-wake-budget-stops-runaway-loops)                                                                                                                                                                                                                                                                                                                 |
 | Request       | What the Request the Thread works on asks: its [summary](./compose-workflows.md#_8-summarize-each-task), or its first line when it has none, cut with `…` when it doesn't fit                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | Role, harness | At the right edge, in a wide pane                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Age           | How long ago the Request came                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
@@ -160,10 +160,10 @@ Press `i` or Tab. The Inbox tab lists every open attention item in the projects 
 ```text
  regent · all projects   Fleet  Inbox 4     1 Message · 2 to answer · 1 problem
 ────────────────────────────────────────────────────────────────────────────────
- For you · 3
+ For you · 3 · 1 new
   ■  reviewer-1  Bash: vp test run test/dates.test.ts                        1m
   ?  general-1   Should the parser accept two-digit years?                  30s
-▌ »  lead        The date parser tests pass. Ready for you to merge.         2m
+▌ »• lead        The date parser tests pass. Ready for you to merge.         2m
  Problems · 1
   ✗  band-dots   A delivery failed after every retry: claude exited 1       20m
 ────────────────────────────────────────────────────────────────────────────────
@@ -203,7 +203,9 @@ Deny is `d`, never `n`, so reaching for "next" can't deny a call. The footer sho
 
 Enter sends it, and Esc closes it without sending anything. While it's open, every other key, `q` included, is text, and pasted text never acts as a key. The status line says how it went, such as `✓ Sent your reply to lead, which wakes for it.`
 
-Moving the selection or peeking never marks anything read. A Message is read, and leaves the Inbox tab until you press `a`, when you reply to it with `r`, press `x`, run `regent inbox`, or open its Thread: once the Thread's TUI opens, every Message it sent you is read.
+A `•` marks an item that is new to you. A question, an approval or a problem stops being new once you choose it here and its details stay in view for a moment, or once you see a question or approval in chat. It stays in the list and in the counts until it's resolved, and looking never answers or allows anything. What you've seen is kept for every TUI and your next visit.
+
+A Message stays new until it's read. Moving the selection or peeking never reads one. It is read, and leaves the Inbox tab until you press `a`, when you reply to it with `r`, press `x`, run `regent inbox`, or see it in chat. Attaching reads every Message that Thread sent you, once its TUI opens.
 
 ## 8. Act on what you see
 

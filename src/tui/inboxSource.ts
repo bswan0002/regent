@@ -27,6 +27,11 @@ export interface InboxSource {
   readonly approval: (approvalId: string) => Promise<ApprovalView>;
   /** The question, or null when the id names a batch. */
   readonly question: (requestId: string) => Promise<RequestView | null>;
+  /**
+   * Records that the user saw these items (#869), which answers and resolves none. Absent unless
+   * the user runs the TUI, so an agent's clears nothing.
+   */
+  readonly see?: (itemIds: ReadonlyArray<string>) => Promise<void>;
   /** Marks the row's Message read, resolving with what the status line says. Never rejects. */
   readonly markRead: (row: InboxRow) => Promise<Status>;
   /** Answers the row's approval. Never rejects. */
@@ -51,6 +56,8 @@ export interface InboxFromTuiOptions {
   readonly markRead: (
     messageIds: ReadonlyArray<string>,
   ) => Effect.Effect<{ readonly read: ReadonlyArray<string> }, Failure>;
+  /** `AttentionSee`, when the user runs the TUI. */
+  readonly see?: (itemIds: ReadonlyArray<string>) => Effect.Effect<unknown, Failure>;
   /** `ApprovalAnswer`, addressed to the approval's Thread. */
   readonly answerApproval: (
     threadId: string,
@@ -96,6 +103,7 @@ const sentTail = (name: string, sent: SendResult) => {
 };
 
 export const inboxFromTui = (options: InboxFromTuiOptions): InboxSource => {
+  const { see } = options;
   const markRead = (row: InboxRow): Promise<Status> => {
     if (row.messageId === null) {
       return Promise.resolve(err(`Couldn't find the Message from ${row.name}.`));
@@ -123,6 +131,7 @@ export const inboxFromTui = (options: InboxFromTuiOptions): InboxSource => {
       Effect.runPromise(
         Effect.map(options.request(requestId), (view) => ("task" in view ? view : null)),
       ),
+    ...(see ? { see: (itemIds) => Effect.runPromise(Effect.asVoid(see(itemIds))) } : {}),
     markRead,
     answerApproval: (row, choice) => {
       const approvalId = row.approvalId;

@@ -210,6 +210,8 @@ export const useTarget = (
       key: question.key,
       /** " 1 of 2", when several are open. */
       place: place(question),
+      /** Whether `body` is the Question, not a placeholder for it. */
+      loaded: !stale && asked?.ready === true,
       body: stale && !asked?.ready ? unavailable : (asked?.body ?? "Loading…"),
     },
     /** The call being decided, or the first that waits while the composer holds something else. */

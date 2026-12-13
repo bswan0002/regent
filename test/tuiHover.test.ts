@@ -129,11 +129,11 @@ describe("hover in regent tui", () => {
       // the tab's is the first frame after it.
       const unhovered = tui.frames().length;
       yield* tui.move(columnOf(tui.lines(), "Inbox") - 1, 1);
-      // The tint covers the label's text, its count included, and never the rule.
+      // The tint covers the label's text, its counts included, and never the rule.
       yield* tui.move(columnOf(tui.lines(), "Inbox"), 1);
       yield* tui.renders("the tab hovered", () => rawLine(tui.raw(), 1).includes(HOVER));
       expect(tui.frames().length).toBe(unhovered + 1);
-      const inbox = tui.lines()[0]!.match(/Inbox(?: \d+)?/)![0];
+      const inbox = tui.lines()[0]!.match(/Inbox(?: \d+)?(?: · \d+ new)?/)![0];
       const from = columnOf(tui.lines(), "Inbox");
       const columns = Array.from({ length: cells(inbox) }, (_, i) => from + i);
       expect(hoverColumns(rawLine(tui.raw(), 1))).toEqual(columns);

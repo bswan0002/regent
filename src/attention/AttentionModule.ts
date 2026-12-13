@@ -33,6 +33,7 @@ import { eventDefinition, newEvent } from "../engine/Event.ts";
 import {
   AttentionOpened,
   AttentionResolved,
+  AttentionSeen,
   combine,
   type JoinedThreadName,
   openAttention,
@@ -44,7 +45,9 @@ import type { ThreadRow } from "../threads/row.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import {
   ATTENTION_LIST,
+  ATTENTION_SEE,
   AttentionList,
+  AttentionSee,
   HUMAN_INBOX,
   HUMAN_INBOX_READ,
   HUMAN_RECEIVE,
@@ -205,6 +208,19 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
     ]);
     return { result: { read: unread } };
   });
+  const see = Effect.fn("attention.see")(function* ({
+    payload,
+  }: Command<typeof AttentionSee.payload.Type>) {
+    const ids = yield* encodeIds(payload.itemIds).pipe(Effect.orDie);
+    const seen = (yield* sql<{ readonly item_id: string }>`
+      SELECT item_id FROM attention_items
+      WHERE resolved_at IS NULL AND seen_at IS NULL AND kind <> 'message-to-human'
+        AND item_id IN (SELECT value FROM json_each(${ids}))
+      ORDER BY rowid
+    `).map((row) => row.item_id);
+    if (seen.length > 0) yield* stage([newEvent(AttentionSeen, { itemIds: seen })]);
+    return { result: { seen } };
+  });
   const inbox = ({ all }: typeof HumanInbox.input.Type) =>
     sql<HumanMessageRow>`
       SELECT m.*, t.project, t.name FROM human_messages m
@@ -248,6 +264,7 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
           return {};
         }),
       ),
+      [ATTENTION_SEE]: command(AttentionSee, see),
       [HUMAN_INBOX_READ]: command(HumanInboxRead, inboxRead),
       [LegacyHumanInboxRead.name]: command(LegacyHumanInboxRead, inboxRead),
     },
@@ -281,6 +298,12 @@ export const attentionModule: ModuleFactory = Effect.gen(function* () {
           WHERE item_id = ${p.itemId} AND resolved_at IS NULL
         `.pipe(Effect.asVoid);
       }),
+      projector(AttentionSeen, (event) =>
+        sql`
+          UPDATE attention_items SET seen_at = ${event.occurredAt}
+          WHERE ${sql.in("item_id", event.payload.itemIds)} AND seen_at IS NULL
+        `.pipe(Effect.asVoid),
+      ),
       projector(HumanMessageReceived, (event) => {
         const p = event.payload;
         return sql`

@@ -145,6 +145,7 @@ describe("the command catalogue", () => {
       );
       expect(hookForbidden.map(([name]) => name).toSorted()).toEqual([
         "approval.answer",
+        "attention.see",
         "ben.inbox.read",
         "human.inbox.read",
         "project.remove",
