@@ -27,6 +27,7 @@ import { useField, type Drafts } from "./chatDrafts.ts";
 import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
 import { approvalLine, chatKeys, chatTitle, hintLine, oneLine, ruleLine } from "./chatFrame.ts";
 import { useHistory, useReadReceipts } from "./chatHistory.ts";
+import { approvalCard, cardContinues } from "./chatApproval.ts";
 import { chatMarkdown } from "./chatMarkdown.ts";
 import type { ChatSource, Submission } from "./chatSource.ts";
 import { chatField, chatFits, type Visit, useTarget } from "./chatTarget.ts";
@@ -43,7 +44,7 @@ import type { FleetThread } from "./fleetModel.ts";
 import type { InboxDetails, InboxRow } from "./inboxRows.ts";
 import type { InboxSource } from "./inboxSource.ts";
 import { useInputState } from "./inputState.ts";
-import { cells, type Line, seg, formattedLine, clipLine } from "./line.ts";
+import { type Line, seg, formattedLine, clipLine } from "./line.ts";
 import { currentViewport, type MouseHandlers, useTerminalSelection, type Motion } from "./mouse.ts";
 
 /** The mounted view receives input as soon as Ink commits its first frame. */
@@ -104,7 +105,7 @@ export const Chat = ({
   // Never drop a deliberate send just because the first page has not arrived yet.
   const active = connected && !history.lost;
   const target = useTarget(visit, items, inbox, active, drafts);
-  const { selected, shown } = target;
+  const { selected, question, approval: card } = target;
   const approval = selected?.what === "approval";
   const tiny = !chatFits(columns, rows, selected);
   const field = chatField(id, selected);
@@ -150,8 +151,9 @@ export const Chat = ({
   const size = Math.max(1, width - 2);
   const maxRows = Math.max(1, Math.min(8, Math.floor(rows / 3)));
   const editor = editorView(draft, size, maxRows);
-  const showEditor = !approval || decision === "deny";
-  const editable = showEditor && status?.kind !== "busy";
+  const unsentReason = approval && target.stale && draft.text !== "";
+  const showEditor = !approval || decision === "deny" || unsentReason;
+  const editable = showEditor && !unsentReason && status?.kind !== "busy";
   const title = chatTitle(current, visit.from, width, !connected || !!history.lost);
   const banner =
     history.lost ??
@@ -195,15 +197,19 @@ export const Chat = ({
     contextMessage && !entries.some((entry) => entry.id === "reply:" + originId)
       ? contextMessage
       : undefined;
+  // `target` is new on every render; its text is not.
+  const { key: questionKey, place: questionPlace = "", body: questionBody = "" } = question ?? {};
+  const {
+    key: cardKey,
+    place: cardPlace = "",
+    body: cardBody = "",
+    tool: cardTool,
+    call: cardCall,
+  } = card ?? {};
+  const nextIsCard = target.next.startsWith("approval");
   const lines = useMemo(() => {
     const add: ChatLine[] = [];
-    const append = (
-      key: string,
-      label: string,
-      text: string,
-      plain: boolean | "literal",
-      unread?: string,
-    ) => {
+    const append = (key: string, label: string, text: string, plain: boolean, unread?: string) => {
       const base = { id: key, at: Number.MAX_SAFE_INTEGER };
       add.push(
         { ...base, line: [], offset: -2 },
@@ -235,18 +241,28 @@ export const Chat = ({
       add.push({ id: "gap", at: 0, offset: 0, line: ruleLine(width, "Recent history") });
     }
     const above = quoted ? add.splice(0) : [];
-    if (shown) {
-      const title = approval
-        ? "Approval" + (target.tool ? " · " + oneLine(target.tool) : "")
-        : "Question" + (target.stale ? " · no longer open" : target.place);
-      const longTool = approval && target.tool && cells(title) > width;
-      append(
-        shown.key,
-        longTool ? "Approval" : title,
-        longTool ? "Tool  " + JSON.stringify(target.tool) + "\n" + target.body : target.body,
-        approval ? "literal" : false,
+    // What the composer answers comes last, right above it.
+    if (cardKey)
+      add.push(
+        ...approvalCard({
+          id: cardKey,
+          width,
+          place: cardPlace,
+          tool: cardTool === undefined ? undefined : oneLine(cardTool),
+          body: cardBody,
+          call: cardCall,
+          deciding: approval,
+          stale: approval && target.stale,
+          footer: nextIsCard ? "Tab to review and decide" : "Waits for your decision",
+        }),
       );
-    }
+    if (questionKey)
+      append(
+        questionKey,
+        "Question" + (!approval && target.stale ? " · no longer open" : questionPlace),
+        questionBody,
+        false,
+      );
     if (!above.length && !add.length && !threadLines.length)
       append(
         "empty",
@@ -262,12 +278,17 @@ export const Chat = ({
   }, [
     keys,
     selected,
-    shown,
     approval,
-    target.body,
-    target.tool,
     target.stale,
-    target.place,
+    nextIsCard,
+    cardKey,
+    cardPlace,
+    cardTool,
+    cardBody,
+    cardCall,
+    questionKey,
+    questionPlace,
+    questionBody,
     view.native,
     view.recorded,
     width,
@@ -337,6 +358,14 @@ export const Chat = ({
     });
   };
 
+  // Allow only what is on screen. A call scrolled away comes back undecided.
+  const cardVisible = visible.some((line) => line.id === selected?.key);
+  const showCard = () => {
+    decide(null);
+    latest();
+  };
+  const tab = "Tab " + (target.next === "message" ? "to write a message" : "for " + target.next);
+
   const send = (input: Submission) => {
     if (!active || !thread || thread.archivedAt || !target.ready || keys) {
       notify("Cannot send here. Check the connection and target.");
@@ -354,7 +383,7 @@ export const Chat = ({
           decide(null);
         }
         // A waiting Question can take the composer, and this field's status with it.
-        if (selected || shown) confirm(result.text);
+        if (selected || question || card) confirm(result.text);
         latest();
       }
     });
@@ -365,6 +394,7 @@ export const Chat = ({
     if (approval) {
       if (!target.ready) return notify("Cannot send here. Check the connection and target.");
       if (!decision || !selected.approvalId || !permission.confirmed()) return;
+      if (decision !== "deny" && !cardVisible) return showCard();
       send({
         kind: "approval",
         approvalId: selected.approvalId,
@@ -412,7 +442,10 @@ export const Chat = ({
     )
       return;
     const next = target.current();
-    if (next?.what === "approval" && !permission.denying()) return decide(null);
+    if (next?.what === "approval" && !permission.denying()) {
+      decide(null);
+      return notify("Choose y, Y or d · " + tab);
+    }
     drag.current = null;
     select(null);
     drafts.edit(chatField(id, next), (d) => pasteDraft(d, text));
@@ -420,7 +453,11 @@ export const Chat = ({
   const onInput = (input: string, key: Key) => {
     if (closed.current) return;
     if (key.escape) {
-      if (!keys && !showingKeys.current) return leaveChat();
+      if (!keys && !showingKeys.current) {
+        if (!permission.chosen()) return leaveChat();
+        notify(null);
+        return decide(null);
+      }
       drag.current = null;
       select(null);
       return setKeys(false);
@@ -492,10 +529,14 @@ export const Chat = ({
     }
     if (approval && decision !== "deny") {
       if (target.ready && status?.kind !== "busy" && deliberatePress(key)) {
-        if (input === "y") decide("once");
+        if ((input === "y" || input === "Y") && !cardVisible) showCard();
+        else if (input === "y") decide("once");
         else if (input === "Y") decide("session");
         else if (input === "d") decide("deny");
-        else if (input) decide(null);
+        else if (input) {
+          decide(null);
+          if (input !== "n") notify("Choose y, Y or d · " + tab);
+        }
       }
       return;
     }
@@ -564,7 +605,7 @@ export const Chat = ({
     mouse: mouse && !tiny ? pointer : null,
   }));
 
-  const moreAbove = selected && lines[start]?.id === selected.key && lines[start]!.offset >= 0;
+  const moreAbove = selected && lines[start]?.id === selected.key && cardContinues(lines[start]!);
   const keyHints = keys
     ? ["Esc close", "↑↓ scroll"]
     : !mouse
@@ -572,42 +613,47 @@ export const Chat = ({
       : highlight || draft.anchor !== draft.cursor
         ? ["^G copy", "^T terminal select", "Esc back"]
         : !target.ready
-          ? ["Tab switch", "Esc back", "^O keys"]
+          ? [tab, "Esc back", "^O keys"]
           : approval && !decision
-            ? moreAbove
-              ? ["PgUp review", "Esc back", "Tab next", "^O keys"]
-              : ["Tab switch", "Esc back", "^O keys", "PgUp review"]
+            ? [...(moreAbove ? ["PgUp review"] : []), tab, "Esc back", "^O keys"]
             : [
-                approval ? "↵ confirm" : selected ? "↵ answer" : "↵ send",
+                approval
+                  ? decision === "deny"
+                    ? "↵ deny"
+                    : "↵ confirm"
+                  : selected
+                    ? "↵ answer"
+                    : "↵ send",
                 ...(approval && moreAbove ? ["PgUp review"] : []),
-                selected && width < 36 ? "Esc" : "Esc back",
+                approval ? "Esc cancel" : selected && width < 36 ? "Esc" : "Esc back",
                 ...(anchor ? ["^L latest"] : []),
-                ...(selected || target.pending.length ? ["Tab next"] : []),
+                ...(!approval && (selected || target.pending.length) ? ["Tab next"] : []),
                 "^O keys",
                 ...(showEditor ? ["^J newline"] : []),
                 ...(approval && moreAbove ? [] : ["PgUp history"]),
               ];
   // Scrolled back, the composer still says which Question it is about.
   const excerpt =
-    shown?.what === "question" && !visible.some((line) => line.id === shown.key)
+    questionKey && !visible.some((line) => line.id === questionKey)
       ? " · " +
         oneLine(
           lines
-            .filter((row) => row.id === shown.key && row.offset >= 0)
+            .filter((row) => row.id === questionKey && row.offset >= 0)
             .map((row) => row.line.map((part) => part.text).join(""))
             .join(" "),
         )
       : "";
+  const call = cardTool ? oneLine(cardTool) : "this call";
   const context = target.stale
     ? showEditor && draft.text
-      ? "Unsent answer"
+      ? approval
+        ? "Unsent reason"
+        : "Unsent answer"
       : ""
     : approval
       ? decision === "deny"
-        ? "Deny · optional reason"
-        : target.tool
-          ? "Review " + oneLine(target.tool)
-          : "Review call"
+        ? "Deny " + call + " · optional reason"
+        : "Allow " + call + "?"
       : selected
         ? "Answer question · Tab for " + target.next + excerpt
         : target.pending.length
@@ -624,7 +670,7 @@ export const Chat = ({
     restoredDraft && !draft.warning
       ? "Message draft · unsent"
       : (status?.kind === "err" || draft.warning || success) && hint
-        ? oneLine(hint) + (success && shown ? " · " + context : "")
+        ? oneLine(hint) + (success && (question || card) ? " · " + context : "")
         : context + activity + (hint ? " · " + oneLine(hint) : "");
   const inputLines: Line[] = showEditor
     ? editor.lines.map((line, index) => [

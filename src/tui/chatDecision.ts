@@ -34,6 +34,8 @@ export const useDecision = (approvalId: string | null) => {
     decide: (choice: Decision | null) =>
       set(approvalId && choice ? { id: approvalId, choice } : null),
     current: () => latest.current === shown,
+    /** A choice not yet sent, shown or not. */
+    chosen: () => latest.current !== null && latest.current.id === approvalId,
     denying: () => latest.current?.choice === "deny",
     confirmed: () => decision && shown === armed.current && shown === latest.current,
   };

@@ -1826,12 +1826,11 @@ describe("built-in Chat", () => {
         const tui = yield* renderTui(world, { chat: chatFrom(world) });
         yield* tui.renders("the pending command", () => tui.footer().includes("i inbox 1"));
         yield* tui.press(KEYS.enter);
-        yield* tui.renders("the command input", () => tui.text().includes("Review command"));
-        expect(tui.text()).toContain('"cwd": "/other/project"');
+        yield* tui.renders("the command input", () => tui.text().includes("Allow command?"));
         const directories = () =>
           tui
             .lines()
-            .map((line) => line.trim())
+            .map((line) => line.replace("│", "").trim())
             .filter((line) => line.startsWith("In  "));
         expect(directories()).toEqual(["In  /other/project"]);
         const before = tui.flushes();
@@ -1855,12 +1854,14 @@ describe("built-in Chat", () => {
         }
         yield* tui.resize(28, 7);
         yield* tui.renders("the smallest confirmation", () => tui.lines().length === 7);
-        expect(tui.text()).toContain('"cwd": "/other/project"');
+        expect(tui.text()).toContain("make test");
+        expect(directories()).toEqual(["In  /other/project"]);
         expect(tui.text()).toContain("PgUp review");
         yield* tui.press("\u001B[5~");
-        yield* tui.renders("the command above its directory", () =>
-          tui.text().includes("make test"),
+        yield* tui.renders("the tool above its command", () =>
+          tui.text().includes("┌ Approval · command"),
         );
+        expect(tui.text()).toContain("make test");
         expect(tui.text()).toContain("Allow once?  n cancel");
         expect(tui.text()).toContain("↵ confirm");
         yield* world.drain();
@@ -2019,13 +2020,13 @@ describe("built-in Chat", () => {
       yield* tui.renders("the selected Thread", () => !!tui.row("ours"));
       yield* tui.press(KEYS.enter);
       yield* tui.renders("the full approval request", () => tui.text().includes("amount"));
-      expect(tui.text().replace(/\s/g, "")).toContain(tool);
+      expect(tui.text().replace(/[\s│]/g, "")).toContain(tool);
       yield* tui.resize(28, 11);
       yield* tui.renders("the narrow approval", () => tui.lines().length === 11);
       expect(tui.text()).toContain("PgUp review");
       expect(tui.text()).toContain("d deny");
       yield* tui.press("Y");
-      yield* tui.renders("the narrow confirmation", () => tui.text().includes("Allow"));
+      yield* tui.renders("the narrow confirmation", () => tui.text().includes("Allow session?"));
       expect(tui.text()).toContain("n cancel");
       yield* tui.press("n");
       yield* tui.renders("the restored choices", () => tui.text().includes("y once"));
@@ -2746,6 +2747,323 @@ describe("built-in Chat", () => {
     );
   });
 
+  describe("a pending approval", () => {
+    const waiting = Effect.fn("waiting")(function* () {
+      const world = yield* makeWorld({
+        projects: { alpha: '[defaults]\nharness = "claude"\nmodel = "model-a"\n' },
+      });
+      const thread = createdThread(
+        yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+      );
+      const process = yield* world.wake(world.claude, thread.id);
+      const link = yield* world.linkOf(process);
+      const run = Effect.fn("run")(function* (command: string, input: object = {}) {
+        yield* process.requestApproval({
+          requestId: command,
+          tool: "Bash",
+          input: { command, cwd: "/other/project", ...input },
+        });
+        yield* process.handled;
+        yield* world.drain();
+      });
+      return { world, thread, process, link, run };
+    });
+    const open = Effect.fn("open")(function* (
+      world: ChatWorld,
+      items: number,
+      options: TuiOptions = {},
+    ) {
+      const tui = yield* renderTui(world, {
+        chat: chatFrom(world),
+        columns: 60,
+        rows: 24,
+        ...options,
+      });
+      yield* tui.renders("the Thread", () => !!tui.row("ours"));
+      if (items) yield* tui.renders("the items", () => tui.footer().includes("i inbox " + items));
+      return tui;
+    });
+    type Tui = Effect.Success<ReturnType<typeof open>>;
+    const arm = Effect.fn("arm")(function* (tui: Tui, key: "y" | "Y") {
+      const before = tui.flushes();
+      yield* tui.press(key);
+      yield* tui.renders(
+        "the flushed confirmation",
+        () =>
+          tui.text().includes(key === "y" ? "Allow once?" : "Allow for this session?") &&
+          tui.flushes() > before,
+      );
+    });
+
+    it.effect("shows its call in an open Chat and leaves typing to the Message", () =>
+      Effect.gen(function* () {
+        const { world, process, run } = yield* waiting();
+        const tui = yield* open(world, 0);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("a Message composer", () => tui.text().includes("Write a message…"));
+        yield* run("make release");
+        yield* tui.renders("the card", () => tui.text().includes("make release"));
+        expect(tui.text()).toContain("┌ Approval · Bash");
+        expect(tui.text()).toContain("In  /other/project");
+        expect(tui.text()).toContain("└ Tab to review and decide");
+        expect(tui.text()).not.toContain("d deny");
+        yield* tui.press("y");
+        yield* tui.press("Y");
+        yield* tui.press("d");
+        yield* tui.renders("ordinary text", () => tui.text().includes("› yYd"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the Message sent", () => !tui.text().includes("› yYd"));
+        yield* world.drain();
+        expect(process.answers).toEqual([]);
+        expect(tui.text()).toContain("make release");
+        yield* tui.press("\t");
+        yield* tui.renders("the decision", () => tui.text().includes("d deny"));
+        expect(tui.text()).not.toContain("Tab to review and decide");
+        yield* arm(tui, "Y");
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the Message composer again", () =>
+          tui.text().includes("Allowed for this session"),
+        );
+        yield* world.drain();
+        expect(process.answers).toEqual([
+          { requestId: "make release", answer: { decision: "allow", scope: "session" } },
+        ]);
+        // The history says a Bash call was allowed, never which command.
+        yield* tui.renders("the closed card", () => !tui.text().includes("make release"));
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps a Message begun earlier when Chat opens on an approval", () =>
+      Effect.gen(function* () {
+        const { world, process, run } = yield* waiting();
+        const tui = yield* open(world, 0);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("Chat", () => tui.text().includes("‹ Fleet"));
+        yield* tui.press("Also check the docs");
+        yield* tui.renders("the draft", () => tui.text().includes("› Also check the docs"));
+        yield* tui.press("\u001b");
+        yield* tui.renders("the Fleet", () => !!tui.row("ours"));
+        yield* run("make release");
+        yield* tui.renders("one item", () => tui.footer().includes("i inbox 1"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the draft under the card",
+          () => tui.text().includes("make release") && tui.text().includes("› Also check the docs"),
+        );
+        expect(tui.text()).toContain("└ Tab to review and decide");
+        expect(process.answers).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect.each(["Fleet", "Inbox"] as const)(
+      "shows a Question and several approvals together from %s and decides each one by itself",
+      (from) =>
+        Effect.gen(function* () {
+          const { world, process, link, run } = yield* waiting();
+          yield* run("make one");
+          yield* run("make two");
+          yield* link.ask({ question: "Coffee or tea?" });
+          yield* world.drain();
+          const tui = yield* open(world, 3);
+          if (from === "Inbox") {
+            yield* tui.press("i");
+            yield* tui.renders("the Inbox", () => tui.text().includes("Coffee or tea?"));
+          }
+          yield* tui.press(KEYS.enter);
+          if (from === "Fleet") {
+            yield* tui.renders(
+              "the Question under the first call",
+              () => tui.text().includes("Coffee or tea?") && tui.text().includes("make one"),
+            );
+            expect(tui.text()).toContain("┌ Approval 1 of 2 · Bash");
+            expect(tui.text()).toContain("Your answer…");
+            yield* tui.press("yes");
+            yield* tui.renders("the answer", () => tui.text().includes("› yes"));
+            yield* tui.press("\t");
+          }
+          yield* tui.renders(
+            "the first decision",
+            () => tui.text().includes("‹ " + from) && tui.text().includes("d deny"),
+          );
+          expect(tui.text()).toContain("make one");
+          yield* tui.press("\t");
+          yield* tui.renders(
+            "the second decision",
+            () => tui.text().includes("make two") && tui.text().includes("d deny"),
+          );
+          expect(tui.text()).toContain("Approval 2 of 2");
+          expect(tui.text()).not.toContain("make one");
+          yield* arm(tui, "y");
+          yield* tui.press(KEYS.enter);
+          yield* tui.renders(
+            "the Question and the first call",
+            () => tui.text().includes("Coffee or tea?") && tui.text().includes("make one"),
+          );
+          // A second Enter is the Question's, never the other call's.
+          yield* tui.press("\u001b[13;1:2u");
+          yield* world.drain();
+          expect(process.answers).toEqual([
+            { requestId: "make two", answer: { decision: "allow", scope: "once" } },
+          ]);
+          if (from === "Fleet") expect(tui.text()).toContain("› yes");
+          expect((yield* world.regent.attention()).map((item) => item.kind).sort()).toEqual([
+            "approval-pending",
+            "question-unanswered",
+          ]);
+        }).pipe(Effect.scoped),
+    );
+
+    it.effect("takes back a choice with Escape and keeps the reason for a later denial", () =>
+      Effect.gen(function* () {
+        const { world, process, run } = yield* waiting();
+        yield* run("make release");
+        const tui = yield* open(world, 1);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the decision", () => tui.text().includes("d deny"));
+        yield* arm(tui, "y");
+        yield* tui.press("\u001b");
+        yield* tui.renders("the choices", () => tui.text().includes("d deny"));
+        expect(tui.text()).toContain("‹ Fleet");
+        yield* tui.press("d");
+        yield* tui.renders("the reason", () => tui.text().includes("optional reason"));
+        yield* tui.press("Not on Friday");
+        yield* tui.renders("the typed reason", () => tui.text().includes("› Not on Friday"));
+        yield* tui.press("\u001b");
+        yield* tui.renders("the choices again", () => tui.text().includes("d deny"));
+        yield* tui.press(KEYS.enter);
+        yield* world.drain();
+        expect(process.answers).toEqual([]);
+        yield* tui.press("d");
+        yield* tui.renders("the kept reason", () => tui.text().includes("› Not on Friday"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the denial", () => tui.text().includes("Bash · denied"));
+        yield* world.drain();
+        expect(process.answers).toEqual([
+          { requestId: "make release", answer: { decision: "deny", reason: "Not on Friday" } },
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("says where to write when a sentence is typed over the decision", () =>
+      Effect.gen(function* () {
+        const { world, process, run } = yield* waiting();
+        yield* run("make release");
+        const tui = yield* open(world, 1);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the decision", () => tui.text().includes("d deny"));
+        for (const key of "yes") yield* tui.press(key);
+        yield* tui.press(KEYS.enter);
+        yield* world.drain();
+        expect(process.answers).toEqual([]);
+        yield* tui.press("\u001b[200~yes please\u001b[201~");
+        yield* tui.renders("a way to write", () =>
+          tui.text().includes("Choose y, Y or d · Tab to write a message"),
+        );
+        expect(tui.text()).toContain("d deny");
+        expect(process.answers).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("returns to a call scrolled out of sight before it can be allowed", () =>
+      Effect.gen(function* () {
+        const { world, process, link, run } = yield* waiting();
+        const body = Array.from({ length: 60 }, (_, i) => "Step " + (i + 1)).join("\n\n");
+        yield* link.send({ to: "human", body });
+        yield* run("make release");
+        const tui = yield* open(world, 2);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the decision", () => tui.text().includes("d deny"));
+        yield* tui.renders("the history", () => tui.text().includes("Step 60"));
+        const away = Effect.fn("away")(function* () {
+          yield* tui.press("\u001b[5~");
+          yield* tui.press("\u001b[5~");
+          yield* tui.renders("only history", () => !tui.text().includes("make release"));
+        });
+        yield* away();
+        yield* tui.press("y");
+        yield* tui.renders("the call again", () => tui.text().includes("make release"));
+        expect(tui.text()).toContain("d deny");
+        yield* arm(tui, "y");
+        yield* away();
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the call once more", () => tui.text().includes("make release"));
+        expect(tui.text()).toContain("d deny");
+        yield* world.drain();
+        expect(process.answers).toEqual([]);
+        yield* arm(tui, "y");
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the decision made", () => tui.text().includes("Allowed once"));
+        yield* world.drain();
+        expect(process.answers).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps the command and directory beside the choices of a long request", () =>
+      Effect.gen(function* () {
+        const { world, run } = yield* waiting();
+        const env = Object.fromEntries(
+          Array.from({ length: 50 }, (_, i) => ["KEY_" + (i + 1), "value " + (i + 1)]),
+        );
+        yield* run("make release", { env });
+        const tui = yield* open(world, 1);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the decision", () => tui.text().includes("d deny"));
+        const at = (text: string) => tui.lines().findLastIndex((line) => line.includes(text));
+        expect(at("│ make release")).toBeGreaterThan(at("KEY_50"));
+        expect(at("In  /other/project")).toBe(at("│ make release") + 1);
+        expect(tui.text()).toContain("PgUp review");
+        expect(tui.text()).not.toContain('KEY_1"');
+        for (let i = 0; i < 4; i++) yield* tui.press("\u001b[5~");
+        yield* tui.renders("the first field", () => tui.text().includes('KEY_1"'));
+        yield* tui.press("\u000c");
+        yield* tui.press("\t");
+        yield* tui.renders("the short card", () =>
+          tui.text().includes("└ Tab to review and decide"),
+        );
+        expect(tui.text()).toContain("make release");
+        expect(tui.text()).not.toContain("KEY_50");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect.each(["allowed elsewhere", "cancelled"] as const)(
+      "sends no denial once the call is %s and keeps its reason in sight",
+      (how) =>
+        Effect.gen(function* () {
+          const { world, thread, process, run } = yield* waiting();
+          yield* run("make release");
+          const tui = yield* open(world, 1);
+          yield* tui.press(KEYS.enter);
+          yield* tui.renders("the decision", () => tui.text().includes("d deny"));
+          yield* tui.press("d");
+          yield* tui.renders("the reason", () => tui.text().includes("optional reason"));
+          yield* tui.press("Not on Friday");
+          yield* tui.renders("the typed reason", () => tui.text().includes("› Not on Friday"));
+          const [item] = yield* world.regent.attention();
+          if (how === "cancelled") yield* process.withdrawApproval("make release");
+          else
+            yield* world.dispatch(
+              "approval.answer",
+              { approvalId: item!.id.split(":").at(-1)!, decision: "allow", scope: "once" },
+              thread.id,
+            );
+          if (how === "cancelled") yield* process.handled;
+          yield* world.drain();
+          const answers = [...process.answers];
+          yield* tui.renders("the closed call", () => tui.text().includes("no longer open"));
+          expect(tui.text()).toContain("Unsent reason");
+          expect(tui.text()).toContain("Not on Friday");
+          yield* tui.press(KEYS.enter);
+          yield* tui.renders("a refusal", () => tui.text().includes("Cannot send here"));
+          yield* world.drain();
+          expect(process.answers).toEqual(answers);
+          expect(answers.some(({ answer }) => answer.decision === "deny")).toBe(false);
+          yield* tui.press("\t");
+          yield* tui.renders("an empty Message", () => !tui.text().includes("Not on Friday"));
+          expect(tui.text()).not.toContain("no longer open");
+        }).pipe(Effect.scoped),
+    );
+  });
+
   it.effect(
     "reviews the actual approval, ignores pasted decisions and never retargets an expired reply",
     () =>
@@ -2773,7 +3091,7 @@ describe("built-in Chat", () => {
         yield* tui.press(KEYS.enter);
         yield* tui.renders(
           "the actual input",
-          () => tui.text().includes("one.ts") && tui.text().includes("Review Write"),
+          () => tui.text().includes("one.ts") && tui.text().includes("Allow Write?"),
         );
         yield* tui.press("\u001b[200~Y\r\u001b[<0;3;1M\u001b[201~");
         yield* tui.press("y");
@@ -2795,7 +3113,10 @@ describe("built-in Chat", () => {
         yield* tui.press("\t");
         yield* tui.renders("the message target", () => tui.text().includes("Tab for approval"));
         yield* tui.press("\t");
-        yield* tui.renders("the new call", () => tui.text().includes("two.ts"));
+        yield* tui.renders(
+          "the new call",
+          () => tui.text().includes("two.ts") && tui.text().includes("d deny"),
+        );
         yield* tui.press("d");
         yield* tui.renders("the denial editor", () => tui.text().includes("optional reason"));
         yield* tui.press("Use a test.");
