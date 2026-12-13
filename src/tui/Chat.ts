@@ -536,7 +536,7 @@ export const Chat = ({
       ? ["^T resume mouse", "Esc back"]
       : highlight || draft.anchor !== draft.cursor
         ? ["^G copy", "^T terminal select", "Esc back"]
-        : target.stale
+        : !target.ready
           ? ["Tab switch", "Esc back", "^O keys"]
           : approval && !decision
             ? moreAbove

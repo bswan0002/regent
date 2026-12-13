@@ -104,8 +104,14 @@ export const useTarget = (
   const [detail, setDetail] = useState<Detail | null>(null);
   const [attempt, refresh] = useState(0);
   const stale = !!selected && !pending.some((item) => item.key === selected.key);
+  // A Question's task is fixed by its id. Switching to a Message and back
+  // must not turn a reviewed Question into a loading placeholder while the
+  // user is answering. The live Inbox and the answer command check closure.
+  const knownQuestion =
+    selected?.what === "question" && detail?.key === selected.key && detail.ready;
   useEffect(() => {
-    if (!selected || stale || !online) return;
+    if (!online || stale) return setDetail(null);
+    if (!selected || knownQuestion) return;
     let active = true;
     setDetail(null);
     void describe(inbox, selected, visit.homeDir).then(
@@ -124,7 +130,7 @@ export const useTarget = (
     return () => {
       active = false;
     };
-  }, [inbox, selected, online, stale, attempt, visit.homeDir]);
+  }, [inbox, selected, online, stale, knownQuestion, attempt, visit.homeDir]);
   const resolved = detail?.key === selected?.key ? detail : null;
   return {
     selected,
@@ -135,7 +141,10 @@ export const useTarget = (
     body: !selected ? "" : stale ? unavailable : (resolved?.body ?? "Loading…"),
     ready: !selected || (!stale && resolved?.ready === true),
     message: () => select(null),
-    refresh: () => refresh((n) => n + 1),
+    refresh: () => {
+      setDetail(null);
+      refresh((n) => n + 1);
+    },
     cycle: () => {
       const from = latest.current;
       const index = from ? pending.findIndex((row) => row.key === from.key) : -1;

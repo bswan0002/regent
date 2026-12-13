@@ -17,6 +17,7 @@ import { connect } from "./harness.ts";
 import { App, type FleetFeed, type FeedListener } from "../src/tui/App.ts";
 import { tuiDaemonCalls } from "../src/tui/daemonCalls.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
+import type { InboxSource } from "../src/tui/inboxSource.ts";
 import { cells } from "../src/tui/line.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
@@ -63,6 +64,7 @@ interface TuiWorld {
 
 interface TuiOptions {
   readonly chat?: ChatSource;
+  readonly wrapInbox?: (inbox: InboxSource) => InboxSource;
   readonly wrapFeed?: (feed: FleetFeed) => FleetFeed;
   /** The TUI's own project (`--project`, or the cwd's); null outside any. */
   readonly home?: string | null;
@@ -117,6 +119,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
           createElement(App, {
             feed: options.wrapFeed?.(feed) ?? feed,
             ...calls,
+            inbox: options.wrapInbox?.(calls.inbox) ?? calls.inbox,
             ...(options.chat ? { chat: options.chat } : {}),
             layouts: () => layoutNamesIn(world.configDir),
             peek: peekFromTui({
@@ -2069,7 +2072,22 @@ describe("built-in Chat", () => {
         yield* process.endTurn("completed", "I asked.");
         yield* process.handled;
         yield* world.drain();
-        const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 42, rows: 23 });
+        const pending = Promise.withResolvers<void>();
+        let hold = false;
+        yield* Effect.addFinalizer(() => Effect.sync(() => pending.resolve()));
+        const tui = yield* renderTui(world, {
+          chat: chatFrom(world),
+          columns: 42,
+          rows: 23,
+          wrapInbox: (inbox) => ({
+            ...inbox,
+            question: async (id) => {
+              const question = await inbox.question(id);
+              if (hold) await pending.promise;
+              return question;
+            },
+          }),
+        });
         yield* tui.renders("one waiting item", () => tui.footer().includes("i inbox 1"));
         yield* tui.press("i");
         yield* tui.renders("the Question", () => tui.text().includes("Which station?"));
@@ -2078,6 +2096,8 @@ describe("built-in Chat", () => {
           "the Question in Chat",
           () => tui.text().includes("‹ Inbox") && tui.text().includes("Which station?"),
         );
+        // A repeated lookup can lose the race with typing and submitting an answer.
+        hold = true;
         yield* tui.press("\t\u001b[200~A separate draft\u001b[201~");
         yield* tui.renders(
           "a paste for the Message",
@@ -2091,6 +2111,7 @@ describe("built-in Chat", () => {
         expect(process.prompts).toHaveLength(1);
         yield* tui.press("Central");
         yield* tui.renders("typed answer", () => tui.text().includes("› Central"));
+        expect(tui.text()).toContain("Which station?");
         yield* tui.press(KEYS.enter);
         yield* tui.renders(
           "the linked answer",
@@ -2101,6 +2122,7 @@ describe("built-in Chat", () => {
         );
         yield* world.drain();
         expect(process.prompts).toHaveLength(2);
+        pending.resolve();
         expect(tui.text()).toContain("Message draft");
         expect(tui.text()).toContain("A separate draft");
         expect(process.prompts[1]).toMatch(/The answer follows\.\]\n\nCentral$/);
