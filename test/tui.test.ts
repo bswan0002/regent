@@ -2532,14 +2532,33 @@ describe("built-in Chat", () => {
 
     it.effect("keeps the Question opened from the Inbox in sight and Tab reaches the other", () =>
       Effect.gen(function* () {
-        const { world } = yield* waiting("Coffee or tea?", "Which station?");
+        const world = yield* makeWorld({
+          projects: { alpha: '[defaults]\nharness = "claude"\nmodel = "model-a"\n' },
+        });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+        );
+        const process = yield* world.wake(world.claude, thread.id);
+        const link = yield* world.linkOf(process);
+        yield* link.ask({ question: "Coffee or tea?" });
+        yield* link.ask({ question: "Which station?" });
+        yield* process.requestApproval({
+          requestId: "one",
+          tool: "Write",
+          input: { file_path: "one.ts" },
+        });
+        yield* process.handled;
+        yield* world.drain();
         const tui = yield* open(world);
         yield* tui.press("i");
         yield* tui.renders("the Inbox", () => tui.text().includes("Coffee or tea?"));
         yield* tui.press(KEYS.down);
+        yield* tui.press(KEYS.down);
         yield* tui.renders("the second item", () => tui.text().includes("Which station?"));
         yield* tui.press(KEYS.enter);
         yield* tui.renders("the second Question", () => tui.text().includes("Question 2 of 2"));
+        yield* tui.press("\t");
+        yield* tui.renders("the approval", () => tui.text().includes("one.ts"));
         yield* tui.press("\t");
         yield* tui.renders("the Message", () => tui.text().includes("Write a message…"));
         expect(tui.text()).toContain("Question 2 of 2");
@@ -2548,6 +2567,18 @@ describe("built-in Chat", () => {
         yield* tui.press("\t");
         yield* tui.renders("the first Question", () => tui.text().includes("Question 1 of 2"));
         expect(tui.text()).toContain("Coffee or tea?");
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("drops text typed after a Tab that Chat was not open to see", () =>
+      Effect.gen(function* () {
+        const { world } = yield* waiting("Coffee or tea?");
+        const tui = yield* open(world);
+        yield* tui.renders("one item", () => tui.footer().includes("i inbox 1"));
+        yield* tui.press("\u001b[13u\t\u001b[200~A note\u001b[201~");
+        yield* tui.renders("the Question", () => tui.text().includes("Coffee or tea?"));
+        yield* tui.renders("a composer", () => /Your answer…|› A note/.test(tui.text()));
+        expect(tui.text()).not.toContain("A note");
       }).pipe(Effect.scoped),
     );
 

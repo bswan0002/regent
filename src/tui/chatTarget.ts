@@ -144,7 +144,7 @@ export const useTarget = (
   const read = useRef<string | null>(null);
   useLayoutEffect(() => {
     for (const { key } of questions) seen.current.add(key);
-    if (selected) read.current = selected.key;
+    if (selected?.what === "question") read.current = selected.key;
     const cleared = wasHeld.current && !held && status?.kind !== "ok";
     wasHeld.current = held;
     if (latest.current) return;
