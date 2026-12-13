@@ -34,6 +34,12 @@ export type Submission =
   | { readonly kind: "question"; readonly questionId: string; readonly answer: string }
   | { readonly kind: "approval"; readonly approvalId: string; readonly choice: ApprovalChoice };
 
+export interface Submitted extends Status {
+  readonly uncertain?: boolean;
+  /** The Message the Daemon accepted. */
+  readonly messageId?: string;
+}
+
 export interface ChatConnection {
   readonly stop: () => void;
   readonly receipts: (keys: readonly ReceiptKey[]) => Promise<readonly Receipt[]>;
@@ -53,7 +59,8 @@ export interface ChatSource {
   readonly prepare: (
     threadId: string,
     input: Submission,
-  ) => () => Promise<Status & { readonly uncertain?: boolean }>;
+    commandId?: string,
+  ) => () => Promise<Submitted>;
   readonly read?: (ids: readonly string[]) => Promise<void>;
 }
 
@@ -148,23 +155,15 @@ export const makeChatSource = (options: Options): ChatSource => {
         }
       : {}),
     follow: followChat(options.connect),
-    prepare: (threadId, input) => {
-      const address = { to: { threadId }, commandId: SecureRandom.uuidV4Unsafe() };
+    prepare: (threadId, input, commandId = SecureRandom.uuidV4Unsafe()) => {
+      const address = { to: { threadId }, commandId };
       const send = () => {
         switch (input.kind) {
           case "message":
             return verbs
               .command(MessageSend, { body: input.body }, address)
               .pipe(
-                Effect.map(({ result }) =>
-                  ok(
-                    result.outcome === "woke"
-                      ? "Sent"
-                      : result.outcome === "held"
-                        ? "Held · wake budget spent"
-                        : "Queued for the next turn",
-                  ),
-                ),
+                Effect.map(({ result }) => ({ ...ok("Accepted"), messageId: result.messageId })),
               );
           case "question":
             return verbs
@@ -194,7 +193,7 @@ export const makeChatSource = (options: Options): ChatSource => {
         Effect.runPromise(
           send().pipe(
             Effect.catch((error) =>
-              Effect.succeed(
+              Effect.succeed<Submitted>(
                 error._tag === "ConnectionLost" || error._tag === "UnreadableResult"
                   ? { ...err("Delivery uncertain. Retry unchanged to check."), uncertain: true }
                   : err(error.message),

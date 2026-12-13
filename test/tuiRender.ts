@@ -47,6 +47,18 @@ export const specFrame = (text: string) =>
     .split("\n")
     .map((line) => line.trimEnd());
 
+/** A Chat that opens and hears nothing. */
+export const QUIET_CHAT: ChatSource = {
+  settings: () => null,
+  speaker: "human",
+  follow: () => ({
+    page: () => Promise.reject(new Error("unused")),
+    receipts: () => Promise.resolve([]),
+    stop: () => {},
+  }),
+  prepare: () => () => Promise.reject(new Error("unused")),
+} as unknown as ChatSource;
+
 export interface RenderOptions {
   readonly all?: boolean;
   /** What an attach resolves with: a failure that says this. */

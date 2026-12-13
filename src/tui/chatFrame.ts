@@ -3,6 +3,7 @@ import { NO_PROJECT } from "../threads/vocabulary.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import { safeChatText } from "./chatMarkdown.ts";
 import { cells, clipLine, clipMiddle, flat, type Line, type Seg, seg } from "./line.ts";
+import { activeTab } from "./header.ts";
 import type { Role } from "./theme.ts";
 
 export const oneLine = (value: string) => flat(safeChatText(value));
@@ -14,9 +15,15 @@ const joined = (left: Line, right: Line, width: number): Line => {
     : [...left, seg(" ".repeat(room)), ...right];
 };
 
-export const chatTitle = (thread: FleetThread, from: string, width: number, offline: boolean) => {
-  const back = width < 24 ? "‹" : "‹ " + from;
-  const prefix = back + "  ";
+export const chatTitle = (
+  thread: FleetThread,
+  from: string,
+  width: number,
+  offline: boolean,
+  hovered: boolean,
+) => {
+  const back = activeTab(width < 24 ? "‹" : "‹ " + from);
+  const prefix: Line = [hovered ? { ...back, tint: "hover" } : back, seg("  ")];
   const status = thread.archivedAt
     ? "archived"
     : offline
@@ -53,10 +60,10 @@ export const chatTitle = (thread: FleetThread, from: string, width: number, offl
       ? project + " / "
       : "";
   return {
-    back: cells(back),
+    back: cells(back.text),
     line: joined(
       [
-        seg(prefix, "muted"),
+        ...prefix,
         seg(context, "muted"),
         seg(clipMiddle(name, available - cells(context)), "text", true),
       ],
@@ -66,15 +73,49 @@ export const chatTitle = (thread: FleetThread, from: string, width: number, offl
   };
 };
 
-export const ruleLine = (width: number, text: string, role: Role = "muted"): Line => {
-  if (!text) return [seg("─".repeat(width), "faint")];
+export const ruleLine = (
+  width: number,
+  text: string,
+  role: Role = "muted",
+  edge: Role = "faint",
+): Line => {
+  if (!text) return [seg("─".repeat(width), edge)];
   const clipped = clipLine([seg(oneLine(text), role)], width, { ellipsis: true });
   const fill = width - cells(clipped) - 1;
-  return fill > 0 ? [...clipped, seg(" " + "─".repeat(fill), "faint")] : clipped;
+  return fill > 0 ? [...clipped, seg(" " + "─".repeat(fill), edge)] : clipped;
 };
 
-export const hintLine = (width: number, labels: readonly string[]) => {
-  const line: Seg[] = [];
+/** Where the reader is above the newest line. Null when newer pages are not loaded. */
+export interface Behind {
+  readonly lines: number | null;
+}
+
+/** The composer's upper edge: what it answers, then the way back to the newest line. */
+export const composerRule = (width: number, context: string, behind: Behind | undefined) => {
+  const label = oneLine(context);
+  if (!behind) return { line: ruleLine(width, label, "muted", "muted"), jump: null };
+  const count = behind.lines;
+  const forms = [
+    "↓ Jump to latest" +
+      (count === null ? "" : ` · ${count} line${count === 1 ? "" : "s"}`) +
+      " · Ctrl+L",
+    "↓ Latest" + (count === null ? "" : " · " + count) + " · ^L",
+    "↓ " + (count === null ? "" : count + " · ") + "^L",
+  ];
+  const taken = label ? cells(label) + 2 : 0;
+  const jump = forms.find((form) => taken + cells(form) + 2 <= width) ?? forms.at(-1)!;
+  const start = Math.max(0, width - cells(jump));
+  return {
+    line: [
+      ...(start > 1 ? [...ruleLine(start - 1, label, "muted", "muted"), seg(" ")] : []),
+      seg(jump, "info", true),
+    ],
+    jump: { start, end: start + cells(jump) },
+  };
+};
+
+export const hintLine = (width: number, labels: readonly string[], status: Line = []) => {
+  const line: Seg[] = [...status];
   for (const label of labels) {
     const [key, ...words] = label.split(" ");
     const more = [
@@ -109,21 +150,27 @@ export const approvalLine = (width: number, decision: "once" | "session" | null)
   ];
 };
 
-export const chatKeys = [
-  "Enter     Send or confirm",
-  "Ctrl+J    New line",
-  "Alt+Enter New line",
-  "Tab       Next question or approval",
-  "y / Y / d Allow once, session / deny",
-  "PgUp/Dn   Scroll history",
-  "Ctrl+↑/↓  Scroll one line",
-  "Ctrl+L    Follow latest",
-  "Ctrl+R    Reconnect",
-  "Shift+←/→ Select draft text",
-  "Ctrl+Z/Y  Undo / redo",
-  "Drag      Select visible text",
-  "Ctrl+G    Copy via OSC 52",
-  "Ctrl+T    Toggle mouse",
-  "Esc       Back one level",
-  "Ctrl+O    Close keys",
+/** The keys that work here and now. Only some terminals tell Shift+Enter from Enter. */
+export const chatKeys = (now: { readonly shiftEnter: boolean; readonly targets: boolean }) => [
+  "Enter       Send or confirm",
+  ...(now.shiftEnter ? ["Shift+Enter New line"] : []),
+  "Ctrl+J      New line",
+  "Alt+Enter   New line",
+  now.targets
+    ? "Tab         Next question, approval or Message"
+    : "Tab         Indent. Switches when something waits",
+  "y / Y / d   Allow once, session / deny",
+  "PgUp/Dn     Scroll history",
+  "Ctrl+↑/↓    Scroll one line",
+  "Ctrl+L      Jump to latest",
+  "Ctrl+End    Jump to latest",
+  "Ctrl+R      Reconnect, or retry a Message",
+  "↑           Edit a Message that failed",
+  "Shift+←/→   Select draft text",
+  "Ctrl+Z/Y    Undo / redo",
+  "Drag        Select visible text",
+  "Ctrl+G      Copy via OSC 52",
+  "Ctrl+T      Toggle mouse",
+  "Esc         Back one level",
+  "Ctrl+O      Close keys",
 ];

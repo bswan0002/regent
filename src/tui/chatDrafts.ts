@@ -1,20 +1,64 @@
 /** A draft is local to this TUI, its Thread and its actual addressee (Message or request id).
  * Keep an outstanding write across Escape. Re-opening must never submit it a second time. */
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useSyncExternalStore } from "react";
-import { emptyDraft, type Draft } from "./chatEditor.ts";
-import type { ChatSource, Submission } from "./chatSource.ts";
+import { emptyDraft, type Draft, pasteDraft } from "./chatEditor.ts";
+import type { ChatSource, Submission, Submitted } from "./chatSource.ts";
 import { busy, err, type Status } from "./statusLine.ts";
+
+const UNCERTAIN = "Delivery uncertain. Retry unchanged to check.";
+
+type Sender = Pick<ChatSource, "prepare">;
+
+/** One command and its id. Running it again never acts twice. */
+interface Prepared {
+  readonly id: string;
+  readonly input: string;
+  readonly run: ReturnType<ChatSource["prepare"]>;
+}
 
 interface Field {
   readonly draft: Draft;
   readonly status?: Status;
-  readonly retry?: { readonly input: string; readonly run: ReturnType<ChatSource["prepare"]> };
+  readonly retry?: Prepared;
+  /** Its text went to the outbox, rather than being cleared. */
+  readonly sent?: true;
 }
 const blank: Field = { draft: emptyDraft };
 
-export const makeDrafts = () => {
+/**
+ * A Message shown before the Daemon's own row for it. As with t3code's optimisticUserMessages,
+ * the client picks the Message's id, so the saved row replaces this one even when the
+ * acknowledgement is late or lost.
+ */
+export interface Outgoing extends Prepared {
+  readonly text: string;
+  readonly at: number;
+  readonly state: "waiting" | "sending" | "accepted" | "refused" | "unknown";
+  readonly reason?: string;
+}
+const none: readonly Outgoing[] = [];
+
+export const isFailed = ({ state }: Outgoing) => state === "refused" || state === "unknown";
+
+const prepare = (source: Sender, threadId: string, input: Submission): Prepared => {
+  const id = SecureRandom.uuidV4Unsafe();
+  return { id, input: JSON.stringify(input), run: source.prepare(threadId, input, id) };
+};
+
+const run = (command: Prepared) =>
+  command.run().catch((): Submitted => ({ ...err(UNCERTAIN), uncertain: true }));
+
+/** `onFailure` hears of a Message that failed while its Chat was closed. */
+export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
   const fields = new Map<string, Field>();
+  const outboxes = new Map<string, readonly Outgoing[]>();
+  const visiting = new Set<string>();
+  const sending = new Set<string>();
   const listeners = new Set<() => void>();
+  const changed = () => {
+    for (const listener of listeners) listener();
+  };
   const get = (key: string) => fields.get(key) ?? blank;
   const set = (key: string, next: Field) => {
     fields.delete(key);
@@ -27,7 +71,51 @@ export const makeDrafts = () => {
         break;
       }
     }
-    for (const listener of listeners) listener();
+    changed();
+  };
+  const outgoing = (threadId: string) => outboxes.get(threadId) ?? none;
+  const setOutgoing = (threadId: string, next: readonly Outgoing[]) => {
+    if (next.length) outboxes.set(threadId, next);
+    else outboxes.delete(threadId);
+    changed();
+  };
+  const replace = (threadId: string, id: string, ...next: readonly Outgoing[]) =>
+    setOutgoing(
+      threadId,
+      outgoing(threadId).flatMap((message) => (message.id === id ? next : [message])),
+    );
+  const keep = (threadId: string, wanted: (message: Outgoing) => boolean) => {
+    const before = outgoing(threadId);
+    const after = before.filter(wanted);
+    if (after.length < before.length) setOutgoing(threadId, after);
+  };
+  /** Send what waits, one at a time, so a slow Message cannot arrive after a later one. */
+  const dispatch = async (threadId: string) => {
+    if (sending.has(threadId)) return;
+    sending.add(threadId);
+    for (;;) {
+      const next = outgoing(threadId).find(({ state }) => state === "waiting");
+      if (!next) break;
+      replace(threadId, next.id, { ...next, state: "sending" });
+      const result = await run(next);
+      // The Daemon's own row can settle it before the acknowledgement.
+      if (!outgoing(threadId).some(({ id }) => id === next.id)) continue;
+      if (result.kind === "ok") {
+        // An older Daemon picks its own id.
+        const accepted = { ...next, id: result.messageId ?? next.id, state: "accepted" } as const;
+        replace(threadId, next.id, ...(visiting.has(threadId) ? [accepted] : []));
+        continue;
+      }
+      const state = result.uncertain ? "unknown" : "refused";
+      replace(threadId, next.id, { ...next, state, reason: result.text });
+      if (!visiting.has(threadId))
+        onFailure(
+          state === "unknown"
+            ? "Message delivery unknown. Open its chat to retry."
+            : `Message not sent: ${result.text} Open its chat to retry.`,
+        );
+    }
+    sending.delete(threadId);
   };
   return {
     get,
@@ -44,24 +132,15 @@ export const makeDrafts = () => {
       if (draft !== current.draft)
         set(key, { draft, ...(current.retry ? { retry: current.retry } : {}) });
     },
-    submit: async (
-      key: string,
-      source: Pick<ChatSource, "prepare">,
-      threadId: string,
-      input: Submission,
-    ) => {
+    submit: async (key: string, source: Sender, threadId: string, input: Submission) => {
       const current = get(key);
       if (current.status?.kind === "busy") return;
-      const value = JSON.stringify(input);
       const retry =
-        current.retry?.input === value
+        current.retry?.input === JSON.stringify(input)
           ? current.retry
-          : { input: value, run: source.prepare(threadId, input) };
+          : prepare(source, threadId, input);
       set(key, { draft: current.draft, status: busy("Sending…") });
-      const status = await retry.run().catch(() => ({
-        ...err("Delivery uncertain. Retry unchanged to check."),
-        uncertain: true,
-      }));
+      const status = await run(retry);
       set(
         key,
         status.kind === "ok"
@@ -70,9 +149,73 @@ export const makeDrafts = () => {
       );
       return status;
     },
+    outgoing,
+    dispatch,
+    /** While Chat is open, an accepted Message stays until the Daemon's row replaces it. */
+    visit: (threadId: string) => {
+      visiting.add(threadId);
+      return () => {
+        visiting.delete(threadId);
+        keep(threadId, ({ state }) => state !== "accepted");
+      };
+    },
+    /** Move the draft to the outbox, for `dispatch`. Returns how to take it back before that. */
+    send: (key: string, source: Sender, threadId: string, at: number) => {
+      const { draft, retry } = get(key);
+      const input: Submission = { kind: "message", body: draft.text };
+      const command =
+        retry?.input === JSON.stringify(input) ? retry : prepare(source, threadId, input);
+      const message: Outgoing = { ...command, text: draft.text, at, state: "waiting" };
+      set(key, { draft: emptyDraft, sent: true });
+      setOutgoing(threadId, [...outgoing(threadId), message]);
+      return () => {
+        if (!outgoing(threadId).includes(message)) return;
+        replace(threadId, message.id);
+        set(key, {
+          draft: pasteDraft(pasteDraft(emptyDraft, message.text), get(key).draft.text),
+          ...(retry ? { retry } : {}),
+        });
+      };
+    },
+    /** Send every failed Message again: as itself when it may have arrived, else as a new one. */
+    retry: (source: Sender, threadId: string) => {
+      const messages = outgoing(threadId);
+      if (!messages.some(isFailed)) return false;
+      setOutgoing(
+        threadId,
+        messages.map((message) => {
+          if (!isFailed(message)) return message;
+          const { id, input, run, text, at, state } = message;
+          const command =
+            state === "unknown"
+              ? { id, input, run }
+              : prepare(source, threadId, { kind: "message", body: text });
+          return { ...command, text, at, state: "waiting" };
+        }),
+      );
+      void dispatch(threadId);
+      return true;
+    },
+    /** Take the last failed Message back into an empty draft. Unchanged, it is still itself. */
+    recall: (key: string, threadId: string) => {
+      const message = outgoing(threadId).findLast(isFailed);
+      if (!message || get(key).draft.text) return;
+      const { id, input, run, text, state } = message;
+      replace(threadId, id);
+      set(key, {
+        draft: pasteDraft(emptyDraft, text),
+        ...(state === "unknown" ? { retry: { id, input, run } } : {}),
+      });
+    },
+    /** Drop the Messages the Daemon now shows itself. */
+    settle: (threadId: string, saved: ReadonlySet<string>) =>
+      keep(threadId, ({ id }) => !saved.has(id)),
   };
 };
 export type Drafts = ReturnType<typeof makeDrafts>;
 
 export const useField = (book: Drafts, key: string) =>
   useSyncExternalStore(book.subscribe, () => book.get(key));
+
+export const useOutgoing = (book: Drafts, threadId: string) =>
+  useSyncExternalStore(book.subscribe, () => book.outgoing(threadId));
