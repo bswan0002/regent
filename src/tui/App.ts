@@ -105,6 +105,7 @@ import {
   statusLines,
 } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
+import { inSight, placeScroll, scrollThumb, scrollTree, topOfTree } from "./treeScroll.ts";
 
 /** What the app hears from the `fleet` stream. */
 export interface FeedListener {
@@ -134,6 +135,9 @@ export interface FleetFeed {
 export type PullRequestScope =
   | { readonly kind: "thread"; readonly thread: FleetThread }
   | { readonly kind: "project"; readonly project: string | null };
+
+/** The rows a notch of the wheel scrolls, as in Chat. */
+const WHEEL_ROWS = 3;
 
 // Some terminals send a held Escape as ordinary presses. Let one key return
 // from Chat without its repeats immediately quitting Fleet and losing drafts.
@@ -184,8 +188,8 @@ export interface AppProps {
 }
 
 /**
- * The first list row shown: the last one unless the selection has left the `height` rows shown
- * from it, and never so far down that rows go unused.
+ * The first line of the Inbox shown: the last one unless the selection has left the `height` rows
+ * shown from it, and never so far down that rows go unused.
  *
  * A pane too short for any list row measures the list at 0 rows. That counts as one row here:
  * with none, no first row holds the selection, so each render would move it and set it again,
@@ -460,6 +464,7 @@ export const App = ({
       selectable.findIndex((row) => rowKey(row) === key),
     );
   const current = selectable[fleetIndex(selected)];
+  const treeKeys = useMemo(() => rows.map(hoverKeyOf), [rows]);
   const inboxIndex = (key: string | null) => {
     const found = items.findIndex((row) => row.key === key);
     return found === -1 ? Math.min(inboxAt.current, items.length - 1) : found;
@@ -470,18 +475,50 @@ export const App = ({
   if (!visit) inboxAt.current = Math.max(0, itemIndex);
   const currentItem: InboxRow | undefined = items[itemIndex];
 
-  // Measured once laid out: the rows the header and footer leave the list.
+  // Measured once laid out: the rows the header and footer leave the list, on which screen.
+  const screen = help ? "help" : mode;
   const list = useRef<DOMElement>(null);
-  const [listHeight, setListHeight] = useState(screenRows);
+  const [measured, setMeasured] = useState<{ screen: string; height: number }>({
+    screen,
+    height: screenRows,
+  });
+  const listHeight = measured.height;
   useEffect(() => {
     if (list.current === null) return;
     const { height } = measureElement(list.current);
-    if (height !== listHeight) setListHeight(height);
+    if (height !== measured.height || screen !== measured.screen) setMeasured({ screen, height });
   });
-  const [lastFirstShown, setFirstShown] = useState(0);
-  const selectedRow = current === undefined ? 0 : rows.indexOf(current);
-  const firstShown = firstShownFor(lastFirstShown, selectedRow, listHeight, rows.length);
-  if (!visit && firstShown !== lastFirstShown) setFirstShown(firstShown);
+  const [scroll, setScroll, scrollNow] = useInputState(topOfTree);
+  /** The tree to scroll, with the row a selection is on: null when the row chosen has left it. */
+  const treeAt = (key: string | null) => {
+    const row = selectable[fleetIndex(key)];
+    const chosen = row !== undefined && (key === null || rowKey(row) === key);
+    return { keys: treeKeys, height: listHeight, selected: chosen ? rows.indexOf(row) : null };
+  };
+  const placed = placeScroll(scroll, treeAt(selected));
+  const firstShown = rows.length === 0 ? 0 : placed.first;
+  // Kept only as the Fleet's own screen lays it out: the others leave the list another height.
+  if (!visit && measured.screen === "fleet" && screen === "fleet" && placed !== scroll)
+    setScroll(placed);
+  /** Selects a row and brings it into sight, where it stays until the tree is scrolled. */
+  const choose = (key: string) => {
+    setSelected(key);
+    if (!scrollNow.current.follows) setScroll({ ...scrollNow.current, follows: true });
+  };
+  const scrollBy = (by: number) => {
+    const was = scrollNow.current;
+    const next = scrollTree(was, treeAt(selectedNow.current), by);
+    if (next !== was) setScroll(next);
+  };
+  /** Whether the selection, as the latest input left it, is scrolled out of sight. */
+  const outOfSight = () => {
+    const { first, follows } = scrollNow.current;
+    const row = selectable[fleetIndex(selectedNow.current)];
+    // A row just chosen is in sight from the next frame.
+    if (row === undefined || (follows && treeAt(selectedNow.current).selected !== null))
+      return false;
+    return !inSight(first, listHeight, rows.indexOf(row));
+  };
   // The screen rows above the list.
   const listStart = HEADER_LINES + lostLines(lost);
 
@@ -601,7 +638,7 @@ export const App = ({
     if (origin) {
       inboxAt.current = Math.max(0, inboxIndex(origin.key));
       setInboxSelected(origin.key);
-    } else setSelected(thread.id);
+    } else choose(thread.id);
     setVisit(next);
   };
   const closeChat = () => {
@@ -631,7 +668,16 @@ export const App = ({
         selectable[
           Math.min(selectable.length - 1, Math.max(0, fleetIndex(selectedNow.current) + by))
         ];
-      if (next !== undefined) setSelected(rowKey(next));
+      if (next !== undefined) choose(rowKey(next));
+    },
+    scroll: (to) => {
+      // A page keeps two rows of the last one, as Chat's does.
+      const page = Math.max(1, listHeight - 2);
+      scrollBy({ pageup: -page, pagedown: page, home: -rows.length, end: rows.length }[to]);
+    },
+    showSelection: () => {
+      const row = selectable[fleetIndex(selectedNow.current)];
+      if (row !== undefined) choose(rowKey(row));
     },
     toggleArchived: () => {
       setArchived((shown) => !shown);
@@ -648,7 +694,7 @@ export const App = ({
       setEveryProject((every) => !every);
       setStatus(null);
     },
-    select: setSelected,
+    select: choose,
     foldThread: (row, collapse) => setCollapsed((set) => toggled(set, row.thread.id, collapse)),
     foldSettled,
     open: (thread) => visitThread(thread, "open", itemNow()),
@@ -693,7 +739,7 @@ export const App = ({
       setCollapsed(next.view.collapsed);
       setCollapsedProjects(next.view.collapsedProjects);
       setExpandedSettled(next.view.expandedSettled);
-      setSelected(next.key);
+      choose(next.key);
     },
     selectEnd: (end) => {
       if (modeNow.current === "inbox") {
@@ -702,7 +748,7 @@ export const App = ({
         return;
       }
       const row = end === "last" ? selectable.at(-1) : selectable[0];
-      if (row !== undefined) setSelected(rowKey(row));
+      if (row !== undefined) choose(rowKey(row));
     },
     reconnect: () => following.current?.retry(),
     showInbox: (thread) => {
@@ -865,7 +911,10 @@ export const App = ({
         !currentViewport(stdout, columns, screenRows))
     )
       return;
-    dispatch(viewNow(), keyOf(input, key), actions, focus, context);
+    dispatch(viewNow(), keyOf(input, key), actions, focus, {
+      ...context,
+      outOfSight: outOfSight(),
+    });
   });
   // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
   usePaste((pasted) => {
@@ -935,6 +984,7 @@ export const App = ({
     lost: lost !== null,
     inbox: shown.attention.length,
     showRead,
+    outOfSight: outOfSight(),
   };
   const withApproval = { ...basic, approvals: details.approvals };
   // The selected item's own keys, which its pane lists after it, the composer open or not.
@@ -1064,6 +1114,9 @@ export const App = ({
 
   const fleetMouse: MouseHandlers = {
     viewport: { columns, rows: screenRows },
+    onWheel: (direction) => {
+      if (scrollable()) scrollBy(WHEEL_ROWS * direction);
+    },
     onMotion: ({ column, row: screenRow }) => {
       const target = clickable() ? targetAt(column, screenRow) : null;
       const over: HoverTarget | null =
@@ -1103,7 +1156,7 @@ export const App = ({
       }
       if (button === "right") {
         if (target?.kind !== "row" || target.row.kind !== "thread") return;
-        setSelected(rowKey(target.row));
+        choose(rowKey(target.row));
         return openMenu(target.row.thread, { column, row: screenRow });
       }
       if (target === null) return;
@@ -1122,9 +1175,11 @@ export const App = ({
         case "row": {
           const row = target.row;
           if (row.kind === "project") {
+            // The heading stays under the pointer: no selection folded away is followed back out.
+            if (!row.collapsed) setScroll({ ...scrollNow.current, follows: false });
             return setCollapsedProjects((set) => toggled(set, row.project, !row.collapsed));
           }
-          setSelected(rowKey(row));
+          choose(rowKey(row));
           if (row.kind === "settled") return foldSettled(row, !row.collapsed);
           // Opening needs the Daemon, as Enter does.
           if (lost === null) visitThread(row.thread, "click");
@@ -1135,6 +1190,8 @@ export const App = ({
       }
     },
   };
+  const scrollable = () =>
+    modeNow.current === "fleet" && clickable() && menuTarget(menuNow.current) === undefined;
   // One stdin listener after Ink’s own. Keep it through view changes, including
   // the interval between the first frame and React’s passive effects.
   useMouse(() => (visit ? (controls.current?.mouse ?? null) : fleetMouse));
@@ -1195,6 +1252,7 @@ export const App = ({
           threads: fleet.threads,
           firstShown,
           listHeight,
+          thumb: scrollThumb(firstShown, listHeight, rows.length),
           selected: current === undefined ? null : rowKey(current),
           hovered: hovered?.kind === "line" ? hovered.key : null,
           columns: listWidth,

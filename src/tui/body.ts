@@ -12,6 +12,12 @@ import type { GlyphStyle } from "./pullRequestBadge.ts";
 import { rowLines } from "./rows.ts";
 import { theme } from "./theme.ts";
 
+/** A run of the list's lines, from `from` up to `to`, counted from the first one shown. */
+export interface Thumb {
+  readonly from: number;
+  readonly to: number;
+}
+
 export interface BodyProps {
   /** Every row of the tree; facts such as the harness align across them all. */
   readonly rows: ReadonlyArray<Row>;
@@ -20,6 +26,8 @@ export interface BodyProps {
   readonly firstShown: number;
   /** The rows the list has room for. */
   readonly listHeight: number;
+  /** The lines marked to say how far down the list is (#868), or null when every row shows. */
+  readonly thumb: Thumb | null;
   /** The selected row's key, from `rowKey`. */
   readonly selected: string | null;
   /** The key, from `hoverKeyOf`, of the row under the pointer (#788). */
@@ -70,6 +78,8 @@ export interface ListBodyProps {
   readonly lines: ReadonlyArray<ListLine>;
   readonly firstShown: number;
   readonly listHeight: number;
+  /** Drawn in the last cell, which a list that passes it leaves free. */
+  readonly thumb?: Thumb | null;
   /** The selected line's key. */
   readonly selected: string | null;
   /** The index, among `lines`, of the line under the pointer (#788). */
@@ -91,6 +101,7 @@ export const ListBody = ({
   lines,
   firstShown,
   listHeight,
+  thumb,
   selected,
   hovered,
   columns,
@@ -98,7 +109,11 @@ export const ListBody = ({
   dimmed,
   listRef,
 }: ListBodyProps): ReactElement => {
-  const shown = lines.slice(firstShown, firstShown + listHeight).map(({ key, line }, at) => {
+  const shown = lines.slice(firstShown, firstShown + listHeight).map(({ key, line: text }, at) => {
+    const line =
+      thumb != null && at >= thumb.from && at < thumb.to
+        ? [...fitLine(text, columns - 1), seg("┃", "faint")]
+        : text;
     const id = key ?? `heading:${firstShown + at}`;
     // The tint spans the list's width, so the selected line is padded to it.
     if (key !== null && key === selected) {

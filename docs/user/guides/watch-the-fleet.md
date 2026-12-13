@@ -60,6 +60,8 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | n, or N     | Select the next or previous Thread that needs you, opening the folds it's behind         |
 | i, or Tab   | Switch to the Inbox tab. On a Thread that needs you, select its oldest item              |
 | g, or G     | Select the first or last row                                                             |
+| PgUp, PgDn  | Scroll the tree a page, as the wheel or a trackpad does, without moving the selection    |
+| Home, End   | Scroll to the top or bottom, without moving the selection                                |
 | s           | Settle the selected Thread and select the next one in play                               |
 | u           | Unsettle the selected Thread                                                             |
 | c           | Cancel the selected Thread's oldest wait, as `regent cancel <wait-id>` does              |
@@ -74,6 +76,8 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | v           | [Peek](../reference/glossary.md#peek) at the selected Thread                             |
 | ?           | Show every key and what each mark means. Press ? or Esc to close it                      |
 | q, or Esc   | Quit. Esc closes help first. Use q to quit right after returning from chat               |
+
+When the tree is longer than the pane, a `┃` at its right edge shows how far down you are. You can scroll the selected row out of sight: ↑ ↓ still move from it and bring it back. Enter, or any other key that acts on the selected row, only brings it back the first time, so you never act on a row you can't see.
 
 Click a Thread to open it, a project or settled line to fold it, or `Fleet` or `Inbox` to switch views. Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Peek, Settle or Unsettle, Refresh pull requests or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
 
