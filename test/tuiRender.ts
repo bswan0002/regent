@@ -12,6 +12,7 @@ import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { err, ok } from "../src/tui/statusLine.ts";
+import { defaultTheme, type Theme, ThemeContext } from "../src/tui/theme.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { HOME_DIR, NO_INBOX, NOW } from "./tuiSample.ts";
 
@@ -82,6 +83,7 @@ export interface RenderOptions {
   readonly settle?: AppProps["settle"];
   /** `App`'s `seenAfterMs`. */
   readonly seenAfterMs?: number;
+  readonly theme?: Theme;
 }
 
 /** `regent tui` over a feed the test drives, at `columns` by `rows`, in project `regent`. */
@@ -100,34 +102,38 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
-          createElement(App, {
-            feed,
-            ...(options.chat ? { chat: options.chat } : {}),
-            attach: (thread, layout) => {
-              attached.push(layout === undefined ? thread.name : `${thread.name} in ${layout}`);
-              return Promise.resolve(err(options.failure ?? "unused"));
-            },
-            archive: (thread) => {
-              archived.push(thread.name);
-              return Promise.resolve(ok(`Archived ${thread.name}.`));
-            },
-            layouts: () => ["tab", "float"],
-            peek: (thread) => {
-              peeked.push(thread.name);
-              return Promise.resolve("Opened peek.");
-            },
-            settle: options.settle ?? (() => Promise.resolve({ message: "", done: true })),
-            unsettle: () => Promise.resolve({ message: "", done: true }),
-            cancelWait: () => Promise.resolve(err("unused")),
-            refreshPullRequests: () => Promise.resolve(err("unused")),
-            inbox: options.inbox ?? NO_INBOX,
-            homeDir: HOME_DIR,
-            home: "regent",
-            all: options.all ?? false,
-            now: () => NOW,
-            refreshMs: 0,
-            ...(options.seenAfterMs === undefined ? {} : { seenAfterMs: options.seenAfterMs }),
-          }),
+          createElement(
+            ThemeContext,
+            { value: options.theme ?? defaultTheme },
+            createElement(App, {
+              feed,
+              ...(options.chat ? { chat: options.chat } : {}),
+              attach: (thread, layout) => {
+                attached.push(layout === undefined ? thread.name : `${thread.name} in ${layout}`);
+                return Promise.resolve(err(options.failure ?? "unused"));
+              },
+              archive: (thread) => {
+                archived.push(thread.name);
+                return Promise.resolve(ok(`Archived ${thread.name}.`));
+              },
+              layouts: () => ["tab", "float"],
+              peek: (thread) => {
+                peeked.push(thread.name);
+                return Promise.resolve("Opened peek.");
+              },
+              settle: options.settle ?? (() => Promise.resolve({ message: "", done: true })),
+              unsettle: () => Promise.resolve({ message: "", done: true }),
+              cancelWait: () => Promise.resolve(err("unused")),
+              refreshPullRequests: () => Promise.resolve(err("unused")),
+              inbox: options.inbox ?? NO_INBOX,
+              homeDir: HOME_DIR,
+              home: "regent",
+              all: options.all ?? false,
+              now: () => NOW,
+              refreshMs: 0,
+              ...(options.seenAfterMs === undefined ? {} : { seenAfterMs: options.seenAfterMs }),
+            }),
+          ),
         ),
       ),
       (app) => Effect.sync(() => app.unmount()),

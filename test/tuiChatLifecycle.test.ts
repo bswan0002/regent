@@ -42,6 +42,33 @@ describe("the user's [tui] settings", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("reads any part of a palette beside the Chat commands, and names a bad colour", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const settings = (lines: string) => {
+        NodeFS.writeFileSync(NodePath.join(dir, "config.toml"), `[tui]\n${lines}`);
+        return loadSettings(dir);
+      };
+      expect(
+        settings('chat_enter = "on"\n[tui.colors]\ncode = "#ce9178"\nselection = "#3A3D41"'),
+      ).toMatchObject({
+        tui: {
+          open: "chat",
+          chatEnter: [NodePath.join(dir, "on")],
+          colors: { code: "#ce9178", selection: "#3A3D41" },
+        },
+      });
+      for (const value of ["rust", "#fff", "ce9178", "#ce91780", ""])
+        expect(settings(`[tui.colors]\ncode = "${value}"`)).toMatchObject({
+          key: "tui.colors.code",
+          problem: expect.stringContaining('such as "#ce9178"'),
+        });
+      expect(settings('[tui.colors]\ncodee = "#ce9178"')).toMatchObject({
+        key: "tui.colors.codee",
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("rejects Chat commands in a project file", () =>
     Effect.gen(function* () {
       const dir = yield* tempStateDir;

@@ -108,7 +108,7 @@ export const composerRule = (width: number, context: string, behind: Behind | un
   return {
     line: [
       ...(start > 1 ? [...ruleLine(start - 1, label, "muted", "muted"), seg(" ")] : []),
-      seg(jump, "info", true),
+      seg(jump, "action", true),
     ],
     jump: { start, end: start + cells(jump) },
   };
@@ -121,7 +121,7 @@ export const hintLine = (width: number, labels: readonly string[], status: Line 
   for (const label of labels) {
     const [key, ...words] = label.split(" ");
     const more = [
-      seg(key!, "muted", true),
+      seg(key!, "hintKey", true),
       seg(words.length ? " " + words.join(" ") : "", "muted"),
     ];
     const pad = line.length ? "  " : "";

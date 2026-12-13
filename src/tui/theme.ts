@@ -7,9 +7,14 @@
  */
 
 import type { ForegroundColorName } from "chalk";
+import { createContext } from "react";
+import type { HexColour, TuiColors } from "../config/Config.ts";
 
 export type Role =
   | "accent"
+  // Chat's controls and hint keys, which follow `accent` in a palette.
+  | "action"
+  | "hintKey"
   | "text"
   | "muted"
   | "faint"
@@ -20,20 +25,33 @@ export type Role =
   | "selection"
   | "hover"
   | "cursor"
+  | "human"
+  | "agent"
+  | "heading"
+  | "code"
+  | "link"
+  | "list"
   | "prOpen"
   | "prDraft"
   | "prMerged"
   | "prClosed";
 
+export const isHex = (color: ForegroundColorName | HexColour): color is HexColour =>
+  color.startsWith("#");
+
 export interface RoleStyle {
-  readonly color?: ForegroundColorName;
+  readonly color?: ForegroundColorName | HexColour;
   readonly backgroundColor?: string;
   readonly dimColor?: boolean;
   readonly inverse?: boolean;
 }
 
-export const theme: Readonly<Record<Role, RoleStyle>> = {
+export type Theme = Readonly<Record<Role, RoleStyle>>;
+
+export const defaultTheme: Theme = {
   accent: { color: "blueBright" },
+  action: { color: "cyanBright" },
+  hintKey: { color: "gray" },
   text: {},
   muted: { color: "gray" },
   faint: { color: "gray", dimColor: true },
@@ -44,6 +62,13 @@ export const theme: Readonly<Record<Role, RoleStyle>> = {
   selection: { backgroundColor: "#2c313a" },
   hover: { backgroundColor: "#23272e" },
   cursor: { inverse: true },
+  // Who sent a Message or prompt, and what an agent's Markdown holds.
+  human: { color: "cyanBright" },
+  agent: { color: "blueBright" },
+  heading: {},
+  code: { color: "cyanBright" },
+  link: { color: "blueBright" },
+  list: { color: "gray" },
   // A pull request's state (#792), as pi's style extension colours its badge: success, muted,
   // thinkingHigh, and error.
   prOpen: { color: "greenBright" },
@@ -51,3 +76,34 @@ export const theme: Readonly<Record<Role, RoleStyle>> = {
   prMerged: { color: "magentaBright" },
   prClosed: { color: "redBright" },
 };
+
+/** The roles each key of the palette colours. `faint` stays a dimmer `muted`. */
+const FOREGROUNDS: Readonly<
+  Record<Exclude<keyof TuiColors, "selection" | "hover">, ReadonlyArray<Role>>
+> = {
+  accent: ["accent", "action", "hintKey"],
+  speaker: ["human", "agent"],
+  heading: ["heading"],
+  code: ["code"],
+  link: ["link"],
+  list: ["list"],
+  info: ["info"],
+  muted: ["muted", "faint", "prDraft"],
+};
+
+/**
+ * The default theme with the user's `[tui.colors]` over it (#880). Keys name what a colour is for,
+ * as pi's theme does, without its variables and presets.
+ */
+export const themeFor = (colors: TuiColors = {}): Theme => {
+  const theme: Record<Role, RoleStyle> = { ...defaultTheme };
+  for (const [key, roles] of Object.entries(FOREGROUNDS)) {
+    const color = colors[key as keyof typeof FOREGROUNDS];
+    if (color) for (const role of roles) theme[role] = { ...theme[role], color };
+  }
+  for (const role of ["selection", "hover"] as const)
+    if (colors[role]) theme[role] = { backgroundColor: colors[role] };
+  return theme;
+};
+
+export const ThemeContext = createContext(defaultTheme);

@@ -16,7 +16,7 @@ import { cells, type Line, TextLine } from "../src/tui/line.ts";
 import { rowLines, SETTLED_GLYPH, STATE_GLYPHS } from "../src/tui/rows.ts";
 import type { PullRequestView } from "../src/pullRequests/pullRequests.ts";
 import type { GlyphStyle } from "../src/tui/pullRequestBadge.ts";
-import { theme } from "../src/tui/theme.ts";
+import { defaultTheme } from "../src/tui/theme.ts";
 import { renderToString } from "ink";
 import { createElement as h } from "react";
 import { NOW, SAMPLE, thread } from "./tuiSample.ts";
@@ -329,7 +329,7 @@ describe("pull request badges (#792)", () => {
       expect(text(line)).toBe(`  ○ worker ${glyph} #7 !1`);
       expect(line.find((part) => part.text === glyph)?.role).toBe(role);
       expect(line.find((part) => part.text === "#7")?.role).toBe(role);
-      expect(theme[role].color).toBeDefined();
+      expect(defaultTheme[role].color).toBeDefined();
     }
   });
 

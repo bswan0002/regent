@@ -70,6 +70,7 @@ const loadApp = () =>
     import("../tui/daemonCalls.ts"),
     import("../tui/chatLifecycle.ts"),
     import("../tui/chatSource.ts"),
+    import("../tui/theme.ts"),
   ]).then(
     ([
       { createElement },
@@ -78,10 +79,13 @@ const loadApp = () =>
       { tuiDaemonCalls },
       { makeChatLifecycle },
       { makeChatSource },
+      { ThemeContext, themeFor },
     ]) => ({
       makeChatSource,
       makeChatLifecycle,
       createElement,
+      ThemeContext,
+      themeFor,
       App,
       runFullScreen,
       tuiDaemonCalls,
@@ -159,6 +163,8 @@ export const tuiCommand = Command.make("tui", {
       });
       const {
         createElement,
+        ThemeContext,
+        themeFor,
         App,
         runFullScreen,
         tuiDaemonCalls,
@@ -185,25 +191,31 @@ export const tuiCommand = Command.make("tui", {
           origin: block,
           speaker,
         });
+      // An invalid config.toml has already failed the command, at `homeProject`.
+      const theme = themeFor(chat.settings()?.colors);
       yield* runFullScreen(
-        createElement(App, {
-          chat,
-          feed: yield* connectionFeed(link),
-          attach,
-          archive,
-          layouts: () => layoutNamesIn(defaultConfigDir(env)),
-          peek,
-          settle,
-          unsettle,
-          cancelWait,
-          refreshPullRequests,
-          inbox,
-          ...(env["HOME"] === undefined ? {} : { homeDir: env["HOME"] }),
-          home,
-          all,
-          now: wallClock,
-          glyphs: ascii ? "ascii" : "nerd",
-        }),
+        createElement(
+          ThemeContext,
+          { value: theme },
+          createElement(App, {
+            chat,
+            feed: yield* connectionFeed(link),
+            attach,
+            archive,
+            layouts: () => layoutNamesIn(defaultConfigDir(env)),
+            peek,
+            settle,
+            unsettle,
+            cancelWait,
+            refreshPullRequests,
+            inbox,
+            ...(env["HOME"] === undefined ? {} : { homeDir: env["HOME"] }),
+            home,
+            all,
+            now: wallClock,
+            glyphs: ascii ? "ascii" : "nerd",
+          }),
+        ),
       ).pipe(Effect.ensuring(Effect.promise(() => lifecycle.drain())));
     }).pipe(Effect.scoped),
   ),

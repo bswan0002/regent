@@ -32,7 +32,7 @@ const LEGEND: ReadonlyArray<LegendEntry> = [
   { glyph: "◆", role: "accent", text: "attached in Rex" },
   { glyph: "!2", role: "warn", text: "open items in your inbox" },
   { glyph: NEW_MARK, role: "accent", text: "new: you have yet to see it" },
-  { glyph: "»", role: "info", text: "a Message to you" },
+  { glyph: "»", role: "accent", text: "a Message to you" },
   { glyph: "?", role: "info", text: "a question for you" },
 ];
 

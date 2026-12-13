@@ -845,7 +845,7 @@ These are answers only you can give. The TUI sends each one only when you press 
 
 ## Theme
 
-A theme module names roles, and each role maps to one of the terminal's 16 ANSI colours, so the TUI follows Rex's theme or any terminal's. The selection tint is the only truecolor value.
+A theme module names roles, and each role maps to one of the terminal's 16 ANSI colours, so the TUI follows Rex's theme or any terminal's. The tints are the only truecolor values. The user's `[tui.colors]` (#880) can replace what some roles map to. For that, Chat has roles of its own, such as `code` and `link`, which look like `info` and `accent` until then.
 
 | Role      | Ink colour           | Used for                                                        |
 | --------- | -------------------- | --------------------------------------------------------------- |
