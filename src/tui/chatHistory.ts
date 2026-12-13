@@ -244,37 +244,46 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
   };
 };
 
-/** Mark only text that stayed on screen for a frame. Rerendering a stream never restarts
- * the wait when the visible ids didn't change. The user's other TUIs get the same receipt. */
-export const useReadReceipts = (
-  source: ChatSource,
+/** Report only what stayed on screen for `delayMs`. Rerendering a stream never restarts
+ * the wait when the visible ids didn't change. The user's other TUIs get the same receipt.
+ * A failed report goes again, ever less often, while its ids stay visible. */
+export const useReceipts = (
+  report: ((ids: readonly string[]) => Promise<void>) | undefined,
   visible: readonly string[],
-  onFailure: (message: string) => void,
-  onRead: (ids: readonly string[]) => void,
+  delayMs: number,
+  onReported?: (ids: readonly string[]) => void,
+  onFailure?: () => void,
 ) => {
   const acknowledged = useRef(new Set<string>());
+  const [failures, setFailures] = useState(0);
   const pending = JSON.stringify([
     ...new Set(visible.filter((id) => !acknowledged.current.has(id))),
   ]);
   useEffect(() => {
-    const read = source.read;
-    if (!read || pending === "[]") return;
+    if (!report || pending === "[]") return;
     const ids = JSON.parse(pending) as string[];
     // @effect-diagnostics-next-line globalTimers:off -- Debounce terminal paints, cancelled on Escape.
-    const timer = setTimeout(() => {
-      for (const id of ids) {
-        acknowledged.current.add(id);
-        if (acknowledged.current.size > 1024)
-          acknowledged.current.delete(acknowledged.current.values().next().value!);
-      }
-      void read(ids).then(
-        () => onRead(ids),
-        () => {
-          for (const id of ids) acknowledged.current.delete(id);
-          onFailure("Could not mark the visible Messages read.");
-        },
-      );
-    }, 100);
+    const timer = setTimeout(
+      () => {
+        for (const id of ids) {
+          acknowledged.current.add(id);
+          if (acknowledged.current.size > 1024)
+            acknowledged.current.delete(acknowledged.current.values().next().value!);
+        }
+        void report(ids).then(
+          () => {
+            setFailures(0);
+            onReported?.(ids);
+          },
+          () => {
+            for (const id of ids) acknowledged.current.delete(id);
+            setFailures((count) => count + 1);
+            onFailure?.();
+          },
+        );
+      },
+      Math.max(delayMs, failures && Math.min(30_000, 500 * 2 ** failures)),
+    );
     return () => clearTimeout(timer);
-  }, [source, pending, onFailure, onRead]);
+  }, [report, pending, delayMs, failures, onReported, onFailure]);
 };

@@ -98,6 +98,15 @@ export const thread = (name: string, fields: Fields = {}): FleetThread =>
     ...(fields.pullRequests === undefined ? {} : { pullRequests: fields.pullRequests }),
   }) as unknown as FleetThread;
 
+/** Seen already, as most of a fleet's items are, except a Message's, which is new until read. */
+const seenAt = (kind: AttentionItemView["kind"]) => (kind === "message-to-human" ? null : ago(1));
+
+/** The fleet with every open item new, as before the user looks at any. */
+export const unseen = (state: FleetState): FleetState => ({
+  ...state,
+  attention: state.attention.map((each) => ({ ...each, seenAt: null })),
+});
+
 export const item = (
   of: FleetThread,
   summary: string,
@@ -111,6 +120,7 @@ export const item = (
   summary,
   hint,
   createdAt: ago(5),
+  seenAt: seenAt(kind),
   resolvedAt: null,
   resolution: null,
 });
@@ -248,6 +258,7 @@ const raised = (
     summary,
     hint,
     createdAt: ago(minutes),
+    seenAt: seenAt(kind),
     resolvedAt: null,
     resolution: null,
   };

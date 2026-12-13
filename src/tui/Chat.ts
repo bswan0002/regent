@@ -13,6 +13,7 @@ import {
 } from "ink";
 import {
   createElement as h,
+  useCallback,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -26,7 +27,7 @@ import { useDecision } from "./chatDecision.ts";
 import { useField, type Drafts } from "./chatDrafts.ts";
 import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
 import { approvalLine, chatKeys, chatTitle, hintLine, oneLine, ruleLine } from "./chatFrame.ts";
-import { useHistory, useReadReceipts } from "./chatHistory.ts";
+import { useHistory, useReceipts } from "./chatHistory.ts";
 import { chatMarkdown } from "./chatMarkdown.ts";
 import type { ChatSource, Submission } from "./chatSource.ts";
 import { chatField, chatFits, type Visit, useTarget } from "./chatTarget.ts";
@@ -39,7 +40,7 @@ import {
   selectText,
   topIndex,
 } from "./chatTimeline.ts";
-import type { FleetThread } from "./fleetModel.ts";
+import { type FleetThread, isNew } from "./fleetModel.ts";
 import type { InboxDetails, InboxRow } from "./inboxRows.ts";
 import type { InboxSource } from "./inboxSource.ts";
 import { useInputState } from "./inputState.ts";
@@ -76,6 +77,9 @@ interface Selection {
 }
 
 const blank: Line = [];
+
+/** How long text stays on screen before it counts as read: a frame, not a pass of the wheel. */
+const RECEIPT_MS = 100;
 
 export const Chat = ({
   controls,
@@ -128,6 +132,7 @@ export const Chat = ({
   const [notice, notify] = useState<string | null>(
     visit.settings ? null : "Invalid config.toml · using defaults",
   );
+  const unreadFailed = useCallback(() => notify("Could not mark the visible Messages read."), []);
   const [success, confirm] = useState<string | null>(null);
   const [ready] = useState(() => ({ active: true }));
   useEffect(() => {
@@ -293,15 +298,25 @@ export const Chat = ({
     focus(true);
     if (index < start) setAnchor(anchorAt(lines, index));
   }, [originId, focused, view.native, lines, start, tiny, keys]);
-  useReadReceipts(
-    source,
+  const legible =
     !tiny && !keys && active
-      ? visible.flatMap(({ line, unread }) =>
-          unread && line.some((part) => part.text.trim()) ? [unread] : [],
-        )
-      : [],
-    notify,
+      ? visible.filter(({ line }) => line.some((part) => part.text.trim()))
+      : [];
+  useReceipts(
+    source.read,
+    legible.flatMap(({ unread }) => (unread ? [unread] : [])),
+    RECEIPT_MS,
     history.acknowledge,
+    unreadFailed,
+  );
+  // Reading a Question or an approval never answers it. As in the Inbox, it stays until resolved.
+  const item = target.loaded && items.find((row) => row.key === shown?.key)?.item;
+  useReceipts(
+    inbox.see,
+    item && isNew(item) && legible.some((line) => line.id === shown?.key && line.offset >= 0)
+      ? [item.id]
+      : [],
+    RECEIPT_MS,
   );
   const lastPage = useRef(0);
   useEffect(() => {

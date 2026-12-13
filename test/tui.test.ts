@@ -567,7 +567,7 @@ describe("regent tui", () => {
       // A narrow pane shows it too.
       yield* tui.resize(40);
       yield* tui.renders("the narrow pane", () => tui.lines()[1] === "─".repeat(40));
-      expect(tui.row("impl")).toMatch(/^▌ [●◐○◌■] impl !1\s*$/);
+      expect(tui.row("impl")).toMatch(/^▌ [●◐○◌■] impl !1•\s*$/);
 
       yield* regent.removeWorkspace(started.thread.id, true);
       yield* tui.renders("impl gone from the tree", () => tui.row("impl") === undefined);
@@ -698,8 +698,8 @@ describe("regent tui", () => {
       );
       // The Inbox counts the one open item, the Message's, once.
       expect(yield* world.regent.attention()).toHaveLength(1);
-      expect(tui.lines()[0]).toMatch(/^ Regent · alpha {3}Fleet {2}Inbox 1 {3,}1 Message$/);
-      expect(tui.lines().filter((line) => / » {2}ours /.test(line))).toHaveLength(1);
+      expect(tui.lines()[0]).toMatch(/^ Regent · alpha {3}Fleet {2}Inbox 1 · 1 new {3,}1 Message$/);
+      expect(tui.lines().filter((line) => / »• ours /.test(line))).toHaveLength(1);
 
       yield* tui.press("x");
       yield* tui.renders("the outcome", () =>
@@ -1066,15 +1066,15 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture.world, { columns: 40 });
       yield* tui.renders(
         "greeter's open item",
-        () => tui.row("greeter")?.endsWith(" !1") === true && / i v n /.test(tui.footer()),
+        () => tui.row("greeter")?.endsWith(" !1•") === true && / i v n /.test(tui.footer()),
       );
       // A header with no room for the tallies, a row per Thread with its glyph and its Request's
       // age, and a footer fitted to 40. The project's heading is left out, as the header names it.
-      expect(tui.lines()[0]).toBe(" Regent · alpha   Fleet  Inbox 1");
+      expect(tui.lines()[0]).toBe(" Regent · alpha   Fleet  Inbox 1 · 1 new");
       expect(tui.lines()[2]).toBe(tui.row("lead"));
       expect(tui.row("lead")).toMatch(/^▌ [●◐◌■○] lead\s*$/);
       expect(tui.row("scout")).toMatch(/^ {2}└ [●◐◌■○] scout +\d+[smhd]$/);
-      expect(tui.row("greeter")).toMatch(/^ {2}[●◐◌■○] greeter !1$/);
+      expect(tui.row("greeter")).toMatch(/^ {2}[●◐◌■○] greeter !1•$/);
       expect(tui.row("scout")).not.toContain("Look around.");
       expect(tui.frame()).not.toContain("quit");
       expect(
@@ -1091,7 +1091,9 @@ describe("regent tui", () => {
       yield* tui.renders("the Request and the harness", () =>
         / {2}Look around\.\s+pi\s+\d+[smhd]$/.test(tui.row("scout") ?? ""),
       );
-      expect(tui.lines()[0]).toMatch(/^ Regent · alpha {3}Fleet {2}Inbox 1 {3,}[●◐◌■] \d [a-z]/);
+      expect(tui.lines()[0]).toMatch(
+        /^ Regent · alpha {3}Fleet {2}Inbox 1 · 1 new {3,}[●◐◌■] \d [a-z]/,
+      );
       expect(tui.row("lead")).toMatch(/^▌ [●◐◌■○] lead\s+pi\s*$/);
       yield* tui.resize(50);
       yield* tui.renders("the narrow rows", () => !/ pi\b/.test(tui.row("lead") ?? " pi"));
@@ -2720,6 +2722,75 @@ describe("built-in Chat", () => {
           yield* world.drain();
           expect(process.prompts.join("\n")).not.toContain("coffee");
         }).pipe(Effect.scoped),
+    );
+
+    it.effect("clears only the newness of the Question read, for every TUI and later visit", () =>
+      Effect.gen(function* () {
+        const { world, link, asked } = yield* waiting("Coffee or tea?", "Which station?");
+        const seen = Effect.map(world.regent.attention(), (items) =>
+          items.map((item) => item.seenAt !== null),
+        );
+        const tui = yield* open(world, { columns: 80 });
+        yield* tui.renders("both new", () => tui.lines()[0]!.includes("Inbox 2 · 2 new"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the first Question", () => tui.text().includes("Coffee or tea?"));
+        const other = yield* open(world, { columns: 80 });
+        yield* other.renders("the receipt", () => other.lines()[0]!.includes("Inbox 2 · 1 new"));
+        expect(yield* seen).toEqual([true, false]);
+        expect(other.row("ours")).toContain("!2•");
+
+        // Reopened, it still asks the same Question, and Tab reads the other.
+        yield* tui.press("\u001b");
+        yield* tui.renders("the Fleet", () => tui.footer().includes("i inbox 2"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the first Question again", () => tui.text().includes("Coffee or tea?"));
+        expect(tui.text()).toContain("Answer question");
+        yield* tui.press("\t");
+        yield* other.renders("nothing new", () => /Inbox 2(?! ·)/.test(other.lines()[0]!));
+        expect(yield* seen).toEqual([true, true]);
+        expect(other.row("ours")).toMatch(/!2(?!•)/);
+        expect(other.footer()).toContain("i inbox 2");
+
+        yield* world.verbs.human.answer({ questionId: asked[0]!, answer: "Tea." });
+        yield* other.renders("one left", () => /Inbox 1(?! ·)/.test(other.lines()[0]!));
+        yield* tui.press("\u001b");
+        yield* tui.renders("the Fleet", () => tui.footer().includes("i inbox 1"));
+        yield* link.ask({ question: "Window or aisle?" });
+        yield* other.renders("the arrival", () => other.lines()[0]!.includes("Inbox 2 · 1 new"));
+        expect(yield* seen).toEqual([true, false]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("does not count a Question that arrives below the part being read", () =>
+      Effect.gen(function* () {
+        const { world, process, link } = yield* waiting();
+        yield* process.endTurn("completed", "Line of history.\n\n".repeat(60));
+        yield* process.handled;
+        yield* world.drain();
+        const reports: string[] = [];
+        let frame = () => "";
+        const tui = yield* open(world, {
+          wrapInbox: (inbox) => ({
+            ...inbox,
+            see: (ids) => {
+              reports.push(frame());
+              return inbox.see!(ids);
+            },
+          }),
+        });
+        frame = tui.text;
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the history", () => tui.text().includes("Line of history."));
+        yield* tui.press("\u001b[5~");
+        yield* tui.renders("an earlier part", () => /↓ \d+ lines/.test(tui.text()));
+        yield* process.startTurn;
+        yield* link.ask({ question: "Coffee or tea?" });
+        yield* tui.renders("the new target", () => tui.text().includes("Answer question"));
+        yield* tui.press("\u000c");
+        yield* waitOutsideDaemon("the report", () => reports.length > 0);
+        expect(reports).toHaveLength(1);
+        expect(reports[0]).not.toMatch(/↓ \d+ lines/);
+      }).pipe(Effect.scoped),
     );
 
     it.effect("keeps an Inbox Message as the target and still shows the Question", () =>

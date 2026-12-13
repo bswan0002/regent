@@ -60,6 +60,8 @@ export interface HeaderModel {
   readonly view: HeaderView;
   /** The open items in the Inbox, counted on its tab when not 0. */
   readonly inbox: number;
+  /** How many of them the user has yet to see, shown beside the count when not 0 (#869). */
+  readonly unseen?: number;
   /** The fleet's tallies, its right side in the Fleet view: none while it connects or has none. */
   readonly tallies: Tallies;
   /**
@@ -121,11 +123,22 @@ const fittedLine = (model: HeaderModel, width: number): Line => {
     // Its count is part of the tab, for a click.
     ...(model.inbox === 0 ? [] : [onTab("inbox", seg(` ${model.inbox}`, "warn", true))]),
   ];
-  const lefts: ReadonlyArray<Line> = [
-    [...brand, ...archived, ...tabs],
-    [...brand, ...tabs],
-    [...brand, ...archived],
-    brand,
+  const unseen: Line =
+    model.unseen === undefined || model.unseen === 0
+      ? []
+      : [onTab("inbox", seg(` · ${model.unseen} new`, "accent", true))];
+  // Each group of lefts differs only in the new count, which gives way to the right side.
+  const lefts: ReadonlyArray<ReadonlyArray<Line>> = [
+    [
+      [...brand, ...archived, ...tabs, ...unseen],
+      [...brand, ...archived, ...tabs],
+    ],
+    [
+      [...brand, ...tabs, ...unseen],
+      [...brand, ...tabs],
+    ],
+    [[...brand, ...archived]],
+    [brand],
   ];
   const rights =
     model.view === "inbox"
@@ -133,12 +146,15 @@ const fittedLine = (model: HeaderModel, width: number): Line => {
         ? []
         : [model.summary]
       : tallyForms(model.tallies);
-  for (const left of lefts) {
-    for (const right of rights) {
-      const room = width - MARGIN - cells(left) - cells(right);
-      if (room >= GAP) return [...left, seg(" ".repeat(room)), ...right];
+  for (const forms of lefts) {
+    for (const left of forms) {
+      for (const right of rights) {
+        const room = width - MARGIN - cells(left) - cells(right);
+        if (room >= GAP) return [...left, seg(" ".repeat(room)), ...right];
+      }
     }
-    if (cells(left) <= width) return left;
+    const alone = forms.find((left) => cells(left) <= width);
+    if (alone !== undefined) return alone;
   }
   return clipLine(brand, width, { ellipsis: true });
 };

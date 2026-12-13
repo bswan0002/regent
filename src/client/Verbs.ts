@@ -142,6 +142,10 @@ export const agentSpeaker = (agent: {
   },
 });
 
+/** Whether the user speaks, not an agent or a hook: only what they look at counts as read or seen. */
+export const isHuman = (speaker: Speaker): boolean =>
+  speaker.kind === "human" && speaker.unidentifiedAgent !== true;
+
 /** What a speaker's connection says in its `hello`: a hook's credential, an unidentified agent, or nothing. */
 export interface Hello {
   readonly hook?: { readonly credential: string };

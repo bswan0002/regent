@@ -210,6 +210,8 @@ export const useTarget = (
     next: following ? following.what + place(following) : "message",
     tool: loaded?.tool,
     body: !shown ? "" : stale && !knownQuestion ? unavailable : (loaded?.body ?? "Loading…"),
+    /** Whether `body` is the text of `shown`, not a placeholder for it. */
+    loaded: !stale && loaded?.ready === true,
     ready: !selected || (!stale && loaded?.ready === true),
     resolved: (row: InboxRow) => {
       resolve((keys) => [...keys, row.key]);

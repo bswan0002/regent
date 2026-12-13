@@ -23,6 +23,8 @@ export interface BodyProps {
   readonly rows: ReadonlyArray<Row>;
   /** The fleet's Threads, for the attention a fold hides. */
   readonly threads: ReadonlyArray<FleetThread>;
+  /** The Threads with an item the user has yet to see, by id. */
+  readonly fresh: ReadonlySet<string>;
   readonly firstShown: number;
   /** The rows the list has room for. */
   readonly listHeight: number;
@@ -52,6 +54,7 @@ export const hoverKeyOf = (row: Row): string =>
 export const Body = ({
   rows,
   threads,
+  fresh,
   selected,
   hovered,
   columns,
@@ -59,7 +62,7 @@ export const Body = ({
   glyphs,
   ...list
 }: BodyProps): ReactElement => {
-  const lines = rowLines(rows, { width: columns, now, selected, threads, glyphs });
+  const lines = rowLines(rows, { width: columns, now, selected, threads, fresh, glyphs });
   const at = hovered === null ? -1 : rows.findIndex((row) => hoverKeyOf(row) === hovered);
   return h(ListBody, {
     ...list,

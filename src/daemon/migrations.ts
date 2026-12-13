@@ -1326,6 +1326,12 @@ const chatFinalItems = Effect.gen(function* () {
   yield* withholdCodexFinals;
 });
 
+/** When the user first looked at an attention item (#869). None from before was recorded. */
+const attentionSeen = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE attention_items ADD COLUMN seen_at INTEGER`;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1380,4 +1386,5 @@ export const migrations = {
   "51_harness_swap": harnessSwap,
   "52_chat_history": chatHistory,
   "53_chat_final_items": chatFinalItems,
+  "54_attention_seen": attentionSeen,
 };
