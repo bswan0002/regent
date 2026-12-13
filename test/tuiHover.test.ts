@@ -241,4 +241,26 @@ describe("hover in regent tui", () => {
       expect(rawLine(tui.raw(), row)).toContain("t-18");
     }).pipe(Effect.scoped),
   );
+
+  it.effect("tints the help hint's own text, and clears off it and once the keys open", () =>
+    Effect.gen(function* () {
+      const tui = yield* renderTui(60, 30, { chat: QUIET_CHAT });
+      yield* tui.emit({ loaded: true, attention: [], threads: [thread("reader")] });
+      yield* tui.press("C");
+      yield* tui.renders("the Chat", () => tui.lines()[0]!.includes("‹ Fleet"));
+      const from = columnOf(tui.lines().slice(-1), "? help");
+      const tinted = () => hoverColumns(rawLine(tui.raw(), 30));
+      expect(tinted()).toEqual([]);
+      yield* tui.move(from, 30);
+      yield* tui.renders("the hint hovered", () => tinted().length > 0);
+      expect(tinted()).toEqual(Array.from({ length: 6 }, (_, i) => from + i));
+      yield* tui.move(from - 1, 30);
+      yield* tui.renders("no hover", () => tinted().length === 0);
+      yield* tui.move(from + 5, 30);
+      yield* tui.renders("the hover again", () => tinted().length > 0);
+      yield* tui.click(from + 5, 30);
+      yield* tui.renders("the keys", () => tui.lines().join("\n").includes("Chat keys"));
+      expect(tui.raw()).not.toContain(HOVER);
+    }).pipe(Effect.scoped),
+  );
 });

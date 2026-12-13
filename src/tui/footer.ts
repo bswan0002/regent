@@ -16,7 +16,10 @@ export const FOOTER_LINES = 2;
 /** Hints are this far apart, and keys alone one space apart. */
 const GAP = "  ";
 
-const HELP: Line = [seg("?", "accent", true), seg(" help", "muted"), seg(" ")];
+/** The way to the keys, which Chat's last row ends in too (#885). */
+export const HELP_HINT: Line = [seg("?", "accent", true), seg(" help", "muted")];
+
+const HELP: Line = [...HELP_HINT, seg(" ")];
 
 type Form = "full" | "short" | "keys";
 

@@ -3,6 +3,7 @@ import { NO_PROJECT } from "../threads/vocabulary.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import { safeChatText } from "./chatMarkdown.ts";
 import { cells, clipLine, clipMiddle, flat, type Line, type Seg, seg } from "./line.ts";
+import { HELP_HINT } from "./footer.ts";
 import { activeTab } from "./header.ts";
 import type { Role } from "./theme.ts";
 
@@ -115,7 +116,7 @@ export const composerRule = (width: number, context: string, behind: Behind | un
 };
 
 /** The keys after a status, which leaves room for the first one: what Enter does. */
-export const hintLine = (width: number, labels: readonly string[], status: Line = []) => {
+const hintLine = (width: number, labels: readonly string[], status: Line = []) => {
   const room = width - (labels[0] ? cells(labels[0]) + 2 : 0);
   const line: Seg[] = [...clipLine(status, Math.max(0, room), { ellipsis: true })];
   for (const label of labels) {
@@ -129,6 +130,39 @@ export const hintLine = (width: number, labels: readonly string[], status: Line 
     line.push(seg(pad), ...more);
   }
   return clipLine(line, width);
+};
+
+/** Yields its place to `? help` on a narrow screen. Every other hint and a status keep theirs. */
+const NEWLINE = "^J newline";
+
+/**
+ * Chat's last row: a status and the keys that work now, then Fleet's `? help` flush right. A click
+ * on it opens the keys. `?` itself is text for the draft, so the key list names Ctrl+O.
+ */
+export const keyLine = (
+  width: number,
+  labels: readonly string[],
+  status: Line,
+  help: { readonly hovered: boolean } | null,
+) => {
+  const size = cells(HELP_HINT);
+  const start = width - size;
+  const needed = hintLine(
+    width,
+    labels.filter((label) => label !== NEWLINE),
+    status,
+  );
+  if (!help || start < 0 || (needed.length > 0 && cells(needed) + 2 > start))
+    return { line: hintLine(width, labels, status), help: null };
+  const left = hintLine(Math.max(0, start - 2), labels, status);
+  return {
+    line: [
+      ...left,
+      seg(" ".repeat(start - cells(left))),
+      ...HELP_HINT.map((part) => (help.hovered ? { ...part, tint: "hover" as const } : part)),
+    ],
+    help: { start, end: width },
+  };
 };
 
 /** At the minimum review width the user can still see all choices and how to cancel. */
@@ -174,5 +208,5 @@ export const chatKeys = (now: { readonly shiftEnter: boolean; readonly targets: 
   "Ctrl+G      Copy via OSC 52",
   "Ctrl+T      Toggle mouse",
   "Esc         Back one level",
-  "Ctrl+O      Close keys",
+  "Ctrl+O      Open or close these keys",
 ];

@@ -49,10 +49,11 @@ const styleOf = (frame: string, text: string) => {
   return open.join("");
 };
 
-/** The escapes in force at the bar beside `label`. */
-const barOf = (frame: string, label: string) => {
-  const bar = frame.lastIndexOf("┃", frame.indexOf(label));
-  return styleOf(frame.slice(0, bar) + "@bar", "@bar");
+/** The barred line that names a sender, not the title that can hold the same word. */
+const senderLine = (frame: string, label: string) => {
+  const line = frame.split("\n").find((line) => line.includes("┃") && line.includes(label));
+  if (!line) throw new Error(`No sender ${label} in:\n${frame}`);
+  return line;
 };
 
 const REPORT = [
@@ -117,7 +118,7 @@ describe("a custom palette", () => {
       expect(link).toContain("\u001B[4m");
       expect(styleOf(frame, "‹ Fleet")).toContain(fg(1));
       expect(styleOf(frame, "› ")).toContain(fg(1));
-      expect(styleOf(frame, "^O")).toContain(fg(1));
+      expect(styleOf(frame, "?")).toContain(fg(1));
     }).pipe(Effect.scoped),
   );
 
@@ -145,8 +146,9 @@ describe("a custom palette", () => {
           ["regent", "\u001B[90m"],
         ] as const;
         for (const [label, colour] of senders) {
-          expect(styleOf(frame, label)).toContain(colour);
-          expect(barOf(frame, label)).toBe(colour);
+          const line = senderLine(frame, label);
+          expect(styleOf(line, label)).toContain(colour);
+          expect(styleOf(line, "┃")).toBe(colour);
         }
         // What was said keeps the terminal's foreground, and Markdown its own colours.
         for (const said of ["Please review", "Typed here", "See ", "exit 0", "Findings"])
