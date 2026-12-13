@@ -98,11 +98,12 @@ export const approvalLine = (width: number, decision: "once" | "session" | null)
     ];
   }
   const pad = width < 27 ? "  " : "   ";
+  const allow = width < 42 ? "" : "allow ";
   return [
     seg("y ", "ok", true),
-    seg("once" + pad),
+    seg(allow + "once" + pad),
     seg("Y ", "warn", true),
-    seg("session" + pad),
+    seg(allow + (allow ? "for session" : "session") + pad),
     seg("d ", "err", true),
     seg("deny"),
   ];
@@ -112,7 +113,8 @@ export const chatKeys = [
   "Enter     Send or confirm",
   "Ctrl+J    New line",
   "Alt+Enter New line",
-  "Tab       Switch reply target",
+  "Tab       Next question or approval",
+  "y / Y / d Allow once, session / deny",
   "PgUp/Dn   Scroll history",
   "Ctrl+↑/↓  Scroll one line",
   "Ctrl+L    Follow latest",

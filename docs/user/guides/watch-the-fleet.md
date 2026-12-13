@@ -99,7 +99,7 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 | Ctrl+L              | Follow new replies again                                        |
 | Ctrl+J or Alt+Enter | Add a line. You can also paste several lines.                   |
 | Enter               | Answer the question, or send to the target above the draft      |
-| Tab                 | Switch between a Message, an open question and an approval      |
+| Tab                 | Go to the next open question or approval, or back to a Message  |
 | Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                            |
 | Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52           |
 | Ctrl+T              | Toggle mouse handling to use your terminal's own selection      |
@@ -108,7 +108,9 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 
 An open question appears under the conversation, and what you type answers it. To write a separate Message instead, press Tab until the line above the draft says Message. Tab also moves between several questions and approvals. Chat stays on Messages until the Thread asks something new. A question that arrives while you're writing a Message leaves your draft alone and waits until you send it. If you opened chat from a Message in the Inbox tab, you reply to that Message.
 
-For an approval, use PgUp to review a long call. Choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. If someone else answers first, or the question is withdrawn, Enter sends nothing. Your text stays, and Tab switches targets.
+An approval appears under the conversation as a card with the command or file and its working directory. While the card is short, typing still writes your Message or answer. Press Tab until it shows the whole request with its choices. Chat opens there if you have no question or draft waiting. Use PgUp to review a long one. Choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. Esc takes the choice back.
+
+If someone else answers first, or the question or call is withdrawn, Enter sends nothing. Your text stays, and Tab moves on.
 
 Esc keeps recent drafts in this TUI. A Message can wake the Thread or wait in its inbox. If delivery is uncertain, reconnect and retry the unchanged draft so Regent can check the same send.
 
