@@ -76,6 +76,8 @@ export type HexColour = typeof HexColour.Type;
 const TuiColors = Schema.Struct({
   accent: Schema.optionalKey(HexColour),
   speaker: Schema.optionalKey(HexColour),
+  human: Schema.optionalKey(HexColour),
+  agent: Schema.optionalKey(HexColour),
   heading: Schema.optionalKey(HexColour),
   code: Schema.optionalKey(HexColour),
   link: Schema.optionalKey(HexColour),

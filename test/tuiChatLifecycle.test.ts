@@ -58,6 +58,11 @@ describe("the user's [tui] settings", () => {
           colors: { code: "#ce9178", selection: "#3A3D41" },
         },
       });
+      expect(
+        settings('[tui.colors]\nhuman = "#9cdcfe"\nagent = "#dcdcaa"\nspeaker = "#ffffff"'),
+      ).toMatchObject({
+        tui: { colors: { human: "#9cdcfe", agent: "#dcdcaa", speaker: "#ffffff" } },
+      });
       for (const value of ["rust", "#fff", "ce9178", "#ce91780", ""])
         expect(settings(`[tui.colors]\ncode = "${value}"`)).toMatchObject({
           key: "tui.colors.code",

@@ -77,12 +77,17 @@ export const defaultTheme: Theme = {
   prClosed: { color: "redBright" },
 };
 
-/** The roles each key of the palette colours. `faint` stays a dimmer `muted`. */
+/**
+ * The roles each key of the palette colours, in the order they apply: `human` and `agent` win over
+ * `speaker`, wherever the user's file puts them (#883). `faint` stays a dimmer `muted`.
+ */
 const FOREGROUNDS: Readonly<
   Record<Exclude<keyof TuiColors, "selection" | "hover">, ReadonlyArray<Role>>
 > = {
   accent: ["accent", "action", "hintKey"],
   speaker: ["human", "agent"],
+  human: ["human"],
+  agent: ["agent"],
   heading: ["heading"],
   code: ["code"],
   link: ["link"],

@@ -87,7 +87,9 @@ The TUI uses your terminal's own colours. To replace some of them, set any of th
 | Key         | Colours                                                                         |
 | ----------- | ------------------------------------------------------------------------------- |
 | `accent`    | Navigation: tabs, the keys in hints, the selection bar and marks for what's new |
-| `speaker`   | In chat, who sent a prompt or Message, and the bar beside it                    |
+| `human`     | In chat, the label and bar of your Messages, and of `Prompt`s                   |
+| `agent`     | In chat, the label and bar of another Thread's Messages                         |
+| `speaker`   | Both of those, for whichever of `human` and `agent` you leave out               |
 | `heading`   | Headings in chat                                                                |
 | `code`      | Inline code in chat                                                             |
 | `link`      | Links in chat, which are also underlined                                        |
@@ -97,10 +99,14 @@ The TUI uses your terminal's own colours. To replace some of them, set any of th
 | `selection` | The background of the selected row or text                                      |
 | `hover`     | The background under the pointer                                                |
 
+Chat marks a prompt it finds only in the harness's own history `Prompt`. The harness doesn't say who sent it, so it takes `human` even if an agent or a hook did. The Thread's own replies and Regent's notices take neither colour.
+
 For example, for a dark terminal:
 
 ```toml
 [tui.colors]
+human = "#9cdcfe"
+agent = "#dcdcaa"
 heading = "#ffffff"
 code = "#ce9178"
 link = "#9cdcfe"
