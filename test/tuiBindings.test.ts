@@ -153,6 +153,22 @@ describe("the binding table", () => {
     expect(keyOf("v", ink())).toBe("v");
   });
 
+  it("does not take modified keys, repeats or releases for an approval or confirmation", () => {
+    for (const input of ["y", "Y", "d"]) {
+      for (const key of [
+        ink({ ctrl: true }),
+        ink({ meta: true }),
+        ink({ super: true }),
+        ink({ hyper: true }),
+        ink({ eventType: "repeat" }),
+        ink({ eventType: "release" }),
+      ])
+        expect(keyOf(input, key)).toBeUndefined();
+    }
+    expect(keyOf("Y", ink({ shift: true }))).toBe("Y");
+    expect(keyOf("y", ink())).toBe("y");
+  });
+
   it("takes pasted text for no key, though it spells one", () => {
     for (const text of ["return", "escape", "ctrl+c", "space", "vs"]) {
       expect(keyOf(text, ink())).toBeUndefined();

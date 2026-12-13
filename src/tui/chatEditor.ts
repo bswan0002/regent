@@ -195,6 +195,7 @@ const move = (
 ): Draft => {
   const moved: Draft = {
     ...emptyDraft,
+    ...(d.warning ? { warning: d.warning } : {}),
     text: d.text,
     undo: d.undo,
     redo: d.redo,

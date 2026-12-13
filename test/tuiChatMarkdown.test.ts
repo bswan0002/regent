@@ -5,6 +5,13 @@ import { cells, type Line } from "../src/tui/line.ts";
 const shown = ({ line }: { readonly line: Line }) => line.map((part) => part.text).join("");
 
 describe("Chat markdown", () => {
+  it("keeps spaces at wrap boundaries in a literal approval", () => {
+    for (const n of [1, 2, 8, 30]) {
+      const line = '  "text": "12345678901234567' + " ".repeat(n) + 'z"';
+      expect(chatMarkdown(line, 28, "literal").map(shown).join("")).toBe(line);
+    }
+  });
+
   it("lays out a streamed reply with restrained headings, list markers and quotes", () => {
     const rows = chatMarkdown(
       "# Changes\n\n- **Build** with `vp`\n  - *Nested* list\n> A quote",

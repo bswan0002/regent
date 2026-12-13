@@ -1,12 +1,8 @@
 /**
- * `regent tui` (#54, #161; spec `docs/research/tui-redesign.md`): the live fleet tree and the
- * user's Inbox. It is a pure client of the daemon socket: everything it shows comes from the
- * `fleet` stream (`feed.ts`) and the Inbox's queries (`inboxSource.ts`). Besides attaching,
- * settling, unsettling, and archiving once the user confirms (#782), it changes only what the user
- * answers in the Inbox, each on a key pressed on a selected item; it stops a Thread only by
- * archiving it, and never sends a Message by itself (spec #156, reversing #44; decision 6). The frame fills the screen
- * (`screen.ts`), so a click's screen row is a frame line, and the context menu (`menu.ts`) is drawn
- * over it.
+ * Fleet and Inbox stay mounted while Chat owns the screen. All three use the Daemon socket.
+ * The selection, scroll positions and unsent drafts belong here, so Escape and reopening a
+ * Thread don't reset them. Chat follows only the visited Thread and never attaches it.
+ * A click's screen row is a frame line (`screen.ts`), with the context menu drawn over it.
  *
  * The app holds the state and lays out the sections, each in its own module (header, body, strip,
  * detail, status line, composer, footer). Keys dispatch through the one binding table
@@ -404,15 +400,28 @@ export const App = ({
   // Daemon is back. A query that fails leaves the item's summary in its place.
   const itemIds = shown.attention.map((each) => each.id).join("\n");
   const connected = lost === null;
+  // Keep following the Fleet while Chat owns the screen. Its own subscription
+  // covers the open Thread. Don't fetch the entire Inbox on unrelated changes.
+  const visibleInbox = mode === "inbox" && !visit;
+  const ids = visibleInbox ? itemIds : null;
+  const originId = visit?.origin?.messageId;
+  const missingOrigin =
+    originId && !details.messages.some((m) => m.id === originId) ? originId : null;
   useEffect(() => {
-    if (mode !== "inbox" || !connected) return;
+    if ((!visibleInbox && !missingOrigin) || !connected) return;
     let live = true;
-    inbox.messages(showRead).then(
+    // An unread Inbox item can open before the first lookup finishes. Read
+    // it once. Read items already have the details that put them on the list.
+    inbox.messages(visibleInbox && showRead).then(
       (messages) => {
         if (live) setDetails((known) => ({ ...known, messages }));
       },
       () => {},
     );
+    if (!visibleInbox)
+      return () => {
+        live = false;
+      };
     for (const row of items) {
       const { approvalId, questionId } = row;
       if (approvalId !== null && !detailsNow.current.approvals.has(approvalId)) {
@@ -444,7 +453,7 @@ export const App = ({
       live = false;
     };
     // The items' ids say when the list changed; `items` itself changes with every query's answer.
-  }, [mode, itemIds, showRead, inbox, connected]);
+  }, [visibleInbox, ids, missingOrigin, showRead, inbox, connected]);
   // The rows the selection moves over: Threads and settled lines.
   const selectable = rows.filter(
     (row): row is FleetSelected => row.kind === "thread" || row.kind === "settled",
@@ -1090,6 +1099,7 @@ export const App = ({
       inbox,
       connected,
       thread: fleet.threads.find((row) => row.id === visit.thread.id),
+      reconnect: actions.reconnect,
       close: closeChat,
       onError: chatError,
     });
@@ -1140,7 +1150,7 @@ export const App = ({
           threads: fleet.threads,
           firstShown,
           listHeight,
-          selected: selectedNow.current ?? (current === undefined ? null : rowKey(current)),
+          selected: current === undefined ? null : rowKey(current),
           hovered: hovered?.kind === "line" ? hovered.key : null,
           columns: listWidth,
           now: clock,

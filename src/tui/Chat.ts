@@ -1,5 +1,5 @@
 /**
- * An in-place visit, not an Attach. Fleet keeps following while this screen owns input.
+ * Fleet keeps following while this screen owns input.
  * History, the reading position and the draft each have a different lifetime.
  */
 import {
@@ -14,6 +14,7 @@ import {
 } from "ink";
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import { conversationRows } from "../chat/conversation.ts";
+import { deliberatePress } from "./bindings.ts";
 import { useDecision } from "./chatDecision.ts";
 import { useField, type Drafts } from "./chatDrafts.ts";
 import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
@@ -35,7 +36,7 @@ import type { FleetThread } from "./fleetModel.ts";
 import type { InboxDetails, InboxRow } from "./inboxRows.ts";
 import type { InboxSource } from "./inboxSource.ts";
 import { useInputState } from "./inputState.ts";
-import { type Line, seg, formattedLine, clipLine } from "./line.ts";
+import { cells, type Line, seg, formattedLine, clipLine } from "./line.ts";
 import { currentViewport, useMouse, type Motion } from "./mouse.ts";
 
 interface ChatProps {
@@ -47,6 +48,7 @@ interface ChatProps {
   readonly items: readonly InboxRow[];
   readonly details: InboxDetails;
   readonly connected: boolean;
+  readonly reconnect: () => void;
   readonly close: () => void;
   readonly onError: (message: string) => void;
 }
@@ -69,6 +71,7 @@ export const Chat = ({
   items,
   details,
   connected,
+  reconnect,
   close,
   onError,
 }: ChatProps) => {
@@ -132,7 +135,7 @@ export const Chat = ({
   const banner =
     history.lost ??
     (!connected
-      ? "Fleet disconnected"
+      ? "Fleet disconnected · Ctrl R to retry"
       : !thread
         ? "Thread no longer in Fleet"
         : thread.archivedAt
@@ -172,7 +175,13 @@ export const Chat = ({
       : undefined;
   const lines = useMemo(() => {
     const add: ChatLine[] = [];
-    const append = (key: string, label: string, text: string, plain: boolean, unread?: string) => {
+    const append = (
+      key: string,
+      label: string,
+      text: string,
+      plain: boolean | "literal",
+      unread?: string,
+    ) => {
       const base = { id: key, at: Number.MAX_SAFE_INTEGER };
       add.push(
         { ...base, line: [], offset: -2 },
@@ -182,14 +191,18 @@ export const Chat = ({
         add.push({ ...base, ...item, ...(unread ? { unread } : {}) });
     };
     if (keys) append("keys", "Chat keys", chatKeys.join("\n"), true);
-    else if (selected)
+    else if (selected) {
+      const title = approval
+        ? "Approval" + (target.tool ? " · " + oneLine(target.tool) : "")
+        : "Question";
+      const longTool = approval && target.tool && cells(title) > width;
       append(
         selected.key,
-        approval ? "Approval" + (target.tool ? " · " + oneLine(target.tool) : "") : "Question",
-        target.body,
-        true,
+        longTool ? "Approval" : title,
+        longTool ? "Tool  " + JSON.stringify(target.tool) + "\n" + target.body : target.body,
+        approval ? "literal" : true,
       );
-    else if (quote && view.recorded && view.native) {
+    } else if (quote && view.recorded && view.native) {
       const text =
         quote.body.length > 32768 ? quote.body.slice(0, 32768) + "\n[… truncated]" : quote.body;
       append(
@@ -308,6 +321,7 @@ export const Chat = ({
   };
   const submit = () => {
     const data = drafts.get(field).draft;
+    if (showEditor && data.warning) return notify("Edit before sending · paste skipped");
     if (approval) {
       if (!target.ready) return notify("Cannot send here. Check the connection and target.");
       if (!decision || !selected.approvalId || !permission.confirmed()) return;
@@ -381,6 +395,7 @@ export const Chat = ({
     }
     if (ctrl("r")) {
       decide(null);
+      if (!connected) reconnect();
       history.reconnect();
       target.refresh();
       return;
@@ -406,7 +421,7 @@ export const Chat = ({
       if (!key.ctrl && !key.meta && !key.super && !key.hyper && !key.return) textInput(input);
       return;
     }
-    if (key.return && !key.meta && !key.shift && key.eventType !== "repeat") {
+    if (key.return && !key.shift && deliberatePress(key)) {
       // Keyboard and mouse use separate Ink/Node listeners. Let both process
       // this chunk so Back can invalidate an Enter regardless of listener order.
       const initial = drafts.get(field);
@@ -425,7 +440,7 @@ export const Chat = ({
       return;
     }
     if (approval && decision !== "deny") {
-      if (target.ready && status?.kind !== "busy" && !key.ctrl && !key.meta) {
+      if (target.ready && status?.kind !== "busy" && deliberatePress(key)) {
         if (input === "y") decide("once");
         else if (input === "Y") decide("session");
         else if (input === "d") decide("deny");
@@ -506,7 +521,7 @@ export const Chat = ({
               approval ? "↵ confirm" : selected ? "↵ answer" : "↵ send",
               "Esc back",
               ...(anchor ? ["^L latest"] : []),
-              ...(selected || target.pending.length ? ["Tab switch"] : []),
+              ...(selected || target.pending.length ? ["Tab next"] : []),
               ...(showEditor ? ["^J newline"] : []),
               "^O keys",
               "PgUp history",
@@ -533,7 +548,7 @@ export const Chat = ({
   const hint = draft.warning ?? success ?? status?.text;
   const activity = anchor ? " · ↓ " + Math.max(0, end - start) + " lines" : "";
   const label =
-    status?.kind === "err" && hint
+    (status?.kind === "err" || draft.warning || success) && hint
       ? oneLine(hint)
       : context + activity + (hint ? " · " + oneLine(hint) : "");
   const inputLines: Line[] = showEditor

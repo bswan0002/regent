@@ -216,7 +216,11 @@ const table = (
 };
 
 /** A UTF-16 anchor per source line, plus its offset in the unwrapped display. Tables use their compact form. */
-export const chatMarkdown = (text: string, width: number, plain = false): readonly Row[] => {
+export const chatMarkdown = (
+  text: string,
+  width: number,
+  plain: boolean | "literal" = false,
+): readonly Row[] => {
   const rows: Row[] = [];
   if (width < 1) return rows;
   const lines = safeChatText(text).replaceAll("\t", "    ").split("\n");
@@ -227,7 +231,7 @@ export const chatMarkdown = (text: string, width: number, plain = false): readon
     const start = offset;
     offset += source.length + 1;
     if (plain) {
-      wrap(rows, [seg(source)], width, start);
+      wrap(rows, [seg(source)], width, start, "", "", plain === "literal");
       continue;
     }
     const boundary = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(source);

@@ -118,6 +118,7 @@ describe("draft editing", () => {
     expect(lines).toHaveLength(3);
     const declined = pasteDraft(full, "suffix");
     expect(declined.warning).toBeTruthy();
+    expect(key(declined, { leftArrow: true }).warning).toBe(declined.warning);
     expect(declined.text).toBe(full.text);
     expect(key(declined, { backspace: true }).warning).toBeUndefined();
     expect(ctrl(full, "z").text).toBe("");

@@ -27,12 +27,24 @@ export type KeyName =
   | "ctrl+c"
   | (string & {});
 
+/** Shift distinguishes allow once from allow for the session. A stale
+ * repeat or a modifier from an editor shortcut must never answer a prompt. */
+export const deliberatePress = (key: Key) =>
+  !key.ctrl &&
+  !key.meta &&
+  !key.super &&
+  !key.hyper &&
+  key.eventType !== "repeat" &&
+  key.eventType !== "release";
+
 /**
  * The key Ink reports. Text of more than one character, as a paste delivers, is no key: pasted
  * `return` must not open a Thread.
  */
 export const keyOf = (input: string, key: Key): KeyName | undefined => {
   if (key.ctrl && input === "c") return "ctrl+c";
+  if ((input === "y" || input === "Y" || input === "d" || key.return) && !deliberatePress(key))
+    return;
   if (key.return) return "return";
   if (key.escape) return "escape";
   if (key.tab && !key.shift) return "tab";

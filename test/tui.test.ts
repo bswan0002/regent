@@ -14,7 +14,7 @@ import { AttachCancel, ThreadAttach } from "../src/attach/operations.ts";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import { makeChatSource, type ChatSource } from "../src/tui/chatSource.ts";
 import { connect } from "./harness.ts";
-import { App } from "../src/tui/App.ts";
+import { App, type FleetFeed, type FeedListener } from "../src/tui/App.ts";
 import { tuiDaemonCalls } from "../src/tui/daemonCalls.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
 import { cells } from "../src/tui/line.ts";
@@ -62,6 +62,7 @@ interface TuiWorld {
 
 interface TuiOptions {
   readonly chat?: ChatSource;
+  readonly wrapFeed?: (feed: FleetFeed) => FleetFeed;
   /** The TUI's own project (`--project`, or the cwd's); null outside any. */
   readonly home?: string | null;
   /** `--all`. */
@@ -113,7 +114,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       Effect.sync(() =>
         render(
           createElement(App, {
-            feed,
+            feed: options.wrapFeed?.(feed) ?? feed,
             ...calls,
             ...(options.chat ? { chat: options.chat } : {}),
             layouts: () => layoutNamesIn(world.configDir),
@@ -1715,6 +1716,91 @@ const chatFrom = (world: Effect.Success<ReturnType<typeof makeWorld>>) =>
   });
 
 describe("built-in Chat", () => {
+  it.effect(
+    "retries both links and restores a real selection if the visited Thread disappears",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        yield* world.dispatch("thread.create", { project: "alpha", name: "first" });
+        const second = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "second" }),
+        );
+        yield* world.drain();
+        let listener!: FeedListener;
+        const tui = yield* renderTui(world, {
+          chat: chatFrom(world),
+          wrapFeed: (feed) => ({
+            follow: (archived, next) => {
+              listener = next;
+              return {
+                ...feed.follow(archived, next),
+                retry: () => next.onEvent({ type: "update", threads: [], removed: [second.id] }),
+              };
+            },
+          }),
+        });
+        yield* tui.renders("the second row", () => !!tui.row("second"));
+        yield* tui.press(KEYS.down + KEYS.enter);
+        yield* tui.renders("the second Chat", () => tui.text().includes("Write a message"));
+        listener.onLost({ reason: "lost", retryIn: 30 });
+        yield* tui.renders("the lost Fleet", () => tui.text().includes("Fleet disconnected"));
+        yield* tui.press("\u0012");
+        yield* tui.renders("the missing Thread", () =>
+          tui.text().includes("Thread no longer in Fleet"),
+        );
+        yield* tui.press("\u001b");
+        yield* tui.renders("the surviving row", () => !!tui.row("first"));
+        expect(tui.row("first")?.startsWith("▌")).toBe(true);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the entire tool name readable on a narrow approval", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        projects: { alpha: '[defaults]\nharness = "claude"\nmodel = "model-a"\n' },
+      });
+      const thread = createdThread(
+        yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+      );
+      const proc = yield* world.wake(world.claude, thread.id);
+      const tool = "mcp__payment_gateway__production__execute";
+      yield* proc.requestApproval({ requestId: "one", tool, input: { amount: 2 } });
+      yield* proc.handled;
+      yield* world.drain();
+      const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 30, rows: 21 });
+      yield* tui.renders("the selected Thread", () => !!tui.row("ours"));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the full approval request", () => tui.text().includes("amount"));
+      expect(tui.text().replace(/\s/g, "")).toContain(tool);
+      yield* tui.press("\u001b[121;1:2u");
+      yield* tui.press("\r");
+      yield* tui.press("\u001b");
+      yield* tui.renders("the same Thread", () => !!tui.row("ours"));
+      yield* world.drain();
+      expect(proc.answers).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("blocks sending a partial draft after an oversized paste", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+      yield* world.dispatch("thread.create", { project: "alpha", name: "first" });
+      yield* world.drain();
+      const tui = yield* renderTui(world, { chat: chatFrom(world) });
+      yield* tui.renders("the Thread", () => !!tui.row("first"));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the Chat", () => tui.text().includes("Write a message"));
+      yield* tui.press("prefix");
+      yield* tui.press("\u001b[200~" + "x".repeat(66_000) + "\u001b[201~");
+      yield* tui.renders("the warning", () => tui.text().includes("Edit skipped"));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the blocked send", () => tui.text().includes("Edit before sending"));
+      yield* world.drain();
+      expect(world.pi.prompts).toEqual([]);
+      expect(tui.text()).toContain("prefix");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("acts on the new selection and keeps a paste delivered with the opening key", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
