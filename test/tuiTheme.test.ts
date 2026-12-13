@@ -23,6 +23,7 @@ describe("the TUI's theme", () => {
         "agent",
         "code",
         "heading",
+        "hintKey",
         "human",
         "link",
         "list",
@@ -60,6 +61,7 @@ describe("the TUI's theme", () => {
       cursor: { inverse: true },
       // Split from info, accent, text and muted for a palette (#880), in the same colours.
       action: { color: "cyanBright" },
+      hintKey: { color: "gray" },
       human: { color: "cyanBright" },
       agent: { color: "blueBright" },
       heading: {},

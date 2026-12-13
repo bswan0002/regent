@@ -65,12 +65,12 @@ export type HookEvent = typeof HookEvent.Type;
 export const LayoutValue = Schema.Union([NonEmptyString, Schema.NonEmptyArray(NonEmptyString)]);
 
 const OpenAction = Schema.Literals(["chat", "attach", "peek"]);
-const HexColour = Schema.String.check(
-  Schema.makeFilter(
-    (value: string) =>
-      /^#[0-9a-f]{6}$/i.test(value) || 'Use # and six hex digits, such as "#ce9178".',
-  ),
+const HexColour = Schema.String.pipe(
+  Schema.refine((value): value is `#${string}` => /^#[0-9a-f]{6}$/i.test(value), {
+    message: 'Use # and six hex digits, such as "#ce9178".',
+  }),
 );
+export type HexColour = typeof HexColour.Type;
 
 /** The `[tui.colors]` table (#880). An unset key keeps the terminal's own colour. */
 const TuiColors = Schema.Struct({

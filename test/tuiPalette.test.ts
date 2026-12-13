@@ -26,7 +26,7 @@ const PALETTE = {
   muted: "#080808",
   selection: "#090909",
   hover: "#0a0a0a",
-};
+} as const;
 const FULL = { level: 3, noColor: false };
 const custom = themeFor(PALETTE, FULL);
 
@@ -110,6 +110,7 @@ describe("a custom palette", () => {
       expect(link).toContain("\u001B[4m");
       expect(styleOf(frame, "‹ Fleet")).toContain(fg(1));
       expect(styleOf(frame, "› ")).toContain(fg(1));
+      expect(styleOf(frame, "^O")).toContain(fg(1));
     }).pipe(Effect.scoped),
   );
 
@@ -151,7 +152,7 @@ describe("a custom palette", () => {
       expect(limited).toEqual({
         ...themeFor(undefined, FULL),
         selection: { inverse: true },
-        hover: {},
+        hover: { underline: true },
       });
     }
   });
@@ -167,6 +168,12 @@ describe("a custom palette", () => {
       expect(styleOf(chat, "Findings")).toContain("\u001B[1m");
       expect(styleOf(chat, "the docs")).toContain("\u001B[4m");
       expect(styleOf(tui.raw(), "▌")).toContain("\u001B[7m");
+      // The pointer over a row, then over Chat's way back.
+      const row = tui.lines().findIndex((line) => line.includes("tui-design")) + 1;
+      yield* tui.move(5, row);
+      yield* tui.renders("the hover", () =>
+        styleOf(tui.raw().split("\n")[row - 1]!, "tui-design").includes("\u001B[4m"),
+      );
     }).pipe(Effect.scoped),
   );
 });

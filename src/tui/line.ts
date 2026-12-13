@@ -58,7 +58,7 @@ export const formattedLine = (line: Line, plain: boolean, theme: Theme) =>
       if (style?.inverse || tint?.inverse) paint = paint.inverse;
       if (style?.dimColor) paint = paint.dim;
       if (part.bold) paint = paint.bold;
-      if (part.underline) paint = paint.underline;
+      if (part.underline || tint?.underline) paint = paint.underline;
       if (part.italic) paint = paint.italic;
       return paint(part.link ? hyperlink(part.link, part.text) : part.text);
     })

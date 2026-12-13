@@ -4,19 +4,17 @@
  * or any terminal's; the selection tint and the fainter hover tint (#788) are the only truecolor
  * values. The composer's cursor (#548),
  * a role the spec's table leaves out, swaps the terminal's own colours, so it shows in any theme.
- *
- * The user's `[tui.colors]` (#880) replaces some roles. Like pi's theme, it names what a colour is
- * for, but it has no variables, backgrounds or presets: the terminal's palette covers the rest.
  */
 
 import type { ForegroundColorName } from "chalk";
 import { createContext } from "react";
-import type { TuiColors } from "../config/Config.ts";
+import type { HexColour, TuiColors } from "../config/Config.ts";
 
 export type Role =
   | "accent"
-  /** Chat's own controls, which follow `accent` in a palette. */
+  // Chat's controls and hint keys, which follow `accent` in a palette.
   | "action"
+  | "hintKey"
   | "text"
   | "muted"
   | "faint"
@@ -38,15 +36,15 @@ export type Role =
   | "prMerged"
   | "prClosed";
 
-type Hex = `#${string}`;
-
-export const isHex = (color: ForegroundColorName | Hex): color is Hex => color.startsWith("#");
+export const isHex = (color: ForegroundColorName | HexColour): color is HexColour =>
+  color.startsWith("#");
 
 export interface RoleStyle {
-  readonly color?: ForegroundColorName | Hex;
+  readonly color?: ForegroundColorName | HexColour;
   readonly backgroundColor?: string;
   readonly dimColor?: boolean;
   readonly inverse?: boolean;
+  readonly underline?: boolean;
 }
 
 export type Theme = Readonly<Record<Role, RoleStyle>>;
@@ -54,6 +52,7 @@ export type Theme = Readonly<Record<Role, RoleStyle>>;
 export const defaultTheme: Theme = {
   accent: { color: "blueBright" },
   action: { color: "cyanBright" },
+  hintKey: { color: "gray" },
   text: {},
   muted: { color: "gray" },
   faint: { color: "gray", dimColor: true },
@@ -83,7 +82,7 @@ export const defaultTheme: Theme = {
 const FOREGROUNDS: Readonly<
   Record<Exclude<keyof TuiColors, "selection" | "hover">, ReadonlyArray<Role>>
 > = {
-  accent: ["accent", "action"],
+  accent: ["accent", "action", "hintKey"],
   speaker: ["human", "agent"],
   heading: ["heading"],
   code: ["code"],
@@ -93,8 +92,11 @@ const FOREGROUNDS: Readonly<
   muted: ["muted", "faint", "prDraft"],
 };
 
-/** Tints need more than 16 colours. Without them inverse video still shows what is selected. */
-const TINTLESS = { selection: { inverse: true }, hover: {} } satisfies Partial<Theme>;
+/** In place of the tints, which need more than 16 colours. */
+const TINTLESS = {
+  selection: { inverse: true },
+  hover: { underline: true },
+} satisfies Partial<Theme>;
 
 export interface ColourSupport {
   /** chalk's: 0 for none, 1 for the 16 ANSI colours, 2 for 256, 3 for truecolor. */
@@ -103,7 +105,10 @@ export interface ColourSupport {
   readonly noColor: boolean;
 }
 
-/** The default theme with the user's palette over it, as far as the terminal can show it. */
+/**
+ * The default theme with the user's `[tui.colors]` over it (#880), as far as the terminal can show
+ * it. Keys name what a colour is for, as pi's theme does, without its variables and presets.
+ */
 export const themeFor = (colors: TuiColors = {}, { level, noColor }: ColourSupport): Theme => {
   const theme: Record<Role, RoleStyle> = { ...defaultTheme };
   if (noColor) {
@@ -115,7 +120,7 @@ export const themeFor = (colors: TuiColors = {}, { level, noColor }: ColourSuppo
   // A hex colour rounded to one of 16 can land on the background.
   if (noColor || level < 2) return { ...theme, ...TINTLESS };
   for (const [key, roles] of Object.entries(FOREGROUNDS)) {
-    const color = colors[key as keyof typeof FOREGROUNDS] as Hex | undefined;
+    const color = colors[key as keyof typeof FOREGROUNDS];
     if (color) for (const role of roles) theme[role] = { ...theme[role], color };
   }
   for (const role of ["selection", "hover"] as const)

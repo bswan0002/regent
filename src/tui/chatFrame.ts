@@ -121,7 +121,7 @@ export const hintLine = (width: number, labels: readonly string[], status: Line 
   for (const label of labels) {
     const [key, ...words] = label.split(" ");
     const more = [
-      seg(key!, "muted", true),
+      seg(key!, "hintKey", true),
       seg(words.length ? " " + words.join(" ") : "", "muted"),
     ];
     const pad = line.length ? "  " : "";

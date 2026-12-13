@@ -83,7 +83,6 @@ export interface RenderOptions {
   readonly settle?: AppProps["settle"];
   /** `App`'s `seenAfterMs`. */
   readonly seenAfterMs?: number;
-  /** The default unless set. */
   readonly theme?: Theme;
 }
 

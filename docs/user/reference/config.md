@@ -107,7 +107,7 @@ link = "#9cdcfe"
 selection = "#3a3d41"
 ```
 
-Changes apply the next time you open the TUI. A terminal with only 16 colours keeps its own and shows the selection in reverse video. With `NO_COLOR` set, the TUI uses no colour and marks the selection the same way.
+Changes apply the next time you open the TUI. A terminal with only 16 colours keeps its own and shows the selection in reverse video and underlines what the pointer is on. With `NO_COLOR` set, the TUI uses no colour and marks both the same way.
 
 ### `[hooks]`
 

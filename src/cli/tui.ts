@@ -13,7 +13,7 @@ import { layoutNamesIn, makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
 import type { Speaker } from "../client/Verbs.ts";
-import { defaultConfigDir, loadSettings } from "../config/Config.ts";
+import { defaultConfigDir } from "../config/Config.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { entryFile } from "../regentFiles.ts";
 import { Fleet, ThreadList } from "../threads/operations.ts";
@@ -195,9 +195,8 @@ export const tuiCommand = Command.make("tui", {
           origin: block,
           speaker,
         });
-      // A config.toml that can't be read has already failed the command, at `homeProject`.
-      const settings = loadSettings(defaultConfigDir(env));
-      const theme = themeFor("problem" in settings ? undefined : settings.tui.colors, {
+      // An invalid config.toml has already failed the command, at `homeProject`.
+      const theme = themeFor(chat.settings()?.colors, {
         level: colourLevel,
         noColor: !!env["NO_COLOR"],
       });
