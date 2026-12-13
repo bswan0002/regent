@@ -20,7 +20,7 @@ import {
 } from "../src/tui/bindings.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
 import { type InboxRow, inboxRows, noDetails } from "../src/tui/inbox.ts";
-import { INBOX_SAMPLE } from "./tuiSample.ts";
+import { APPROVAL, INBOX_SAMPLE } from "./tuiSample.ts";
 
 const thread = (name: string, parent: string | null = null) =>
   ({ id: name, name, parent, archivedAt: null, settledAt: null }) as unknown as FleetThread;
@@ -471,7 +471,11 @@ const items = inboxRows({
   project: null,
 });
 const itemOf = (what: InboxRow["what"]) => items.find((row) => row.what === what)!;
-const IN_INBOX: BindingContext = { ...CALM, inbox: items.length };
+const IN_INBOX: BindingContext = {
+  ...CALM,
+  inbox: items.length,
+  approvals: new Map([[APPROVAL.id, APPROVAL]]),
+};
 
 const inboxHints = (selected: InboxRow, context = IN_INBOX, view: "inbox" | "compose" = "inbox") =>
   hintsFor(view, selected, context)
@@ -514,6 +518,22 @@ describe("the Inbox's bindings", () => {
     // The Fleet's keys do nothing here.
     for (const key of ["s", "u", "p", "n", "left"]) {
       expect(press(key, itemOf("message"), "inbox", IN_INBOX), key).toEqual([]);
+    }
+  });
+
+  it("allow only the pending approval the selected item names", () => {
+    const row = itemOf("approval");
+    for (const value of [
+      null,
+      { ...APPROVAL, id: "other" },
+      { ...APPROVAL, threadId: "other" },
+      { ...APPROVAL, status: "approved" as const },
+    ]) {
+      const context = { ...IN_INBOX, approvals: new Map([[APPROVAL.id, value]]) };
+      expect(press("y", row, "inbox", context)).toEqual([]);
+      expect(press("Y", row, "inbox", context)).toEqual([]);
+      expect(inboxHints(row, context)).not.toContain("allow");
+      expect(press("d", row, "inbox", context)).toEqual(["compose approval:fix-peek-scroll deny"]);
     }
   });
 

@@ -62,6 +62,7 @@ import { HEADER_LINES, Header, type HeaderView, headerLine, tabAt, talliesOf } f
 import { type Hover, type HoverTarget, hoverStep, shownHover } from "./hover.ts";
 import { Help, helpScrollMax } from "./help.ts";
 import {
+  approvalOf,
   emptyInboxLines,
   type InboxDetails,
   inboxLines,
@@ -391,6 +392,7 @@ export const App = ({
     [shown.attention, fleet.threads, details, showRead, project],
   );
   const context: BindingContext = {
+    approvals: details.approvals,
     ...(openHint ? { open: openHint } : {}),
     everyProject,
     needsYou: shown.threads.some(needsYou),
@@ -427,17 +429,17 @@ export const App = ({
       };
     for (const row of items) {
       const { approvalId, questionId } = row;
-      if (approvalId !== null && !detailsNow.current.approvals.has(approvalId)) {
-        inbox.approval(approvalId).then(
-          (approval) => {
+      if (approvalId !== null && !approvalOf(row, detailsNow.current.approvals)) {
+        inbox
+          .approval(approvalId)
+          .catch(() => null)
+          .then((approval) => {
             if (!live) return;
             setDetails((known) => ({
               ...known,
               approvals: new Map(known.approvals).set(approvalId, approval),
             }));
-          },
-          () => {},
-        );
+          });
       }
       if (questionId !== null && !detailsNow.current.questions.has(questionId)) {
         inbox.question(questionId).then(

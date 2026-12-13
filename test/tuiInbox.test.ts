@@ -302,6 +302,59 @@ describe("regent tui's Inbox", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["loading", "unavailable"])(
+    "does not allow a call or guess its directory while approval details are %s",
+    (state) =>
+      Effect.gen(function* () {
+        const { source, sent } = sampleInbox();
+        const lookup = Promise.withResolvers<typeof APPROVAL>();
+        const loading = state === "loading";
+        const tui = yield* renderTui(loading ? 80 : 140, 24, {
+          all: true,
+          inbox: {
+            ...source,
+            approval: () => (loading ? lookup.promise : Promise.reject(new Error("offline"))),
+          },
+        });
+        yield* tui.emit({
+          ...INBOX_SAMPLE,
+          attention: INBOX_SAMPLE.attention.filter((item) => item.kind === "approval-pending"),
+        });
+        yield* tui.press("i");
+        const frame = () => tui.lines().join("\n");
+        yield* tui.renders("the approval lookup state", () =>
+          frame().includes(loading ? "Loading approval" : "Approval unavailable"),
+        );
+        expect(frame()).not.toContain("y allow");
+        expect(frame()).not.toContain("in ~/wt/regent.fix-peek-scroll");
+        yield* tui.press("y");
+        yield* tui.press("Y");
+        yield* tui.press("d");
+        yield* tui.renders("the denial composer", () =>
+          frame().includes("deny fix-peek-scroll because"),
+        );
+        expect(sent).toEqual([]);
+        if (loading) {
+          yield* tui.press("\u001B");
+          yield* tui.renders(
+            "the composer closing",
+            () => !frame().includes("deny fix-peek-scroll because"),
+          );
+          lookup.resolve({ ...APPROVAL, input: { command: "make test", cwd: "/other/project" } });
+          yield* tui.renders("the requested command directory", () =>
+            frame().includes("in /other/project"),
+          );
+          yield* tui.press("Y");
+          yield* tui.renders("the session decision", () => frame().includes("allow session."));
+          expect(sent).toEqual(["approval fix-peek-scroll: allow session"]);
+        } else {
+          yield* tui.press(KEYS.enter);
+          yield* tui.renders("the denial", () => frame().includes("deny (no reason)."));
+          expect(sent).toEqual(["approval fix-peek-scroll: deny (no reason)"]);
+        }
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("answers an approval on y and Y, and denies it with a reason on d", () =>
     Effect.gen(function* () {
       const { tui, sent } = yield* inboxAt(140, 24, "fix-peek-scroll");
@@ -605,6 +658,19 @@ describe("the Inbox's rows", () => {
     expect(readIn("pi-package")).toEqual([["human:other-0", "style-pass"]]);
     expect(readIn(NO_PROJECT)).toEqual([["human:outside-0", "scratch"]]);
     expect(readIn(null)).toHaveLength(3);
+  });
+
+  it("withholds the approval directory in the pane and strip until the call is known", () => {
+    const [row] = rowsOf(INBOX_SAMPLE.attention);
+    const context = { now: NOW, details: noDetails, homeDir: HOME_DIR };
+    for (const lines of [
+      itemStripLines(row!, context, 100),
+      itemPaneLines(row!, context, [], 48),
+    ]) {
+      const shown = text(lines).join("\n");
+      expect(shown).not.toContain("in ~/wt/regent.fix-peek-scroll");
+      expect(shown).toContain("Loading approval");
+    }
   });
 
   it("shows the directory an approval's input names, as Codex's do", () => {

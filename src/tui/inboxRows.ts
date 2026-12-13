@@ -50,7 +50,8 @@ export interface InboxRow {
 export interface InboxDetails {
   /** The user's inbox: unread Messages, and read ones too while `a` shows them. */
   readonly messages: ReadonlyArray<HumanMessageView>;
-  readonly approvals: ReadonlyMap<string, ApprovalView>;
+  /** Absent while loading. A lookup that failed leaves null until the next query. */
+  readonly approvals: ReadonlyMap<string, ApprovalView | null>;
   readonly questions: ReadonlyMap<string, RequestView>;
 }
 
@@ -164,8 +165,14 @@ export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
   return [...forYou, ...problems, ...read];
 };
 
+/** Both views must confirm the pending call, including the Thread that asked. */
+export const matchesApproval = (row: InboxRow, approval: ApprovalView) =>
+  approval.id === row.approvalId &&
+  approval.threadId === row.threadId &&
+  approval.status === "pending";
+
 /** Where an approval runs. Codex can name a command directory outside the Thread. */
-export const approvalDirectory = (row: InboxRow, input: unknown, homeDir?: string) => {
+export const approvalDirectory = (row: InboxRow, { input }: ApprovalView, homeDir?: string) => {
   const cwd =
     typeof input === "object" && input !== null && "cwd" in input && typeof input.cwd === "string"
       ? input.cwd

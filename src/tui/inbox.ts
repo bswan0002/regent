@@ -7,6 +7,7 @@ import {
   type InboxDetails,
   type InboxRow,
   type ItemWhat,
+  matchesApproval,
 } from "./inboxRows.ts";
 export {
   inboxRows,
@@ -28,15 +29,17 @@ const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: bool
   other: { glyph: "!", role: "warn" },
 };
 
-/** The approval's call, once `ApprovalGet` has answered. */
-const approvalOf = (row: InboxRow, details: InboxDetails) =>
-  row.approvalId === null ? undefined : details.approvals.get(row.approvalId);
+/** Only a matching pending call can show a directory or enable the allow shortcuts. */
+export const approvalOf = (row: InboxRow, approvals?: InboxDetails["approvals"]) => {
+  if (row.approvalId === null) return null;
+  const call = approvals?.get(row.approvalId);
+  return call && !matchesApproval(row, call) ? null : call;
+};
 
 /** The item's text: the call, the question, the Message's body, or else the item's summary. */
 const itemText = (row: InboxRow, details: InboxDetails): string => {
-  const approval = approvalOf(row, details);
-  if (approval !== undefined)
-    return `${approval.tool}: ${callDetail(approval.input, approval.title)}`;
+  const approval = approvalOf(row, details.approvals);
+  if (approval) return `${approval.tool}: ${callDetail(approval.input, approval.title)}`;
   if (row.questionId !== null) {
     const question = details.questions.get(row.questionId);
     if (question !== undefined) return question.task;
@@ -218,10 +221,8 @@ const inputLines = (approval: ApprovalView): ReadonlyArray<string> => {
   ];
 };
 
-const whereOf = (row: InboxRow, context: ItemContext) => {
-  const cwd = approvalDirectory(row, approvalOf(row, context.details)?.input, context.homeDir);
-  return cwd === null ? null : `in ${cwd}`;
-};
+const missingCall = (call: null | undefined) =>
+  call === undefined ? seg("Loading approval…", "muted") : seg("Approval unavailable", "warn");
 
 /**
  * The strip's lines for the selected row, under the list below 120 columns: its glyph, name,
@@ -249,11 +250,10 @@ export const itemStripLines = (
     maxLines <= 0 ? [] : wrapLine([seg(" "), ...line], room, { maxLines, indent: [seg(" ")] });
   const text = flat(itemText(row, context.details));
   if (row.what === "approval") {
-    const where = whereOf(row, context);
-    return [
-      first,
-      ...wrap([seg(text), ...(where === null ? [] : [seg(`  ${where}`, "muted")])], 3),
-    ];
+    const approval = approvalOf(row, context.details.approvals);
+    if (!approval) return [first, ...wrap([missingCall(approval)], 3)];
+    const cwd = approvalDirectory(row, approval, context.homeDir);
+    return [first, ...wrap([seg(text), ...(cwd === null ? [] : [seg(`  in ${cwd}`, "muted")])], 3)];
   }
   if (row.item !== null && row.what !== "message" && row.what !== "question") {
     const summary = wrap([seg(text)], 2);
@@ -280,19 +280,19 @@ export const itemPaneLines = (
   const lines: Array<Line> = [];
   switch (row.what) {
     case "approval": {
-      const approval = approvalOf(row, context.details);
-      const where = whereOf(row, context);
+      const approval = approvalOf(row, context.details.approvals);
+      const cwd = approval ? approvalDirectory(row, approval, context.homeDir) : null;
       const served = row.thread?.servedRequest ?? null;
       lines.push(
         ...wrap([glyphSeg(row), seg(` ${row.name} asks to run`, undefined, true)], 2),
         [],
-        ...(approval === undefined
-          ? wrap([seg(flat(row.item?.summary ?? ""))])
+        ...(!approval
+          ? wrap([missingCall(approval)])
           : [
               ...wrap([seg(approval.tool, "accent", true)], 1),
               ...inputLines(approval).flatMap((text) => wrap([seg(flat(text))])),
             ]),
-        ...(where === null ? [] : wrap([seg(where, "muted")], 2)),
+        ...(cwd === null ? [] : wrap([seg(`in ${cwd}`, "muted")], 2)),
         ...(served === null
           ? []
           : [

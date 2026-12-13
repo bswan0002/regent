@@ -6,7 +6,7 @@ import type { Key } from "ink";
 import { isInPlay, isLive, isSettled } from "../fleet/scope.ts";
 import { type ComposePurpose, replyPurpose } from "./composer.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "./fleetModel.ts";
-import { type InboxRow, unreadMessage } from "./inbox.ts";
+import { approvalOf, type InboxDetails, type InboxRow, unreadMessage } from "./inbox.ts";
 import type { ApprovalChoice } from "./inboxSource.ts";
 import type { MenuKey } from "./menu.ts";
 import type { Role } from "./theme.ts";
@@ -133,6 +133,8 @@ export interface FleetActions {
 
 /** What a binding may depend on beside the selected row. */
 export interface BindingContext {
+  /** Allow shortcuts require the selected approval's details. Denial still works without them. */
+  readonly approvals?: InboxDetails["approvals"];
   readonly open?: "chat" | "attach" | "peek";
   /** Every project is shown, not only the TUI's own. */
   readonly everyProject: boolean;
@@ -214,6 +216,9 @@ const isItemOf =
 /** An approval the Daemon named, which `y`, `Y`, and `d` answer. */
 const isApproval = (selected: Selected | undefined): selected is InboxRow =>
   isItemOf("approval")(selected) && selected.approvalId !== null;
+
+const canAllow = (selected: Selected | undefined, context: BindingContext) =>
+  isApproval(selected) && Boolean(approvalOf(selected, context.approvals));
 
 /**
  * An item `r` acts on: a question it answers, a Message it replies to, or any other item about a
@@ -584,7 +589,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     help: { group: "Inbox", keys: "y  Y", text: "allow / for the session" },
     view: "inbox",
     forItem: true,
-    when: isApproval,
+    when: canAllow,
     run: (actions, selected) => {
       if (isApproval(selected))
         actions.answerApproval(selected, { decision: "allow", scope: "once" });
@@ -599,7 +604,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     priority: 1,
     view: "inbox",
     forItem: true,
-    when: isApproval,
+    when: canAllow,
     run: (actions, selected) => {
       if (isApproval(selected)) {
         actions.answerApproval(selected, { decision: "allow", scope: "session" });
