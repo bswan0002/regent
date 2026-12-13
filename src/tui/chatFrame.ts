@@ -122,6 +122,6 @@ export const chatKeys = [
   "Drag      Select visible text",
   "Ctrl+G    Copy via OSC 52",
   "Ctrl+T    Toggle mouse",
-  "Esc       Return to list",
+  "Esc       Back one level",
   "Ctrl+O    Close keys",
 ];

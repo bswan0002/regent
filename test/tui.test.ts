@@ -63,6 +63,7 @@ interface TuiWorld {
 }
 
 interface TuiOptions {
+  readonly now?: () => number;
   readonly chat?: ChatSource;
   readonly wrapInbox?: (inbox: InboxSource) => InboxSource;
   readonly wrapFeed?: (feed: FleetFeed) => FleetFeed;
@@ -130,7 +131,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
             }),
             home: options.home === undefined ? "alpha" : options.home,
             all: options.all ?? false,
-            now: () => OPENED_AT_CLOCK,
+            now: options.now ?? (() => OPENED_AT_CLOCK),
             refreshMs: 0,
             ...(options.openingGraceMs === undefined
               ? {}
@@ -1839,6 +1840,67 @@ describe("built-in Chat", () => {
         expect(proc.answers).toEqual([
           { requestId: "build", answer: { decision: "allow", scope: "once" } },
         ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("Escape dismisses Chat keys before leaving the draft", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+      yield* world.dispatch("thread.create", { project: "alpha", name: "reader" });
+      yield* world.drain();
+      const tui = yield* renderTui(world, { chat: chatFrom(world) });
+      yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the conversation", () => tui.text().includes("Write a message"));
+      yield* tui.press("Unsent");
+      yield* tui.renders("the draft", () => tui.text().includes("Unsent"));
+      yield* tui.press("\u000f");
+      yield* tui.renders("the keys", () => tui.text().includes("Chat keys"));
+      expect(tui.lines().at(-1)).toContain("Esc close");
+      yield* tui.press("\u001b");
+      yield* tui.renders("the keys dismissed", () => !tui.text().includes("Chat keys"));
+      expect(tui.text()).toContain("Unsent");
+      yield* tui.press("\u001b");
+      yield* tui.renders("back to the list", () => !!tui.row("reader"));
+      yield* tui.press("q");
+      yield* waitOutsideDaemon("q quits even immediately after Chat", () =>
+        tui.written().includes(MOUSE_OFF),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Escape repeats after Chat preserve the draft and leave a later Escape free to quit",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        yield* world.dispatch("thread.create", { project: "alpha", name: "reader" });
+        yield* world.drain();
+        let clock = OPENED_AT_CLOCK;
+        const tui = yield* renderTui(world, { chat: chatFrom(world), now: () => clock });
+        yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the conversation", () => tui.text().includes("Write a message"));
+        yield* tui.press("Unsent");
+        yield* tui.renders("the draft", () => tui.text().includes("Unsent"));
+        yield* tui.press("\u001b");
+        yield* tui.renders("the list", () => !!tui.row("reader"));
+        // A second ordinary press, then a held key reporting repeat events.
+        yield* tui.press("\u001b[27u");
+        clock += 2_000;
+        yield* tui.press("\u001b[27;1:2u");
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the reply to the next Enter",
+          () => tui.written().includes(MOUSE_OFF) || tui.text().includes("Unsent"),
+        );
+        expect(tui.written()).not.toContain(MOUSE_OFF);
+        expect(tui.text()).toContain("Unsent");
+        yield* tui.press("\u001b");
+        yield* tui.renders("back to the list", () => !!tui.row("reader"));
+        clock += 2_000;
+        yield* tui.press("\u001b");
+        yield* waitOutsideDaemon("a later Escape quits", () => tui.written().includes(MOUSE_OFF));
       }).pipe(Effect.scoped),
   );
 

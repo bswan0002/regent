@@ -409,7 +409,12 @@ export const Chat = ({
   };
   const onInput = (input: string, key: Key) => {
     if (closed.current) return;
-    if (key.escape) return leaveChat();
+    if (key.escape) {
+      if (!keys && !showingKeys.current) return leaveChat();
+      drag.current = null;
+      select(null);
+      return setKeys(false);
+    }
     if (tiny || !currentViewport(stdout, columns, rows)) return;
     drag.current = null;
     const ctrl = (char: string) => key.ctrl && input === char;
@@ -551,7 +556,7 @@ export const Chat = ({
 
   const moreAbove = selected && lines[start]?.id === selected.key && lines[start]!.offset >= 0;
   const keyHints = keys
-    ? ["^O close", "↑↓ scroll", "Esc back"]
+    ? ["Esc close", "↑↓ scroll"]
     : !mouse
       ? ["^T resume mouse", "Esc back"]
       : highlight || draft.anchor !== draft.cursor

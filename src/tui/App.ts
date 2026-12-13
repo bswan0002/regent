@@ -134,6 +134,10 @@ export type PullRequestScope =
   | { readonly kind: "thread"; readonly thread: FleetThread }
   | { readonly kind: "project"; readonly project: string | null };
 
+// Some terminals send a held Escape as ordinary presses. Let one key return
+// from Chat without its repeats immediately quitting Fleet and losing drafts.
+const ESCAPE_GUARD_MS = 1_000;
+
 export interface AppProps {
   /** The interactive CLI supplies Chat. An embedded Fleet can still provide only Attach. */
   readonly chat?: ChatSource;
@@ -258,6 +262,7 @@ export const App = ({
   const [status, setStatus] = useState<Status | null>(null);
   const [visit, setVisit, visitNow] = useInputState<Visit | null>(null);
   const controls = useRef<ChatControls | null>(null);
+  const guardEscapeUntil = useRef(0);
   const [drafts] = useState(makeDrafts);
   const [openHint, setOpenHint] = useState(() => {
     const settings = chat?.settings();
@@ -611,6 +616,7 @@ export const App = ({
     setVisit(next);
   };
   const closeChat = () => {
+    guardEscapeUntil.current = now() + ESCAPE_GUARD_MS;
     const origin = visitNow.current?.origin;
     if (origin && !items.some((row) => row.key === origin.key)) {
       const same = origin.messageId
@@ -830,13 +836,21 @@ export const App = ({
     drafts.edit(chatField(next.thread.id, next.initial), (draft) => pasteDraft(draft, text));
   };
   useInput((input, key) => {
-    if (key.eventType === "release") return;
+    if (key.eventType === "release" || (key.escape && key.eventType === "repeat")) return;
     if (visit) return controls.current?.onInput(input, key);
     if (visitNow.current) {
       if (key.escape) return closeChat();
       if (!key.ctrl && !key.meta && !key.super && !key.hyper) openingText(input);
       return;
     }
+    if (key.escape && viewNow() === modeNow.current) {
+      const at = now();
+      if (at < guardEscapeUntil.current) {
+        guardEscapeUntil.current = at + ESCAPE_GUARD_MS;
+        return;
+      }
+    }
+    guardEscapeUntil.current = 0;
     setStatus(afterKey);
     // A key may move what is under the pointer, which reports nothing until it moves again.
     setHover(null);
