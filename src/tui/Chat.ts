@@ -15,6 +15,7 @@ import {
   createElement as h,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useImperativeHandle,
   useMemo,
   useRef,
@@ -228,13 +229,15 @@ export const Chat = ({
       ),
     [view.recorded, tail],
   );
-  useEffect(() => {
+  // In the same commit, so that no key acts on a Message that has just left the screen.
+  useLayoutEffect(() => {
     if (outgoing.length) drafts.settle(id, saved, tail?.before?.at ?? -Infinity);
   }, [saved, tail, outgoing, drafts, id]);
   const editsFailed = !selected && draft.text === "";
   const entries = useMemo(() => {
     const rows = conversationRows(view);
-    const failed = outgoing.filter(isFailed);
+    const unsaved = outgoing.filter((message) => !saved.has(message.id));
+    const failed = unsaved.filter(isFailed);
     const last = failed.at(-1);
     const all = failed.length > 1 ? " all " + failed.length : "";
     const author =
@@ -245,8 +248,7 @@ export const Chat = ({
           : "unidentified agent";
     return [
       ...rows,
-      ...outgoing.flatMap((message): TimelineRow[] => {
-        if (saved.has(message.id)) return [];
+      ...unsaved.map((message): TimelineRow => {
         const { at, text } = message;
         const failure = isFailed(message)
           ? [
@@ -259,7 +261,7 @@ export const Chat = ({
             ]
           : undefined;
         const key = "message:" + message.id;
-        return [{ id: key, kind: "message", author, at, text, ...(failure ? { failure } : {}) }];
+        return { id: key, kind: "message", author, at, text, ...(failure ? { failure } : {}) };
       }),
     ];
   }, [view, saved, outgoing, source.speaker, editsFailed]);
