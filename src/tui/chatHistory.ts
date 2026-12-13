@@ -2,8 +2,58 @@
  * bounded view. A slow page for a previous session never splices into a new one. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { emptyConversation, previousPage, receive, toLatest } from "../chat/conversation.ts";
+import type { ChatEvent, LiveEvent } from "../chat/operations.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import type { ChatConnection, ChatSource } from "./chatSource.ts";
+
+const schedulePaint = (paint: () => void) => {
+  // @effect-diagnostics-next-line globalTimers:off -- Local terminal frames, cancelled on leaving Chat.
+  const timer = setTimeout(paint, 40);
+  return () => clearTimeout(timer);
+};
+
+/** As in t3code's ThreadLiveEventCoalescer, an update replaces the whole
+ * unfinished message. Show its beginning immediately. While tokens arrive
+ * faster than we paint, keep at most one later snapshot. Never hold a
+ * withdrawal or the end of the turn behind an earlier draft. */
+export const coalesceStreamingText = (
+  present: (event: ChatEvent) => void,
+  schedule = schedulePaint,
+) => {
+  let waiting: { session: string; id: string; stop: () => void } | undefined;
+  let pending: LiveEvent | undefined;
+  const cancel = () => {
+    waiting?.stop();
+    pending = undefined;
+    waiting = undefined;
+  };
+  const offer = (event: ChatEvent): void => {
+    const last = event.type === "live" ? event.items.at(-1) : undefined;
+    if (
+      event.type === "live" &&
+      last?.status === "streaming" &&
+      !event.items.some((item) => item.kind === "notice")
+    ) {
+      if (waiting?.session === event.session && waiting.id === last.id) {
+        pending = event;
+        return;
+      }
+      cancel();
+      const stop = schedule(() => {
+        const next = pending;
+        pending = undefined;
+        waiting = undefined;
+        if (next) offer(next);
+      });
+      waiting = { session: event.session, id: last.id, stop };
+    } else {
+      if (pending && event.type !== "live") present(pending);
+      cancel();
+    }
+    present(event);
+  };
+  return { offer, cancel };
+};
 
 export const useHistory = (source: ChatSource, thread: FleetThread) => {
   const threadId = thread.id;
@@ -17,14 +67,17 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
   const reading = useRef(false);
   useEffect(() => {
     let active = true;
+    const paints = coalesceStreamingText((event) => {
+      if (event.type === "recorded") setLost(null);
+      setView((current) => receive(current, event, undefined, reading.current));
+    });
     const link = source.follow(
       threadId,
       (event) => {
-        if (!active) return;
-        if (event.type === "recorded") setLost(null);
-        setView((current) => receive(current, event, undefined, reading.current));
+        if (active) paints.offer(event);
       },
       (reason) => {
+        paints.cancel();
         if (active) setLost(reason);
       },
     );
@@ -33,6 +86,7 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
       active = false;
       connection.current = null;
       fetching.current = false;
+      paints.cancel();
       link.stop();
     };
   }, [source, threadId, retry]);

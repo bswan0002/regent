@@ -11,8 +11,10 @@ import type { ReactElement } from "react";
 /** Runs the app full screen until it exits, unmounting it if interrupted first. */
 export const runFullScreen = (app: ReactElement, options: RenderOptions = {}) =>
   Effect.acquireUseRelease(
+    // A ceiling, not a timer. Leave room for immediate keystrokes between the
+    // streaming text updates paced by Chat. An idle screen does no extra work.
     Effect.sync(() =>
-      render(app, { maxFps: 60, incrementalRendering: true, ...options, alternateScreen: true }),
+      render(app, { maxFps: 120, incrementalRendering: true, ...options, alternateScreen: true }),
     ),
     (instance) => Effect.promise(() => instance.waitUntilExit()),
     (instance) => Effect.sync(() => instance.unmount()),
