@@ -25,6 +25,7 @@ import {
 } from "react";
 import { conversationRows } from "../chat/conversation.ts";
 import { deliberatePress } from "./bindings.ts";
+import { ActivityLine, activityOf } from "./chatActivity.ts";
 import { useDecision } from "./chatDecision.ts";
 import { type Drafts, isFailed, useField, useOutgoing } from "./chatDrafts.ts";
 import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
@@ -34,7 +35,7 @@ import {
   chatKeys,
   chatTitle,
   composerRule,
-  hintLine,
+  keyLine,
   oneLine,
   ruleLine,
 } from "./chatFrame.ts";
@@ -86,11 +87,17 @@ interface ChatProps {
   readonly onError: (message: string) => void;
 }
 
-interface Selection {
+/** Where a drag began, with its rows counted from `start`, the conversation's top line then. */
+interface Press {
   readonly from: Point;
-  readonly to: Point;
   readonly start: Anchor;
   readonly session: string | undefined;
+  /** The conversation's rows then. Activity can take one since, or give one back. */
+  readonly height: number;
+}
+
+interface Selection extends Press {
+  readonly to: Point;
 }
 
 const blank: Line = [];
@@ -141,11 +148,11 @@ export const Chat = ({
   const [mouse, setMouse] = useState(true);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [selection, select] = useState<Selection | null>(null);
-  const drag = useRef<"draft" | Point | null>(null);
+  const drag = useRef<"draft" | Press | null>(null);
   const [keys, setKeys, showingKeys] = useInputState(false);
   const [keysTop, setKeysTop] = useState(0);
   const [shiftEnter, setShiftEnter] = useState(false);
-  const [backHovered, setBackHovered] = useState(false);
+  const [hovered, setHovered] = useState<"back" | "help" | null>(null);
   const closed = useRef(false);
   const leaveChat = () => {
     if (closed.current) return;
@@ -184,7 +191,7 @@ export const Chat = ({
   const showEditor = !approval || decision === "deny" || unsentReason;
   const editable = showEditor && !unsentReason && status?.kind !== "busy";
   const offline = !connected || !!history.lost;
-  const title = chatTitle(current, visit.from, width, offline, backHovered);
+  const title = chatTitle(current, visit.from, width, offline, hovered === "back");
   const banner =
     history.lost ??
     (!connected
@@ -215,10 +222,11 @@ export const Chat = ({
           Math.max(0, Math.min(3, rows - 5 - inputHeight - closing)),
         )
       : [];
-  const linesAvailable = Math.max(
-    1,
-    rows - (keys ? 3 : 4 + inputHeight + closing + problemLines.length),
-  );
+  const room = Math.max(1, rows - (keys ? 3 : 4 + inputHeight + closing + problemLines.length));
+  const asked = target.pending.some((item) => item.what === "question");
+  const activity = keys || !thread || offline || room < 2 ? null : activityOf(thread, asked);
+  // Its row comes out of the conversation, so the composer and the pointer's targets stay put.
+  const linesAvailable = room - (activity ? 1 : 0);
   const [timeline] = useState(makeTimeline);
   // The Daemon's own row for a Message takes over from the one shown when it was sent. Older
   // pages can hold it too.
@@ -382,13 +390,14 @@ export const Chat = ({
   ]);
   const session = view.recorded?.session;
   const end = Math.max(0, lines.length - linesAvailable);
+  const held = selection?.session === session ? selection : null;
+  const topOf = ({ start, height }: Press) =>
+    topIndex(lines, Math.min(linesAvailable, height), start);
   const start = keys
     ? Math.min(keysTop, end)
-    : topIndex(
-        lines,
-        linesAvailable,
-        selection?.session === session ? (selection?.start ?? anchor) : anchor,
-      );
+    : held
+      ? topOf(held)
+      : topIndex(lines, linesAvailable, anchor);
   const visible = lines.slice(start, start + linesAvailable);
   const detached = view.until !== undefined;
   const behind: Behind | undefined = detached
@@ -445,11 +454,12 @@ export const Chat = ({
       history.load();
     }
   });
-  useEffect(() => {
+  // In the same commit, so that it never drops a drag that began on the frame it drew.
+  useLayoutEffect(() => {
     drag.current = null;
     select(null);
-  }, [columns, rows, session, selected, target.stale, linesAvailable]);
-  useEffect(() => setBackHovered(false), [columns, rows]);
+  }, [columns, rows, session, selected, target.stale, room]);
+  useEffect(() => setHovered(null), [columns, rows]);
   history.reading.current = (!!anchor && (keys || !!behind)) || !!selection;
   const latest = () => {
     focus(true);
@@ -541,11 +551,12 @@ export const Chat = ({
 
   const content = visible.map((item) => item.line);
   const highlight =
-    selection &&
-    selection.session === session &&
-    lines[start]?.id === selection.start.id &&
-    lines[start]?.offset === selection.start.offset
-      ? selectText(visible, selection.from, selection.to)
+    held && lines[start]?.id === held.start.id && lines[start]?.offset === held.start.offset
+      ? selectText(
+          lines.slice(start, start + Math.max(linesAvailable, held.height)),
+          held.from,
+          held.to,
+        )
       : null;
   const copy = () => {
     const text =
@@ -580,8 +591,15 @@ export const Chat = ({
     select(null);
     drafts.edit(chatField(id, next), (d) => pasteDraft(d, text));
   };
+  const toggleKeys = () => {
+    decide(null);
+    setKeysTop(0);
+    setKeys(!showingKeys.current);
+  };
   const onInput = (input: string, key: Key) => {
     if (closed.current) return;
+    // Only a terminal with the Kitty protocol reports the type of event.
+    if (key.eventType !== undefined) setShiftEnter(true);
     if (key.escape) {
       if (!keys && !showingKeys.current) {
         if (!permission.chosen()) return leaveChat();
@@ -599,14 +617,7 @@ export const Chat = ({
     select(null);
     notify(null);
     confirm(null);
-    if (ctrl("o")) {
-      decide(null);
-      // Only a terminal with the Kitty protocol reports the type of event.
-      setShiftEnter(key.eventType !== undefined);
-      setKeysTop(0);
-      setKeys(!showingKeys.current);
-      return;
-    }
+    if (ctrl("o")) return toggleKeys();
     if (ctrl("r")) {
       decide(null);
       if (active && drafts.retry(source, id)) return latest();
@@ -616,6 +627,7 @@ export const Chat = ({
       return;
     }
     if (ctrl("t")) {
+      setHovered(null);
       setMouse((value) => !value);
       return;
     }
@@ -686,7 +698,7 @@ export const Chat = ({
     if (editable) drafts.edit(field, (d) => editDraft(d, input, key, size, maxRows));
   };
 
-  const editorStart = 3 + linesAvailable;
+  const editorStart = 3 + room;
   const point = ({ column, row }: Motion): Point => ({
     col: Math.max(0, column - padding - 1),
     row: Math.max(0, Math.min(content.length - 1, row - 3)),
@@ -705,36 +717,37 @@ export const Chat = ({
   const dragTo = (pos: Motion) => {
     if (drag.current === "draft") moveCaret(pos, true);
     else if (drag.current) {
-      const from = drag.current;
-      const to = point(pos);
-      const first = anchorAt(lines, start);
-      select(
-        first && (from.col !== to.col || from.row !== to.row)
-          ? { from, to, start: first, session }
-          : null,
-      );
+      const press = drag.current;
+      const { row, col } = point(pos);
+      const to = { row: row + start - topOf(press), col };
+      select(press.from.col !== to.col || press.from.row !== to.row ? { ...press, to } : null);
     }
   };
+  const within = (column: number, span: { readonly start: number; readonly end: number } | null) =>
+    span !== null && column > padding + span.start && column <= padding + span.end;
   const onBack = ({ column, row }: Motion) =>
-    row === 1 && column > padding && column <= padding + title.back;
+    row === 1 && within(column, { start: 0, end: title.back });
   const onJump = ({ column, row }: Motion) =>
-    !keys &&
-    rule.jump !== null &&
-    row === editorStart &&
-    column > padding + rule.jump.start &&
-    column <= padding + rule.jump.end;
+    !keys && row === editorStart && within(column, rule.jump);
+  const onHelp = ({ column, row }: Motion) => row === rows && within(column, foot.help);
   const pointer: MouseHandlers = {
     viewport: { columns, rows },
     onWheel: (direction) => scroll(3 * direction),
-    onMotion: (pos) => setBackHovered(onBack(pos)),
+    onMotion: (pos) => setHovered(onBack(pos) ? "back" : onHelp(pos) ? "help" : null),
     onClick: (pos) => {
       if (closed.current || pos.button !== "left") return;
       drag.current = null;
       select(null);
       if (onBack(pos)) return leaveChat();
       if (onJump(pos)) return latest();
+      if (onHelp(pos)) {
+        notify(null);
+        confirm(null);
+        return toggleKeys();
+      }
       if (pos.row >= 3 && pos.row < 3 + content.length) {
-        drag.current = point(pos);
+        const top = anchorAt(lines, start);
+        drag.current = top && { from: point(pos), start: top, session, height: linesAvailable };
       } else if (
         pos.row > editorStart &&
         pos.row <= editorStart + editor.lines.length &&
@@ -766,22 +779,18 @@ export const Chat = ({
       : highlight || draft.anchor !== draft.cursor
         ? ["^G copy", "^T terminal select"]
         : !target.ready
-          ? [tab, "^O keys"]
+          ? [tab]
           : approval && !decision
-            ? [...(moreAbove ? ["PgUp review"] : []), tab, "^O keys"]
-            : [
-                ...(approval
-                  ? [
-                      decision === "deny" ? "↵ deny" : "↵ confirm",
-                      ...(moreAbove ? ["PgUp review"] : []),
-                      "Esc cancel",
-                    ]
-                  : selected
-                    ? ["↵ answer"]
-                    : []),
-                "^O keys",
-                ...(showEditor && draft.text ? ["^J newline"] : []),
-              ];
+            ? [...(moreAbove ? ["PgUp review"] : []), tab]
+            : approval
+              ? [
+                  decision === "deny" ? "↵ deny" : "↵ confirm",
+                  ...(moreAbove ? ["PgUp review"] : []),
+                  "Esc cancel",
+                ]
+              : selected
+                ? ["↵ answer"]
+                : [];
   // Scrolled back, the composer still says which Question it is about.
   const excerpt =
     questionKey && !visible.some((line) => line.id === questionKey)
@@ -845,9 +854,16 @@ export const Chat = ({
     : target.ready
       ? [approvalLine(width, decision)]
       : [];
-  const body = [...(highlight?.lines ?? content)];
+  const nothingSelected = draft.anchor === draft.cursor && !highlight;
+  const foot = keyLine(width, {
+    hints: keyHints,
+    newline: !keys && mouse && nothingSelected && target.ready && showEditor && draft.text !== "",
+    status: outcome && !keys ? [outcome] : [],
+    help: !keys && mouse ? { hovered: hovered === "help" } : null,
+  });
+  const body = [...(highlight?.lines.slice(0, linesAvailable) ?? content)];
   while (body.length < linesAvailable) body.push(blank);
-  const frame: Line[] = keys
+  const upper: Line[] = keys
     ? [
         title.line,
         ruleLine(
@@ -856,37 +872,45 @@ export const Chat = ({
           "action",
         ),
         ...body,
-        hintLine(width, keyHints),
       ]
-    : [
-        title.line,
-        ruleLine(width, banner, banner && !history.loading ? "warn" : "muted"),
-        ...body,
-        rule.line,
-        ...inputLines,
-        ...(closing ? [ruleLine(width, "", "muted", "muted")] : []),
-        ...problemLines,
-        hintLine(width, keyHints, outcome ? [outcome] : []),
-      ];
-  setCursorPosition(
+    : [title.line, ruleLine(width, banner, banner && !history.loading ? "warn" : "muted"), ...body];
+  const lower: Line[] = [
+    ...(keys
+      ? []
+      : [
+          rule.line,
+          ...inputLines,
+          ...(closing ? [ruleLine(width, "", "muted", "muted")] : []),
+          ...problemLines,
+        ]),
+    foot.line,
+  ];
+  const cursor =
     !tiny && editable && !keys && !highlight
       ? { x: padding + 2 + editor.cursorColumn, y: editorStart + editor.cursorRow }
-      : undefined,
-  );
-  const screen = tiny ? [[seg(columns >= 18 ? "Resize · Esc back" : "Esc back", "muted")]] : frame;
-  return h(
-    Box,
-    { flexDirection: "column", height: rows, width: columns, overflow: "hidden" },
+      : undefined;
+  setCursorPosition(cursor);
+  const text = (part: readonly Line[]) =>
     h(
       Text,
       { wrap: "truncate-end" },
-      screen
+      part
         .map(
           (line) =>
             " ".repeat(tiny ? 0 : padding) +
             (formattedLine(clipLine(line, tiny ? columns : width), plain, theme) || " "),
         )
         .join("\n"),
-    ),
+    );
+  return h(
+    Box,
+    { flexDirection: "column", height: rows, width: columns, overflow: "hidden" },
+    ...(tiny
+      ? [text([[seg(columns >= 18 ? "Resize · Esc back" : "Esc back", "muted")]])]
+      : [
+          text(upper),
+          activity && h(ActivityLine, { activity, width, padding, cursor }),
+          text(lower),
+        ]),
   );
 };

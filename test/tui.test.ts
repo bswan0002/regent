@@ -1798,7 +1798,7 @@ describe("built-in Chat", () => {
         yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
         yield* tui.press(KEYS.enter);
         yield* tui.renders("the newest line", () => tui.text().includes("Stop 32."));
-        expect(tui.lines().at(-1)).toContain("^O keys");
+        expect(tui.lines().at(-1)).toContain("? help");
         yield* tui.press("\u001b[200~East\nWest\u001b[201~");
         yield* tui.renders("the local draft", () => tui.text().includes("West"));
         yield* tui.press("\u001b[5~");
@@ -1813,7 +1813,7 @@ describe("built-in Chat", () => {
           () => tui.text().includes("Chat keys") && tui.text().includes("Send or confirm"),
         );
         yield* tui.press("\u001b[6~");
-        yield* tui.renders("the last shortcut", () => tui.text().includes("Close keys"));
+        yield* tui.renders("the last shortcut", () => tui.text().includes("Open or close"));
         yield* tui.press("\u000f");
         yield* tui.renders(
           "the same draft",

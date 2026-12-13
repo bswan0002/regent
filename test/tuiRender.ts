@@ -19,8 +19,14 @@ import { HOME_DIR, NO_INBOX, NOW } from "./tuiSample.ts";
 /** The selected row's Thread name, after its bar, guides, and glyph. */
 const SELECTED_NAME = /^▌ (?:[├└│] | {2})*[●◐○◌■✓] (\S+)/;
 
+/** A frame of Chat's spinner (#885). */
+export const SPINNER = /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/;
+
 /** How a Rex Program Status report starts (`programStatus.ts`). */
 const PROGRAM_STATUS = "\u001B]7501;";
+
+/** How a copy to the terminal's clipboard starts (OSC 52). */
+const CLIPBOARD = "\u001B]52;c;";
 
 export const KEYS = {
   down: "\u001B[B",
@@ -146,10 +152,15 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
         app.stdout.emit("resize");
       });
     yield* resize(columns, rows);
-    /** Every frame Ink wrote, not a mouse mode or Rex Program Status written beside them. */
+    const writes = () => app.stdout.frames as ReadonlyArray<string>;
+    /** Every frame Ink wrote, not a mouse mode, Rex Program Status or copy written beside them. */
     const frames = () =>
-      (app.stdout.frames as ReadonlyArray<string>).filter(
-        (write) => write !== MOUSE_ON && write !== MOUSE_OFF && !write.startsWith(PROGRAM_STATUS),
+      writes().filter(
+        (write) =>
+          write !== MOUSE_ON &&
+          write !== MOUSE_OFF &&
+          !write.startsWith(PROGRAM_STATUS) &&
+          !write.startsWith(CLIPBOARD),
       );
     /** The last frame, with its styling. */
     const raw = () => frames().at(-1) ?? "";
@@ -170,6 +181,13 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       peeked,
       lines,
       frames,
+      /** The text of each copy to the terminal's clipboard. */
+      copied: () =>
+        writes()
+          .filter((write) => write.startsWith(CLIPBOARD))
+          .map((write) =>
+            Buffer.from(write.slice(CLIPBOARD.length, -1), "base64").toString("utf8"),
+          ),
       raw,
       resize,
       renders,
@@ -186,6 +204,11 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       click: (column: number, row: number, button: "left" | "right" = "left") =>
         Effect.sync(() =>
           app.stdin.write(`\u001B[<${button === "left" ? 0 : 2};${column};${row}M`),
+        ),
+      /** The pointer moving to a 1-based cell with the left button held, then let go there. */
+      drag: (column: number, row: number) =>
+        Effect.sync(() =>
+          app.stdin.write(`\u001B[<32;${column};${row}M\u001B[<0;${column};${row}m`),
         ),
       /** The pointer moving to a 1-based cell, no button held, as any-event tracking reports it. */
       move: (column: number, row: number) =>
