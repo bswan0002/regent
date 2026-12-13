@@ -48,12 +48,37 @@ describe("Chat markdown", () => {
     );
   });
 
+  it("sets a heading apart with space and weight, without copying the added row", () => {
+    const text =
+      "# Report\nIntro\n## Findings\n\n### `a.ts`\n| A | B |\n|---|---|\n| 1 | 2 |\n# End";
+    for (const width of [4, 20, 80]) {
+      const rows = chatMarkdown(text, width);
+      const offsets = rows.map((row) => row.offset);
+      expect(offsets).toEqual([...new Set(offsets)].sort((a, b) => a - b));
+    }
+    const rows = chatMarkdown(text, 80);
+    const at = (title: string) => rows.findIndex(({ line }) => line[0]?.text === title);
+    expect(rows[0]!.line).toEqual([{ text: "Report", bold: true, underline: true }]);
+    expect(rows[at("Findings")]!.line[0]).toMatchObject({ bold: true, underline: true });
+    expect(rows[at("a.ts")]!.line).toEqual([{ text: "a.ts", role: "info", bold: true }]);
+    for (const title of ["Findings", "a.ts", "End"]) {
+      expect(rows[at(title) - 1]!.line).toEqual([]);
+      expect(rows[at(title) - 2]!.line).not.toEqual([]);
+    }
+    expect(rows[at("Findings") - 1]!.decoration).toBe("spacer");
+    const space = (width: number) =>
+      chatMarkdown("Some words that wrap\n# End", width).find((row) => row.decoration)!.offset;
+    expect(space(6)).toBe(space(80));
+    expect(rows[at("a.ts") - 1]!.decoration).toBeUndefined();
+  });
+
   it("keeps code literal and indented through partial and closed fences", () => {
     const start = "```ts\n\tconst x = `*`;\n\n **a**";
     const rows = chatMarkdown(start, 40);
     expect(rows.map(shown)).toEqual(["│ ts", "│     const x = `*`;", "│ ", "│  **a**"]);
     expect(chatMarkdown(start + "\n```\n# End", 40)).toEqual([
       ...rows,
+      expect.objectContaining({ line: [], decoration: "spacer" }),
       expect.objectContaining({ line: [expect.objectContaining({ text: "End", bold: true })] }),
     ]);
     expect(chatMarkdown("~~~\nopen\n~~~", 40).map(shown)).toEqual(["│ open"]);

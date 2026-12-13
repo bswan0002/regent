@@ -4,6 +4,7 @@
  * document and every row keeps an anchor in its source.
  */
 import { cells, type Line, type Seg, seg } from "./line.ts";
+import type { Role } from "./theme.ts";
 
 /** Discard terminal instructions, including unterminated strings in a partial reply. */
 export const safeChatText = (text: string): string =>
@@ -19,11 +20,14 @@ export interface MarkdownRow {
   readonly offset: number;
   /** At a soft wrap, the space removed between this row and the previous one. */
   readonly join?: string;
-  /** Exclude the first segment (gutter) or the entire row (language) when copying. */
-  readonly decoration?: "gutter" | "language";
+  /** Exclude the first segment (gutter) or the entire row (language, spacer) when copying. */
+  readonly decoration?: "gutter" | "language" | "spacer";
   /** Positions of the first of each tab's four spaces in a literal code line. */
   readonly tabs?: ReadonlySet<number>;
 }
+
+/** Prose past this many cells is hard to read. Tables, code and output use the whole pane. */
+const PROSE = 100;
 
 /** Read whole before any delimiter, so a marker in code or a URL stays literal. */
 const markup = new RegExp(
@@ -173,9 +177,11 @@ const wrap = (
     readonly marker?: string;
     readonly kind?: "code" | "language" | "literal";
     readonly tabs?: ReadonlySet<number>;
+    /** How far a path or URL too long for the width may run before it breaks. */
+    readonly wide?: number;
   } = {},
 ) => {
-  const { marker, kind, tabs } = options;
+  const { marker, kind, tabs, wide = width } = options;
   const literal = kind === "literal" || kind === "code";
   let prefix = marker ?? (kind && kind !== "literal" ? "│ " : "");
   const reserve = cells(prefix);
@@ -186,6 +192,7 @@ const wrap = (
   }
   const hanging = marker && prefix ? " ".repeat(reserve) : prefix;
   const room = width - (prefix ? reserve : 0);
+  const limit = wide - (prefix ? reserve : 0);
   let join: string | undefined;
   const emit = (parts: Line) => {
     rows.push({
@@ -217,11 +224,11 @@ const wrap = (
     return count;
   };
   const measure = (word: string) => {
-    if (word.length <= room) return cells(word);
+    if (word.length <= limit) return cells(word);
     let size = 0;
     for (const { segment } of clusters.segment(word)) {
       size += glyph(segment);
-      if (size > room) break;
+      if (size > limit) break;
     }
     return size;
   };
@@ -278,7 +285,7 @@ const wrap = (
       }
       for (const { segment } of clusters.segment(word)) {
         const count = glyph(segment);
-        if (used && used + count > room) {
+        if (used && used + count > limit) {
           flush();
           end();
         }
@@ -300,7 +307,7 @@ interface Source {
 
 const FENCE = /^( *)(`{3,}|~{3,})(.*)$/;
 const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
-const HEADING = /^ {0,3}#{1,6} +(.+)$/;
+const HEADING = /^ {0,3}(#{1,6}) +(.+)$/;
 const QUOTE = /^ {0,3}> ?/;
 const BULLET = /^( *)([-+*]|\d{1,9}[.)]) +(.+)$/;
 
@@ -505,7 +512,14 @@ const table = (lines: readonly Source[], start: number, width: number, rows: Mar
 
 const GUTTER = "│ ";
 
+/** Put a bar before the row. One that already has a gutter keeps it, as a single segment. */
+export const barred = (row: MarkdownRow, bar: string, role: Role): MarkdownRow =>
+  row.decoration === "gutter"
+    ? { ...row, line: [seg(bar + row.line[0]!.text, role), ...row.line.slice(1)] }
+    : { decoration: "gutter", ...row, line: [seg(bar, role), ...row.line] };
+
 const layout = (lines: readonly Source[], width: number, depth = 0): readonly MarkdownRow[] => {
+  const measure = Math.min(width, PROSE);
   const rows: MarkdownRow[] = [];
   let fence: { readonly marker: string; readonly indent: number } | undefined;
   for (let i = 0; i < lines.length; i++) {
@@ -542,18 +556,27 @@ const layout = (lines: readonly Source[], width: number, depth = 0): readonly Ma
       continue;
     }
     if (RULE.test(text)) {
-      rows.push({ line: [seg("─".repeat(Math.min(width, 80)), "muted")], offset: at });
+      rows.push({ line: [seg("─".repeat(measure), "muted")], offset: at });
       continue;
     }
-    const heading = HEADING.exec(text)?.[1]!
-      .trimEnd()
-      .replace(/(?<! ) +#+$/, "");
+    const [, level, title] = HEADING.exec(text) ?? [];
+    const heading = title?.trimEnd().replace(/(?<! ) +#+$/, "");
     if (heading) {
+      const last = rows.at(-1);
+      // Its own anchor, the same at any width, but still after a table row that ends close by.
+      if (last?.line.length)
+        rows.push({
+          line: [],
+          offset: Math.max(at - 0.5, (last.offset + at) / 2),
+          decoration: "spacer",
+        });
+      const style = { bold: true, ...(level!.length < 3 ? { underline: true } : {}) };
       wrap(
         rows,
-        inline(heading).map((part) => ({ ...part, bold: true })),
-        width,
+        inline(heading).map((part) => ({ ...part, ...style })),
+        measure,
         at,
+        { wide: width },
       );
       continue;
     }
@@ -567,15 +590,8 @@ const layout = (lines: readonly Source[], width: number, depth = 0): readonly Ma
       }
       i--;
       const roomy = width >= cells(GUTTER) + 2;
-      for (const row of layout(inside, roomy ? width - cells(GUTTER) : width, depth + 1)) {
-        if (!roomy) rows.push(row);
-        else if (row.decoration === "gutter")
-          rows.push({
-            ...row,
-            line: [seg(GUTTER + row.line[0]!.text, "muted"), ...row.line.slice(1)],
-          });
-        else rows.push({ decoration: "gutter", ...row, line: [seg(GUTTER, "muted"), ...row.line] });
-      }
+      for (const row of layout(inside, roomy ? width - cells(GUTTER) : width, depth + 1))
+        rows.push(roomy ? barred(row, GUTTER, "muted") : row);
       continue;
     }
     const bullet = BULLET.exec(text);
@@ -599,16 +615,17 @@ const layout = (lines: readonly Source[], width: number, depth = 0): readonly Ma
     for (const [n, line] of inlineLines(block.join("\n")).entries()) {
       const offset = lines[first + n]!.at;
       if (marker && n === 0) {
-        wrap(rows, line, width, offset, { marker });
+        wrap(rows, line, measure, offset, { marker, wide: width });
         continue;
       }
       const [start, ...rest] = line;
       const indent = start && !start.role ? start.text.length - start.text.trimStart().length : 0;
-      if (indent && 2 * indent < width)
-        wrap(rows, [{ ...start!, text: start!.text.slice(indent) }, ...rest], width, offset, {
+      if (indent && 2 * indent < measure)
+        wrap(rows, [{ ...start!, text: start!.text.slice(indent) }, ...rest], measure, offset, {
           marker: " ".repeat(indent),
+          wide: width,
         });
-      else wrap(rows, line, width, offset);
+      else wrap(rows, line, measure, offset, { wide: width });
     }
   }
   return rows;
@@ -618,7 +635,7 @@ const layout = (lines: readonly Source[], width: number, depth = 0): readonly Ma
 export const chatMarkdown = (
   text: string,
   width: number,
-  plain: boolean | "literal" = false,
+  plain: boolean | "literal" | "output" = false,
 ): readonly MarkdownRow[] => {
   if (width < 1) return [];
   const clean = safeChatText(text);
@@ -636,7 +653,11 @@ export const chatMarkdown = (
   }
   if (!plain) return layout(lines, width);
   const rows: MarkdownRow[] = [];
+  const measure = plain === true ? Math.min(width, PROSE) : width;
   for (const line of lines)
-    wrap(rows, [seg(line.text)], width, line.at, plain === "literal" ? { kind: "literal" } : {});
+    wrap(rows, [seg(line.text)], measure, line.at, {
+      wide: width,
+      ...(plain === "literal" ? { kind: "literal" } : {}),
+    });
   return rows;
 };

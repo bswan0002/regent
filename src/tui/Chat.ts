@@ -144,8 +144,7 @@ export const Chat = ({
     };
   }, [visit, source, ready, onError]);
 
-  const padding =
-    columns > 100 ? Math.floor((columns - 96) / 2) : columns >= 50 ? 2 : columns >= 14 ? 1 : 0;
+  const padding = columns >= 50 ? 2 : columns >= 14 ? 1 : 0;
   const width = Math.max(1, columns - 2 * padding);
   const size = Math.max(1, width - 2);
   const maxRows = Math.max(1, Math.min(8, Math.floor(rows / 3)));

@@ -201,7 +201,7 @@ describe("a long review in Chat", () => {
       yield* tui.press(KEYS.enter);
       yield* tui.renders("an empty Chat", () => tui.raw().includes("No conversation recorded"));
       const reviewRows = () => {
-        const lines = tui.lines().map((line) => line.trim());
+        const lines = tui.lines().map((line) => line.trim().replace(/^┃ ?/, ""));
         const from = lines.findIndex((line) => line === "Standards review");
         return lines.slice(from, lines.findLastIndex((line) => line.startsWith("│ const raw")) + 1);
       };
@@ -246,5 +246,79 @@ describe("a long review in Chat", () => {
       yield* tui.renders("the table again", () => tui.raw().includes("└─"));
       expect(reviewRows()).toEqual(wide);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "fills a zoomed pane, keeps its place across resizes and reads only what it shows",
+    () =>
+      Effect.gen(function* () {
+        const session = "zoom";
+        const read: string[] = [];
+        const code = "const row = " + "cell + ".repeat(24) + "end;";
+        const report = Array.from({ length: 12 }, (_, i) =>
+          [
+            `## Part ${i}`,
+            `Finding ${i} ` + "explains the cause at length ".repeat(8),
+            "```ts",
+            `/* ${i} */ ${code}`,
+            "```",
+          ].join("\n"),
+        ).join("\n");
+        const chat: ChatSource = {
+          settings: () => ({ open: "chat", click: "chat" }),
+          speaker: "human",
+          prepare: () => {
+            throw new Error("No sends while reading");
+          },
+          read: (ids) => {
+            read.push(...ids);
+            return Promise.resolve();
+          },
+          follow: (_, emit) => {
+            emit({
+              type: "recorded",
+              session,
+              previousSession: false,
+              items: [
+                { id: "reply:old", at: 1, kind: "reply", text: "An older reply", unread: "old" },
+                { id: "ask", at: 2, kind: "message", author: "human", text: "Review it" },
+                { id: "reply:new", at: 3, kind: "reply", text: report, unread: "new" },
+              ],
+            });
+            emit({ type: "native", session, items: [] });
+            return {
+              stop: () => {},
+              receipts: () => Promise.resolve([]),
+              page: () => Promise.resolve([]),
+            };
+          },
+        };
+        const tui = yield* renderTui(200, 40, { chat });
+        yield* tui.emit({ loaded: true, attention: [], threads: [thread("reviewer")] });
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the end of the report", () => tui.raw().includes("/* 11 */"));
+        const line = (text: string) => tui.lines().find((row) => row.includes(text));
+        // The code is on one row, from the pane's left edge.
+        expect(line("/* 11 */")).toBe(`  │ /* 11 */ ${code}`);
+        expect(cells(line("Finding 11")!)).toBeLessThanOrEqual(102);
+        yield* tui.press("\u001B[5~");
+        yield* tui.renders("an earlier part", () => tui.raw().includes("↓"));
+        const reading = tui.lines();
+        const first = reading
+          .slice(2)
+          .join(" ")
+          .match(/Part (\d+)|\/\* (\d+) \*\//)!;
+        for (const width of [60, 24, 120]) {
+          yield* tui.resize(width, 40);
+          yield* tui.renders(`${width} columns`, () => cells(tui.lines()[1]!) <= width);
+          expect(tui.lines().every((row) => cells(row) <= width)).toBe(true);
+          expect(tui.raw()).toContain(first[1] ? `Part ${first[1]}` : `/* ${first[2]} */`);
+        }
+        yield* tui.resize(200, 40);
+        yield* tui.renders("the wide pane again", () => tui.raw().includes(code));
+        expect(tui.lines()).toEqual(reading);
+        yield* tui.renders("a receipt for the report", () => read.includes("new"));
+        expect(read).not.toContain("old");
+      }).pipe(Effect.scoped),
   );
 });

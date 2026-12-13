@@ -89,7 +89,9 @@ Click a Thread or press Enter. You can do the same on an Inbox item that names a
 
 You'll see recent [Messages](../reference/glossary.md#message) and replies, plus what the current harness session has saved. Reading leaves the Thread in its current mode. A running agent can stream text and tool updates. With a separate native TUI, new text may appear only after the harness saves it. Chat flags missing or shortened history. Older sessions show Regent history only.
 
-What agents write is formatted, whether it's a live reply, saved history or a report from another Thread. Tables wrap inside their columns. In a narrow pane, each row becomes a list of labelled values. Your own prompts, code and command output stay as written.
+What agents write is formatted, whether it's a live reply, saved history or a report from another Thread. Your own prompts, code and command output stay as written. A `┃` bar marks what was sent to the Thread, labelled with who sent it. The Thread's own replies have no bar, and its tools are indented. In a very narrow pane, the labels stand alone.
+
+Chat uses the pane's full width. Zoom the pane to give tables, code and command output more room. Paragraphs stop at a readable length. Tables wrap inside their columns, and in a narrow pane each row becomes a list of labelled values. Resizing keeps your place.
 
 | Key                 | In chat                                                         |
 | ------------------- | --------------------------------------------------------------- |

@@ -63,7 +63,7 @@ describe("reading a Chat", () => {
     const shownAs = (row: Partial<ConversationRow>) =>
       makeTimeline()([{ id: "r", at: 1, kind: "assistant", text, ...row }], 60, "agent", true)
         .filter((line) => line.offset >= 0)
-        .map((line) => words(line.line));
+        .map((line) => words(line.line).replace(/^┃ /, ""));
     const formatted = ["Review", "Two findings in Chat.ts"];
     const typed = text.split("\n");
     expect(shownAs({})).toEqual(formatted);
@@ -79,7 +79,7 @@ describe("reading a Chat", () => {
       60,
       "agent",
       true,
-    ).map((line) => words(line.line));
+    ).map((line) => words(line.line).replace(/^┃ /, ""));
     expect(asked).toEqual(expect.arrayContaining([...formatted, "**Yes**"]));
   });
 
@@ -108,6 +108,118 @@ describe("reading a Chat", () => {
     }
     expect(reading(46, 20)[0]).toBe(words(wide[at]!.line));
     expect(reading(46, 25)[0]).toBe(words(wide[at]!.line));
+  });
+
+  it("wraps prose to a readable measure while tables, code and output use the whole pane", () => {
+    const sentence = Array.from({ length: 60 }, (_, i) => "word" + i).join(" ");
+    const path = "/srv/" + "nested/".repeat(17) + "file.ts";
+    const code = "const x = " + "a + ".repeat(38) + "b;";
+    const text = [
+      sentence,
+      "",
+      "- " + sentence,
+      "",
+      "See " + path + " " + sentence,
+      "",
+      "```ts",
+      code,
+      "```",
+      "",
+      "| File | Finding |",
+      "|---|---|",
+      "| a.ts | " + "long finding ".repeat(12).trim() + " |",
+    ].join("\n");
+    const show = (row: Partial<ConversationRow>, width: number) =>
+      makeTimeline()([{ ...answer, text, ...row }], width, "agent", true).map((r) => words(r.line));
+    const wide = show({}, 196);
+    const prose = wide.filter((line) => /word\d/.test(line));
+    expect(prose.every((line) => cells(line) <= 100)).toBe(true);
+    expect(Math.max(...prose.map((line) => cells(line)))).toBeGreaterThan(90);
+    expect(wide).toContain(path);
+    expect(wide).toContain("│ " + code);
+    expect(wide.find((line) => line.includes("a.ts"))).toContain("long finding ".repeat(12).trim());
+    const output = show({ kind: "message", author: "regent", text: sentence }, 196);
+    expect(Math.max(...output.map((line) => cells(line)))).toBeGreaterThan(180);
+    for (const width of [1, 2, 5, 23, 24, 60, 99, 102, 140])
+      expect(show({}, width).every((line) => cells(line) <= width)).toBe(true);
+  });
+
+  it("marks what was sent to the Thread with a bar and a label, without any colour", () => {
+    const rows: ConversationRow[] = [
+      { id: "a", at: 1, kind: "message", author: "human", text: "Please check\n\nboth files" },
+      { id: "b", at: 2, kind: "assistant", text: "Looking." },
+      { id: "c", at: 3, kind: "tool", text: "read", status: "done" },
+      { id: "d", at: 4, kind: "tool", text: "bash", status: "failed" },
+      { id: "e", at: 5, kind: "message", author: "app:spec", text: "> quoted\n\n```\ncode\n```\n" },
+      { id: "f", at: 6, kind: "reply", text: "Done." },
+    ];
+    const lines = makeTimeline()(rows, 40, "worker", true);
+    const shown = lines.map((row) => words(row.line).replace(/  \d\d:\d\d$/, ""));
+    expect(shown).toEqual([
+      "┃ You",
+      "┃ Please check",
+      "┃ ",
+      "┃ both files",
+      "",
+      "worker",
+      "Looking.",
+      "",
+      "  ↳ Tool · read  ✓",
+      "  ↳ Tool · bash  × failed",
+      "",
+      "┃ app:spec",
+      "┃ │ quoted",
+      "┃ ",
+      "┃ │ code",
+      "",
+      "worker  Inbox",
+      "Done.",
+    ]);
+    const sent = lines.filter((row) => row.id === "e" && row.offset >= 0);
+    expect(copy(sent)).toBe("quoted\n\ncode");
+    const tight = makeTimeline()(rows, 16, "worker", true).map((row) => words(row.line));
+    expect(tight.join("\n")).not.toContain("┃");
+    expect(tight).toContain("Please check");
+    expect(tight).toContain("↳ Tool · read  ✓");
+  });
+
+  it("keeps a wrapped prompt's words across widths, with or without its bar", () => {
+    const layout = makeTimeline();
+    const rows: ConversationRow[] = [
+      { id: "ask", at: 1, kind: "message", author: "human", text: prose + "\n" + prose },
+      last,
+    ];
+    const lines = layout(rows, 40, "agent", true);
+    const at = lines.findIndex((row) => words(row.line).includes("station 14"));
+    const top = anchorAt(lines, at);
+    for (const width of [12, 23, 24, 60, 196]) {
+      const other = layout(rows, width, "agent", true);
+      const reading = other[topIndex(other, 5, top)]!;
+      expect(reading.id).toBe("ask");
+      expect(reading.offset).toBeLessThanOrEqual(top!.offset);
+      expect(copy(other.filter((row) => row.id === "ask" && row.offset >= 0))).toBe(
+        prose + "\n" + prose,
+      );
+    }
+    const back = layout(rows, 40, "agent", true);
+    expect(topIndex(back, 5, top)).toBe(at);
+  });
+
+  it("offers a receipt only for rows that show some of the Message", () => {
+    const entry: ConversationRow = {
+      id: "m",
+      at: 1,
+      kind: "message",
+      author: "app:spec",
+      text: "First\n\n```ts\n\nlast\n```",
+      unread: "m",
+    };
+    const rows = makeTimeline()([entry], 40, "agent", true);
+    expect(rows.filter((row) => row.unread).map((row) => words(row.line))).toEqual([
+      "┃ First",
+      "┃ │ ts",
+      "┃ │ last",
+    ]);
   });
 
   it("reuses unchanged Questions and answers but updates their content, headers and receipts", () => {
