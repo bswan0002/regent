@@ -1,0 +1,10 @@
+{
+  "name": "regent-chat-lab-opentui",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@opentui/core": "0.9.17",
+    "web-tree-sitter": "0.25.10"
+  },
+  "packageManager": "pnpm@12.25.1"
+}

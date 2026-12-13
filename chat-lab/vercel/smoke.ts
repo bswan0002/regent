@@ -1,0 +1,63 @@
+import * as NodeAssert from "node:assert/strict";
+import { createTestApp } from "tui";
+import { scenario } from "../scenario.mjs";
+import { renderer } from "./view.ts";
+import { editor } from "./widget.ts";
+
+const model = scenario(() => screen.frame.redraw());
+const screen = createTestApp({ columns: 36, rows: 18, ...renderer(model) });
+try {
+  NodeAssert.ok(screen.find("Fleet"));
+  screen.press("i");
+  screen.press("down");
+  NodeAssert.ok(screen.find("▌ ? live-preview-2"));
+  screen.press("enter");
+  NodeAssert.ok(screen.find("Chat  ·  live-preview-2"));
+  NodeAssert.ok(screen.find("index lookup"));
+  screen.input("\x1b[200~First line\r\n東京👩🏽‍💻\x1b[20");
+  NodeAssert.equal(screen.find("First line"), null);
+  screen.input("1~");
+  NodeAssert.equal(screen.find("▏")?.x, 6);
+  screen.press("backspace");
+  NodeAssert.equal(screen.find("▏")?.x, 4);
+  screen.input("\x1b[13;2u");
+  screen.type("third");
+  NodeAssert.ok(screen.find("third▏"));
+  screen.wheel(4, 4, "up");
+  NodeAssert.ok(screen.find("Reading"));
+  screen.resize(114, 31);
+  NodeAssert.ok(screen.find("114c"));
+  screen.resize(36, 18);
+  NodeAssert.ok(screen.find("36c"));
+  screen.press("pagedown");
+  screen.press("enter");
+  NodeAssert.ok(screen.find("You    First line"));
+  screen.input("\x1b");
+  screen.advance(30);
+  NodeAssert.ok(screen.find("▌ ? live-preview-2"));
+  screen.resize(100, 30);
+  screen.click(8, 4);
+  NodeAssert.ok(screen.find("Chat  ·  web-search-3"));
+  screen.press("escape");
+  screen.press("escape");
+  NodeAssert.ok(screen.find("Fleet"));
+} finally {
+  model.stop();
+}
+
+const nativeWidgets = createTestApp({ columns: 32, rows: 12, ...editor() });
+NodeAssert.equal(nativeWidgets.cell(0, 0).bold, true);
+nativeWidgets.input("\x1b[200~First\r\n東京👩🏽‍💻\x1b[201~");
+NodeAssert.deepEqual(nativeWidgets.frame.cursor, { x: 6, y: 9 });
+nativeWidgets.press("left");
+NodeAssert.deepEqual(nativeWidgets.frame.cursor, { x: 4, y: 9 });
+nativeWidgets.press("backspace");
+NodeAssert.ok(nativeWidgets.find("東👩🏽‍💻"));
+nativeWidgets.click(2, 9);
+NodeAssert.deepEqual(nativeWidgets.frame.cursor, { x: 2, y: 9 });
+nativeWidgets.press("enter");
+NodeAssert.ok(nativeWidgets.find("First"));
+nativeWidgets.resize(6, 12);
+nativeWidgets.input("\x1b[200~abc 東\x1b[201~");
+console.log("Textarea exact-width cursor at", nativeWidgets.frame.cursor, "after abc 東");
+console.log("Scenario, mouse, resize, editor and Markdown probes passed");

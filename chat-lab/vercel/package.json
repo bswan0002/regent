@@ -1,0 +1,13 @@
+{
+  "name": "regent-vercel-tui-lab",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "tui": "0.5.0"
+  },
+  "devDependencies": {
+    "scriptc": "0.5.2"
+  },
+  "packageManager": "pnpm@12.25.1"
+}

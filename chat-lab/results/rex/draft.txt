@@ -1,0 +1,24 @@
+  ‹ Fleet  orchard / atlas                                           pi · idle
+  ────────────────────────────────────────────────────────────────────────────
+  ↳ Tool · test
+  atlas  16:34
+  Route 10000 matches.
+
+  3 stops · 京都 → 名古屋 → 東京
+
+  No missed connections on the evening service.
+
+  You  16:35
+  What's left on the station search?
+
+  atlas  16:35
+  The index is ready. 24 checks passed, including 京都 and café.
+
+  • Keep the station names in their original script.
+  • Normalize only the search key.
+
+  Try src/stations.ts next.
+  Message ────────────────────────────────────────────────────────────────────
+  › Draft for Kyoto
+    京都の café
+  ↵ send  Esc back  ^J newline  ^O keys  PgUp history

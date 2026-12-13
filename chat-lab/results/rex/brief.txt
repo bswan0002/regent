@@ -1,0 +1,24 @@
+  ‹ Fleet  orchard / brief                                     codex · waiting
+  Native history unavailable ─────────────────────────────────────────────────
+  You  16:35
+  Set the default station order.
+
+  brief  16:35
+  I need your choice before I can sort the list.
+
+  Question
+  Should the station list start with the last stop or the closest one?
+
+
+
+
+
+
+
+
+
+
+
+  Answer question ────────────────────────────────────────────────────────────
+  ›  Your answer…
+  ↵ answer  Esc back  Tab next  ^J newline  ^O keys  PgUp history

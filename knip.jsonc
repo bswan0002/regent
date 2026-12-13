@@ -9,30 +9,43 @@
   // by path (src/codex/CodexDriver.ts, src/opencode/OpenCodeDriver.ts). Claude Code loads the
   // plugin's mod by path (plugins/regent/hooks/hooks.json), and `claude plugin test` runs its
   // tests.
-  "entry": [
-    "src/daemon/main.ts!",
-    "src/adapters/claude/main.ts!",
-    "src/adapters/pi/extension.ts!",
-    "src/adapters/codex/main.ts!",
-    "src/adapters/opencode/main.ts!",
-    "test/fixtures/**/*.ts",
-    "plugins/regent/hooks/band.tsx",
-    "plugins/regent/tests/*.test.tsx",
-  ],
-  // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
-  // tsconfig.effect.json names the Effect language-service plugin, which @effect/tsgo bundles.
-  // `claude-code` is the module Claude Code gives a mod, which no package provides.
-  "ignoreDependencies": ["@effect/language-service", "claude-code"],
-  // The docs site's root is docs/user, not the repo root where knip's VitePress plugin looks.
-  // Its theme lives beside that config, so knip's plugin doesn't find it either.
-  "vitepress": {
-    "config": ["docs/user/.vitepress/config.ts"],
-    "entry": ["docs/user/.vitepress/theme/index.ts"],
+  "workspaces": {
+    "chat-lab/pi": { "entry": ["main.mjs", "check.mjs"] },
+    "chat-lab/opentui": { "entry": ["main.mjs", "probe.mjs"] },
+    "chat-lab/vercel": { "entry": ["app.ts", "bridge.ts", "native.ts", "smoke.ts"] },
+    "chat-lab/measure": {
+      "entry": ["imports.mjs", "productbench.mjs", "replay.mjs", "screens.mjs", "soak.mjs"],
+    },
+    ".": {
+      "entry": [
+        "chat-lab/ink/main.mjs",
+        "chat-lab/history/bench.mjs",
+        "chat-lab/demo/{main,tui}.mjs",
+        "src/daemon/main.ts!",
+        "src/adapters/claude/main.ts!",
+        "src/adapters/pi/extension.ts!",
+        "src/adapters/codex/main.ts!",
+        "src/adapters/opencode/main.ts!",
+        "test/fixtures/**/*.ts",
+        "plugins/regent/hooks/band.tsx",
+        "plugins/regent/tests/*.test.tsx",
+      ],
+      // Exports here are kept: t3code exports them, and this file stays a near-verbatim copy.
+      // tsconfig.effect.json names the Effect language-service plugin, which @effect/tsgo bundles.
+      // `claude-code` is the module Claude Code gives a mod, which no package provides.
+      "ignoreDependencies": ["@effect/language-service", "claude-code"],
+      // The docs site's root is docs/user, not the repo root where knip's VitePress plugin looks.
+      // Its theme lives beside that config, so knip's plugin doesn't find it either.
+      "vitepress": {
+        "config": ["docs/user/.vitepress/config.ts"],
+        "entry": ["docs/user/.vitepress/theme/index.ts"],
+      },
+      // The Adapter plugin's hook script runs under the system perl, as Claude Code runs it. Rex is
+      // a system tool regent requires (ADR-0001); the live birth test calls it. Codex is a Harness
+      // the user installs; the Codex delivery evidence live test spawns its app-server.
+      "ignoreBinaries": ["perl", "rex", "codex"],
+    },
   },
-  // The Adapter plugin's hook script runs under the system perl, as Claude Code runs it. Rex is
-  // a system tool regent requires (ADR-0001); the live birth test calls it. Codex is a Harness
-  // the user installs; the Codex delivery evidence live test spawns its app-server.
-  "ignoreBinaries": ["perl", "rex", "codex"],
   "ignoreIssues": {
     "src/sqlite/NodeSqliteClient.ts": ["exports"],
     "src/codex/appServer/errors.ts": ["exports"],

@@ -1,0 +1,8 @@
+{
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@earendil-works/pi-tui": "1.10.0"
+  },
+  "packageManager": "pnpm@12.25.1"
+}

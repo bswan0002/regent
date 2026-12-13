@@ -1,0 +1,4 @@
+allowBuilds:
+  scriptc: false
+minimumReleaseAgeExclude:
+  - tui@0.5.0
