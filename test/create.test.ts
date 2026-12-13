@@ -187,6 +187,64 @@ describe("Create", () => {
       expect(parent.process.prompts[1]).toContain("Two done.");
     }).pipe(Effect.scoped),
   );
+
+  it.effect("takes every override an agent gives, over a role that sets each field", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate({
+        git: true,
+        roles: {
+          advisor: [
+            'description = "Advises."',
+            'harness = "pi"',
+            'model = "openai-codex/gpt-6.3-astra"',
+            'effort = "minimal"',
+            'permission_mode = "manual"',
+            'isolation = "shared"',
+            'layout = "tab"',
+            "attach = true",
+            "reply = []",
+            'instructions = "Advise only."',
+            "",
+          ].join("\n"),
+        },
+      });
+      const parent = yield* piParent(fixture);
+      const created = yield* parent.link.create({
+        task: "Think it through.",
+        role: "advisor",
+        isolation: "isolated",
+        attach: false,
+        overrides: {
+          harness: "claude",
+          model: "claude-opus-5-5",
+          effort: "medium",
+          permission_mode: "plan",
+          layout: "float",
+        },
+      });
+      expect(created.isError, created.text).toBe(false);
+      expect(field(created.text, "attach")).toBeUndefined();
+      const child = yield* fixture.regent.show("advisor-1");
+      expect(child).toMatchObject({
+        role: "advisor",
+        parent: parent.thread.id,
+        harness: "claude",
+        model: "claude-opus-5-5",
+        effort: "medium",
+        permissionMode: "plan",
+        layout: "float",
+        attach: null,
+        workspace: { branch: "advisor-1", state: "ready" },
+      });
+      yield* fixture.world.drain();
+      const process = yield* fixture.world.processOf(fixture.world.claude, child.id);
+      expect(process.spec).toMatchObject({ model: "claude-opus-5-5", effort: "medium" });
+      expect(process.prompts[0]).toContain("Advise only.");
+      expect(process.prompts[0]).toContain("Think it through.");
+      const requestId = field(created.text, "request_id")!;
+      expect((yield* fixture.regent.request(requestId)).recipients).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
 });
 
 describe("the implicit Reply's holds", () => {
@@ -480,65 +538,6 @@ describe("Create refusals", () => {
         }),
       );
       expect(human).toMatchObject({ status: "started" });
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("takes every override an agent gives, over a role that sets each field", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupCreate({
-        git: true,
-        roles: {
-          advisor: [
-            'description = "Advises."',
-            'harness = "pi"',
-            'model = "openai-codex/gpt-6.3-astra"',
-            'effort = "minimal"',
-            'permission_mode = "manual"',
-            'isolation = "shared"',
-            'layout = "tab"',
-            "attach = true",
-            "reply = []",
-            'instructions = "Advise only."',
-            "",
-          ].join("\n"),
-        },
-      });
-      const parent = yield* piParent(fixture);
-      const created = yield* parent.link.create({
-        task: "Think it through.",
-        role: "advisor",
-        isolation: "isolated",
-        attach: false,
-        overrides: {
-          harness: "claude",
-          model: "claude-opus-5-5",
-          effort: "medium",
-          permission_mode: "plan",
-          layout: "float",
-        },
-      });
-      expect(created.isError, created.text).toBe(false);
-      expect(created.text).not.toMatch(/^attach: /m);
-      const child = yield* fixture.regent.show("advisor-1");
-      expect(child).toMatchObject({
-        role: "advisor",
-        parent: parent.thread.id,
-        harness: "claude",
-        model: "claude-opus-5-5",
-        effort: "medium",
-        permissionMode: "plan",
-        layout: "float",
-        attach: null,
-        workspace: { branch: "advisor-1", state: "ready" },
-      });
-      // Headless, with the role's own instructions and `reply = []`.
-      yield* fixture.world.drain();
-      const process = yield* fixture.world.processOf(fixture.world.claude, child.id);
-      expect(process.spec).toMatchObject({ model: "claude-opus-5-5", effort: "medium" });
-      expect(process.prompts[0]).toContain("Advise only.");
-      expect(process.prompts[0]).toContain("Think it through.");
-      const requestId = /^request_id: (.+)$/m.exec(created.text)![1]!;
-      expect((yield* fixture.regent.request(requestId)).recipients).toEqual([]);
     }).pipe(Effect.scoped),
   );
 

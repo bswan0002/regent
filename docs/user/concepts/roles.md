@@ -18,7 +18,7 @@ Each field is optional:
 | `instructions`    | Standing instructions the Thread gets with its first prompt, typed or a [Message](../reference/glossary.md#message)                |
 | `attach`          | Whether a new Thread opens straight in its TUI                                                                                     |
 | `parent`          | Whether an agent becomes its new Thread's parent                                                                                   |
-| `reply`           | Who gets a child's [Reply](../reference/glossary.md#reply) when the create doesn't say                                             |
+| `reply`           | Who gets a child's [Reply](../reference/glossary.md#reply) when the [create](../reference/glossary.md#create) doesn't say          |
 | `[launch]`        | Extra arguments and environment for the harness itself                                                                             |
 | `[hooks]`         | [Hooks](../reference/glossary.md#hook) that run only for Threads started from this role                                            |
 

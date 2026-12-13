@@ -169,7 +169,7 @@ const TARGET_PROPERTIES = {
   overrides: {
     type: "object",
     description:
-      'Role fields to change for this child, whatever its role; one you leave out keeps the role\'s value. Give effort apart from the model, such as {"harness": "claude", "model": "claude-opus-5-5", "effort": "medium"}. With a harness other than the role\'s, give model and effort too, since the role\'s are in its harness\'s words.',
+      'Role fields to change for this child, whatever its role; one you leave out keeps the role\'s value. Give effort apart from the model, such as {"harness": "claude", "model": "claude-opus-5-5", "effort": "medium"}. With a harness other than the role\'s, give model and effort too, since the role\'s are in its harness\'s words; its launch settings still apply.',
     properties: {
       harness: { type: "string" },
       model: { type: "string" },

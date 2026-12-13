@@ -268,7 +268,7 @@ The file name is the role's name. [Write a role](../guides/write-a-role.md) buil
 | `parent`          | `creator`                                                            | The parent of a Thread an agent creates from the role without naming one: `creator`, the agent itself, or `none`. With `none`, stopping or archiving the agent leaves the Thread alone. A Thread you create has no parent either way |
 | `reply`           | `["parent"]`                                                         | Who gets a child's Reply when the create doesn't say: any of `parent`, `creator`, and `human`, or `[]`                                                                                                                               |
 
-The `[launch]` table passes extra settings to the harness:
+The `[launch]` table passes extra settings to the harness. A create that changes the role's harness passes them to the new one as they are, so keep a flag that only one harness takes in a role you don't switch:
 
 | Key    | Default | What it sets                                                                                                                                                                         |
 | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
