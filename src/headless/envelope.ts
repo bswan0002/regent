@@ -165,11 +165,15 @@ const requestNote = (
   const who =
     message.sender === "human"
       ? "the human"
-      : sender === undefined
-        ? `Thread ${message.sender}`
-        : sender.project === recipientProject
-          ? `Thread "${sender.name}"`
-          : threadLabel(sender);
+      : message.sender === UNIDENTIFIED_AGENT
+        ? "an unidentified agent"
+        : isHookSender(message.sender)
+          ? `the human's hook "${hookNameOf(message.sender)}"`
+          : sender === undefined
+            ? `Thread ${message.sender}`
+            : sender.project === recipientProject
+              ? `Thread "${sender.name}"`
+              : threadLabel(sender);
   const back =
     message.sender === "human"
       ? "the human"
