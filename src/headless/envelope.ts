@@ -165,11 +165,15 @@ const requestNote = (
   const who =
     message.sender === "human"
       ? "the human"
-      : sender === undefined
-        ? `Thread ${message.sender}`
-        : sender.project === recipientProject
-          ? `Thread "${sender.name}"`
-          : threadLabel(sender);
+      : message.sender === UNIDENTIFIED_AGENT
+        ? "an unidentified agent"
+        : isHookSender(message.sender)
+          ? `the human's hook "${hookNameOf(message.sender)}"`
+          : sender === undefined
+            ? `Thread ${message.sender}`
+            : sender.project === recipientProject
+              ? `Thread "${sender.name}"`
+              : threadLabel(sender);
   const back =
     message.sender === "human"
       ? "the human"
@@ -232,6 +236,11 @@ export type SenderLabel = Pick<ThreadRow, "project" | "name"> & {
 /** regent wrote it: a continuation, a wait's end (#710), or a quiet notice about its sender (#227). */
 const fromRegent = (message: EnvelopeMessage) =>
   message.sender === "regent" || isWaitSender(message.sender) || isQuiet(message);
+
+/** A single Message without a Request can reach the native transcript verbatim.
+ * Chat uses the same rule to attribute an echo to the actual sender. */
+export const barePrompt = (message: EnvelopeMessage) =>
+  message.sender === "human" || fromRegent(message) || LEADING_COMMAND.test(message.body);
 
 const describeSender = (
   message: EnvelopeMessage,
@@ -305,8 +314,8 @@ const formatMessages = (
         ? `${message.body}\n\n${note}`
         : `${note}\n\n${message.body}`;
     }
-    const sender = describeSender(message, senders, recipientProject);
-    if (sender === undefined || LEADING_COMMAND.test(message.body)) return message.body;
+    if (barePrompt(message)) return message.body;
+    const sender = describeSender(message, senders, recipientProject)!;
     if ("self" in sender) {
       return `[regent: You sent yourself this Message earlier, to read now. It is not from the human.]\n\n${message.body}`;
     }

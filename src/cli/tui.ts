@@ -1,5 +1,5 @@
 /**
- * `regent tui` (#54, #161): the live fleet tree and the Inbox (`src/tui/App.ts`), connected to the daemon only
+ * `regent tui` (#54, #161): the live fleet tree, Inbox and Chat (`src/tui/App.ts`), connected to the daemon only
  * through its socket, scoped to the project of its cwd as the other commands are. With `--json` it
  * prints the scope's part of the `fleet` stream's first snapshot instead, as every command
  * supports `--json`.
@@ -12,11 +12,11 @@ import * as Stream from "effect/Stream";
 import { layoutNamesIn, makeRexLayout } from "../attach/Layout.ts";
 import { hostRexSearch, rexCommand } from "../attach/rexInstall.ts";
 import * as DaemonClient from "../client/DaemonClient.ts";
+import type { Speaker } from "../client/Verbs.ts";
 import { defaultConfigDir } from "../config/Config.ts";
 import * as HostProcess from "../HostProcess.ts";
 import { entryFile } from "../regentFiles.ts";
 import { Fleet, ThreadList } from "../threads/operations.ts";
-import { tuiDaemonCalls } from "../tui/daemonCalls.ts";
 import { connectionFeed, daemonLink } from "../tui/feed.ts";
 import { projectWhere, scopeFleet } from "../fleet/scope.ts";
 import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
@@ -63,8 +63,29 @@ const homeProject = (
  * would otherwise load at startup, `--version` included (#266).
  */
 const loadApp = () =>
-  Promise.all([import("react"), import("../tui/App.ts"), import("../tui/screen.ts")]).then(
-    ([{ createElement }, { App }, { runFullScreen }]) => ({ createElement, App, runFullScreen }),
+  Promise.all([
+    import("react"),
+    import("../tui/App.ts"),
+    import("../tui/screen.ts"),
+    import("../tui/daemonCalls.ts"),
+    import("../tui/chatLifecycle.ts"),
+    import("../tui/chatSource.ts"),
+  ]).then(
+    ([
+      { createElement },
+      { App },
+      { runFullScreen },
+      { tuiDaemonCalls },
+      { makeChatLifecycle },
+      { makeChatSource },
+    ]) => ({
+      makeChatSource,
+      makeChatLifecycle,
+      createElement,
+      App,
+      runFullScreen,
+      tuiDaemonCalls,
+    }),
   );
 
 /** The app's clock, for ages: React renders outside any Effect runtime. */
@@ -93,11 +114,11 @@ export const tuiCommand = Command.make("tui", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Show a live tree of the project's Threads, children under their parent, with the Requests they serve and the open attention count. A narrow pane gets one line per Thread. Enter or a click opens a Thread through its layout, and once its TUI opens, the Messages it sent you are read; a click on a project collapses it, v opens peek floating over this Rex tab, or through peek_layout, and p switches between this project and every project. A Thread that owns an isolated workspace shows its branch's pull request after its name, on GitHub or a GitHub Enterprise host, as its state's glyph and #N, which a terminal such as Rex opens on Cmd-click; the detail pane lists its repo, state, and URL. A badge updates when a Thread in the workspace ends a turn, often while the pull request is open and active, less often once it is quiet or closed, never once it is merged, and at once on R, which refreshes every workspace in view, this project's or every project's. Settled Threads fold into one line under their parent, or a settled group at the bottom of their project. s settles the selected Thread and moves to the next one in play; u unsettles it. The detail pane lists the selected Thread's pending waits, and c cancels the oldest, as regent cancel does. n selects the next Thread that needs you, and N the previous. A right click on a Thread, or m, opens its menu: Open, Open in a named layout, Peek, Settle or Unsettle, Refresh pull requests on the owner of an isolated workspace, and Archive. X archives the selected Thread; Archive asks on the status line first, and y archives. i or Tab switches to the Inbox: every open attention item, approvals, questions, and Messages sent you first, then problems. There y allows an approval, Y allows it for the session, and d denies it with an optional reason; r answers a question, replies to a Message, or messages the item's Thread, from a line you type in; x marks a Message read; b resets a spent Wake budget; o opens the item's Thread, v peeks at it, and a shows the Messages you have read. If the daemon goes away, the tree stays, dimmed, while it tries again; r tries at once. Besides opening, settling, unsettling, and archiving a Thread, cancelling a wait, and refreshing pull requests, it changes only what you answer in the Inbox and the Messages an open reads; it stops a Thread only by archiving it, once you answer y, and never sends a Message you didn't type.",
+    "Show the live tree of Threads, their Requests and open attention items. Select a Thread in the tree or Inbox and press Enter or click to chat here. PgUp loads earlier history, Ctrl J adds a line, Enter sends, Ctrl O shows the keys and Esc returns. Chat marks the Messages you see read. It leaves the harness running where it is. Configure open and click in [tui]. C always opens Chat, o attaches or focuses the native TUI and v peeks in Rex. Once the native TUI opens, all the Messages that Thread sent you are read. Right-click a Thread or press m for its menu, including named layouts. Click a project to fold it. Press p to switch between this project and all projects, n or N for the next or previous Thread that needs you, s to settle, u to unsettle, or c to cancel the oldest wait. X archives after confirmation. A Thread that owns an isolated workspace shows its branch's pull request. Cmd-click the number in a terminal such as Rex to open it. R refreshes every pull request in view. Press i or Tab for the Inbox, with approvals, questions and Messages first, then problems. There y allows, Y allows for the session, d denies with an optional reason, r answers or replies, x marks a Message read, a shows read Messages and b resets a spent Wake budget. If the daemon goes away, the tree stays dimmed while the TUI reconnects. Press r to retry or ? for help.",
   ),
   Command.withHandler(({ project, all, ascii, json }) =>
     Effect.gen(function* () {
-      // Enter attaches and s settles as whoever runs it: the user, or an agent (ADR-0020). A hook
+      // Actions speak as whoever runs the TUI: the user, or an agent (ADR-0020). A hook
       // has no terminal to run it in.
       const { env, cwd, paths } = yield* CliHost;
       const identity = shellIdentity(env);
@@ -136,15 +157,37 @@ export const tuiCommand = Command.make("tui", {
         regent: regentCommand(env, paths.stateDir),
         configDir: defaultConfigDir(env),
       });
+      const {
+        createElement,
+        App,
+        runFullScreen,
+        tuiDaemonCalls,
+        makeChatLifecycle,
+        makeChatSource,
+      } = yield* Effect.promise(loadApp);
+      const lifecycle = makeChatLifecycle(block, env);
+      const speaker: Speaker =
+        identity.kind === "agent"
+          ? identity.speaker
+          : identity.kind === "unidentified"
+            ? { kind: "human", unidentifiedAgent: true }
+            : { kind: "human" };
+      const chat = makeChatSource({
+        current: link.current,
+        connect: DaemonClient.connect(paths.socket, cliConnectOptions(env)),
+        configDir: defaultConfigDir(env),
+        lifecycle,
+        speaker,
+      });
       const { attach, archive, settle, unsettle, cancelWait, refreshPullRequests, inbox } =
         tuiDaemonCalls({
           current: link.current,
           origin: block,
-          ...(identity.kind === "agent" ? { speaker: identity.speaker } : {}),
+          speaker,
         });
-      const { createElement, App, runFullScreen } = yield* Effect.promise(loadApp);
       yield* runFullScreen(
         createElement(App, {
+          chat,
           feed: yield* connectionFeed(link),
           attach,
           archive,
@@ -161,7 +204,7 @@ export const tuiCommand = Command.make("tui", {
           now: wallClock,
           glyphs: ascii ? "ascii" : "nerd",
         }),
-      );
+      ).pipe(Effect.ensuring(Effect.promise(() => lifecycle.drain())));
     }).pipe(Effect.scoped),
   ),
 );

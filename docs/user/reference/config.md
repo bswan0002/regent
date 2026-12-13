@@ -15,26 +15,70 @@ A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-ou
 
 ## `config.toml`
 
-| Key                                | Default | What it sets                                                                                                                                            |
-| ---------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `wake_budget`                      | `20`    | How many times other Threads' Messages can wake a Thread before you next speak to it                                                                    |
-| `headless_idle_timeout_seconds`    | `120`   | How long a [headless](glossary.md#headless) Thread's [harness](glossary.md#harness) process stays running after a turn. `0` stops it when the turn ends |
-| `max_child_depth`                  | `4`     | How many levels of children can sit below a Thread with no [parent](glossary.md#parent)                                                                 |
-| `max_live_children`                | `8`     | How many children that aren't [settled](glossary.md#settled) or archived one Thread can have                                                            |
-| `question_attention_after_seconds` | `600`   | How long a [question](glossary.md#question) waits for an answer before it becomes an [attention item](glossary.md#attention-item)                       |
-| `request_attention_after_seconds`  | `1800`  | How long a Request stays open before it becomes an attention item, if the Thread serving it is idle                                                     |
-| `turn_silent_after_seconds`        | `300`   | How long a turn Regent runs can go without a sign of its harness working before it becomes an attention item                                            |
-| `turn_silent_tool_after_seconds`   | `1800`  | The same, while a tool runs                                                                                                                             |
-| `resume_after_usage_limit`         | `true`  | Whether a Thread cut off by its account's usage limit continues by itself once the limit resets                                                         |
-| `usage_limit_fallback_seconds`     | `1800`  | How long an account waits at its usage limit when its harness gives no reset time. It grows if the limit holds                                          |
-| `peek_layout`                      | a float | The command that places [peek](glossary.md#peek) when you press `v` in `regent tui`. See [peek](#peek)                                                  |
-| `[layouts]`                        | none    | Named layouts, which `regent attach --layout` and a role's `layout` name. See [Named layouts](#named-layouts)                                           |
+| Key                                | Default                  | What it sets                                                                                                                                            |
+| ---------------------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wake_budget`                      | `20`                     | How many times other Threads' Messages can wake a Thread before you next speak to it                                                                    |
+| `headless_idle_timeout_seconds`    | `120`                    | How long a [headless](glossary.md#headless) Thread's [harness](glossary.md#harness) process stays running after a turn. `0` stops it when the turn ends |
+| `max_child_depth`                  | `4`                      | How many levels of children can sit below a Thread with no [parent](glossary.md#parent)                                                                 |
+| `max_live_children`                | `8`                      | How many children that aren't [settled](glossary.md#settled) or archived one Thread can have                                                            |
+| `question_attention_after_seconds` | `600`                    | How long a [question](glossary.md#question) waits for an answer before it becomes an [attention item](glossary.md#attention-item)                       |
+| `request_attention_after_seconds`  | `1800`                   | How long a Request stays open before it becomes an attention item, if the Thread serving it is idle                                                     |
+| `turn_silent_after_seconds`        | `300`                    | How long a turn Regent runs can go without a sign of its harness working before it becomes an attention item                                            |
+| `turn_silent_tool_after_seconds`   | `1800`                   | The same, while a tool runs                                                                                                                             |
+| `resume_after_usage_limit`         | `true`                   | Whether a Thread cut off by its account's usage limit continues by itself once the limit resets                                                         |
+| `usage_limit_fallback_seconds`     | `1800`                   | How long an account waits at its usage limit when its harness gives no reset time. It grows if the limit holds                                          |
+| `peek_layout`                      | a float                  | The command that places [peek](glossary.md#peek) when you press `v` in `regent tui`. See [peek](#peek)                                                  |
+| `[tui]`                            | [chat](glossary.md#chat) | How Enter and clicks open a Thread, and commands to run when chat opens and closes. See [TUI](#tui)                                                     |
+| `[layouts]`                        | none                     | Named layouts, which `regent attach --layout` and a role's `layout` name. See [Named layouts](#named-layouts)                                           |
 
 The two child limits apply to what agents create only. What you create isn't limited.
 
 ```toml
 wake_budget = 10
 ```
+
+### `[tui]` {#tui}
+
+`open` sets what Enter does on a Thread or its inbox item. Choose `"chat"` (the default), `"attach"` for its native TUI, or `"peek"` for a read-only view. `click` follows `open` unless you set it separately. It also accepts `"select"` to move the selection without opening anything.
+
+```toml
+[tui]
+open = "chat"
+click = "select"
+```
+
+If you edit `config.toml` while the TUI is open and the file becomes invalid, Enter and clicks open chat with a warning. Both chat commands stay off until you fix the file.
+
+#### Run a command on entering or leaving chat
+
+`chat_enter` and `chat_leave` are optional local commands. Each takes an executable script path or a list of a program and its arguments. Relative script paths start in the config directory. Only your own TUI runs these commands. They're skipped in an agent's shell.
+
+Each command receives one line of JSON on standard input. For example, entering from a Rex pane might send this line.
+
+```json
+{
+  "version": 1,
+  "event": "enter",
+  "origin": { "block": "block:7" },
+  "project": { "name": "demo" },
+  "thread": { "id": "thread-123", "name": "editor" },
+  "state": null
+}
+```
+
+Outside Rex, `origin` is `null`. A Thread outside a project gets `project: null`. On exit, `event` is `"leave"`. Its `state` is what that visit's successful enter command printed, trimmed, or `null` if empty. Nothing is saved to disk.
+
+Commands run in order while you chat. Keep them short. Each gets two seconds and up to 4 KiB per output stream. A failure leaves chat usable. If commands pile up, the TUI skips new pairs and tells you. A forced exit can prevent cleanup.
+
+For example, to zoom a Rex pane and undo just that visit's zoom, save this script as `~/.config/regent/chat-zoom.sh` and make it executable. It uses `jq` and leaves an existing zoom alone.
+
+```toml
+[tui]
+chat_enter = "chat-zoom.sh"
+chat_leave = "chat-zoom.sh"
+```
+
+<<< @/examples/rex/chat-zoom.sh{sh}
 
 ### `[hooks]`
 

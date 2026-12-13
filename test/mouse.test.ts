@@ -100,6 +100,22 @@ describe("mouseParser", () => {
   });
 });
 
+describe("Chat mouse reports", () => {
+  it("distinguishes a drag from hover, handles wheels and ignores split pasted reports", () => {
+    const parse = mouseParser(true);
+    expect(parse.push("\x1b[<32;5;7M\x1b[<0;5;7m\x1b[<64;5;7M\x1b[<65;5;7M\x1b[20")).toEqual([
+      { kind: "drag", column: 5, row: 7 },
+      { kind: "release", column: 5, row: 7 },
+      { kind: "wheel", direction: -1, column: 5, row: 7 },
+      { kind: "wheel", direction: 1, column: 5, row: 7 },
+    ]);
+    expect(parse.push("0~\x1b[<0;1;1M\x1b[<64;1;1M\x1b[201")).toEqual([]);
+    expect(parse.push("~\x1b[<0;1;1M")).toEqual([
+      { kind: "press", button: "left", row: 1, column: 1 },
+    ]);
+  });
+});
+
 describe("mouse reporting", () => {
   it("turns on any-event tracking beside presses, and off again with them", () => {
     expect(MOUSE_ON).toBe(`${ESC}[?1000h${ESC}[?1003h${ESC}[?1006h`);

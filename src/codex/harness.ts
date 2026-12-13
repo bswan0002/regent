@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import type { AppServerFactory } from "./CodexDriver.ts";
 import { configDirAccount } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
+import { historyReader } from "../harness/history.ts";
 import { codexChecks } from "./doctor.ts";
 import { buildAttachArgs, CODEX_ROLE_LAUNCH } from "./launch.ts";
 
@@ -25,6 +26,9 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
       import("./CodexDriver.ts").then((module) => module.makeCodexDriver({ command })),
     // The app-server's own events report every turn, the user's from an attached TUI included.
     turnLedger: "driver",
+    history: historyReader((spec, before) =>
+      import("./history.ts").then((module) => module.readHistory(spec, before)),
+    ),
     // An attached TUI is a client of the app-server the driver drives (ADR-0012).
     attach: {
       style: "shared",
@@ -32,7 +36,7 @@ export const makeCodexHarness = (options: CodexHarnessOptions = {}): HarnessDefi
       newSessionRef: undefined,
       command: (spec) => ({ command, args: buildAttachArgs(spec) }),
     },
-    // regent reads no Codex rollout: the TUI shares the process, whose events say it all.
+    // The shared process reports every turn. No separate recovery probe.
     transcript: undefined,
     // Codex's queue and turns, by the id regent gives each prompt (#416). Loaded on demand, as
     // the driver is: the reader runs an app-server.

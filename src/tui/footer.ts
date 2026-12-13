@@ -54,6 +54,15 @@ export const fitHints = (hints: ReadonlyArray<Hint>, width: number): Line => {
     if (kept.every((hint) => hint.priority <= 1)) break;
     kept = withoutLowest(kept);
   }
+  // Keep the Chat destination and the way back legible even in a narrow sidebar.
+  if (kept.some((hint) => hint.key === "⏎" && hint.label === "chat")) {
+    while (kept.length > 0) {
+      const compact = hintSegs(kept, "short");
+      if (cells(compact) <= room) return justify(compact, width);
+      kept = withoutLowest(kept);
+    }
+    return justify([seg("⏎", "accent", true), seg(" chat", "muted")], width);
+  }
   // Past the spec's ladder: drop keys too rather than cut one, lowest priority first.
   while (kept.length > 0 && cells(hintSegs(kept, "keys")) > room) kept = withoutLowest(kept);
   return justify(hintSegs(kept, "keys"), width);

@@ -94,6 +94,7 @@ export interface FakeProcess {
   readonly result: (options: {
     readonly outcome: TurnOutcome;
     readonly finalText?: string;
+    readonly finalItemId?: string;
     readonly promptRefs?: ReadonlyArray<string>;
     readonly failure?: TurnFailure;
   }) => Effect.Effect<void>;
@@ -103,6 +104,7 @@ export interface FakeProcess {
   pendingWork: boolean;
   /** As pi with a prompt an extension consumes: a prompt starts no turn (`handled`). */
   handlesPrompts: boolean;
+  readonly delta: (textId: string, text: string) => Effect.Effect<void>;
   readonly activity: (
     activity: Extract<DriverEvent, { readonly type: "activity" }>["activity"],
   ) => Effect.Effect<void>;
@@ -399,14 +401,16 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             byHuman: true,
           }),
           tui: [],
-          result: ({ outcome, finalText, promptRefs, failure }) =>
+          result: ({ outcome, finalText, finalItemId, promptRefs, failure }) =>
             emit({
               type: "turn-ended",
               outcome,
               finalText,
+              ...(finalItemId === undefined ? {} : { finalItemId }),
               promptRefs: promptRefs ?? [],
               ...(failure === undefined ? {} : { failure }),
             }),
+          delta: (textId, text) => emit({ type: "text-delta", textId, text }),
           activity: (activity) => emit({ type: "activity", activity }),
           changeSession: (ref) => emit({ type: "session-changed", sessionRef: ref }),
           reportModel: (model) => emit({ type: "model-reported", model }),

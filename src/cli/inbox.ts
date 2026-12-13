@@ -2,7 +2,7 @@
  * `regent inbox`: everything that needs the user, as the TUI's Inbox lists it. It is the one place
  * to check: it replaced `regent attention` (#774).
  *
- * It lists the TUI's Inbox rows (`../tui/inbox.ts`), so the two never disagree, and then marks the
+ * It lists the TUI's Inbox rows (`../tui/inboxRows.ts`), so the two never disagree, and then marks the
  * Messages it showed as read with one command, as the other CLI commands do (#1, "daemon socket
  * protocol"). Reading resolves those Messages' attention items. With `--all` it adds read Messages
  * and resolved items, which the TUI leaves out.
@@ -20,7 +20,7 @@ import {
   HumanInboxRead,
   type HumanMessageView,
 } from "../attention/operations.ts";
-import { GROUP_TITLES, type InboxGroup, inboxRows, noDetails } from "../tui/inbox.ts";
+import { GROUP_TITLES, type InboxGroup, inboxRows, noDetails } from "../tui/inboxRows.ts";
 import { jsonFlag, localTime, printJson } from "./output.ts";
 import { CliHost, daemonClient } from "./CliHost.ts";
 import { cliConnectOptions } from "./shellIdentity.ts";

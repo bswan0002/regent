@@ -2,6 +2,7 @@
 import * as Effect from "effect/Effect";
 import { normalizeDirectory } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
+import { historyReader } from "../harness/history.ts";
 import { lastEntry, transcriptTip } from "../headless/transcriptTip.ts";
 import { piChecks } from "./doctor.ts";
 import { DriverError } from "../headless/Driver.ts";
@@ -35,6 +36,9 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
     loadDriver: () => import("./PiDriver.ts").then((module) => module.makePiDriver()),
     // RPC events report every turn.
     turnLedger: "driver",
+    history: historyReader((spec, before) =>
+      import("./history.ts").then((module) => module.readHistory(spec, before)),
+    ),
     attach: {
       style: "handoff",
       // `--session` on a file that does not exist starts a new session there (#215).

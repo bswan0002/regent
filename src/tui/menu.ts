@@ -15,6 +15,7 @@ import { cells, padCells, seg, TextLine } from "./line.ts";
 
 /** What a menu item does to its Thread. */
 export type MenuAction =
+  | { readonly kind: "chat" }
   | { readonly kind: "open" }
   | { readonly kind: "open-in"; readonly layout: string }
   | { readonly kind: "peek" }
@@ -39,11 +40,14 @@ const OPEN_IN = "Open in";
 export const menuItems = (
   thread: FleetThread,
   layouts: ReadonlyArray<string>,
+  chat = false,
 ): ReadonlyArray<MenuItem> => {
-  if (!isLive(thread)) return [{ label: "Peek", action: { kind: "peek" } }];
+  const conversation: MenuItem[] = chat ? [{ label: "Chat", action: { kind: "chat" } }] : [];
+  if (!isLive(thread)) return [...conversation, { label: "Peek", action: { kind: "peek" } }];
   const attached = thread.mode === "attached";
   return [
-    { label: attached ? "Focus" : "Open", action: { kind: "open" } },
+    ...conversation,
+    { label: attached ? "Focus" : chat ? "Attach" : "Open", action: { kind: "open" } },
     ...(attached || layouts.length === 0
       ? []
       : [

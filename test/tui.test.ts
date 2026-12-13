@@ -12,9 +12,12 @@ import { render } from "ink-testing-library";
 import { createElement } from "react";
 import { AttachCancel, ThreadAttach } from "../src/attach/operations.ts";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
-import { App } from "../src/tui/App.ts";
+import { makeChatSource, type ChatSource } from "../src/tui/chatSource.ts";
+import { connect } from "./harness.ts";
+import { App, type FleetFeed, type FeedListener } from "../src/tui/App.ts";
 import { tuiDaemonCalls } from "../src/tui/daemonCalls.ts";
 import { connectionFeed } from "../src/tui/feed.ts";
+import type { InboxSource } from "../src/tui/inboxSource.ts";
 import { cells } from "../src/tui/line.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
 import { peekFromTui } from "../src/tui/peek.ts";
@@ -23,6 +26,7 @@ import type { FakeLayout } from "./fakeLayout.ts";
 import { layoutNamesIn } from "../src/attach/Layout.ts";
 import { field, piTurn, setupCreate, single, createdThread } from "./createFixture.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
+import { socketProxy } from "./socketProxy.ts";
 import { makeWorld } from "./world.ts";
 
 const KEYS = { down: "\u001B[B", up: "\u001B[A", left: "\u001B[D", right: "\u001B[C", enter: "\r" };
@@ -59,6 +63,10 @@ interface TuiWorld {
 }
 
 interface TuiOptions {
+  readonly now?: () => number;
+  readonly chat?: ChatSource;
+  readonly wrapInbox?: (inbox: InboxSource) => InboxSource;
+  readonly wrapFeed?: (feed: FleetFeed) => FleetFeed;
   /** The TUI's own project (`--project`, or the cwd's); null outside any. */
   readonly home?: string | null;
   /** `--all`. */
@@ -110,8 +118,10 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       Effect.sync(() =>
         render(
           createElement(App, {
-            feed,
+            feed: options.wrapFeed?.(feed) ?? feed,
             ...calls,
+            inbox: options.wrapInbox?.(calls.inbox) ?? calls.inbox,
+            ...(options.chat ? { chat: options.chat } : {}),
             layouts: () => layoutNamesIn(world.configDir),
             peek: peekFromTui({
               rex: rex.layout,
@@ -121,7 +131,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
             }),
             home: options.home === undefined ? "alpha" : options.home,
             all: options.all ?? false,
-            now: () => OPENED_AT_CLOCK,
+            now: options.now ?? (() => OPENED_AT_CLOCK),
             refreshMs: 0,
             ...(options.openingGraceMs === undefined
               ? {}
@@ -131,6 +141,15 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       ),
       (app) => Effect.sync(() => app.unmount()),
     );
+    // Ink flushes a confirmation by writing an empty chunk and awaiting its
+    // callback. ink-testing-library records that as a frame and drops the callback.
+    const write = app.stdout.write;
+    let flushes = 0;
+    app.stdout.write = (chunk, flushed?: () => void) => {
+      if (chunk) write(chunk);
+      else if (flushed) flushes++;
+      flushed?.();
+    };
     const resize = (columns: number, rows = options.rows ?? 30) =>
       Effect.sync(() => {
         Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
@@ -195,6 +214,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       rex,
       attaches,
       written,
+      flushes: () => flushes,
       frame,
       lines,
       footer,
@@ -1307,8 +1327,14 @@ describe("regent tui", () => {
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
       expect(tui.frame()).toContain("⏎ open  v peek");
       yield* drain();
-      for (const key of ["x", "d", "y", "n", "m", "r", "\u007F", "\t"]) yield* tui.press(key);
-      // Input is read in order, so once `a` shows, the keys before it were read too.
+      for (const key of ["x", "d", "y", "n", "m", "r", "\u007F"]) yield* tui.press(key);
+      yield* tui.renders("the context menu", () => tui.text().includes("│ Archive…"));
+      yield* tui.press("\u001B");
+      yield* tui.renders("the menu closed", () => !tui.text().includes("│ Archive…"));
+      yield* tui.press("\t");
+      yield* tui.renders("the empty Inbox", () => tui.text().includes("Nothing needs you."));
+      // Tab returns to the Fleet before the next key, even within one terminal read.
+      yield* tui.press("\t");
       yield* tui.press("a");
       yield* tui.renders("archived Threads shown", () => tui.frame().includes("+archived"));
       expect(tui.attaches).toEqual([]);
@@ -1686,5 +1712,765 @@ describe("regent tui", () => {
       expect(tui.text()).not.toContain("gh pr checks 12");
       expect((yield* world.regent.show(a.id)).waits?.map((wait) => wait.id)).toEqual([second]);
     }).pipe(Effect.scoped),
+  );
+});
+
+const chatFrom = (world: Effect.Success<ReturnType<typeof makeWorld>>) =>
+  makeChatSource({
+    configDir: world.configDir,
+    current: () => world.client,
+    connect: connect(world.socketPath),
+    speaker: { kind: "human" },
+  });
+
+describe("built-in Chat", () => {
+  it.effect(
+    "retries both links and restores a real selection if the visited Thread disappears",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        yield* world.dispatch("thread.create", { project: "alpha", name: "first" });
+        const second = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "second" }),
+        );
+        yield* world.drain();
+        let listener!: FeedListener;
+        const tui = yield* renderTui(world, {
+          chat: chatFrom(world),
+          wrapFeed: (feed) => ({
+            follow: (archived, next) => {
+              listener = next;
+              return {
+                ...feed.follow(archived, next),
+                retry: () => next.onEvent({ type: "update", threads: [], removed: [second.id] }),
+              };
+            },
+          }),
+        });
+        yield* tui.renders("the second row", () => !!tui.row("second"));
+        yield* tui.press(KEYS.down + KEYS.enter);
+        yield* tui.renders("the second Chat", () => tui.text().includes("Write a message"));
+        listener.onLost({ reason: "lost", retryIn: 30 });
+        yield* tui.renders("the lost Fleet", () => tui.text().includes("Fleet disconnected"));
+        yield* tui.press("\u0012");
+        yield* tui.renders("the missing Thread", () =>
+          tui.text().includes("Thread no longer in Fleet"),
+        );
+        yield* tui.press("\u001b");
+        yield* tui.renders("the surviving row", () => !!tui.row("first"));
+        expect(tui.row("first")?.startsWith("▌")).toBe(true);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "scrolls shortcuts separately and returns to the same text and draft in a sidebar",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "reader" }),
+        );
+        const body = Array.from({ length: 32 }, (_, i) => "Stop " + (i + 1) + ".").join("\n");
+        yield* world.wake(world.pi, thread.id, body);
+        const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 34, rows: 16 });
+        yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the newest line", () => tui.text().includes("Stop 32."));
+        expect(tui.lines().at(-1)).toContain("^O keys");
+        yield* tui.press("\u001b[200~East\nWest\u001b[201~");
+        yield* tui.renders("the local draft", () => tui.text().includes("West"));
+        yield* tui.press("\u001b[5~");
+        yield* tui.renders(
+          "a previous page",
+          () => tui.text().includes("↓") && !tui.text().includes("Stop 32."),
+        );
+        const reading = tui.lines().slice(2, 9);
+        yield* tui.press("\u000f");
+        yield* tui.renders(
+          "the beginning of the shortcuts",
+          () => tui.text().includes("Chat keys") && tui.text().includes("Send or confirm"),
+        );
+        yield* tui.press("\u001b[6~");
+        yield* tui.renders("the last shortcut", () => tui.text().includes("Close keys"));
+        yield* tui.press("\u000f");
+        yield* tui.renders(
+          "the same draft",
+          () => tui.text().includes("West") && !tui.text().includes("Chat keys"),
+        );
+        expect(tui.lines().slice(2, 9)).toEqual(reading);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "reviews and confirms the Codex command in its requested directory, even outside the Thread",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({
+          projects: { alpha: '[defaults]\nharness = "codex"\nmodel = "gpt-6-luna"\n' },
+        });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "builder" }),
+        );
+        const proc = yield* world.wake(world.codex, thread.id);
+        yield* proc.startTurn;
+        yield* proc.requestApproval({
+          requestId: "build",
+          tool: "command",
+          input: { command: "make test", cwd: "/other/project" },
+          title: "Codex wants to run: make test",
+        });
+        yield* proc.handled;
+        yield* world.drain();
+        const tui = yield* renderTui(world, { chat: chatFrom(world) });
+        yield* tui.renders("the pending command", () => tui.footer().includes("i inbox 1"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the command input", () => tui.text().includes("Review command"));
+        expect(tui.text()).toContain('"cwd": "/other/project"');
+        const directories = () =>
+          tui
+            .lines()
+            .map((line) => line.trim())
+            .filter((line) => line.startsWith("In  "));
+        expect(directories()).toEqual(["In  /other/project"]);
+        const before = tui.flushes();
+        yield* tui.press("y");
+        yield* tui.renders(
+          "the flushed confirmation",
+          () => tui.text().includes("Allow once?") && tui.flushes() > before,
+        );
+        expect(directories()).toEqual(["In  /other/project"]);
+        for (const [width, height] of [
+          [80, 12],
+          [140, 10],
+          [28, 11],
+        ] as const) {
+          yield* tui.resize(width, height);
+          yield* tui.renders("the resized confirmation", () => tui.lines().length === height);
+          expect(tui.text()).toContain("make test");
+          expect(directories()).toEqual(["In  /other/project"]);
+          expect(tui.text()).toContain("Allow once?  n cancel");
+          expect(tui.text()).toContain("↵ confirm");
+        }
+        yield* tui.resize(28, 7);
+        yield* tui.renders("the smallest confirmation", () => tui.lines().length === 7);
+        expect(tui.text()).toContain('"cwd": "/other/project"');
+        expect(tui.text()).toContain("PgUp review");
+        yield* tui.press("\u001B[5~");
+        yield* tui.renders("the command above its directory", () =>
+          tui.text().includes("make test"),
+        );
+        expect(tui.text()).toContain("Allow once?  n cancel");
+        expect(tui.text()).toContain("↵ confirm");
+        yield* world.drain();
+        expect(proc.answers).toEqual([]);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the command decision", () => tui.text().includes("Allowed once"));
+        yield* world.drain();
+        expect(proc.answers).toEqual([
+          { requestId: "build", answer: { decision: "allow", scope: "once" } },
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("Escape dismisses Chat keys before leaving the draft", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+      yield* world.dispatch("thread.create", { project: "alpha", name: "reader" });
+      yield* world.drain();
+      const tui = yield* renderTui(world, { chat: chatFrom(world) });
+      yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the conversation", () => tui.text().includes("Write a message"));
+      yield* tui.press("Unsent");
+      yield* tui.renders("the draft", () => tui.text().includes("Unsent"));
+      yield* tui.press("\u000f");
+      yield* tui.renders("the keys", () => tui.text().includes("Chat keys"));
+      expect(tui.lines().at(-1)).toContain("Esc close");
+      yield* tui.press("\u001b");
+      yield* tui.renders("the keys dismissed", () => !tui.text().includes("Chat keys"));
+      expect(tui.text()).toContain("Unsent");
+      yield* tui.press("\u001b");
+      yield* tui.renders("back to the list", () => !!tui.row("reader"));
+      yield* tui.press("q");
+      yield* waitOutsideDaemon("q quits even immediately after Chat", () =>
+        tui.written().includes(MOUSE_OFF),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "Escape repeats after Chat preserve the draft and leave a later Escape free to quit",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        yield* world.dispatch("thread.create", { project: "alpha", name: "reader" });
+        yield* world.drain();
+        let clock = OPENED_AT_CLOCK;
+        const tui = yield* renderTui(world, { chat: chatFrom(world), now: () => clock });
+        yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the conversation", () => tui.text().includes("Write a message"));
+        yield* tui.press("Unsent");
+        yield* tui.renders("the draft", () => tui.text().includes("Unsent"));
+        yield* tui.press("\u001b");
+        yield* tui.renders("the list", () => !!tui.row("reader"));
+        // A second ordinary press, then a held key reporting repeat events.
+        yield* tui.press("\u001b[27u");
+        clock += 2_000;
+        yield* tui.press("\u001b[27;1:2u");
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the reply to the next Enter",
+          () => tui.written().includes(MOUSE_OFF) || tui.text().includes("Unsent"),
+        );
+        expect(tui.written()).not.toContain(MOUSE_OFF);
+        expect(tui.text()).toContain("Unsent");
+        yield* tui.press("\u001b");
+        yield* tui.renders("back to the list", () => !!tui.row("reader"));
+        clock += 2_000;
+        yield* tui.press("\u001b");
+        yield* waitOutsideDaemon("a later Escape quits", () => tui.written().includes(MOUSE_OFF));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["Enter", "click", "C"])(
+    "opens Chat safely with %s when config.toml is invalid",
+    (key) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        yield* world.dispatch("thread.create", { project: "alpha", name: "reader" });
+        yield* world.drain();
+        const path = NodePath.join(world.configDir, "config.toml");
+        const visits: string[] = [];
+        const tui = yield* renderTui(world, {
+          chat: {
+            ...chatFrom(world),
+            lifecycle: {
+              enter: () => {
+                visits.push("enter");
+                return () => visits.push("leave");
+              },
+              drain: async () => {},
+            },
+          },
+        });
+        yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
+        // The Fleet keeps serving its last good settings across an invalid edit.
+        NodeFS.writeFileSync(
+          path,
+          'wake_budget = 0\n[tui]\nopen = "attach"\nclick = "peek"\nchat_enter = "skip"\nchat_leave = "skip"\n',
+        );
+        yield* key === "click"
+          ? tui.click(tui.rowOf("reader"))
+          : tui.press(key === "Enter" ? KEYS.enter : key);
+        yield* tui.renders("the config warning", () => tui.text().includes("config.toml"));
+        expect(tui.text()).toContain("‹ Fleet");
+        expect(tui.text()).toContain("using defaults");
+        yield* tui.press("Unsent");
+        yield* tui.renders("the draft", () => tui.text().includes("Unsent"));
+        yield* tui.press("\u001b");
+        yield* tui.renders("the original list", () => !!tui.row("reader"));
+        expect(visits).toEqual([]);
+        expect(tui.attaches).toEqual([]);
+        expect(tui.rex.peeks).toEqual([]);
+
+        // A broken lifecycle entry also invalidates the pair.
+        NodeFS.writeFileSync(path, '[tui]\nchat_enter = []\nchat_leave = "skip"\n');
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the draft and warning",
+          () => tui.text().includes("Unsent") && tui.text().includes("config.toml"),
+        );
+        yield* tui.press("\u001b");
+        yield* tui.renders("back to the list", () => !!tui.row("reader"));
+        expect(visits).toEqual([]);
+
+        NodeFS.writeFileSync(path, '[tui]\nchat_enter = "on"\nchat_leave = "off"\n');
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the draft without a warning",
+          () => tui.text().includes("Unsent") && !tui.text().includes("config.toml"),
+        );
+        yield* tui.press("\u001b");
+        yield* waitOutsideDaemon(
+          "Chat runs the corrected pair of commands",
+          () => visits.length === 2,
+        );
+        expect(visits).toEqual(["enter", "leave"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the entire tool name readable on a narrow approval", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({
+        projects: { alpha: '[defaults]\nharness = "claude"\nmodel = "model-a"\n' },
+      });
+      const thread = createdThread(
+        yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+      );
+      const proc = yield* world.wake(world.claude, thread.id);
+      const tool = "mcp__payment_gateway__production__execute";
+      yield* proc.requestApproval({ requestId: "one", tool, input: { amount: 2 } });
+      yield* proc.handled;
+      yield* world.drain();
+      const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 30, rows: 21 });
+      yield* tui.renders("the selected Thread", () => !!tui.row("ours"));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the full approval request", () => tui.text().includes("amount"));
+      expect(tui.text().replace(/\s/g, "")).toContain(tool);
+      yield* tui.resize(28, 11);
+      yield* tui.renders("the narrow approval", () => tui.lines().length === 11);
+      expect(tui.text()).toContain("PgUp review");
+      expect(tui.text()).toContain("d deny");
+      yield* tui.press("Y");
+      yield* tui.renders("the narrow confirmation", () => tui.text().includes("Allow"));
+      expect(tui.text()).toContain("n cancel");
+      yield* tui.press("n");
+      yield* tui.renders("the restored choices", () => tui.text().includes("y once"));
+      yield* tui.press("\u001b[121;1:2u");
+      yield* tui.press("\r");
+      yield* tui.press("\u001b");
+      yield* tui.renders("the same Thread", () => !!tui.row("ours"));
+      yield* world.drain();
+      expect(proc.answers).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("blocks sending a partial draft after an oversized paste", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+      yield* world.dispatch("thread.create", { project: "alpha", name: "first" });
+      yield* world.drain();
+      const tui = yield* renderTui(world, { chat: chatFrom(world) });
+      yield* tui.renders("the Thread", () => !!tui.row("first"));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the Chat", () => tui.text().includes("Write a message"));
+      yield* tui.press("prefix");
+      yield* tui.press("\u001b[200~" + "x".repeat(66_000) + "\u001b[201~");
+      yield* tui.renders("the warning", () => tui.text().includes("Edit skipped"));
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the blocked send", () => tui.text().includes("Edit before sending"));
+      yield* world.drain();
+      expect(world.pi.prompts).toEqual([]);
+      expect(tui.text()).toContain("prefix");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "recovers a turn completed across a lost Chat socket exactly once and keeps the draft",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "worker" }),
+        );
+        const proc = yield* world.wake(world.pi, thread.id, "Start");
+        yield* proc.startTurn;
+        yield* proc.delta("part", "Report");
+        yield* proc.handled;
+        yield* world.drain();
+        const proxy = yield* socketProxy(world.socketPath);
+        const source = makeChatSource({
+          configDir: world.configDir,
+          current: () => world.client,
+          connect: connect(proxy.path),
+          speaker: { kind: "human" },
+        });
+        const tui = yield* renderTui(world, { chat: source });
+        yield* tui.renders("the worker", () => !!tui.row("worker"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the initial draft response", () => tui.text().includes("Report"));
+        yield* tui.press("Hold my draft");
+        yield* tui.renders("the unsent draft", () => tui.text().includes("Hold my draft"));
+        proxy.cutAtNext({ forward: false });
+        yield* proc.delta("part", " finished");
+        yield* proc.handled;
+        yield* world.drain();
+        yield* tui.renders("the disconnected view", () => tui.text().includes("Disconnected"));
+        yield* proc.activity({ kind: "text", text: "Report finished", textId: "part" });
+        yield* proc.endTurn("completed", "Report finished");
+        yield* proc.handled;
+        yield* world.drain();
+        proxy.release();
+        yield* tui.renders(
+          "the recovered final",
+          () => tui.text().includes("Report finished") && !tui.text().includes("Disconnected"),
+        );
+        expect(tui.text().match(/Report/g)).toHaveLength(1);
+        expect(tui.text()).toContain("Hold my draft");
+        expect(world.pi.processes).toHaveLength(1);
+        expect(proc.prompts).toHaveLength(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("acts on the new selection and keeps a paste delivered with the opening key", () =>
+    Effect.gen(function* () {
+      const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+      for (const name of ["first", "second"])
+        yield* world.dispatch("thread.create", { project: "alpha", name });
+      yield* world.drain();
+      const tui = yield* renderTui(world, { chat: chatFrom(world) });
+      yield* tui.renders("the second row", () => !!tui.row("second"));
+      yield* tui.press(KEYS.down + KEYS.enter + "\u001b[200~Note two\u001b[201~");
+      yield* tui.renders(
+        "the second conversation",
+        () => tui.text().includes("second") && tui.text().includes("› Note two"),
+      );
+      yield* tui.press("\u001b[<0;4;1M\u001b[<0;4;1m\r");
+      yield* tui.renders(
+        "the second selected row",
+        () => tui.row("second")?.startsWith("▌") === true,
+      );
+      yield* world.drain();
+      expect(world.pi.prompts).toEqual([]);
+      yield* tui.press("m");
+      yield* tui.renders(
+        "the Chat menu item",
+        () => tui.text().includes("Chat") && tui.text().includes("Attach"),
+      );
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the unsent draft", () => tui.text().includes("› Note two"));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "never confirms a hidden, cancelled, switched or closed approval in a burst of keys",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({
+          projects: { alpha: '[defaults]\nharness = "claude"\nmodel = "model-a"\n' },
+        });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+        );
+        const process = yield* world.wake(world.claude, thread.id);
+        yield* process.requestApproval({
+          requestId: "one",
+          tool: "Write",
+          input: { file_path: "file.ts" },
+        });
+        yield* process.handled;
+        yield* world.drain();
+        const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 42, rows: 24 });
+        yield* tui.renders("the waiting approval", () => tui.footer().includes("i inbox 1"));
+        yield* tui.press(KEYS.enter);
+        const review = () =>
+          tui.renders(
+            "the approval options",
+            () => tui.text().includes("file.ts") && tui.text().includes("y once"),
+          );
+        const choose = () =>
+          Effect.gen(function* () {
+            yield* review();
+            yield* tui.press("Y");
+            yield* tui.renders("a session choice", () =>
+              tui.text().includes("Allow for this session?"),
+            );
+          });
+        yield* choose();
+        yield* tui.resize(7, 4);
+        yield* tui.renders(
+          "only the back hint",
+          () => tui.text().includes("Esc") && !tui.text().includes("file.ts"),
+        );
+        yield* tui.press(KEYS.enter);
+        yield* tui.press("Y");
+        yield* tui.press(KEYS.enter);
+        yield* tui.resize(42, 24);
+        yield* choose();
+        yield* tui.press("n\u001b[13u");
+        yield* choose();
+        yield* tui.press("\t\u001b[13u");
+        yield* tui.renders("ordinary Message composer", () =>
+          tui.text().includes("Tab for approval"),
+        );
+        yield* tui.press("\t");
+        yield* choose();
+        yield* tui.press("\u001b[<0;4;1M\u001b[<0;4;1m\r");
+        yield* tui.renders("the original selection", () => !!tui.row("ours"));
+        yield* world.drain();
+        expect(process.answers).toEqual([]);
+        expect(process.prompts).toHaveLength(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "opens a scrolled Fleet selection in place, preserves a multiline draft and resizes before the next click",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        for (let i = 0; i < 12; i++) {
+          yield* world.dispatch("thread.create", {
+            project: "alpha",
+            name: "reader-" + String(i).padStart(2, "0"),
+          });
+        }
+        yield* world.drain();
+        const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 38, rows: 10 });
+        yield* tui.renders("a labeled Chat key", () => tui.footer().includes("⏎ chat"));
+        yield* tui.press("G");
+        yield* tui.renders(
+          "the end of the fleet",
+          () => tui.row("reader-11")?.startsWith("▌") === true,
+        );
+        const before = tui.lines().slice(2, -2);
+        // Send input at the first opportunity after Ink writes a new view.
+        // A reader can click or paste before React runs passive effects.
+        const afterFrame = (matches: () => boolean, input: () => string) => {
+          const normal = tui.app.stdout.write;
+          tui.app.stdout.write = (...params) => {
+            normal(...params);
+            if (!matches()) return;
+            tui.app.stdout.write = normal;
+            const keys = input();
+            queueMicrotask(() => tui.app.stdin.write(keys));
+          };
+        };
+        afterFrame(
+          () => !!tui.lines()[0]?.includes("‹ Fleet  reader-11"),
+          () => "\u001b[200~Check café\n東京駅\u001b[201~",
+        );
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("an empty conversation", () =>
+          tui.text().includes("No conversation recorded"),
+        );
+        expect(tui.attaches).toEqual([]);
+        expect(world.pi.processes).toHaveLength(0);
+        yield* tui.renders("two draft lines", () => tui.text().includes("東京駅"));
+        yield* tui.press(KEYS.left);
+        yield* tui.press("の");
+        yield* tui.renders("a wide insertion", () => tui.text().includes("東京の駅"));
+        yield* tui.resize(114, 33);
+        yield* tui.renders(
+          "the expanded title",
+          () => tui.lines()[0]?.includes("alpha / reader-11") === true,
+        );
+        yield* tui.resize(38, 10);
+        yield* tui.renders("ten narrow lines", () => tui.lines().length === 10);
+        expect(tui.written()).not.toContain(MOUSE_OFF);
+        yield* tui.press("\u0014");
+        yield* tui.renders("the native selection hint", () => tui.text().includes("resume mouse"));
+        expect(tui.written().lastIndexOf(MOUSE_OFF)).toBeGreaterThan(
+          tui.written().lastIndexOf(MOUSE_ON),
+        );
+        yield* tui.press("\u001b");
+        yield* tui.renders(
+          "the original scroll",
+          () => tui.row("reader-11")?.startsWith("▌") === true,
+        );
+        expect(tui.lines().slice(2, -2)).toEqual(before);
+        expect(tui.written().lastIndexOf(MOUSE_ON)).toBeGreaterThan(
+          tui.written().lastIndexOf(MOUSE_OFF),
+        );
+        yield* tui.click(tui.rowOf("reader-10"));
+        yield* tui.renders(
+          "the different conversation",
+          () => tui.lines()[0]?.includes("‹ Fleet  reader-10") === true,
+        );
+        expect(tui.text()).not.toContain("東京");
+        afterFrame(
+          () => tui.row("reader-10")?.startsWith("▌") === true,
+          () => {
+            const at = tui.rowOf("reader-11");
+            return `\u001b[<0;3;${at}M\u001b[<0;3;${at}m`;
+          },
+        );
+        yield* tui.click(1);
+        yield* tui.renders("the saved draft", () => tui.text().includes("東京の駅"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("a send result", () => tui.text().includes("Sent"));
+        yield* world.drain();
+        expect(world.pi.prompts).toHaveLength(1);
+        expect(world.pi.prompts[0]).toContain("Check café\n東京の駅");
+        expect(tui.attaches).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "opens the selected Inbox Question and answers it as a Question even when it disappears on success",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        const ours = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+        );
+        const process = yield* world.wake(world.pi, ours.id);
+        const link = yield* world.linkOf(process);
+        yield* process.startTurn;
+        yield* link.ask({ question: "Which station?" });
+        yield* process.endTurn("completed", "I asked.");
+        yield* process.handled;
+        yield* world.drain();
+        const pending = Promise.withResolvers<void>();
+        let hold = false;
+        yield* Effect.addFinalizer(() => Effect.sync(() => pending.resolve()));
+        const tui = yield* renderTui(world, {
+          chat: chatFrom(world),
+          columns: 42,
+          rows: 23,
+          wrapInbox: (inbox) => ({
+            ...inbox,
+            question: async (id) => {
+              const question = await inbox.question(id);
+              if (hold) await pending.promise;
+              return question;
+            },
+          }),
+        });
+        yield* tui.renders("one waiting item", () => tui.footer().includes("i inbox 1"));
+        yield* tui.press("i");
+        yield* tui.renders("the Question", () => tui.text().includes("Which station?"));
+        yield* tui.click(tui.screenRow((line) => line.includes("ours") && line.includes("▌")));
+        yield* tui.renders(
+          "the Question in Chat",
+          () => tui.text().includes("‹ Inbox") && tui.text().includes("Which station?"),
+        );
+        // A repeated lookup can lose the race with typing and submitting an answer.
+        hold = true;
+        yield* tui.press("\t\u001b[200~A separate draft\u001b[201~");
+        yield* tui.renders(
+          "a paste for the Message",
+          () =>
+            tui.text().includes("Tab for question") && tui.text().includes("› A separate draft"),
+        );
+        yield* tui.press("\t\u001b[13u");
+        yield* tui.renders("the still unanswered Question", () =>
+          tui.text().includes("Your answer…"),
+        );
+        expect(process.prompts).toHaveLength(1);
+        yield* tui.press("Central");
+        yield* tui.renders("typed answer", () => tui.text().includes("› Central"));
+        expect(tui.text()).toContain("Which station?");
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the linked answer",
+          () =>
+            tui.text().includes("Question · ours") &&
+            tui.text().includes("You  Answer") &&
+            tui.text().includes("A separate draft"),
+        );
+        yield* world.drain();
+        expect(process.prompts).toHaveLength(2);
+        pending.resolve();
+        expect(tui.text()).toContain("Message draft");
+        expect(tui.text()).toContain("A separate draft");
+        expect(process.prompts[1]).toMatch(/The answer follows\.\]\n\nCentral$/);
+        expect(yield* world.regent.attention()).toEqual([]);
+        yield* tui.press("\u001b");
+        yield* tui.renders("the remaining Inbox", () => tui.text().includes("Nothing needs you."));
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "reviews the actual approval, ignores pasted decisions and never retargets an expired reply",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({
+          projects: { alpha: '[defaults]\nharness = "claude"\nmodel = "model-a"\n' },
+        });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "ours" }),
+        );
+        const process = yield* world.wake(world.claude, thread.id);
+        const ask = (requestId: string) =>
+          Effect.gen(function* () {
+            yield* process.requestApproval({
+              requestId,
+              tool: "Write",
+              input: { file_path: requestId + ".ts" },
+            });
+            yield* process.handled;
+            yield* world.drain();
+          });
+        yield* ask("one");
+        const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 40, rows: 24 });
+        yield* tui.renders("the approval in Fleet", () => tui.footer().includes("i inbox 1"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the actual input",
+          () => tui.text().includes("one.ts") && tui.text().includes("Review Write"),
+        );
+        yield* tui.press("\u001b[200~Y\r\u001b[<0;3;1M\u001b[201~");
+        yield* tui.press("y");
+        yield* tui.renders("a confirmation", () => tui.text().includes("Allow once?"));
+        yield* world.drain();
+        expect(process.answers).toEqual([]);
+        yield* tui.click(tui.screenRow((line) => line.includes("one.ts")));
+        yield* process.withdrawApproval("one");
+        yield* process.handled;
+        yield* world.drain();
+        yield* ask("two");
+        yield* tui.renders("a stale approval", () => tui.text().includes("no longer open"));
+        expect(tui.text()).not.toMatch(/y once|Allow once|d deny/);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("a stale action refused", () => tui.text().includes("Cannot send here"));
+        yield* world.drain();
+        expect(process.answers).toEqual([]);
+        expect(process.prompts).toHaveLength(1);
+        yield* tui.press("\t");
+        yield* tui.renders("the message target", () => tui.text().includes("Tab for approval"));
+        yield* tui.press("\t");
+        yield* tui.renders("the new call", () => tui.text().includes("two.ts"));
+        yield* tui.press("d");
+        yield* tui.renders("the denial editor", () => tui.text().includes("optional reason"));
+        yield* tui.press("Use a test.");
+        yield* tui.renders("a denial reason", () => tui.text().includes("Use a test."));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the real decision", () => tui.text().includes("Write · denied"));
+        yield* world.drain();
+        expect(process.answers).toEqual([
+          { requestId: "two", answer: { decision: "deny", reason: "Use a test." } },
+        ]);
+        expect(process.prompts).toHaveLength(1);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "preserves the Inbox selection, marks only visible human correspondence and lets click select without opening",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        for (const name of ["first", "other"]) {
+          const thread = createdThread(
+            yield* world.dispatch("thread.create", { project: "alpha", name }),
+          );
+          const process = yield* world.wake(world.pi, thread.id);
+          const link = yield* world.linkOf(process);
+          yield* link.send({ to: "human", body: "A message from " + name });
+          yield* world.drain();
+        }
+        const source = chatFrom(world);
+        const tui = yield* renderTui(world, {
+          chat: { ...source, settings: () => ({ open: "chat", click: "select" }) },
+          columns: 48,
+        });
+        yield* tui.renders("the second Thread", () => !!tui.row("other"));
+        yield* tui.press("i");
+        yield* tui.renders("the Inbox", () => tui.text().includes("A message from first"));
+        yield* tui.click(tui.screenRow((line) => line.includes("other") && line.includes("»")));
+        yield* tui.renders("the clicked row", () =>
+          tui.lines().some((line) => line.includes("other") && line.includes("▌")),
+        );
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the Message in Chat",
+          () => tui.text().includes("‹ Inbox") && tui.text().includes("A message from other"),
+        );
+        yield* tui.renders(
+          "the receipt",
+          () => tui.text().includes("other  Inbox") && !tui.text().includes("other ●"),
+        );
+        yield* world.drain();
+        const { messages } = yield* world.query("human.inbox", { all: true });
+        expect(messages.map((m) => [m.body, m.readAt !== null])).toEqual([
+          ["A message from first", false],
+          ["A message from other", true],
+        ]);
+        yield* tui.press("\u001b");
+        yield* tui.renders("the nearest remaining item", () =>
+          tui.lines().some((line) => line.includes("first") && line.includes("▌")),
+        );
+        expect(tui.attaches).toEqual([]);
+      }).pipe(Effect.scoped),
   );
 });

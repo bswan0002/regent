@@ -189,6 +189,7 @@ export const TurnEnded = commandOperation(TURN_ENDED, {
     turnId: Schema.String,
     outcome: TurnOutcome,
     finalText: Schema.optionalKey(Schema.String),
+    finalItemId: Schema.optionalKey(Schema.String),
     /** The user stopped it in a TUI that shares the process (Codex, #60). */
     byHuman: Schema.optionalKey(Schema.Boolean),
     failure: Schema.optionalKey(TurnFailure),

@@ -160,22 +160,23 @@ const HELP_80 = `
  │ g  G   first / last row                 Esc    close it, or click outside │
  │                                                                           │
  │ Act on the selected Thread              Inbox                             │
- │ ⏎      open its TUI (focus if open)     i Tab  fleet ⇄ inbox              │
- │ v      peek at its live turns           y  Y   allow / for the session    │
- │ s      settle; select the next in play  d      deny, with a reason        │
- │ u      unsettle                         r      reply, or answer           │
- │ c      cancel its oldest wait           x      mark a Message read        │
- │ m      menu (or right-click a row)      b      reset the Wake budget      │
- │ X      archive, once you confirm        o      open its Thread            │
- │                                         a      show read Messages         │
- │ View                                                                      │
- │ p      this project / all projects      Legend                            │
- │ a      show archived Threads            ●  working                        │
- │ R      refresh pull requests in view    ◐  waiting on a Reply or a wait   │
- │ r      reconnect to a lost Daemon now   ○  idle                           │
- │ ?      this help                        ◌  cut off                        │
- │ q Esc  quit                             ■  needs approval                 │
- │                                         ✓  settled                        │
+ │ ⏎      open Thread (Chat by default)    i Tab  fleet ⇄ inbox              │
+ │ o      attach or focus native TUI       y  Y   allow / for the session    │
+ │ C      Chat here, Esc to return         d      deny, with a reason        │
+ │ v      peek at its live turns           r      reply, or answer           │
+ │ s      settle; select the next in play  x      mark a Message read        │
+ │ u      unsettle                         b      reset the Wake budget      │
+ │ c      cancel its oldest wait           ⏎      open the item's Thread     │
+ │ m      menu (or right-click a row)      o      attach to its native TUI   │
+ │ X      archive, once you confirm        a      show read Messages         │
+ │                                                                           │
+ │ View                                    Legend                            │
+ │ p      this project / all projects      ●  working                        │
+ │ a      show archived Threads            ◐  waiting on a Reply or a wait   │
+ │ R      refresh pull requests in view    ○  idle                           │
+ │ r      reconnect to a lost Daemon now   ◌  cut off                        │
+ │ ?      this help                        ■  needs approval                 │
+ │ q Esc  quit                             ✓  settled                        │
  │                                         ◆  attached in Rex                │
  │                                         !2 items in your inbox            │
  │                                         »  a Message to you               │
@@ -196,7 +197,9 @@ const HELP_48 = `
  │ g  G   first / last row                    │
  │                                            │
  │ Act on the selected Thread                 │
- │ ⏎      open its TUI (focus if open)        │
+ │ ⏎      open Thread (Chat by default)       │
+ │ o      attach or focus native TUI          │
+ │ C      Chat here, Esc to return            │
  │ v      peek at its live turns              │
  │ s      settle; select the next in play     │
  │ u      unsettle                            │
@@ -225,7 +228,8 @@ const HELP_48 = `
  │ r      reply, or answer                    │
  │ x      mark a Message read                 │
  │ b      reset the Wake budget               │
- │ o      open its Thread                     │
+ │ ⏎      open the item's Thread              │
+ │ o      attach to its native TUI            │
  │ a      show read Messages                  │
  │                                            │
  │ Legend                                     │

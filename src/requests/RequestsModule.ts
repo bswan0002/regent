@@ -80,6 +80,7 @@ import { liveDescendants, type TreeThread } from "../threads/tree.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
 import { stopCascade } from "./stop.ts";
 import {
+  actorOf,
   command,
   CommandRejected,
   DaemonEngine,
@@ -740,7 +741,7 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
               : `${part}:${request.request_id}`;
           const exists = yield* sql`SELECT 1 FROM messages WHERE message_id = ${messageId}`;
           if (exists.length > 0) return {};
-          // A question's answer comes from whoever answered it: the parent, or the user.
+          // A Question carries the actor who answered it, even from an unidentified shell.
           const sender =
             part === "request"
               ? request.requester
@@ -847,8 +848,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           };
         }),
       ),
-      [QUESTION_ANSWER]: command(QuestionAnswer, ({ commandId, threadId, payload }, { now }) =>
+      [QUESTION_ANSWER]: command(QuestionAnswer, (sent, { now }) =>
         Effect.gen(function* () {
+          const { commandId, threadId, payload } = sent;
           const question = yield* requestById(sql, payload.questionId);
           if (question === undefined || question.kind !== "question") {
             return yield* reject(`No question ${payload.questionId}.`);
@@ -859,7 +861,9 @@ export const makeRequestsModule: (options: RequestsModuleOptions) => ModuleFacto
           }
           // The parent that was asked, the human, or any other agent may answer (ADR-0020); the
           // Thread that asked does not answer itself.
-          const who = yield* asker(payload.from);
+          const agent =
+            payload.from === undefined ? undefined : yield* authenticateAgent(sql, payload.from);
+          const who = actorOf(sent, agent);
           if (who === question.requester) {
             return yield* reject(`A Thread cannot answer its own question ${question.request_id}.`);
           }

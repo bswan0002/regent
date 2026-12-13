@@ -1,0 +1,685 @@
+/**
+ * Fleet keeps following while this screen owns input.
+ * History, the reading position and the draft each have a different lifetime.
+ */
+import {
+  Box,
+  Text,
+  useIsScreenReaderEnabled,
+  useCursor,
+  type Key,
+  useStdout,
+  useWindowSize,
+} from "ink";
+import {
+  createElement as h,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
+import { conversationRows } from "../chat/conversation.ts";
+import { deliberatePress } from "./bindings.ts";
+import { useDecision } from "./chatDecision.ts";
+import { useField, type Drafts } from "./chatDrafts.ts";
+import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
+import { approvalLine, chatKeys, chatTitle, hintLine, oneLine, ruleLine } from "./chatFrame.ts";
+import { useHistory, useReadReceipts } from "./chatHistory.ts";
+import { chatMarkdown } from "./chatMarkdown.ts";
+import type { ChatSource, Submission } from "./chatSource.ts";
+import { chatField, chatFits, type Visit, useTarget } from "./chatTarget.ts";
+import {
+  type Anchor,
+  anchorAt,
+  type ChatLine,
+  makeTimeline,
+  type Point,
+  selectText,
+  topIndex,
+} from "./chatTimeline.ts";
+import type { FleetThread } from "./fleetModel.ts";
+import type { InboxDetails, InboxRow } from "./inboxRows.ts";
+import type { InboxSource } from "./inboxSource.ts";
+import { useInputState } from "./inputState.ts";
+import { cells, type Line, seg, formattedLine, clipLine } from "./line.ts";
+import { currentViewport, type MouseHandlers, useTerminalSelection, type Motion } from "./mouse.ts";
+
+/** The mounted view receives input as soon as Ink commits its first frame. */
+export interface ChatControls {
+  readonly onInput: (input: string, key: Key) => void;
+  readonly onPaste: (text: string) => void;
+  readonly mouse: MouseHandlers | null;
+}
+
+interface ChatProps {
+  readonly controls: RefObject<ChatControls | null>;
+  readonly visit: Visit;
+  readonly source: ChatSource;
+  readonly drafts: Drafts;
+  readonly thread: FleetThread | undefined;
+  readonly inbox: InboxSource;
+  readonly items: readonly InboxRow[];
+  readonly details: InboxDetails;
+  readonly connected: boolean;
+  readonly reconnect: () => void;
+  readonly close: () => void;
+  readonly onError: (message: string) => void;
+}
+
+interface Selection {
+  readonly from: Point;
+  readonly to: Point;
+  readonly start: Anchor;
+  readonly session: string | undefined;
+}
+
+const blank: Line = [];
+
+export const Chat = ({
+  controls,
+  visit,
+  source,
+  drafts,
+  thread,
+  inbox,
+  items,
+  details,
+  connected,
+  reconnect,
+  close,
+  onError,
+}: ChatProps) => {
+  const { columns, rows } = useWindowSize();
+  const { stdout } = useStdout();
+  const plain = useIsScreenReaderEnabled();
+  const { setCursorPosition } = useCursor();
+  const { id } = visit.thread;
+  const current = thread ?? visit.thread;
+  const name = oneLine(current.name);
+  const history = useHistory(source, current);
+  const { view } = history;
+  // The draft and the command connection are ready before a cold history socket.
+  // Never drop a deliberate send just because the first page has not arrived yet.
+  const active = connected && !history.lost;
+  const target = useTarget(visit, items, inbox, active);
+  const { selected } = target;
+  const approval = selected?.what === "approval";
+  const tiny = !chatFits(columns, rows, selected);
+  const field = chatField(id, selected);
+  const { draft, status } = useField(drafts, field);
+  const permission = useDecision(
+    active && !tiny && target.ready ? (selected?.approvalId ?? null) : null,
+  );
+  const { decision, decide } = permission;
+  const [mouse, setMouse] = useState(true);
+  const [anchor, setAnchor] = useState<Anchor | null>(null);
+  const [selection, select] = useState<Selection | null>(null);
+  const drag = useRef<"draft" | Point | null>(null);
+  const [keys, setKeys, showingKeys] = useInputState(false);
+  const [keysTop, setKeysTop] = useState(0);
+  const closed = useRef(false);
+  const leaveChat = () => {
+    if (closed.current) return;
+    closed.current = true;
+    close();
+  };
+  const [notice, notify] = useState<string | null>(
+    visit.settings ? null : "Invalid config.toml · using defaults",
+  );
+  const [success, confirm] = useState<string | null>(null);
+  const [ready] = useState(() => ({ active: true }));
+  useEffect(() => {
+    ready.active = true;
+    const leave =
+      visit.settings &&
+      source.lifecycle?.enter(visit.settings, visit.thread, (message) => {
+        if (ready.active) notify(message);
+        else onError(message);
+      });
+    return () => {
+      ready.active = false;
+      leave?.();
+    };
+  }, [visit, source, ready, onError]);
+
+  const padding =
+    columns > 100 ? Math.floor((columns - 96) / 2) : columns >= 50 ? 2 : columns >= 14 ? 1 : 0;
+  const width = Math.max(1, columns - 2 * padding);
+  const size = Math.max(1, width - 2);
+  const maxRows = Math.max(1, Math.min(8, Math.floor(rows / 3)));
+  const editor = editorView(draft, size, maxRows);
+  const showEditor = !approval || decision === "deny";
+  const editable = showEditor && status?.kind !== "busy";
+  const title = chatTitle(current, visit.from, width, !connected || !!history.lost);
+  const banner =
+    history.lost ??
+    (!connected
+      ? "Fleet disconnected · Ctrl R to retry"
+      : !thread
+        ? "Thread no longer in Fleet"
+        : thread.archivedAt
+          ? "Archived · read only"
+          : (notice ??
+            history.error ??
+            (view.until !== undefined
+              ? "Earlier history · Ctrl L for latest"
+              : history.loading
+                ? "Loading older history…"
+                : (view.native?.warning ??
+                  (view.recorded?.previousSession
+                    ? "Older sessions · Regent history only"
+                    : view.live?.clipped
+                      ? "Some live activity shortened"
+                      : "")))));
+  const inputHeight = showEditor ? editor.lines.length : target.ready ? 1 : 0;
+  const linesAvailable = Math.max(1, rows - (keys ? 3 : 4 + inputHeight));
+  const [timeline] = useState(makeTimeline);
+  const entries = useMemo(() => conversationRows(view), [view]);
+  const threadLines = useMemo(
+    () => timeline(entries, width, name, source.speaker === "human"),
+    [entries, width, name, timeline, source.speaker],
+  );
+  const originId = visit.origin?.messageId;
+  // Keep an older Inbox Message in sight after its receipt removes the Inbox
+  // row. Put it before the window so that it can never obscure a new reply.
+  const origin = originId
+    ? details.messages.find((m) => m.id === originId && m.fromThreadId === id)
+    : undefined;
+  const [contextMessage, remember] = useState(origin);
+  useEffect(() => {
+    if (origin && !contextMessage) remember(origin);
+  }, [origin, contextMessage]);
+  const quote =
+    contextMessage && !entries.some((entry) => entry.id === "reply:" + originId)
+      ? contextMessage
+      : undefined;
+  const lines = useMemo(() => {
+    const add: ChatLine[] = [];
+    const append = (
+      key: string,
+      label: string,
+      text: string,
+      plain: boolean | "literal",
+      unread?: string,
+    ) => {
+      const base = { id: key, at: Number.MAX_SAFE_INTEGER };
+      add.push(
+        { ...base, line: [], offset: -2 },
+        { ...base, line: [seg(label, "info", true)], offset: -1 },
+      );
+      for (const item of chatMarkdown(text, width, plain))
+        add.push({ ...base, ...item, ...(unread ? { unread } : {}) });
+    };
+    if (keys) {
+      // The shortcuts have their own viewport. The reply target, reading
+      // anchor and draft stay where they were before opening it.
+      return chatMarkdown(chatKeys.join("\n"), width, true).map((row): ChatLine => ({
+        ...row,
+        id: "keys",
+        at: 0,
+      }));
+    }
+    if (selected) {
+      const title = approval
+        ? "Approval" + (target.tool ? " · " + oneLine(target.tool) : "")
+        : "Question";
+      const longTool = approval && target.tool && cells(title) > width;
+      append(
+        selected.key,
+        longTool ? "Approval" : title,
+        longTool ? "Tool  " + JSON.stringify(target.tool) + "\n" + target.body : target.body,
+        approval ? "literal" : true,
+      );
+    } else if (quote && view.recorded && view.native) {
+      const text =
+        quote.body.length > 32768 ? quote.body.slice(0, 32768) + "\n[… truncated]" : quote.body;
+      append(
+        "reply:" + quote.id,
+        "From Inbox · earlier Message",
+        text,
+        true,
+        quote.readAt === null ? quote.id : undefined,
+      );
+      add.push({ id: "gap", at: 0, offset: 0, line: ruleLine(width, "Recent history") });
+      return [...add, ...threadLines];
+    }
+    if (!add.length && !threadLines.length)
+      append(
+        "empty",
+        !view.recorded
+          ? "Opening Chat…"
+          : !view.native
+            ? "Reading history…"
+            : "No conversation recorded",
+        "",
+        true,
+      );
+    return add.length ? [...threadLines, ...add] : threadLines;
+  }, [
+    keys,
+    selected,
+    approval,
+    target.body,
+    target.tool,
+    view.native,
+    view.recorded,
+    width,
+    threadLines,
+    quote,
+  ]);
+  const session = view.recorded?.session;
+  const end = Math.max(0, lines.length - linesAvailable);
+  const start = keys
+    ? Math.min(keysTop, end)
+    : topIndex(
+        lines,
+        linesAvailable,
+        selection?.session === session ? (selection?.start ?? anchor) : anchor,
+      );
+  const visible = lines.slice(start, start + linesAvailable);
+  const [focused, focus] = useState(false);
+  // An Inbox Message inside the loaded window may sit above the first screen.
+  useEffect(() => {
+    if (keys || !originId || focused || !view.native || tiny) return;
+    const index = lines.findIndex((line) => line.id === "reply:" + originId && line.offset === -1);
+    if (index < 0) return;
+    focus(true);
+    if (index < start) setAnchor(anchorAt(lines, index));
+  }, [originId, focused, view.native, lines, start, tiny, keys]);
+  useReadReceipts(
+    source,
+    !tiny && !keys && active
+      ? visible.flatMap(({ line, unread }) =>
+          unread && line.some((part) => part.text.trim()) ? [unread] : [],
+        )
+      : [],
+    notify,
+    history.acknowledge,
+  );
+  const lastPage = useRef(0);
+  useEffect(() => {
+    if (keys || !history.more || history.loading || history.error || !view.native || history.lost)
+      return;
+    // Fill a tall viewport, skipping an empty native page. Do not loop over a huge
+    // filtered transcript without a deliberate scroll.
+    if (lines.length <= linesAvailable && lastPage.current < 3) {
+      lastPage.current++;
+      history.load();
+    }
+  });
+  useEffect(() => {
+    drag.current = null;
+    select(null);
+  }, [columns, rows, session, selected, target.stale, linesAvailable]);
+  history.reading.current = !!anchor || !!selection;
+  const latest = () => {
+    focus(true);
+    setAnchor(null);
+    select(null);
+    history.latest();
+  };
+  const scroll = (by: number) => {
+    drag.current = null;
+    select(null);
+    if (keys) return setKeysTop((top) => Math.max(0, Math.min(end, Math.min(top, end) + by)));
+    focus(true);
+    if (by < 0 && start + by <= 4 && history.more) history.load();
+    setAnchor((a) => {
+      const at = Math.min(end, Math.max(0, topIndex(lines, linesAvailable, a) + by));
+      return at === end && by > 0 ? null : anchorAt(lines, at);
+    });
+  };
+
+  const send = (input: Submission) => {
+    if (!active || !thread || thread.archivedAt || !target.ready || keys) {
+      notify("Cannot send here. Check the connection and target.");
+      return;
+    }
+    void drafts.submit(field, source, id, input).then((result) => {
+      if (!result) return;
+      if (!ready.active) {
+        if (result.kind === "err") onError(result.text);
+        return;
+      }
+      if (result.kind === "ok") {
+        if (selected) {
+          target.message();
+          decide(null);
+          confirm(result.text);
+        }
+        latest();
+      }
+    });
+  };
+  const submit = () => {
+    const data = drafts.get(field).draft;
+    if (showEditor && data.warning) return notify("Edit before sending · paste skipped");
+    if (approval) {
+      if (!target.ready) return notify("Cannot send here. Check the connection and target.");
+      if (!decision || !selected.approvalId || !permission.confirmed()) return;
+      send({
+        kind: "approval",
+        approvalId: selected.approvalId,
+        choice:
+          decision === "deny"
+            ? { decision: "deny", ...(data.text.trim() ? { reason: data.text } : {}) }
+            : { decision: "allow", scope: decision },
+      });
+    } else if (data.text.trim()) {
+      if (selected) {
+        if (selected.questionId)
+          send({ kind: "question", questionId: selected.questionId, answer: data.text });
+      } else send({ kind: "message", body: data.text });
+    }
+  };
+
+  const content = visible.map((item) => item.line);
+  const highlight =
+    selection &&
+    selection.session === session &&
+    lines[start]?.id === selection.start.id &&
+    lines[start]?.offset === selection.start.offset
+      ? selectText(visible, selection.from, selection.to)
+      : null;
+  const copy = () => {
+    const text =
+      highlight?.text ??
+      draft.text.slice(Math.min(draft.cursor, draft.anchor), Math.max(draft.cursor, draft.anchor));
+    if (!text) return notify("Drag to select text first.");
+    const encoded = Buffer.from(text).toString("base64");
+    if (encoded.length > 100000)
+      return notify("Selection too long. Ctrl T for terminal selection.");
+    // Only this explicit user gesture may write the terminal clipboard.
+    stdout.write("\x1b]52;c;" + encoded + "\x07");
+    notify("Sent selection to terminal clipboard");
+    select(null);
+  };
+  const textInput = (text: string) => {
+    if (
+      closed.current ||
+      tiny ||
+      showingKeys.current ||
+      !text ||
+      !currentViewport(stdout, columns, rows)
+    )
+      return;
+    const next = target.current();
+    if (next?.what === "approval" && !permission.denying()) return decide(null);
+    drag.current = null;
+    select(null);
+    drafts.edit(chatField(id, next), (d) => pasteDraft(d, text));
+  };
+  const onInput = (input: string, key: Key) => {
+    if (closed.current) return;
+    if (key.escape) {
+      if (!keys && !showingKeys.current) return leaveChat();
+      drag.current = null;
+      select(null);
+      return setKeys(false);
+    }
+    if (tiny || !currentViewport(stdout, columns, rows)) return;
+    drag.current = null;
+    const ctrl = (char: string) => key.ctrl && input === char;
+    if (ctrl("g") && (!keys || highlight)) return copy();
+    select(null);
+    notify(null);
+    confirm(null);
+    if (ctrl("o")) {
+      decide(null);
+      setKeysTop(0);
+      setKeys(!showingKeys.current);
+      return;
+    }
+    if (ctrl("r")) {
+      decide(null);
+      if (!connected) reconnect();
+      history.reconnect();
+      target.refresh();
+      return;
+    }
+    if (ctrl("t")) {
+      setMouse((value) => !value);
+      return;
+    }
+    if (keys !== showingKeys.current) return;
+    if (key.pageUp || key.pageDown)
+      return scroll((key.pageUp ? -1 : 1) * Math.max(1, linesAvailable - 2));
+    if ((keys || key.ctrl || key.meta) && (key.upArrow || key.downArrow))
+      return scroll(key.upArrow ? -1 : 1);
+    if (keys) return;
+    if (ctrl("l") || (key.end && (anchor || view.until !== undefined))) return latest();
+    if (key.tab && (target.current() || target.pending.length)) {
+      if (status?.kind === "busy") return;
+      target.cycle();
+      decide(null);
+      latest();
+      return;
+    }
+    // A withdrawal can invalidate a pending confirmation in the same
+    // frame. Refuse the closed target even while that choice is clearing.
+    if (target.stale && key.return && !key.shift && deliberatePress(key)) {
+      return notify("Cannot send here.");
+    }
+    if (selected !== target.current() || !permission.current()) {
+      if (!key.ctrl && !key.meta && !key.super && !key.hyper && !key.return) textInput(input);
+      return;
+    }
+    if (key.return && !key.shift && deliberatePress(key)) {
+      // Keyboard and mouse use separate Ink/Node listeners. Let both process
+      // this chunk so Back can invalidate an Enter regardless of listener order.
+      const initial = drafts.get(field);
+      queueMicrotask(() => {
+        if (
+          closed.current ||
+          selected !== target.current() ||
+          showingKeys.current ||
+          !permission.current() ||
+          drafts.get(field) !== initial
+        )
+          return;
+        if (!currentViewport(stdout, columns, rows)) return;
+        submit();
+      });
+      return;
+    }
+    if (approval && decision !== "deny") {
+      if (target.ready && status?.kind !== "busy" && deliberatePress(key)) {
+        if (input === "y") decide("once");
+        else if (input === "Y") decide("session");
+        else if (input === "d") decide("deny");
+        else if (input) decide(null);
+      }
+      return;
+    }
+    if (editable) drafts.edit(field, (d) => editDraft(d, input, key, size, maxRows));
+  };
+
+  const editorStart = 3 + linesAvailable;
+  const point = ({ column, row }: Motion): Point => ({
+    col: Math.max(0, column - padding - 1),
+    row: Math.max(0, Math.min(content.length - 1, row - 3)),
+  });
+  const moveCaret = ({ column, row }: Motion, extend: boolean) =>
+    drafts.edit(field, (d) =>
+      clickDraft(
+        d,
+        size,
+        maxRows,
+        Math.max(0, column - padding - 3),
+        Math.max(0, row - 1 - editorStart),
+        extend,
+      ),
+    );
+  const dragTo = (pos: Motion) => {
+    if (drag.current === "draft") moveCaret(pos, true);
+    else if (drag.current) {
+      const from = drag.current;
+      const to = point(pos);
+      const first = anchorAt(lines, start);
+      select(
+        first && (from.col !== to.col || from.row !== to.row)
+          ? { from, to, start: first, session }
+          : null,
+      );
+    }
+  };
+  const pointer: MouseHandlers = {
+    viewport: { columns, rows },
+    onWheel: (direction) => scroll(3 * direction),
+    onClick: (pos) => {
+      if (closed.current || pos.button !== "left") return;
+      drag.current = null;
+      select(null);
+      if (pos.row === 1 && pos.column <= title.back + padding) return leaveChat();
+      if (pos.row >= 3 && pos.row < 3 + content.length) {
+        drag.current = point(pos);
+      } else if (
+        pos.row > editorStart &&
+        pos.row <= editorStart + editor.lines.length &&
+        editable &&
+        !keys
+      ) {
+        drag.current = "draft";
+        moveCaret(pos, false);
+      }
+    },
+    onDrag: dragTo,
+    onRelease: (pos) => {
+      dragTo(pos);
+      drag.current = null;
+    },
+  };
+  useTerminalSelection(!mouse || tiny);
+  useImperativeHandle(controls, () => ({
+    onInput,
+    onPaste: textInput,
+    mouse: mouse && !tiny ? pointer : null,
+  }));
+
+  const moreAbove = selected && lines[start]?.id === selected.key && lines[start]!.offset >= 0;
+  const keyHints = keys
+    ? ["Esc close", "↑↓ scroll"]
+    : !mouse
+      ? ["^T resume mouse", "Esc back"]
+      : highlight || draft.anchor !== draft.cursor
+        ? ["^G copy", "^T terminal select", "Esc back"]
+        : !target.ready
+          ? ["Tab switch", "Esc back", "^O keys"]
+          : approval && !decision
+            ? moreAbove
+              ? ["PgUp review", "Esc back", "Tab next", "^O keys"]
+              : ["Tab switch", "Esc back", "^O keys", "PgUp review"]
+            : [
+                approval ? "↵ confirm" : selected ? "↵ answer" : "↵ send",
+                ...(approval && moreAbove ? ["PgUp review"] : []),
+                selected && width < 36 ? "Esc" : "Esc back",
+                ...(anchor ? ["^L latest"] : []),
+                ...(selected || target.pending.length ? ["Tab next"] : []),
+                "^O keys",
+                ...(showEditor ? ["^J newline"] : []),
+                ...(approval && moreAbove ? [] : ["PgUp history"]),
+              ];
+  const context = target.stale
+    ? showEditor && draft.text
+      ? "Unsent answer"
+      : ""
+    : approval
+      ? decision === "deny"
+        ? "Deny · optional reason"
+        : target.tool
+          ? "Review " + oneLine(target.tool)
+          : "Review call"
+      : selected
+        ? "Answer question"
+        : target.pending.length
+          ? "Message · Tab for " + target.pending[0]!.what
+          : source.speaker === "human"
+            ? "Message"
+            : source.speaker === "agent"
+              ? "Message as agent"
+              : "Message as unidentified agent";
+  const restoredDraft = !!success && !selected && draft.text !== "" && !status;
+  const hint = draft.warning ?? (status?.kind === "err" ? status.text : (success ?? status?.text));
+  const activity = anchor ? " · ↓ " + Math.max(0, end - start) + " lines" : "";
+  const label =
+    restoredDraft && !draft.warning
+      ? "Message draft · unsent"
+      : (status?.kind === "err" || draft.warning || success) && hint
+        ? oneLine(hint)
+        : context + activity + (hint ? " · " + oneLine(hint) : "");
+  const inputLines: Line[] = showEditor
+    ? editor.lines.map((line, index) => [
+        seg(
+          index === 0
+            ? editor.above
+              ? "↑ "
+              : "› "
+            : editor.below && index === editor.lines.length - 1
+              ? "↓ "
+              : "  ",
+          "info",
+          true,
+        ),
+        ...line,
+        ...(draft.text === "" && !keys
+          ? [seg(approval ? "Reason…" : selected ? "Your answer…" : "Write a message…", "muted")]
+          : []),
+      ])
+    : target.ready
+      ? [approvalLine(width, decision)]
+      : [];
+  const body = [...(highlight?.lines ?? content)];
+  while (body.length < linesAvailable) body.push(blank);
+  const frame: Line[] = keys
+    ? [
+        title.line,
+        ruleLine(
+          width,
+          "Chat keys" + (end ? ` · ${start + 1}–${start + visible.length} / ${lines.length}` : ""),
+          "info",
+        ),
+        ...body,
+        hintLine(width, keyHints),
+      ]
+    : [
+        title.line,
+        ruleLine(width, banner, banner && !history.loading ? "warn" : "muted"),
+        ...body,
+        ruleLine(
+          width,
+          label,
+          status?.kind === "err" || draft.warning
+            ? "err"
+            : restoredDraft
+              ? "info"
+              : success || status?.kind === "ok"
+                ? "ok"
+                : "muted",
+        ),
+        ...inputLines,
+        hintLine(width, keyHints),
+      ];
+  setCursorPosition(
+    !tiny && editable && !keys && !highlight
+      ? { x: padding + 2 + editor.cursorColumn, y: editorStart + editor.cursorRow }
+      : undefined,
+  );
+  const shown = tiny ? [[seg(columns >= 18 ? "Resize · Esc back" : "Esc back", "muted")]] : frame;
+  return h(
+    Box,
+    { flexDirection: "column", height: rows, width: columns, overflow: "hidden" },
+    h(
+      Text,
+      { wrap: "truncate-end" },
+      shown
+        .map(
+          (line) =>
+            " ".repeat(tiny ? 0 : padding) +
+            (formattedLine(clipLine(line, tiny ? columns : width), plain) || " "),
+        )
+        .join("\n"),
+    ),
+  );
+};

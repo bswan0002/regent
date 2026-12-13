@@ -1,92 +1,35 @@
-/**
- * The Inbox view's model and lines (spec `docs/research/tui-redesign.md`, Inbox): pure functions of
- * the open attention items, the fleet, and what the Daemon says of each item, so every width is
- * tested without a frame.
- *
- * Every open attention item in scope is one row, in two groups: For you (approvals, then
- * questions, then Messages Threads sent you) and Problems (every other kind), older first within
- * each. Each Message already raises a `message-to-human` item, so the Inbox counts exactly the open
- * attention items. With `a`, the Messages you have read follow in a third group.
- *
- * An item's id names the Message, approval, or question it is about (`causeIdOf`), so the TUI
- * finds each one's text with the Daemon's own queries and no Daemon change.
- */
-import type { ApprovalView } from "../approvals/approvals.ts";
-import { callDetail } from "../approvals/approvals.ts";
-import { type AttentionItemView, type AttentionKind, causeIdOf } from "../attention/attention.ts";
-import type { HumanMessageView } from "../attention/operations.ts";
+/** The Inbox view at each terminal width (docs/research/tui-redesign.md). */
+import { type ApprovalView, callDetail } from "../approvals/approvals.ts";
 import { ageOf } from "../fleet/age.ts";
-import type { RequestView } from "../requests/operations.ts";
-import { parseAddress } from "../threads/vocabulary.ts";
-import type { FleetThread } from "./fleetModel.ts";
-import { cells, clipLine, flat, type Line, padCells, seg, wrapLine, wrapText } from "./line.ts";
+import {
+  approvalDirectory,
+  GROUP_TITLES,
+  type InboxDetails,
+  type InboxRow,
+  type ItemWhat,
+  matchesApproval,
+} from "./inboxRows.ts";
+export {
+  inboxRows,
+  noDetails,
+  oldestFor,
+  unreadMessage,
+  type InboxDetails,
+  type InboxRow,
+} from "./inboxRows.ts";
+import {
+  breakingWords,
+  cells,
+  clipLine,
+  flat,
+  type Line,
+  padCells,
+  seg,
+  wrapLine,
+  wrapResult,
+  wrapText,
+} from "./line.ts";
 import type { Role } from "./theme.ts";
-
-/** What an item is, as the Inbox sorts and draws it. */
-export type ItemWhat = "approval" | "question" | "message" | "budget" | "failure" | "other";
-
-export type InboxGroup = "you" | "problems" | "read";
-
-/** A row of the Inbox: an open attention item, or with `a` a Message you have read. */
-export interface InboxRow {
-  readonly kind: "item";
-  /** What selection follows: the item's id, or `read:<message id>`. */
-  readonly key: string;
-  readonly group: InboxGroup;
-  readonly what: ItemWhat;
-  /** The open item, or null for a read Message. */
-  readonly item: AttentionItemView | null;
-  /** The Thread it is about, while the fleet shows it. */
-  readonly thread: FleetThread | null;
-  /** The id of the Thread it is about, which its answer or reply is addressed to, if any. */
-  readonly threadId: string | null;
-  /** The Thread's name, or `Regent` for an item about none. */
-  readonly name: string;
-  /** The Thread as `project:name`, when there is one. */
-  readonly path: string | null;
-  readonly createdAt: string;
-  /** The Message it is about: an unread one's, from its cause key, or a read one's. */
-  readonly messageId: string | null;
-  readonly approvalId: string | null;
-  readonly questionId: string | null;
-}
-
-/** What the Daemon has said of the items, as the TUI last queried it. */
-export interface InboxDetails {
-  /** The user's inbox: unread Messages, and read ones too while `a` shows them. */
-  readonly messages: ReadonlyArray<HumanMessageView>;
-  readonly approvals: ReadonlyMap<string, ApprovalView>;
-  readonly questions: ReadonlyMap<string, RequestView>;
-}
-
-export const noDetails: InboxDetails = { messages: [], approvals: new Map(), questions: new Map() };
-
-const FAILURES: ReadonlySet<AttentionKind> = new Set([
-  "headless-failure",
-  "effect-failed",
-  "attach-failed",
-  "hook-failed",
-  "turn-failed",
-  "swap-failed",
-]);
-
-const whatOf = (kind: AttentionKind): ItemWhat => {
-  switch (kind) {
-    case "approval-pending":
-      return "approval";
-    case "question-unanswered":
-      return "question";
-    case "message-to-human":
-      return "message";
-    case "wake-budget-spent":
-      return "budget";
-    default:
-      return FAILURES.has(kind) ? "failure" : "other";
-  }
-};
-
-/** For you's order: approvals, then questions, then Messages. */
-const FOR_YOU: ReadonlyArray<ItemWhat> = ["approval", "question", "message"];
 
 const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: boolean }>> = {
   approval: { glyph: "■", role: "err" },
@@ -97,109 +40,17 @@ const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: bool
   other: { glyph: "!", role: "warn" },
 };
 
-const addressOf = (from: string) => {
-  const address = parseAddress(from);
-  return "problem" in address ? null : address;
+/** Only a matching pending call can show a directory or enable the allow shortcuts. */
+export const approvalOf = (row: InboxRow, approvals?: InboxDetails["approvals"]) => {
+  if (row.approvalId === null) return null;
+  const call = approvals?.get(row.approvalId);
+  return call && !matchesApproval(row, call) ? null : call;
 };
-
-const nameOf = (path: string | null) =>
-  path === null ? "Regent" : (addressOf(path)?.name ?? path);
-
-const senderInScope = (from: string, project: string | null) =>
-  project === null || addressOf(from)?.project === project;
-
-const byAge = (a: InboxRow, b: InboxRow) =>
-  a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0;
-
-export interface InboxModel {
-  /** The open attention items in scope. */
-  readonly attention: ReadonlyArray<AttentionItemView>;
-  readonly threads: ReadonlyArray<FleetThread>;
-  readonly details: InboxDetails;
-  /** Show the Messages you have read (`a`). */
-  readonly showRead: boolean;
-  /** The one project shown, or null for every project: read Messages from others are left out. */
-  readonly project: string | null;
-}
-
-/** The Inbox's rows, in its order: For you, then Problems, then read Messages with `a`. */
-export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
-  const threadOf = (id: string | null) =>
-    id === null ? null : (model.threads.find((thread) => thread.id === id) ?? null);
-  const open = model.attention.map((item): InboxRow => {
-    const what = whatOf(item.kind);
-    return {
-      kind: "item",
-      key: item.id,
-      group: FOR_YOU.includes(what) ? "you" : "problems",
-      what,
-      item,
-      thread: threadOf(item.threadId),
-      threadId: item.threadId,
-      name: nameOf(item.thread),
-      path: item.thread,
-      createdAt: item.createdAt,
-      messageId: what === "message" ? causeIdOf(item.id, "message-to-human") : null,
-      approvalId: what === "approval" ? causeIdOf(item.id, "approval") : null,
-      questionId: what === "question" ? causeIdOf(item.id, "question-unanswered") : null,
-    };
-  });
-  const forYou = open
-    .filter((row) => row.group === "you")
-    .sort((a, b) => FOR_YOU.indexOf(a.what) - FOR_YOU.indexOf(b.what) || byAge(a, b));
-  const problems = open.filter((row) => row.group === "problems").sort(byAge);
-  // A Message the fleet still shows open is listed once, as open, while the two catch up.
-  const unread = new Set(open.flatMap((row) => (row.messageId === null ? [] : [row.messageId])));
-  const read = model.showRead
-    ? model.details.messages
-        .filter(
-          (message) =>
-            message.readAt !== null &&
-            !unread.has(message.id) &&
-            senderInScope(message.from, model.project),
-        )
-        .map((message): InboxRow => ({
-          kind: "item",
-          key: `read:${message.id}`,
-          group: "read",
-          what: "message",
-          item: null,
-          thread: threadOf(message.fromThreadId),
-          threadId: message.fromThreadId,
-          name: nameOf(message.from),
-          path: message.from,
-          createdAt: message.createdAt,
-          messageId: message.id,
-          approvalId: null,
-          questionId: null,
-        }))
-        .sort(byAge)
-    : [];
-  return [...forYou, ...problems, ...read];
-};
-
-/** Whether the row is a Message you have not read yet, which `x` marks read. */
-export const unreadMessage = (row: InboxRow): boolean =>
-  row.what === "message" && row.item !== null;
-
-/** The Inbox's oldest open item about the Thread, where `i` opens it from the Thread's row. */
-export const oldestFor = (rows: ReadonlyArray<InboxRow>, threadId: string): InboxRow | null =>
-  rows
-    .filter((row) => row.item !== null && row.item.threadId === threadId)
-    .reduce<InboxRow | null>(
-      (oldest, row) => (oldest === null || row.createdAt < oldest.createdAt ? row : oldest),
-      null,
-    );
-
-/** The approval's call, once `ApprovalGet` has answered. */
-const approvalOf = (row: InboxRow, details: InboxDetails) =>
-  row.approvalId === null ? undefined : details.approvals.get(row.approvalId);
 
 /** The item's text: the call, the question, the Message's body, or else the item's summary. */
 const itemText = (row: InboxRow, details: InboxDetails): string => {
-  const approval = approvalOf(row, details);
-  if (approval !== undefined)
-    return `${approval.tool}: ${callDetail(approval.input, approval.title)}`;
+  const approval = approvalOf(row, details.approvals);
+  if (approval) return `${approval.tool}: ${callDetail(approval.input, approval.title)}`;
   if (row.questionId !== null) {
     const question = details.questions.get(row.questionId);
     if (question !== undefined) return question.task;
@@ -234,13 +85,6 @@ export const summaryLine = (summary: InboxSummary): Line => {
     summary.problems === 0 ? null : plural(summary.problems, "problem", "problems"),
   ].filter((part): part is string => part !== null);
   return parts.length === 0 ? [] : [seg(parts.join(" · "), "muted")];
-};
-
-/** Each group's heading, which `regent inbox` prints too. */
-export const GROUP_TITLES: Readonly<Record<InboxGroup, string>> = {
-  you: "For you",
-  problems: "Problems",
-  read: "Read",
 };
 
 /** A line of the Inbox's list: a group's heading, or a row, keyed for the selection. */
@@ -346,13 +190,7 @@ export const emptyInboxLines = (showRead: boolean): ReadonlyArray<Line> => [
   [seg("   Nothing needs you.")],
   ...(showRead
     ? []
-    : [
-        [
-          seg("   Press ", "muted"),
-          seg("a", "accent", true),
-          seg(" to see the Messages you have read.", "muted"),
-        ],
-      ]),
+    : [[seg("   Press ", "muted"), seg("a", "accent", true), seg(" for read Messages.", "muted")]]),
 ];
 
 /** What the detail reads beside the selected row. */
@@ -371,11 +209,6 @@ const KIND_WORDS: Readonly<Record<ItemWhat, string>> = {
   failure: "failure",
   other: "problem",
 };
-
-const tilde = (path: string, homeDir: string | undefined) =>
-  homeDir !== undefined && homeDir !== "" && (path === homeDir || path.startsWith(`${homeDir}/`))
-    ? `~${path.slice(homeDir.length)}`
-    : path;
 
 const glyphSeg = (row: InboxRow) => {
   const { glyph, role, bold } = GLYPHS[row.what];
@@ -399,26 +232,26 @@ const inputLines = (approval: ApprovalView): ReadonlyArray<string> => {
   ];
 };
 
-/** Where an approval's call runs: the directory its input names, as Codex's do, or its Thread's. */
-const whereOf = (row: InboxRow, context: ItemContext) => {
-  const input = approvalOf(row, context.details)?.input;
-  const named =
-    typeof input === "object" && input !== null && "cwd" in input && typeof input.cwd === "string"
-      ? input.cwd
-      : null;
-  const cwd = named ?? row.thread?.cwd ?? null;
-  return cwd === null ? null : `in ${tilde(cwd, context.homeDir)}`;
-};
+const missingCall = (call: null | undefined) =>
+  call === undefined ? seg("Loading approval…", "muted") : seg("Approval unavailable", "warn");
+
+interface ItemDetail {
+  readonly lines: ReadonlyArray<Line>;
+  /** Allow only a matching call whose preview and directory fit on the screen. */
+  readonly allow?: boolean;
+}
+
+/** Keep the directory in view even if the command has to give way. */
+const directoryLines = (cwd: string | null, width: number, limit: number) =>
+  cwd === null
+    ? []
+    : wrapLine(breakingWords([seg("in " + cwd, "muted")], width), width, { maxLines: limit });
 
 /**
  * The strip's lines for the selected row, under the list below 120 columns: its glyph, name,
  * kind, and age, then up to 3 lines of its text. Each is at most `width - 1` cells.
  */
-export const itemStripLines = (
-  row: InboxRow,
-  context: ItemContext,
-  width: number,
-): ReadonlyArray<Line> => {
+export const itemStrip = (row: InboxRow, context: ItemContext, width: number): ItemDetail => {
   const room = Math.max(1, width - 1);
   const kind = row.item === null ? "read Message" : KIND_WORDS[row.what];
   const first = clipLine(
@@ -436,50 +269,77 @@ export const itemStripLines = (
     maxLines <= 0 ? [] : wrapLine([seg(" "), ...line], room, { maxLines, indent: [seg(" ")] });
   const text = flat(itemText(row, context.details));
   if (row.what === "approval") {
-    const where = whereOf(row, context);
-    return [
-      first,
-      ...wrap([seg(text), ...(where === null ? [] : [seg(`  ${where}`, "muted")])], 3),
-    ];
+    const approval = approvalOf(row, context.details.approvals);
+    if (!approval) return { lines: [first, ...wrap([missingCall(approval)], 3)] };
+    const cwd = approvalDirectory(row, approval, context.homeDir);
+    const inset = Math.max(1, room - 1);
+    const preview = wrapResult(
+      [seg(text), ...(cwd === null ? [] : breakingWords([seg(`  in ${cwd}`, "muted")], inset))],
+      inset,
+      { maxLines: 3 },
+    );
+    const directory = preview.clipped ? directoryLines(cwd, inset, 2) : [];
+    const lines = preview.clipped
+      ? [...wrapLine([seg(text)], inset, { maxLines: 3 - directory.length }), ...directory]
+      : preview.lines;
+    return { lines: [first, ...lines.map((line) => [seg(" "), ...line])], allow: !preview.clipped };
   }
   if (row.item !== null && row.what !== "message" && row.what !== "question") {
     const summary = wrap([seg(text)], 2);
-    return [first, ...summary, ...wrap([seg(flat(row.item.hint), "muted")], 3 - summary.length)];
+    return {
+      lines: [first, ...summary, ...wrap([seg(flat(row.item.hint), "muted")], 3 - summary.length)],
+    };
   }
-  return [first, ...wrap([seg(text)], 3)];
+  return { lines: [first, ...wrap([seg(text)], 3)] };
 };
 
 /** The pane's lines for the selected row, at most `width - 1` cells each and `height` lines. */
-export const itemPaneLines = (
+export const itemPane = (
   row: InboxRow,
   context: ItemContext,
   /** The item's keys, as its hints show them, or none. */
   keys: Line,
   width: number,
   height = Number.POSITIVE_INFINITY,
-): ReadonlyArray<Line> => {
+  clippedKeys: Line = [],
+): ItemDetail => {
   // A cell of margin each side.
   const room = Math.max(1, width - 2);
   const wrap = (line: Line, maxLines = Number.POSITIVE_INFINITY, indent: Line = []) =>
     wrapLine(line, room, { maxLines, indent });
   const age = ageOf(row.createdAt, context.now);
-  const keyLines: ReadonlyArray<Line> = keys.length === 0 ? [] : [[], ...wrap(keys)];
+  const keyLines = keys.length === 0 ? [] : [[], ...wrap(keys)];
+  const bodyRoom = Math.max(0, height - keyLines.length);
+  let allow = false;
   const lines: Array<Line> = [];
   switch (row.what) {
     case "approval": {
-      const approval = approvalOf(row, context.details);
-      const where = whereOf(row, context);
+      const approval = approvalOf(row, context.details.approvals);
+      const cwd = approval ? approvalDirectory(row, approval, context.homeDir) : null;
       const served = row.thread?.servedRequest ?? null;
+      const heading = [glyphSeg(row), seg(` ${row.name} asks to run`, undefined, true)];
+      lines.push(...wrap(heading, 2), []);
+      if (!approval) {
+        lines.push(...wrap([missingCall(approval)]));
+        break;
+      }
+      const tool = wrapResult([seg(approval.tool, "accent", true)], room, { maxLines: 1 });
+      const input = inputLines(approval).map((text) => wrapResult([seg(flat(text))], room));
+      const directory = directoryLines(cwd, room, bodyRoom + 1);
+      lines.push(...tool.lines, ...input.flatMap((part) => part.lines), ...directory);
+      allow = lines.length <= bodyRoom && !tool.clipped && !input.some((part) => part.clipped);
+      if (!allow) {
+        const path = directoryLines(cwd, room, 2);
+        const call = wrap(
+          [seg(flat(itemText(row, context.details)))],
+          Math.max(1, bodyRoom - path.length - 1),
+        );
+        const compact = [...wrap(heading, 1), ...call, ...path, [], ...wrap(clippedKeys)];
+        return { lines: compact.slice(0, height).map((line) => [seg(" "), ...line]) };
+      }
+      // A truncated Request below a fully visible call does not obscure the call.
+      if (lines.length === bodyRoom) break;
       lines.push(
-        ...wrap([glyphSeg(row), seg(` ${row.name} asks to run`, undefined, true)], 2),
-        [],
-        ...(approval === undefined
-          ? wrap([seg(flat(row.item?.summary ?? ""))])
-          : [
-              ...wrap([seg(approval.tool, "accent", true)], 1),
-              ...inputLines(approval).flatMap((text) => wrap([seg(flat(text))])),
-            ]),
-        ...(where === null ? [] : wrap([seg(where, "muted")], 2)),
         ...(served === null
           ? []
           : [
@@ -535,7 +395,6 @@ export const itemPaneLines = (
     }
   }
   // Its keys always show: the text gives way first, its last line ending in `…` where it is cut.
-  const bodyRoom = Math.max(0, height - keyLines.length);
   const body =
     lines.length <= bodyRoom
       ? lines
@@ -543,7 +402,10 @@ export const itemPaneLines = (
           ...lines.slice(0, bodyRoom - 1),
           [...clipLine(lines[bodyRoom - 1] ?? [], room - 1), seg("…", "muted")],
         ].slice(0, bodyRoom);
-  return [...body, ...keyLines]
-    .slice(0, height)
-    .map((line) => (line.length === 0 ? [] : [seg(" "), ...line]));
+  return {
+    allow,
+    lines: [...body, ...keyLines]
+      .slice(0, height)
+      .map((line) => (line.length === 0 ? [] : [seg(" "), ...line])),
+  };
 };

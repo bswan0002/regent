@@ -3,7 +3,7 @@
  * glyph takes two and is kept or dropped whole.
  */
 import { describe, expect, it } from "@effect/vitest";
-import { cells, clipLine, fitLine, type Line, padCells, seg } from "../src/tui/line.ts";
+import { cells, clipLine, fitLine, type Line, padCells, seg, wrapResult } from "../src/tui/line.ts";
 
 const text = (line: Line) => line.map((part) => part.text).join("");
 
@@ -61,6 +61,15 @@ describe("clipLine", () => {
     expect(clipLine([seg("abc")], 0, { ellipsis: true })).toEqual([]);
     expect(clipLine([seg("abc")], -3)).toEqual([]);
     expect(clipLine([], 0)).toEqual([]);
+  });
+});
+
+describe("wrapResult", () => {
+  it("reports clipped words and missing rows, even when the original ends in an ellipsis", () => {
+    expect(wrapResult([seg("東京…")], 5).clipped).toBe(false);
+    expect(wrapResult([seg("東京…")], 4).clipped).toBe(true);
+    expect(wrapResult([seg("vp test run")], 7, { maxLines: 1 }).clipped).toBe(true);
+    expect(wrapResult([seg("vp test run")], 7, { maxLines: 2 }).clipped).toBe(false);
   });
 });
 

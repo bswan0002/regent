@@ -10,7 +10,8 @@
  *   instructions, with the role's (#844), go in a session instructions entry (`session.instructions.entry.put`), which
  *   OpenCode keeps in the system prompt across compaction.
  * - A turn is an execution: `session.execution.started` to `session.execution.succeeded`,
- *   `failed`, or `interrupted`. The final text is the last `session.text.ended`.
+ *   `failed`, or `interrupted`. The final text is the last `session.text.ended`, the complete
+ *   value for any live fragments at the same message and text ordinal (`:2958-2974`).
  * - A prompt goes through the inbox: `session.inbox.enqueued`, then `session.inbox.delivered`
  *   once the model reads it, or `session.inbox.cancelled` (`opencode2_inbox`).
  * - Approvals are `permission.asked`, answered `once`, `always`, or `reject` with a message,
@@ -247,6 +248,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
     const dropped = new Set<string>();
     let turnRefs: Array<string> = [];
     let finalText: string | undefined;
+    let finalItemId: string | undefined;
     let interruptRequested = false;
     let reportedModel: string | undefined;
     /** The model the session runs, without its variant: the one regent set, else the one it reports. */
@@ -450,6 +452,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
         type: "turn-ended",
         outcome,
         finalText,
+        ...(finalItemId ? { finalItemId } : {}),
         promptRefs: turnRefs,
         ...(detail === undefined ? {} : { detail }),
         ...(outcome === "failed"
@@ -493,6 +496,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
               type: "activity",
               activity: {
                 kind: "tool-started",
+                ...(callId === "" ? {} : { toolId: callId }),
                 tool: toolNames.get(callId) ?? "tool",
                 summary: toolSummary(field(data, "input")),
               },
@@ -503,7 +507,12 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
             toolNames.delete(callId);
             return yield* emit({
               type: "activity",
-              activity: { kind: "tool-ended", tool, isError: event.type === "session.tool.failed" },
+              activity: {
+                kind: "tool-ended",
+                tool,
+                ...(callId === "" ? {} : { toolId: callId }),
+                isError: event.type === "session.tool.failed",
+              },
             });
           }
         }
@@ -528,6 +537,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
           startingTurn = false;
           turnRefs = [];
           finalText = undefined;
+          finalItemId = undefined;
           yield* Deferred.succeed(turnStarted, undefined);
           return yield* emit(
             byHuman ? { type: "turn-started", byHuman } : { type: "turn-started" },
@@ -560,11 +570,31 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
           return yield* reportModel(field(data, "model"));
         case "session.model.selected":
           return yield* reportModel(field(data, "model"));
+        case "session.text.delta":
         case "session.text.ended": {
+          if (!running) return;
+          const messageId = stringField(data, "assistantMessageID");
+          const ordinal = field(data, "ordinal");
+          const nativeId =
+            messageId &&
+            typeof ordinal === "number" &&
+            Number.isSafeInteger(ordinal) &&
+            ordinal >= 0
+              ? `${messageId}:${ordinal}`
+              : undefined;
+          if (event.type === "session.text.delta") {
+            const text = stringField(data, "delta");
+            if (nativeId === undefined || !text) return;
+            return yield* emit({ type: "text-delta", nativeId, text });
+          }
           const text = stringField(data, "text");
           if (text === undefined || text.trim().length === 0) return;
           finalText = text;
-          return yield* emit({ type: "activity", activity: { kind: "text", text } });
+          finalItemId = nativeId;
+          return yield* emit({
+            type: "activity",
+            activity: { kind: "text", text, ...(nativeId === undefined ? {} : { nativeId }) },
+          });
         }
         // regent's context goes back with the next prompt (the registry's `driver` method).
         case "session.compaction.ended":

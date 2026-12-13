@@ -6,6 +6,8 @@
  * a role the spec's table leaves out, swaps the terminal's own colours, so it shows in any theme.
  */
 
+import type { ForegroundColorName } from "chalk";
+
 export type Role =
   | "accent"
   | "text"
@@ -24,7 +26,7 @@ export type Role =
   | "prClosed";
 
 export interface RoleStyle {
-  readonly color?: string;
+  readonly color?: ForegroundColorName;
   readonly backgroundColor?: string;
   readonly dimColor?: boolean;
   readonly inverse?: boolean;

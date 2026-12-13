@@ -139,16 +139,20 @@ describe("the Codex driver", () => {
         model: "gpt-6-luna",
         effort: "low",
       });
-      yield* server.startTurn({ text: "hello", clientId: prompted.ref });
+      const turnId = yield* server.startTurn({ text: "hello", clientId: prompted.ref });
       yield* server.endTurn("completed", { text: "echo: hello" });
       yield* process.stop;
       expect((yield* events.all).filter((event) => event.type !== "model-reported")).toEqual([
         { type: "turn-started" },
-        { type: "activity", activity: { kind: "text", text: "echo: hello" } },
+        {
+          type: "activity",
+          activity: { kind: "text", nativeId: `a-${turnId}`, text: "echo: hello" },
+        },
         {
           type: "turn-ended",
           outcome: "completed",
           finalText: "echo: hello",
+          finalItemId: `a-${turnId}`,
           promptRefs: [prompted.ref],
         },
       ]);
@@ -240,7 +244,7 @@ describe("the Codex driver", () => {
       yield* server.readInput("go", steered.ref);
       yield* server.endTurn("completed", { text: "echo: go" });
       // Codex starts the queued prompt by itself: still regent's turn, not the user's.
-      yield* server.startTurn({ text: "next one", clientId: queued.ref });
+      const nextTurnId = yield* server.startTurn({ text: "next one", clientId: queued.ref });
       yield* server.endTurn("completed", { text: "echo: next one" });
       yield* process.stop;
       expect(turnEvents(yield* events.all)).toEqual([
@@ -250,6 +254,7 @@ describe("the Codex driver", () => {
           type: "turn-ended",
           outcome: "completed",
           finalText: "echo: go",
+          finalItemId: `a-${turnId}`,
           promptRefs: [first.ref, steered.ref],
         },
         { type: "turn-started" },
@@ -257,6 +262,7 @@ describe("the Codex driver", () => {
           type: "turn-ended",
           outcome: "completed",
           finalText: "echo: next one",
+          finalItemId: `a-${nextTurnId}`,
           promptRefs: [queued.ref],
         },
       ]);
@@ -308,7 +314,7 @@ describe("the Codex driver", () => {
         yield* server.endTurn("interrupted");
         // The next turn reads nothing of the lost steer, which is dropped once only.
         const next = yield* withRef(process.prompt(delivering("next")));
-        yield* server.startTurn({ text: "next", clientId: next.ref });
+        const nextTurnId = yield* server.startTurn({ text: "next", clientId: next.ref });
         yield* server.endTurn("completed", { text: "done" });
         yield* process.stop;
         expect(turnEvents(yield* events.all)).toEqual([
@@ -322,7 +328,13 @@ describe("the Codex driver", () => {
             promptRefs: [first.ref, read.ref],
           },
           { type: "turn-started" },
-          { type: "turn-ended", outcome: "completed", finalText: "done", promptRefs: [next.ref] },
+          {
+            type: "turn-ended",
+            outcome: "completed",
+            finalText: "done",
+            finalItemId: `a-${nextTurnId}`,
+            promptRefs: [next.ref],
+          },
         ]);
       }).pipe(Effect.scoped),
   );
@@ -342,7 +354,13 @@ describe("the Codex driver", () => {
       yield* process.stop;
       expect(turnEvents(yield* events.all)).toEqual([
         { type: "turn-started" },
-        { type: "turn-ended", outcome: "completed", finalText: "done", promptRefs: [first.ref] },
+        {
+          type: "turn-ended",
+          outcome: "completed",
+          finalText: "done",
+          finalItemId: `a-${turnId}`,
+          promptRefs: [first.ref],
+        },
         { type: "input-dropped", ref: lost.ref },
       ]);
     }).pipe(Effect.scoped),
@@ -367,7 +385,12 @@ describe("the Codex driver", () => {
         });
         expect(yield* events.next("activity")).toEqual({
           type: "activity",
-          activity: { kind: "tool-started", tool: "command", summary: "sleep 1000" },
+          activity: {
+            kind: "tool-started",
+            toolId: "cmd-1",
+            tool: "command",
+            summary: "sleep 1000",
+          },
         });
         const queued = yield* withRef(process.prompt(delivering("never runs")));
         expect(yield* process.pendingWork!).toBe(true);
@@ -654,6 +677,124 @@ describe("the Codex driver", () => {
       });
       expect(server.requests("account/rateLimits/read")).toHaveLength(0);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "streams only the active thread's assistant items and keeps a shared turn's identity",
+    () =>
+      Effect.gen(function* () {
+        const { server, process, events } = yield* start();
+        yield* process.setTuiAttached!(true);
+        const turnId = yield* server.startTurn({ text: "Work.", clientId: "native-tui" });
+        expect(yield* events.next("turn-started")).toEqual({ type: "turn-started", byHuman: true });
+        const delta = { turnId, itemId: "a1", delta: "private" };
+        yield* server.notify("item/agentMessage/delta", { ...delta, threadId: "subagent" });
+        yield* server.notify("item/agentMessage/delta", { ...delta, turnId: "stale" });
+        yield* server.notify("item/reasoning/textDelta", delta);
+        yield* server.notify("item/commandExecution/outputDelta", delta);
+        yield* server.notify("item/agentMessage/delta", { ...delta, delta: "Check" });
+        expect(yield* events.next("text-delta")).toEqual({
+          type: "text-delta",
+          nativeId: "a1",
+          text: "Check",
+        });
+        const command = { type: "commandExecution", id: "cmd-2", command: "ls" };
+        yield* server.notify("item/started", { turnId, item: command });
+        yield* server.notify("item/agentMessage/delta", { ...delta, delta: "." });
+        yield* server.notify("item/completed", {
+          turnId,
+          item: { type: "agentMessage", id: "a1", text: "Check." },
+        });
+        yield* server.notify("item/completed", {
+          turnId,
+          item: { ...command, status: "completed" },
+        });
+        yield* server.notify("item/completed", {
+          turnId: "stale",
+          item: { type: "agentMessage", id: "b1", text: "stale" },
+        });
+        yield* server.endTurn("completed");
+        expect(yield* events.next("turn-ended")).toMatchObject({
+          finalText: "Check.",
+          finalItemId: "a1",
+        });
+        yield* server.notify("item/agentMessage/delta", delta);
+        yield* process.stop;
+        expect(
+          (yield* events.all).filter((e) => e.type === "text-delta" || e.type === "activity"),
+        ).toEqual([
+          { type: "text-delta", nativeId: "a1", text: "Check" },
+          {
+            type: "activity",
+            activity: { kind: "tool-started", toolId: "cmd-2", tool: "command", summary: "ls" },
+          },
+          { type: "text-delta", nativeId: "a1", text: "." },
+          { type: "activity", activity: { kind: "text", nativeId: "a1", text: "Check." } },
+          {
+            type: "activity",
+            activity: { kind: "tool-ended", toolId: "cmd-2", tool: "command", isError: false },
+          },
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "retracts hidden answers without recording their text or promoting an earlier comment",
+    () =>
+      Effect.gen(function* () {
+        const { server, process, events } = yield* start();
+        const turnId = yield* server.startTurn({ text: "Work.", clientId: "native" });
+        const item = { type: "agentMessage", text: "private" };
+        const block = { moderated: false, display: { mode: "block", version: 1 } };
+        yield* server.notify("item/completed", {
+          turnId,
+          item: {
+            ...item,
+            id: "note",
+            text: "Checking",
+            moderation: {
+              moderated: false,
+              display: { mode: "show", version: 1, trustedContacts: "skip" },
+            },
+          },
+        });
+        yield* server.notify("item/agentMessage/delta", { turnId, itemId: "a1", delta: "draft" });
+        yield* server.notify("item/completed", {
+          turnId,
+          item: {
+            ...item,
+            id: "a1",
+            moderation: { moderated: false, display: { mode: "hide", version: 1 } },
+          },
+        });
+        yield* server.notify("item/agentMessage/delta", { turnId, itemId: "a1", delta: "late" });
+        yield* server.notify("item/completed", {
+          turnId,
+          item: { ...item, id: "a2", moderation: { moderated: true, display: null } },
+        });
+        yield* server.notify("item/started", {
+          turnId,
+          item: { ...item, id: "a3", moderation: block },
+        });
+        yield* server.notify("item/agentMessage/delta", { turnId, itemId: "a3", delta: "private" });
+        yield* server.notify("item/completed", { turnId, item: { ...item, id: "a3" } });
+        yield* server.endTurn("completed");
+        expect(yield* events.next("turn-ended")).toMatchObject({
+          outcome: "completed",
+          finalText: undefined,
+        });
+        yield* process.stop;
+        expect(
+          (yield* events.all).filter((e) => e.type === "text-delta" || e.type === "activity"),
+        ).toEqual([
+          { type: "activity", activity: { kind: "text", nativeId: "note", text: "Checking" } },
+          { type: "text-delta", nativeId: "a1", text: "draft" },
+          ...["a1", "a2", "a3"].map((nativeId) => ({
+            type: "activity",
+            activity: { kind: "text", nativeId, hidden: true, text: "" },
+          })),
+        ]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("reports compaction, and ignores what Codex says about another thread", () =>

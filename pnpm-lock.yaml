@@ -205,6 +205,9 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.7)
+      chalk:
+        specifier: 6.0.1
+        version: 6.0.1
       effect:
         specifier: 4.1.6
         version: 4.1.6

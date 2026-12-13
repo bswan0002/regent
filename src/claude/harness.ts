@@ -4,6 +4,7 @@ import * as NodeFS from "node:fs";
 import * as Effect from "effect/Effect";
 import { configDirAccount } from "../harness/account.ts";
 import type { HarnessDefinition } from "../harness/HarnessDefinition.ts";
+import { historyReader } from "../harness/history.ts";
 import { transcriptTip } from "../headless/transcriptTip.ts";
 import { DriverError } from "../headless/Driver.ts";
 import { claudeAttachedEvidence } from "./attachedEvidence.ts";
@@ -35,6 +36,9 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
     // The adapter plugin's hooks, loaded into every session regent starts, so the same ledger
     // serves headless and attached sessions (ADR-0007).
     turnLedger: "hooks",
+    history: historyReader((spec, before) =>
+      import("./history.ts").then((module) => module.readHistory(spec, before, transcriptPath)),
+    ),
     attach: {
       style: "handoff",
       // `--session-id` creates the session under a UUID regent picks.

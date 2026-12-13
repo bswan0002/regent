@@ -137,6 +137,8 @@ export type DriverEvent =
       readonly type: "turn-ended";
       readonly outcome: TurnOutcome;
       readonly finalText: string | undefined;
+      /** The native item carrying this exact final. It may later become unavailable. */
+      readonly finalItemId?: string;
       /** The `ref`s of the prompts this turn consumed, when the harness reports them. */
       readonly promptRefs?: ReadonlyArray<string>;
       /** Why a turn failed, when it did. */
@@ -190,13 +192,42 @@ export type DriverEvent =
    * an answer can no longer reach it.
    */
   | { readonly type: "approval-withdrawn"; readonly requestId: string }
-  /** Live activity for peek only. Not recorded. */
+  /**
+   * Provisional assistant text for Chat. Correlate by the transcript's nativeId
+   * or, when it is unknown or changes, a turn-local textId. A complete text
+   * activity replaces those deltas. Only nativeId can match a transcript row.
+   */
+  | {
+      readonly type: "text-delta";
+      readonly textId?: string;
+      readonly nativeId?: string;
+      readonly text: string;
+    }
+  /** Live activity for Chat and peek. Not recorded. */
   | {
       readonly type: "activity";
       readonly activity:
-        | { readonly kind: "tool-started"; readonly tool: string; readonly summary: string }
-        | { readonly kind: "tool-ended"; readonly tool: string; readonly isError: boolean }
-        | { readonly kind: "text"; readonly text: string };
+        | {
+            readonly kind: "tool-started";
+            readonly tool: string;
+            readonly toolId?: string;
+            readonly summary: string;
+          }
+        | {
+            readonly kind: "tool-ended";
+            readonly tool: string;
+            readonly toolId?: string;
+            readonly isError: boolean;
+          }
+        | {
+            readonly kind: "text";
+            readonly text: string;
+            readonly textId?: string;
+            /** The corresponding transcript row, when known. */
+            readonly nativeId?: string;
+            /** Retract any provisional text. No reply body is available to present or record. */
+            readonly hidden?: true;
+          };
     };
 
 /** A tool call waiting for the user's answer. */

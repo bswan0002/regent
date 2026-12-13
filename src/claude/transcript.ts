@@ -20,6 +20,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as HostProcess from "../HostProcess.ts";
 import { channelDeliveryId } from "./channelWrapper.ts";
 
 /** How much of the transcript's end is read. A turn's own rows are near the end. */
@@ -239,22 +240,43 @@ export const transcriptFacts = (path: string, endingPromptId?: string): Transcri
   };
 };
 
+/** Claude truncates long project keys at 200 UTF-16 units and appends the
+ * base-36 magnitude of the original path's signed 32-bit string hash. */
+const projectKey = (cwd: string, override?: string) => {
+  // The Agent SDK permits a single portable directory component under an explicit config.
+  if (
+    override &&
+    /^[A-Za-z0-9_-]{1,64}$/.test(override) &&
+    !/^(?:con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(override)
+  )
+    return override;
+  const key = cwd.replace(/[^A-Za-z0-9]/g, "-");
+  if (key.length <= 200) return key;
+  let hash = 0;
+  for (let i = 0; i < cwd.length; i++) hash = (Math.imul(hash, 31) + cwd.charCodeAt(i)) | 0;
+  return key.slice(0, 200) + "-" + Math.abs(hash).toString(36);
+};
+
 /**
- * Where Claude Code keeps a session's transcript: `<config>/projects/<cwd, non-alphanumerics as
- * "-">/<session>.jsonl`, with the config directory from `CLAUDE_CONFIG_DIR` (t3code
- * `claudeTranscriptState`, `ClaudeAdapterV2.ts:15529-15564`). Claude runs in `cwd`, so a relative
- * `CLAUDE_CONFIG_DIR` resolves there, not against the Daemon's own cwd (#746).
+ * Claude writes to `<config>/projects/<projectKey>/<session>.jsonl` (t3code's `claudeTranscriptState`,
+ * `ClaudeAdapterV2.ts:15529-15564`). Claude runs in `cwd`, so a relative `CLAUDE_CONFIG_DIR`
+ * resolves against that directory (#746).
  */
 export const claudeTranscriptPath = (
   env: Readonly<Record<string, string>>,
   cwd: string,
   sessionId: string,
+  platform = HostProcess.Platform.defaultValue(),
 ): string =>
   NodePath.resolve(
     cwd,
-    env["CLAUDE_CONFIG_DIR"] ?? NodePath.join(NodeOS.homedir(), ".claude"),
+    env["CLAUDE_CONFIG_DIR"] ?? NodePath.join(env["HOME"] || NodeOS.homedir(), ".claude"),
     "projects",
-    cwd.replace(/[^A-Za-z0-9]/g, "-"),
+    // The Claude Agent SDK normalizes the working directory only on macOS.
+    projectKey(
+      platform === "darwin" ? cwd.normalize("NFC") : cwd,
+      env["CLAUDE_CONFIG_DIR"] && env["CLAUDE_CODE_PROJECT_DIR_NAME"],
+    ),
     `${sessionId}.jsonl`,
   );
 

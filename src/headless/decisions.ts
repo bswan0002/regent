@@ -219,6 +219,7 @@ export const TurnEndedEvent = eventDefinition("turn.ended", {
     turnId: Schema.String,
     outcome: Schema.Literals(["completed", "interrupted", "failed"]),
     finalText: Schema.optionalKey(Schema.NullOr(Schema.String)),
+    finalItemId: Schema.optionalKey(Schema.String),
     detail: Schema.optionalKey(Schema.String),
     /** Why a failed turn failed. A failed turn without one is recorded `unknown`. */
     failure: Schema.optionalKey(TurnFailure),

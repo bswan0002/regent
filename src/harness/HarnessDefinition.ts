@@ -26,6 +26,7 @@ import type { Check, DoctorHost } from "../doctor/probe.ts";
 import type { DeliveryVerdict as DeliveryVerdictSchema } from "../headless/decisions.ts";
 import type { DriverError, HeadlessDriver } from "../headless/Driver.ts";
 import type { AccountLaunch } from "./account.ts";
+import type { NativeHistoryReader } from "./history.ts";
 import type { PermissionMode } from "../threads/vocabulary.ts";
 
 /**
@@ -267,7 +268,9 @@ export interface HarnessDefinition {
   readonly turnLedger: TurnLedgerSource;
   /** How the native TUI attaches. Undefined: regent cannot attach the harness yet. */
   readonly attach: HarnessAttach | undefined;
-  /** Undefined: regent cannot read the harness's transcripts. */
+  /** The native conversation for Chat, without starting or resuming a process. */
+  readonly history: NativeHistoryReader | undefined;
+  /** Read before a resume or to recover a lost turn report. */
   readonly transcript: TranscriptReaders | undefined;
   /**
    * Settles the deliveries a process that is gone was sent (ADR-0017). Undefined: every verdict

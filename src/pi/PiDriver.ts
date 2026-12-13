@@ -17,6 +17,8 @@
  *   (`!isStreaming && !isCompacting && pendingMessageCount === 0`), retried up to 3 times
  *   (`:2235-2267,2788-2839`), because `agent_settled` means "won't continue on its own", not
  *   idle (amendment 6 of #1).
+ * - Stream only assistant text from message_update (`:2383-2398`). Complete all text blocks
+ *   together at message_end, the same unit pi and regent use for the final reply.
  * - The session file is re-read at settle (`:2221-2233`), so a session switch is followed.
  * - A session with turns whose file is missing or empty is lost (#14): `pi --session` would
  *   start a new, empty session there. t3code checks Claude transcripts this way
@@ -214,6 +216,9 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
     /** The run's last reply failed, with this `errorMessage`, if pi gave one. */
     let failure: { readonly errorMessage: string | undefined } | undefined;
     let finalText: string | undefined;
+    // pi streams separate content blocks but snapshots all the text in one assistant message.
+    let assistantNumber = 0;
+    let textId: string | undefined;
 
     const settle = Effect.gen(function* () {
       for (let attempt = 1; attempt <= SETTLE_PROBE_ATTEMPTS; attempt++) {
@@ -288,13 +293,16 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
           case "agent_start":
             if (inRun) return;
             inRun = true;
+            textId = undefined;
             aborted = false;
             failure = undefined;
             finalText = undefined;
             return yield* emit({ type: "turn-started" });
           case "message_start": {
             const message = record["message"];
-            if (piRecordString(message, "role") !== "user") return;
+            const role = piRecordString(message, "role");
+            if (role === "assistant") textId = undefined;
+            if (role !== "user") return;
             const text = userText(message);
             if (text === undefined) return;
             const steered = takeByText(pendingSteers, text);
@@ -302,19 +310,39 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
             takeByText(pendingPrompts, text);
             return;
           }
+          case "message_update": {
+            const update = record["assistantMessageEvent"];
+            if (!inRun || piRecordString(update, "type") !== "text_delta") return;
+            const role = piRecordString(record["message"], "role");
+            if (role !== undefined && role !== "assistant") return;
+            const text = piRecordString(update, "delta");
+            if (!text) return;
+            textId ??= `pi:${++assistantNumber}`;
+            return yield* emit({ type: "text-delta", textId, text });
+          }
           case "message_end": {
             const message = record["message"];
             if (piRecordString(message, "role") !== "assistant") return;
             noteStopReason(message);
+            const completed = textId;
+            textId = undefined;
             const text = assistantText(message);
             if (text === undefined) return;
             finalText = text;
-            return yield* emit({ type: "activity", activity: { kind: "text", text } });
+            return yield* emit({
+              type: "activity",
+              activity: {
+                kind: "text",
+                text,
+                ...(completed === undefined ? {} : { textId: completed }),
+              },
+            });
           }
           case "turn_end":
             noteStopReason(record["message"]);
             return;
           case "tool_execution_start": {
+            const toolId = piRecordString(record, "toolCallId");
             const args = yield* encodeJson(record["args"] ?? {}).pipe(
               Effect.orElseSucceed(() => ""),
             );
@@ -322,20 +350,24 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
               type: "activity",
               activity: {
                 kind: "tool-started",
+                ...(toolId === undefined ? {} : { toolId }),
                 tool: piRecordString(record, "toolName") ?? "tool",
                 summary: args.slice(0, TOOL_SUMMARY_MAX_CHARS),
               },
             });
           }
-          case "tool_execution_end":
+          case "tool_execution_end": {
+            const toolId = piRecordString(record, "toolCallId");
             return yield* emit({
               type: "activity",
               activity: {
                 kind: "tool-ended",
+                ...(toolId === undefined ? {} : { toolId }),
                 tool: piRecordString(record, "toolName") ?? "tool",
                 isError: record["isError"] === true,
               },
             });
+          }
           case "agent_settled":
             if (record["aborted"] === true) aborted = true;
             if (inRun) yield* settle;

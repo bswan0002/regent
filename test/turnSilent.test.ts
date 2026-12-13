@@ -92,6 +92,30 @@ describe("turn-silent", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("streamed tokens postpone a silence watch and resolve a report without a final", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate();
+      const { process, startedAt } = yield* headlessTurn(fixture);
+      yield* TestClock.adjust("4 minutes");
+      yield* event(fixture.world, process, process.delta("answer", "First"));
+      yield* TestClock.adjust("2 minutes");
+      yield* event(fixture.world, process, process.delta("answer", " part"));
+      expect(silentItems(yield* fixture.world.regent.attention(true))).toEqual([]);
+
+      yield* fixture.world.drain({ advance: true });
+      expect(openSilent(yield* fixture.world.regent.attention(true)).map(openedAt)).toEqual([
+        startedAt + 11 * MINUTE,
+      ]);
+      const continuedAt = yield* event(fixture.world, process, process.delta("answer", " resumes"));
+      expect(openSilent(yield* fixture.world.regent.attention(true))).toEqual([]);
+
+      yield* fixture.world.drain({ advance: true });
+      expect(openSilent(yield* fixture.world.regent.attention(true)).map(openedAt)).toEqual([
+        continuedAt + 5 * MINUTE,
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("counts from the latest event, which resolves the item, and opens again", () =>
     Effect.gen(function* () {
       const fixture = yield* setupCreate();

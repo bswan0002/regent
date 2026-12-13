@@ -7,11 +7,14 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import { UNIDENTIFIED_AGENT } from "../src/engine/Module.ts";
+import { makeChatSource } from "../src/tui/chatSource.ts";
 import * as Verbs from "../src/client/Verbs.ts";
 import type { FakeProcess } from "./fakeDriver.ts";
 import { type CreateFixture, setupCreate } from "./createFixture.ts";
 import { makeCli } from "./cliInProcess.ts";
-import { crashImage, rejected, tempStateDir } from "./harness.ts";
+import { connect, crashImage, rejected, tempStateDir } from "./harness.ts";
 
 /** Field `key` of a tool reply's `key: value` lines. */
 const field = (text: string, key: string) =>
@@ -164,6 +167,47 @@ describe("Questions", () => {
           `[regent: the human answered your question ${asked.id} ("Which port?"). The answer follows.]\n\n8080.`,
         );
       }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps an unidentified agent on a Question answered through Chat", () =>
+    Effect.gen(function* () {
+      const fixture = yield* setupCreate();
+      const { world } = fixture;
+      const f = yield* family(fixture);
+      const asked = yield* askAndEnd(fixture, f.workerProcess, f.workerLink, "Which port?");
+      const connection = connect(world.socketPath, { unidentifiedAgent: true });
+      const shell = yield* connection;
+      const chat = makeChatSource({
+        configDir: world.configDir,
+        connect: connection,
+        current: () => shell,
+        speaker: { kind: "human", unidentifiedAgent: true },
+      });
+      const answer = chat.prepare(f.worker.id, {
+        kind: "question",
+        questionId: asked.id,
+        answer: "8080.",
+      });
+      expect((yield* Effect.promise(answer)).kind).toBe("ok");
+      yield* world.drain();
+      const [page] = yield* world.subscribe("thread.chat", { threadId: f.worker.id }).pipe(
+        Stream.filter((event) => event.type === "recorded"),
+        Stream.take(1),
+        Stream.runCollect,
+      );
+      const thread = yield* fixture.regent.show(f.worker.id);
+      expect({
+        endedBy: (yield* fixture.regent.request(asked.id)).endedBy,
+        sender: thread.recentMessages.find((item) => item.body === "8080.")?.sender,
+        author: page?.items.find((item) => item.text === "8080.")?.author,
+        prompt: f.workerProcess.prompts[1],
+      }).toEqual({
+        endedBy: UNIDENTIFIED_AGENT,
+        sender: UNIDENTIFIED_AGENT,
+        author: UNIDENTIFIED_AGENT,
+        prompt: `[regent: an unidentified agent answered your question ${asked.id} ("Which port?"). The answer follows.]\n\n8080.`,
+      });
+    }).pipe(Effect.scoped),
   );
 
   it.effect("The user's `regent answer <id> -` reads the answer from stdin, in full", () =>

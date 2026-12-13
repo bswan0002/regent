@@ -20,7 +20,7 @@ import {
 } from "../src/tui/bindings.ts";
 import type { FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
 import { type InboxRow, inboxRows, noDetails } from "../src/tui/inbox.ts";
-import { INBOX_SAMPLE } from "./tuiSample.ts";
+import { APPROVAL, INBOX_SAMPLE } from "./tuiSample.ts";
 
 const thread = (name: string, parent: string | null = null) =>
   ({ id: name, name, parent, archivedAt: null, settledAt: null }) as unknown as FleetThread;
@@ -89,6 +89,8 @@ const press = (
     foldThread: record("foldThread"),
     foldSettled: record("foldSettled"),
     open: record("open"),
+    native: record("native"),
+    chat: record("chat"),
     peek: record("peek"),
     settle: record("settle"),
     unsettle: record("unsettle"),
@@ -149,6 +151,22 @@ describe("the binding table", () => {
     expect(keyOf("", ink({ rightArrow: true }))).toBe("right");
     expect(keyOf(" ", ink())).toBe("space");
     expect(keyOf("v", ink())).toBe("v");
+  });
+
+  it("does not take modified keys, repeats or releases for an approval or confirmation", () => {
+    for (const input of ["y", "Y", "d"]) {
+      for (const key of [
+        ink({ ctrl: true }),
+        ink({ meta: true }),
+        ink({ super: true }),
+        ink({ hyper: true }),
+        ink({ eventType: "repeat" }),
+        ink({ eventType: "release" }),
+      ])
+        expect(keyOf(input, key)).toBeUndefined();
+    }
+    expect(keyOf("Y", ink({ shift: true }))).toBe("Y");
+    expect(keyOf("y", ink())).toBe("y");
   });
 
   it("takes pasted text for no key, though it spells one", () => {
@@ -297,6 +315,8 @@ describe("the binding table", () => {
       "fleet ⏎: 0",
       "fleet ⏎: 0",
       "fleet i: 0",
+      "fleet o: 2",
+      "fleet,inbox C: 1",
       "fleet v: 1",
       "fleet s: 2",
       "fleet u: 1",
@@ -325,6 +345,7 @@ describe("the binding table", () => {
       "inbox x: 1",
       "inbox b: 1",
       "inbox v: 1",
+      "inbox ⏎: 0",
       "inbox o: 2",
       "inbox i: 0",
       "inbox a: 6",
@@ -433,10 +454,10 @@ describe("the help's entries", () => {
       ),
     ).toEqual([
       "Move: ↑↓ jk: ←→ hl: n  N: g  G",
-      "Act on the selected Thread: ⏎: v: s: u: c: m: X",
+      "Act on the selected Thread: ⏎: o: C: v: s: u: c: m: X",
       "Menu: ↑↓ jk: ⏎: → ←: Esc",
       "View: p: a: R: r: ?: q Esc",
-      "Inbox: i Tab: y  Y: d: r: x: b: o: a",
+      "Inbox: i Tab: y  Y: d: r: x: b: ⏎: o: a",
     ]);
   });
 });
@@ -450,7 +471,11 @@ const items = inboxRows({
   project: null,
 });
 const itemOf = (what: InboxRow["what"]) => items.find((row) => row.what === what)!;
-const IN_INBOX: BindingContext = { ...CALM, inbox: items.length };
+const IN_INBOX: BindingContext = {
+  ...CALM,
+  inbox: items.length,
+  approvals: new Map([[APPROVAL.id, APPROVAL]]),
+};
 
 const inboxHints = (selected: InboxRow, context = IN_INBOX, view: "inbox" | "compose" = "inbox") =>
   hintsFor(view, selected, context)
@@ -479,18 +504,45 @@ describe("the Inbox's bindings", () => {
     expect(press("x", itemOf("message"), "inbox", IN_INBOX)).toEqual(["markRead message:lead"]);
     expect(press("x", itemOf("approval"), "inbox", IN_INBOX)).toEqual([]);
     expect(press("x", { ...itemOf("message"), item: null }, "inbox", IN_INBOX)).toEqual([]);
-    expect(press("o", itemOf("approval"), "inbox", IN_INBOX)).toEqual(["open fix-peek-scroll"]);
+    expect(press("o", itemOf("approval"), "inbox", IN_INBOX)).toEqual(["native fix-peek-scroll"]);
     expect(press("v", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["peek band-dots"]);
-    // v peeks only where it is hinted: at a problem.
-    expect(press("v", itemOf("message"), "inbox", IN_INBOX)).toEqual([]);
+    expect(press("v", itemOf("message"), "inbox", IN_INBOX)).toEqual(["peek lead"]);
+    expect(press("return", itemOf("message"), "inbox", IN_INBOX)).toEqual(["open lead"]);
+    expect(press("C", itemOf("question"), "inbox", IN_INBOX)).toEqual([
+      "chat " + itemOf("question").thread!.name,
+    ]);
     expect(press("o", { ...itemOf("failure"), thread: null }, "inbox", IN_INBOX)).toEqual([]);
     expect(press("a", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["toggleRead"]);
     expect(press("down", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["move 1"]);
     expect(press("G", itemOf("failure"), "inbox", IN_INBOX)).toEqual(["selectEnd last"]);
     // The Fleet's keys do nothing here.
-    for (const key of ["s", "u", "p", "n", "return", "left"]) {
+    for (const key of ["s", "u", "p", "n", "left"]) {
       expect(press(key, itemOf("message"), "inbox", IN_INBOX), key).toEqual([]);
     }
+  });
+
+  it("allow only the pending approval the selected item names", () => {
+    const row = itemOf("approval");
+    for (const value of [
+      null,
+      { ...APPROVAL, id: "other" },
+      { ...APPROVAL, threadId: "other" },
+      { ...APPROVAL, status: "approved" as const },
+    ]) {
+      const context = { ...IN_INBOX, approvals: new Map([[APPROVAL.id, value]]) };
+      expect(press("y", row, "inbox", context)).toEqual([]);
+      expect(press("Y", row, "inbox", context)).toEqual([]);
+      expect(inboxHints(row, context)).not.toContain("allow");
+      expect(press("d", row, "inbox", context)).toEqual(["compose approval:fix-peek-scroll deny"]);
+    }
+  });
+
+  it("points to Chat for review when the approval does not fit in the Inbox", () => {
+    const row = itemOf("approval");
+    const clipped = { ...CALM, inbox: 1 };
+    expect(inboxHints(row, { ...clipped, open: "chat" })).toContain("⏎ review");
+    expect(inboxHints(row, { ...clipped, open: "peek" })).toContain("C review");
+    expect(inboxHints(row, { ...IN_INBOX, open: "chat" })).toContain("⏎ chat");
   });
 
   it("answer an approval on y, Y, and d, never n", () => {

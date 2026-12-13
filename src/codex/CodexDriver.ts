@@ -11,6 +11,8 @@
  * - Thread identity reaches the stdio MCP server through `mcp_servers.<name>.env`, "because one
  *   app-server serves many threads" (`:1728-1810`); here because Codex passes no env of its own
  *   to MCP servers (Codex spike, Q3 #4).
+ * - Group `item/agentMessage/delta` by active turn and item id (`:5361-5371`). Only the
+ *   completed item may become a final reply.
  * - `turn/completed{status}` ends a turn; a `completed` status counts as interrupted when regent
  *   asked for the interrupt (`:503-516`, `:7969-7973`).
  * - `turn/steer{expectedTurnId}` steers the running turn (`:8921-8934`). An interrupt that
@@ -82,6 +84,7 @@ import {
 import { processStart } from "../headless/processIdentity.ts";
 import { entryFile } from "../regentFiles.ts";
 import { BUILD_VERSION } from "../protocol.ts";
+import { hiddenAgentMessage } from "./agentMessage.ts";
 import * as CodexError from "./appServer/errors.ts";
 import type {
   CodexAppServerIncomingNotification,
@@ -371,7 +374,9 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     const pendingSteers = new Map<string, { readonly turnId: string; answered: boolean }>();
     /** The refs of regent's prompts and steers this turn read. */
     let turnRefs: Array<string> = [];
-    let finalText: string | undefined;
+    let final: { readonly text: string; readonly nativeId?: string } | undefined;
+    // A display decision can arrive after provisional text. Never stream this item again.
+    const hiddenItems = new Set<string>();
     let interruptRequested = false;
     /**
      * The running turn started while regent had nothing waiting: the user's from a TUI, or Codex's
@@ -413,7 +418,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           activeTurnId = turnId;
           startingTurn = false;
           turnRefs = [];
-          finalText = undefined;
+          final = undefined;
           finalError = undefined;
           yield* Deferred.succeed(turnStarted, undefined);
           if (unannounced) return;
@@ -444,8 +449,20 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             }
             return;
           }
+          const id = stringField(item, "id");
+          if (stringField(item, "type") === "agentMessage") {
+            if (
+              id &&
+              activeTurnId !== undefined &&
+              stringField(params, "turnId") === activeTurnId &&
+              hiddenAgentMessage(item)
+            ) {
+              hiddenItems.add(id);
+            }
+            return;
+          }
           if (stringField(item, "type") === "fileChange") {
-            fileChanges.set(stringField(item, "id") ?? "", changedPaths(item));
+            fileChanges.set(id ?? "", changedPaths(item));
           }
           const activity = toolActivity(item);
           if (activity === undefined) return;
@@ -453,10 +470,24 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             type: "activity",
             activity: {
               kind: "tool-started",
+              ...(id === undefined ? {} : { toolId: id }),
               tool: activity.tool,
               summary: activity.summary.slice(0, TOOL_SUMMARY_MAX_CHARS),
             },
           });
+        }
+        case "item/agentMessage/delta": {
+          if (
+            activeTurnId === undefined ||
+            unannounced ||
+            stringField(params, "threadId") !== threadId ||
+            stringField(params, "turnId") !== activeTurnId
+          )
+            return;
+          const nativeId = stringField(params, "itemId");
+          const text = stringField(params, "delta");
+          if (!nativeId || !text || hiddenItems.has(nativeId)) return;
+          return yield* emit({ type: "text-delta", nativeId, text });
         }
         case "item/completed": {
           const item = field(params, "item");
@@ -464,18 +495,36 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           if (stringField(item, "type") === "contextCompaction") {
             return yield* emit({ type: "context-compacted" });
           }
+          const id = stringField(item, "id");
           if (stringField(item, "type") === "agentMessage") {
+            const turnId = stringField(params, "turnId");
+            if (activeTurnId === undefined || (turnId !== undefined && turnId !== activeTurnId))
+              return;
+            const identity = id === undefined ? {} : { nativeId: id };
+            if ((id !== undefined && hiddenItems.has(id)) || hiddenAgentMessage(item)) {
+              if (id !== undefined) hiddenItems.add(id);
+              final = undefined;
+              return yield* emit({
+                type: "activity",
+                activity: { kind: "text", ...identity, text: "", hidden: true },
+              });
+            }
             const text = stringField(item, "text");
             if (text === undefined || text.length === 0) return;
-            finalText = text;
-            return yield* emit({ type: "activity", activity: { kind: "text", text } });
+            final = { ...identity, text };
+            return yield* emit({ type: "activity", activity: { kind: "text", ...identity, text } });
           }
           const activity = toolActivity(item);
           if (activity === undefined) return;
-          fileChanges.delete(stringField(item, "id") ?? "");
+          fileChanges.delete(id ?? "");
           return yield* emit({
             type: "activity",
-            activity: { kind: "tool-ended", tool: activity.tool, isError: itemFailed(item) },
+            activity: {
+              kind: "tool-ended",
+              tool: activity.tool,
+              ...(id === undefined ? {} : { toolId: id }),
+              isError: itemFailed(item),
+            },
           });
         }
         case "turn/completed": {
@@ -500,6 +549,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           // Interrupted without regent asking, while a TUI is on the process: the user's Esc there.
           const byHuman = status === "interrupted" && !interruptRequested && tuiAttached;
           activeTurnId = undefined;
+          hiddenItems.clear();
           // Codex loses a steer the turn ended without reading (#338): the inbox requeues it. A
           // steer still unanswered is settled by its answer.
           for (const [steerRef, steer] of pendingSteers) {
@@ -512,7 +562,8 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           const ended = {
             type: "turn-ended" as const,
             outcome,
-            finalText,
+            finalText: final?.text,
+            ...(final?.nativeId ? { finalItemId: final.nativeId } : {}),
             promptRefs: turnRefs,
             ...(outcome === "failed" && detail !== undefined ? { detail } : {}),
             ...(byHuman ? { byHuman } : {}),

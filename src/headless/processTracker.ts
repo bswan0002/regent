@@ -232,6 +232,7 @@ const apply = (s: Draft, input: Input, out: Array<Output>): void => {
               turnId,
               outcome: input.outcome,
               ...(input.finalText === undefined ? {} : { finalText: input.finalText }),
+              ...(input.finalItemId === undefined ? {} : { finalItemId: input.finalItemId }),
               ...(input.byHuman === true ? { byHuman: true } : {}),
               ...(input.failure === undefined ? {} : { failure: input.failure }),
             }),
