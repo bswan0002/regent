@@ -1862,10 +1862,18 @@ describe("built-in Chat", () => {
           tui.text().includes("┌ Approval · command"),
         );
         expect(tui.text()).toContain("make test");
-        expect(tui.text()).toContain("Allow once?  n cancel");
-        expect(tui.text()).toContain("↵ confirm");
+        // Its directory is out of sight, so Enter only brings the call back.
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the call to decide again", () => tui.text().includes("y once"));
+        expect(directories()).toEqual(["In  /other/project"]);
         yield* world.drain();
         expect(proc.answers).toEqual([]);
+        const unarmed = tui.flushes();
+        yield* tui.press("y");
+        yield* tui.renders(
+          "the second confirmation",
+          () => tui.text().includes("Allow once?") && tui.flushes() > unarmed,
+        );
         yield* tui.press(KEYS.enter);
         yield* tui.renders("the command decision", () => tui.text().includes("Allowed once"));
         yield* world.drain();
@@ -2851,6 +2859,7 @@ describe("built-in Chat", () => {
           () => tui.text().includes("make release") && tui.text().includes("› Also check the docs"),
         );
         expect(tui.text()).toContain("└ Tab to review and decide");
+        yield* world.drain();
         expect(process.answers).toEqual([]);
       }).pipe(Effect.scoped),
     );
@@ -2960,7 +2969,95 @@ describe("built-in Chat", () => {
           tui.text().includes("Choose y, Y or d · Tab to write a message"),
         );
         expect(tui.text()).toContain("d deny");
+        yield* world.drain();
         expect(process.answers).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("never takes the end of a typed sentence as a choice", () =>
+      Effect.gen(function* () {
+        const { world, process, run } = yield* waiting();
+        yield* run("make release");
+        const tui = yield* open(world, 1);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the decision", () => tui.text().includes("d deny"));
+        for (const key of "not okay") yield* tui.press(key);
+        yield* tui.renders("the way out", () => tui.text().includes("Enter, then y, Y or d"));
+        expect(tui.text()).not.toContain("Allow once?");
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("nothing sent", () => tui.text().includes("Nothing sent."));
+        yield* world.drain();
+        expect(process.answers).toEqual([]);
+        yield* arm(tui, "y");
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("a deliberate choice", () => tui.text().includes("Allowed once"));
+        yield* world.drain();
+        expect(process.answers).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("wants the end of the command and its directory on screen", () =>
+      Effect.gen(function* () {
+        const { world, process, link, run } = yield* waiting();
+        const body = Array.from({ length: 40 }, (_, i) => "Step " + (i + 1)).join("\n\n");
+        yield* link.send({ to: "human", body });
+        yield* run("make release");
+        const tui = yield* open(world, 2);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the decision under the history",
+          () => tui.text().includes("d deny") && tui.text().includes("Step 40"),
+        );
+        const directoryGone = Effect.fn("directoryGone")(function* () {
+          yield* tui.press("\u001b[1;5A");
+          yield* tui.renders(
+            "the command without its directory",
+            () =>
+              tui.text().includes("│ make release") && !tui.text().includes("In  /other/project"),
+          );
+        });
+        const back = () =>
+          tui.renders(
+            "the whole call, undecided",
+            () => tui.text().includes("In  /other/project") && tui.text().includes("d deny"),
+          );
+        yield* arm(tui, "y");
+        yield* directoryGone();
+        yield* tui.press(KEYS.enter);
+        yield* back();
+        yield* directoryGone();
+        yield* tui.press("y");
+        yield* back();
+        yield* tui.press(KEYS.enter);
+        yield* world.drain();
+        expect(process.answers).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("starts under the command when its directory is taller than the pane", () =>
+      Effect.gen(function* () {
+        const { world, process, run } = yield* waiting();
+        const cwd = "/" + Array.from({ length: 8 }, (_, i) => "directory-" + i).join("/");
+        yield* run("make release", { cwd });
+        const tui = yield* open(world, 1, { columns: 28, rows: 7 });
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the end of the directory", () => /7 +Allow Bash/.test(tui.text()));
+        expect(tui.text()).not.toContain("make release");
+        yield* tui.press("y");
+        yield* tui.renders("the command and its directory", () =>
+          /│ make release.*│ In {2}\/direc/.test(tui.text()),
+        );
+        expect(tui.text()).toContain("y once");
+        const before = tui.flushes();
+        yield* tui.press("y");
+        yield* tui.renders(
+          "the confirmation",
+          () => tui.text().includes("Allow once?") && tui.flushes() > before,
+        );
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the decision made", () => tui.text().includes("Allowed once"));
+        yield* world.drain();
+        expect(process.answers).toHaveLength(1);
       }).pipe(Effect.scoped),
     );
 

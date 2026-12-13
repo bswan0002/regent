@@ -27,8 +27,8 @@ import { useField, type Drafts } from "./chatDrafts.ts";
 import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
 import { approvalLine, chatKeys, chatTitle, hintLine, oneLine, ruleLine } from "./chatFrame.ts";
 import { useHistory, useReadReceipts } from "./chatHistory.ts";
-import { approvalCard, cardContinues } from "./chatApproval.ts";
-import { chatMarkdown } from "./chatMarkdown.ts";
+import { approvalCard, cardContinues, operationEnd } from "./chatApproval.ts";
+import { chatMarkdown, showsText, type TextMode } from "./chatMarkdown.ts";
 import type { ChatSource, Submission } from "./chatSource.ts";
 import { chatField, chatFits, type Visit, useTarget } from "./chatTarget.ts";
 import {
@@ -145,8 +145,7 @@ export const Chat = ({
     };
   }, [visit, source, ready, onError]);
 
-  const padding =
-    columns > 100 ? Math.floor((columns - 96) / 2) : columns >= 50 ? 2 : columns >= 14 ? 1 : 0;
+  const padding = columns >= 50 ? 2 : columns >= 14 ? 1 : 0;
   const width = Math.max(1, columns - 2 * padding);
   const size = Math.max(1, width - 2);
   const maxRows = Math.max(1, Math.min(8, Math.floor(rows / 3)));
@@ -199,29 +198,23 @@ export const Chat = ({
       : undefined;
   // `target` is new on every render; its text is not.
   const { key: questionKey, place: questionPlace = "", body: questionBody = "" } = question ?? {};
-  const {
-    key: cardKey,
-    place: cardPlace = "",
-    body: cardBody = "",
-    tool: cardTool,
-    call: cardCall,
-  } = card ?? {};
-  const nextIsCard = target.next.startsWith("approval");
+  const { key: cardKey, place: cardPlace = "", call: cardCall = "" } = card ?? {};
+  const { nextIsApproval } = target;
   const lines = useMemo(() => {
     const add: ChatLine[] = [];
-    const append = (key: string, label: string, text: string, plain: boolean, unread?: string) => {
+    const append = (key: string, label: string, text: string, mode: TextMode, unread?: string) => {
       const base = { id: key, at: Number.MAX_SAFE_INTEGER };
       add.push(
         { ...base, line: [], offset: -2 },
         { ...base, line: [seg(label, "info", true)], offset: -1 },
       );
-      for (const item of chatMarkdown(text, width, plain))
+      for (const item of chatMarkdown(text, width, mode))
         add.push({ ...base, ...item, ...(unread ? { unread } : {}) });
     };
     if (keys) {
       // The shortcuts have their own viewport. The reply target, reading
       // anchor and draft stay where they were before opening it.
-      return chatMarkdown(chatKeys.join("\n"), width, true).map((row): ChatLine => ({
+      return chatMarkdown(chatKeys.join("\n"), width, "prompt").map((row): ChatLine => ({
         ...row,
         id: "keys",
         at: 0,
@@ -235,7 +228,7 @@ export const Chat = ({
         "reply:" + quote.id,
         "From Inbox · earlier Message",
         text,
-        false,
+        "markdown",
         quote.readAt === null ? quote.id : undefined,
       );
       add.push({ id: "gap", at: 0, offset: 0, line: ruleLine(width, "Recent history") });
@@ -248,12 +241,10 @@ export const Chat = ({
           id: cardKey,
           width,
           place: cardPlace,
-          tool: cardTool === undefined ? undefined : oneLine(cardTool),
-          body: cardBody,
           call: cardCall,
           deciding: approval,
           stale: approval && target.stale,
-          footer: nextIsCard ? "Tab to review and decide" : "Waits for your decision",
+          footer: nextIsApproval ? "Tab to review and decide" : "Waits for your decision",
         }),
       );
     if (questionKey)
@@ -261,7 +252,7 @@ export const Chat = ({
         questionKey,
         "Question" + (!approval && target.stale ? " · no longer open" : questionPlace),
         questionBody,
-        false,
+        "markdown",
       );
     if (!above.length && !add.length && !threadLines.length)
       append(
@@ -272,7 +263,7 @@ export const Chat = ({
             ? "Reading history…"
             : "No conversation recorded",
         "",
-        true,
+        "markdown",
       );
     return [...above, ...threadLines, ...add];
   }, [
@@ -280,11 +271,9 @@ export const Chat = ({
     selected,
     approval,
     target.stale,
-    nextIsCard,
+    nextIsApproval,
     cardKey,
     cardPlace,
-    cardTool,
-    cardBody,
     cardCall,
     questionKey,
     questionPlace,
@@ -317,9 +306,7 @@ export const Chat = ({
   useReadReceipts(
     source,
     !tiny && !keys && active
-      ? visible.flatMap(({ line, unread }) =>
-          unread && line.some((part) => part.text.trim()) ? [unread] : [],
-        )
+      ? visible.flatMap((row) => (row.unread && showsText(row) ? [row.unread] : []))
       : [],
     notify,
     history.acknowledge,
@@ -358,12 +345,20 @@ export const Chat = ({
     });
   };
 
-  // Allow only what is on screen. A call scrolled away comes back undecided.
-  const cardVisible = visible.some((line) => line.id === selected?.key);
-  const showCard = () => {
+  // Allow only what is on screen: the end of the operation and the directory after it. A
+  // directory taller than the pane starts under the operation's last row.
+  const callEnd = approval ? operationEnd(lines, selected.key, cardCall) : -1;
+  const callVisible =
+    callEnd >= start && (start === callEnd || start + linesAvailable >= lines.length);
+  const showCall = () => {
     decide(null);
     latest();
+    if (callEnd >= 0 && callEnd < end) setAnchor(anchorAt(lines, callEnd));
+    notify("Back at the call. Choose again.");
   };
+  // Someone typing a sentence over the choices may pause on a "y". Only Enter ends it.
+  const sentence = useRef<string | null>(null);
+  const isChoice = (input: string) => input === "y" || input === "Y" || input === "d";
   const tab = "Tab " + (target.next === "message" ? "to write a message" : "for " + target.next);
 
   const send = (input: Submission) => {
@@ -394,7 +389,7 @@ export const Chat = ({
     if (approval) {
       if (!target.ready) return notify("Cannot send here. Check the connection and target.");
       if (!decision || !selected.approvalId || !permission.confirmed()) return;
-      if (decision !== "deny" && !cardVisible) return showCard();
+      if (decision !== "deny" && !callVisible) return showCall();
       send({
         kind: "approval",
         approvalId: selected.approvalId,
@@ -432,7 +427,7 @@ export const Chat = ({
     notify("Sent selection to terminal clipboard");
     select(null);
   };
-  const textInput = (text: string) => {
+  const textInput = (text: string, typed = false) => {
     if (
       closed.current ||
       tiny ||
@@ -444,6 +439,7 @@ export const Chat = ({
     const next = target.current();
     if (next?.what === "approval" && !permission.denying()) {
       decide(null);
+      if (typed && !isChoice(text)) sentence.current = next.key;
       return notify("Choose y, Y or d · " + tab);
     }
     drag.current = null;
@@ -495,6 +491,7 @@ export const Chat = ({
     if (ctrl("l") || (key.end && (anchor || view.until !== undefined))) return latest();
     if (key.tab && (target.current() || target.pending.length)) {
       if (status?.kind === "busy") return;
+      sentence.current = null;
       target.cycle();
       decide(null);
       latest();
@@ -506,8 +503,12 @@ export const Chat = ({
       return notify("Cannot send here.");
     }
     if (selected !== target.current() || !permission.current()) {
-      if (!key.ctrl && !key.meta && !key.super && !key.hyper && !key.return) textInput(input);
+      if (!key.ctrl && !key.meta && !key.super && !key.hyper && !key.return) textInput(input, true);
       return;
+    }
+    if (key.return && approval && decision !== "deny" && sentence.current === selected.key) {
+      sentence.current = null;
+      return notify("Nothing sent. Choose y, Y or d · " + tab);
     }
     if (key.return && !key.shift && deliberatePress(key)) {
       // Keyboard and mouse use separate Ink/Node listeners. Let both process
@@ -529,14 +530,15 @@ export const Chat = ({
     }
     if (approval && decision !== "deny") {
       if (target.ready && status?.kind !== "busy" && deliberatePress(key)) {
-        if ((input === "y" || input === "Y") && !cardVisible) showCard();
-        else if (input === "y") decide("once");
-        else if (input === "Y") decide("session");
-        else if (input === "d") decide("deny");
-        else if (input) {
+        const typing = sentence.current === selected.key;
+        if (input && (typing || !(isChoice(input) || input === "n"))) {
+          sentence.current = selected.key;
           decide(null);
-          if (input !== "n") notify("Choose y, Y or d · " + tab);
-        }
+          notify("Enter, then y, Y or d · " + tab);
+        } else if (input === "d") decide("deny");
+        else if (input === "n") decide(null);
+        else if (input && !callVisible) showCall();
+        else if (input) decide(input === "y" ? "once" : "session");
       }
       return;
     }
@@ -601,7 +603,7 @@ export const Chat = ({
   useTerminalSelection(!mouse || tiny);
   useImperativeHandle(controls, () => ({
     onInput,
-    onPaste: textInput,
+    onPaste: (text) => textInput(text),
     mouse: mouse && !tiny ? pointer : null,
   }));
 
@@ -643,7 +645,7 @@ export const Chat = ({
             .join(" "),
         )
       : "";
-  const call = cardTool ? oneLine(cardTool) : "this call";
+  const call = typeof cardCall === "string" ? "this call" : cardCall.tool;
   const context = target.stale
     ? showEditor && draft.text
       ? approval

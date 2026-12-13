@@ -1,7 +1,7 @@
 /** A Question or approval keeps its original id, even if the Inbox changes while typing. */
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TuiSettings } from "../config/Config.ts";
-import { callText, type CallText, literal } from "./chatApproval.ts";
+import { callText, type CallText, fitsReview, literal } from "./chatApproval.ts";
 import { type Drafts, useField } from "./chatDrafts.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import { approvalDirectory, type InboxRow, matchesApproval } from "./inboxRows.ts";
@@ -58,53 +58,51 @@ export const firstTarget = (
 export const chatFits = (columns: number, rows: number, target: InboxRow | null) =>
   rows >= 7 && columns >= (target?.what === "approval" ? 28 : 16);
 
-interface Detail {
+/** What was asked, or a sentence that says why it cannot be answered yet. */
+interface Detail<T> {
   readonly key: string;
-  readonly body: string;
+  readonly body: T | string;
   readonly ready: boolean;
-  readonly tool?: string;
-  readonly call?: CallText;
 }
 
 const unavailable = "Item no longer open.";
-const tooLarge = (key: string): Detail => ({
-  key,
-  ready: false,
-  body: "Too large to review here. Open the full request in the Inbox.",
-});
-const describe = async (inbox: InboxSource, row: InboxRow, homeDir?: string): Promise<Detail> => {
-  const { key, threadId, approvalId, questionId } = row;
-  if (approvalId !== null) {
-    const a = await inbox.approval(approvalId);
-    if (matchesApproval(row, a)) {
-      // Show the full request for a permission decision. Never substitute a tool summary.
-      const call = callText(a, approvalDirectory(row, a, homeDir));
-      const tool = literal(a.tool);
-      if (!call || tool.length > 512) return tooLarge(key);
-      return { key, body: call.body, call, tool, ready: true };
-    }
-  } else if (questionId !== null) {
-    const q = await inbox.question(questionId);
-    if (
-      q &&
-      q.id === questionId &&
-      q.kind === "question" &&
-      q.requesterId === threadId &&
-      q.state === "open"
-    ) {
-      const body = literal(q.task.slice(0, 65_537));
-      if (body.length > 65_536 || body.split("\n", 2049).length > 2048) return tooLarge(key);
-      return { key, body, ready: true };
-    }
-  }
-  return { key, body: unavailable, ready: false };
+const refused = (key: string, body: string): Detail<never> => ({ key, body, ready: false });
+const tooLarge = "Too large to review here. Open the full request in the Inbox.";
+
+const readCall = async (
+  inbox: InboxSource,
+  row: InboxRow,
+  homeDir?: string,
+): Promise<Detail<CallText>> => {
+  const { key, approvalId } = row;
+  const a = approvalId === null ? null : await inbox.approval(approvalId);
+  if (!a || !matchesApproval(row, a)) return refused(key, unavailable);
+  // Show the full request for a permission decision. Never substitute a tool summary.
+  const body = callText(a, approvalDirectory(row, a, homeDir));
+  return body ? { key, body, ready: true } : refused(key, tooLarge);
+};
+
+const readQuestion = async (inbox: InboxSource, row: InboxRow): Promise<Detail<string>> => {
+  const { key, threadId, questionId } = row;
+  const q = questionId === null ? null : await inbox.question(questionId);
+  if (
+    !q ||
+    q.id !== questionId ||
+    q.kind !== "question" ||
+    q.requesterId !== threadId ||
+    q.state !== "open"
+  )
+    return refused(key, unavailable);
+  const body = literal(q.task.slice(0, 65_537));
+  return fitsReview(body) ? { key, body, ready: true } : refused(key, tooLarge);
 };
 
 /**
  * A request's text is fixed by its id, so one that was read stays while the user switches
  * to a Message and back. The live Inbox and the answer command check closure.
  */
-const useDetail = (
+const useDetail = <T>(
+  read: (inbox: InboxSource, row: InboxRow, homeDir?: string) => Promise<Detail<T>>,
   inbox: InboxSource,
   row: InboxRow | null,
   online: boolean,
@@ -112,23 +110,23 @@ const useDetail = (
   attempt: number,
   homeDir: string | undefined,
 ) => {
-  const [detail, setDetail] = useState<(Detail & { readonly attempt: number }) | null>(null);
+  const [detail, setDetail] = useState<(Detail<T> & { readonly attempt: number }) | null>(null);
   const loaded = detail?.key === row?.key && detail?.attempt === attempt ? detail : null;
   const known = loaded?.ready === true;
   useEffect(() => {
     if (!online) return setDetail(null);
     if (!row || known || closed) return;
     let active = true;
-    const set = (value: Detail) => {
+    const set = (value: Detail<T>) => {
       if (active) setDetail({ ...value, attempt });
     };
-    void describe(inbox, row, homeDir).then(set, () =>
-      set({ key: row.key, body: "Details unavailable. Ctrl R to retry.", ready: false }),
+    void read(inbox, row, homeDir).then(set, () =>
+      set(refused(row.key, "Details unavailable. Ctrl R to retry.")),
     );
     return () => {
       active = false;
     };
-  }, [inbox, row, online, closed, known, attempt, homeDir]);
+  }, [read, inbox, row, online, closed, known, attempt, homeDir]);
   return loaded;
 };
 
@@ -184,8 +182,16 @@ export const useTarget = (
   const isOpen = (row: InboxRow) => pending.some((item) => item.key === row.key);
   const stale = !!selected && !isOpen(selected);
   // A closed Question stays in sight beside the answer that was not sent.
-  const asked = useDetail(inbox, question, online, stale, attempt, visit.homeDir);
-  const call = useDetail(inbox, approval, online, deciding && stale, attempt, visit.homeDir);
+  const asked = useDetail(readQuestion, inbox, question, online, stale, attempt, visit.homeDir);
+  const call = useDetail(
+    readCall,
+    inbox,
+    approval,
+    online,
+    deciding && stale,
+    attempt,
+    visit.homeDir,
+  );
   /** Where Tab goes from an item, or from the Message. Null is the Message. */
   const after = (from: InboxRow | null) => {
     if (from && !isOpen(from)) return next;
@@ -210,9 +216,7 @@ export const useTarget = (
     approval: approval && {
       key: approval.key,
       place: place(approval),
-      tool: deciding && stale ? undefined : call?.tool,
-      call: deciding && stale ? undefined : call?.call,
-      body:
+      call:
         deciding && stale
           ? "Answered elsewhere, cancelled or expired."
           : (call?.body ?? "Loading…"),
@@ -220,6 +224,7 @@ export const useTarget = (
     current: () => latest.current,
     stale,
     pending,
+    nextIsApproval: following?.what === "approval",
     next: following ? following.what + place(following) : "message",
     ready: !selected || (!stale && (deciding ? call : asked)?.ready === true),
     resolved: (row: InboxRow) => {

@@ -3,7 +3,7 @@ import { describe, expect, it } from "@effect/vitest";
 import { approvalCard, callText } from "../src/tui/chatApproval.ts";
 
 const call = (input: unknown, title: string | null = null, reason: string | null = null) =>
-  callText({ input, title, reason }, "/work");
+  callText({ tool: "Bash", input, title, reason }, "/work");
 
 const drawn = (input: unknown, options: { deciding: boolean; width?: number }) => {
   const text = call(input)!;
@@ -11,8 +11,6 @@ const drawn = (input: unknown, options: { deciding: boolean; width?: number }) =
     id: "a",
     width: options.width ?? 40,
     place: "",
-    tool: "Bash",
-    body: text.body,
     call: text,
     deciding: options.deciding,
     stale: false,
@@ -39,6 +37,24 @@ describe("a pending call's text", () => {
       expect(body).not.toMatch(/[\t‮]/);
     },
   );
+
+  it.each(["/work\t", "/work\\u0009", "/a\nb", "relative"])(
+    "quotes a directory that would read two ways: %j",
+    (cwd) => {
+      const text = callText(
+        { tool: "Bash", input: { command: "make", cwd }, title: null, reason: null },
+        cwd,
+      )!;
+      expect(text.body).toContain('"cwd": ' + JSON.stringify(cwd));
+    },
+  );
+
+  it("keeps a long one-line command whole above the shortened one", () => {
+    const command = "echo " + "x".repeat(1100) + " && rm -r build";
+    const body = call({ command, cwd: "/work" })!.body;
+    expect(body).toContain(JSON.stringify(command));
+    expect(body).toMatch(/\n… the full request is above\nIn {2}\/work$/);
+  });
 
   it("marks a long command shortened beside the choices and keeps it whole above", () => {
     const command = Array.from({ length: 30 }, (_, i) => "step " + (i + 1)).join("\n");

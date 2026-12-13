@@ -4,9 +4,9 @@
  * The full request comes first, so that what runs and where end beside the choices.
  */
 import { type ApprovalView, callDetail } from "../approvals/approvals.ts";
-import { chatMarkdown, type MarkdownRow } from "./chatMarkdown.ts";
+import { barred, chatMarkdown, type MarkdownRow } from "./chatMarkdown.ts";
 import type { ChatLine } from "./chatTimeline.ts";
-import { cells, clipLine, type Line, seg } from "./line.ts";
+import { cells, clipLine, flat, type Line, seg } from "./line.ts";
 import type { Role } from "./theme.ts";
 
 /** Spell out what a terminal would hide or act on. */
@@ -15,7 +15,12 @@ export const literal = (value: string) =>
     ch === "\n" ? ch : "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
   );
 
+/** The most Chat lays out for one decision or Question. */
+export const fitsReview = (text: string) =>
+  text.length <= 65_536 && text.split("\n", 2049).length <= 2048;
+
 export interface CallText {
+  readonly tool: string;
   readonly body: string;
   /** Where in `body` the short card starts: the operation, then its directory. */
   readonly operation: number;
@@ -27,27 +32,35 @@ export interface CallText {
 const HEAD_CHARS = 1024;
 const HEAD_LINES = 8;
 
+/** A row of text that reads only one way, with no escape, line break or space at its edge. */
+const unmistakable = (value: unknown): value is string =>
+  typeof value === "string" &&
+  value !== "" &&
+  value.trim() === value &&
+  !value.includes("\n") &&
+  !value.includes("\\u") &&
+  literal(value) === value;
+
 /** Whether the operation and directory already say everything the request holds. */
-const complete = (input: unknown, operation: string) =>
+const complete = (input: unknown, head: string) =>
   typeof input === "object" &&
   input !== null &&
   "command" in input &&
-  input.command === operation &&
-  operation.trim() === operation &&
-  operation !== "" &&
-  literal(operation) === operation &&
-  !operation.includes("\n") &&
+  input.command === head &&
+  unmistakable(head) &&
   Object.entries(input).every(
-    ([key, value]) => key === "command" || (key === "cwd" && typeof value === "string" && value),
+    ([key, value]) =>
+      key === "command" || (key === "cwd" && unmistakable(value) && value.startsWith("/")),
   );
 
 /** The whole request, or null when it is too large to review here. */
 export const callText = (
-  { input, title, reason }: Pick<ApprovalView, "input" | "title" | "reason">,
+  { tool, input, title, reason }: Pick<ApprovalView, "tool" | "input" | "title" | "reason">,
   cwd: string | null,
 ): CallText | null => {
   const full = JSON.stringify(input, null, 2) ?? "";
-  if (full.length > 65_536 || full.split("\n", 2049).length > 2048) return null;
+  const name = flat(literal(tool));
+  if (!fitsReview(full) || name.length > 512) return null;
   const detail = callDetail(input, title);
   // Without a command, path or title, the request is its own description.
   const unnamed = detail === JSON.stringify(input);
@@ -60,13 +73,14 @@ export const callText = (
     title && !unnamed && title !== detail && !title.includes(detail) ? literal(title) : null,
     reason ? literal(reason) : null,
   ].filter((part) => part !== null);
-  const request = complete(input, detail) ? null : literal(full);
+  const request = complete(input, head) ? null : literal(full);
   const start = [...before, ...(unnamed || !request ? [] : [request])].join("\n");
   const shown = operation ?? request ?? "";
   const body = start ? start + "\n" + shown : shown;
   // A title or reason can be long too.
   if (body.length > 80_000) return null;
   return {
+    tool: name,
     body: cwd ? body + "\nIn  " + literal(cwd) : body,
     operation: start ? start.length + 1 : 0,
     directory: body.length + 1,
@@ -80,6 +94,14 @@ const TOOL = -4096;
 
 /** Whether part of the card, under its title, is above this line. */
 export const cardContinues = ({ offset }: ChatLine) => offset > TITLE;
+
+/** The index of the operation's last row, which its directory follows. */
+export const operationEnd = (lines: readonly ChatLine[], id: string, call: CallText | string) =>
+  typeof call === "string"
+    ? -1
+    : lines.findLastIndex(
+        (line) => line.id === id && line.offset >= call.operation && line.offset < call.directory,
+      );
 
 /** The short card's rows for each part, the last one marked when there is more. */
 const short = (rows: readonly MarkdownRow[], most: number, width: number) =>
@@ -98,9 +120,8 @@ export interface Card {
   readonly width: number;
   /** " 1 of 2", when several calls wait. */
   readonly place: string;
-  readonly tool: string | undefined;
-  readonly body: string;
-  readonly call: CallText | undefined;
+  /** What to say instead, while there is no request to show. */
+  readonly call: CallText | string;
   /** The choices are under the card, so it shows everything. */
   readonly deciding: boolean;
   readonly stale: boolean;
@@ -109,7 +130,9 @@ export interface Card {
 }
 
 export const approvalCard = (card: Card): readonly ChatLine[] => {
-  const { id, width, tool, body, call, deciding, stale } = card;
+  const { id, width, deciding, stale } = card;
+  const call = typeof card.call === "string" ? null : card.call;
+  const tool = call?.tool;
   const role: Role = stale ? "muted" : "warn";
   const base = { id, at: Number.MAX_SAFE_INTEGER };
   const room = Math.max(1, width - 2);
@@ -125,7 +148,11 @@ export const approvalCard = (card: Card): readonly ChatLine[] => {
   const plainTitle = "Approval" + card.place + (stale ? " · no longer open" : "");
   const title = tool ? plainTitle + " · " + tool : plainTitle;
   const longTool = tool !== undefined && cells(title) > room;
-  const rows = chatMarkdown(body, room, "literal");
+  const rows = chatMarkdown(
+    typeof card.call === "string" ? card.call : card.call.body,
+    room,
+    "literal",
+  );
   const named = rows.map((row) =>
     call?.named && row.offset >= call.operation && row.offset < call.directory
       ? { ...row, line: row.line.map((part) => ({ ...part, bold: true })) }
@@ -157,9 +184,7 @@ export const approvalCard = (card: Card): readonly ChatLine[] => {
     { ...base, line: edge("┌", longTool ? plainTitle : title), offset: TITLE },
     ...[...toolRows, ...shown].map((row): ChatLine => ({
       ...base,
-      ...row,
-      line: [seg("│ ", role), ...row.line],
-      decoration: "gutter",
+      ...barred(row, "│ ", role),
     })),
     ...(deciding
       ? []
