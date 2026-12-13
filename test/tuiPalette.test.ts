@@ -49,6 +49,12 @@ const styleOf = (frame: string, text: string) => {
   return open.join("");
 };
 
+/** The escapes in force at the bar beside `label`. */
+const barOf = (frame: string, label: string) => {
+  const bar = frame.lastIndexOf("┃", frame.indexOf(label));
+  return styleOf(frame.slice(0, bar) + "@bar", "@bar");
+};
+
 const REPORT = [
   "## Findings",
   "- Fix `inline()` per [the docs](https://example.com/docs)",
@@ -58,7 +64,7 @@ const REPORT = [
   "| `table.ts` | open |",
 ].join("\n");
 
-/** A Chat with a prompt, a tool call, a Reply and another agent's Message. */
+/** A Chat with a prompt, a tool call, a Reply, and Messages from an agent, the human and Regent. */
 const transcript: ChatSource = {
   ...QUIET_CHAT,
   follow: (_, emit) => {
@@ -71,6 +77,8 @@ const transcript: ChatSource = {
         { id: "t", at: 2, kind: "tool", text: "Read file", status: "done" },
         { id: "a", at: 3, kind: "assistant", text: REPORT },
         { id: "m", at: 4, kind: "message", author: "reviewer", text: "See `peer.ts`" },
+        { id: "h", at: 5, kind: "message", author: "human", text: "Typed here" },
+        { id: "r", at: 6, kind: "message", author: "regent", text: "exit 0" },
       ],
     });
     emit({ type: "native", session: "one", items: [] });
@@ -110,6 +118,42 @@ describe("a custom palette", () => {
       expect(styleOf(frame, "‹ Fleet")).toContain(fg(1));
       expect(styleOf(frame, "› ")).toContain(fg(1));
       expect(styleOf(frame, "^O")).toContain(fg(1));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("tells the human from other agents, with `speaker` for either one left out", () =>
+    Effect.gen(function* () {
+      const human = "#0b0b0b";
+      const agent = "#0c0c0c";
+      const speaker = "#020202";
+      // What the human's label and bar get, then another agent's. Null is the terminal's own.
+      const cases = [
+        [{ human, agent }, fg(11), fg(12)],
+        [{ human }, fg(11), null],
+        [{ agent }, null, fg(12)],
+        [{ speaker, human }, fg(11), fg(2)],
+        [{ agent, speaker }, fg(2), fg(12)],
+        [{ human, agent, speaker }, fg(11), fg(12)],
+        [{ speaker, agent, human }, fg(11), fg(12)],
+      ] as const;
+      for (const [colors, ofHuman, ofAgent] of cases) {
+        const frame = yield* openChat(themeFor(colors));
+        const senders = [
+          ["Prompt", ofHuman ?? "\u001B[96m"],
+          ["You", ofHuman ?? "\u001B[96m"],
+          ["reviewer", ofAgent ?? "\u001B[94m"],
+          ["regent", "\u001B[90m"],
+        ] as const;
+        for (const [label, colour] of senders) {
+          expect(styleOf(frame, label)).toContain(colour);
+          expect(barOf(frame, label)).toBe(colour);
+        }
+        // What was said keeps the terminal's foreground, and Markdown its own colours.
+        for (const said of ["Please review", "Typed here", "See ", "exit 0", "Findings"])
+          expect(styleOf(frame, said)).not.toMatch(/\[(3[0-8]|9\d)/);
+        expect(styleOf(frame, "peer.ts")).toContain("\u001B[96m");
+        expect(styleOf(frame, "Read file")).toContain("\u001B[90m");
+      }
     }).pipe(Effect.scoped),
   );
 

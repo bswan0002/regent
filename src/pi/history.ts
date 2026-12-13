@@ -28,6 +28,11 @@ const userText = (content: unknown) => {
   return args ? `/skill:${name} ${args}` : `/skill:${name}`;
 };
 
+// pi saves no sender. It creates the prompt that opens a turn, waits while Regent's extension
+// reports the turn, then saves it. That took under 100 ms on a real install. A prompt added
+// during a turn is created after the turn started.
+const OPENS_WITHIN = 2000;
+
 const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
   const at = typeof row.timestamp === "string" ? Date.parse(row.timestamp) : NaN;
   if (row.type === "compaction") return [{ id, at, ...compacted }];
@@ -44,7 +49,18 @@ const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
       .map((block) => (block === first ? { ...block, text: contentText(message.content) } : block));
   }
   if (message?.role !== "user") return [];
-  return [{ id, at, kind: "user", text: userText(message.content) }];
+  const created = message.timestamp;
+  return [
+    {
+      id,
+      at,
+      kind: "user",
+      text: userText(message.content),
+      ...(typeof created === "number" && at - created <= OPENS_WITHIN
+        ? { openedTurnBetween: [created, at] as const }
+        : {}),
+    },
+  ];
 };
 
 export const readHistory = (spec: TranscriptSpec, before?: string) =>

@@ -40,16 +40,24 @@ const humanPrompt = (row: Row, id: string, message: Row | undefined) => {
       delivered(source)
     )
       return undefined;
-    return { id: source, text: contentText(queued.prompt) };
+    return { id: source, text: contentText(queued.prompt), author: "human" as const };
   }
+  const byHuman = record(row.origin)?.kind === "human";
   if (
     !isClaudePrompt(row) ||
     message?.role !== "user" ||
-    (row.origin != null && record(row.origin)?.kind !== "human") ||
+    (row.origin != null && !byHuman) ||
     (row.turnOrigin !== undefined && row.turnOrigin !== "human")
   )
     return undefined;
-  return { id, text: contentText(message.content) };
+  // A person's turn also holds Claude Code's own rows, such as a shell command's output, with
+  // neither an origin nor a source.
+  const typed = byHuman || (row.turnOrigin === "human" && row.promptSource === "typed");
+  return {
+    id,
+    text: contentText(message.content),
+    ...(typed ? { author: "human" as const } : {}),
+  };
 };
 
 const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
@@ -73,12 +81,12 @@ const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
   }
   const prompt = humanPrompt(row, id, message);
   if (!prompt) return [];
-  const { text } = prompt;
+  const { text, ...sent } = prompt;
   if (/^<(?:agent-message|task-notification|system-reminder|local-command-)/.test(text.trimStart()))
     return [];
   if (text.startsWith("[Request interrupted by user"))
     return [{ ...base, kind: "notice", text: "Interrupted" }];
-  return [{ ...base, id: prompt.id, kind: "user", text: promptText(text) }];
+  return [{ ...base, ...sent, kind: "user", text: promptText(text) }];
 };
 
 export const readHistory = async (
@@ -112,7 +120,8 @@ export const readHistory = async (
     },
   });
   // A queued copy and its original share one key across pages. Keep the
-  // original when both are on this page, as the SDK does for source_uuid.
+  // original when both are on this page, as the SDK does for source_uuid. Either can name the human.
+  const typed = new Set(page.items.filter((item) => item.author).map((item) => item.id));
   const seen = new Set<string>();
   const unique = page.items.filter((item) => {
     if (item.kind !== "user") return true;
@@ -120,5 +129,10 @@ export const readHistory = async (
     seen.add(item.id);
     return true;
   });
-  return { ...page, items: unique };
+  return {
+    ...page,
+    items: unique.map((item) =>
+      item.kind === "user" && typed.has(item.id) ? { ...item, author: "human" as const } : item,
+    ),
+  };
 };

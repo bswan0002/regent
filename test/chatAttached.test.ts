@@ -4,9 +4,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as Clock from "effect/Clock";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 import { UNIDENTIFIED_AGENT } from "../src/engine/Module.ts";
 import { agentSpeaker } from "../src/client/Verbs.ts";
@@ -15,6 +18,7 @@ import { ThreadChat } from "../src/chat/operations.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
 import { CODEX_HARNESS } from "../src/codex/harness.ts";
+import type { NativeHistoryReader } from "../src/harness/history.ts";
 import { OPENCODE_HARNESS } from "../src/opencode/harness.ts";
 import { PI_HARNESS } from "../src/pi/harness.ts";
 import { makeChatSource } from "../src/tui/chatSource.ts";
@@ -303,6 +307,74 @@ describe("Chat on an existing attached Thread", () => {
       yield* wrapper.exited();
       yield* world.drain();
       expect({ replayed, reopened }).toEqual({ replayed: [], reopened: [] });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("names the human on the pi prompt that opened a turn they typed, and on no other", () =>
+    Effect.gen(function* () {
+      const root = yield* tempStateDir;
+      // The fake names a session file outside the test's directory.
+      const file = NodePath.join(root, "session.jsonl");
+      const history: NativeHistoryReader = (spec, before) =>
+        PI_HARNESS.history!({ ...spec, sessionRef: file }, before);
+      const { world, idleThread, attachRunning } = yield* setupAttach({
+        definitions: (entries) =>
+          entries.map((entry) => (entry.name === "pi" ? { ...entry, history } : entry)),
+      });
+      const { thread } = yield* idleThread;
+      const { pi } = yield* attachRunning(thread.id);
+      yield* TestClock.adjust("1 minute");
+      const typed = yield* Clock.currentTimeMillis;
+      yield* pi.humanTypes;
+      yield* pi.settles();
+      yield* world.drain();
+      yield* TestClock.adjust("1 minute");
+      const extension = yield* Clock.currentTimeMillis;
+      yield* Effect.all([
+        pi.emit("input", { source: "extension", text: "Automatic" }),
+        pi.emit("before_agent_start", { messageType: "user" }),
+        pi.emit("agent_start"),
+      ]);
+      yield* pi.settles();
+      yield* world.drain();
+
+      const { cwd } = yield* world.regent.show(thread.id);
+      // Each prompt, when pi created it, and when pi saved it.
+      const prompts = [
+        ["earlier", typed - 20, typed - 10],
+        ["opening", typed - 5, typed + 40],
+        ["queued", typed + 100, typed + 900],
+        // Waited through one turn and was read in the next.
+        ["held", typed - 30_000, typed + 950],
+        ["automatic", extension - 5, extension + 40],
+      ] as const;
+      NodeFS.writeFileSync(
+        file,
+        [
+          { type: "session", version: 3, id: "s", cwd },
+          ...prompts.map(([id, created, at], i) => ({
+            type: "message",
+            id,
+            parentId: prompts[i - 1]?.[0] ?? null,
+            timestamp: DateTime.formatIso(DateTime.makeUnsafe(at)),
+            message: { role: "user", content: id, timestamp: created },
+          })),
+        ]
+          .map((row) => JSON.stringify(row) + "\n")
+          .join(""),
+      );
+      const events = yield* world.client.subscribe(ThreadChat, { threadId: thread.id }).pipe(
+        Stream.takeUntil((event) => event.type === "native"),
+        Stream.runCollect,
+      );
+      const native = events.at(-1)!;
+      expect(native.items.map((item) => [item.text, item.author])).toEqual([
+        ["earlier", undefined],
+        ["opening", "human"],
+        ["queued", undefined],
+        ["held", undefined],
+        ["automatic", undefined],
+      ]);
     }).pipe(Effect.scoped),
   );
 

@@ -52,11 +52,14 @@ describe("reading a Chat", () => {
     expect(restored.every((row) => cells(row.line) <= 23)).toBe(true);
   });
 
-  it("does not guess the sender of a bare native prompt", () => {
+  it("names the sender of a native prompt only when the harness recorded a person", () => {
     const prompt: ConversationRow = { id: "x", at: 1, kind: "user", text: "/check" };
-    const label = makeTimeline()([prompt], 30, "worker", true)[0]!.line;
-    expect(words(label)).toContain("Prompt");
-    expect(words(label)).not.toMatch(/You|Human/);
+    const label = (row: ConversationRow, human: boolean) =>
+      words(makeTimeline()([row], 30, "worker", human)[0]!.line);
+    const typed = { ...prompt, author: "human" };
+    expect(label(typed, true)).toMatch(/^┃ You /);
+    expect(label(typed, false)).toMatch(/^┃ Human /);
+    for (const human of [true, false]) expect(label(prompt, human)).toMatch(/^┃ Prompt /);
   });
 
   it("formats what an agent wrote alike however it arrived, and leaves typed text alone", () => {

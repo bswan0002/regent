@@ -146,6 +146,33 @@ describe("Claude Code Chat history", () => {
     }),
   );
 
+  it.effect("names the human only where Claude Code recorded one", () =>
+    Effect.gen(function* () {
+      const { write, read } = yield* session;
+      const human = { origin: { kind: "human" }, turnOrigin: "human" };
+      write([
+        row("typed", null, "user", "Typed", { ...human, promptSource: "typed" }),
+        row("command", "typed", "user", "<command-message>loop</command-message>", human),
+        queue("queued", "command", "Typed mid-turn"),
+        // Claude Code's own rows in a person's turn, and a schedule's, name no origin.
+        row("shell", "queued", "user", "<bash-stdout>ok</bash-stdout>", { turnOrigin: "human" }),
+        row("loop", "shell", "user", "Check the build", { turnOrigin: "scheduled" }),
+        row("old", "loop", "user", "No origin recorded"),
+        row("keyed", "old", "user", "Typed", { turnOrigin: "human", promptSource: "typed" }),
+        row("peer", "keyed", "user", "From an agent", { origin: { kind: "peer" } }),
+        row("goal", "peer", "user", "Go on", { origin: { kind: "auto-continuation" } }),
+      ]);
+      expect((yield* read()).items.map((item) => [item.id, item.author])).toEqual([
+        ["typed", "human"],
+        ["command", "human"],
+        ["queued", "human"],
+        ["shell", undefined],
+        ["old", undefined],
+        ["keyed", "human"],
+      ]);
+    }),
+  );
+
   it.effect(
     "a queued copy uses its original human prompt id, on either side of a page boundary",
     () =>
@@ -155,6 +182,8 @@ describe("Claude Code Chat history", () => {
         write([...branch, queued]);
         const one = yield* read();
         expect(one.items.map((item) => item.id)).toEqual(["start", "answer"]);
+        // Only the copy names the human. Both pages must agree.
+        expect(one.items[0]?.author).toBe("human");
 
         write([
           ...branch,

@@ -82,12 +82,14 @@ chat_leave = "chat-zoom.sh"
 
 #### Choose colours {#tui-colors}
 
-The TUI uses your terminal's own colours. To replace some of them, set any of these keys to `#` and six hex digits. A key you leave out keeps its terminal colour. Other text, the background, and the success, warning and error colours always come from the terminal.
+The TUI uses your terminal's own colours. To replace some of them, set any of these keys to `#` and six hex digits. A key you leave out keeps its terminal colour, except that `speaker` fills in for `human` and `agent`. Other text, the background, and the success, warning and error colours always come from the terminal.
 
 | Key         | Colours                                                                         |
 | ----------- | ------------------------------------------------------------------------------- |
 | `accent`    | Navigation: tabs, the keys in hints, the selection bar and marks for what's new |
-| `speaker`   | In chat, who sent a prompt or Message, and the bar beside it                    |
+| `human`     | In chat, the label and bar of `You` and `Prompt`                                |
+| `agent`     | In chat, the label and bar of another Thread's Messages                         |
+| `speaker`   | Both of those, for whichever of `human` and `agent` you leave out               |
 | `heading`   | Headings in chat                                                                |
 | `code`      | Inline code in chat                                                             |
 | `link`      | Links in chat, which are also underlined                                        |
@@ -97,10 +99,14 @@ The TUI uses your terminal's own colours. To replace some of them, set any of th
 | `selection` | The background of the selected row or text                                      |
 | `hover`     | The background under the pointer                                                |
 
+What you type in a harness's own TUI shows as `You` when Regent can tell a person sent it. In Claude Code and Codex that's all you type. In pi it's what starts a turn, not what you add while one runs. Anything else, and everything in OpenCode, shows as `Prompt`. A `Prompt` takes `human` even if an agent or a [hook](glossary.md#hook) sent it. The Thread's own replies and Regent's notices take neither colour.
+
 For example, for a dark terminal:
 
 ```toml
 [tui.colors]
+human = "#9cdcfe"
+agent = "#dcdcaa"
 heading = "#ffffff"
 code = "#ce9178"
 link = "#9cdcfe"

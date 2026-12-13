@@ -19,7 +19,23 @@ import { readThread, type ThreadRow } from "../threads/row.ts";
 import { type ChatEvent, type NativeEvent, ThreadChat } from "./operations.ts";
 import { recordedPage, sessionKey } from "./recorded.ts";
 
+/** Whether the turn a prompt opened, if any, is one the Turn ledger says the user typed (#883). */
+const openedByHuman = Effect.fn("Chat.openedByHuman")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  sessionRef: string,
+  [from, to]: readonly [number, number],
+) {
+  const [turn] = yield* Effect.orDie(sql<{ readonly origin: string }>`
+    SELECT origin FROM turns
+    WHERE thread_id = ${threadId} AND session_ref = ${sessionRef}
+      AND started_at BETWEEN ${from} AND ${to}
+    ORDER BY started_at DESC LIMIT 1`);
+  return turn?.origin === "human";
+});
+
 const nativePage = Effect.fn("Chat.nativePage")(function* (
+  sql: SqlClient.SqlClient,
   source: RoleSource,
   thread: ThreadRow,
   session: string,
@@ -32,15 +48,24 @@ const nativePage = Effect.fn("Chat.nativePage")(function* (
   if (!read) return { ...empty, invalidated: true, warning: "Native history unavailable" };
   const env = threadEnv(threadLaunchSettings(source, thread).env);
   const page = yield* read({ sessionRef: ref, cwd, env }, before);
+  const items = yield* Effect.forEach(page.items, ({ unkeyed, openedTurnBetween, ...item }) =>
+    Effect.gen(function* () {
+      const typed =
+        openedTurnBetween !== undefined &&
+        (yield* openedByHuman(sql, thread.thread_id, ref, openedTurnBetween));
+      return {
+        ...item,
+        ...(typed ? { author: "human" } : {}),
+        id: `native:${session}:${item.id}`,
+        ...(unkeyed ? {} : { nativeId: item.id }),
+      };
+    }),
+  );
   return {
     ...page,
     type: "native",
     session,
-    items: page.items.map(({ unkeyed, ...item }) => ({
-      ...item,
-      id: `native:${session}:${item.id}`,
-      ...(unkeyed ? {} : { nativeId: item.id }),
-    })),
+    items,
   } satisfies NativeEvent;
 });
 
@@ -82,7 +107,7 @@ export const chatStream = (
             ? ready
             : Stream.concat(
                 ready,
-                Stream.fromEffect(nativePage(source, thread, session, page.native)),
+                Stream.fromEffect(nativePage(sql, source, thread, session, page.native)),
               );
         }
 
@@ -102,7 +127,7 @@ export const chatStream = (
           Stream.runForEach((request) =>
             Effect.gen(function* () {
               if (request !== latest) return;
-              const result = yield* nativePage(source, request.thread, request.session);
+              const result = yield* nativePage(sql, source, request.thread, request.session);
               if (request !== latest) return;
               ready = result;
               signal();
