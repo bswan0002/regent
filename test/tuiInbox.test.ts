@@ -10,8 +10,8 @@ import type { AttentionItemView } from "../src/attention/attention.ts";
 import {
   inboxLines,
   inboxRows,
-  itemPaneLines,
-  itemStripLines,
+  itemPane,
+  itemStrip,
   noDetails,
   summaryLine,
   summaryOf,
@@ -350,6 +350,49 @@ describe("regent tui's Inbox", () => {
         yield* tui.press("y");
         yield* tui.renders("the decision", () => frame().includes("allow once."));
         expect(sent).toEqual(["approval fix-peek-scroll: allow once"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([28, 48, 120])(
+    "keeps the directory and withholds allow when a long command overflows a %i-column Inbox",
+    (columns) =>
+      Effect.gen(function* () {
+        const { source, sent } = sampleInbox();
+        const command =
+          "vp test run test/tuiInbox.test.ts test/tuiBindings.test.ts test/conversation.test.ts test/chatAttached.test.ts test/chatFinals.test.ts test/nativeHistory.test.ts";
+        const tui = yield* renderTui(columns, 12, {
+          all: true,
+          inbox: {
+            ...source,
+            approval: () =>
+              Promise.resolve({
+                ...APPROVAL,
+                tool: "command",
+                input: { command, cwd: "/other/project" },
+              }),
+          },
+        });
+        yield* tui.emit({
+          ...INBOX_SAMPLE,
+          attention: INBOX_SAMPLE.attention.filter((item) => item.kind === "approval-pending"),
+        });
+        yield* tui.press("i");
+        const frame = () => tui.lines().join("\n");
+        yield* tui.renders("the selected call", () => frame().includes("vp test"));
+        expect(frame()).toContain("in /other/project");
+        expect(frame()).not.toContain("y allow");
+        yield* tui.press("y");
+        yield* tui.press("Y");
+        yield* tui.resize(140, 26);
+        yield* tui.renders(
+          "room for the whole command",
+          () => frame().includes("test/nativeHistory.test.ts") && frame().includes("y allow"),
+        );
+        expect(frame()).toContain("in /other/project");
+        expect(sent).toEqual([]);
+        yield* tui.press("Y");
+        yield* tui.renders("the session decision", () => frame().includes("allow session."));
+        expect(sent).toEqual(["approval fix-peek-scroll: allow session"]);
       }).pipe(Effect.scoped),
   );
 
@@ -715,8 +758,8 @@ describe("the Inbox's rows", () => {
     const [row] = rowsOf(INBOX_SAMPLE.attention);
     const context = { now: NOW, details: noDetails, homeDir: HOME_DIR };
     for (const lines of [
-      itemStripLines(row!, context, 100),
-      itemPaneLines(row!, context, [], 48),
+      itemStrip(row!, context, 100).lines,
+      itemPane(row!, context, [], 48).lines,
     ]) {
       const shown = text(lines).join("\n");
       expect(shown).not.toContain("in ~/wt/regent.fix-peek-scroll");
@@ -728,9 +771,19 @@ describe("the Inbox's rows", () => {
     const [approval] = rowsOf(INBOX_SAMPLE.attention);
     const codex = { ...APPROVAL, input: { command: "make", cwd: `${HOME_DIR}/elsewhere` } };
     const details = { ...DETAILS, approvals: new Map([[APPROVAL.id, codex]]) };
-    expect(text(itemStripLines(approval!, { now: NOW, details, homeDir: HOME_DIR }, 100))[1]).toBe(
+    expect(text(itemStrip(approval!, { now: NOW, details, homeDir: HOME_DIR }, 100).lines)[1]).toBe(
       " Bash: make  in ~/elsewhere",
     );
+  });
+
+  it("withholds allow when the directory itself exceeds the preview", () => {
+    const [row] = rowsOf(INBOX_SAMPLE.attention);
+    const call = { ...APPROVAL, input: { command: "make", cwd: "/project/東京".repeat(30) } };
+    const details = { ...DETAILS, approvals: new Map([[APPROVAL.id, call]]) };
+    const context = { now: NOW, details };
+    expect(itemStrip(row!, context, 48).allow).toBe(false);
+    expect(itemPane(row!, context, [], 48, 8).allow).toBeFalsy();
+    expect(itemPane(row!, context, [], 48, 30).allow).toBe(true);
   });
 
   it("shows an approval's whole input in the pane, not only what it acts on", () => {
@@ -741,7 +794,7 @@ describe("the Inbox's rows", () => {
       input: { file_path: "src/peek.ts", old_string: "a\nb", new_string: "c", cwd: "/x" },
     };
     const details = { ...DETAILS, approvals: new Map([[APPROVAL.id, edit]]) };
-    const pane = text(itemPaneLines(approval!, { now: NOW, details, homeDir: HOME_DIR }, [], 48));
+    const pane = text(itemPane(approval!, { now: NOW, details, homeDir: HOME_DIR }, [], 48).lines);
     expect(pane.slice(2, 7)).toEqual([
       " Edit",
       " src/peek.ts",
@@ -758,13 +811,13 @@ describe("the Inbox's rows", () => {
     });
     const paneAt = (height?: number) =>
       text(
-        itemPaneLines(
+        itemPane(
           { ...approval!, thread: worker },
           { now: NOW, details: DETAILS, homeDir: HOME_DIR },
           [],
           30,
           height,
-        ),
+        ).lines,
       );
     const whole = paneAt();
     const at = whole.indexOf(" Fix #540.");
@@ -782,7 +835,7 @@ describe("the Inbox's rows", () => {
     const details = { ...DETAILS, messages: [{ ...MESSAGES[0]!, id: message.messageId!, body }] };
     const keys: Line = [{ text: "r reply" }];
     const pane = text(
-      itemPaneLines(message, { now: NOW, details, homeDir: HOME_DIR }, keys, 30, 8),
+      itemPane(message, { now: NOW, details, homeDir: HOME_DIR }, keys, 30, 8).lines,
     );
     expect(pane).toHaveLength(8);
     expect(pane[5]!.endsWith("…")).toBe(true);
@@ -792,7 +845,7 @@ describe("the Inbox's rows", () => {
   it("shows where an approval's call runs, under the home directory as ~", () => {
     const [approval] = rowsOf(INBOX_SAMPLE.attention);
     expect(
-      text(itemStripLines(approval!, { now: NOW, details: DETAILS, homeDir: HOME_DIR }, 100)),
+      text(itemStrip(approval!, { now: NOW, details: DETAILS, homeDir: HOME_DIR }, 100).lines),
     ).toEqual([
       " ■ fix-peek-scroll  approval · 4m ago",
       " Bash: vp test run test/peek.test.ts  in ~/wt/regent.fix-peek-scroll",

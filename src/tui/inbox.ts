@@ -17,7 +17,18 @@ export {
   type InboxDetails,
   type InboxRow,
 } from "./inboxRows.ts";
-import { cells, clipLine, flat, type Line, padCells, seg, wrapLine, wrapText } from "./line.ts";
+import {
+  breakingWords,
+  cells,
+  clipLine,
+  flat,
+  type Line,
+  padCells,
+  seg,
+  wrapLine,
+  wrapResult,
+  wrapText,
+} from "./line.ts";
 import type { Role } from "./theme.ts";
 
 const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: boolean }>> = {
@@ -224,15 +235,23 @@ const inputLines = (approval: ApprovalView): ReadonlyArray<string> => {
 const missingCall = (call: null | undefined) =>
   call === undefined ? seg("Loading approval…", "muted") : seg("Approval unavailable", "warn");
 
+interface ItemDetail {
+  readonly lines: ReadonlyArray<Line>;
+  /** Allow only a matching call whose preview and directory fit on the screen. */
+  readonly allow?: boolean;
+}
+
+/** Keep the directory in view even if the command has to give way. */
+const directoryLines = (cwd: string | null, width: number, limit: number) =>
+  cwd === null
+    ? []
+    : wrapLine(breakingWords([seg("in " + cwd, "muted")], width), width, { maxLines: limit });
+
 /**
  * The strip's lines for the selected row, under the list below 120 columns: its glyph, name,
  * kind, and age, then up to 3 lines of its text. Each is at most `width - 1` cells.
  */
-export const itemStripLines = (
-  row: InboxRow,
-  context: ItemContext,
-  width: number,
-): ReadonlyArray<Line> => {
+export const itemStrip = (row: InboxRow, context: ItemContext, width: number): ItemDetail => {
   const room = Math.max(1, width - 1);
   const kind = row.item === null ? "read Message" : KIND_WORDS[row.what];
   const first = clipLine(
@@ -251,48 +270,76 @@ export const itemStripLines = (
   const text = flat(itemText(row, context.details));
   if (row.what === "approval") {
     const approval = approvalOf(row, context.details.approvals);
-    if (!approval) return [first, ...wrap([missingCall(approval)], 3)];
+    if (!approval) return { lines: [first, ...wrap([missingCall(approval)], 3)] };
     const cwd = approvalDirectory(row, approval, context.homeDir);
-    return [first, ...wrap([seg(text), ...(cwd === null ? [] : [seg(`  in ${cwd}`, "muted")])], 3)];
+    const inset = Math.max(1, room - 1);
+    const preview = wrapResult(
+      [seg(text), ...(cwd === null ? [] : breakingWords([seg(`  in ${cwd}`, "muted")], inset))],
+      inset,
+      { maxLines: 3 },
+    );
+    const directory = preview.clipped ? directoryLines(cwd, inset, 2) : [];
+    const lines = preview.clipped
+      ? [...wrapLine([seg(text)], inset, { maxLines: 3 - directory.length }), ...directory]
+      : preview.lines;
+    return { lines: [first, ...lines.map((line) => [seg(" "), ...line])], allow: !preview.clipped };
   }
   if (row.item !== null && row.what !== "message" && row.what !== "question") {
     const summary = wrap([seg(text)], 2);
-    return [first, ...summary, ...wrap([seg(flat(row.item.hint), "muted")], 3 - summary.length)];
+    return {
+      lines: [first, ...summary, ...wrap([seg(flat(row.item.hint), "muted")], 3 - summary.length)],
+    };
   }
-  return [first, ...wrap([seg(text)], 3)];
+  return { lines: [first, ...wrap([seg(text)], 3)] };
 };
 
 /** The pane's lines for the selected row, at most `width - 1` cells each and `height` lines. */
-export const itemPaneLines = (
+export const itemPane = (
   row: InboxRow,
   context: ItemContext,
   /** The item's keys, as its hints show them, or none. */
   keys: Line,
   width: number,
   height = Number.POSITIVE_INFINITY,
-): ReadonlyArray<Line> => {
+  clippedKeys: Line = [],
+): ItemDetail => {
   // A cell of margin each side.
   const room = Math.max(1, width - 2);
   const wrap = (line: Line, maxLines = Number.POSITIVE_INFINITY, indent: Line = []) =>
     wrapLine(line, room, { maxLines, indent });
   const age = ageOf(row.createdAt, context.now);
-  const keyLines: ReadonlyArray<Line> = keys.length === 0 ? [] : [[], ...wrap(keys)];
+  const keyLines = keys.length === 0 ? [] : [[], ...wrap(keys)];
+  const bodyRoom = Math.max(0, height - keyLines.length);
+  let allow = false;
   const lines: Array<Line> = [];
   switch (row.what) {
     case "approval": {
       const approval = approvalOf(row, context.details.approvals);
       const cwd = approval ? approvalDirectory(row, approval, context.homeDir) : null;
       const served = row.thread?.servedRequest ?? null;
+      const heading = [glyphSeg(row), seg(` ${row.name} asks to run`, undefined, true)];
+      lines.push(...wrap(heading, 2), []);
+      if (!approval) {
+        lines.push(...wrap([missingCall(approval)]));
+        break;
+      }
+      const tool = wrapResult([seg(approval.tool, "accent", true)], room, { maxLines: 1 });
+      const input = inputLines(approval).map((text) => wrapResult([seg(flat(text))], room));
+      const directory = directoryLines(cwd, room, bodyRoom + 1);
+      lines.push(...tool.lines, ...input.flatMap((part) => part.lines), ...directory);
+      allow = lines.length <= bodyRoom && !tool.clipped && !input.some((part) => part.clipped);
+      if (!allow) {
+        const path = directoryLines(cwd, room, 2);
+        const call = wrap(
+          [seg(flat(itemText(row, context.details)))],
+          Math.max(1, bodyRoom - path.length - 1),
+        );
+        const compact = [...wrap(heading, 1), ...call, ...path, [], ...wrap(clippedKeys)];
+        return { lines: compact.slice(0, height).map((line) => [seg(" "), ...line]) };
+      }
+      // A truncated Request below a fully visible call does not obscure the call.
+      if (lines.length === bodyRoom) break;
       lines.push(
-        ...wrap([glyphSeg(row), seg(` ${row.name} asks to run`, undefined, true)], 2),
-        [],
-        ...(!approval
-          ? wrap([missingCall(approval)])
-          : [
-              ...wrap([seg(approval.tool, "accent", true)], 1),
-              ...inputLines(approval).flatMap((text) => wrap([seg(flat(text))])),
-            ]),
-        ...(cwd === null ? [] : wrap([seg(`in ${cwd}`, "muted")], 2)),
         ...(served === null
           ? []
           : [
@@ -348,7 +395,6 @@ export const itemPaneLines = (
     }
   }
   // Its keys always show: the text gives way first, its last line ending in `…` where it is cut.
-  const bodyRoom = Math.max(0, height - keyLines.length);
   const body =
     lines.length <= bodyRoom
       ? lines
@@ -356,7 +402,10 @@ export const itemPaneLines = (
           ...lines.slice(0, bodyRoom - 1),
           [...clipLine(lines[bodyRoom - 1] ?? [], room - 1), seg("…", "muted")],
         ].slice(0, bodyRoom);
-  return [...body, ...keyLines]
-    .slice(0, height)
-    .map((line) => (line.length === 0 ? [] : [seg(" "), ...line]));
+  return {
+    allow,
+    lines: [...body, ...keyLines]
+      .slice(0, height)
+      .map((line) => (line.length === 0 ? [] : [seg(" "), ...line])),
+  };
 };

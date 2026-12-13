@@ -220,6 +220,9 @@ const isApproval = (selected: Selected | undefined): selected is InboxRow =>
 const canAllow = (selected: Selected | undefined, context: BindingContext) =>
   isApproval(selected) && Boolean(approvalOf(selected, context.approvals));
 
+const chatHint = (selected: Selected | undefined, context: BindingContext) =>
+  isApproval(selected) && !canAllow(selected, context) ? "review" : "chat";
+
 /**
  * An item `r` acts on: a question it answers, a Message it replies to, or any other item about a
  * Thread, which it messages. An approval is answered with `y`, `Y`, or `d` instead.
@@ -344,7 +347,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
   {
     keys: ["C"],
     hint: "C",
-    label: "chat",
+    label: chatHint,
     priority: 1,
     help: { group: "Act on the selected Thread", keys: "C", text: "Chat here, Esc to return" },
     view: ["fleet", "inbox"],
@@ -686,7 +689,8 @@ export const BINDINGS: ReadonlyArray<Binding> = [
   {
     keys: ["return"],
     hint: "⏎",
-    label: (_, context) => (context.open === "chat" ? "chat" : (context.open ?? "open")),
+    label: (selected, context) =>
+      context.open === "chat" ? chatHint(selected, context) : (context.open ?? "open"),
     shown: (selected, context) => onItsThread(selected) && context.open !== undefined,
     priority: 0,
     help: { group: "Inbox", keys: "⏎", text: "open the item's Thread" },

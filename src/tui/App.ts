@@ -68,8 +68,8 @@ import {
   inboxLines,
   type InboxRow,
   inboxRows,
-  itemPaneLines,
-  itemStripLines,
+  itemPane,
+  itemStrip,
   noDetails,
   oldestFor,
   summaryLine,
@@ -892,10 +892,10 @@ export const App = ({
     glyphs,
   };
   const itemContext = { now: clock, details, homeDir };
+  const preview =
+    !visit && inInbox && currentItem ? itemStrip(currentItem, itemContext, columns) : null;
   const strip = inInbox
-    ? currentItem === undefined
-      ? []
-      : itemStripLines(currentItem, itemContext, columns)
+    ? (preview?.lines ?? [])
     : current === undefined
       ? []
       : stripLines(current, detailContext, columns);
@@ -928,8 +928,7 @@ export const App = ({
           rowsAt(columns) > strip.length
         ? strip.slice(1)
         : null;
-  const context: BindingContext = {
-    ...(pane || shownStrip ? { approvals: details.approvals } : {}),
+  const basic: BindingContext = {
     ...(openHint ? { open: openHint } : {}),
     everyProject,
     needsYou: shown.threads.some(needsYou),
@@ -937,6 +936,28 @@ export const App = ({
     inbox: shown.attention.length,
     showRead,
   };
+  const withApproval = { ...basic, approvals: details.approvals };
+  // The selected item's own keys, which its pane lists after it, the composer open or not.
+  const itemKeys = (options: BindingContext): Line =>
+    hintsFor("inbox", chosen, options)
+      .filter((hint) => hint.forItem === true)
+      .flatMap((hint, at) => [
+        ...(at === 0 ? [] : [seg("  ")]),
+        seg(hint.key, "accent", true),
+        seg(` ${hint.itemLabel ?? hint.label}`, "muted"),
+      ]);
+  const beside =
+    !visit && pane && chosen?.kind === "item"
+      ? itemPane(
+          chosen,
+          itemContext,
+          itemKeys(withApproval),
+          pane.paneWidth,
+          middleRows,
+          itemKeys(basic),
+        )
+      : null;
+  const context = beside?.allow || (shownStrip && preview?.allow) ? withApproval : basic;
   const listWidth = pane?.listWidth ?? columns;
 
   const listed = inInbox
@@ -1135,14 +1156,7 @@ export const App = ({
       onError: chatError,
     });
   const hints = hintsFor(view, chosen, context);
-  // The selected item's own keys, which its pane lists after it, the composer open or not.
-  const itemKeys: Line = (inInbox ? hintsFor("inbox", chosen, context) : [])
-    .filter((hint) => hint.forItem === true)
-    .flatMap((hint, at) => [
-      ...(at === 0 ? [] : [seg("  ")]),
-      seg(hint.key, "accent", true),
-      seg(` ${hint.itemLabel ?? hint.label}`, "muted"),
-    ]);
+
   const paneSplit = pane === null ? null : { at: listWidth, junction: "┴" as const };
 
   /** The Inbox line under the pointer, by its index among `lines`. */
@@ -1220,7 +1234,7 @@ export const App = ({
           h(Pane, {
             lines:
               chosen.kind === "item"
-                ? itemPaneLines(chosen, itemContext, itemKeys, pane.paneWidth, middleRows)
+                ? beside!.lines
                 : paneLines(chosen, detailContext, pane.paneWidth, middleRows),
             width: pane.paneWidth,
           }),

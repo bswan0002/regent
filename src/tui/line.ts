@@ -187,7 +187,10 @@ export const wrapLine = (
   line: Line,
   width: number,
   options: WrapOptions = {},
-): ReadonlyArray<Line> => {
+): ReadonlyArray<Line> => wrapResult(line, width, options).lines;
+
+/** The caller can distinguish an omitted argument from an ellipsis in the input. */
+export const wrapResult = (line: Line, width: number, options: WrapOptions = {}) => {
   const maxLines = options.maxLines ?? Number.POSITIVE_INFINITY;
   const indent = options.indent ?? [];
   const tokens = line.flatMap((part) =>
@@ -198,6 +201,12 @@ export const wrapLine = (
   );
   const lines: Array<Line> = [];
   let current: Array<Seg> = [];
+  let clipped = false;
+  const emit = () => {
+    const visible = clipLine(current, width, { ellipsis: true });
+    if (visible !== current) clipped = true;
+    lines.push(visible);
+  };
   // The current line has no word yet, so the next goes on it however long.
   let empty = true;
   // Spaces wait for the word after them, so a line never ends in them.
@@ -216,14 +225,14 @@ export const wrapLine = (
     if (lines.length + 1 >= maxLines) {
       // Words are left over, so the last line ends in `…`, in its last word's style.
       lines.push([...clipLine(current, width - 1), { ...current.at(-1)!, text: "…" }]);
-      return lines;
+      return { lines, clipped: true };
     }
-    lines.push(clipLine(current, width, { ellipsis: true }));
+    emit();
     current = [...indent, token];
     spaces = [];
   }
-  lines.push(clipLine(current, width, { ellipsis: true }));
-  return lines;
+  emit();
+  return { lines, clipped };
 };
 
 /** Daemon text on one line: a body, summary, or hint may hold newlines. */

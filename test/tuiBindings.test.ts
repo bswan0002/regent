@@ -537,6 +537,14 @@ describe("the Inbox's bindings", () => {
     }
   });
 
+  it("points to Chat for review when the approval does not fit in the Inbox", () => {
+    const row = itemOf("approval");
+    const clipped = { ...CALM, inbox: 1 };
+    expect(inboxHints(row, { ...clipped, open: "chat" })).toContain("⏎ review");
+    expect(inboxHints(row, { ...clipped, open: "peek" })).toContain("C review");
+    expect(inboxHints(row, { ...IN_INBOX, open: "chat" })).toContain("⏎ chat");
+  });
+
   it("answer an approval on y, Y, and d, never n", () => {
     const approval = itemOf("approval");
     expect(press("y", approval, "inbox", IN_INBOX)).toEqual([
