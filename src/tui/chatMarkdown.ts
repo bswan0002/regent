@@ -45,17 +45,16 @@ interface Piece {
   italic: number;
 }
 
-const linked = (label: string, href: string, source: string): Line => {
+const linked = (label: Line, href: string, source: string): Line => {
   if (!/^https?:\/\//.test(href)) {
     // A terminal cannot open a relative path. Say where it points.
     if (!/[./#]/.test(href)) return [seg(source)];
-    return label.replaceAll("`", "") === href
-      ? inline(label)
-      : [...inline(label), seg(" (" + href + ")")];
+    const shown = label.map((part) => part.text).join("");
+    return shown === href ? label : [...label, seg(" (" + href + ")")];
   }
   const url = href.length <= 2048 && !href.includes("\\") ? URL.parse(href) : null;
   return url && !url.username && !url.password && url.href.length <= 2048
-    ? inline(label).map((part) => ({
+    ? label.map((part) => ({
         ...part,
         link: url.href,
         underline: true,
@@ -79,28 +78,33 @@ const inline = (text: string): Line => {
     const source = match[0];
     if (from < match.index) add(seg(text.slice(from, match.index)));
     from = match.index + source.length;
-    if (code !== undefined) add(seg(/^ .*[^ ].* $/s.test(code) ? code.slice(1, -1) : code, "info"));
-    else if (href !== undefined) for (const part of linked(label!, href, source)) add(part);
-    else if (auto !== undefined)
-      for (const part of linked(auto, auto, source)) add({ ...part, text: auto });
+    if (code !== undefined) {
+      const padded = code.startsWith(" ") && code.endsWith(" ") && code.trim();
+      add(seg(padded ? code.slice(1, -1) : code, "info"));
+    } else if (href !== undefined)
+      for (const part of linked(inline(label!), href, source)) add(part);
+    else if (auto !== undefined) for (const part of linked([seg(auto)], auto, source)) add(part);
     else if (run === undefined) add(seg(escaped ?? url!));
     else {
       const before = text[match.index - 1] ?? " ";
       const after = text[from] ?? " ";
       const glob = before === "/" && (after === "/" || run === "*");
       const word = run[0] === "_" || run === "*";
-      const outside = run[0] === "_" ? /^(?:[\w/]|\.\w)/ : /^\w/;
       const usable = run.length <= 3 && !glob;
       const opens = usable && /\S/.test(after) && !(word && /[\w/]/.test(before));
       const closes =
-        usable && /\S/.test(before) && !(word && outside.test(text.slice(from, from + 2)));
+        usable &&
+        /\S/.test(before) &&
+        !(word && /^(?:[\w/]|\.\w)/.test(text.slice(from, from + 2)));
       const markers = run.length === 3 ? [run.slice(1), run.slice(2)] : [run];
       if (closes) markers.sort((a, b) => nearest(b) - nearest(a));
       for (const marker of markers) {
         const start = closes ? nearest(marker) : -1;
         add(seg(marker));
         const end = pieces.length - 1;
-        if (start >= 0) {
+        // Two globs, as in "**/a.ts and src/**", not a span between slashes.
+        const globs = before === "/" && pieces[start + 1]!.seg.text.startsWith("/");
+        if (start >= 0 && !globs) {
           const style = marker.length === 2 ? "bold" : "italic";
           pieces[start]!.seg = pieces[end]!.seg = seg("");
           pieces[start]![style]++;
@@ -305,14 +309,32 @@ const fenceOf = (text: string) => {
   return match && !(match[2]![0] === "`" && match[3]!.includes("`")) ? match : undefined;
 };
 
+const unwrapped = (source: string) => source.trim().replace(/^\||(?<!\\)\|$/g, "");
+const field = (text: string) => text.trim().replaceAll("\\|", "|");
 const columns = (source: string) =>
-  source
-    .trim()
-    .replace(/^\||(?<!\\)\|$/g, "")
+  unwrapped(source)
     .split(/(?<!\\)\|/)
-    .map((field) => field.trim().replaceAll("\\|", "|"));
+    .map(field);
 
-/** The header's fields where a table starts, or nothing. */
+/**
+ * GFM splits code at an unescaped pipe and drops the extra fields. Where a row has too many, keep
+ * its code whole, then keep whatever is still left over in the last column.
+ */
+const fieldsOf = (source: string, count: number) => {
+  const fields = columns(source);
+  if (fields.length <= count) return fields;
+  const text = unwrapped(source);
+  const whole: string[] = [];
+  let from = 0;
+  for (const match of text.matchAll(/(`+)[^`]*\1|\\.|\|/g)) {
+    if (match[0] !== "|" || whole.length === count - 1) continue;
+    whole.push(field(text.slice(from, match.index)));
+    from = match.index + 1;
+  }
+  whole.push(field(text.slice(from)));
+  return whole;
+};
+
 const tableAt = (lines: readonly Source[], at: number) => {
   const rule = lines[at + 1]?.text;
   if (!rule?.includes("|") || !lines[at]!.text.includes("|")) return;
@@ -326,14 +348,17 @@ const startsBlock = (lines: readonly Source[], at: number) => {
   const { text } = lines[at]!;
   return (
     !text.trim() ||
-    RULE.test(text) ||
-    HEADING.test(text) ||
-    QUOTE.test(text) ||
-    BULLET.test(text) ||
+    [RULE, HEADING, QUOTE, BULLET].some((pattern) => pattern.test(text)) ||
     !!fenceOf(text) ||
     !!tableAt(lines, at)
   );
 };
+
+/** A body row may have fewer cells than the header. Never pad it before a layout is chosen. */
+interface TableRow {
+  readonly source: Source;
+  readonly cells: readonly Line[];
+}
 
 const longestWord = (line: Line, limit: number) => {
   let size = 1;
@@ -352,14 +377,14 @@ const longestWord = (line: Line, limit: number) => {
  * table, start from each column's longest word. Then widen the narrowest first, so a long finding
  * never breaks a short name.
  */
-const columnWidths = (rows: readonly (readonly Line[])[], width: number) => {
-  const count = rows[0]!.length;
+const columnWidths = (rows: readonly TableRow[], width: number) => {
+  const count = rows[0]!.cells.length;
   const inside = width - 3 * count - 1;
   if (inside < count) return;
   const natural = Array.from({ length: count }, () => 1);
   const words = Array.from({ length: count }, () => 1);
   for (const row of rows)
-    row.forEach((cell, col) => {
+    row.cells.forEach((cell, col) => {
       natural[col] = Math.max(natural[col]!, cells(cell));
       words[col] = Math.max(words[col]!, longestWord(cell, 30));
     });
@@ -389,8 +414,8 @@ const spread = (rows: MarkdownRow[], drawn: readonly MarkdownRow[], { at, text }
 
 const bordered = (
   rows: MarkdownRow[],
-  sources: readonly Source[],
-  body: readonly (readonly Line[])[],
+  body: readonly TableRow[],
+  rule: Source,
   sizes: readonly number[],
 ) => {
   const border = (left: string, middle: string, right: string): MarkdownRow => ({
@@ -398,9 +423,9 @@ const bordered = (
     line: [seg(left + sizes.map((size) => "─".repeat(size + 2)).join(middle) + right, "muted")],
   });
   const drawn = body.map((row) => {
-    const wrapped = row.map((cell, col) => {
+    const wrapped = sizes.map((size, col) => {
       const lines: MarkdownRow[] = [];
-      wrap(lines, cell, sizes[col]!, 0);
+      wrap(lines, row.cells[col] ?? [], size, 0);
       return lines.map(({ line }) => line);
     });
     const height = Math.max(...wrapped.map((lines) => lines.length));
@@ -417,69 +442,64 @@ const bordered = (
   });
   // One line per row reads well without a rule between them.
   const tall = drawn.slice(1).some((lines) => lines.length > 1);
-  const last = drawn.length - 1;
+  const divider = border("├", "┼", "┤");
   const bottom = border("└", "┴", "┘");
-  spread(rows, [border("┌", "┬", "┐"), ...drawn[0]!], sources[0]!);
-  spread(rows, [border("├", "┼", "┤"), ...(last ? [] : [bottom])], sources[1]!);
-  for (let i = 1; i <= last; i++)
-    spread(
-      rows,
-      [...drawn[i]!, ...(i === last ? [bottom] : tall ? [border("├", "┼", "┤")] : [])],
-      sources[i + 1]!,
-    );
-};
-
-const labelled = (
-  rows: MarkdownRow[],
-  sources: readonly Source[],
-  [header, ...body]: readonly (readonly Line[])[],
-  width: number,
-) => {
-  if (!body.length) {
-    const line = header!.flatMap((cell, col) => (col ? [seg(" │ ", "muted"), ...cell] : cell));
-    const drawn: MarkdownRow[] = [];
-    wrap(drawn, line, width, 0);
-    return spread(rows, drawn, sources[0]!);
-  }
-  body.forEach((row, i) => {
-    const drawn: MarkdownRow[] = [];
-    row.forEach((cell, col) => {
-      const label = header![col]!;
-      wrap(
-        drawn,
-        label.length ? [...label, seg(cell.length ? ": " : ":", "muted"), ...cell] : cell,
-        width,
-        0,
-      );
-    });
-    if (i < body.length - 1) drawn.push({ line: [], offset: 0 });
-    spread(rows, drawn, sources[i + 2]!);
+  const last = body.length - 1;
+  body.forEach(({ source }, i) => {
+    if (i === 0) {
+      spread(rows, [border("┌", "┬", "┐"), ...drawn[0]!], source);
+      spread(rows, last ? [divider] : [divider, bottom], rule);
+    } else spread(rows, [...drawn[i]!, ...(i === last ? [bottom] : tall ? [divider] : [])], source);
   });
 };
 
-/** Returns the line after the table. An oversized header stays as its source text. */
+const labelled = (rows: MarkdownRow[], [header, ...body]: readonly TableRow[], width: number) => {
+  if (!body.length) {
+    const line = header!.cells.flatMap((cell, col) =>
+      col ? [seg(" │ ", "muted"), ...cell] : cell,
+    );
+    const drawn: MarkdownRow[] = [];
+    wrap(drawn, line, width, 0);
+    return spread(rows, drawn, header!.source);
+  }
+  body.forEach((row, i) => {
+    const drawn: MarkdownRow[] = [];
+    row.cells.forEach((cell, col) => {
+      const label = header!.cells[col]!;
+      const line = label.length
+        ? [...label, seg(cell.length ? ": " : ":", "muted"), ...cell]
+        : cell;
+      wrap(drawn, line, width, 0);
+    });
+    if (i < body.length - 1) drawn.push({ line: [], offset: 0 });
+    spread(rows, drawn, row.source);
+  });
+};
+
+const MAX_LABELS = 65_536;
+
+/** Returns the line after the table. One whose labels would dwarf it stays as its source text. */
 const table = (lines: readonly Source[], start: number, width: number, rows: MarkdownRow[]) => {
   const header = tableAt(lines, start);
   if (!header) return;
-  let end = start + 2;
-  while (end < lines.length && lines[end]!.text.includes("|") && !startsBlock(lines, end)) end++;
-  const count = header.length;
-  // Both layouts repeat something from the header on every row.
-  const repeated = header.reduce((n, field) => n + field.length + 1, 0);
-  if (repeated > 512 && repeated * (end - start) > 65_536) return;
-  const body: Line[][] = [
-    header.map((field) => inline(field).map((part) => ({ ...part, bold: true }))),
+  const body: TableRow[] = [
+    {
+      source: lines[start]!,
+      cells: header.map((text) => inline(text).map((part) => ({ ...part, bold: true }))),
+    },
   ];
-  for (let i = start + 2; i < end; i++) {
-    const fields = columns(lines[i]!.text);
-    // GFM drops extra fields. They are usually code with an unescaped pipe, so keep them.
-    if (fields.length > count) fields.push(fields.splice(count - 1).join(" | "));
-    body.push(header.map((_, col) => inline(fields[col] ?? "")));
+  let labels = 0;
+  let end = start + 2;
+  for (; end < lines.length && lines[end]!.text.includes("|") && !startsBlock(lines, end); end++) {
+    const source = lines[end]!;
+    const fields = fieldsOf(source.text, header.length);
+    for (const col of fields.keys()) labels += header[col]!.length + 2;
+    body.push({ source, cells: fields.map(inline) });
   }
-  const sources = lines.slice(start, end);
   const sizes = columnWidths(body, width);
-  if (sizes) bordered(rows, sources, body, sizes);
-  else labelled(rows, sources, body, width);
+  if (sizes) bordered(rows, body, lines[start + 1]!, sizes);
+  else if (labels > MAX_LABELS) return;
+  else labelled(rows, body, width);
   return end;
 };
 
@@ -559,14 +579,26 @@ const layout = (lines: readonly Source[], width: number, depth = 0): readonly Ma
       continue;
     }
     const bullet = BULLET.exec(text);
+    const marker = bullet && bullet[1]! + (bullet[2]!.length === 1 ? "•" : bullet[2]!) + " ";
+    const nested = bullet && fenceOf(bullet[3]!);
+    if (nested) {
+      const indent = text.length - bullet[3]!.length;
+      wrap(rows, [], width, at, { marker: marker! });
+      fence = { marker: nested[2]!, indent };
+      const language = nested[3]!.trim();
+      if (language)
+        wrap(rows, [seg(language, "muted")], width, at + indent + nested[2]!.length, {
+          kind: "language",
+        });
+      continue;
+    }
     const block = [bullet ? bullet[3]! : text];
     const first = i;
     while (text.trim() && i + 1 < lines.length && !startsBlock(lines, i + 1))
       block.push(lines[++i]!.text);
     for (const [n, line] of inlineLines(block.join("\n")).entries()) {
       const offset = lines[first + n]!.at;
-      if (bullet && n === 0) {
-        const marker = bullet[1]! + (bullet[2]!.length === 1 ? "•" : bullet[2]!) + " ";
+      if (marker && n === 0) {
         wrap(rows, line, width, offset, { marker });
         continue;
       }

@@ -200,8 +200,7 @@ describe("a long review in Chat", () => {
       yield* tui.emit({ loaded: true, attention: [], threads: [thread("reviewer")] });
       yield* tui.press(KEYS.enter);
       yield* tui.renders("an empty Chat", () => tui.raw().includes("No conversation recorded"));
-      /** The review's rows, without its speaker or the composer. */
-      const body = () => {
+      const reviewRows = () => {
         const lines = tui.lines().map((line) => line.trim());
         const from = lines.findIndex((line) => line === "Standards review");
         return lines.slice(from, lines.findLastIndex((line) => line.startsWith("│ const raw")) + 1);
@@ -211,7 +210,7 @@ describe("a long review in Chat", () => {
       expect(tui.lines().join("\n")).not.toMatch(/\*\*|\|---|`selectText/);
       send(stream(review, "a", session));
       yield* tui.renders("the whole review", () => tui.raw().includes("const raw"));
-      const wide = body();
+      const wide = reviewRows();
       expect(wide).toContain(
         "│ Standards │ ⚠️ Fix  │ `selectText` copies".replaceAll("`", "") +
           " the gutter when a drag starts on it │",
@@ -225,7 +224,7 @@ describe("a long review in Chat", () => {
         items: [{ id: "saved", at: 2, kind: "assistant", text: review }],
       });
       yield* tui.renders("the saved review", () => !tui.raw().includes("◌"));
-      expect(body()).toEqual(wide);
+      expect(reviewRows()).toEqual(wide);
 
       send({ type: "native", session, items: [] });
       send({
@@ -235,17 +234,17 @@ describe("a long review in Chat", () => {
         items: [{ id: "message:1", at: 2, kind: "message", author: "regent:spec", text: review }],
       });
       yield* tui.renders("the delegated report", () => tui.raw().includes("regent:spec"));
-      expect(body()).toEqual(wide);
+      expect(reviewRows()).toEqual(wide);
 
       yield* tui.resize(30, 40);
       yield* tui.renders("labelled rows", () => !tui.raw().includes("└─"));
-      const narrow = body().join(" ");
+      const narrow = reviewRows().join(" ");
       expect(narrow).toContain("Verdict: ⚠️ Fix");
       expect(narrow).toContain("Finding: selectText copies");
       expect(tui.lines().every((line) => cells(line) <= 30)).toBe(true);
       yield* tui.resize(100, 40);
       yield* tui.renders("the table again", () => tui.raw().includes("└─"));
-      expect(body()).toEqual(wide);
+      expect(reviewRows()).toEqual(wide);
     }).pipe(Effect.scoped),
   );
 });

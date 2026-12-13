@@ -150,6 +150,24 @@ describe("Chat markdown", () => {
     }
   });
 
+  it("keeps an unescaped pipe in code inside its own column", () => {
+    expect(
+      chatMarkdown("| cmd | status |\n|---|---|\n| `cat x | sort` | ok |", 40).map(shown)[3],
+    ).toBe("│ cat x | sort │ ok     │");
+  });
+
+  it("keeps code literal in a fence that opens on a list marker", () => {
+    const rows = chatMarkdown("- ```sh\n  echo **hello**\n  ```\n- **next**", 40);
+    expect(rows.map(shown)).toEqual(["• ", "│ sh", "│ echo **hello**", "• next"]);
+    expect(rows.map((row) => row.offset)).toEqual([0, 5, 10, 31]);
+  });
+
+  it("shows a link once, whatever markers its address holds", () => {
+    const rows = chatMarkdown("<https://example.org/?q=*foo*>\nnext", 12);
+    expect(rows.map(shown).join("")).toBe("https://example.org/?q=*foo*next");
+    expect(rows.at(-1)!.offset).toBe(31);
+  });
+
   it("keeps ragged rows and piped code, and ends a table at the next block", () => {
     const rows = chatMarkdown(
       "a | b\n--|--\n`x \\| y` | 1\nshort |\np | q | r\n- c | d\n\n| only |\n| --- |\n| one |",
@@ -185,7 +203,7 @@ describe("Chat markdown", () => {
     }
   });
 
-  it("closes a table's border on every streamed row without rewriting the rows above", () => {
+  it("draws a closed table for every streamed prefix of its rows", () => {
     const source = "| Name | Note |\n|---|---|\n| one | first |\n| two | later |";
     const header = source.indexOf("| one") - 1;
     let last = 0;
@@ -200,12 +218,14 @@ describe("Chat markdown", () => {
   });
 
   it("lays out a huge sparse table in bounded space", () => {
-    const wide = "|h".repeat(6000) + "|\n" + "|-".repeat(6000) + "|\n" + "|x|\n".repeat(2000);
+    const sparse = (count: number, rows: number) =>
+      "|h".repeat(count) + "|\n" + "|-".repeat(count) + "|\n" + "|x|\n".repeat(rows);
     const label = "| " + "L".repeat(12000) + " | b |\n|-|-|\n" + "|1|2|\n".repeat(3000);
-    for (const source of [wide, label]) {
+    for (const source of [sparse(6000, 2000), sparse(255, 8000), sparse(200, 400), label]) {
       const rows = chatMarkdown(source, 40);
       const size = rows.reduce((n, row) => n + shown(row).length, 0);
       expect(size).toBeLessThan(source.length * 12);
+      expect(rows.length).toBeLessThan(source.length);
       expect(rows.every((row) => cells(row.line) <= 40)).toBe(true);
     }
   });
@@ -243,6 +263,8 @@ describe("Chat markdown", () => {
     for (const source of [
       "src/**/*.ts and test/**/*.ts",
       "src/*.ts, test/*.ts",
+      "Review **/*.ts and src/**",
+      "*.ts,*.js",
       "src/__tests__/a.ts and src/__init__.py",
       "__tests__/one.ts __init__.py",
       "2*3*4 and 2 * 3 * 4 and foo* bar*",
@@ -320,6 +342,8 @@ describe("Chat markdown", () => {
   });
 
   it("does bounded work on huge words and unmatched markup down to a single cell", () => {
+    const padded = chatMarkdown("` " + "x".repeat(100_000) + "`", 80);
+    expect(padded.map(shown).join("").trim().length).toBe(100_000);
     const mixed = ">".repeat(8192) + "_x ".repeat(4096) + "[".repeat(4096) + "界".repeat(4096);
     for (const width of [2, 35, 127]) {
       const rows = chatMarkdown(mixed, width);
