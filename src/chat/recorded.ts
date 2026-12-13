@@ -62,6 +62,7 @@ const entry = (row: RecordRow): ChatEntry => {
       ...clip,
       ...(row.question ? { question: row.question } : {}),
       id: "message:" + row.id,
+      receiptRow: row.row,
       kind: "message",
       at,
       author,
@@ -101,6 +102,7 @@ const entry = (row: RecordRow): ChatEntry => {
   return {
     ...clip,
     id: "reply:" + row.id,
+    receiptRow: row.row,
     kind: "reply",
     at,
     text,
@@ -201,32 +203,30 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
 /** Drive each lookup by the bounded set of requested keys, even on a very long
  * Thread. No bodies, transcripts or read side effects. Read receipts only advance. */
 export const chatReceipts = (sql: SqlClient.SqlClient) =>
-  query(ChatReceipts, ({ threadId, ids }) =>
+  query(ChatReceipts, ({ threadId, keys }) =>
     Effect.gen(function* () {
-      const keys = (prefix: string) =>
-        JSON.stringify(
-          ids.filter((id) => id.startsWith(prefix)).map((id) => id.slice(prefix.length)),
-        );
+      const positions = (kind: "message" | "reply") =>
+        JSON.stringify(keys.filter((key) => key.kind === kind).map((key) => key.row));
       const rows = yield* sql<{
-        readonly id: string;
+        readonly row: number;
         readonly status: string | null;
         readonly possible_repeat: number;
         readonly delivered_at: number | null;
       }>`
-      SELECT 'message:' || m.message_id AS id, m.status, m.possible_repeat, m.delivered_at
-      FROM json_each(${keys("message:")}) AS k
-      CROSS JOIN messages m ON m.message_id = k.value
-      WHERE m.thread_id = ${threadId}
-      UNION ALL
-      SELECT 'reply:' || h.message_id, NULL, 0, NULL
-      FROM json_each(${keys("reply:")}) AS k
-      CROSS JOIN human_messages h ON h.message_id = k.value
-      WHERE h.sender_thread_id = ${threadId} AND h.read_at IS NOT NULL
-    `;
-      return rows.map(({ id, status, possible_repeat, delivered_at }) =>
+        SELECT m.rowid AS row, m.status, m.possible_repeat, m.delivered_at
+        FROM json_each(${positions("message")}) AS k
+        CROSS JOIN messages m ON m.rowid = k.value
+        WHERE m.thread_id = ${threadId}
+        UNION ALL
+        SELECT h.rowid, NULL, 0, NULL
+        FROM json_each(${positions("reply")}) AS k
+        CROSS JOIN human_messages h ON h.rowid = k.value
+        WHERE h.sender_thread_id = ${threadId} AND h.read_at IS NOT NULL
+      `;
+      return rows.map(({ row, status, possible_repeat, delivered_at }) =>
         status === null
-          ? { id, read: true as const }
-          : { id, status, repeat: !!possible_repeat, deliveredAt: delivered_at },
+          ? { row, read: true as const }
+          : { row, status, repeat: !!possible_repeat, deliveredAt: delivered_at },
       );
     }),
   );

@@ -14,6 +14,7 @@ import { HumanInboxRead } from "../attention/operations.ts";
 import {
   ChatReceipts,
   type Receipt,
+  type ReceiptKey,
   type ChatEvent,
   type PageRequest,
   ThreadChat,
@@ -35,7 +36,7 @@ export type Submission =
 
 export interface ChatConnection {
   readonly stop: () => void;
-  readonly receipts: (ids: readonly string[]) => Promise<readonly Receipt[]>;
+  readonly receipts: (keys: readonly ReceiptKey[]) => Promise<readonly Receipt[]>;
   readonly page: (request: PageRequest) => Promise<readonly ChatEvent[]>;
 }
 
@@ -114,9 +115,9 @@ const followChat =
         client = undefined;
         Effect.runFork(Fiber.interrupt(fiber));
       },
-      receipts: (ids) =>
+      receipts: (keys) =>
         client
-          ? Effect.runPromise(client.query(ChatReceipts, { threadId, ids }))
+          ? Effect.runPromise(client.query(ChatReceipts, { threadId, keys }))
           : Promise.reject(new Error("Chat is disconnected.")),
       page: (request) =>
         client

@@ -24,6 +24,8 @@ const Entry = Schema.Struct({
   startedAt: Schema.optionalKey(Schema.Number),
   /** Set only for a Message that could have appeared as bare native input. */
   deliveredAt: Schema.optionalKey(Schema.Number),
+  /** A bounded receipt lookup uses the same row number as the paging cursor. */
+  receiptRow: Schema.optionalKey(Schema.Int),
   /** Retain eligibility for a bare native echo while delivery is still pending. */
   pendingDelivery: Schema.optionalKey(Schema.Literals(["bare", "wrapped"])),
   /** The live row stays at first sight. A transcript can date it when it was saved. */
@@ -81,10 +83,15 @@ export const ThreadChat = streamOperation("thread.chat", {
 });
 
 export const MAX_RECORDED_ROWS = 1024;
+const ReceiptKey = Schema.Struct({
+  kind: Schema.Literals(["message", "reply"]),
+  row: Schema.Int,
+});
+export type ReceiptKey = typeof ReceiptKey.Type;
 const Receipt = Schema.Union([
-  Schema.Struct({ id: Schema.String, read: Schema.Literal(true) }),
+  Schema.Struct({ row: Schema.Int, read: Schema.Literal(true) }),
   Schema.Struct({
-    id: Schema.String,
+    row: Schema.Int,
     status: Schema.String,
     repeat: Schema.Boolean,
     deliveredAt: Schema.NullOr(Schema.Number),
@@ -96,9 +103,7 @@ export type Receipt = typeof Receipt.Type;
 export const ChatReceipts = queryOperation("thread.chat.receipts", {
   input: Schema.Struct({
     threadId: Schema.String,
-    ids: Schema.Array(Schema.String.check(Schema.isMaxLength(512))).check(
-      Schema.isMaxLength(MAX_RECORDED_ROWS),
-    ),
+    keys: Schema.Array(ReceiptKey).check(Schema.isMaxLength(MAX_RECORDED_ROWS)),
   }),
   result: Schema.Array(Receipt),
 });

@@ -2,7 +2,7 @@
  * bounded view. A slow page for a previous session never splices into a new one. */
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import { emptyConversation, previousPage, receive, toLatest } from "../chat/conversation.ts";
-import { applyReceipts, receiptIds } from "../chat/receipts.ts";
+import { applyReceipts, receiptKeys } from "../chat/receipts.ts";
 import type { ChatEvent, LiveEvent } from "../chat/operations.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import type { ChatConnection, ChatSource } from "./chatSource.ts";
@@ -162,14 +162,14 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
       return;
     }
     const recorded = view.latest.recorded;
-    const ids = receiptIds(view);
-    if (!ids.length) {
+    const keys = receiptKeys(view);
+    if (!keys.length) {
       setStale(false);
       return;
     }
     reads.checking = true;
     void link
-      .receipts(ids)
+      .receipts(keys)
       .then(
         (changes) => {
           if (pending.current !== reads) return;
@@ -194,12 +194,7 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
     refreshReceipts();
   }, [view.latest.recorded, view.recorded?.before, view.until, lost]);
   const acknowledge = useCallback((ids: readonly string[]) => {
-    setView((current) =>
-      applyReceipts(
-        current,
-        ids.map((id) => ({ id: "reply:" + id, read: true })),
-      ),
-    );
+    setView((current) => applyReceipts(current, [], ids));
   }, []);
   const earlier = previousPage(view);
   const load = () => {

@@ -100,22 +100,30 @@ describe("Receipts outside the current Chat tail", () => {
       yield* world.drain();
       const history = yield* mount(source, id);
       const [sent, reply] = history().view.recorded!.items;
-      const ids = [sent!.id, reply!.id];
-      const query = (threadId: string) => world.client.query(ChatReceipts, { threadId, ids });
+      const keys = [
+        { kind: "message", row: sent!.receiptRow! },
+        { kind: "reply", row: reply!.receiptRow! },
+      ] as const;
+      const query = (threadId: string) => world.client.query(ChatReceipts, { threadId, keys });
       const received = yield* query(id);
       expect(received).toEqual([
-        { id: sent!.id, status: "delivered", repeat: false, deliveredAt: expect.any(Number) },
+        {
+          row: sent!.receiptRow,
+          status: "delivered",
+          repeat: false,
+          deliveredAt: expect.any(Number),
+        },
       ]);
       expect(yield* query(id)).toEqual(received);
       yield* world.dispatch("human.inbox.read", { messageIds: [reply!.unread!] });
       yield* world.drain();
-      expect(yield* query(id)).toEqual([...received, { id: reply!.id, read: true }]);
+      expect(yield* query(id)).toEqual([...received, { row: reply!.receiptRow, read: true }]);
       const other = (yield* world.verbs.human.create({ where: { project: "alpha" } })).thread;
       expect(yield* query(other.id)).toEqual([]);
       const oversized = yield* world.client
         .query(ChatReceipts, {
           threadId: id,
-          ids: Array.from({ length: 1025 }, () => sent!.id),
+          keys: Array.from({ length: 1025 }, () => keys[0]),
         })
         .pipe(Effect.flip);
       expect(oversized._tag).toBe("CallFailed");
@@ -129,6 +137,7 @@ describe("Receipts outside the current Chat tail", () => {
         const session = "held";
         const row = {
           id: "message:p",
+          receiptRow: 17,
           text: "queued",
           at: 1,
           kind: "message" as const,
@@ -159,8 +168,8 @@ describe("Receipts outside the current Chat tail", () => {
               return {
                 stop: () => {},
                 page: () => Promise.resolve([]),
-                receipts: (ids) => {
-                  expect(ids).toEqual([row.id]);
+                receipts: (keys) => {
+                  expect(keys).toEqual([{ kind: "message", row: row.receiptRow }]);
                   const request = Promise.withResolvers<readonly Receipt[]>();
                   held.push(request);
                   return request.promise;
@@ -183,10 +192,14 @@ describe("Receipts outside the current Chat tail", () => {
           () => history().view.latest.recorded?.before?.at === 10,
         );
         expect(held).toHaveLength(1);
-        held[0]!.resolve([{ id: row.id, repeat: false, status: "failed", deliveredAt: null }]);
+        held[0]!.resolve([
+          { row: row.receiptRow, repeat: false, status: "failed", deliveredAt: null },
+        ]);
         yield* waitOutsideDaemon("Ink starts the coalesced check", () => held.length === 2);
         expect(history().view.recorded?.items).toEqual([row]);
-        held[1]!.resolve([{ id: row.id, repeat: true, status: "delivered", deliveredAt: 10 }]);
+        held[1]!.resolve([
+          { row: row.receiptRow, repeat: true, status: "delivered", deliveredAt: 10 },
+        ]);
         yield* waitOutsideDaemon(
           "Ink applies the current receipt",
           () => history().view.recorded?.items[0]?.status === "delivered · possible repeat",
@@ -247,12 +260,14 @@ describe("Receipts outside the current Chat tail", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect.each(["live", "reconnect"] as const)(
+  it.effect.each(["live", "reconnect", "long client id"] as const)(
     "observes another client's read beyond 40 rows on %s",
     (mode) =>
       Effect.gen(function* () {
         const { world, id, proc, source } = yield* working;
         const link = yield* world.linkOf(proc);
+        if (mode === "long client id")
+          yield* link.send({ to: "human", body: "Long ID", client_request_id: "x".repeat(500) });
         for (let i = 0; i < 41; i++) yield* link.send({ to: "human", body: "Note " + i });
         yield* world.drain();
         let disconnected = false;
@@ -283,6 +298,11 @@ describe("Receipts outside the current Chat tail", () => {
         );
         const anchor = first()!.id;
         const messageIds = [first()!.unread!, last()!.unread!];
+        if (mode === "long client id") {
+          const long = history().view.recorded?.items.find((row) => row.text === "Long ID");
+          expect(long!.id.length).toBeGreaterThan(512);
+          messageIds.push(long!.unread!);
+        }
         disconnected = mode === "reconnect";
         yield* world.dispatch("human.inbox.read", { messageIds });
         yield* world.drain();
