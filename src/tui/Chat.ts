@@ -230,7 +230,7 @@ export const Chat = ({
         selected.key,
         longTool ? "Approval" : title,
         longTool ? "Tool  " + JSON.stringify(target.tool) + "\n" + target.body : target.body,
-        approval ? "literal" : true,
+        approval ? "literal" : false,
       );
     } else if (quote && view.recorded && view.native) {
       const text =
@@ -239,7 +239,7 @@ export const Chat = ({
         "reply:" + quote.id,
         "From Inbox · earlier Message",
         text,
-        true,
+        false,
         quote.readAt === null ? quote.id : undefined,
       );
       add.push({ id: "gap", at: 0, offset: 0, line: ruleLine(width, "Recent history") });

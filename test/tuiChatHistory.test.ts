@@ -6,6 +6,7 @@ import { KEYS, renderTui } from "./tuiRender.ts";
 import { thread } from "./tuiSample.ts";
 import type { ChatEvent, LiveEvent } from "../src/chat/operations.ts";
 import { coalesceStreamingText } from "../src/tui/chatHistory.ts";
+import { cells } from "../src/tui/line.ts";
 
 const stream = (text: string, id = "a", session = "one"): LiveEvent => ({
   type: "live",
@@ -154,5 +155,96 @@ describe("Chat history during reconnect", () => {
         yield* tui.renders("the current earlier page", () => tui.raw().includes("Fresh"));
         expect(tui.frames().join("\n")).not.toContain("Stale");
       }).pipe(Effect.scoped),
+  );
+});
+
+describe("a long review in Chat", () => {
+  const review = [
+    "## Standards review",
+    "",
+    "**Two findings** need a fix, and the rest of the change reads",
+    "well. The **first one is\nblocking** in `src/tui/chatMarkdown.ts`.",
+    "",
+    "| Reviewer | Verdict | Finding |",
+    "|---|---|---|",
+    "| Standards | ⚠️ **Fix** | `selectText` copies the gutter when a drag starts on it |",
+    "| Spec | ✅ Pass | Every criterion holds at 40 and 120 columns |",
+    "",
+    "```ts",
+    "const raw = `**kept**`;",
+    "```",
+  ].join("\n");
+
+  it.effect("looks the same streamed, saved and delegated, at every width", () =>
+    Effect.gen(function* () {
+      const session = "same";
+      let send!: (event: ChatEvent) => void;
+      const chat: ChatSource = {
+        settings: () => ({ open: "chat", click: "chat" }),
+        speaker: "human",
+        prepare: () => {
+          throw new Error("No sends while reading");
+        },
+        follow: (_, emit) => {
+          send = emit;
+          emit({ type: "recorded", session, previousSession: false, items: [] });
+          emit({ type: "native", session, items: [] });
+          return {
+            stop: () => {},
+            receipts: () => Promise.resolve([]),
+            page: () => Promise.resolve([]),
+          };
+        },
+      };
+      const tui = yield* renderTui(100, 40, { chat });
+      yield* tui.emit({ loaded: true, attention: [], threads: [thread("reviewer")] });
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("an empty Chat", () => tui.raw().includes("No conversation recorded"));
+      const reviewRows = () => {
+        const lines = tui.lines().map((line) => line.trim());
+        const from = lines.findIndex((line) => line === "Standards review");
+        return lines.slice(from, lines.findLastIndex((line) => line.startsWith("│ const raw")) + 1);
+      };
+      send(stream(review.slice(0, review.indexOf(" copies")), "a", session));
+      yield* tui.renders("a table still streaming", () => tui.raw().includes("└─"));
+      expect(tui.lines().join("\n")).not.toMatch(/\*\*|\|---|`selectText/);
+      send(stream(review, "a", session));
+      yield* tui.renders("the whole review", () => tui.raw().includes("const raw"));
+      const wide = reviewRows();
+      expect(wide).toContain(
+        "│ Standards │ ⚠️ Fix  │ `selectText` copies".replaceAll("`", "") +
+          " the gutter when a drag starts on it │",
+      );
+      expect(wide.at(-1)).toBe("│ const raw = `**kept**`;");
+
+      send({ type: "live", session, clipped: false, items: [] });
+      send({
+        type: "native",
+        session,
+        items: [{ id: "saved", at: 2, kind: "assistant", text: review }],
+      });
+      yield* tui.renders("the saved review", () => !tui.raw().includes("◌"));
+      expect(reviewRows()).toEqual(wide);
+
+      send({ type: "native", session, items: [] });
+      send({
+        type: "recorded",
+        session,
+        previousSession: false,
+        items: [{ id: "message:1", at: 2, kind: "message", author: "regent:spec", text: review }],
+      });
+      yield* tui.renders("the delegated report", () => tui.raw().includes("regent:spec"));
+      expect(reviewRows()).toEqual(wide);
+
+      yield* tui.resize(30, 40);
+      yield* tui.renders("labelled rows", () => !tui.raw().includes("└─"));
+      const narrow = reviewRows().join(" ");
+      expect(narrow).toContain("Verdict: ⚠️ Fix");
+      expect(narrow).toContain("Finding: selectText copies");
+      expect(tui.lines().every((line) => cells(line) <= 30)).toBe(true);
+      yield* tui.resize(100, 40);
+      yield* tui.renders("the table again", () => tui.raw().includes("└─"));
+      expect(reviewRows()).toEqual(wide);
+    }).pipe(Effect.scoped),
   );
 });

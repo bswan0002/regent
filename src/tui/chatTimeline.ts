@@ -58,6 +58,10 @@ const identify = (entry: ConversationRow, name: string, human: boolean) => {
   return name;
 };
 
+/** What a person typed, and the command output that Regent quotes after a wait, stay as written. */
+const literal = ({ kind, author = "human" }: ConversationRow) =>
+  kind === "user" || (kind === "message" && (author === "human" || author === "regent"));
+
 const entryLines = (
   entry: ConversationRow,
   prior: ConversationRow | undefined,
@@ -87,14 +91,14 @@ const entryLines = (
     if (entry.question) {
       if (prior) add([], -32770);
       add([seg("Question · " + name, "muted", true)], -32769);
-      for (const part of chatMarkdown(entry.question, width, true))
+      for (const part of chatMarkdown(entry.question, width))
         result.push({ ...base, ...part, offset: part.offset - 32768 });
     }
     if (entry.question || (prior && prior.kind !== "tool")) add([], -2);
     const tag = [seg(label, incoming ? "text" : "info", true), ...details];
     if (cells(tag) + 7 <= width) tag.push(seg("  " + clock(at), "muted"));
     add(tag, -1);
-    for (const item of chatMarkdown(text, width, kind === "message" || kind === "user")) {
+    for (const item of chatMarkdown(text, width, literal(entry))) {
       result.push({ ...base, ...item, ...(entry.unread ? { unread: entry.unread } : {}) });
     }
   }

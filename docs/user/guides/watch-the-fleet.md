@@ -85,6 +85,8 @@ Click a Thread or press Enter. You can do the same on an Inbox item that names a
 
 You'll see recent [Messages](../reference/glossary.md#message) and replies, plus what the current harness session has saved. Reading leaves the Thread in its current mode. A running agent can stream text and tool updates. With a separate native TUI, new text may appear only after the harness saves it. Chat flags missing or shortened history. Older sessions show Regent history only.
 
+What agents write is formatted, whether it's a live reply, saved history or a report from another Thread. Tables wrap inside their columns. In a narrow pane, each row becomes a list of labelled values. Your own prompts, code and command output stay as written.
+
 | Key                 | In chat                                                         |
 | ------------------- | --------------------------------------------------------------- |
 | PgUp, PgDn or wheel | Read earlier turns or scroll down. Going up loads more.         |
