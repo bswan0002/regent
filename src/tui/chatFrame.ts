@@ -88,6 +88,26 @@ export const hintLine = (width: number, labels: readonly string[]) => {
   return clipLine(line, width);
 };
 
+/** At the minimum review width the user can still see all choices and how to cancel. */
+export const approvalLine = (width: number, decision: "once" | "session" | null): Line => {
+  if (decision) {
+    const session = width < 33 ? "Allow session?" : "Allow for this session?";
+    return [
+      seg(decision === "once" ? "Allow once?" : session, "warn", true),
+      seg("  n cancel", "muted"),
+    ];
+  }
+  const pad = width < 27 ? "  " : "   ";
+  return [
+    seg("y ", "ok", true),
+    seg("once" + pad),
+    seg("Y ", "warn", true),
+    seg("session" + pad),
+    seg("d ", "err", true),
+    seg("deny"),
+  ];
+};
+
 export const chatKeys = [
   "Enter     Send or confirm",
   "Ctrl+J    New line",
@@ -100,8 +120,8 @@ export const chatKeys = [
   "Shift+←/→ Select draft text",
   "Ctrl+Z/Y  Undo / redo",
   "Drag      Select visible text",
-  "Ctrl+G    Copy selection · OSC 52",
-  "Ctrl+T    Toggle terminal mouse",
+  "Ctrl+G    Copy via OSC 52",
+  "Ctrl+T    Toggle mouse",
   "Esc       Return to list",
   "Ctrl+O    Close keys",
 ];

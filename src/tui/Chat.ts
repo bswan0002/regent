@@ -18,7 +18,7 @@ import { deliberatePress } from "./bindings.ts";
 import { useDecision } from "./chatDecision.ts";
 import { useField, type Drafts } from "./chatDrafts.ts";
 import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
-import { chatKeys, chatTitle, hintLine, oneLine, ruleLine } from "./chatFrame.ts";
+import { approvalLine, chatKeys, chatTitle, hintLine, oneLine, ruleLine } from "./chatFrame.ts";
 import { useHistory, useReadReceipts } from "./chatHistory.ts";
 import { chatMarkdown } from "./chatMarkdown.ts";
 import type { ChatSource, Submission } from "./chatSource.ts";
@@ -153,10 +153,8 @@ export const Chat = ({
                     : view.live?.clipped
                       ? "Some live activity shortened"
                       : "")))));
-  const linesAvailable = Math.max(
-    1,
-    keys ? rows - 3 : rows - 4 - (showEditor ? editor.lines.length : 1),
-  );
+  const inputHeight = showEditor ? editor.lines.length : target.ready ? 1 : 0;
+  const linesAvailable = Math.max(1, rows - (keys ? 3 : 4 + inputHeight));
   const [timeline] = useState(makeTimeline);
   const entries = useMemo(() => conversationRows(view), [view]);
   const threadLines = useMemo(
@@ -437,7 +435,7 @@ export const Chat = ({
     // A withdrawal can invalidate a pending confirmation in the same
     // frame. Refuse the closed target even while that choice is clearing.
     if (target.stale && key.return && !key.shift && deliberatePress(key)) {
-      return notify("Cannot send here. The item is closed.");
+      return notify("Cannot send here.");
     }
     if (selected !== target.current() || !permission.current()) {
       if (!key.ctrl && !key.meta && !key.super && !key.hyper && !key.return) textInput(input);
@@ -554,7 +552,9 @@ export const Chat = ({
                 "PgUp history",
               ];
   const context = target.stale
-    ? "Closed · Tab to switch"
+    ? showEditor && draft.text
+      ? "Unsent answer"
+      : ""
     : approval
       ? decision === "deny"
         ? "Deny · optional reason"
@@ -597,31 +597,9 @@ export const Chat = ({
           ? [seg(approval ? "Reason…" : selected ? "Your answer…" : "Write a message…", "muted")]
           : []),
       ])
-    : [
-        !target.ready
-          ? [seg(target.stale ? "Approval closed" : "Review unavailable", "muted")]
-          : decision
-            ? [
-                seg(
-                  decision === "once"
-                    ? "Allow once?"
-                    : width < 33
-                      ? "Allow session?"
-                      : "Allow for this session?",
-                  "warn",
-                  true,
-                ),
-                seg("  n cancel", "muted"),
-              ]
-            : [
-                seg("y ", "ok", true),
-                seg(width < 27 ? "once  " : "once   "),
-                seg("Y ", "warn", true),
-                seg(width < 27 ? "session  " : "session   "),
-                seg("d ", "err", true),
-                seg("deny"),
-              ],
-      ];
+    : target.ready
+      ? [approvalLine(width, decision)]
+      : [];
   const body = [...(highlight?.lines ?? content)];
   while (body.length < linesAvailable) body.push(blank);
   const frame: Line[] = keys

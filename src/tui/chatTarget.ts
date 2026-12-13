@@ -41,7 +41,7 @@ interface Detail {
   readonly tool?: string;
 }
 
-const unavailable = "This item is no longer open. Tab to switch.";
+const unavailable = "Item no longer open.";
 const literal = (value: string) =>
   value.replace(/[\p{Cc}\p{Bidi_Control}\u2028\u2029]/gu, (ch) =>
     ch === "\n" ? ch : "\\u" + ch.charCodeAt(0).toString(16).padStart(4, "0"),
