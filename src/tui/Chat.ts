@@ -103,8 +103,8 @@ export const Chat = ({
   // The draft and the command connection are ready before a cold history socket.
   // Never drop a deliberate send just because the first page has not arrived yet.
   const active = connected && !history.lost;
-  const target = useTarget(visit, items, inbox, active);
-  const { selected } = target;
+  const target = useTarget(visit, items, inbox, active, drafts);
+  const { selected, shown } = target;
   const approval = selected?.what === "approval";
   const tiny = !chatFits(columns, rows, selected);
   const field = chatField(id, selected);
@@ -221,18 +221,8 @@ export const Chat = ({
         at: 0,
       }));
     }
-    if (selected) {
-      const title = approval
-        ? "Approval" + (target.tool ? " · " + oneLine(target.tool) : "")
-        : "Question";
-      const longTool = approval && target.tool && cells(title) > width;
-      append(
-        selected.key,
-        longTool ? "Approval" : title,
-        longTool ? "Tool  " + JSON.stringify(target.tool) + "\n" + target.body : target.body,
-        approval ? "literal" : true,
-      );
-    } else if (quote && view.recorded && view.native) {
+    const quoted = !selected && quote && view.recorded && view.native;
+    if (quoted) {
       const text =
         quote.body.length > 32768 ? quote.body.slice(0, 32768) + "\n[… truncated]" : quote.body;
       append(
@@ -243,9 +233,21 @@ export const Chat = ({
         quote.readAt === null ? quote.id : undefined,
       );
       add.push({ id: "gap", at: 0, offset: 0, line: ruleLine(width, "Recent history") });
-      return [...add, ...threadLines];
     }
-    if (!add.length && !threadLines.length)
+    const above = quoted ? add.splice(0) : [];
+    if (shown) {
+      const title = approval
+        ? "Approval" + (target.tool ? " · " + oneLine(target.tool) : "")
+        : "Question" + (target.stale ? " · no longer open" : target.place);
+      const longTool = approval && target.tool && cells(title) > width;
+      append(
+        shown.key,
+        longTool ? "Approval" : title,
+        longTool ? "Tool  " + JSON.stringify(target.tool) + "\n" + target.body : target.body,
+        approval ? "literal" : true,
+      );
+    }
+    if (!above.length && !add.length && !threadLines.length)
       append(
         "empty",
         !view.recorded
@@ -256,13 +258,16 @@ export const Chat = ({
         "",
         true,
       );
-    return add.length ? [...threadLines, ...add] : threadLines;
+    return [...above, ...threadLines, ...add];
   }, [
     keys,
     selected,
+    shown,
     approval,
     target.body,
     target.tool,
+    target.stale,
+    target.place,
     view.native,
     view.recorded,
     width,
@@ -345,10 +350,11 @@ export const Chat = ({
       }
       if (result.kind === "ok") {
         if (selected) {
-          target.message();
+          target.resolved(selected);
           decide(null);
-          confirm(result.text);
         }
+        // A waiting Question can take the composer, and this field's status with it.
+        if (selected || shown) confirm(result.text);
         latest();
       }
     });
@@ -581,6 +587,11 @@ export const Chat = ({
                 ...(showEditor ? ["^J newline"] : []),
                 ...(approval && moreAbove ? [] : ["PgUp history"]),
               ];
+  // Scrolled back, the composer still says which Question it is about.
+  const excerpt =
+    shown?.what === "question" && !visible.some((line) => line.id === shown.key)
+      ? " · " + oneLine(target.body)
+      : "";
   const context = target.stale
     ? showEditor && draft.text
       ? "Unsent answer"
@@ -592,9 +603,9 @@ export const Chat = ({
           ? "Review " + oneLine(target.tool)
           : "Review call"
       : selected
-        ? "Answer question"
+        ? "Answer question · Tab for " + target.next + excerpt
         : target.pending.length
-          ? "Message · Tab for " + target.pending[0]!.what
+          ? "Message · Tab for " + target.next + excerpt
           : source.speaker === "human"
             ? "Message"
             : source.speaker === "agent"
@@ -607,7 +618,7 @@ export const Chat = ({
     restoredDraft && !draft.warning
       ? "Message draft · unsent"
       : (status?.kind === "err" || draft.warning || success) && hint
-        ? oneLine(hint)
+        ? oneLine(hint) + (success && shown ? " · " + context : "")
         : context + activity + (hint ? " · " + oneLine(hint) : "");
   const inputLines: Line[] = showEditor
     ? editor.lines.map((line, index) => [
@@ -666,14 +677,14 @@ export const Chat = ({
       ? { x: padding + 2 + editor.cursorColumn, y: editorStart + editor.cursorRow }
       : undefined,
   );
-  const shown = tiny ? [[seg(columns >= 18 ? "Resize · Esc back" : "Esc back", "muted")]] : frame;
+  const screen = tiny ? [[seg(columns >= 18 ? "Resize · Esc back" : "Esc back", "muted")]] : frame;
   return h(
     Box,
     { flexDirection: "column", height: rows, width: columns, overflow: "hidden" },
     h(
       Text,
       { wrap: "truncate-end" },
-      shown
+      screen
         .map(
           (line) =>
             " ".repeat(tiny ? 0 : padding) +

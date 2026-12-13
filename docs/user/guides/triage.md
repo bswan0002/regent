@@ -46,7 +46,7 @@ A Thread that asked a question waits for the answer:
 regent answer question-… "No. Only rows that are live today."
 ```
 
-The answer wakes the Thread. If the Thread's [parent](../reference/glossary.md#parent) answered first, Regent refuses yours.
+The answer wakes the Thread. In [chat](./watch-the-fleet.md#chat), type the answer and press Enter. If the Thread's [parent](../reference/glossary.md#parent) answered first, Regent refuses yours.
 
 ## 4. Resolve what's left
 

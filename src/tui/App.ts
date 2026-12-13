@@ -592,7 +592,7 @@ export const App = ({
       thread,
       ...(homeDir ? { homeDir } : {}),
       from: modeNow.current === "inbox" ? "Inbox" : "Fleet",
-      initial: firstTarget(items, thread.id, origin),
+      initial: firstTarget(items, thread.id, origin, drafts),
       origin,
       settings,
     };
