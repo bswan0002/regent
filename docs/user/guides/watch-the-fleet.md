@@ -161,7 +161,7 @@ Press `i` or Tab. The Inbox tab lists every open attention item in the projects 
  ⏎ chat  r reply  x mark read  o attach  i fleet  a read Messages        ? help
 ```
 
-Each row shows the call an approval asks to run, the question, the Message, or what went wrong. A wide pane shows the whole selected item beside the list, with every argument of an approval's call, and ends in `…` when the pane is too short for it; a narrower one shows its first lines under it.
+Select an item to see its details beside the list or underneath it. Check the command and its working directory before you allow a call. If the details are cut off, press `C` to review the call in chat. The Inbox enables `y` and `Y` once the pending call loads and there's room to show its details.
 
 | Key       | Action                                                                                                      |
 | --------- | ----------------------------------------------------------------------------------------------------------- |
