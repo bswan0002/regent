@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import type { TuiSettings } from "../config/Config.ts";
 import type { FleetThread } from "./fleetModel.ts";
-import type { InboxRow } from "./inboxRows.ts";
+import { approvalDirectory, type InboxRow } from "./inboxRows.ts";
 import { useInputState } from "./inputState.ts";
 import type { InboxSource } from "./inboxSource.ts";
 
@@ -68,11 +68,7 @@ const describe = async (inbox: InboxSource, row: InboxRow, homeDir?: string): Pr
           ready: false,
           body: "Call too large to review here. Open the approval in the Inbox.",
         };
-      const path = row.thread?.cwd;
-      const cwd =
-        path && homeDir && (path === homeDir || path.startsWith(homeDir + "/"))
-          ? "~" + path.slice(homeDir.length)
-          : path;
+      const cwd = approvalDirectory(row, a.input, homeDir);
       // JSON keeps quoted values, key boundaries and embedded control characters
       // unambiguous, even for an unfamiliar tool with nested arguments.
       const body = [a.title, a.reason, cwd ? "In  " + cwd : null, input].filter(Boolean).join("\n");

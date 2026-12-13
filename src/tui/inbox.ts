@@ -1,7 +1,13 @@
 /** The Inbox view at each terminal width (docs/research/tui-redesign.md). */
 import { type ApprovalView, callDetail } from "../approvals/approvals.ts";
 import { ageOf } from "../fleet/age.ts";
-import { GROUP_TITLES, type InboxDetails, type InboxRow, type ItemWhat } from "./inboxRows.ts";
+import {
+  approvalDirectory,
+  GROUP_TITLES,
+  type InboxDetails,
+  type InboxRow,
+  type ItemWhat,
+} from "./inboxRows.ts";
 export {
   inboxRows,
   noDetails,
@@ -190,11 +196,6 @@ const KIND_WORDS: Readonly<Record<ItemWhat, string>> = {
   other: "problem",
 };
 
-const tilde = (path: string, homeDir: string | undefined) =>
-  homeDir !== undefined && homeDir !== "" && (path === homeDir || path.startsWith(`${homeDir}/`))
-    ? `~${path.slice(homeDir.length)}`
-    : path;
-
 const glyphSeg = (row: InboxRow) => {
   const { glyph, role, bold } = GLYPHS[row.what];
   return row.item === null ? seg(glyph, "faint") : seg(glyph, role, bold);
@@ -217,15 +218,9 @@ const inputLines = (approval: ApprovalView): ReadonlyArray<string> => {
   ];
 };
 
-/** Where an approval's call runs: the directory its input names, as Codex's do, or its Thread's. */
 const whereOf = (row: InboxRow, context: ItemContext) => {
-  const input = approvalOf(row, context.details)?.input;
-  const named =
-    typeof input === "object" && input !== null && "cwd" in input && typeof input.cwd === "string"
-      ? input.cwd
-      : null;
-  const cwd = named ?? row.thread?.cwd ?? null;
-  return cwd === null ? null : `in ${tilde(cwd, context.homeDir)}`;
+  const cwd = approvalDirectory(row, approvalOf(row, context.details)?.input, context.homeDir);
+  return cwd === null ? null : `in ${cwd}`;
 };
 
 /**

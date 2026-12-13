@@ -1797,6 +1797,51 @@ describe("built-in Chat", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "reviews and confirms the Codex command in its requested directory, even outside the Thread",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({
+          projects: { alpha: '[defaults]\nharness = "codex"\nmodel = "gpt-6-luna"\n' },
+        });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "builder" }),
+        );
+        const proc = yield* world.wake(world.codex, thread.id);
+        yield* proc.startTurn;
+        yield* proc.requestApproval({
+          requestId: "build",
+          tool: "command",
+          input: { command: "make test", cwd: "/other/project" },
+          title: "Codex wants to run: make test",
+        });
+        yield* proc.handled;
+        yield* world.drain();
+        const tui = yield* renderTui(world, { chat: chatFrom(world) });
+        yield* tui.renders("the pending command", () => tui.footer().includes("i inbox 1"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the command input", () => tui.text().includes("Review command"));
+        expect(tui.text()).toContain('"cwd": "/other/project"');
+        const directories = () =>
+          tui
+            .lines()
+            .map((line) => line.trim())
+            .filter((line) => line.startsWith("In  "));
+        expect(directories()).toEqual(["In  /other/project"]);
+        yield* tui.press("y");
+        yield* tui.renders("the confirmation", () => tui.text().includes("Allow once?"));
+        expect(directories()).toEqual(["In  /other/project"]);
+        yield* world.drain();
+        expect(proc.answers).toEqual([]);
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the command decision", () => tui.text().includes("Allowed once"));
+        yield* world.drain();
+        expect(proc.answers).toEqual([
+          { requestId: "build", answer: { decision: "allow", scope: "once" } },
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps the entire tool name readable on a narrow approval", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({

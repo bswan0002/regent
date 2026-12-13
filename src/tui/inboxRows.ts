@@ -164,6 +164,18 @@ export const inboxRows = (model: InboxModel): ReadonlyArray<InboxRow> => {
   return [...forYou, ...problems, ...read];
 };
 
+/** Where an approval runs. Codex can name a command directory outside the Thread. */
+export const approvalDirectory = (row: InboxRow, input: unknown, homeDir?: string) => {
+  const cwd =
+    typeof input === "object" && input !== null && "cwd" in input && typeof input.cwd === "string"
+      ? input.cwd
+      : row.thread?.cwd;
+  if (!cwd) return null;
+  return homeDir && (cwd === homeDir || cwd.startsWith(homeDir + "/"))
+    ? "~" + cwd.slice(homeDir.length)
+    : cwd;
+};
+
 /** Whether the row is a Message you have not read yet, which `x` marks read. */
 export const unreadMessage = (row: InboxRow): boolean =>
   row.what === "message" && row.item !== null;
