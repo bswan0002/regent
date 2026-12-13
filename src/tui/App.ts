@@ -880,6 +880,7 @@ export const App = ({
 
   // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
   const detailContext = {
+    chat: !!chat,
     now: clock,
     attention: fleet.attention,
     threads: fleet.threads,

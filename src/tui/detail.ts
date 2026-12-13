@@ -3,7 +3,7 @@
  * a pane beside the list or a strip under it. The list wins on a short screen, as lazygit's
  * portrait rule weighs height as well as width.
  */
-import type { AttentionItemView } from "../attention/attention.ts";
+import { causeIdOf, type AttentionItemView } from "../attention/attention.ts";
 import { ageOf } from "../fleet/age.ts";
 import { isArchived, isSettled } from "../fleet/scope.ts";
 import type { TurnState } from "../headless/readModel.ts";
@@ -82,6 +82,8 @@ export interface DetailContext {
   readonly threads: ReadonlyArray<FleetThread>;
   /** How a pull request's state is drawn. Defaults to its Nerd Font glyph. */
   readonly glyphs?: GlyphStyle;
+  /** A prompt can be reviewed here, even when its CLI command would be cut short. */
+  readonly chat?: boolean;
 }
 
 const STATE_WORDS: Readonly<Record<TurnState, string>> = {
@@ -415,10 +417,23 @@ export const stripLines = (
   ]);
   const [item] = itemsOf(thread, context);
   if (item !== undefined) {
+    const id = !context.chat
+      ? null
+      : item.kind === "question-unanswered"
+        ? causeIdOf(item.id, "question-unanswered")
+        : item.kind === "approval-pending"
+          ? causeIdOf(item.id, "approval")
+          : null;
+    // Keep ids and full CLI commands in the wide pane. A cut-off command
+    // in the strip gives the reader no usable way to review the request.
+    const summary = flat(item.summary);
     return [
       first,
-      fit([...bang(item), seg(flat(item.summary))]),
-      fit([seg("  "), seg(flat(item.hint), "muted")]),
+      fit([
+        ...bang(item),
+        seg(id ? summary.replace(" (" + id + ")", "").replace(" " + id + " ", " ") : summary),
+      ]),
+      fit([seg("  "), seg(id ? "C review in chat · i inbox" : flat(item.hint), "muted")]),
     ];
   }
   const served = thread.servedRequest;

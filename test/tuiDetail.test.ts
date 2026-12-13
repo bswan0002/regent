@@ -534,6 +534,27 @@ describe("the detail's lines", () => {
     expect(rest(paneAt(16))).toEqual(rest(tall).filter((line) => line !== ""));
   });
 
+  it("uses a short Chat action in the strip where a full command would lose its id", () => {
+    const person = thread("atlas");
+    const id = "question-" + "a".repeat(36);
+    const question = {
+      ...item(
+        person,
+        "atlas asked you a question (" + id + ")",
+        "Run regent answer " + id,
+        "question-unanswered",
+      ),
+      id: "attention:request:question-unanswered:" + id,
+    };
+    const selected = threadRow(person);
+    const info = context({ loaded: true, threads: [person], attention: [question] });
+    expect(text(stripLines(selected, { ...info, chat: true }, 44)).slice(1)).toEqual([
+      " ! atlas asked you a question",
+      "   C review in chat · i inbox",
+    ]);
+    expect(text(stripLines(selected, info, 44)).at(-1)).toContain("regent answer");
+  });
+
   it("keeps daemon text that holds newlines to its lines", () => {
     const blocked = thread("blocked", { state: "blocked-on-approval", attention: 1 });
     const state: FleetState = {
