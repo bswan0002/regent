@@ -849,10 +849,13 @@ export const App = ({
   // Chat cannot act on a Tab before its first frame. Text after one was meant for
   // another target, so drop it.
   const switchedEarly = useRef<Visit | null>(null);
+  // Text that an approval cannot take. Chat holds its choices until Enter ends it.
+  const typedEarly = useRef<Visit | null>(null);
   // A single read can contain Enter and the start of a draft. Chat takes
   // input on the next commit. Accept text here, never a submit or grant.
   const openingText = (text: string) => {
     const next = visitNow.current;
+    if (text && next?.initial?.what === "approval") typedEarly.current = next;
     if (
       !text ||
       !next ||
@@ -1196,6 +1199,7 @@ export const App = ({
     return h(Chat, {
       controls,
       visit,
+      typedAhead: () => typedEarly.current === visit,
       source: chat,
       drafts,
       items,

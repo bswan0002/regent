@@ -57,6 +57,8 @@ export interface ChatControls {
 interface ChatProps {
   readonly controls: RefObject<ChatControls | null>;
   readonly visit: Visit;
+  /** Whether text arrived for an approval before Chat could take it. */
+  readonly typedAhead: () => boolean;
   readonly source: ChatSource;
   readonly drafts: Drafts;
   readonly thread: FleetThread | undefined;
@@ -81,6 +83,7 @@ const blank: Line = [];
 export const Chat = ({
   controls,
   visit,
+  typedAhead,
   source,
   drafts,
   thread,
@@ -357,7 +360,7 @@ export const Chat = ({
     notify("Back at the call. Choose again.");
   };
   // Someone typing a sentence over the choices may pause on a "y". Only Enter ends it.
-  const sentence = useRef<string | null>(null);
+  const sentence = useRef(typedAhead() ? (visit.initial?.key ?? null) : null);
   const isChoice = (input: string) => input === "y" || input === "Y" || input === "d";
   const tab = "Tab " + (target.next === "message" ? "to write a message" : "for " + target.next);
 
@@ -529,16 +532,17 @@ export const Chat = ({
       return;
     }
     if (approval && decision !== "deny") {
-      if (target.ready && status?.kind !== "busy" && deliberatePress(key)) {
-        const typing = sentence.current === selected.key;
-        if (input && (typing || !(isChoice(input) || input === "n"))) {
-          sentence.current = selected.key;
-          decide(null);
-          notify("Enter, then y, Y or d · " + tab);
-        } else if (input === "d") decide("deny");
+      if (!input || target.stale || !deliberatePress(key)) return;
+      // A sentence can start before the call has loaded.
+      if (sentence.current === selected.key || !(isChoice(input) || input === "n")) {
+        sentence.current = selected.key;
+        decide(null);
+        notify("Enter, then y, Y or d · " + tab);
+      } else if (target.ready && status?.kind !== "busy") {
+        if (input === "d") decide("deny");
         else if (input === "n") decide(null);
-        else if (input && !callVisible) showCall();
-        else if (input) decide(input === "y" ? "once" : "session");
+        else if (!callVisible) showCall();
+        else decide(input === "y" ? "once" : "session");
       }
       return;
     }

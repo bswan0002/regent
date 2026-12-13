@@ -27,6 +27,8 @@ export interface CallText {
   readonly directory: number;
   /** False when the request had to stand in for an operation. */
   readonly named: boolean;
+  /** The operation goes on, in the request above it. */
+  readonly shortened: boolean;
 }
 
 const HEAD_CHARS = 1024;
@@ -63,28 +65,27 @@ export const callText = (
   if (!fitsReview(full) || name.length > 512) return null;
   const detail = callDetail(input, title);
   // Without a command, path or title, the request is its own description.
-  const unnamed = detail === JSON.stringify(input);
-  const lines = detail.split("\n");
-  const head = lines.slice(0, HEAD_LINES).join("\n").slice(0, HEAD_CHARS);
-  const operation = unnamed
-    ? null
-    : literal(head) + (head === detail ? "" : "\n… the full request is above");
+  const unnamed = detail === JSON.stringify(input) || detail.trim() === "";
+  // The row beside the directory has to say something, so leave blank ends to the request.
+  const trimmed = detail.trim();
+  const head = trimmed.split("\n").slice(0, HEAD_LINES).join("\n").slice(0, HEAD_CHARS).trimEnd();
   const before = [
-    title && !unnamed && title !== detail && !title.includes(detail) ? literal(title) : null,
+    title && title !== detail && (unnamed || !title.includes(detail)) ? literal(title) : null,
     reason ? literal(reason) : null,
   ].filter((part) => part !== null);
-  const request = complete(input, head) ? null : literal(full);
+  const request = unnamed || !complete(input, head) ? literal(full) : null;
   const start = [...before, ...(unnamed || !request ? [] : [request])].join("\n");
-  const shown = operation ?? request ?? "";
+  const shown = unnamed ? literal(full) : literal(head);
   const body = start ? start + "\n" + shown : shown;
   // A title or reason can be long too.
   if (body.length > 80_000) return null;
   return {
     tool: name,
-    body: cwd ? body + "\nIn  " + literal(cwd) : body,
+    body: cwd ? body + "\nIn  " + literal(unmistakable(cwd) ? cwd : JSON.stringify(cwd)) : body,
     operation: start ? start.length + 1 : 0,
     directory: body.length + 1,
-    named: operation !== null,
+    named: !unnamed,
+    shortened: !unnamed && head !== trimmed,
   };
 };
 
@@ -103,17 +104,15 @@ export const operationEnd = (lines: readonly ChatLine[], id: string, call: CallT
         (line) => line.id === id && line.offset >= call.operation && line.offset < call.directory,
       );
 
+/** End a row with a mark that more was left out, on the row itself so that it cannot wrap away. */
+const unfinished = (row: MarkdownRow, width: number, mark = " …"): MarkdownRow => ({
+  ...row,
+  line: [...clipLine(row.line, Math.max(0, width - cells(mark))), seg(mark, "muted")],
+});
+
 /** The short card's rows for each part, the last one marked when there is more. */
 const short = (rows: readonly MarkdownRow[], most: number, width: number) =>
-  rows.length <= most
-    ? rows
-    : [
-        ...rows.slice(0, most - 1),
-        {
-          ...rows[most - 1]!,
-          line: [...clipLine(rows[most - 1]!.line, Math.max(0, width - 2)), seg(" …", "muted")],
-        },
-      ];
+  rows.length <= most ? rows : [...rows.slice(0, most - 1), unfinished(rows[most - 1]!, width)];
 
 export interface Card {
   readonly id: string;
@@ -153,11 +152,16 @@ export const approvalCard = (card: Card): readonly ChatLine[] => {
     room,
     "literal",
   );
-  const named = rows.map((row) =>
-    call?.named && row.offset >= call.operation && row.offset < call.directory
-      ? { ...row, line: row.line.map((part) => ({ ...part, bold: true })) }
-      : row,
-  );
+  const last = call
+    ? rows.findLastIndex(({ offset }) => offset >= call.operation && offset < call.directory)
+    : -1;
+  const named = rows.map((row, index) => {
+    if (!call?.named || row.offset < call.operation || row.offset >= call.directory) return row;
+    const bold = { ...row, line: row.line.map((part) => ({ ...part, bold: true })) };
+    return call.shortened && index === last
+      ? unfinished(bold, room, room < 40 ? " …" : " … whole above")
+      : bold;
+  });
   const shown =
     deciding || !call
       ? named

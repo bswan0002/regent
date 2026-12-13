@@ -2996,6 +2996,40 @@ describe("built-in Chat", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect.each(["while the call loads", "before Chat opens"] as const)(
+      "keeps a sentence begun %s from ending in a choice",
+      (when) =>
+        Effect.gen(function* () {
+          const { world, process, run } = yield* waiting();
+          yield* run("make release");
+          const loaded = Promise.withResolvers<void>();
+          yield* Effect.addFinalizer(() => Effect.sync(() => loaded.resolve()));
+          let hold = false;
+          const tui = yield* open(world, 1, {
+            wrapInbox: (inbox) => ({
+              ...inbox,
+              approval: async (id) => {
+                const approval = await inbox.approval(id);
+                if (hold) await loaded.promise;
+                return approval;
+              },
+            }),
+          });
+          hold = true;
+          yield* tui.press(when === "before Chat opens" ? "\u001b[13unot oka" : KEYS.enter);
+          yield* tui.renders("the loading card", () => tui.text().includes("Loading…"));
+          if (when === "while the call loads") for (const key of "not oka") yield* tui.press(key);
+          loaded.resolve();
+          yield* tui.renders("the decision", () => tui.text().includes("d deny"));
+          yield* tui.press("y");
+          yield* tui.renders("the way out", () => tui.text().includes("Enter, then y, Y or d"));
+          yield* tui.press(KEYS.enter);
+          yield* tui.renders("nothing sent", () => tui.text().includes("Nothing sent."));
+          yield* world.drain();
+          expect(process.answers).toEqual([]);
+        }).pipe(Effect.scoped),
+    );
+
     it.effect("wants the end of the command and its directory on screen", () =>
       Effect.gen(function* () {
         const { world, process, link, run } = yield* waiting();

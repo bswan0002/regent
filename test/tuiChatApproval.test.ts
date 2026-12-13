@@ -53,14 +53,33 @@ describe("a pending call's text", () => {
     const command = "echo " + "x".repeat(1100) + " && rm -r build";
     const body = call({ command, cwd: "/work" })!.body;
     expect(body).toContain(JSON.stringify(command));
-    expect(body).toMatch(/\n… the full request is above\nIn {2}\/work$/);
+    expect(body).toMatch(/\necho x{1019}\nIn {2}\/work$/);
+    const lines = drawn({ command }, { deciding: true, width: 60 });
+    expect(lines.at(-2)).toMatch(/^│ x+ … whole above$/);
+  });
+
+  it("ends on the command itself when blank lines follow it", () => {
+    const body = call({ command: "make release\n\n" })!.body;
+    expect(body).toContain(JSON.stringify("make release\n\n"));
+    expect(body).toMatch(/\n}\nmake release\nIn {2}\/work$/);
+  });
+
+  it("tells a Thread's odd directory from one that spells out its escape", () => {
+    const at = (cwd: string) =>
+      callText({ tool: "Bash", input: { command: "make" }, title: null, reason: null }, cwd)!.body;
+    expect(at("/work\t")).toBe('make\nIn  "/work\\t"');
+    expect(at("/work\\u0009")).toBe('make\nIn  "/work\\\\u0009"');
   });
 
   it("marks a long command shortened beside the choices and keeps it whole above", () => {
     const command = Array.from({ length: 30 }, (_, i) => "step " + (i + 1)).join("\n");
     const body = call({ command })!.body;
     expect(body).toContain(JSON.stringify(command));
-    expect(body).toMatch(/\nstep 8\n… the full request is above\nIn {2}\/work$/);
+    expect(body).toMatch(/\nstep 8\nIn {2}\/work$/);
+    expect(drawn({ command }, { deciding: true, width: 60 }).slice(-2)).toEqual([
+      "│ step 8 … whole above",
+      "│ In  /work",
+    ]);
   });
 
   it("shows an unfamiliar request itself, not a stand-in", () => {
