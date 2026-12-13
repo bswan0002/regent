@@ -31,7 +31,7 @@ When you [attach](../reference/glossary.md#attach) a Thread, its TUI asks you na
 
 A Thread's inbox holds the Messages sent to it that it hasn't received yet. You have one too, which agents send to as `human`, and it also holds your attention items.
 
-`regent inbox` lists approvals, questions, and the Messages sent you first, then every other open item. Each Message to you is an attention item until you read it, and listing it, or opening the TUI of the Thread that sent it, marks it read. `--all` adds the Messages you read and the items that resolved.
+`regent inbox` lists approvals, questions and Messages first. It marks the Messages it lists read. [Chat](../reference/glossary.md#chat) reads the ones you see. Attaching reads all from that Thread. `--all` includes read Messages and resolved items.
 
 ## What you can do
 

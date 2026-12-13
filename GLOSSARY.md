@@ -82,6 +82,9 @@ _Avoid_: Interactive, foreground
 Moving a **Thread** from **headless** to **attached**, at the request of the user, any agent, or a **hook**. Who asked is recorded: only the user's attach makes the TUI theirs.
 _Avoid_: Open, take over
 
+**Chat**:
+The conversation with one **Thread** inside the Fleet TUI. Reading it can mark visible **Messages** read. It takes no **lease** and leaves the **mode** alone. A send, answer or approval uses the same command as the CLI.
+
 **peek**:
 A read-only live view of a **Thread**, usually a **headless** one. It sends no **Messages**, takes no **lease**, and does not change the **mode**.
 _Avoid_: Watch, preview

@@ -65,9 +65,11 @@ Run the command in each item's **To resolve** line. The common cases:
 | `turn-failed`       | Fix the Thread's model or [role](../reference/glossary.md#role), or [attach](../reference/glossary.md#attach) and `/compact` its session. The item clears when it next completes a turn |
 | `usage-limit-loop`  | Check the account's usage, then send the Thread a Message with `regent send <thread> <text>`                                                                                            |
 
-## 5. Attach where you need a conversation
+## 5. Talk to a Thread
 
-When a Thread needs more than a one-line answer, open it in its TUI:
+Run `regent tui` and press Enter on a Thread to [chat in place](./watch-the-fleet.md#chat). Esc returns to the tree.
+
+For the harness's own TUI, press `o` or run this command.
 
 ```sh
 regent attach general-3

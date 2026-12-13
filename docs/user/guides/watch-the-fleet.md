@@ -1,6 +1,6 @@
 # Watch the fleet with `regent tui`
 
-See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, with who [created](../reference/glossary.md#create) whom and what each one is doing, and open or look inside any of them. Its Inbox tab lists everything that needs you, your [inbox](../reference/glossary.md#inbox) included, and you answer it there. Besides opening, settling, unsettling, and archiving a Thread, cancelling a wait, and refreshing pull requests, `regent tui` changes only what you answer there, each on a key you press.
+See a [project](../reference/glossary.md#project)'s [Threads](../reference/glossary.md#thread) at once, who [created](../reference/glossary.md#create) whom and what each one is doing. Open [chat](../reference/glossary.md#chat) without leaving the tree. The Inbox tab holds everything that needs you, including your [inbox](../reference/glossary.md#inbox).
 
 ## 1. Open the tree
 
@@ -18,7 +18,7 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
  general-1  ● working  general · claude
  lead · 4m  Add tests for the date parser in src/dates.ts.
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ open  i inbox 1  v peek  s settle  n next !  p scope  q quit          ? help
+ ⏎ chat  i inbox 1  v peek  o attach  s settle  n next !  q quit         ? help
 ```
 
 The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item). See [Read your inbox](#_7-read-your-inbox).
@@ -41,7 +41,7 @@ As the pane narrows, the role goes first, then the harness, the Request, and the
 
 [Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one line under it, such as `└ ▸ 2 settled`, and a project's settled top-level Threads become `▸ settled · 1` at its bottom. Select the line and press → or Space to list them, each marked `✓`. A settled parent with a child still in play keeps its row. A collapsed Thread or fold counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
 
-The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model, and whether it's attached and its branch. Below those, it shows only what is present: each pull request, with its repo, state, and whole URL; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and each pending wait, with what it runs, how long it has run, and its timeout (`Waits`). In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request, if it has one. On a settled line, it says how many Threads the line holds and how to list them. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection never opens a Thread: press Enter, or click it.
+The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model, and whether it's attached and its branch. Below those, it shows only what is present: each pull request, with its repo, state, and whole URL; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and each pending wait, with what it runs, how long it has run, and its timeout (`Waits`). In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request, if it has one. On a settled line, it says how many Threads the line holds and how to list them. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection and peeking leave Messages unread. Chat marks the Messages you see read. Press `a` to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
 
 The footer shows the keys for the selected row, `R`, which refreshes the pull requests of every workspace in view, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, `R` first, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
@@ -69,15 +69,42 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | p           | Switch between this project and every project                                            |
 | a           | Show or hide the archived Threads that need nothing from you                             |
 | Enter       | Open the selected Thread, or expand a settled line                                       |
+| C           | Chat here                                                                                |
+| o           | [Attach](../reference/glossary.md#attach) or focus its native TUI                        |
 | v           | [Peek](../reference/glossary.md#peek) at the selected Thread                             |
 | ?           | Show every key and what each mark means. Press ? or Esc to close it                      |
 | q, or Esc   | Quit. Esc closes the help first when it's open                                           |
 
-You can also click. Whatever you can click is tinted while the pointer is over it. A click on a Thread opens it, as Enter does, and a click on a project or a settled line collapses or expands it, and a click on `Fleet` or `Inbox` in the header switches to that view. A right click on a Thread opens its menu. Scrolling never opens anything. The tree keeps the selected Thread on screen when the pane is too short for every row.
+Click a Thread to open it, a project or settled line to fold it, or `Fleet` or `Inbox` to switch views. Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Peek, Settle or Unsettle, Refresh pull requests or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
 
 ## 3. Open a Thread
 
-Select a Thread and press Enter, or click it. Its TUI opens through its [layout](../reference/config.md#layouts), by default in a new Rex tab after the tree's tab, and takes the focus. If it's already open, it gets the focus instead. The status line above the footer shows `◌` while the Thread opens, `✓` once it's open, or `✗` and why it didn't open. A failure stays until your next action, and any other message clears at your next key. Close the Thread's TUI and it goes back to [headless](../reference/glossary.md#headless).
+### Chat
+
+Click a Thread or press Enter. You can do the same on an Inbox item that names a Thread. Chat fills this pane. Esc returns to your place. If the item has gone, the selection moves to a nearby one. [Configure Enter and clicks](../reference/config.md#tui) separately, or press `C` for chat regardless of your settings.
+
+You'll see recent [Messages](../reference/glossary.md#message) and replies, plus what the current harness session has saved. Reading leaves the Thread in its current mode. A running agent can stream text and tool updates. With a separate native TUI, new text may appear only after the harness saves it. Chat flags missing or shortened history. Older sessions show Regent history only.
+
+| Key                 | In chat                                                    |
+| ------------------- | ---------------------------------------------------------- |
+| PgUp, PgDn or wheel | Read earlier turns or scroll down. Going up loads more.    |
+| Ctrl+L              | Follow new replies again                                   |
+| Ctrl+J or Alt+Enter | Add a line. You can also paste several lines.              |
+| Enter               | Send to the target above the draft                         |
+| Tab                 | Switch between a Message, an open question and an approval |
+| Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                       |
+| Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52      |
+| Ctrl+T              | Toggle mouse handling to use your terminal's own selection |
+| Ctrl+R              | Retry a lost connection                                    |
+| Ctrl+O              | Show or hide the keys                                      |
+
+Check the target before sending. An answer goes to that question. For an approval, review the call, choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. If someone else answers first, switch targets with Tab.
+
+Esc keeps recent drafts in this TUI. A Message can wake the Thread or wait in its inbox. If delivery is uncertain, reconnect and retry the unchanged draft so Regent can check the same send.
+
+### Attach
+
+Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layouts) usually opens a new Rex tab after the tree's tab. If the TUI is already open, it gets focus. The status line shows progress or explains a failure. Closing the native TUI returns the Thread to [headless](../reference/glossary.md#headless).
 
 ### Act from the menu
 
@@ -95,7 +122,7 @@ Outside Rex, the TUI can't float peek. Run `regent peek <thread>` in another ter
 
 Press `s` to settle the selected Thread when you're done with it for now. It folds away, unless a child is still in play, and the selection moves to the next Thread in play, so you can work down the tree. A Thread that is mid-turn or has work outstanding stays, and the status line says why.
 
-Press `u` on a settled Thread to put it back in the tree. A Message that wakes it, or opening it, puts it back too.
+Press `u` on a settled Thread to put it back in the tree. A Message that wakes it or a native attach puts it back too.
 
 ## 6. List the open Requests
 
@@ -131,7 +158,7 @@ Press `i` or Tab. The Inbox tab lists every open attention item in the projects 
  » lead  Message · 2m ago
  The date parser tests pass. Ready for you to merge.
 ────────────────────────────────────────────────────────────────────────────────
- r reply  x mark read  o open Thread  i fleet  a read Messages  q quit   ? help
+ ⏎ chat  r reply  x mark read  o attach  i fleet  a read Messages        ? help
 ```
 
 Each row shows the call an approval asks to run, the question, the Message, or what went wrong. A wide pane shows the whole selected item beside the list, with every argument of an approval's call, and ends in `…` when the pane is too short for it; a narrower one shows its first lines under it.
@@ -144,8 +171,10 @@ Each row shows the call an approval asks to run, the question, the Message, or w
 | r         | Answer the question, reply to the Message, or else message the Thread the item is about                     |
 | x         | Mark the selected Message read                                                                              |
 | b         | Reset a spent Wake budget, which releases the Messages it held                                              |
-| o         | Open the Thread the item is about                                                                           |
-| v         | Peek at that Thread, on a problem                                                                           |
+| Enter     | Open the item's Thread, by default in chat                                                                  |
+| C         | Chat here                                                                                                   |
+| o         | Attach or focus its native TUI                                                                              |
+| v         | Peek at that Thread                                                                                         |
 | a         | Show or hide the Messages you've read                                                                       |
 | i, or Tab | Go back to the tree                                                                                         |
 
@@ -166,7 +195,4 @@ Moving the selection or peeking never marks anything read. A Message is read, an
 
 ## 8. Act on what you see
 
-The TUI stops a Thread only by archiving it, once you answer `y`, and never sends a Message you didn't type. Do the rest from another pane, or from the Thread's own TUI:
-
-- A `!` badge or a `■` mark means a Thread needs you. Press `i` on it to answer from the Inbox tab, or read the detail, which says what the Thread needs and the command that resolves it. To work through everything, see [Triage after being away](./triage.md).
-- To message a Thread with nothing open, run `regent send <thread> <text>`.
+The TUI stops a Thread only when you confirm Archive. For a `!` badge or a `■` mark, press `i` to see what needs you. To work through everything, see [Triage after being away](./triage.md).
