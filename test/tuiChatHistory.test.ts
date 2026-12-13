@@ -1,4 +1,9 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import { vi } from "vite-plus/test";
+import type { ChatSource } from "../src/tui/chatSource.ts";
+import { KEYS, renderTui } from "./tuiRender.ts";
+import { thread } from "./tuiSample.ts";
 import type { ChatEvent, LiveEvent } from "../src/chat/operations.ts";
 import { coalesceStreamingText } from "../src/tui/chatHistory.ts";
 
@@ -72,4 +77,81 @@ describe("streaming Chat paint", () => {
     advance();
     expect(presented).toEqual([stream("a"), stream("ab"), saved, stream("new", "a", "two")]);
   });
+});
+
+describe("Chat history during reconnect", () => {
+  it.effect.each(["Ctrl+R", "automatic"] as const)(
+    "drops a held page even if the same cursor returns on %s reconnect",
+    (how) =>
+      Effect.gen(function* () {
+        yield* Effect.acquireRelease(
+          Effect.sync(() => vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] })),
+          () => Effect.sync(() => vi.useRealTimers()),
+        );
+        const pages: PromiseWithResolvers<readonly ChatEvent[]>[] = [];
+        const session = "same";
+        let reconnect: () => void;
+        let visits = 0;
+        const chat: ChatSource = {
+          settings: () => ({ open: "chat", click: "chat" }),
+          speaker: "human",
+          prepare: () => {
+            throw new Error("No sends while reading");
+          },
+          follow: (_, emit, lost) => {
+            const snapshot = () => {
+              emit({ type: "recorded", session, previousSession: false, items: [] });
+              emit({ type: "live", session, driven: true, clipped: false, items: [] });
+              emit({
+                type: "native",
+                session,
+                before: "cursor",
+                items: [{ id: "tail", kind: "user", text: "Visit " + ++visits, at: 2 }],
+              });
+            };
+            reconnect = () => {
+              lost("Disconnected");
+              snapshot();
+            };
+            snapshot();
+            return {
+              stop: () => {},
+              page: () => {
+                const page = Promise.withResolvers<readonly ChatEvent[]>();
+                pages.push(page);
+                return page.promise;
+              },
+            };
+          },
+        };
+        const tui = yield* renderTui(80, 24, { chat });
+        yield* tui.emit({
+          loaded: true,
+          attention: [],
+          threads: [thread("test", { attach: "running" })],
+        });
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the first page while filling the viewport",
+          () => tui.raw().includes("Visit 1") && tui.raw().includes("Loading older history"),
+        );
+        vi.advanceTimersByTime(24_000);
+        expect(pages).toHaveLength(1);
+        if (how === "Ctrl+R") yield* tui.press("\u0012");
+        else reconnect!();
+        yield* tui.renders(
+          "the fresh tail and a replacement page request",
+          () => tui.raw().includes("Visit 2") && pages.length === 2,
+        );
+        const page = (text: string): ChatEvent => ({
+          type: "native",
+          session,
+          items: [{ id: text, at: 1, kind: "assistant", text }],
+        });
+        pages[0]!.resolve([page("Stale")]);
+        pages[1]!.resolve([page("Fresh")]);
+        yield* tui.renders("the current earlier page", () => tui.raw().includes("Fresh"));
+        expect(tui.frames().join("\n")).not.toContain("Stale");
+      }).pipe(Effect.scoped),
+  );
 });

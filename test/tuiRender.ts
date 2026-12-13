@@ -7,6 +7,7 @@ import { render } from "ink-testing-library";
 import { createElement } from "react";
 import type { FleetEvent } from "../src/fleet/fleetStream.ts";
 import { App, type FleetFeed } from "../src/tui/App.ts";
+import type { ChatSource } from "../src/tui/chatSource.ts";
 import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
@@ -42,6 +43,7 @@ export interface RenderOptions {
   /** What an attach resolves with: a failure that says this. */
   readonly failure?: string;
   readonly inbox?: InboxSource;
+  readonly chat?: ChatSource;
 }
 
 /** `regent tui` over a feed the test drives, at `columns` by `rows`, in project `regent`. */
@@ -62,6 +64,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
         render(
           createElement(App, {
             feed,
+            ...(options.chat ? { chat: options.chat } : {}),
             attach: (thread, layout) => {
               attached.push(layout === undefined ? thread.name : `${thread.name} in ${layout}`);
               return Promise.resolve(err(options.failure ?? "unused"));

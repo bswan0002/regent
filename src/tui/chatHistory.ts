@@ -55,6 +55,10 @@ export const coalesceStreamingText = (
   return { offer, cancel };
 };
 
+// One set of outstanding reads per connection. Drop it on disconnect even
+// when the next socket will follow the same session and cursors.
+const requests = () => ({ waitingForTail: true, paging: false, refreshing: false });
+
 export const useHistory = (source: ChatSource, thread: FleetThread) => {
   const threadId = thread.id;
   const [view, setView] = useState(emptyConversation);
@@ -63,7 +67,7 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
   const [loading, setLoading] = useState(false);
   const [retry, setRetry] = useState(0);
   const connection = useRef<ChatConnection | null>(null);
-  const fetching = useRef(false);
+  const pending = useRef(requests());
   const reading = useRef(false);
   useEffect(() => {
     let active = true;
@@ -74,42 +78,52 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
     const link = source.follow(
       threadId,
       (event) => {
-        if (active) paints.offer(event);
+        if (!active) return;
+        if (event.type !== "live") pending.current.waitingForTail = event.type === "recorded";
+        paints.offer(event);
       },
       (reason) => {
         paints.cancel();
-        if (active) setLost(reason);
+        if (!active) return;
+        pending.current = requests();
+        setLoading(false);
+        setLost(reason);
       },
     );
     connection.current = link;
     return () => {
       active = false;
       connection.current = null;
-      fetching.current = false;
+      pending.current = requests();
       paints.cancel();
       link.stop();
     };
   }, [source, threadId, retry]);
-  // A separate native TUI can save prompts and tools between Daemon events.
-  // Only the open visit rereads that tail. Never let a slow read replace a
-  // newer snapshot, follow the wrong session or overlap another refresh.
+  // Even a shared TUI can change the transcript without a Driver event,
+  // such as an OpenCode undo. Only the open visit refreshes that tail.
   const tail = view.latest.native;
-  const separate = thread.mode === "attached" && view.latest.live?.driven === false;
+  const attached = thread.mode === "attached";
   const interval = thread.turnState === "working" ? 1200 : 8000;
   useEffect(() => {
     const link = connection.current;
-    if (!separate || !tail || !link || lost) return;
+    if (!attached || !tail || !link || lost) return;
     let active = true;
-    let pending = false;
-    // @effect-diagnostics-next-line globalTimers:off -- Only this React visit follows the separate TUI's file.
+    // @effect-diagnostics-next-line globalTimers:off -- Only this React visit follows the attached TUI's file.
     const timer = setInterval(() => {
-      if (pending || fetching.current) return;
-      pending = true;
+      const reads = pending.current;
+      if (reads.waitingForTail || reads.paging || reads.refreshing) return;
+      reads.refreshing = true;
       void link
         .page({ session: tail.session })
         .then(
           ([event]) => {
-            if (!active || event?.type !== "native") return;
+            if (
+              !active ||
+              reads !== pending.current ||
+              reads.waitingForTail ||
+              event?.type !== "native"
+            )
+              return;
             setView((current) =>
               current.latest.native === tail
                 ? receive(current, event, undefined, reading.current)
@@ -121,14 +135,14 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
           },
         )
         .finally(() => {
-          pending = false;
+          reads.refreshing = false;
         });
     }, interval);
     return () => {
       active = false;
       clearInterval(timer);
     };
-  }, [separate, tail, lost, interval, retry]);
+  }, [attached, tail, lost, interval, retry]);
   // A receipt for an older page may never appear in a fresh tail window.
   const acknowledge = useCallback((ids: readonly string[]) => {
     setView((current) => {
@@ -145,26 +159,27 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
   const earlier = previousPage(view);
   const load = () => {
     const link = connection.current;
-    if (!link || !earlier || fetching.current || lost) return;
-    fetching.current = true;
+    const reads = pending.current;
+    if (!link || !earlier || reads.paging || lost) return;
+    reads.paging = true;
     setLoading(true);
     setError(null);
     void link
       .page(earlier)
       .then(
         (events) => {
-          if (link !== connection.current) return;
+          if (reads !== pending.current) return;
           setView((current) =>
             events.reduce((state, event) => receive(state, event, earlier), current),
           );
         },
         () => {
-          if (link === connection.current) setError("Earlier history unavailable. PgUp to retry.");
+          if (reads === pending.current) setError("Earlier history unavailable. PgUp to retry.");
         },
       )
       .finally(() => {
-        if (link === connection.current) {
-          fetching.current = false;
+        if (reads === pending.current) {
+          reads.paging = false;
           setLoading(false);
         }
       });
@@ -180,6 +195,8 @@ export const useHistory = (source: ChatSource, thread: FleetThread) => {
     load,
     latest: () => setView(toLatest),
     reconnect: () => {
+      pending.current = requests();
+      connection.current = null;
       setLoading(false);
       setError(null);
       setRetry((n) => n + 1);
