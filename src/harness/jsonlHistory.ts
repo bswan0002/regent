@@ -15,9 +15,19 @@ interface Entry {
   readonly items: ReadonlyArray<NativeHistoryItem>;
 }
 
+/** A flat log may need to reconcile multiple records of an item before
+ * charging a page for it. Keep only projected rows from the bounded scan. */
+export interface JsonlWindow {
+  readonly rows: ReadonlyArray<{ item: NativeHistoryItem; end: number }>;
+  readonly until: number;
+  readonly before: number | undefined;
+  readonly page: ReturnType<typeof historyPage>;
+}
+
 interface Transcript {
   readonly header?: (row: Row) => boolean;
   readonly entry: (row: Row, offset: number) => Entry | undefined;
+  readonly window?: (scan: JsonlWindow) => NativeHistoryPage;
 }
 
 export const jsonlPage = async (
@@ -51,7 +61,12 @@ export const jsonlPage = async (
     if (until > stat.size) throw new Error("Transcript changed");
     const start = Math.max(0, until - SCAN_BYTES);
     const bytes = await read(start, until - start);
-    let parent = page.parent || undefined;
+    const rows: Array<JsonlWindow["rows"][number]> = [];
+    let parent = transcript.window ? undefined : page.parent || undefined;
+    const done = (before?: number) =>
+      transcript.window
+        ? transcript.window({ page, rows, until, before })
+        : page.done(before, parent);
     let cursor = bytes.length;
     for (let scanned = 0; cursor > 0 && scanned < SCAN_ROWS; scanned++) {
       const end = bytes[cursor - 1] === 10 ? cursor - 1 : cursor;
@@ -68,15 +83,17 @@ export const jsonlPage = async (
         entry !== undefined &&
         (parent === undefined ? !entry.ancestorOnly : parent === fingerprint(entry.id))
       ) {
-        if (!page.take(entry.items)) break;
-        if (entry.parent === null) return page.done();
+        if (transcript.window) {
+          for (const item of entry.items) rows.push({ item, end: start + cursor });
+        } else if (!page.take(entry.items)) break;
+        if (entry.parent === null) return done();
         parent = entry.parent === undefined ? undefined : fingerprint(entry.parent);
       }
       cursor = pos;
     }
-    if (start + cursor > 0) return page.done(start + cursor, parent);
+    if (start + cursor > 0) return done(start + cursor);
     if (parent !== undefined) page.warn("Part of this conversation is unavailable");
-    return page.done();
+    return done();
   } finally {
     await file.close();
   }

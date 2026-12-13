@@ -10,13 +10,15 @@ import type { NativeHistoryItem, NativeHistoryPage } from "../harness/history.ts
 import {
   compacted,
   contentText,
+  correlationId,
+  fingerprint,
   idOf,
   promptText,
   record,
   type Row,
   tool,
 } from "../harness/historyPage.ts";
-import { jsonlPage } from "../harness/jsonlHistory.ts";
+import { jsonlPage, type JsonlWindow } from "../harness/jsonlHistory.ts";
 import { readDatabase, sqlitePage } from "../harness/sqliteHistory.ts";
 
 import { hiddenAgentMessage } from "./agentMessage.ts";
@@ -27,6 +29,14 @@ const ITEMS = `
   FROM thread_items INDEXED BY idx_thread_items_page
   WHERE thread_id = ? AND rollout_ordinal < ?
   ORDER BY rollout_ordinal DESC LIMIT ?`;
+
+const unavailable = { kind: "notice", text: "Assistant message unavailable" } as const;
+
+// Use the same bounded identity as live activity, even for an opaque provider id.
+const itemId = (row: Row, id: unknown) =>
+  row.type === "agent_message" || row.type === "agentMessage" || row.type === "AgentMessage"
+    ? correlationId(id)
+    : idOf(id);
 
 const items = (
   row: Row,
@@ -49,7 +59,7 @@ const items = (
     case "AgentMessage":
     case "agentMessage": {
       if (hiddenAgentMessage(row)) {
-        return [{ ...base, kind: "notice", text: "Assistant message unavailable" }];
+        return [{ ...base, ...unavailable }];
       }
       return [
         { ...base, kind: "assistant", text: typeof row.text === "string" ? row.text : text() },
@@ -79,16 +89,51 @@ const items = (
   }
 };
 
-// A rollout may describe one reply both as item_completed and as a legacy
-// agent_message. Honor a restriction in either record before sending any text.
-const distinctItems = (page: NativeHistoryPage): NativeHistoryPage => {
-  const seen = new Map<string, NativeHistoryItem>();
-  for (const item of page.items) {
-    const prior = seen.get(item.id);
-    if (!prior || item.kind === "notice" || (prior.kind !== "notice" && !prior.turnId))
-      seen.set(item.id, item);
+// Codex rollout/src/policy.rs normally writes just one representation. In a mixed
+// rollout the completion supplies the turn id, but either copy can forbid display.
+const resolve = (newer: NativeHistoryItem, older: NativeHistoryItem): NativeHistoryItem => {
+  const item = newer.turnId ? newer : older;
+  return newer.kind === "notice" || older.kind === "notice" ? { ...item, ...unavailable } : item;
+};
+
+const rolloutPage = ({ page, rows, until, before }: JsonlWindow) => {
+  const entries = new Map<string, NativeHistoryItem>();
+  let pending: { id: string; end: number } | undefined;
+  for (const { item, end } of rows) {
+    const newer = entries.get(item.id);
+    entries.set(item.id, newer ? resolve(newer, item) : item);
+    const answer =
+      item.kind === "assistant" || (item.kind === "notice" && item.text === unavailable.text);
+    if (answer || item.kind === "user") {
+      pending = answer && !newer && !item.unkeyed ? { id: item.id, end } : undefined;
+    }
   }
-  return { ...page, items: [...seen.values()] };
+
+  // A scan can end between two representations, even with invisible records
+  // between them. Read the unresolved edge again on the next page.
+  if (before !== undefined && pending) {
+    const { id, end } = pending;
+    if (end < until) {
+      before = end;
+    } else {
+      // Even a fresh scan cannot look behind this answer. Avoid a looping cursor.
+      entries.set(id, { ...entries.get(id)!, ...unavailable });
+      before = undefined;
+      page.warn("Older history unavailable before a large transcript entry");
+    }
+  }
+
+  // A page may be much smaller than the scan. Seek to the same snapshot end
+  // and first omitted item so an older page also sees every display decision.
+  let target = page.parent;
+  for (const item of entries.values()) {
+    if (before !== undefined && item.id === pending?.id) break;
+    if (target && fingerprint(item.id) !== target) continue;
+    target = undefined;
+    if (!page.take([item])) return page.done(until, fingerprint(item.id));
+  }
+  if (target) throw new Error("Stale rollout cursor");
+  return page.done(before);
 };
 
 const rollout = (root: string, path: string, session: string, before?: string) => {
@@ -109,8 +154,9 @@ const rollout = (root: string, path: string, session: string, before?: string) =
       // Legacy agent_message carries its link to the app-server item on
       // the display decision. A restriction must also withdraw live text.
       const key =
-        idOf(item.id) ??
-        (item.type === "agent_message" ? idOf(record(item.moderation)?.item_id) : undefined);
+        (item.type === "agent_message"
+          ? correlationId(record(item.moderation)?.item_id)
+          : undefined) ?? itemId(item, item.id);
       const id = key ?? `event:${offset}`;
       if (event.type === "thread_rolled_back") {
         return {
@@ -125,6 +171,7 @@ const rollout = (root: string, path: string, session: string, before?: string) =
         items: key ? projected : projected.map((part) => ({ ...part, unkeyed: true })),
       };
     },
+    window: rolloutPage,
   });
 };
 
@@ -170,14 +217,14 @@ export const readHistory = async (
         return undefined;
       return sqlitePage(db, source, rolloutId, before, ITEMS, (row, decode) => {
         const item = decode(row.body);
-        const id = idOf(row.item_id);
+        const id = item && itemId(item, row.item_id);
         return item && id && typeof row.at === "number"
           ? items(item, id, row.at, idOf(row.turn_id))
           : [];
       });
     });
   }
-  history ??= distinctItems(await rollout(root, file, sessionRef, before));
+  history ??= await rollout(root, file, sessionRef, before);
   return replacement && !history.before && !history.warning
     ? { ...history, warning: "History before revert unavailable" }
     : history;

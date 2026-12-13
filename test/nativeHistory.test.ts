@@ -27,6 +27,17 @@ const session = (cwd: string, sessionRef = "sess-1") => ({
 });
 const absent = { items: [], invalidated: true, warning: "Native history unavailable" };
 
+const rolloutFile = (spec: ReturnType<typeof session>) => {
+  const path = NodePath.join(spec.cwd, "sessions", "rollout-sess-1.jsonl");
+  NodeFS.mkdirSync(NodePath.dirname(path));
+  const db = new NodeSqlite.DatabaseSync(NodePath.join(spec.cwd, "state_5.sqlite"));
+  db.exec("CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT)");
+  db.prepare("INSERT INTO threads VALUES (?, ?)").run(spec.sessionRef, path);
+  db.close();
+  return path;
+};
+const event = (payload: object) => ({ timestamp: time, type: "event_msg", payload });
+
 describe("a native history page", () => {
   it.effect(
     "reads Claude's selected branch through compaction, without replaying Regent deliveries or hidden content",
@@ -387,16 +398,189 @@ describe("a native history page", () => {
     }),
   );
 
+  const overlap = (last: string, restricted: string, id = "overlap") => {
+    const message = "withdrawn".repeat(30);
+    const legacy = event({
+      type: "agent_message",
+      message,
+      moderation: { item_id: id, moderated: restricted === "legacy" },
+    });
+    const completion = event({
+      type: "item_completed",
+      turn_id: "t1",
+      item: {
+        id,
+        type: "AgentMessage",
+        content: [{ type: "Text", text: message }],
+        ...(restricted === "completion" ? { moderation: { moderated: true } } : {}),
+      },
+    });
+    return last === "completion"
+      ? ([legacy, completion] as const)
+      : ([completion, legacy] as const);
+  };
+  const limits = ["rows", "bytes"].flatMap((limit) =>
+    ["completion", "legacy"].map((last) => ({ limit, last })),
+  );
+
+  it.effect.each(
+    limits.flatMap((pair) =>
+      ["completion", "legacy"].map((restricted) => ({ ...pair, restricted })),
+    ),
+  )(
+    "hides a restricted Codex $restricted before paging by $limit, $last last",
+    ({ limit, last, restricted }) =>
+      Effect.gen(function* () {
+        const spec = session(yield* tempStateDir);
+        const path = rolloutFile(spec);
+        // Fill the page so either representation fits but the two together would overflow.
+        const newer = Array.from({ length: limit === "rows" ? 63 : 4 }, (_, i) =>
+          event({
+            type: "user_message",
+            id: `n-${i}`,
+            message: limit === "rows" ? "next" : "x".repeat(49000),
+          }),
+        );
+        NodeFS.writeFileSync(
+          path,
+          lines([
+            { type: "session_meta", payload: { id: spec.sessionRef } },
+            event({ type: "user_message", message: "earlier".repeat(100) }),
+            ...overlap(last, restricted),
+            ...newer,
+          ]),
+        );
+        const first = yield* CODEX_HARNESS.history!(spec);
+        expect(first.items.some((item) => item.text.includes("withdrawn"))).toBe(false);
+        expect(first.before).toBeDefined();
+        const earlier = yield* CODEX_HARNESS.history!(spec, first.before);
+        expect(visible(earlier)).toEqual(["earlier".repeat(100)]);
+        expect(earlier.before).toBeUndefined();
+        expect(first.items[0]).toMatchObject({ id: "overlap", kind: "notice", turnId: "t1" });
+        expect(first.items.slice(1).map((item) => item.id)).toEqual(newer.map((_, i) => `n-${i}`));
+        expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(192 * 1024);
+      }),
+  );
+
+  it.effect.each(limits)(
+    "defers a possible Codex duplicate at the raw $limit limit, $last last",
+    ({ limit, last }) =>
+      Effect.gen(function* () {
+        const spec = session(yield* tempStateDir);
+        const path = rolloutFile(spec);
+        const [older, newer] = overlap(last, "legacy");
+        const ignored = (body = "") => ({ type: "response_item", payload: { body } });
+        const padding =
+          limit === "rows"
+            ? Array.from({ length: 511 }, () => ignored())
+            : [
+                ignored(
+                  "x".repeat(2 * 1024 * 1024 - Buffer.byteLength(lines([newer, ignored()])) - 8),
+                ),
+              ];
+        NodeFS.writeFileSync(
+          path,
+          lines([
+            { type: "session_meta", payload: { id: spec.sessionRef } },
+            older,
+            newer,
+            ...padding,
+          ]),
+        );
+        const latest = yield* CODEX_HARNESS.history!(spec);
+        expect(latest.items).toEqual([]);
+        expect(latest.before).toBeDefined();
+        NodeFS.appendFileSync(path, lines([event({ type: "user_message", message: "later" })]));
+        const earlier = yield* CODEX_HARNESS.history!(spec, latest.before);
+        expect(visible(earlier)).toEqual(["Assistant message unavailable"]);
+        expect(earlier.items[0]).toMatchObject({ id: "overlap", turnId: "t1" });
+        expect(earlier.before).toBeUndefined();
+      }),
+  );
+
+  it.effect("replays the same visibility decision across a page of tools and an append", () =>
+    Effect.gen(function* () {
+      const spec = session(yield* tempStateDir);
+      const path = rolloutFile(spec);
+      const [older, newer] = overlap("completion", "legacy", "message|one");
+      const tools = Array.from({ length: 64 }, (_, i) =>
+        event({
+          type: "item_completed",
+          turn_id: "t1",
+          item: { id: `tool-${i}`, type: "CommandExecution" },
+        }),
+      );
+      NodeFS.writeFileSync(
+        path,
+        lines([{ type: "session_meta", payload: { id: spec.sessionRef } }, older, ...tools, newer]),
+      );
+      const first = yield* CODEX_HARNESS.history!(spec);
+      expect(first.items.at(-1)).toMatchObject({ kind: "notice", turnId: "t1" });
+      expect(first.before).toBeDefined();
+      NodeFS.appendFileSync(path, lines([event({ type: "user_message", message: "new" })]));
+      const previous = yield* CODEX_HARNESS.history!(spec, first.before);
+      expect(previous.before).toBeUndefined();
+      expect(visible(previous)).toEqual(["command"]);
+      expect([...previous.items, ...first.items.slice(0, -1)].map((item) => item.id)).toEqual(
+        tools.map((_, i) => `tool-${i}`),
+      );
+    }),
+  );
+
+  it.effect("does not emit a Codex answer or loop if no scan can verify it", () =>
+    Effect.gen(function* () {
+      const spec = session(yield* tempStateDir);
+      const path = rolloutFile(spec);
+      const [older, newer] = overlap("completion", "legacy");
+      NodeFS.writeFileSync(
+        path,
+        lines([
+          { type: "session_meta", payload: { id: spec.sessionRef } },
+          older,
+          ...Array.from({ length: 511 }, () => event({ type: "token_count" })),
+          newer,
+        ]),
+      );
+      const page = yield* CODEX_HARNESS.history!(spec);
+      expect(visible(page)).toEqual(["Assistant message unavailable"]);
+      expect(page.warning).toBeDefined();
+      expect(page.before).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps every unrelated Codex answer through repeated page and scan cuts", () =>
+    Effect.gen(function* () {
+      const spec = session(yield* tempStateDir);
+      const path = rolloutFile(spec);
+      const answer = (i: number) =>
+        event({
+          type: "item_completed",
+          turn_id: `turn-${i}`,
+          item: { id: `answer-${i}`, type: "AgentMessage", text: "same text" },
+        });
+      const rows = Array.from({ length: 530 }, (_, i) => answer(i));
+      NodeFS.writeFileSync(
+        path,
+        lines([{ type: "session_meta", payload: { id: spec.sessionRef } }, ...rows]),
+      );
+      let page = yield* CODEX_HARNESS.history!(spec);
+      const saved = [...page.items];
+      NodeFS.appendFileSync(path, lines([answer(531)]));
+      for (let index = 1; index < 9; index++) {
+        expect(page.before).toBeDefined();
+        page = yield* CODEX_HARNESS.history!(spec, page.before);
+        saved.unshift(...page.items);
+      }
+      expect(page.before).toBeUndefined();
+      expect(saved.map((item) => item.id)).toEqual(rows.map((_, i) => `answer-${i}`));
+      expect(saved.every((item) => item.text === "same text")).toBe(true);
+    }),
+  );
+
   it.effect("reads one indexed Codex rollout without duplicating raw model records", () =>
     Effect.gen(function* () {
       const spec = session(yield* tempStateDir);
-      const path = NodePath.join(spec.cwd, "sessions", "rollout-sess-1.jsonl");
-      NodeFS.mkdirSync(NodePath.dirname(path));
-      const db = new NodeSqlite.DatabaseSync(NodePath.join(spec.cwd, "state_5.sqlite"));
-      db.exec("CREATE TABLE threads(id TEXT PRIMARY KEY, rollout_path TEXT)");
-      db.prepare("INSERT INTO threads VALUES (?, ?)").run(spec.sessionRef, path);
-      db.close();
-      const event = (payload: object) => ({ timestamp: time, type: "event_msg", payload });
+      const path = rolloutFile(spec);
       const rows = [
         { type: "session_meta", timestamp: time, payload: { id: spec.sessionRef } },
         event({ type: "user_message", message: "typed" }),
