@@ -137,12 +137,12 @@ export const chatStream = (
           ),
           Effect.forkScoped,
         );
-        // A previous Codex answer can already have been withdrawn on disk.
+        // Another client of a shared harness can already have undone a block.
         // Hold just the completed blocks inherited by this subscription.
         // New deltas, completions and tools don't wait for a transcript read.
         const initial = yield* read;
         const retained = new Set(
-          initial.thread.harness === "codex"
+          source.harnesses.get(initial.thread.harness)?.attach?.style === "shared"
             ? supervisor
                 .chatActivity(threadId)
                 ?.items.filter(

@@ -11,7 +11,7 @@ const MAX_TEXT = 32_768;
  * A subscriber can arrive between any two tokens. Publish the latest bounded projection,
  * so merging notifications or skipping over a slow socket cannot lose a delta.
  */
-export const turnActivity = (harness: string, ref: string, generation: string) => {
+export const turnActivity = (harness: string, ref: string, generation: string, shared = false) => {
   let session = sessionKey(harness, ref);
   let turn = 0;
   let counter = 0;
@@ -32,11 +32,15 @@ export const turnActivity = (harness: string, ref: string, generation: string) =
         clipped = false;
         return true;
       case "turn-ended":
-        rows = rows.map((row) =>
-          row.status === "running" || row.status === "streaming"
-            ? { ...row, status: "incomplete" }
-            : row,
-        );
+        // A shared client may later undo a completed turn without a Driver
+        // event. Replaying the warm process must respect that native edit.
+        rows = rows.map((row) => ({
+          ...row,
+          ...(row.status === "running" || row.status === "streaming"
+            ? { status: "incomplete" }
+            : {}),
+          ...(shared && row.kind === "assistant" && row.nativeId ? { requiresNative: true } : {}),
+        }));
         return true;
       case "activity":
       case "text-delta": {

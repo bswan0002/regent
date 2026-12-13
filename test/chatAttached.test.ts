@@ -4,11 +4,13 @@ import { describe, expect, it } from "@effect/vitest";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import { vi } from "vite-plus/test";
 import { UNIDENTIFIED_AGENT } from "../src/engine/Module.ts";
 import { agentSpeaker } from "../src/client/Verbs.ts";
+import { conversationRows, emptyConversation, receive } from "../src/chat/conversation.ts";
 import { ThreadChat } from "../src/chat/operations.ts";
 import { CLAUDE_HARNESS } from "../src/claude/harness.ts";
 import { claudeTranscriptPath } from "../src/claude/transcript.ts";
@@ -212,6 +214,95 @@ describe("Chat on an existing attached Thread", () => {
       expect(yield* world.regent.show(before.id)).toEqual(before);
       yield* wrapper.exited();
       yield* world.drain();
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("never replays a shared OpenCode turn after an undo, rename or reconnect", () =>
+    Effect.gen(function* () {
+      const { world, before, fake, root, ref, wrapper } = yield* attached("opencode");
+      const proc = fake.processes[0]!;
+      const final = "A separate final";
+      using db = new NodeSqlite.DatabaseSync(NodePath.join(root, "opencode.db"));
+      db.prepare("DELETE FROM session_message WHERE id = ?").run("b");
+      const opened = yield* Deferred.make<void>();
+      const finished = yield* Deferred.make<void>();
+      const renamed = yield* Deferred.make<void>();
+      const follow = world.subscribe("thread.chat", { threadId: before.id });
+      let view = emptyConversation;
+      const shown = () => conversationRows(view).map((r) => r.text);
+      const replayed: string[] = [];
+      let undone = false;
+      yield* follow.pipe(
+        Stream.runForEach((event) =>
+          Effect.gen(function* () {
+            view = receive(view, event);
+            if (undone) replayed.push(...shown());
+            if (event.type !== "native") return;
+            if (event.invalidated) yield* Deferred.succeed(renamed, undefined);
+            else if (view.recorded?.items.some((i) => i.text === final))
+              yield* Deferred.succeed(finished, undefined);
+            else yield* Deferred.succeed(opened, undefined);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(opened);
+      yield* proc.startTurnByHuman;
+      yield* proc.handled;
+      yield* world.drain();
+      const save = db.prepare("INSERT INTO session_message VALUES (?,?,?,?,?,?)");
+      for (const [i, id, text] of [
+        [2, "b", answer],
+        [3, "c", final],
+      ] as const) {
+        save.run(
+          id,
+          ref,
+          i,
+          Date.parse(timestamp),
+          "assistant",
+          JSON.stringify({
+            role: "assistant",
+            content: [{ type: "text", text }],
+          }),
+        );
+        yield* proc.activity({ kind: "text", nativeId: id + ":0", text });
+      }
+      yield* proc.result({ outcome: "completed", finalText: final, finalItemId: "c:0" });
+      yield* proc.handled;
+      yield* world.drain();
+      yield* Deferred.await(finished);
+      expect(shown()).toContain(answer);
+      expect(shown().filter((value) => value === final)).toHaveLength(1);
+      db.prepare("UPDATE session_v2 SET revert = ? WHERE id = ?").run(
+        JSON.stringify({ messageID: "a" }),
+        ref,
+      );
+      const refresh = yield* world.client
+        .subscribe(ThreadChat, {
+          threadId: before.id,
+          page: { session: view.native!.session },
+        })
+        .pipe(Stream.runCollect);
+      for (const event of refresh) view = receive(view, event);
+      expect(view.native?.invalidated).toBe(true);
+      expect(shown()).not.toContain(answer);
+      undone = true;
+      yield* world.verbs.human.rename({ thread: { ref: before.id }, name: "renamed" });
+      yield* world.drain();
+      yield* Deferred.await(renamed);
+      let fresh = emptyConversation;
+      const reopened: string[] = [];
+      for (const event of yield* follow.pipe(
+        Stream.takeUntil((ev) => ev.type === "native"),
+        Stream.runCollect,
+      )) {
+        fresh = receive(fresh, event);
+        reopened.push(...conversationRows(fresh).map((row) => row.text));
+      }
+      yield* wrapper.exited();
+      yield* world.drain();
+      expect({ replayed, reopened }).toEqual({ replayed: [], reopened: [] });
     }).pipe(Effect.scoped),
   );
 

@@ -248,6 +248,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
     const dropped = new Set<string>();
     let turnRefs: Array<string> = [];
     let finalText: string | undefined;
+    let finalItemId: string | undefined;
     let interruptRequested = false;
     let reportedModel: string | undefined;
     /** The model the session runs, without its variant: the one regent set, else the one it reports. */
@@ -451,6 +452,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
         type: "turn-ended",
         outcome,
         finalText,
+        ...(finalItemId ? { finalItemId } : {}),
         promptRefs: turnRefs,
         ...(detail === undefined ? {} : { detail }),
         ...(outcome === "failed"
@@ -535,6 +537,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
           startingTurn = false;
           turnRefs = [];
           finalText = undefined;
+          finalItemId = undefined;
           yield* Deferred.succeed(turnStarted, undefined);
           return yield* emit(
             byHuman ? { type: "turn-started", byHuman } : { type: "turn-started" },
@@ -587,6 +590,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
           const text = stringField(data, "text");
           if (text === undefined || text.trim().length === 0) return;
           finalText = text;
+          finalItemId = nativeId;
           return yield* emit({
             type: "activity",
             activity: { kind: "text", text, ...(nativeId === undefined ? {} : { nativeId }) },

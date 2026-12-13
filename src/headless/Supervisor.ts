@@ -726,7 +726,12 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
       });
     }
     const entry: Live = {
-      chat: turnActivity(thread.harness, spawned.sessionRef, generation),
+      chat: turnActivity(
+        thread.harness,
+        spawned.sessionRef,
+        generation,
+        harness.attach?.style === "shared",
+      ),
       threadId,
       generation,
       process: spawned,

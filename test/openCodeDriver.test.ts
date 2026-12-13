@@ -247,7 +247,10 @@ describe("the OpenCode driver", () => {
       yield* server.emitSession("session.text.delta", { ...part, ordinal: 1, delta: "two" });
       yield* server.emitSession("session.text.ended", { ...part, ordinal: 1, text: "two." });
       yield* server.endExecution("succeeded");
-      expect(yield* events.next("turn-ended")).toMatchObject({ finalText: "two." });
+      expect(yield* events.next("turn-ended")).toMatchObject({
+        finalText: "two.",
+        finalItemId: "message-1:1",
+      });
       yield* process.stop;
       expect(
         (yield* events.all).filter((e) => e.type === "text-delta" || e.type === "activity"),
