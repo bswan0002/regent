@@ -134,6 +134,32 @@ export const chatStream = (
           ),
           Effect.forkScoped,
         );
+        // A previous Codex answer can already have been withdrawn on disk.
+        // Hold just the completed blocks inherited by this subscription.
+        // New deltas, completions and tools don't wait for a transcript read.
+        const initial = yield* read;
+        const retained = new Set(
+          initial.thread.harness === "codex"
+            ? supervisor
+                .chatActivity(threadId)
+                ?.items.filter(
+                  (row) => row.kind === "assistant" && row.nativeId && row.status !== "streaming",
+                )
+                .map((row) => row.id)
+            : undefined,
+        );
+        const activityWindow = () => {
+          const turn = supervisor.chatActivity(threadId);
+          if (!turn || !retained.size) return turn;
+          return {
+            ...turn,
+            items: turn.items.map((row) =>
+              retained.has(row.id) && row.kind === "assistant"
+                ? { ...row, requiresNative: true }
+                : row,
+            ),
+          };
+        };
         const snapshot = (current: Snapshot): Stream.Stream<ChatEvent> => {
           const { session, recorded } = current;
           if (!dirty) {
@@ -141,7 +167,7 @@ export const chatStream = (
             Queue.offerUnsafe(requests, latest);
           }
           activity = false;
-          const turn = supervisor.chatActivity(threadId);
+          const turn = activityWindow();
           return Stream.fromIterable<ChatEvent>([
             recorded!,
             turn?.session === session
@@ -150,7 +176,7 @@ export const chatStream = (
           ]);
         };
 
-        const first = snapshot(yield* read);
+        const first = snapshot(initial);
         const later = Stream.fromQueue(changes).pipe(
           Stream.flatMap((): Stream.Stream<ChatEvent> => {
             if (dirty) {
@@ -160,7 +186,7 @@ export const chatStream = (
             const events: ChatEvent[] = [];
             if (activity) {
               activity = false;
-              const turn = supervisor.chatActivity(threadId);
+              const turn = activityWindow();
               if (turn && turn.session === latest?.session) events.push(turn);
             }
             if (ready) {

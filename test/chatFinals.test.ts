@@ -15,6 +15,72 @@ const open = (world: Effect.Success<ReturnType<typeof makeWorld>>, threadId: str
   );
 
 describe("Chat final identity over the socket", () => {
+  it.effect("never replays completed Codex commentary ahead of its visibility decision", () =>
+    Effect.gen(function* () {
+      const at = yield* Clock.currentTimeMillis;
+      const comment = "A superseded comment.";
+      let state: "ready" | "large" | "rollback" = "ready";
+      const world = yield* makeWorld({
+        projects: {
+          alpha: '[defaults]\nharness = "codex"\nmodel = "gpt-6-luna"\neffort = "low"\n',
+        },
+        definitions: (entries) =>
+          entries.map((d) => ({
+            ...d,
+            history: () =>
+              Effect.succeed(
+                state === "rollback"
+                  ? {
+                      items: [
+                        {
+                          id: "cut",
+                          at,
+                          kind: "notice" as const,
+                          text: "History before rollback unavailable",
+                        },
+                      ],
+                    }
+                  : state === "large"
+                    ? {
+                        items: [],
+                        warning: "Older history unavailable before a large transcript entry",
+                      }
+                    : {
+                        items: [
+                          {
+                            id: "x",
+                            at,
+                            kind: "notice" as const,
+                            text: "Assistant message unavailable",
+                          },
+                          { id: "y", at, kind: "assistant" as const, text },
+                        ],
+                      },
+              ),
+          })),
+      });
+      const { thread } = yield* world.verbs.human.create({ where: { project: "alpha" } });
+      const proc = yield* world.wake(world.codex, thread.id);
+      yield* proc.startTurn;
+      yield* proc.activity({ kind: "text", text: comment, nativeId: "x" });
+      yield* proc.activity({ kind: "text", text, nativeId: "y" });
+      yield* proc.result({ outcome: "completed", finalText: text, finalItemId: "y" });
+      yield* proc.handled;
+      yield* world.drain();
+      for (const next of ["ready", "large", "rollback"] as const) {
+        state = next;
+        let view = emptyConversation;
+        for (const event of yield* open(world, thread.id)) {
+          view = receive(view, event);
+          expect(conversationRows(view).map((row) => row.text)).not.toContain(comment);
+        }
+        expect(conversationRows(view).filter((row) => row.text === text)).toHaveLength(
+          state === "ready" ? 1 : 0,
+        );
+      }
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "withholds a restricted Codex answer on refresh and on every frame of a new visit",
     () =>

@@ -90,6 +90,7 @@ const entry = (row: RecordRow): ChatEntry => {
       at,
       text,
       ...identity,
+      ...(nativeId ? { requiresNative: true } : {}),
       ...(row.status === "completed" ? {} : { status: row.status! }),
     };
   }

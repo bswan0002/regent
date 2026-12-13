@@ -662,6 +662,54 @@ describe("final identity", () => {
     expect(conversationRows(stale)).toMatchObject([{ text: withheld.text }]);
   });
 
+  it("withdraws a keyless native alias without retained Driver activity", () => {
+    const copy = row("offset:123", 102, { text });
+    const older = row("offset:1", 1, { text });
+    const shown = viewOf(recorded([turn]), native([older, copy]));
+    expect(conversationRows(shown)).toMatchObject([older, { id: turn.id, aliases: [copy.id] }]);
+    const hidden = receive(shown, { ...ongoing, items: [{ ...withheld, id: block.id }] });
+    expect(conversationRows(hidden)).toMatchObject([older, { text: withheld.text }]);
+    const stale = receive(receive(hidden, native([older, copy])), { ...ongoing, items: [] });
+    expect(conversationRows(stale)).toMatchObject([older, { text: withheld.text }]);
+    const paged = viewOf(recorded([turn]), native([copy], "prev"));
+    const previous = receive(paged, native([withheld]), previousPage(paged));
+    expect(conversationRows(previous)).toMatchObject([{ text: withheld.text }]);
+    expect(JSON.stringify(previous)).not.toContain(text);
+  });
+
+  it("carries a withdrawal at a legacy offset back to its keyed final", () => {
+    const copy = row("event:12", 102, { text });
+    const shown = viewOf(recorded([turn]), native([copy]));
+    const hidden = receive(
+      shown,
+      native([row(copy.id, copy.at, { kind: "notice", text: withheld.text })]),
+    );
+    expect(conversationRows(hidden).map((item) => item.text)).toEqual([withheld.text]);
+    expect(JSON.stringify(hidden)).not.toContain(text);
+    expect(JSON.stringify(receive(receive(hidden, recorded([turn])), ongoing))).not.toContain(text);
+  });
+
+  it("keeps the Driver key when a full legacy block replaces a clipped live copy", () => {
+    const full = row("offset:123", 102, { text: text.repeat(6000) });
+    const clipped = { ...block, text: full.text.slice(0, 32768), clipped: true };
+    const shown = receive(viewOf(recorded([]), native([full])), { ...ongoing, items: [clipped] });
+    expect(conversationRows(shown).map((item) => item.id)).toEqual([full.id]);
+    const hidden = receive(shown, { ...ongoing, items: [{ ...withheld, id: block.id }] });
+    expect(conversationRows(hidden).map((item) => item.kind)).toEqual(["notice"]);
+    expect(JSON.stringify(hidden)).not.toContain(text);
+  });
+
+  it("keeps a visible keyless native answer on page one while its ledger key is unresolved", () => {
+    const copy = row("event:12", 102, { text });
+    const shown = viewOf(recorded([turn]), native([copy], "prev"));
+    expect(conversationRows(shown).map((row) => row.text)).toEqual([text]);
+    const replay = receive(shown, ongoing);
+    expect(conversationRows(replay).map((row) => row.text)).toEqual([text]);
+    expect(
+      conversationRows(receive(replay, native([withheld]), previousPage(replay))),
+    ).toMatchObject([{ text: withheld.text }]);
+  });
+
   it("does not flash a keyed final deferred to an earlier page when timestamps tie", () => {
     const first = receive(emptyConversation, recorded([turn]));
     const waiting = receive(first, ongoing);

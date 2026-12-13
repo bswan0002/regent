@@ -18,6 +18,8 @@ const Entry = Schema.Struct({
   /** Keys supplied by the harness for reconciling live and recorded activity. */
   toolId: Schema.optionalKey(Schema.String),
   nativeId: Schema.optionalKey(Schema.String),
+  /** A retained answer subject to a native display decision. Never replay it on its own. */
+  requiresNative: Schema.optionalKey(Schema.Boolean),
   turnId: Schema.optionalKey(Schema.String),
   startedAt: Schema.optionalKey(Schema.Number),
   /** Set only for a Message that could have appeared as bare native input. */

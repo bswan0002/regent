@@ -98,14 +98,22 @@ const withActivity = (native: readonly ChatEntry[], activity: readonly ChatEntry
           entry.kind === "assistant" &&
           (!row.clipped || row.text.length >= entry.text.length))
           ? row
-          : {
-              ...entry,
-              at: row.at,
-              id: row.id,
-              ...(row.nativeId ? { nativeId: row.nativeId } : {}),
-              ...(row.turnId ? { turnId: row.turnId } : {}),
-            };
-      captured.set(index, combine(current, entry));
+          : entry;
+      const nativeId = row.nativeId ?? entry.nativeId;
+      const turnId = row.turnId ?? entry.turnId;
+      captured.set(
+        index,
+        combine(
+          {
+            ...current,
+            at: row.at,
+            id: row.id,
+            ...(nativeId ? { nativeId } : {}),
+            ...(turnId ? { turnId } : {}),
+          },
+          entry,
+        ),
+      );
     }
   }
   return {
@@ -123,7 +131,21 @@ export const pairRows = (
   activity: readonly ChatEntry[],
 ) => {
   const { rows, live } = withActivity(native, activity);
-  const other: ConversationRow[] = [...rows, ...live];
+  const other: ConversationRow[] = [];
+  const notices = new Map<string, number>();
+  for (const row of [...rows, ...live]) {
+    // A keyed withdrawal can replace a keyless alias on another page.
+    // Keep one unavailable row with both anchors.
+    if (row.kind === "notice" && row.nativeId) {
+      const index = notices.get(row.nativeId);
+      if (index !== undefined) {
+        other[index] = combine(other[index]!, row);
+        continue;
+      }
+      notices.set(row.nativeId, other.length);
+    }
+    other.push(row);
+  }
   const byBody = new Map<string, number[]>();
   const byItem = new Map<string, number>();
   const key = (entry: ChatEntry) => {

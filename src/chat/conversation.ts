@@ -117,8 +117,8 @@ const respectWithdrawals = (view: Conversation, incoming: ChatEvent) => {
   const inspect = (page: ChatEvent | undefined) => {
     if (!page) return;
     for (const row of page.items) {
-      if (row.kind !== "notice" || !row.nativeId) continue;
-      notices.set(row.nativeId, row);
+      if (row.kind !== "notice" || (page.type === "recorded" && !row.nativeId)) continue;
+      if (row.nativeId) notices.set(row.nativeId, row);
       aliases.set(row.id, row);
     }
   };
@@ -132,36 +132,47 @@ const respectWithdrawals = (view: Conversation, incoming: ChatEvent) => {
     incoming,
   ]))
     inspect(page);
-  if (!notices.size) return { view, event: incoming };
+  if (!aliases.size) return { view, event: incoming };
   const identify = (windows: Windows) => {
     const { entries, other, linked } = pairRows(
       windows.recorded?.items ?? [],
       windows.native?.items ?? [],
       windows.live?.items ?? [],
     );
-    for (const row of other) {
-      const decision = row.nativeId && notices.get(row.nativeId);
-      if (!decision) continue;
-      aliases.set(row.id, decision);
-      for (const id of row.aliases ?? []) aliases.set(id, decision);
-    }
+    const mark = (row: ConversationRow, final?: ChatEntry) => {
+      // Either end of a one-to-one link may be the only one with an item
+      // id. A legacy decision can name only its previous file offset.
+      const key = row.nativeId ?? final?.nativeId;
+      const ids = [row.id, ...(row.aliases ?? [])];
+      if (final) ids.push(final.finalId ?? final.id);
+      const decision = (key && notices.get(key)) || ids.map((id) => aliases.get(id)).find(Boolean);
+      if (!decision) return;
+      const linkedNotice = key && !decision.nativeId ? { ...decision, nativeId: key } : decision;
+      if (key) notices.set(key, linkedNotice);
+      for (const id of ids) aliases.set(id, linkedNotice);
+    };
+    for (const row of other) if (row.aliases) mark(row);
     for (const item of entries) {
-      if (item.nativeId || (item.kind !== "assistant" && !item.finalId)) continue;
+      if (item.kind !== "assistant" && !item.finalId) continue;
       const i = linked.get(item.id);
-      if (i === undefined) continue;
-      const key = other[i]!.nativeId;
-      const decision = key && notices.get(key);
-      if (decision) aliases.set(item.finalId ?? item.id, decision);
+      if (i !== undefined) mark(other[i]!, item);
     }
   };
-  if (incoming.items.some((item) => item.kind === "notice" && item.nativeId)) {
+  if (incoming.items.some((item) => item.kind === "notice" && aliases.has(item.id))) {
     identify(view);
     if (view.until !== undefined) identify(view.latest);
   }
 
   const redact = <T extends ChatEvent>(page: T): T => {
-    const decision = (row: ChatEntry) =>
-      row.kind === "assistant" && (row.nativeId ? notices.get(row.nativeId) : aliases.get(row.id));
+    const decision = (row: ChatEntry) => {
+      if (row.kind === "assistant")
+        return row.nativeId ? notices.get(row.nativeId) : aliases.get(row.id);
+      if (row.kind === "notice" && !row.nativeId) {
+        const linked = aliases.get(row.id);
+        if (linked?.nativeId) return linked;
+      }
+      return undefined;
+    };
     if (!page.items.some(decision)) return page;
     return {
       ...page,
@@ -287,10 +298,31 @@ export const conversationRows = (view: Conversation): readonly ConversationRow[]
   const start = Math.max(records, transcript === Number.MAX_SAFE_INTEGER ? -1 : transcript);
   const end = view.until ?? Infinity;
   const items = view.recorded?.items ?? [];
+  const activity = view.live?.items ?? [];
+  const native = view.native?.items ?? [];
+  // Verify replayed blocks *before* merging. A native row with only a legacy
+  // offset remains readable on its own. A receipt also stands on its own.
+  const pending = new Set<string>();
+  const loaded = new Set(
+    native.filter((item) => item.kind === "assistant").map((item) => item.nativeId),
+  );
+  const partial = !view.native || view.native.before || view.native.warning;
+  for (const row of items)
+    if (
+      row.kind === "assistant" &&
+      row.nativeId &&
+      !loaded.has(row.nativeId) &&
+      (partial || row.requiresNative)
+    )
+      pending.add(row.nativeId);
+  for (const row of activity)
+    if (row.requiresNative && row.nativeId && !loaded.has(row.nativeId)) pending.add(row.nativeId);
+  const confirmed = (row: ChatEntry) =>
+    row.kind !== "assistant" || !row.nativeId || !pending.has(row.nativeId);
   const { entries, other, linked } = pairRows(
-    items,
-    view.native?.items ?? [],
-    view.live?.items ?? [],
+    pending.size ? items.filter(confirmed) : items,
+    native,
+    pending.size ? activity.filter(confirmed) : activity,
   );
   const recorded: ConversationRow[] = [];
   for (const item of entries) {
@@ -314,20 +346,9 @@ export const conversationRows = (view: Conversation): readonly ConversationRow[]
           };
     other[index] = combine(value, row);
   }
-  // The first recorded frame and the retained Driver block can both predate a
-  // Codex visibility decision. Wait only for those completed, keyed answers.
-  // A partial native page might have deferred the matching item to its cursor.
-  const pending = new Set<string>();
-  if (!view.native || view.native.before || view.native.warning) {
-    const loaded = new Set(view.native?.items.map((item) => item.nativeId));
-    for (const row of items)
-      if (row.kind === "assistant" && row.nativeId && !loaded.has(row.nativeId))
-        pending.add(row.nativeId);
-  }
   return [...recorded.reverse(), ...other]
     .filter(
       (row) =>
-        !(row.kind === "assistant" && row.nativeId && pending.has(row.nativeId)) &&
         (row.at >= start || row.status === "streaming" || row.status === "running") &&
         row.at <= end,
     )
