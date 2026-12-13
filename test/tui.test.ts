@@ -25,6 +25,7 @@ import type { FakeLayout } from "./fakeLayout.ts";
 import { layoutNamesIn } from "../src/attach/Layout.ts";
 import { field, piTurn, setupCreate, single, createdThread } from "./createFixture.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
+import { socketProxy } from "./socketProxy.ts";
 import { makeWorld } from "./world.ts";
 
 const KEYS = { down: "\u001B[B", up: "\u001B[A", left: "\u001B[D", right: "\u001B[C", enter: "\r" };
@@ -1799,6 +1800,53 @@ describe("built-in Chat", () => {
       expect(world.pi.prompts).toEqual([]);
       expect(tui.text()).toContain("prefix");
     }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "recovers a turn completed across a lost Chat socket exactly once and keeps the draft",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "worker" }),
+        );
+        const proc = yield* world.wake(world.pi, thread.id, "Start");
+        yield* proc.startTurn;
+        yield* proc.delta("part", "Report");
+        yield* proc.handled;
+        yield* world.drain();
+        const proxy = yield* socketProxy(world.socketPath);
+        const source = makeChatSource({
+          configDir: world.configDir,
+          current: () => world.client,
+          connect: connect(proxy.path),
+          speaker: { kind: "human" },
+        });
+        const tui = yield* renderTui(world, { chat: source });
+        yield* tui.renders("the worker", () => !!tui.row("worker"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the initial draft response", () => tui.text().includes("Report"));
+        yield* tui.press("Hold my draft");
+        yield* tui.renders("the unsent draft", () => tui.text().includes("Hold my draft"));
+        proxy.cutAtNext({ forward: false });
+        yield* proc.delta("part", " finished");
+        yield* proc.handled;
+        yield* world.drain();
+        yield* tui.renders("the disconnected view", () => tui.text().includes("Disconnected"));
+        yield* proc.activity({ kind: "text", text: "Report finished", textId: "part" });
+        yield* proc.endTurn("completed", "Report finished");
+        yield* proc.handled;
+        yield* world.drain();
+        proxy.release();
+        yield* tui.renders(
+          "the recovered final",
+          () => tui.text().includes("Report finished") && !tui.text().includes("Disconnected"),
+        );
+        expect(tui.text().match(/Report/g)).toHaveLength(1);
+        expect(tui.text()).toContain("Hold my draft");
+        expect(world.pi.processes).toHaveLength(1);
+        expect(proc.prompts).toHaveLength(1);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("acts on the new selection and keeps a paste delivered with the opening key", () =>
