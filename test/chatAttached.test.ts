@@ -339,22 +339,25 @@ describe("Chat on an existing attached Thread", () => {
       yield* world.drain();
 
       const { cwd } = yield* world.regent.show(thread.id);
+      // Each prompt, when pi created it, and when pi saved it.
       const prompts = [
-        ["earlier", typed - 10],
-        ["opening", typed + 40],
-        ["queued", typed + 900],
-        ["automatic", extension + 40],
+        ["earlier", typed - 20, typed - 10],
+        ["opening", typed - 5, typed + 40],
+        ["queued", typed + 100, typed + 900],
+        // Waited through one turn and was read in the next.
+        ["held", typed - 30_000, typed + 950],
+        ["automatic", extension - 5, extension + 40],
       ] as const;
       NodeFS.writeFileSync(
         file,
         [
           { type: "session", version: 3, id: "s", cwd },
-          ...prompts.map(([id, at], i) => ({
+          ...prompts.map(([id, created, at], i) => ({
             type: "message",
             id,
             parentId: prompts[i - 1]?.[0] ?? null,
             timestamp: DateTime.formatIso(DateTime.makeUnsafe(at)),
-            message: { role: "user", content: id },
+            message: { role: "user", content: id, timestamp: created },
           })),
         ]
           .map((row) => JSON.stringify(row) + "\n")
@@ -369,6 +372,7 @@ describe("Chat on an existing attached Thread", () => {
         ["earlier", undefined],
         ["opening", "human"],
         ["queued", undefined],
+        ["held", undefined],
         ["automatic", undefined],
       ]);
     }).pipe(Effect.scoped),

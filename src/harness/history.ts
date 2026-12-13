@@ -11,8 +11,11 @@ export interface NativeHistoryItem {
   readonly text: string;
   /** Set on a prompt only where the harness recorded that a person sent it. */
   readonly author?: "human";
-  /** The harness saves no sender, so the Turn ledger may name one. */
-  readonly senderUnsaved?: true;
+  /**
+   * For a prompt saved without its sender: the turn it opened, if any, started between these
+   * times, so the Turn ledger can say whether a person did.
+   */
+  readonly openedTurnBetween?: readonly [from: number, to: number];
   readonly turnId?: string;
   readonly toolId?: string;
   readonly clipped?: boolean;
