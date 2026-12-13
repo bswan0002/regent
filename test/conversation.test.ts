@@ -98,6 +98,16 @@ describe("a Chat conversation", () => {
     }
   });
 
+  it("only joins the named final when a previous session replied with the same text", () => {
+    const text = "Done.";
+    const final = row("turn:old", 3, { text });
+    const reply = row("reply:old", 3, { kind: "reply", text, finalId: final.id });
+    const current = row("current", 3, { kind: "assistant", text });
+    const other = row("turn:other", 3, { text });
+    const view = viewOf(recorded([other, final, reply]), native([current]));
+    expect(conversationRows(view)).toEqual([other, { ...reply, aliases: [final.id] }, current]);
+  });
+
   it("does not collapse a pending Message, a historical final or another equal attached prompt", () => {
     const recordedRows = [
       row("pending", 1, { kind: "message", text: "run", author: "human" }),

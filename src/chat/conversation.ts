@@ -220,9 +220,9 @@ export const toLatest = (view: Conversation): Conversation =>
 /** Alternate keys let a reading anchor follow a streamed row onto the transcript. */
 export type ConversationRow = ChatEntry & { readonly aliases?: readonly string[] };
 
-const combine = (primary: ChatEntry, other: ConversationRow): ConversationRow => ({
+const combine = (primary: ConversationRow, other: ConversationRow): ConversationRow => ({
   ...primary,
-  aliases: [other.id, ...(other.aliases ?? [])],
+  aliases: [...(primary.aliases ?? []), other.id, ...(other.aliases ?? [])],
 });
 
 const truncated = "\n[… truncated]";
@@ -351,9 +351,17 @@ export const conversationRows = (view: Conversation): readonly ConversationRow[]
     }
   }
   const recorded: ConversationRow[] = [];
-  for (const entry of (view.recorded?.items ?? []).toReversed()) {
+  // Keep the Reply's Inbox id and receipt, plus the recorded turn's reading
+  // anchor. Either half can be the last visible item at a page boundary.
+  const items = view.recorded?.items ?? [];
+  const replied = new Set<string>();
+  for (const item of items) if (item.finalId) replied.add(item.finalId);
+  for (const item of items.toReversed()) {
+    if (replied.has(item.id)) continue;
+    const entry = item.finalId ? { ...item, aliases: [item.finalId] } : item;
+    const final = entry.kind === "assistant" || entry.finalId !== undefined;
     const candidates = byBody.get(key(entry));
-    const match = entry.kind === "assistant" ? sameFinal : sameDelivery;
+    const match = final ? sameFinal : sameDelivery;
     const at = candidates?.findLastIndex((i) => match(entry, other[i]!)) ?? -1;
     if (!candidates || at < 0) {
       recorded.push(entry);
@@ -363,15 +371,14 @@ export const conversationRows = (view: Conversation): readonly ConversationRow[]
     const row = other[index]!;
     const body =
       entry.clipped && (!row.clipped || row.text.length > entry.text.length) ? row : entry;
-    const value =
-      entry.kind === "assistant"
-        ? {
-            ...entry,
-            at: row.at < start ? entry.at : row.at,
-            text: body.text,
-            clipped: body.clipped ?? false,
-          }
-        : entry;
+    const value = final
+      ? {
+          ...entry,
+          at: row.at < start ? entry.at : row.at,
+          text: body.text,
+          clipped: body.clipped ?? false,
+        }
+      : entry;
     other[index] = combine(value, row);
   }
   return [...recorded.reverse(), ...other]

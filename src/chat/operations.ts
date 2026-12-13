@@ -13,6 +13,8 @@ const Entry = Schema.Struct({
   status: Schema.optionalKey(Schema.String),
   /** Only a Message to the user can be marked read. */
   unread: Schema.optionalKey(Schema.String),
+  /** The recorded final whose implicit Reply reached the user's Inbox. */
+  finalId: Schema.optionalKey(Schema.String),
   /** Keys supplied by the harness for reconciling live and recorded activity. */
   toolId: Schema.optionalKey(Schema.String),
   nativeId: Schema.optionalKey(Schema.String),

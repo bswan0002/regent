@@ -577,7 +577,13 @@ describe("52_chat_history", () => {
           yield* turn("codex", "private-failed", "failed");
           yield* sql`
             INSERT INTO human_messages (message_id, sender_thread_id, body, created_at)
-            VALUES ('readable', 'codex', 'Real Message', 123)
+            VALUES ('readable', 'codex', 'Real Message', 123),
+              ('reply:request-a', 'codex', 'Delivered Reply', 123)
+          `;
+          yield* sql`
+            INSERT INTO requests (
+              request_id, kind, requester, responder, task, state, reply_turn_id, created_at
+            ) VALUES ('request-a', 'create', 'human', 'codex', 'Work', 'replied', 'private-old', 123)
           `;
           yield* turn("mixed", "pre-swap");
           yield* swap("mixed", "codex");
@@ -598,7 +604,13 @@ describe("52_chat_history", () => {
             });
           expect((yield* page("pi")).map((row) => row.text)).toEqual(["ordinary"]);
           const codex = yield* page("codex");
-          expect(codex.map((row) => row.text)).toEqual(["", "checked-new", "Real Message"]);
+          expect(codex.map((row) => row.text)).toEqual([
+            "",
+            "checked-new",
+            "Real Message",
+            "Delivered Reply",
+          ]);
+          expect(codex.at(-1)).not.toHaveProperty("finalId");
           expect(codex[0]).toMatchObject({ kind: "notice", status: "failed" });
           expect((yield* page("mixed")).map((row) => row.text)).toEqual(["pre-swap", "post-swap"]);
           expect((yield* page("returned")).map((row) => row.text)).toEqual(["visible"]);

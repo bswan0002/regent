@@ -1,10 +1,17 @@
 /** Chat over the same socket and projections as the TUI, on a synthetic pi session. */
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type { ChatEvent, PageRequest } from "../src/chat/operations.ts";
+import {
+  conversationRows,
+  emptyConversation,
+  previousPage,
+  receive,
+} from "../src/chat/conversation.ts";
 import { turnActivity } from "../src/chat/activity.ts";
 import type { NativeHistoryReader } from "../src/harness/history.ts";
 import { tool } from "../src/harness/historyPage.ts";
@@ -70,6 +77,7 @@ describe("Chat on a Thread", () => {
         const item = reply.items.find((row) => row.kind === "reply");
         expect(item?.text).toContain("Last result.");
         expect(item?.unread).toBe("batch:" + batch.batchId);
+        expect(item).not.toHaveProperty("finalId");
         yield* next;
         yield* next;
         yield* world.dispatch("human.inbox.read", { messageIds: [item!.unread!] });
@@ -79,6 +87,69 @@ describe("Chat on a Thread", () => {
         const changed = read.items.find((row) => row.id === item!.id);
         expect(changed).toBeDefined();
         expect(changed).not.toHaveProperty("unread");
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps one implicit Reply and its receipt across the final, live activity and native history on different pages",
+    () =>
+      Effect.gen(function* () {
+        const text = "All checks passed.";
+        const at = yield* Clock.currentTimeMillis;
+        const world = yield* setup(() =>
+          Effect.succeed({ items: [{ id: "saved", kind: "assistant", text, at }] }),
+        );
+        const { thread, requestId } = yield* world.verbs.human.create({
+          where: { project: "alpha" },
+          task: "Run checks.",
+        });
+        yield* world.drain();
+        const proc = yield* world.processOf(world.pi, thread.id);
+        yield* proc.startTurn;
+        yield* proc.handled;
+        yield* world.drain();
+        const link = yield* world.linkOf(proc);
+        // Fill the first page with outgoing correspondence, splitting the
+        // Reply from its turn. A separate Message with identical prose stays.
+        for (let i = 0; i < 39; i++)
+          yield* link.send({ to: "human", body: i ? "Note " + i : text });
+        yield* proc.activity({ kind: "text", nativeId: "saved", text });
+        yield* proc.endTurn("completed", text);
+        yield* proc.handled;
+        yield* world.drain();
+        const open = world.subscribe("thread.chat", { threadId: thread.id }).pipe(
+          Stream.takeUntil((event) => event.type === "native"),
+          Stream.runCollect,
+        );
+        const snapshot = yield* open;
+        let view = emptyConversation;
+        for (const event of snapshot) view = receive(view, event);
+        expect(view.recorded!.items.every((entry) => entry.kind === "reply")).toBe(true);
+        const messageId = "reply:" + requestId;
+        const id = "reply:" + messageId;
+        const displayed = () => conversationRows(view).filter((entry) => entry.text.includes(text));
+        expect(displayed()).toMatchObject([
+          { kind: "reply", text },
+          { id, text, unread: messageId },
+        ]);
+        const page = previousPage(view)!;
+        const earlier = yield* world
+          .subscribe("thread.chat", { threadId: thread.id, page })
+          .pipe(Stream.runCollect);
+        for (const event of earlier) view = receive(view, event, page);
+        const turn = view.recorded!.items.find((entry) => entry.kind === "assistant")!;
+        const aliases = [turn.id, view.native!.items[0]!.id, view.live!.items[0]!.id];
+        expect(displayed()).toMatchObject([
+          { kind: "reply", text },
+          { id, text, unread: messageId, aliases: expect.arrayContaining(aliases) },
+        ]);
+        yield* world.dispatch("human.inbox.read", { messageIds: [messageId] });
+        yield* world.drain();
+        for (const event of yield* open) view = receive(view, event);
+        expect(displayed()).toHaveLength(2);
+        expect(displayed()[0]?.unread).toBeDefined();
+        expect(displayed()[1]?.id).toBe(id);
+        expect(displayed()[1]?.unread).toBeUndefined();
       }).pipe(Effect.scoped),
   );
 

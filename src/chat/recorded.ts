@@ -34,10 +34,13 @@ interface RecordRow extends Position {
   readonly paired_at: number | null;
   readonly prompt_id: string | null;
   readonly question: string | null;
+  readonly reply_turn_id: string | null;
+  readonly reply_text: string | null;
+  readonly reply_started_at: number | null;
 }
 
 const entry = (row: RecordRow): ChatEntry => {
-  const body = row.body ?? "";
+  const body = row.reply_text ?? row.body ?? "";
   const text =
     body.length <= ITEM_CHARS
       ? body
@@ -88,6 +91,8 @@ const entry = (row: RecordRow): ChatEntry => {
     at,
     text,
     ...(row.unread ? { unread: row.id } : {}),
+    ...(row.reply_turn_id === null ? {} : { finalId: "turn:" + row.reply_turn_id }),
+    ...(row.reply_started_at === null ? {} : { startedAt: row.reply_started_at }),
   };
 };
 
@@ -140,10 +145,20 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       ORDER BY at DESC, source DESC, row DESC LIMIT ${PAGE_ROWS + 1}
     )
     SELECT r.*, t.name, t.project, m.requested_mode,
+      final.turn_id AS reply_turn_id,
+      substr(final.final_text, 1, ${ITEM_CHARS + 1}) AS reply_text,
+      CASE WHEN final.session_ref IS ${thread.session_ref} THEN final.started_at END AS reply_started_at,
       CASE WHEN length(q.task)>4096 THEN substr(q.task,1,4096) || '…' ELSE q.task END AS question
     FROM recent r LEFT JOIN threads t ON t.thread_id = r.sender
     LEFT JOIN messages m ON r.source=0 AND m.rowid=r.row
     LEFT JOIN requests q ON q.request_id=r.question_id AND q.kind='question' AND q.requester=${id}
+    -- Only the single Request's own Inbox item names its implicit Reply. Look up the
+    -- verified turn by key even if it lands on the next page. Never parse Message text.
+    LEFT JOIN requests reply ON r.source=2 AND substr(r.id,1,6)='reply:'
+      AND reply.request_id=substr(r.id,7) AND reply.responder=${id}
+      AND reply.kind='create' AND reply.state='replied' AND reply.batch_id IS NULL
+    LEFT JOIN turns final ON final.turn_id=reply.reply_turn_id AND final.thread_id=${id}
+      AND final.status='completed' AND final.unverified_final=0 AND final.final_text IS NOT NULL
     ORDER BY r.at DESC, r.source DESC, r.row DESC
   `;
   const items: ChatEntry[] = [];
