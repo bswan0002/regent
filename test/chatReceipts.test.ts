@@ -7,6 +7,7 @@ import { ChatReceipts, type ChatEvent, type Receipt } from "../src/chat/operatio
 import { conversationRows, toLatest } from "../src/chat/conversation.ts";
 import { useHistory } from "../src/tui/chatHistory.ts";
 import { makeChatSource, type ChatSource } from "../src/tui/chatSource.ts";
+import { piTurn, setupCreate } from "./createFixture.ts";
 import { connect } from "./harness.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { thread } from "./tuiSample.ts";
@@ -51,6 +52,46 @@ const mount = (source: ChatSource, id: string) =>
   });
 
 describe("Receipts outside the current Chat tail", () => {
+  it.effect("reflects a parent releasing a busy child's held Message without a child event", () =>
+    Effect.gen(function* () {
+      const { world, regent } = yield* setupCreate({ config: "wake_budget = 1\n" });
+      const { thread: lead } = yield* world.verbs.human.create({
+        where: { project: "alpha" },
+        name: "lead",
+      });
+      const parent = yield* world.wake(world.pi, lead.id);
+      const link = yield* world.linkOf(parent);
+      yield* link.create({ task: "Work.", name: "kid" });
+      yield* piTurn(parent, "Waiting.");
+      const kid = yield* regent.show("kid");
+      const proc = yield* world.processOf(world.pi, kid.id);
+      yield* piTurn(proc, "Half.", "interrupted");
+      expect((yield* link.send({ to: "kid", body: "Also this." })).text).toMatch(/^Held:/);
+      yield* proc.startTurn;
+      yield* proc.handled;
+      yield* world.drain();
+      const history = yield* mount(
+        makeChatSource({
+          configDir: world.configDir,
+          current: () => world.client,
+          connect: connect(world.socketPath),
+          speaker: { kind: "human" },
+        }),
+        kid.id,
+      );
+      const status = () =>
+        history().view.recorded?.items.find((row) => row.text === "Also this.")?.status;
+      expect(status()).toBe("held");
+      yield* world.verbs.human.send({ to: { ref: lead.id }, body: "Carry on." });
+      yield* world.drain();
+      expect((yield* regent.show(kid.id)).recentMessages[0]?.status).toBe("pending");
+      yield* waitOutsideDaemon(
+        "Ink renders the release committed on the parent",
+        () => status() === "pending",
+      );
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("bounds the socket lookup to the named Thread, without reading an Inbox item", () =>
     Effect.gen(function* () {
       const { world, id, proc, source } = yield* working;

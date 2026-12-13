@@ -10,6 +10,7 @@ import * as Stream from "effect/Stream";
 import { HumanMessageReceived, HumanMessagesRead } from "../attention/AttentionModule.ts";
 import { isEvent } from "../engine/Event.ts";
 import { CommandRejected, type EngineHandle, stream } from "../engine/Module.ts";
+import { WakeReset } from "../headless/wakeBudget.ts";
 import { threadEnv } from "../headless/launchEnv.ts";
 import type { Supervisor } from "../headless/Supervisor.ts";
 import { type RoleSource, threadLaunchSettings } from "../roles/Roles.ts";
@@ -117,9 +118,11 @@ export const chatStream = (
         yield* committed.pipe(
           Stream.runForEach((event) =>
             Effect.sync(() => {
-              // A batch Reply belongs to the first responder but can commit on another.
+              // A budget reset can release descendants. A batch Reply can commit
+              // on a different responder. Neither needs a second local event.
               if (
                 event.threadId === threadId ||
+                (isEvent(WakeReset, event) && event.payload.threadIds.includes(threadId)) ||
                 (isEvent(HumanMessageReceived, event) &&
                   event.payload.senderThreadId === threadId) ||
                 (isEvent(HumanMessagesRead, event) &&
