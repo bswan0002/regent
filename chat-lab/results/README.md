@@ -36,6 +36,31 @@ The PTY clock starts before fork. Each action starts just before input or a resi
 
 The [demo](../demo/README.md) uses a real socket, four simulated Drivers, Regent Messages and finals, and a pi JSONL file. Each trial starts a fresh UI and a fresh fixture. Fixture creation is outside the timing. The timer for a warm open starts at Enter in an already displayed Fleet. Separate checks identify an editable shell, the Regent reply and the native route. Tests include seven keys under streaming, a two-line bracketed paste, four scrolls, two resizes and returning to the Inbox. CPU and peak memory cover the UI child. The production and miniature workloads are different.
 
+All 30 trials on [the production checkout](https://github.com/bswan0002/regent/commit/2e032b997d1330f4aa83a062ddb68e77f30e37b7) passed every screen check. The two history sizes alternated first position over 15 rounds. [Raw measurements](production.json) include paste, send acknowledgement, tool, stream, jump to latest, Inbox switching and byte counts. The demo intentionally delays tools and tokens. Both recent history markers appeared in the same chunk in these runs. A slower native reader can finish later.
+
+| Action                             | Samples per size |  10,000 records | 100,000 records |
+| ---------------------------------- | ---------------: | --------------: | --------------: |
+| Cold process to populated Fleet    |               15 |   490.0 / 496.2 |   488.3 / 493.9 |
+| Enter to editable Chat             |               15 |     15.8 / 19.7 |     15.7 / 17.1 |
+| Enter to Regent and native history |               15 |     43.6 / 48.7 |     43.9 / 59.0 |
+| Keystroke while streaming          |              105 |     22.5 / 32.9 |     23.4 / 32.4 |
+| Page Up                            |               60 |     13.9 / 35.0 |     15.5 / 30.6 |
+| Resize                             |               30 |     26.8 / 55.1 |     28.0 / 47.7 |
+| Escape to Fleet                    |               30 |     43.0 / 62.2 |     42.2 / 59.8 |
+| Reopen with draft and history      |               15 |     43.9 / 57.6 |     39.1 / 61.2 |
+| Inbox to approval details          |               15 |     49.8 / 58.6 |     51.5 / 58.8 |
+| Escape to selected Inbox row       |               15 |     43.4 / 46.3 |     42.0 / 45.4 |
+| CPU ms per UI process              |               15 | 1978.1 / 2061.0 | 1999.3 / 2030.3 |
+| Peak MiB per UI process            |               15 |   232.5 / 237.8 |   231.9 / 238.2 |
+
+### Reading and sustained use
+
+[Deep reading](deepread.json) on `2e032b99` held the first ten visible transcript lines through tool completion, the final answer and a 100×60 → 42×24 → 100×60 resize. Over another 112 Page Ups we saw 453 distinct route replies in order without a missing route, crossing the retained history window and a compaction. Ctrl+L returned to the new final. The two-line Japanese and Latin draft survived the entire visit, Escape and reopening.
+
+[Thirty minutes](soak.json) on development revision `673e5a2c` exercised sixty scripted turns against a 100,000-entry pi file. Each turn included typing during a stream, wheel and Page Up, 42×22 → 114×31 → 42×22 and jumping back to the latest answer. Every fifth turn included Escape and reopening. The checks counted 60 replies, 60 successful edits and resize cycles, twelve restored drafts and a clean exit. The UI child peaked at 237.5 MiB and used 68.4 seconds of CPU over 1,800 seconds including idle waits. Memory rose from 180 MiB after the first turn to 233 MiB after the last. These samples cannot rule out growth over a longer session.
+
+The socket regression in `test/tui.test.ts` cuts a synthetic Chat connection during a text delta, completes the turn during the outage and checks the recovered view for one answer and an intact draft. The Driver receives no extra prompt.
+
 ## Screens and interaction
 
 The PNGs are rendered from PTY cells with a fixed palette. The [narrow draft](screens/03-paste.png) and [caret after Left](screens/04-left.png) cover a multiline paste with Japanese text. Compare [reading](screens/06-scroll.png) with [wide](screens/07-resize.png), then [streaming](screens/10-stream.png), [narrow again](screens/12-resize.png), [completion](screens/13-settle.png), [back](screens/14-back.png) and [reopen](screens/15-reopen.png). A second sequence shows [Inbox](screens/17-inbox.png), [approval](screens/18-approval.png), [confirmation](screens/19-choice.png), [Question](screens/22-question.png), [answer](screens/24-respond.png) and [the remaining Message](screens/26-message.png).
@@ -62,6 +87,8 @@ python3 chat-lab/measure/productbench.py "$product" 15 > "$out/product.jsonl"
 node chat-lab/measure/productbench.mjs "$out/product.jsonl"
 python3 chat-lab/measure/product.py "$product" > "$out/screens.jsonl"
 node chat-lab/measure/screens.mjs "$out/screens.jsonl" "$out/png"
+python3 chat-lab/measure/deepread.py "$product" > "$out/deep.json"
+node chat-lab/measure/deepread.mjs "$out/deep.json"
 python3 chat-lab/measure/soak.py "$product" 60 30 > "$out/soak.jsonl"
 node chat-lab/measure/soak.mjs "$out/soak.jsonl"
 python3 chat-lab/measure/rex_scratch.py "$product" "$out/rex"

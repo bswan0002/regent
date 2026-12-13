@@ -1,0 +1,494 @@
+{
+  "checkpoints": [
+    {
+      "event": "checkpoint",
+      "turn": 1,
+      "seconds": 30.01,
+      "uiMiB": 180.11,
+      "fixtureMiB": 194.09,
+      "sent": 1
+    },
+    {
+      "event": "checkpoint",
+      "turn": 2,
+      "seconds": 60.01,
+      "uiMiB": 195.64,
+      "fixtureMiB": 211.58,
+      "sent": 2
+    },
+    {
+      "event": "checkpoint",
+      "turn": 3,
+      "seconds": 90.02,
+      "uiMiB": 193.98,
+      "fixtureMiB": 214.31,
+      "sent": 3
+    },
+    {
+      "event": "checkpoint",
+      "turn": 4,
+      "seconds": 120.02,
+      "uiMiB": 197.25,
+      "fixtureMiB": 219.27,
+      "sent": 4
+    },
+    {
+      "event": "checkpoint",
+      "turn": 5,
+      "seconds": 150.02,
+      "uiMiB": 198.05,
+      "fixtureMiB": 222.78,
+      "sent": 5
+    },
+    {
+      "event": "checkpoint",
+      "turn": 6,
+      "seconds": 180.02,
+      "uiMiB": 204.11,
+      "fixtureMiB": 226.05,
+      "sent": 6
+    },
+    {
+      "event": "checkpoint",
+      "turn": 7,
+      "seconds": 210.02,
+      "uiMiB": 204.7,
+      "fixtureMiB": 228.56,
+      "sent": 7
+    },
+    {
+      "event": "checkpoint",
+      "turn": 8,
+      "seconds": 240.02,
+      "uiMiB": 205.09,
+      "fixtureMiB": 229.14,
+      "sent": 8
+    },
+    {
+      "event": "checkpoint",
+      "turn": 9,
+      "seconds": 270.02,
+      "uiMiB": 205.14,
+      "fixtureMiB": 225.98,
+      "sent": 9
+    },
+    {
+      "event": "checkpoint",
+      "turn": 10,
+      "seconds": 300.01,
+      "uiMiB": 206.11,
+      "fixtureMiB": 226.67,
+      "sent": 10
+    },
+    {
+      "event": "checkpoint",
+      "turn": 11,
+      "seconds": 330.02,
+      "uiMiB": 207.78,
+      "fixtureMiB": 227.25,
+      "sent": 11
+    },
+    {
+      "event": "checkpoint",
+      "turn": 12,
+      "seconds": 360.02,
+      "uiMiB": 208.25,
+      "fixtureMiB": 227.42,
+      "sent": 12
+    },
+    {
+      "event": "checkpoint",
+      "turn": 13,
+      "seconds": 390.01,
+      "uiMiB": 213.44,
+      "fixtureMiB": 228.34,
+      "sent": 13
+    },
+    {
+      "event": "checkpoint",
+      "turn": 14,
+      "seconds": 420.01,
+      "uiMiB": 213.64,
+      "fixtureMiB": 231.69,
+      "sent": 14
+    },
+    {
+      "event": "checkpoint",
+      "turn": 15,
+      "seconds": 450.02,
+      "uiMiB": 213.67,
+      "fixtureMiB": 232.47,
+      "sent": 15
+    },
+    {
+      "event": "checkpoint",
+      "turn": 16,
+      "seconds": 480.01,
+      "uiMiB": 214,
+      "fixtureMiB": 232.61,
+      "sent": 16
+    },
+    {
+      "event": "checkpoint",
+      "turn": 17,
+      "seconds": 510.01,
+      "uiMiB": 214.62,
+      "fixtureMiB": 232.72,
+      "sent": 17
+    },
+    {
+      "event": "checkpoint",
+      "turn": 18,
+      "seconds": 540.01,
+      "uiMiB": 216.52,
+      "fixtureMiB": 235.22,
+      "sent": 18
+    },
+    {
+      "event": "checkpoint",
+      "turn": 19,
+      "seconds": 570.02,
+      "uiMiB": 216.55,
+      "fixtureMiB": 236.2,
+      "sent": 19
+    },
+    {
+      "event": "checkpoint",
+      "turn": 20,
+      "seconds": 600.02,
+      "uiMiB": 216.67,
+      "fixtureMiB": 236.62,
+      "sent": 20
+    },
+    {
+      "event": "checkpoint",
+      "turn": 21,
+      "seconds": 630,
+      "uiMiB": 217.02,
+      "fixtureMiB": 236.73,
+      "sent": 21
+    },
+    {
+      "event": "checkpoint",
+      "turn": 22,
+      "seconds": 660.02,
+      "uiMiB": 217.36,
+      "fixtureMiB": 236.78,
+      "sent": 22
+    },
+    {
+      "event": "checkpoint",
+      "turn": 23,
+      "seconds": 690.02,
+      "uiMiB": 223.66,
+      "fixtureMiB": 237.52,
+      "sent": 23
+    },
+    {
+      "event": "checkpoint",
+      "turn": 24,
+      "seconds": 720.02,
+      "uiMiB": 223.86,
+      "fixtureMiB": 237.64,
+      "sent": 24
+    },
+    {
+      "event": "checkpoint",
+      "turn": 25,
+      "seconds": 750.01,
+      "uiMiB": 223.95,
+      "fixtureMiB": 237.77,
+      "sent": 25
+    },
+    {
+      "event": "checkpoint",
+      "turn": 26,
+      "seconds": 780.02,
+      "uiMiB": 224.05,
+      "fixtureMiB": 237.83,
+      "sent": 26
+    },
+    {
+      "event": "checkpoint",
+      "turn": 27,
+      "seconds": 810.02,
+      "uiMiB": 224.06,
+      "fixtureMiB": 238.44,
+      "sent": 27
+    },
+    {
+      "event": "checkpoint",
+      "turn": 28,
+      "seconds": 840.02,
+      "uiMiB": 224.52,
+      "fixtureMiB": 238.72,
+      "sent": 28
+    },
+    {
+      "event": "checkpoint",
+      "turn": 29,
+      "seconds": 870.02,
+      "uiMiB": 224.86,
+      "fixtureMiB": 238.77,
+      "sent": 29
+    },
+    {
+      "event": "checkpoint",
+      "turn": 30,
+      "seconds": 900,
+      "uiMiB": 225.69,
+      "fixtureMiB": 238.98,
+      "sent": 30
+    },
+    {
+      "event": "checkpoint",
+      "turn": 31,
+      "seconds": 930.01,
+      "uiMiB": 225.69,
+      "fixtureMiB": 239.09,
+      "sent": 31
+    },
+    {
+      "event": "checkpoint",
+      "turn": 32,
+      "seconds": 960.02,
+      "uiMiB": 225.78,
+      "fixtureMiB": 239.14,
+      "sent": 32
+    },
+    {
+      "event": "checkpoint",
+      "turn": 33,
+      "seconds": 990.02,
+      "uiMiB": 225.78,
+      "fixtureMiB": 239.14,
+      "sent": 33
+    },
+    {
+      "event": "checkpoint",
+      "turn": 34,
+      "seconds": 1020.02,
+      "uiMiB": 225.78,
+      "fixtureMiB": 239.2,
+      "sent": 34
+    },
+    {
+      "event": "checkpoint",
+      "turn": 35,
+      "seconds": 1050.01,
+      "uiMiB": 225.78,
+      "fixtureMiB": 239.31,
+      "sent": 35
+    },
+    {
+      "event": "checkpoint",
+      "turn": 36,
+      "seconds": 1080,
+      "uiMiB": 226.73,
+      "fixtureMiB": 240.25,
+      "sent": 36
+    },
+    {
+      "event": "checkpoint",
+      "turn": 37,
+      "seconds": 1110.01,
+      "uiMiB": 227.31,
+      "fixtureMiB": 240.25,
+      "sent": 37
+    },
+    {
+      "event": "checkpoint",
+      "turn": 38,
+      "seconds": 1140.01,
+      "uiMiB": 227.31,
+      "fixtureMiB": 240.28,
+      "sent": 38
+    },
+    {
+      "event": "checkpoint",
+      "turn": 39,
+      "seconds": 1170.02,
+      "uiMiB": 227.31,
+      "fixtureMiB": 240.38,
+      "sent": 39
+    },
+    {
+      "event": "checkpoint",
+      "turn": 40,
+      "seconds": 1200.01,
+      "uiMiB": 227.83,
+      "fixtureMiB": 240.5,
+      "sent": 40
+    },
+    {
+      "event": "checkpoint",
+      "turn": 41,
+      "seconds": 1230.02,
+      "uiMiB": 227.83,
+      "fixtureMiB": 240.53,
+      "sent": 41
+    },
+    {
+      "event": "checkpoint",
+      "turn": 42,
+      "seconds": 1260.02,
+      "uiMiB": 227.84,
+      "fixtureMiB": 240.56,
+      "sent": 42
+    },
+    {
+      "event": "checkpoint",
+      "turn": 43,
+      "seconds": 1290.01,
+      "uiMiB": 228,
+      "fixtureMiB": 242.62,
+      "sent": 43
+    },
+    {
+      "event": "checkpoint",
+      "turn": 44,
+      "seconds": 1320.01,
+      "uiMiB": 228.36,
+      "fixtureMiB": 242.69,
+      "sent": 44
+    },
+    {
+      "event": "checkpoint",
+      "turn": 45,
+      "seconds": 1350.01,
+      "uiMiB": 228.47,
+      "fixtureMiB": 242.78,
+      "sent": 45
+    },
+    {
+      "event": "checkpoint",
+      "turn": 46,
+      "seconds": 1380.01,
+      "uiMiB": 228.91,
+      "fixtureMiB": 243.86,
+      "sent": 46
+    },
+    {
+      "event": "checkpoint",
+      "turn": 47,
+      "seconds": 1410.02,
+      "uiMiB": 228.92,
+      "fixtureMiB": 246.83,
+      "sent": 47
+    },
+    {
+      "event": "checkpoint",
+      "turn": 48,
+      "seconds": 1440.02,
+      "uiMiB": 229,
+      "fixtureMiB": 247.2,
+      "sent": 48
+    },
+    {
+      "event": "checkpoint",
+      "turn": 49,
+      "seconds": 1470.02,
+      "uiMiB": 211.45,
+      "fixtureMiB": 247.41,
+      "sent": 49
+    },
+    {
+      "event": "checkpoint",
+      "turn": 50,
+      "seconds": 1500.01,
+      "uiMiB": 226.81,
+      "fixtureMiB": 249.42,
+      "sent": 50
+    },
+    {
+      "event": "checkpoint",
+      "turn": 51,
+      "seconds": 1530.01,
+      "uiMiB": 227.16,
+      "fixtureMiB": 249.44,
+      "sent": 51
+    },
+    {
+      "event": "checkpoint",
+      "turn": 52,
+      "seconds": 1560.02,
+      "uiMiB": 227.2,
+      "fixtureMiB": 249.45,
+      "sent": 52
+    },
+    {
+      "event": "checkpoint",
+      "turn": 53,
+      "seconds": 1590,
+      "uiMiB": 228.09,
+      "fixtureMiB": 249.45,
+      "sent": 53
+    },
+    {
+      "event": "checkpoint",
+      "turn": 54,
+      "seconds": 1620.02,
+      "uiMiB": 229.34,
+      "fixtureMiB": 249.47,
+      "sent": 54
+    },
+    {
+      "event": "checkpoint",
+      "turn": 55,
+      "seconds": 1650.01,
+      "uiMiB": 229.34,
+      "fixtureMiB": 249.47,
+      "sent": 55
+    },
+    {
+      "event": "checkpoint",
+      "turn": 56,
+      "seconds": 1680.01,
+      "uiMiB": 229.38,
+      "fixtureMiB": 249.48,
+      "sent": 56
+    },
+    {
+      "event": "checkpoint",
+      "turn": 57,
+      "seconds": 1710.01,
+      "uiMiB": 230.11,
+      "fixtureMiB": 249.52,
+      "sent": 57
+    },
+    {
+      "event": "checkpoint",
+      "turn": 58,
+      "seconds": 1740.01,
+      "uiMiB": 231.73,
+      "fixtureMiB": 249.52,
+      "sent": 58
+    },
+    {
+      "event": "checkpoint",
+      "turn": 59,
+      "seconds": 1770.01,
+      "uiMiB": 233.2,
+      "fixtureMiB": 249.59,
+      "sent": 59
+    },
+    {
+      "event": "checkpoint",
+      "turn": 60,
+      "seconds": 1800.01,
+      "uiMiB": 233.2,
+      "fixtureMiB": 251.59,
+      "sent": 60
+    }
+  ],
+  "edits": 60,
+  "follow": 60,
+  "reopens": 12,
+  "exit": {
+    "event": "exit",
+    "at": 1801123.946,
+    "status": 0,
+    "cpu": 68421.77,
+    "MiB": 237.47
+  }
+}

@@ -12,14 +12,14 @@ Each fixture has 10,000 alternating user and assistant messages with the same Un
 
 ## Sample results
 
-Native reader commits `17336228` and `d1c8f71d`, Apple silicon, macOS, Node 24.23.0. All times are milliseconds. [Raw samples in execution order](results.json) include file sizes.
+Production checkout `2e032b99`, Apple silicon, macOS, Node 24.23.0. All times are milliseconds. [Raw samples in execution order](results.json) include file sizes.
 
 | Reader      | First call | Warm p50 | Warm p95 | Warm max | Mean CPU per warm call |
 | ----------- | ---------: | -------: | -------: | -------: | ---------------------: |
-| Claude Code |      5.764 |    0.905 |    1.229 |    2.989 |                  1.423 |
-| pi          |      1.919 |    0.855 |    1.966 |    3.020 |                  1.889 |
-| Codex       |      3.023 |    0.634 |    0.776 |    1.795 |                  0.731 |
-| OpenCode    |      2.293 |    0.837 |    0.992 |    1.459 |                  0.876 |
+| Claude Code |      5.820 |    0.723 |    1.067 |    2.416 |                  1.340 |
+| pi          |      2.025 |    0.719 |    1.115 |    2.322 |                  1.409 |
+| Codex       |      3.462 |    0.538 |    0.588 |    1.353 |                  0.614 |
+| OpenCode    |      2.156 |    0.725 |    0.944 |    1.665 |                  0.782 |
 
 The first call includes any lazy module load after importing all four registry entries into the same process. The harnesses run serially in table order and can reuse shared modules. Five warmups precede 100 timed reads of each newest 64-item page. Percentiles use nearest rank. Process CPU includes all Node threads, including I/O workers and garbage collection. The comparison excludes fixture creation and full traversal. Newly generated data is likely in filesystem cache. These timings measure only the reader. They exclude process startup, Daemon transport, reconciliation, terminal writes and visible frames.
 

@@ -10,22 +10,22 @@ From a parent directory holding the two checkouts as `lab` and `product`, with N
 
 ```sh
 (cd product && vp i)
-cd lab
-vp i
-node chat-lab/demo/main.mjs ../product
+node lab/chat-lab/demo/main.mjs product
 ```
 
 Use Enter on atlas, Page Up, Ctrl+J for a new line, Enter to send, Esc to return, then `i` for pending work. Ctrl+O shows the Chat keys. Press `q` from Fleet to quit. This launcher uses a new home and scratch socket. It has no live harnesses. Use synthetic text. For the automated version run
 
 ```sh
-node chat-lab/demo/main.mjs ../product --check --rows 100000
+node lab/chat-lab/demo/main.mjs product --check --rows 100000
 ```
 
 ## Compare the prototypes
 
-From the lab root, install each isolated package once. The Ink spike uses Regent's existing dependencies.
+From the same parent directory, enter the lab checkout and install each isolated package once. The Ink spike uses Regent's existing dependencies.
 
 ```sh
+cd lab
+vp i
 (cd chat-lab/pi && vp i)
 (cd chat-lab/vercel && vp i --prod --ignore-scripts)
 (cd chat-lab/opentui && vp i)

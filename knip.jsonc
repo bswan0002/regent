@@ -14,7 +14,14 @@
     "chat-lab/opentui": { "entry": ["main.mjs", "probe.mjs"] },
     "chat-lab/vercel": { "entry": ["app.ts", "bridge.ts", "native.ts", "smoke.ts"] },
     "chat-lab/measure": {
-      "entry": ["imports.mjs", "productbench.mjs", "replay.mjs", "screens.mjs", "soak.mjs"],
+      "entry": [
+        "deepread.mjs",
+        "imports.mjs",
+        "productbench.mjs",
+        "replay.mjs",
+        "screens.mjs",
+        "soak.mjs",
+      ],
     },
     ".": {
       "entry": [
