@@ -240,7 +240,10 @@ export const SAMPLE: FleetState = {
 /** The user's home directory in the sample, which the Inbox shows as `~`. */
 export const HOME_DIR = "/home/ben";
 
-/** An open item as the Daemon raises it: its id ends in its cause key. */
+/** An item's id as the Daemon makes it, ending in its cause key. */
+export const itemId = (cause: string) => `attention:command-${cause}:${cause}`;
+
+/** An open item as the Daemon raises it. */
 const raised = (
   of: string,
   kind: AttentionItemView["kind"],
@@ -251,7 +254,7 @@ const raised = (
 ): AttentionItemView => {
   const owner = named(of);
   return {
-    id: `attention:command-${cause}:${cause}`,
+    id: itemId(cause),
     kind,
     threadId: owner.id,
     thread: `${owner.project}:${owner.name}`,

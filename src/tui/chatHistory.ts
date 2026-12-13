@@ -255,10 +255,12 @@ export const useReceipts = (
   onFailure?: () => void,
 ) => {
   const acknowledged = useRef(new Set<string>());
-  const [failures, setFailures] = useState(0);
+  const [failed, setFailed] = useState({ pending: "", times: 0 });
   const pending = JSON.stringify([
     ...new Set(visible.filter((id) => !acknowledged.current.has(id))),
   ]);
+  // Only the same ids wait longer: what comes into view next is reported as usual.
+  const failures = failed.pending === pending ? failed.times : 0;
   useEffect(() => {
     if (!report || pending === "[]") return;
     const ids = JSON.parse(pending) as string[];
@@ -271,13 +273,13 @@ export const useReceipts = (
             acknowledged.current.delete(acknowledged.current.values().next().value!);
         }
         void report(ids).then(
-          () => {
-            setFailures(0);
-            onReported?.(ids);
-          },
+          () => onReported?.(ids),
           () => {
             for (const id of ids) acknowledged.current.delete(id);
-            setFailures((count) => count + 1);
+            setFailed((last) => ({
+              pending,
+              times: last.pending === pending ? last.times + 1 : 1,
+            }));
             onFailure?.();
           },
         );

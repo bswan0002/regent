@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
 import { AttachCancel, ThreadAttach } from "../src/attach/operations.ts";
+import type { Speaker } from "../src/client/Verbs.ts";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import { makeChatSource, type ChatSource } from "../src/tui/chatSource.ts";
 import { connect } from "./harness.ts";
@@ -81,6 +82,10 @@ interface TuiOptions {
   readonly attachReply?: Promise<void>;
   /** `App`'s `openingGraceMs`. */
   readonly openingGraceMs?: number;
+  /** `App`'s `seenAfterMs`. */
+  readonly seenAfterMs?: number;
+  /** Who runs the TUI: the user unless set. */
+  readonly speaker?: Speaker;
 }
 
 /**
@@ -113,7 +118,11 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
           : sent.pipe(Effect.tap(() => Effect.promise(() => reply)));
       },
     };
-    const calls = tuiDaemonCalls({ current: () => client, origin: block });
+    const calls = tuiDaemonCalls({
+      current: () => client,
+      origin: block,
+      ...(options.speaker ? { speaker: options.speaker } : {}),
+    });
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
@@ -136,6 +145,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
             ...(options.openingGraceMs === undefined
               ? {}
               : { openingGraceMs: options.openingGraceMs }),
+            ...(options.seenAfterMs === undefined ? {} : { seenAfterMs: options.seenAfterMs }),
           }),
         ),
       ),
@@ -2761,6 +2771,61 @@ describe("built-in Chat", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("leaves the Question that Esc lands on new once the one answered is gone", () =>
+      Effect.gen(function* () {
+        const { world, asked } = yield* waiting("Coffee or tea?", "Which station?");
+        let chosen = true;
+        const unchosen: string[] = [];
+        const tui = yield* open(world, {
+          columns: 80,
+          seenAfterMs: 0,
+          wrapInbox: (inbox) => ({
+            ...inbox,
+            see: (ids) => {
+              if (!chosen) unchosen.push(...ids);
+              return inbox.see!(ids);
+            },
+          }),
+        });
+        yield* tui.press("i");
+        yield* tui.renders("one seen", () => tui.lines()[0]!.includes("Inbox 2 · 1 new"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("its Chat", () => tui.text().includes("Your answer…"));
+        yield* world.verbs.human.answer({ questionId: asked[0]!, answer: "Tea." });
+        yield* tui.renders("it closed", () => tui.text().includes("no longer open"));
+        chosen = false;
+        yield* tui.press("\u001b");
+        yield* tui.renders("the Inbox", () => tui.text().includes("For you · 1"));
+        yield* tui.resize(81);
+        yield* tui.renders("a later frame", () => tui.lines()[1]!.length === 81);
+        chosen = true;
+        yield* tui.press("g");
+        yield* tui.renders("it seen", () => /Inbox 1(?! ·)/.test(tui.lines()[0]!));
+        expect(unchosen).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("leaves what an agent's TUI shows new to the user", () =>
+      Effect.gen(function* () {
+        const { world } = yield* waiting("Coffee or tea?", "Which station?");
+        const agents = yield* open(world, {
+          columns: 80,
+          seenAfterMs: 0,
+          speaker: { kind: "human", unidentifiedAgent: true },
+        });
+        yield* agents.press("i");
+        yield* agents.renders("the first Question", () => agents.text().includes("Coffee or tea?"));
+        const tui = yield* open(world, { columns: 80 });
+        yield* tui.press("i");
+        yield* tui.press("G");
+        yield* tui.renders("the user's look", () => tui.lines()[0]!.includes("Inbox 2 · 1 new"));
+        expect((yield* world.regent.attention()).map((item) => item.seenAt !== null)).toEqual([
+          false,
+          true,
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("does not count a Question that arrives below the part being read", () =>
       Effect.gen(function* () {
         const { world, process, link } = yield* waiting();
@@ -2788,8 +2853,7 @@ describe("built-in Chat", () => {
         yield* tui.renders("the new target", () => tui.text().includes("Answer question"));
         yield* tui.press("\u000c");
         yield* waitOutsideDaemon("the report", () => reports.length > 0);
-        expect(reports).toHaveLength(1);
-        expect(reports[0]).not.toMatch(/↓ \d+ lines/);
+        expect(reports.filter((shown) => /↓ \d+ lines/.test(shown))).toEqual([]);
       }).pipe(Effect.scoped),
     );
 

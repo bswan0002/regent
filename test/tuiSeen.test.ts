@@ -4,19 +4,25 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import type { Speaker } from "../src/client/Verbs.ts";
 import type { FleetState } from "../src/tui/fleetModel.ts";
+import { type InboxDetails, inboxRows, itemStrip } from "../src/tui/inbox.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
-import { tuiDaemonCalls } from "../src/tui/daemonCalls.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { KEYS, renderTui } from "./tuiRender.ts";
-import { INBOX_SAMPLE as SEEN_SAMPLE, QUESTION, sampleInbox, unseen } from "./tuiSample.ts";
+import {
+  APPROVAL,
+  NOW,
+  INBOX_SAMPLE as SEEN_SAMPLE,
+  itemId,
+  QUESTION,
+  sampleInbox,
+  unseen,
+} from "./tuiSample.ts";
 
-const APPROVAL_ITEM = "attention:command-approval:ap-1:approval:ap-1";
-const QUESTION_ITEM =
-  "attention:command-question-unanswered:request-q1:question-unanswered:request-q1";
-const BUDGET_ITEM = "attention:command-wake-budget-spent:style-pass:wake-budget-spent:style-pass";
-const FAILURE_ITEM = "attention:command-headless-failure:band-dots:headless-failure:band-dots";
+const APPROVAL_ITEM = itemId("approval:ap-1");
+const QUESTION_ITEM = itemId("question-unanswered:request-q1");
+const BUDGET_ITEM = itemId("wake-budget-spent:style-pass");
+const FAILURE_ITEM = itemId("headless-failure:band-dots");
 
 const INBOX_SAMPLE = unseen(SEEN_SAMPLE);
 
@@ -27,6 +33,11 @@ const seenIn = (state: FleetState, ...ids: ReadonlyArray<string>): FleetState =>
     ids.includes(item.id) ? { ...item, seenAt: "2026-12-04T11:59:00Z" } : item,
   ),
 });
+const details: InboxDetails = {
+  messages: [],
+  approvals: new Map([[APPROVAL.id, APPROVAL]]),
+  questions: new Map([[QUESTION.id, QUESTION]]),
+};
 const ALL_SEEN = [APPROVAL_ITEM, QUESTION_ITEM, BUDGET_ITEM, FAILURE_ITEM];
 
 /** The sample's Inbox source, recording what it reports seen beside what else it writes. */
@@ -168,12 +179,18 @@ describe("what counts as seeing an Inbox item", () => {
   it.effect("waits for the question's text, and reports again after a failed report", () =>
     Effect.gen(function* () {
       let answer: (question: typeof QUESTION) => void = () => {};
-      let tries = 0;
+      let down = true;
+      const placeholders: Array<string> = [];
+      let shown = () => "";
       const seen: Array<string> = [];
       const inbox = seeingInbox({
         question: () => new Promise((resolve) => (answer = resolve)),
         see: (ids) => {
-          if (++tries === 1) return Promise.reject(new Error("The Daemon is gone."));
+          if (shown().includes("has no parent")) placeholders.push(...ids);
+          if (down) {
+            down = false;
+            return Promise.reject(new Error("The Daemon is gone."));
+          }
           seen.push(...ids);
           return Promise.resolve();
         },
@@ -183,15 +200,58 @@ describe("what counts as seeing an Inbox item", () => {
         attention: INBOX_SAMPLE.attention.filter((item) => item.id === QUESTION_ITEM),
       };
       const tui = yield* openSample(inbox, { state });
+      shown = () => tui.lines().join(" ");
       yield* tui.press("i");
       yield* tui.renders("the summary in its place", () => lineOf(tui, "has no parent") !== "");
-      expect(tries).toBe(0);
       answer(QUESTION);
-      yield* waitOutsideDaemon("the first report", () => tries === 1);
-      yield* waitOutsideDaemon("the report again", () => seen.length === 1);
+      yield* waitOutsideDaemon("the report again", () => seen.length > 0);
+      expect(seen).toEqual([QUESTION_ITEM]);
+      expect(placeholders).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("reports another item at once while one keeps failing", () =>
+    Effect.gen(function* () {
+      let failures = 0;
+      const seen: Array<string> = [];
+      const inbox = seeingInbox({
+        see: (ids) => {
+          if (ids.includes(APPROVAL_ITEM)) {
+            failures++;
+            return Promise.reject(new Error("The Daemon is gone."));
+          }
+          seen.push(...ids);
+          return Promise.resolve();
+        },
+      });
+      const tui = yield* openSample(inbox);
+      yield* tui.press("i");
+      yield* tui.press("g");
+      // By now the next try for the approval is seconds away.
+      yield* waitOutsideDaemon("two failures", () => failures >= 2);
+      yield* tui.press(KEYS.down);
+      yield* waitOutsideDaemon("the question's report", () => seen.length > 0, { timeoutMs: 700 });
       expect(seen).toEqual([QUESTION_ITEM]);
     }).pipe(Effect.scoped),
   );
+
+  it("reads nothing in a strip too narrow to show the item's text", () => {
+    const rows = inboxRows({
+      attention: INBOX_SAMPLE.attention,
+      threads: INBOX_SAMPLE.threads,
+      details,
+      showRead: false,
+      project: null,
+    });
+    for (const id of ALL_SEEN) {
+      const row = rows.find((each) => each.key === id)!;
+      const legible = (width: number) =>
+        itemStrip(row, { now: NOW, details }, width).legible === true;
+      expect([id, legible(2)]).toEqual([id, false]);
+      expect([id, legible(3)]).toEqual([id, false]);
+      expect([id, legible(40)]).toEqual([id, true]);
+    }
+  });
 
   it.effect("reports nothing from the Fleet, whose detail names the same items", () =>
     Effect.gen(function* () {
@@ -206,24 +266,4 @@ describe("what counts as seeing an Inbox item", () => {
       expect(inbox.seen).toEqual([BUDGET_ITEM]);
     }).pipe(Effect.scoped),
   );
-
-  it("reports nothing from a TUI an agent runs", () => {
-    const callsFor = (speaker?: Speaker) =>
-      tuiDaemonCalls({
-        current: () => {
-          throw new Error("unused");
-        },
-        origin: undefined,
-        ...(speaker ? { speaker } : {}),
-      }).inbox;
-    expect(callsFor().see).toBeDefined();
-    expect(callsFor({ kind: "human", unidentifiedAgent: true }).see).toBeUndefined();
-    expect(
-      callsFor({
-        kind: "agent",
-        threadId: "thread",
-        credentials: () => ({ threadId: "thread", token: "token", session: "session" }),
-      }).see,
-    ).toBeUndefined();
-  });
 });

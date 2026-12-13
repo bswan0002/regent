@@ -49,20 +49,31 @@ export const approvalOf = (row: InboxRow, approvals?: InboxDetails["approvals"])
   return call && !matchesApproval(row, call) ? null : call;
 };
 
-/** The item's text: the call, the question, the Message's body, or else the item's summary. */
-const itemText = (row: InboxRow, details: InboxDetails): string => {
+/** The call, the question or the Message's body, or null until the Daemon has said what it is. */
+const describedText = (row: InboxRow, details: InboxDetails): string | null => {
   const approval = approvalOf(row, details.approvals);
   if (approval) return `${approval.tool}: ${callDetail(approval.input, approval.title)}`;
-  if (row.questionId !== null) {
-    const question = details.questions.get(row.questionId);
-    if (question !== undefined) return question.task;
-  }
+  if (row.questionId !== null) return details.questions.get(row.questionId)?.task ?? null;
   if (row.messageId !== null) {
-    const message = details.messages.find((each) => each.id === row.messageId);
-    if (message !== undefined) return message.body;
+    return details.messages.find((each) => each.id === row.messageId)?.body ?? null;
   }
-  return row.item?.summary ?? "";
+  return null;
 };
+
+/** The item's text, or its summary in the text's place. */
+const itemText = (row: InboxRow, details: InboxDetails): string =>
+  describedText(row, details) ?? row.item?.summary ?? "";
+
+/** Whether `itemText` is the item's own text. A problem has only its summary. */
+const described = (row: InboxRow, details: InboxDetails) =>
+  row.group === "problems" || describedText(row, details) !== null;
+
+const visible = (text: string) => text.replace(/[\s…]/g, "").length;
+
+/** Whether the lines show enough of `text` to read, not a letter and where it was cut. */
+const showsText = (lines: ReadonlyArray<Line>, text: string) =>
+  visible(lines.flatMap((line) => line.map((part) => part.text)).join("")) >=
+  Math.min(TEXT_MIN, Math.max(1, visible(text)));
 
 export interface InboxSummary {
   readonly messages: number;
@@ -253,12 +264,6 @@ interface ItemDetail {
   readonly legible?: boolean;
 }
 
-/** Whether the Daemon has said what the item is about, so its text can show. */
-const described = (row: InboxRow, details: InboxDetails) =>
-  row.what === "approval"
-    ? !!approvalOf(row, details.approvals)
-    : row.questionId === null || details.questions.has(row.questionId);
-
 /** Keep the directory in view even if the command has to give way. */
 const directoryLines = (cwd: string | null, width: number, limit: number) =>
   cwd === null
@@ -297,23 +302,27 @@ export const itemStrip = (row: InboxRow, context: ItemContext, width: number): I
       { maxLines: 3 },
     );
     const directory = preview.clipped ? directoryLines(cwd, inset, 2) : [];
-    const lines = preview.clipped
-      ? [...wrapLine([seg(text)], inset, { maxLines: 3 - directory.length }), ...directory]
+    const call = preview.clipped
+      ? wrapLine([seg(text)], inset, { maxLines: 3 - directory.length })
       : preview.lines;
     return {
-      lines: [first, ...lines.map((line) => [seg(" "), ...line])],
+      lines: [first, ...[...call, ...directory].map((line) => [seg(" "), ...line])],
       allow: !preview.clipped,
-      legible: true,
+      legible: showsText(call, text),
     };
   }
   if (row.item !== null && row.what !== "message" && row.what !== "question") {
     const summary = wrap([seg(text)], 2);
     return {
       lines: [first, ...summary, ...wrap([seg(flat(row.item.hint), "muted")], 3 - summary.length)],
-      legible: true,
+      legible: showsText(summary, text),
     };
   }
-  return { lines: [first, ...wrap([seg(text)], 3)], legible: described(row, context.details) };
+  const body = wrap([seg(text)], 3);
+  return {
+    lines: [first, ...body],
+    legible: described(row, context.details) && showsText(body, text),
+  };
 };
 
 /** The pane's lines for the selected row, at most `width - 1` cells each and `height` lines. */

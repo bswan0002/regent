@@ -203,7 +203,7 @@ Enter sends it, and Esc closes it without sending anything. While it's open, eve
 
 A `•` marks an item that is new to you. A question, an approval or a problem stops being new once you choose it here and its details stay in view for a moment, or once you see a question or approval in chat. It stays in the list and in the counts until it's resolved, and looking never answers or allows anything. What you've seen is kept for every TUI and your next visit.
 
-A Message stays new until it's read. Moving the selection or peeking never reads one. It is read, and leaves the Inbox tab until you press `a`, when you reply to it with `r`, press `x`, run `regent inbox`, or open its Thread: once the Thread's TUI opens, every Message it sent you is read.
+A Message stays new until it's read. Moving the selection or peeking never reads one. It is read, and leaves the Inbox tab until you press `a`, when you reply to it with `r`, press `x`, run `regent inbox`, or see it in chat. Attaching reads every Message that Thread sent you, once its TUI opens.
 
 ## 8. Act on what you see
 
