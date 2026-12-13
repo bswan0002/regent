@@ -11,7 +11,7 @@ import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ApprovalAnswer } from "../approvals/operations.ts";
 import { HumanInboxRead } from "../attention/operations.ts";
-import { type ChatEvent, type Earlier, ThreadChat } from "../chat/operations.ts";
+import { type ChatEvent, type PageRequest, ThreadChat } from "../chat/operations.ts";
 import { CallFailed } from "../client/Connection.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
@@ -29,7 +29,7 @@ export type Submission =
 
 export interface ChatConnection {
   readonly stop: () => void;
-  readonly earlier: (request: Earlier) => Promise<readonly ChatEvent[]>;
+  readonly page: (request: PageRequest) => Promise<readonly ChatEvent[]>;
 }
 
 export interface ChatSource {
@@ -107,10 +107,10 @@ const followChat =
         client = undefined;
         Effect.runFork(Fiber.interrupt(fiber));
       },
-      earlier: (request) =>
+      page: (request) =>
         client
           ? Effect.runPromise(
-              client.subscribe(ThreadChat, { threadId, earlier: request }).pipe(Stream.runCollect),
+              client.subscribe(ThreadChat, { threadId, page: request }).pipe(Stream.runCollect),
             )
           : Promise.reject(new Error("Chat is disconnected.")),
     };

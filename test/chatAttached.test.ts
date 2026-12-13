@@ -178,6 +178,13 @@ OPENCODE_DB = "${root}/opencode.db"
           }),
         );
         const history = yield* snapshot;
+        // Only an attached TUI with no shared Driver needs a passive native refresh.
+        expect(history[1]).toMatchObject({ type: "live", driven: shared });
+        const tail = history.at(-1)!;
+        const refresh = yield* world.client
+          .subscribe(ThreadChat, { threadId: thread.id, page: { session: tail.session } })
+          .pipe(Stream.runCollect);
+        expect(refresh).toEqual([tail]);
         expect(history.at(-1)).toMatchObject({
           type: "native",
           items: [

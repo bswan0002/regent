@@ -29,12 +29,12 @@ const Position = Schema.Struct({ at: Schema.Int, source: Schema.Int, row: Schema
 export type Position = typeof Position.Type;
 
 /** Pages advance independently: a turn may contain hundreds of native tool calls. */
-const Earlier = Schema.Struct({
+const PageRequest = Schema.Struct({
   session: Schema.String,
   recorded: Schema.optionalKey(Position),
   native: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
 });
-export type Earlier = typeof Earlier.Type;
+export type PageRequest = typeof PageRequest.Type;
 
 const ChatEvent = Schema.Union([
   Schema.Struct({
@@ -58,6 +58,7 @@ const ChatEvent = Schema.Union([
     session: Schema.String,
     items: Schema.Array(Entry),
     clipped: Schema.Boolean,
+    driven: Schema.optionalKey(Schema.Boolean),
   }),
 ]);
 export type ChatEvent = typeof ChatEvent.Type;
@@ -65,8 +66,9 @@ export type LiveEvent = Extract<ChatEvent, { readonly type: "live" }>;
 export type RecordedEvent = Extract<ChatEvent, { readonly type: "recorded" }>;
 export type NativeEvent = Extract<ChatEvent, { readonly type: "native" }>;
 
-/** Without a cursor follows the tail. With one, ends after the requested pages. */
+/** Without a page request, follow the Thread. A page request reads once.
+ * Give cursors to go back, or just the current session to refresh its native tail. */
 export const ThreadChat = streamOperation("thread.chat", {
-  input: Schema.Struct({ threadId: Schema.String, earlier: Schema.optionalKey(Earlier) }),
+  input: Schema.Struct({ threadId: Schema.String, page: Schema.optionalKey(PageRequest) }),
   event: ChatEvent,
 });

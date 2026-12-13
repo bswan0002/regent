@@ -123,6 +123,12 @@ export const turnActivity = (harness: string, ref: string, generation: string) =
     }
     return true;
   };
-  const snapshot = (): LiveEvent => ({ type: "live", session, items: rows.slice(), clipped });
+  const snapshot = (): LiveEvent => ({
+    type: "live",
+    session,
+    items: rows.slice(),
+    clipped,
+    driven: true,
+  });
   return { update, snapshot };
 };

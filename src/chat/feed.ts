@@ -51,7 +51,7 @@ export const chatStream = (
 ) =>
   stream(
     ThreadChat,
-    ({ threadId, earlier }) =>
+    ({ threadId, page }) =>
       Effect.gen(function* () {
         const read = NodeSqliteClient.readOnly(
           sql.withTransaction(
@@ -60,13 +60,13 @@ export const chatStream = (
               if (!thread)
                 return yield* new CommandRejected({ reason: "This Thread is unavailable." });
               const session = sessionKey(thread.harness, thread.session_ref);
-              if (earlier && earlier.session !== session)
+              if (page && page.session !== session)
                 return yield* new CommandRejected({
                   reason: "The session changed. Open Chat again.",
                 });
               const recorded =
-                !earlier || earlier.recorded
-                  ? yield* recordedPage(sql, thread, earlier?.recorded)
+                !page || page.recorded
+                  ? yield* recordedPage(sql, thread, page?.recorded)
                   : undefined;
               return { thread, session, recorded };
             }),
@@ -75,23 +75,23 @@ export const chatStream = (
 
         const pages = ({ thread, session, recorded }: Effect.Success<typeof read>) => {
           const events: ChatEvent[] = recorded ? [recorded] : [];
-          if (!earlier) {
+          if (!page) {
             const activity = supervisor.chatActivity(threadId);
             events.push(
               activity?.session === session
                 ? activity
-                : { type: "live", session, items: [], clipped: false },
+                : { type: "live", session, items: [], clipped: false, driven: false },
             );
           }
           const ready = Stream.fromIterable(events);
-          return earlier && !earlier.native
+          return page?.recorded && page.native === undefined
             ? ready
             : Stream.concat(
                 ready,
-                Stream.fromEffect(nativePage(source, thread, session, earlier?.native)),
+                Stream.fromEffect(nativePage(source, thread, session, page?.native)),
               );
         };
-        if (earlier) return pages(yield* read);
+        if (page) return pages(yield* read);
 
         const changes = yield* Queue.dropping<void>(1);
         const signal = () => {

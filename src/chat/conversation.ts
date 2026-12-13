@@ -7,7 +7,7 @@ import { cleanText } from "../harness/historyPage.ts";
 import type {
   ChatEntry,
   ChatEvent,
-  Earlier,
+  PageRequest,
   LiveEvent,
   NativeEvent,
   RecordedEvent,
@@ -45,7 +45,7 @@ const edges = ({ recorded, native }: Windows) => ({
   transcript: native?.before === undefined ? -1 : (native.items[0]?.at ?? Number.MAX_SAFE_INTEGER),
 });
 
-export const previousPage = (view: Conversation): Earlier | undefined => {
+export const previousPage = (view: Conversation): PageRequest | undefined => {
   const { recorded, native } = view;
   if (!recorded || !native) return undefined;
   const { records, transcript } = edges(view);
@@ -117,7 +117,7 @@ const retract = <A extends Windows>(windows: A, event: ChatEvent): A => {
 const nativeBoundary = (
   view: Conversation,
   event: NativeEvent,
-  request?: Earlier,
+  request?: PageRequest,
 ): Conversation | undefined => {
   const current = view.native;
   if (!current) return;
@@ -156,7 +156,7 @@ const nativeBoundary = (
 export const receive = (
   view: Conversation,
   event: ChatEvent,
-  request?: Earlier,
+  request?: PageRequest,
   reading = false,
 ): Conversation => {
   if (event.session !== view.recorded?.session) {

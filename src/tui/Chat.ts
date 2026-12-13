@@ -79,7 +79,7 @@ export const Chat = ({
   const { id } = visit.thread;
   const current = thread ?? visit.thread;
   const name = oneLine(current.name);
-  const history = useHistory(source, id);
+  const history = useHistory(source, current);
   const { view } = history;
   // The draft and the command connection are ready before a cold history socket.
   // Never drop a deliberate send just because the first page has not arrived yet.

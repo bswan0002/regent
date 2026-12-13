@@ -2,9 +2,11 @@
  * bounded view. A slow page for a previous session never splices into a new one. */
 import { useCallback, useEffect, useRef, useState } from "react";
 import { emptyConversation, previousPage, receive, toLatest } from "../chat/conversation.ts";
+import type { FleetThread } from "./fleetModel.ts";
 import type { ChatConnection, ChatSource } from "./chatSource.ts";
 
-export const useHistory = (source: ChatSource, threadId: string) => {
+export const useHistory = (source: ChatSource, thread: FleetThread) => {
+  const threadId = thread.id;
   const [view, setView] = useState(emptyConversation);
   const [lost, setLost] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -34,6 +36,45 @@ export const useHistory = (source: ChatSource, threadId: string) => {
       link.stop();
     };
   }, [source, threadId, retry]);
+  // A separate native TUI can save prompts and tools between Daemon events.
+  // Only the open visit rereads that tail. Never let a slow read replace a
+  // newer snapshot, follow the wrong session or overlap another refresh.
+  const tail = view.latest.native;
+  const separate = thread.mode === "attached" && view.latest.live?.driven === false;
+  const interval = thread.turnState === "working" ? 1200 : 8000;
+  useEffect(() => {
+    const link = connection.current;
+    if (!separate || !tail || !link || lost) return;
+    let active = true;
+    let pending = false;
+    // @effect-diagnostics-next-line globalTimers:off -- Only this React visit follows the separate TUI's file.
+    const timer = setInterval(() => {
+      if (pending || fetching.current) return;
+      pending = true;
+      void link
+        .page({ session: tail.session })
+        .then(
+          ([event]) => {
+            if (!active || event?.type !== "native") return;
+            setView((current) =>
+              current.latest.native === tail
+                ? receive(current, event, undefined, reading.current)
+                : current,
+            );
+          },
+          () => {
+            // The main subscription owns reconnection and reports session changes.
+          },
+        )
+        .finally(() => {
+          pending = false;
+        });
+    }, interval);
+    return () => {
+      active = false;
+      clearInterval(timer);
+    };
+  }, [separate, tail, lost, interval, retry]);
   // A receipt for an older page may never appear in a fresh tail window.
   const acknowledge = useCallback((ids: readonly string[]) => {
     setView((current) => {
@@ -55,7 +96,7 @@ export const useHistory = (source: ChatSource, threadId: string) => {
     setLoading(true);
     setError(null);
     void link
-      .earlier(earlier)
+      .page(earlier)
       .then(
         (events) => {
           if (link !== connection.current) return;

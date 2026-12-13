@@ -4,7 +4,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
-import type { ChatEvent, Earlier } from "../src/chat/operations.ts";
+import type { ChatEvent, PageRequest } from "../src/chat/operations.ts";
 import { turnActivity } from "../src/chat/activity.ts";
 import type { NativeHistoryReader } from "../src/harness/history.ts";
 import { tool } from "../src/harness/historyPage.ts";
@@ -20,10 +20,10 @@ const setup = (history: NativeHistoryReader = () => Effect.succeed({ items: [] }
     });
     const { thread } = yield* world.verbs.human.create({ where: { project: "alpha" } });
     yield* world.drain();
-    const follow = (earlier?: Earlier) =>
+    const follow = (page?: PageRequest) =>
       world.subscribe("thread.chat", {
         threadId: thread.id,
-        ...(earlier ? { earlier } : {}),
+        ...(page ? { page } : {}),
       });
     const open = Effect.gen(function* () {
       const events = yield* Queue.unbounded<ChatEvent>();
