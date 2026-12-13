@@ -10,7 +10,7 @@ import { vi } from "vite-plus/test";
 import { type HoverTarget, hoverStep, shownHover } from "../src/tui/hover.ts";
 import { cells } from "../src/tui/line.ts";
 import { renderTui } from "./tuiRender.ts";
-import { SAMPLE } from "./tuiSample.ts";
+import { SAMPLE, thread } from "./tuiSample.ts";
 
 // The tints are colours, so this file's Ink draws them: set before chalk reads it at import.
 vi.hoisted(() => {
@@ -177,6 +177,29 @@ describe("hover in regent tui", () => {
       yield* tui.click(30, row);
       yield* tui.renders("the attach", () => tui.attached.length === 1);
       expect(tui.attached).toEqual(["tui-design"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("tints the row scrolled under the pointer once it moves (#868)", () =>
+    Effect.gen(function* () {
+      const tui = yield* renderTui(80, 17);
+      const threads = Array.from({ length: 30 }, (_, at) => ({
+        ...thread(`t-${at + 10}`),
+        createdAt: `2026-12-04T10:${at + 10}:00Z`,
+      }));
+      yield* tui.emit({ loaded: true, threads, attention: [] });
+      const row = rowWith(tui.lines(), "t-15");
+      const hovered = () => tui.raw().includes(HOVER);
+      yield* tui.move(30, row);
+      yield* tui.renders("the row hovered", hovered);
+      yield* tui.wheel("down");
+      yield* tui.renders("the tree scrolled", () => rowWith(tui.lines(), "t-18") === row);
+      // The pointer has not moved, so what is under it now is not tinted yet.
+      expect(hovered()).toBe(false);
+      yield* tui.move(31, row);
+      yield* tui.renders("the next row hovered", hovered);
+      expect(rawLine(tui.raw(), row)).toContain(HOVER);
+      expect(rawLine(tui.raw(), row)).toContain("t-18");
     }).pipe(Effect.scoped),
   );
 });

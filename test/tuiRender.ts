@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
 import type { FleetEvent } from "../src/fleet/fleetStream.ts";
-import { App, type FleetFeed } from "../src/tui/App.ts";
+import { App, type AppProps, type FleetFeed } from "../src/tui/App.ts";
 import type { ChatSource } from "../src/tui/chatSource.ts";
 import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
@@ -21,7 +21,16 @@ const SELECTED_NAME = /^▌ (?:[├└│] | {2})*[●◐○◌■✓] (\S+)/;
 /** How a Rex Program Status report starts (`programStatus.ts`). */
 const PROGRAM_STATUS = "\u001B]7501;";
 
-export const KEYS = { down: "\u001B[B", up: "\u001B[A", enter: "\r", tab: "\t" };
+export const KEYS = {
+  down: "\u001B[B",
+  up: "\u001B[A",
+  enter: "\r",
+  tab: "\t",
+  pageUp: "\u001B[5~",
+  pageDown: "\u001B[6~",
+  home: "\u001B[H",
+  end: "\u001B[F",
+};
 
 /** The frame without the ANSI styling Ink adds, each line's trailing spaces trimmed. */
 const plain = (frame: string) =>
@@ -44,6 +53,8 @@ export interface RenderOptions {
   readonly failure?: string;
   readonly inbox?: InboxSource;
   readonly chat?: ChatSource;
+  /** How a settle ends: at once, done, unless set. */
+  readonly settle?: AppProps["settle"];
 }
 
 /** `regent tui` over a feed the test drives, at `columns` by `rows`, in project `regent`. */
@@ -78,7 +89,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
               peeked.push(thread.name);
               return Promise.resolve("Opened peek.");
             },
-            settle: () => Promise.resolve({ message: "", done: true }),
+            settle: options.settle ?? (() => Promise.resolve({ message: "", done: true })),
             unsettle: () => Promise.resolve({ message: "", done: true }),
             cancelWait: () => Promise.resolve(err("unused")),
             refreshPullRequests: () => Promise.resolve(err("unused")),
@@ -143,6 +154,14 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       /** The pointer moving to a 1-based cell, no button held, as any-event tracking reports it. */
       move: (column: number, row: number) =>
         Effect.sync(() => app.stdin.write(`\u001B[<35;${column};${row}M`)),
+      /** The wheel turned a number of notches over the list, in one read, as a trackpad sends it. */
+      wheel: (direction: "up" | "down", notches = 1) =>
+        Effect.sync(() =>
+          app.stdin.write(`\u001B[<${direction === "up" ? 64 : 65};5;5M`.repeat(notches)),
+        ),
+      /** An update of the fleet after its first snapshot. */
+      update: (event: Partial<Extract<FleetEvent<FleetThread>, { type: "update" }>>) =>
+        Effect.sync(() => emit({ type: "update", threads: [], removed: [], ...event })),
       /** Moves the selection with ↓ or ↑ to the Thread, a row a frame. */
       select: (name: string, key: string = KEYS.down) =>
         Effect.gen(function* () {
