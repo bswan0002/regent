@@ -22,7 +22,7 @@ import {
   useWindowSize,
 } from "ink";
 import { createElement as h, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Chat } from "./Chat.ts";
+import { Chat, type ChatControls } from "./Chat.ts";
 import { makeDrafts } from "./chatDrafts.ts";
 import type { ChatSource } from "./chatSource.ts";
 import { chatField, chatFits, firstTarget, type Visit } from "./chatTarget.ts";
@@ -87,7 +87,7 @@ import {
   menuKey,
   MenuView,
 } from "./menu.ts";
-import { currentViewport, useMouse } from "./mouse.ts";
+import { currentViewport, type MouseHandlers, useMouse } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { GlyphStyle } from "./pullRequestBadge.ts";
 import type { SettleStatus } from "./settle.ts";
@@ -257,6 +257,7 @@ export const App = ({
   const [selected, setSelected, selectedNow] = useInputState<string | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [visit, setVisit, visitNow] = useInputState<Visit | null>(null);
+  const controls = useRef<ChatControls | null>(null);
   const [drafts] = useState(makeDrafts);
   const [openHint, setOpenHint] = useState(() => {
     const settings = chat?.settings();
@@ -815,8 +816,8 @@ export const App = ({
             : modeNow.current;
   const view = viewNow();
   const chosen = inInbox ? currentItem : current;
-  // A single read can contain Enter and the start of a draft. The Chat input
-  // hooks mount on the next commit. Accept text here, never a submit or grant.
+  // A single read can contain Enter and the start of a draft. Chat takes
+  // input on the next commit. Accept text here, never a submit or grant.
   const openingText = (text: string) => {
     const next = visitNow.current;
     if (
@@ -829,7 +830,8 @@ export const App = ({
     drafts.edit(chatField(next.thread.id, next.initial), (draft) => pasteDraft(draft, text));
   };
   useInput((input, key) => {
-    if (visit || key.eventType === "release") return;
+    if (key.eventType === "release") return;
+    if (visit) return controls.current?.onInput(input, key);
     if (visitNow.current) {
       if (key.escape) return closeChat();
       if (!key.ctrl && !key.meta && !key.super && !key.hyper) openingText(input);
@@ -864,7 +866,7 @@ export const App = ({
   });
   // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
   usePaste((pasted) => {
-    if (visit) return;
+    if (visit) return controls.current?.onPaste(pasted);
     if (visitNow.current) return openingText(pasted);
     const open = composingNow.current;
     if (open !== null) setComposing({ ...open, text: withTyped(open.text, pasted) });
@@ -1013,10 +1015,8 @@ export const App = ({
   // Cleared, not only hidden, so the old layout coming back does not bring back its hover.
   if (hover !== null && hovered === null) setHover(null);
 
-  // After `useInput`, so Ink's stdin listener is in place before this one.
-  useMouse({
+  const fleetMouse: MouseHandlers = {
     viewport: { columns, rows: screenRows },
-    active: !visit,
     onMotion: ({ column, row: screenRow }) => {
       const target = clickable() ? targetAt(column, screenRow) : null;
       const over: HoverTarget | null =
@@ -1087,11 +1087,15 @@ export const App = ({
           return;
       }
     },
-  });
+  };
+  // One stdin listener after Ink’s own. Keep it through view changes, including
+  // the interval between the first frame and React’s passive effects.
+  useMouse(() => (visit ? (controls.current?.mouse ?? null) : fleetMouse));
 
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
   if (visit && chat)
     return h(Chat, {
+      controls,
       visit,
       source: chat,
       drafts,

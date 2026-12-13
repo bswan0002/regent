@@ -7,12 +7,19 @@ import {
   Text,
   useIsScreenReaderEnabled,
   useCursor,
-  useInput,
-  usePaste,
+  type Key,
   useStdout,
   useWindowSize,
 } from "ink";
-import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createElement as h,
+  useEffect,
+  useImperativeHandle,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 import { conversationRows } from "../chat/conversation.ts";
 import { deliberatePress } from "./bindings.ts";
 import { useDecision } from "./chatDecision.ts";
@@ -37,9 +44,17 @@ import type { InboxDetails, InboxRow } from "./inboxRows.ts";
 import type { InboxSource } from "./inboxSource.ts";
 import { useInputState } from "./inputState.ts";
 import { cells, type Line, seg, formattedLine, clipLine } from "./line.ts";
-import { currentViewport, useMouse, type Motion } from "./mouse.ts";
+import { currentViewport, type MouseHandlers, useTerminalSelection, type Motion } from "./mouse.ts";
+
+/** The mounted view receives input as soon as Ink commits its first frame. */
+export interface ChatControls {
+  readonly onInput: (input: string, key: Key) => void;
+  readonly onPaste: (text: string) => void;
+  readonly mouse: MouseHandlers | null;
+}
 
 interface ChatProps {
+  readonly controls: RefObject<ChatControls | null>;
   readonly visit: Visit;
   readonly source: ChatSource;
   readonly drafts: Drafts;
@@ -63,6 +78,7 @@ interface Selection {
 const blank: Line = [];
 
 export const Chat = ({
+  controls,
   visit,
   source,
   drafts,
@@ -391,8 +407,8 @@ export const Chat = ({
     select(null);
     drafts.edit(chatField(id, next), (d) => pasteDraft(d, text));
   };
-  useInput((input, key) => {
-    if (closed.current || key.eventType === "release") return;
+  const onInput = (input: string, key: Key) => {
+    if (closed.current) return;
     if (key.escape) return leaveChat();
     if (tiny || !currentViewport(stdout, columns, rows)) return;
     drag.current = null;
@@ -469,8 +485,7 @@ export const Chat = ({
       return;
     }
     if (editable) drafts.edit(field, (d) => editDraft(d, input, key, size, maxRows));
-  });
-  usePaste(textInput);
+  };
 
   const editorStart = 3 + linesAvailable;
   const point = ({ column, row }: Motion): Point => ({
@@ -501,8 +516,7 @@ export const Chat = ({
       );
     }
   };
-  useMouse({
-    active: mouse && !tiny,
+  const pointer: MouseHandlers = {
     viewport: { columns, rows },
     onWheel: (direction) => scroll(3 * direction),
     onClick: (pos) => {
@@ -527,7 +541,13 @@ export const Chat = ({
       dragTo(pos);
       drag.current = null;
     },
-  });
+  };
+  useTerminalSelection(!mouse || tiny);
+  useImperativeHandle(controls, () => ({
+    onInput,
+    onPaste: textInput,
+    mouse: mouse && !tiny ? pointer : null,
+  }));
 
   const moreAbove = selected && lines[start]?.id === selected.key && lines[start]!.offset >= 0;
   const keyHints = keys

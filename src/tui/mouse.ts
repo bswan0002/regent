@@ -5,7 +5,7 @@
  * listener, which sees each chunk Ink reads.
  */
 import { useStdin, useStdout } from "ink";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect } from "react";
 
 /** A left- or right-button press, at a 1-based terminal cell. */
 export interface Click {
@@ -101,33 +101,47 @@ export const currentViewport = (stdout: NodeJS.WritableStream, columns: number, 
   (!("columns" in stdout) || !stdout.columns || columns === stdout.columns) &&
   (!("rows" in stdout) || !stdout.rows || rows === stdout.rows);
 
-/**
- * Reports the terminal's left and right clicks to `onClick`, and the pointer's motion to
- * `onMotion`, while the component is mounted, with mouse reporting on. Unmounting turns it off:
- * Ink unmounts on exit, on SIGTERM and SIGHUP, and on an uncaught error, so no exit leaves the
- * terminal reporting.
- */
-export const useMouse = (handlers: {
+export interface MouseHandlers {
   readonly onClick: (click: Click) => void;
-  readonly active?: boolean;
   readonly onMotion?: (motion: Motion) => void;
   readonly onDrag?: (motion: Motion) => void;
   readonly onRelease?: (motion: Motion) => void;
   readonly onWheel?: (direction: -1 | 1) => void;
   /** Suppress hits while React still has the geometry from before a resize. */
   readonly viewport?: { readonly columns: number; readonly rows: number };
-}): void => {
+}
+
+/** Give the terminal native selection while Chat is open. Restore Fleet's mode
+ * in the layout cleanup, before the app's final listener cleanup on exit. */
+export const useTerminalSelection = (enabled: boolean) => {
+  const { stdout } = useStdout();
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    stdout.write(MOUSE_OFF);
+    return () => {
+      stdout.write(MOUSE_ON);
+    };
+  }, [enabled, stdout]);
+};
+
+/**
+ * Reports the terminal's left and right clicks to `onClick`, and the pointer's motion to
+ * `onMotion`, while the component is mounted, with mouse reporting on. Unmounting turns it off:
+ * Ink unmounts on exit, on SIGTERM and SIGHUP, and on an uncaught error, so no exit leaves the
+ * terminal reporting.
+ */
+export const useMouse = (current: () => MouseHandlers | null): void => {
   const { stdin } = useStdin();
   const { stdout } = useStdout();
-  const active = handlers.active ?? true;
   const handle = useEffectEvent((report: MouseReport) => {
+    const handlers = current();
+    if (!handlers) return;
     const size = handlers.viewport;
     if (
-      !active ||
-      (size &&
-        (!currentViewport(stdout, size.columns, size.rows) ||
-          report.row > size.rows ||
-          report.column > size.columns))
+      size &&
+      (!currentViewport(stdout, size.columns, size.rows) ||
+        report.row > size.rows ||
+        report.column > size.columns)
     )
       return;
     switch (report.kind) {
@@ -144,7 +158,6 @@ export const useMouse = (handlers: {
     }
   });
   useEffect(() => {
-    if (!active) return;
     const parser = mouseParser(true);
     const onData = (chunk: string | Buffer) => {
       for (const report of parser.push(String(chunk))) handle(report);
@@ -155,5 +168,5 @@ export const useMouse = (handlers: {
       stdin.off("data", onData);
       stdout.write(MOUSE_OFF);
     };
-  }, [stdin, stdout, active]);
+  }, [stdin, stdout]);
 };

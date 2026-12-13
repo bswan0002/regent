@@ -2011,13 +2011,28 @@ describe("built-in Chat", () => {
           () => tui.row("reader-11")?.startsWith("▌") === true,
         );
         const before = tui.lines().slice(2, -2);
+        // Send input at the first opportunity after Ink writes a new view.
+        // A reader can click or paste before React runs passive effects.
+        const afterFrame = (matches: () => boolean, input: () => string) => {
+          const normal = tui.app.stdout.write;
+          tui.app.stdout.write = (...params) => {
+            normal(...params);
+            if (!matches()) return;
+            tui.app.stdout.write = normal;
+            const keys = input();
+            queueMicrotask(() => tui.app.stdin.write(keys));
+          };
+        };
+        afterFrame(
+          () => !!tui.lines()[0]?.includes("‹ Fleet  reader-11"),
+          () => "\u001b[200~Check café\n東京駅\u001b[201~",
+        );
         yield* tui.press(KEYS.enter);
         yield* tui.renders("an empty conversation", () =>
           tui.text().includes("No conversation recorded"),
         );
         expect(tui.attaches).toEqual([]);
         expect(world.pi.processes).toHaveLength(0);
-        yield* tui.press("\u001b[200~Check café\n東京駅\u001b[201~");
         yield* tui.renders("two draft lines", () => tui.text().includes("東京駅"));
         yield* tui.press(KEYS.left);
         yield* tui.press("の");
@@ -2029,24 +2044,35 @@ describe("built-in Chat", () => {
         );
         yield* tui.resize(38, 10);
         yield* tui.renders("ten narrow lines", () => tui.lines().length === 10);
+        expect(tui.written()).not.toContain(MOUSE_OFF);
+        yield* tui.press("\u0014");
+        yield* tui.renders("the native selection hint", () => tui.text().includes("resume mouse"));
+        expect(tui.written().lastIndexOf(MOUSE_OFF)).toBeGreaterThan(
+          tui.written().lastIndexOf(MOUSE_ON),
+        );
         yield* tui.press("\u001b");
         yield* tui.renders(
           "the original scroll",
           () => tui.row("reader-11")?.startsWith("▌") === true,
         );
         expect(tui.lines().slice(2, -2)).toEqual(before);
+        expect(tui.written().lastIndexOf(MOUSE_ON)).toBeGreaterThan(
+          tui.written().lastIndexOf(MOUSE_OFF),
+        );
         yield* tui.click(tui.rowOf("reader-10"));
         yield* tui.renders(
           "the different conversation",
           () => tui.lines()[0]?.includes("‹ Fleet  reader-10") === true,
         );
         expect(tui.text()).not.toContain("東京");
-        yield* tui.click(1);
-        yield* tui.renders(
-          "the clicked selection",
+        afterFrame(
           () => tui.row("reader-10")?.startsWith("▌") === true,
+          () => {
+            const at = tui.rowOf("reader-11");
+            return `\u001b[<0;3;${at}M\u001b[<0;3;${at}m`;
+          },
         );
-        yield* tui.click(tui.rowOf("reader-11"));
+        yield* tui.click(1);
         yield* tui.renders("the saved draft", () => tui.text().includes("東京の駅"));
         yield* tui.press(KEYS.enter);
         yield* tui.renders("a send result", () => tui.text().includes("Sent"));
