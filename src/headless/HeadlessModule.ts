@@ -1873,6 +1873,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               turnId: payload.turnId,
               outcome: payload.outcome,
               ...(payload.finalText === undefined ? {} : { finalText: payload.finalText }),
+              ...(payload.finalItemId === undefined ? {} : { finalItemId: payload.finalItemId }),
               humanStopped: payload.byHuman === true && payload.outcome === "interrupted",
               dropped: [],
               ...(payload.failure === undefined ? {} : { failure: payload.failure }),
@@ -2471,6 +2472,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
                   failure_label = ${p.failure.label ?? null}`;
         return sql`
             UPDATE turns SET status = ${p.outcome}, ended_at = COALESCE(ended_at, ${event.occurredAt}),
+              final_item_id = CASE WHEN final_text IS NULL THEN ${p.finalItemId ?? null} ELSE final_item_id END,
               final_text = COALESCE(final_text, ${p.finalText ?? null}), ${failure},
               background_pending = ${
                 p.backgroundPending === undefined

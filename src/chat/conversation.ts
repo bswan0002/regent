@@ -3,7 +3,8 @@
  * unacknowledged token deltas. Earlier pages extend those windows at the opposite end.
  * As with t3code's threadSnapshotBody, the cursor advances only with the page it describes.
  */
-import { cleanText } from "../harness/historyPage.ts";
+import { combine, type ConversationRow, pairRows } from "./reconcile.ts";
+export type { ConversationRow } from "./reconcile.ts";
 import type {
   ChatEntry,
   ChatEvent,
@@ -107,23 +108,76 @@ const rewind = (view: Conversation, event: NativeEvent) => {
   return !event.before || (event.items[0]?.at ?? Infinity) < last.at;
 };
 
-/** A withdrawn response can survive in either window, even under a different live id. */
-const retract = <A extends Windows>(windows: A, event: ChatEvent): A => {
-  if (event.type === "recorded") return windows;
-  const notices = event.items.filter((row) => row.kind === "notice");
-  if (!notices.length) return windows;
-  const byId = new Map(notices.map((n) => [n.id, n]));
-  const byNative = new Map(notices.map((n) => [n.nativeId, n]));
-  const hide = (row: ChatEntry) => {
-    const notice = byId.get(row.id) ?? (row.nativeId && byNative.get(row.nativeId));
-    return notice && row.kind !== "notice" ? { ...notice, id: row.id, at: row.at } : row;
+/** Decisions follow identity across all three projections, including pages
+ * detached from the tail. Don't infer withdrawal from matching prose. Only
+ * an existing one-to-one link can name a final that lacks its own item id. */
+const respectWithdrawals = (view: Conversation, incoming: ChatEvent) => {
+  const notices = new Map<string, ChatEntry>();
+  const aliases = new Map<string, ChatEntry>();
+  const inspect = (page: ChatEvent | undefined) => {
+    if (!page) return;
+    for (const row of page.items) {
+      if (row.kind !== "notice" || !row.nativeId) continue;
+      notices.set(row.nativeId, row);
+      aliases.set(row.id, row);
+    }
   };
-  const { live, native } = windows;
-  return {
+  for (const page of new Set([
+    view.native,
+    view.live,
+    view.recorded,
+    view.latest.native,
+    view.latest.live,
+    view.latest.recorded,
+    incoming,
+  ]))
+    inspect(page);
+  if (!notices.size) return { view, event: incoming };
+  const identify = (windows: Windows) => {
+    const { entries, other, linked } = pairRows(
+      windows.recorded?.items ?? [],
+      windows.native?.items ?? [],
+      windows.live?.items ?? [],
+    );
+    for (const row of other) {
+      const decision = row.nativeId && notices.get(row.nativeId);
+      if (!decision) continue;
+      aliases.set(row.id, decision);
+      for (const id of row.aliases ?? []) aliases.set(id, decision);
+    }
+    for (const item of entries) {
+      if (item.nativeId || (item.kind !== "assistant" && !item.finalId)) continue;
+      const i = linked.get(item.id);
+      if (i === undefined) continue;
+      const key = other[i]!.nativeId;
+      const decision = key && notices.get(key);
+      if (decision) aliases.set(item.finalId ?? item.id, decision);
+    }
+  };
+  if (incoming.items.some((item) => item.kind === "notice" && item.nativeId)) {
+    identify(view);
+    if (view.until !== undefined) identify(view.latest);
+  }
+
+  const redact = <T extends ChatEvent>(page: T): T => {
+    const decision = (row: ChatEntry) =>
+      row.kind === "assistant" && (row.nativeId ? notices.get(row.nativeId) : aliases.get(row.id));
+    if (!page.items.some(decision)) return page;
+    return {
+      ...page,
+      items: page.items.map((row) => {
+        const notice = decision(row);
+        return notice ? { ...notice, id: row.id, at: row.at } : row;
+      }),
+    };
+  };
+  const apply = <T extends Windows>(windows: T): T => ({
     ...windows,
-    ...(live ? { live: { ...live, items: live.items.map(hide) } } : {}),
-    ...(native ? { native: { ...native, items: native.items.map(hide) } } : {}),
-  };
+    ...(windows.live ? { live: redact(windows.live) } : {}),
+    ...(windows.native ? { native: redact(windows.native) } : {}),
+    ...(windows.recorded ? { recorded: redact(windows.recorded) } : {}),
+  });
+  return { view: { ...apply(view), latest: apply(view.latest) }, event: redact(incoming) };
 };
 
 /** Keep the cursor on a busy store. Discard superseded rows on an undo, a stale
@@ -192,15 +246,8 @@ export const receive = (
     const cursor = request[event.type];
     if (!current || cursor === undefined || current.before !== cursor) return view;
   }
+  ({ view, event } = respectWithdrawals(view, event));
   if (event.type === "native") {
-    // A writer may still return the old item after the Driver withdrew it.
-    const held = new Set([view.live, view.native, view.latest.live, view.latest.native]);
-    for (const page of held) {
-      if (page) event = retract({ native: event }, page).native;
-    }
-    // An older page can contain the display decision for an item on the
-    // current page. Apply it before join discards the overlapping older row.
-    if (request) view = retract({ ...view, latest: retract(view.latest, event) }, event);
     const replacement = nativeBoundary(view, event, request);
     if (replacement) return replacement;
   }
@@ -213,8 +260,7 @@ export const receive = (
     const until = Math.min(view.until ?? Infinity, items[end - 1]!.at);
     return { ...view, [event.type]: page, until };
   }
-  const latest = retract({ ...view.latest, [event.type]: event }, event);
-  view = retract(view, event);
+  const latest = { ...view.latest, [event.type]: event };
   if (view.until !== undefined) return { ...view, latest };
   if (event.type === "live") return { ...view, latest, live: event };
   const page = refresh(view[event.type], event);
@@ -234,173 +280,54 @@ export const receive = (
 export const toLatest = (view: Conversation): Conversation =>
   view.until === undefined ? view : { ...view.latest, latest: view.latest };
 
-/** Alternate keys let a reading anchor follow a streamed row onto the transcript. */
-export type ConversationRow = ChatEntry & { readonly aliases?: readonly string[] };
-
-const combine = (primary: ConversationRow, other: ConversationRow): ConversationRow => ({
-  ...primary,
-  aliases: [...(primary.aliases ?? []), other.id, ...(other.aliases ?? [])],
-});
-
-const truncated = "\n[… truncated]";
-/** Only a flagged crop can match by prefix. Never treat the author's ellipsis as truncation. */
-const prefix = (entry: ChatEntry, text: string) => {
-  if (
-    !entry.clipped ||
-    text.length < 8192 ||
-    entry.status === "streaming" ||
-    entry.status === "incomplete"
-  )
-    return undefined;
-  if (text.endsWith(truncated)) return text.slice(0, -truncated.length);
-  return text.endsWith("…") ? text.slice(0, -1) : text;
-};
-
-const sameBody = (a: ChatEntry, b: ChatEntry) => {
-  if (a.text === b.text) return true;
-  const first = cleanText(a.text);
-  const second = cleanText(b.text);
-  if (first === second) return true;
-  const left = prefix(a, first);
-  const right = prefix(b, second);
-  return (
-    (left !== undefined && second.startsWith(left)) ||
-    (right !== undefined && first.startsWith(right))
-  );
-};
-
-const sameFinal = (entry: ChatEntry, candidate: ChatEntry) =>
-  entry.startedAt !== undefined &&
-  candidate.kind === "assistant" &&
-  candidate.status !== "streaming" &&
-  (candidate.completedAt ?? candidate.at) >= entry.startedAt - 2000 &&
-  (candidate.completedAt ?? candidate.at) <= entry.at + 2000 &&
-  sameBody(entry, candidate);
-
-const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
-  entry.deliveredAt !== undefined &&
-  entry.kind === "message" &&
-  candidate.kind === "user" &&
-  Math.abs(candidate.at - entry.deliveredAt) <= 5000 &&
-  sameBody(entry, candidate);
-
-const liveKey = (entry: ChatEntry) =>
-  entry.kind === "tool"
-    ? entry.toolId === undefined
-      ? undefined
-      : "call:" + entry.toolId
-    : entry.nativeId === undefined
-      ? undefined
-      : "part:" + entry.nativeId;
-
-/** A stable native id takes priority over a nearby message with the same text.
- * Where either side lacks an id, pair complete blocks once by save time. */
-const withActivity = (native: readonly ChatEntry[], activity: readonly ChatEntry[]) => {
-  const positions = new Map<string, number>();
-  for (const [i, item] of native.entries()) {
-    const key = liveKey(item);
-    if (key !== undefined) positions.set(key, i);
-  }
-  const reserved = new Set(activity.map(liveKey));
-  const captured = new Map<number, ConversationRow>();
-  const live: ConversationRow[] = [];
-  for (const entry of activity.toReversed()) {
-    const key = liveKey(entry);
-    let index = key === undefined ? -1 : (positions.get(key) ?? -1);
-    if (index < 0 && entry.kind === "assistant" && entry.status === undefined) {
-      const saved = entry.completedAt ?? entry.at;
-      index = native.findLastIndex(
-        (row, i) =>
-          !captured.has(i) &&
-          row.kind === "assistant" &&
-          (row.nativeId === undefined || (key === undefined && !reserved.has(liveKey(row)))) &&
-          Math.abs(row.at - saved) <= 5000 &&
-          sameBody(entry, row),
-      );
-    }
-    if (index < 0 || captured.has(index)) live.push(entry);
-    else {
-      const row = native[index]!;
-      // A withdrawn row always wins. A clipped block must not replace its complete native copy.
-      const current =
-        row.kind === "notice" ||
-        (entry.clipped &&
-          entry.kind === "assistant" &&
-          (!row.clipped || row.text.length >= entry.text.length))
-          ? row
-          : { ...entry, at: row.at, id: row.id };
-      captured.set(index, combine(current, entry));
-    }
-  }
-  return {
-    rows: native.map((item, i) => captured.get(i) ?? item),
-    live: live.reverse(),
-  };
-};
-
-/** Keep OpenCode parts with the same timestamp in native order. Replace a matched
- * assistant block or delivered prompt in place rather than appending a second copy. */
+/** Keep OpenCode parts with a shared timestamp in native order. The displayed
+ * entry owns the Inbox receipt. Its aliases tie together all reading anchors. */
 export const conversationRows = (view: Conversation): readonly ConversationRow[] => {
   const { records, transcript } = edges(view);
   const start = Math.max(records, transcript === Number.MAX_SAFE_INTEGER ? -1 : transcript);
   const end = view.until ?? Infinity;
-  const { rows, live } = withActivity(view.native?.items ?? [], view.live?.items ?? []);
-  const other = [...rows, ...live];
-  // Restrict comparisons to plausible matches. An item may be clipped at different
-  // boundaries by the Driver, the ledger and the native transcript.
-  const byBody = new Map<string, number[]>();
-  const key = (entry: ChatEntry) => {
-    const head = entry.text.slice(0, 64);
-    return cleanText(head) === head ? head : cleanText(entry.text).slice(0, 64);
-  };
-  for (const [i, row] of other.entries()) {
-    if (row.kind !== "user" && row.kind !== "assistant") continue;
-    const candidates = byBody.get(key(row)) ?? [];
-    candidates.push(i);
-    byBody.set(key(row), candidates);
-  }
-  // A completed live block without an id can precede its sibling already saved
-  // in the transcript. Consume repeated equal replies by completion, newest first.
-  if (live.length && rows.length) {
-    const saved = (index: number) => other[index]!.completedAt ?? other[index]!.at;
-    for (const matches of byBody.values()) {
-      if (matches.length > 1) matches.sort((a, b) => saved(a) - saved(b));
-    }
-  }
-  const recorded: ConversationRow[] = [];
-  // Keep the Reply's Inbox id and receipt, plus the recorded turn's reading
-  // anchor. Either half can be the last visible item at a page boundary.
   const items = view.recorded?.items ?? [];
-  const replied = new Set<string>();
-  for (const item of items) if (item.finalId) replied.add(item.finalId);
-  for (const item of items.toReversed()) {
-    if (replied.has(item.id)) continue;
+  const { entries, other, linked } = pairRows(
+    items,
+    view.native?.items ?? [],
+    view.live?.items ?? [],
+  );
+  const recorded: ConversationRow[] = [];
+  for (const item of entries) {
     const entry = item.finalId ? { ...item, aliases: [item.finalId] } : item;
-    const final = entry.kind === "assistant" || entry.finalId !== undefined;
-    const candidates = byBody.get(key(entry));
-    const match = final ? sameFinal : sameDelivery;
-    const at = candidates?.findLastIndex((i) => match(entry, other[i]!)) ?? -1;
-    if (!candidates || at < 0) {
+    const index = linked.get(item.id);
+    if (index === undefined) {
       recorded.push(entry);
       continue;
     }
-    const index = candidates.splice(at, 1)[0]!;
     const row = other[index]!;
     const body =
       entry.clipped && (!row.clipped || row.text.length > entry.text.length) ? row : entry;
-    const value = final
-      ? {
-          ...entry,
-          at: row.at < start ? entry.at : row.at,
-          text: body.text,
-          clipped: body.clipped ?? false,
-        }
-      : entry;
+    const value =
+      entry.kind === "message"
+        ? entry
+        : {
+            ...entry,
+            at: row.at < start ? entry.at : row.at,
+            text: body.text,
+            clipped: body.clipped ?? false,
+          };
     other[index] = combine(value, row);
+  }
+  // The first recorded frame and the retained Driver block can both predate a
+  // Codex visibility decision. Wait only for those completed, keyed answers.
+  // A partial native page might have deferred the matching item to its cursor.
+  const pending = new Set<string>();
+  if (!view.native || view.native.before || view.native.warning) {
+    const loaded = new Set(view.native?.items.map((item) => item.nativeId));
+    for (const row of items)
+      if (row.kind === "assistant" && row.nativeId && !loaded.has(row.nativeId))
+        pending.add(row.nativeId);
   }
   return [...recorded.reverse(), ...other]
     .filter(
       (row) =>
+        !(row.kind === "assistant" && row.nativeId && pending.has(row.nativeId)) &&
         (row.at >= start || row.status === "streaming" || row.status === "running") &&
         row.at <= end,
     )

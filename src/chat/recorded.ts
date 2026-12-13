@@ -4,7 +4,7 @@
  * The row number breaks ties even for a batch committed in the same millisecond.
  */
 import { barePrompt } from "../headless/envelope.ts";
-import { fingerprint } from "../harness/historyPage.ts";
+import { correlationId, fingerprint } from "../harness/historyPage.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { type ThreadRow } from "../threads/row.ts";
@@ -30,13 +30,13 @@ interface RecordRow extends Position {
   readonly status: string | null;
   readonly unread: number;
   readonly possible_repeat: number;
-  readonly current_session: number;
   readonly paired_at: number | null;
   readonly prompt_id: string | null;
   readonly question: string | null;
   readonly reply_turn_id: string | null;
   readonly reply_text: string | null;
-  readonly reply_started_at: number | null;
+  readonly started_at: number | null;
+  readonly final_item_id: string | null;
 }
 
 const entry = (row: RecordRow): ChatEntry => {
@@ -70,16 +70,26 @@ const entry = (row: RecordRow): ChatEntry => {
       status: row.possible_repeat ? row.status! + " · possible repeat" : row.status!,
     };
   }
+  // Only native ids can be compared across projections. The ledger's own
+  // generated turn_id is an anchor, never a provider prompt id.
+  const nativeId = correlationId(row.final_item_id);
+  const identity = {
+    ...(row.started_at === null ? {} : { startedAt: row.started_at }),
+    ...(row.prompt_id ? { turnId: row.prompt_id } : {}),
+    ...(nativeId ? { nativeId } : {}),
+  };
   if (row.source === 1) {
+    // A replacement session has no authority over the prior item's
+    // visibility. A Reply already delivered to the user has its own row.
+    if (row.final_item_id && row.started_at === null)
+      return { id: "turn:" + row.id, kind: "notice", at, text: "Assistant message unavailable" };
     return {
       ...clip,
       id: "turn:" + row.id,
       kind: text ? "assistant" : "notice",
       at,
       text,
-      ...(row.current_session
-        ? { turnId: row.prompt_id ?? row.id, startedAt: row.paired_at! }
-        : {}),
+      ...identity,
       ...(row.status === "completed" ? {} : { status: row.status! }),
     };
   }
@@ -92,7 +102,7 @@ const entry = (row: RecordRow): ChatEntry => {
     text,
     ...(row.unread ? { unread: row.id } : {}),
     ...(row.reply_turn_id === null ? {} : { finalId: "turn:" + row.reply_turn_id }),
-    ...(row.reply_started_at === null ? {} : { startedAt: row.reply_started_at }),
+    ...identity,
   };
 };
 
@@ -110,7 +120,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
     WITH incoming AS (
       SELECT created_at AS at, 0 AS source, m.rowid AS row, message_id AS id,
         substr(m.body, 1, ${ITEM_CHARS + 1}) AS body, sender, status, 0 AS unread,
-        possible_repeat, 0 AS current_session, CASE WHEN request_part IS NULL THEN delivered_at END AS paired_at, NULL AS prompt_id,
+        possible_repeat, CASE WHEN request_part IS NULL THEN delivered_at END AS paired_at,
         CASE WHEN request_part='ending' THEN request_id END AS question_id
       FROM messages m WHERE m.thread_id = ${id} AND (created_at, m.rowid) < (${at}, ${edge(0)})
       ORDER BY created_at DESC, m.rowid DESC LIMIT ${PAGE_ROWS + 1}
@@ -118,8 +128,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       SELECT ended_at AS at, 1 AS source, rowid AS row, turn_id AS id,
         CASE WHEN unverified_final = 0 THEN substr(final_text, 1, ${ITEM_CHARS + 1}) END AS body,
         NULL AS sender, status,
-        0 AS unread, 0 AS possible_repeat, session_ref IS ${thread.session_ref} AS current_session,
-        started_at AS paired_at, prompt_id, NULL AS question_id
+        0 AS unread, 0 AS possible_repeat, NULL AS paired_at, NULL AS question_id
       FROM turns WHERE thread_id = ${id} AND ended_at IS NOT NULL
         AND (ended_at, rowid) < (${at}, ${edge(1)})
         AND ((unverified_final = 0 AND length(final_text) > 0) OR status <> 'completed')
@@ -127,15 +136,15 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
     ), outgoing AS (
       SELECT created_at AS at, 2 AS source, rowid AS row, message_id AS id,
         substr(body, 1, ${ITEM_CHARS + 1}) AS body, NULL AS sender, NULL AS status,
-        read_at IS NULL AS unread, 0 AS possible_repeat, 0 AS current_session, NULL AS paired_at, NULL AS prompt_id, NULL AS question_id
+        read_at IS NULL AS unread, 0 AS possible_repeat, NULL AS paired_at, NULL AS question_id
       FROM human_messages WHERE sender_thread_id = ${id} AND (created_at, rowid) < (${at}, ${edge(2)})
       ORDER BY created_at DESC, rowid DESC LIMIT ${PAGE_ROWS + 1}
     ), decisions AS (
       SELECT answered_at AS at, 3 AS source, rowid AS row, approval_id AS id,
         substr(tool,1,128) || CASE WHEN status='denied' THEN ' · denied'
           WHEN scope='session' THEN ' · allowed for session' ELSE ' · allowed once' END AS body,
-        NULL AS sender, status, 0 AS unread, 0 AS possible_repeat, 0 AS current_session,
-        NULL AS paired_at, NULL AS prompt_id, NULL AS question_id
+        NULL AS sender, status, 0 AS unread, 0 AS possible_repeat,
+        NULL AS paired_at, NULL AS question_id
       FROM approvals WHERE thread_id = ${id} AND answered_at IS NOT NULL
         AND status IN ('approved','denied') AND (answered_at,rowid) < (${at},${edge(3)})
       ORDER BY answered_at DESC,rowid DESC LIMIT ${PAGE_ROWS + 1}
@@ -145,9 +154,11 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       ORDER BY at DESC, source DESC, row DESC LIMIT ${PAGE_ROWS + 1}
     )
     SELECT r.*, t.name, t.project, m.requested_mode,
-      final.turn_id AS reply_turn_id,
-      substr(final.final_text, 1, ${ITEM_CHARS + 1}) AS reply_text,
-      CASE WHEN final.session_ref IS ${thread.session_ref} THEN final.started_at END AS reply_started_at,
+      CASE WHEN r.source=2 THEN final.turn_id END AS reply_turn_id,
+      CASE WHEN r.source=2 THEN substr(final.final_text, 1, ${ITEM_CHARS + 1}) END AS reply_text,
+      CASE WHEN final.session_ref IS ${thread.session_ref} THEN final.started_at END AS started_at,
+      CASE WHEN final.session_ref IS ${thread.session_ref} THEN final.prompt_id END AS prompt_id,
+      CASE WHEN r.source=1 OR final.session_ref IS ${thread.session_ref} THEN final.final_item_id END AS final_item_id,
       CASE WHEN length(q.task)>4096 THEN substr(q.task,1,4096) || '…' ELSE q.task END AS question
     FROM recent r LEFT JOIN threads t ON t.thread_id = r.sender
     LEFT JOIN messages m ON r.source=0 AND m.rowid=r.row
@@ -157,8 +168,9 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
     LEFT JOIN requests reply ON r.source=2 AND substr(r.id,1,6)='reply:'
       AND reply.request_id=substr(r.id,7) AND reply.responder=${id}
       AND reply.kind='create' AND reply.state='replied' AND reply.batch_id IS NULL
-    LEFT JOIN turns final ON final.turn_id=reply.reply_turn_id AND final.thread_id=${id}
-      AND final.status='completed' AND final.unverified_final=0 AND final.final_text IS NOT NULL
+    LEFT JOIN turns final ON final.turn_id=CASE WHEN r.source=1 THEN r.id ELSE reply.reply_turn_id END
+      AND final.thread_id=${id} AND (r.source=1 OR final.status='completed')
+      AND final.unverified_final=0 AND final.final_text IS NOT NULL
     ORDER BY r.at DESC, r.source DESC, r.row DESC
   `;
   const items: ChatEntry[] = [];

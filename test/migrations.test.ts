@@ -595,6 +595,9 @@ describe("52_chat_history", () => {
           yield* turn("returned", "visible");
           yield* swap("returned", "codex");
           yield* turn("returned", "private-last");
+          yield* run(upTo(52));
+          // A reviewer might have used the first preview before finals carried item ids.
+          yield* turn("codex", "preview-only");
           yield* run(migrations);
           yield* turn("codex", "checked-new");
           const page = (id: string) =>

@@ -374,7 +374,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
     const pendingSteers = new Map<string, { readonly turnId: string; answered: boolean }>();
     /** The refs of regent's prompts and steers this turn read. */
     let turnRefs: Array<string> = [];
-    let finalText: string | undefined;
+    let final: { readonly text: string; readonly nativeId?: string } | undefined;
     // A display decision can arrive after provisional text. Never stream this item again.
     const hiddenItems = new Set<string>();
     let interruptRequested = false;
@@ -418,7 +418,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           activeTurnId = turnId;
           startingTurn = false;
           turnRefs = [];
-          finalText = undefined;
+          final = undefined;
           finalError = undefined;
           yield* Deferred.succeed(turnStarted, undefined);
           if (unannounced) return;
@@ -503,7 +503,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             const identity = id === undefined ? {} : { nativeId: id };
             if ((id !== undefined && hiddenItems.has(id)) || hiddenAgentMessage(item)) {
               if (id !== undefined) hiddenItems.add(id);
-              finalText = undefined;
+              final = undefined;
               return yield* emit({
                 type: "activity",
                 activity: { kind: "text", ...identity, text: "", hidden: true },
@@ -511,7 +511,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             }
             const text = stringField(item, "text");
             if (text === undefined || text.length === 0) return;
-            finalText = text;
+            final = { ...identity, text };
             return yield* emit({ type: "activity", activity: { kind: "text", ...identity, text } });
           }
           const activity = toolActivity(item);
@@ -562,7 +562,8 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           const ended = {
             type: "turn-ended" as const,
             outcome,
-            finalText,
+            finalText: final?.text,
+            ...(final?.nativeId ? { finalItemId: final.nativeId } : {}),
             promptRefs: turnRefs,
             ...(outcome === "failed" && detail !== undefined ? { detail } : {}),
             ...(byHuman ? { byHuman } : {}),

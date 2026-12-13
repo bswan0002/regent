@@ -113,6 +113,7 @@ export type TurnInput =
       readonly turnId: string;
       readonly outcome: TurnOutcome;
       readonly finalText?: string;
+      readonly finalItemId?: string;
       /** Why it failed, as the source classed its harness's error. */
       readonly failure?: TurnFailure;
       /** The user stopped it, in a TUI. */
@@ -503,6 +504,7 @@ export const make = (
           turnId: input.turnId,
           outcome: input.outcome,
           finalText: input.finalText ?? null,
+          ...(input.finalItemId === undefined ? {} : { finalItemId: input.finalItemId }),
           ...(input.failure === undefined ? {} : { failure: input.failure }),
           ...(input.backgroundPending === undefined
             ? {}

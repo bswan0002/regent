@@ -1,0 +1,192 @@
+import { cleanText } from "../harness/historyPage.ts";
+import type { ChatEntry } from "./operations.ts";
+
+/** Alternate keys let a reading anchor follow a streamed row onto the transcript. */
+export type ConversationRow = ChatEntry & { readonly aliases?: readonly string[] };
+
+export const combine = (primary: ConversationRow, other: ConversationRow): ConversationRow => ({
+  ...primary,
+  aliases: [...(primary.aliases ?? []), other.id, ...(other.aliases ?? [])],
+});
+
+const truncated = "\n[… truncated]";
+/** Only a flagged crop can match by prefix. Never treat the author's ellipsis as truncation. */
+const prefix = (entry: ChatEntry, text: string) => {
+  if (
+    !entry.clipped ||
+    text.length < 8192 ||
+    entry.status === "streaming" ||
+    entry.status === "incomplete"
+  )
+    return undefined;
+  if (text.endsWith(truncated)) return text.slice(0, -truncated.length);
+  return text.endsWith("…") ? text.slice(0, -1) : text;
+};
+
+const sameBody = (a: ChatEntry, b: ChatEntry) => {
+  if (a.text === b.text) return true;
+  const first = cleanText(a.text);
+  const second = cleanText(b.text);
+  if (first === second) return true;
+  const left = prefix(a, first);
+  const right = prefix(b, second);
+  return (
+    (left !== undefined && second.startsWith(left)) ||
+    (right !== undefined && first.startsWith(right))
+  );
+};
+
+const sameFinal = (entry: ChatEntry, candidate: ChatEntry) =>
+  entry.startedAt !== undefined &&
+  (candidate.completedAt ?? candidate.at) >= entry.startedAt - 2000 &&
+  (candidate.completedAt ?? candidate.at) <= entry.at + 2000 &&
+  sameBody(entry, candidate);
+
+const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
+  entry.deliveredAt !== undefined &&
+  entry.kind === "message" &&
+  candidate.kind === "user" &&
+  Math.abs(candidate.at - entry.deliveredAt) <= 5000 &&
+  sameBody(entry, candidate);
+
+const liveKey = (entry: ChatEntry) =>
+  entry.kind === "tool"
+    ? entry.toolId === undefined
+      ? undefined
+      : "call:" + entry.toolId
+    : entry.nativeId === undefined
+      ? undefined
+      : "part:" + entry.nativeId;
+
+const differentTurns = (a: ChatEntry, b: ChatEntry) =>
+  a.turnId !== undefined && b.turnId !== undefined && a.turnId !== b.turnId;
+
+/** A stable native id takes priority over a nearby message with the same text.
+ * Where either side lacks an id, pair complete blocks once by save time. */
+const withActivity = (native: readonly ChatEntry[], activity: readonly ChatEntry[]) => {
+  const positions = new Map<string, number>();
+  for (const [i, item] of native.entries()) {
+    const key = liveKey(item);
+    if (key !== undefined) positions.set(key, i);
+  }
+  const reserved = new Set(activity.map(liveKey));
+  const captured = new Map<number, ConversationRow>();
+  const live: ConversationRow[] = [];
+  for (const entry of activity.toReversed()) {
+    const key = liveKey(entry);
+    let index = key === undefined ? -1 : (positions.get(key) ?? -1);
+    if (index >= 0 && differentTurns(entry, native[index]!)) index = -1;
+    if (index < 0 && entry.kind === "assistant" && entry.status === undefined) {
+      const saved = entry.completedAt ?? entry.at;
+      index = native.findLastIndex(
+        (row, i) =>
+          !captured.has(i) &&
+          row.kind === "assistant" &&
+          !differentTurns(entry, row) &&
+          (row.nativeId === undefined || (key === undefined && !reserved.has(liveKey(row)))) &&
+          Math.abs(row.at - saved) <= 5000 &&
+          sameBody(entry, row),
+      );
+    }
+    if (index < 0 || captured.has(index)) live.push(entry);
+    else {
+      const row = native[index]!;
+      // A withdrawn row always wins. A clipped block must not replace its complete native copy.
+      const current =
+        row.kind === "notice" ||
+        (entry.clipped &&
+          entry.kind === "assistant" &&
+          (!row.clipped || row.text.length >= entry.text.length))
+          ? row
+          : {
+              ...entry,
+              at: row.at,
+              id: row.id,
+              ...(row.nativeId ? { nativeId: row.nativeId } : {}),
+              ...(row.turnId ? { turnId: row.turnId } : {}),
+            };
+      captured.set(index, combine(current, entry));
+    }
+  }
+  return {
+    rows: native.map((item, i) => captured.get(i) ?? item),
+    live: live.reverse(),
+  };
+};
+
+/** Match the wire's three sources before choosing a timestamp, receipt or anchor.
+ * A provider item identifies one block. A prompt can have several, so still
+ * require its body. Reserve both sorts of matches before trying the clock. */
+export const pairRows = (
+  ledger: readonly ChatEntry[],
+  native: readonly ChatEntry[],
+  activity: readonly ChatEntry[],
+) => {
+  const { rows, live } = withActivity(native, activity);
+  const other: ConversationRow[] = [...rows, ...live];
+  const byBody = new Map<string, number[]>();
+  const byItem = new Map<string, number>();
+  const key = (entry: ChatEntry) => {
+    const head = entry.text.slice(0, 64);
+    return cleanText(head) === head ? head : cleanText(entry.text).slice(0, 64);
+  };
+  for (const [i, row] of other.entries()) {
+    if (row.nativeId && (row.kind === "assistant" || row.kind === "notice"))
+      byItem.set(row.nativeId, i);
+    if (row.kind !== "user" && row.kind !== "assistant") continue;
+    const candidates = byBody.get(key(row)) ?? [];
+    candidates.push(i);
+    byBody.set(key(row), candidates);
+  }
+  if (live.length && rows.length) {
+    const saved = (index: number) => other[index]!.completedAt ?? other[index]!.at;
+    for (const matches of byBody.values()) {
+      if (matches.length > 1) matches.sort((a, b) => saved(a) - saved(b));
+    }
+  }
+
+  // An implicit Reply has the turn's keys even when it crosses a page boundary.
+  const replied = new Set<string>();
+  for (const item of ledger) if (item.finalId) replied.add(item.finalId);
+  const entries = ledger.filter((e) => !replied.has(e.id)).reverse();
+  const linked = new Map<string, number>();
+  const used = new Set<number>();
+  const claim = (id: string, i: number) => {
+    linked.set(id, i);
+    used.add(i);
+  };
+  for (const entry of entries) {
+    if (!entry.nativeId) continue;
+    const i = byItem.get(entry.nativeId);
+    if (i === undefined || used.has(i)) continue;
+    const row = other[i]!;
+    if (differentTurns(entry, row)) continue;
+    // A human receipt is independent of the provider's display decision.
+    if (
+      row.kind === "notice"
+        ? entry.kind === "notice"
+        : row.status !== "streaming" &&
+          (entry.kind === "assistant" || (entry.finalId && sameBody(entry, row)))
+    )
+      claim(entry.id, i);
+  }
+  for (const exact of [true, false]) {
+    for (const entry of entries) {
+      if (linked.has(entry.id) || (exact && !entry.turnId)) continue;
+      const final = entry.kind === "assistant" || entry.finalId !== undefined;
+      if (!final && entry.kind !== "message") continue;
+      const index = byBody.get(key(entry))?.findLast((i) => {
+        if (used.has(i)) return false;
+        const candidate = other[i]!;
+        if (!final) return sameDelivery(entry, candidate);
+        if (candidate.kind !== "assistant" || candidate.status === "streaming") return false;
+        if (entry.nativeId && candidate.nativeId) return false;
+        if (entry.turnId && candidate.turnId)
+          return exact && entry.turnId === candidate.turnId && sameBody(entry, candidate);
+        return !exact && sameFinal(entry, candidate);
+      });
+      if (index !== undefined) claim(entry.id, index);
+    }
+  }
+  return { entries, other, linked };
+};

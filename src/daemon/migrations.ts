@@ -1264,15 +1264,14 @@ const harnessSwap = Effect.gen(function* () {
   yield* sql`ALTER TABLE threads ADD COLUMN seed_reminds INTEGER NOT NULL DEFAULT 0`;
 });
 
-/** The recent conversation and earlier pages, walked backwards by time and rowid. */
-const chatHistory = Effect.gen(function* () {
+// A turn recorded before Chat carried the provider's item id cannot be matched
+// to a later withdrawal. Its text stays available to other readers and any
+// correspondence already delivered remains independent.
+const withholdCodexFinals = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // Earlier Codex Drivers retained text without its display instruction. Only the
-  // native reader can verify those answers. Preserve the original text for other readers.
-  yield* sql`ALTER TABLE turns ADD COLUMN unverified_final INTEGER NOT NULL DEFAULT 0`;
   yield* sql`
     UPDATE turns SET unverified_final = 1
-    WHERE final_text IS NOT NULL AND thread_id IN (
+    WHERE unverified_final = 0 AND final_text IS NOT NULL AND thread_id IN (
       SELECT thread_id FROM threads WHERE launch_harness IS NULL AND harness = 'codex'
     )
   `;
@@ -1293,13 +1292,22 @@ const chatHistory = Effect.gen(function* () {
       FROM changes
     )
     UPDATE turns SET unverified_final = 1
-    WHERE final_text IS NOT NULL AND turn_id IN (
+    WHERE unverified_final = 0 AND final_text IS NOT NULL AND turn_id IN (
       SELECT json_extract(e.payload_json, '$.turnId')
       FROM periods p CROSS JOIN events e
       WHERE p.harness = 'codex' AND e.thread_id = p.thread_id
         AND e.sequence > p.start AND e.sequence < p.finish AND e.event_type = 'turn.started'
     )
   `;
+});
+
+/** The recent conversation and earlier pages, walked backwards by time and rowid. */
+const chatHistory = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  // Earlier Codex Drivers retained text without its display instruction. Only the
+  // native reader can verify those answers. Preserve the original text for other readers.
+  yield* sql`ALTER TABLE turns ADD COLUMN unverified_final INTEGER NOT NULL DEFAULT 0`;
+  yield* withholdCodexFinals;
   yield* sql`CREATE INDEX approvals_by_answer ON approvals (thread_id, answered_at)
     WHERE answered_at IS NOT NULL AND status IN ('approved','denied')`;
   yield* sql`CREATE INDEX messages_by_time ON messages (thread_id, created_at)`;
@@ -1308,6 +1316,14 @@ const chatHistory = Effect.gen(function* () {
     CREATE INDEX turns_by_end ON turns (thread_id, ended_at)
     WHERE ended_at IS NOT NULL AND ((unverified_final = 0 AND length(final_text) > 0) OR status <> 'completed')
   `;
+});
+
+// Also upgrade a database that ran the first Chat preview (52) and then
+// recorded more turns without item ids.
+const chatFinalItems = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE turns ADD COLUMN final_item_id TEXT`;
+  yield* withholdCodexFinals;
 });
 
 export const migrations = {
@@ -1363,4 +1379,5 @@ export const migrations = {
   "50_request_summary": requestSummary,
   "51_harness_swap": harnessSwap,
   "52_chat_history": chatHistory,
+  "53_chat_final_items": chatFinalItems,
 };

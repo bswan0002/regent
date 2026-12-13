@@ -137,6 +137,8 @@ export type DriverEvent =
       readonly type: "turn-ended";
       readonly outcome: TurnOutcome;
       readonly finalText: string | undefined;
+      /** The native item carrying this exact final. It may later become unavailable. */
+      readonly finalItemId?: string;
       /** The `ref`s of the prompts this turn consumed, when the harness reports them. */
       readonly promptRefs?: ReadonlyArray<string>;
       /** Why a turn failed, when it did. */

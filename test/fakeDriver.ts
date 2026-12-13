@@ -94,6 +94,7 @@ export interface FakeProcess {
   readonly result: (options: {
     readonly outcome: TurnOutcome;
     readonly finalText?: string;
+    readonly finalItemId?: string;
     readonly promptRefs?: ReadonlyArray<string>;
     readonly failure?: TurnFailure;
   }) => Effect.Effect<void>;
@@ -400,11 +401,12 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
             byHuman: true,
           }),
           tui: [],
-          result: ({ outcome, finalText, promptRefs, failure }) =>
+          result: ({ outcome, finalText, finalItemId, promptRefs, failure }) =>
             emit({
               type: "turn-ended",
               outcome,
               finalText,
+              ...(finalItemId === undefined ? {} : { finalItemId }),
               promptRefs: promptRefs ?? [],
               ...(failure === undefined ? {} : { failure }),
             }),

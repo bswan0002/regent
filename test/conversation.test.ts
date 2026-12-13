@@ -600,3 +600,128 @@ describe("normalization at the seam", () => {
     ]);
   });
 });
+
+describe("final identity", () => {
+  const text = "All done.";
+  const withheld = row("native:x", 102, {
+    kind: "notice",
+    nativeId: "x",
+    text: "Assistant message unavailable",
+  });
+  const saved = row("native:x", 102, { text, nativeId: "x" });
+  const block = row("draft", 101, { text, nativeId: "x" });
+  const ongoing = { type: "live" as const, session, clipped: false, items: [block] };
+  const turn = row("turn:1", 105, { text, nativeId: "x", startedAt: 100 });
+  const inbox = row("reply:sent", 106, { kind: "reply", text, unread: "sent" });
+  const unrelated = row("turn:2", 109, { text, nativeId: "y", startedAt: 106 });
+
+  it("withdraws the matching recorded final, leaving identical correspondence and other turns alone", () => {
+    const base = recorded([turn, inbox, unrelated]);
+    const view = receive(viewOf(base, native([saved])), ongoing);
+    expect(conversationRows(view)).toMatchObject([
+      { id: turn.id, aliases: [saved.id, block.id] },
+      inbox,
+      unrelated,
+    ]);
+    const hidden = receive(view, native([withheld]));
+    const check = (v: typeof view) => {
+      expect(conversationRows(v)).toMatchObject([
+        { kind: "notice", text: withheld.text },
+        inbox,
+        unrelated,
+      ]);
+      expect(v.recorded?.items[0]?.text).not.toBe(text);
+      expect(v.latest.recorded?.items[0]?.text).not.toBe(text);
+    };
+    check(hidden);
+    check(receive(receive(receive(hidden, base), ongoing), native([saved])));
+    const detached = receive({ ...view, until: 110 }, native([withheld]));
+    check(detached);
+    check(toLatest(detached));
+    check(receive(view, { ...ongoing, items: [{ ...withheld, id: block.id }] }));
+  });
+
+  it("remembers the recorded alias of a previously paired block without a persisted id", () => {
+    const unkeyed = recorded([row("turn:old", 105, { text, startedAt: 100 })]);
+    const shown = receive(viewOf(unkeyed, native([saved])), ongoing);
+    expect(conversationRows(shown)).toMatchObject([
+      { id: "turn:old", aliases: [saved.id, block.id] },
+    ]);
+    const hidden = receive(shown, native([withheld]));
+    expect(conversationRows(hidden)).toMatchObject([{ text: withheld.text }]);
+    expect(JSON.stringify(receive(hidden, unkeyed))).not.toContain(text);
+  });
+
+  it("withdraws a linked keyless native block when the live Driver supplies its id", () => {
+    const copy = row("offset:123", 102, { text });
+    const shown = receive(viewOf(recorded([turn]), native([copy])), ongoing);
+    expect(conversationRows(shown)).toMatchObject([{ id: turn.id, aliases: [copy.id, block.id] }]);
+    const hidden = receive(shown, { ...ongoing, items: [{ ...withheld, id: block.id }] });
+    expect(JSON.stringify(hidden)).not.toContain(text);
+    const stale = receive(receive(hidden, native([copy])), { ...ongoing, items: [] });
+    expect(conversationRows(stale)).toMatchObject([{ text: withheld.text }]);
+  });
+
+  it("does not flash a keyed final deferred to an earlier page when timestamps tie", () => {
+    const first = receive(emptyConversation, recorded([turn]));
+    const waiting = receive(first, ongoing);
+    expect(conversationRows(waiting)).toEqual([]);
+    const edge = row("later", turn.at, { kind: "user" });
+    const tail = receive(waiting, native([edge], "prior"));
+    expect(conversationRows(tail)).toEqual([edge]);
+    const before = receive(tail, native([withheld]), previousPage(tail));
+    expect(conversationRows(before)).toMatchObject([{ text: withheld.text }, edge]);
+  });
+
+  it("rejects an exact item hit with conflicting prompt ids", () => {
+    const a = { ...turn, turnId: "prompt:a" };
+    const b = { ...saved, turnId: "prompt:b" };
+    expect(conversationRows(viewOf(recorded([a]), native([b])))).toEqual([b, a]);
+  });
+
+  it("keeps an already delivered Reply, its receipt and independent correspondence when a final is withdrawn", () => {
+    const reply = {
+      ...inbox,
+      id: "reply:implicit",
+      unread: "implicit",
+      finalId: turn.id,
+      nativeId: "x",
+      startedAt: 100,
+    };
+    const shown = receive(viewOf(recorded([turn, inbox, reply]), native([saved])), ongoing);
+    const hidden = receive(shown, native([withheld]));
+    expect(conversationRows(hidden)).toMatchObject([
+      { kind: "notice", text: withheld.text },
+      inbox,
+      reply,
+    ]);
+    expect(hidden.recorded?.items[0]?.text).not.toBe(text);
+  });
+
+  it("pairs repeated answers by matching prompt before time, including an implicit Reply and live completion", () => {
+    const a = row("first", 100, { text, turnId: "prompt:1", nativeId: "a" });
+    const b = row("second", 200, { text, turnId: "prompt:2", nativeId: "b" });
+    const first = row("turn:first", 109, { text, startedAt: 90, turnId: a.turnId! });
+    const reply = row("reply:1", 110, {
+      text,
+      kind: "reply",
+      unread: "m",
+      startedAt: 90,
+      turnId: a.turnId!,
+      finalId: first.id,
+    });
+    const log = native([a, b]);
+    const complete = { ...ongoing, items: [row("draft", 212, { text, nativeId: "b" })] };
+    const current = receive(viewOf(recorded([first, reply]), log), complete);
+    expect(conversationRows(current)).toMatchObject([
+      { id: reply.id, at: a.at, unread: "m", aliases: [first.id, a.id] },
+      { id: b.id, at: b.at, aliases: ["draft"] },
+    ]);
+    expect(conversationRows(viewOf(recorded([first]), native([b])))).toEqual([first, b]);
+    const missingId = row("turn:other", 215, { text, startedAt: 150 });
+    expect(conversationRows(viewOf(recorded([first, missingId]), native([a])))).toMatchObject([
+      { id: first.id, aliases: [a.id] },
+      missingId,
+    ]);
+  });
+});

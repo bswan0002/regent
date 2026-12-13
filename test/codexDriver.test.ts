@@ -152,6 +152,7 @@ describe("the Codex driver", () => {
           type: "turn-ended",
           outcome: "completed",
           finalText: "echo: hello",
+          finalItemId: `a-${turnId}`,
           promptRefs: [prompted.ref],
         },
       ]);
@@ -243,7 +244,7 @@ describe("the Codex driver", () => {
       yield* server.readInput("go", steered.ref);
       yield* server.endTurn("completed", { text: "echo: go" });
       // Codex starts the queued prompt by itself: still regent's turn, not the user's.
-      yield* server.startTurn({ text: "next one", clientId: queued.ref });
+      const nextTurnId = yield* server.startTurn({ text: "next one", clientId: queued.ref });
       yield* server.endTurn("completed", { text: "echo: next one" });
       yield* process.stop;
       expect(turnEvents(yield* events.all)).toEqual([
@@ -253,6 +254,7 @@ describe("the Codex driver", () => {
           type: "turn-ended",
           outcome: "completed",
           finalText: "echo: go",
+          finalItemId: `a-${turnId}`,
           promptRefs: [first.ref, steered.ref],
         },
         { type: "turn-started" },
@@ -260,6 +262,7 @@ describe("the Codex driver", () => {
           type: "turn-ended",
           outcome: "completed",
           finalText: "echo: next one",
+          finalItemId: `a-${nextTurnId}`,
           promptRefs: [queued.ref],
         },
       ]);
@@ -311,7 +314,7 @@ describe("the Codex driver", () => {
         yield* server.endTurn("interrupted");
         // The next turn reads nothing of the lost steer, which is dropped once only.
         const next = yield* withRef(process.prompt(delivering("next")));
-        yield* server.startTurn({ text: "next", clientId: next.ref });
+        const nextTurnId = yield* server.startTurn({ text: "next", clientId: next.ref });
         yield* server.endTurn("completed", { text: "done" });
         yield* process.stop;
         expect(turnEvents(yield* events.all)).toEqual([
@@ -325,7 +328,13 @@ describe("the Codex driver", () => {
             promptRefs: [first.ref, read.ref],
           },
           { type: "turn-started" },
-          { type: "turn-ended", outcome: "completed", finalText: "done", promptRefs: [next.ref] },
+          {
+            type: "turn-ended",
+            outcome: "completed",
+            finalText: "done",
+            finalItemId: `a-${nextTurnId}`,
+            promptRefs: [next.ref],
+          },
         ]);
       }).pipe(Effect.scoped),
   );
@@ -345,7 +354,13 @@ describe("the Codex driver", () => {
       yield* process.stop;
       expect(turnEvents(yield* events.all)).toEqual([
         { type: "turn-started" },
-        { type: "turn-ended", outcome: "completed", finalText: "done", promptRefs: [first.ref] },
+        {
+          type: "turn-ended",
+          outcome: "completed",
+          finalText: "done",
+          finalItemId: `a-${turnId}`,
+          promptRefs: [first.ref],
+        },
         { type: "input-dropped", ref: lost.ref },
       ]);
     }).pipe(Effect.scoped),
@@ -699,7 +714,10 @@ describe("the Codex driver", () => {
           item: { type: "agentMessage", id: "b1", text: "stale" },
         });
         yield* server.endTurn("completed");
-        expect(yield* events.next("turn-ended")).toMatchObject({ finalText: "Check." });
+        expect(yield* events.next("turn-ended")).toMatchObject({
+          finalText: "Check.",
+          finalItemId: "a1",
+        });
         yield* server.notify("item/agentMessage/delta", delta);
         yield* process.stop;
         expect(
