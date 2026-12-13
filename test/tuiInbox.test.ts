@@ -302,6 +302,57 @@ describe("regent tui's Inbox", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each([
+    { columns: 80, rows: 12 },
+    { columns: 140, rows: 10 },
+  ])(
+    "shows the command's directory before allowing it in a $columns×$rows Inbox",
+    ({ columns, rows }) =>
+      Effect.gen(function* () {
+        const { source, sent } = sampleInbox();
+        const tui = yield* renderTui(columns, rows, {
+          all: true,
+          inbox: {
+            ...source,
+            approval: () =>
+              Promise.resolve({
+                ...APPROVAL,
+                tool: "command",
+                input: { command: "make test", cwd: "/other/project" },
+              }),
+          },
+        });
+        yield* tui.emit({
+          ...INBOX_SAMPLE,
+          attention: INBOX_SAMPLE.attention.filter((item) => item.kind === "approval-pending"),
+        });
+        yield* tui.press("i");
+        const frame = () => tui.lines().join("\n");
+        yield* tui.renders(
+          "the selected command",
+          () => frame().includes("command: make test") && frame().includes("y allow"),
+        );
+        expect(frame()).toContain("in /other/project");
+        expect(tui.lines()).toHaveLength(rows);
+        yield* tui.resize(28, 7);
+        yield* tui.renders(
+          "a list too small for the command and the directory",
+          () => tui.lines().length === 7,
+        );
+        expect(frame()).not.toContain("y allow");
+        yield* tui.press("y");
+        yield* tui.press("Y");
+        yield* tui.resize(columns, rows);
+        yield* tui.renders("the directory after resizing back", () =>
+          frame().includes("in /other/project"),
+        );
+        expect(sent).toEqual([]);
+        yield* tui.press("y");
+        yield* tui.renders("the decision", () => frame().includes("allow once."));
+        expect(sent).toEqual(["approval fix-peek-scroll: allow once"]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.each(["loading", "unavailable"])(
     "does not allow a call or guess its directory while approval details are %s",
     (state) =>

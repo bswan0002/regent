@@ -391,15 +391,6 @@ export const App = ({
       }),
     [shown.attention, fleet.threads, details, showRead, project],
   );
-  const context: BindingContext = {
-    approvals: details.approvals,
-    ...(openHint ? { open: openHint } : {}),
-    everyProject,
-    needsYou: shown.threads.some(needsYou),
-    lost: lost !== null,
-    inbox: shown.attention.length,
-    showRead,
-  };
 
   // What the items are about, queried when the Inbox opens, when its items change, and when the
   // Daemon is back. A query that fails leaves the item's summary in its place.
@@ -913,16 +904,39 @@ export const App = ({
   const composerMax = Math.max(1, Math.floor((screenRows - HEADER_LINES - FOOTER_LINES) / 2) - 1);
   const middleRows =
     screenRows - HEADER_LINES - FOOTER_LINES - composerRows(composing, columns, composerMax);
+  const rowsAt = (width: number) =>
+    middleRows - lostLines(lost) - statusLines(shownStatus, width).length;
   const layout =
     help || chosen === undefined
       ? ({ kind: "none" } as const)
       : detailLayout({
           columns,
-          rowsAt: (width) => middleRows - lostLines(lost) - statusLines(shownStatus, width).length,
+          rowsAt,
           stripLines: strip.length + 1,
           ...(inInbox ? { stripFrom: 0 } : {}),
         });
   const pane = layout.kind === "pane" ? layout : null;
+  // A short Inbox can give up list space for a permission decision. Drop the
+  // repeated heading, but keep the selected row, the rule and the call together.
+  const shownStrip =
+    layout.kind === "strip"
+      ? strip
+      : layout.kind === "none" &&
+          !help &&
+          inInbox &&
+          currentItem?.what === "approval" &&
+          rowsAt(columns) > strip.length
+        ? strip.slice(1)
+        : null;
+  const context: BindingContext = {
+    ...(pane || shownStrip ? { approvals: details.approvals } : {}),
+    ...(openHint ? { open: openHint } : {}),
+    everyProject,
+    needsYou: shown.threads.some(needsYou),
+    lost: lost !== null,
+    inbox: shown.attention.length,
+    showRead,
+  };
   const listWidth = pane?.listWidth ?? columns;
 
   const listed = inInbox
@@ -1211,7 +1225,7 @@ export const App = ({
             width: pane.paneWidth,
           }),
         ),
-    layout.kind === "strip" ? h(Strip, { lines: strip, columns }) : null,
+    shownStrip ? h(Strip, { lines: shownStrip, columns }) : null,
     h(
       Box,
       { flexDirection: "column", flexShrink: 0 },

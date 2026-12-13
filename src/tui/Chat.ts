@@ -573,12 +573,13 @@ export const Chat = ({
               : ["Tab switch", "Esc back", "^O keys", "PgUp review"]
             : [
                 approval ? "↵ confirm" : selected ? "↵ answer" : "↵ send",
+                ...(approval && moreAbove ? ["PgUp review"] : []),
                 selected && width < 36 ? "Esc" : "Esc back",
                 ...(anchor ? ["^L latest"] : []),
                 ...(selected || target.pending.length ? ["Tab next"] : []),
                 "^O keys",
                 ...(showEditor ? ["^J newline"] : []),
-                "PgUp history",
+                ...(approval && moreAbove ? [] : ["PgUp history"]),
               ];
   const context = target.stale
     ? showEditor && draft.text

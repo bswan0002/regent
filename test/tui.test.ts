@@ -1839,6 +1839,28 @@ describe("built-in Chat", () => {
           () => tui.text().includes("Allow once?") && tui.flushes() > before,
         );
         expect(directories()).toEqual(["In  /other/project"]);
+        for (const [width, height] of [
+          [80, 12],
+          [140, 10],
+          [28, 11],
+        ] as const) {
+          yield* tui.resize(width, height);
+          yield* tui.renders("the resized confirmation", () => tui.lines().length === height);
+          expect(tui.text()).toContain("make test");
+          expect(directories()).toEqual(["In  /other/project"]);
+          expect(tui.text()).toContain("Allow once?  n cancel");
+          expect(tui.text()).toContain("↵ confirm");
+        }
+        yield* tui.resize(28, 7);
+        yield* tui.renders("the smallest confirmation", () => tui.lines().length === 7);
+        expect(tui.text()).toContain('"cwd": "/other/project"');
+        expect(tui.text()).toContain("PgUp review");
+        yield* tui.press("\u001B[5~");
+        yield* tui.renders("the command above its directory", () =>
+          tui.text().includes("make test"),
+        );
+        expect(tui.text()).toContain("Allow once?  n cancel");
+        expect(tui.text()).toContain("↵ confirm");
         yield* world.drain();
         expect(proc.answers).toEqual([]);
         yield* tui.press(KEYS.enter);
