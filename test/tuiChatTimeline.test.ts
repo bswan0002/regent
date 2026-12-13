@@ -58,6 +58,58 @@ describe("reading a Chat", () => {
     expect(words(label)).not.toMatch(/You|Human/);
   });
 
+  it("formats what an agent wrote alike however it arrived, and leaves typed text alone", () => {
+    const text = "## Review\n**Two** findings in `Chat.ts`";
+    const shownAs = (row: Partial<ConversationRow>) =>
+      makeTimeline()([{ id: "r", at: 1, kind: "assistant", text, ...row }], 60, "agent", true)
+        .filter((line) => line.offset >= 0)
+        .map((line) => words(line.line));
+    const formatted = ["Review", "Two findings in Chat.ts"];
+    const typed = text.split("\n");
+    expect(shownAs({})).toEqual(formatted);
+    expect(shownAs({ status: "streaming" })).toEqual(formatted);
+    expect(shownAs({ kind: "reply" })).toEqual(formatted);
+    expect(shownAs({ kind: "message", author: "alpha:reviewer" })).toEqual(formatted);
+    expect(shownAs({ kind: "message", author: "human" })).toEqual(typed);
+    expect(shownAs({ kind: "user" })).toEqual(typed);
+    // A wait's result quotes a command's output.
+    expect(shownAs({ kind: "message", author: "regent" })).toEqual(typed);
+    const asked = makeTimeline()(
+      [{ id: "q", at: 1, kind: "message", author: "human", question: text, text: "**Yes**" }],
+      60,
+      "agent",
+      true,
+    ).map((line) => words(line.line));
+    expect(asked).toEqual(expect.arrayContaining([...formatted, "**Yes**"]));
+  });
+
+  it("returns to the same table row after a resize and while later rows stream in", () => {
+    const layout = makeTimeline();
+    const report = (count: number): ConversationRow => ({
+      ...answer,
+      text:
+        "# Review\n\n| Reviewer | File | Finding |\n|---|---|---|\n" +
+        Array.from(
+          { length: count },
+          (_, i) => `| Reviewer ${i} | \`src/file${i}.ts\` | Finding ${i} wraps over ✅ lines |\n`,
+        ).join(""),
+    });
+    const wide = layout([report(20)], 46, "agent", true);
+    const at = wide.findIndex((line) => words(line.line).includes("src/file7.ts"));
+    const top = anchorAt(wide, at);
+    const reading = (width: number, count: number) => {
+      const lines = layout([report(count)], width, "agent", true);
+      expect(lines.every((line) => cells(line.line) <= width)).toBe(true);
+      return lines.slice(topIndex(lines, 6, top)).map((line) => words(line.line));
+    };
+    for (const width of [18, 30, 100]) {
+      const first = reading(width, 20).slice(0, 6).join(" ");
+      expect(first).toMatch(/Finding 7|file7|Reviewer 7/);
+    }
+    expect(reading(46, 20)[0]).toBe(words(wide[at]!.line));
+    expect(reading(46, 25)[0]).toBe(words(wide[at]!.line));
+  });
+
   it("reuses unchanged Questions and answers but updates their content, headers and receipts", () => {
     const layout = makeTimeline();
     const entry: ConversationRow = {

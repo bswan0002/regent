@@ -15,6 +15,8 @@ The [runnable comparison and samples](https://github.com/bswan0002/regent/tree/b
 
 Ink schedules rendering and terminal writes separately. We give keyboard and mouse input a 120 fps ceiling. Idle screens have no frame timer. For the unfinished text of a single reply, follow t3code's `ThreadLiveEventCoalescer`. Show the first text immediately and keep only the newest replacement for the next 40 ms. Completion and withdrawal bypass the wait. This limit belongs to the TUI, so a slow paint cannot delay the Daemon's delivery or silence checks. Selection uses the same wrapped rows, with metadata to restore soft breaks and exclude code gutters when copying.
 
+Markdown keeps its own small renderer (#867). Native pi's output is the reading baseline, but its `Markdown` component returns finished ANSI strings, without the source offset each row needs for anchoring, selection and copying. Format by author, not by source: anything an agent wrote is Markdown, while a person's input and the command output in a wait's result stay literal. A table's rows share out their source line's offsets, so a bordered table and its narrow, labelled form hold the same reading position.
+
 ## Read three projections
 
 Follow t3code at `73c1866`, especially `ProjectionStore.getThreadSnapshotWindow`, `ThreadStream`, `threadSnapshotBody`, `threadHistoryPaging` and `timelineScrollAnchoring`. Keep snapshots bounded, page by stable position, subscribe before the initial read and render a replaceable projection. Regent can also have a native TUI writing independently. A second persistent transcript would miss those writes and duplicate private history. Instead `thread.chat` combines three sources without acquiring a Lease, starting a Driver or resuming a harness.

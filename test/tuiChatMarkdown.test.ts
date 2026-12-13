@@ -82,17 +82,204 @@ describe("Chat markdown", () => {
     ]);
   });
 
-  it("aligns a table where it fits, wraps without dropping data where it does not", () => {
-    const source = "| Item | Score |\n| :--- | ---: |\n| **A** | 100 |\n| 中 | 9 |\nEnd";
-    const wide = chatMarkdown(source, 48);
-    const narrow = chatMarkdown(source, 6);
-    expect(wide.map(shown)).toEqual(["Item │ Score", "A    │ 100", "中   │ 9", "End"]);
-    expect(narrow.map(shown).join("")).toContain("100");
-    expect(narrow.every((row) => cells(row.line) <= 6)).toBe(true);
-    expect(wide.at(-1)!.offset).toEqual(narrow.at(-1)!.offset);
-    expect(narrow.map((row) => row.offset)).toEqual(
-      [...new Set(narrow.map((row) => row.offset))].sort((a, b) => a - b),
+  it("borders a table that fits, aligned by terminal cell around emoji and wide text", () => {
+    const source = "| Item | Score |\n| :--- | ---: |\n| **A** ✅ | 100 |\n| 中 👩‍🚀 | 9 |\nEnd";
+    const rows = chatMarkdown(source, 48);
+    expect(rows.map(shown)).toEqual([
+      "┌───────┬───────┐",
+      "│ Item  │ Score │",
+      "├───────┼───────┤",
+      "│ A ✅  │ 100   │",
+      "│ 中 👩‍🚀 │ 9     │",
+      "└───────┴───────┘",
+      "End",
+    ]);
+    expect(new Set(rows.slice(0, -1).map((row) => cells(row.line)))).toEqual(new Set([17]));
+    expect(rows[1]!.line).toContainEqual(expect.objectContaining({ text: "Item", bold: true }));
+  });
+
+  it("wraps inside each cell, keeping every reviewer's words in their own column", () => {
+    const rows = chatMarkdown(
+      "| Reviewer | Verdict |\n|---|---|\n| Standards reviewer | Two **blocking** findings |\n| Spec | Clean |",
+      34,
     );
+    expect(rows.map(shown)).toEqual([
+      "┌────────────────┬───────────────┐",
+      "│ Reviewer       │ Verdict       │",
+      "├────────────────┼───────────────┤",
+      "│ Standards      │ Two blocking  │",
+      "│ reviewer       │ findings      │",
+      "├────────────────┼───────────────┤",
+      "│ Spec           │ Clean         │",
+      "└────────────────┴───────────────┘",
+    ]);
+  });
+
+  it("keeps a path whole while another column can wrap instead", () => {
+    const source =
+      "| Where | Why |\n|---|---|\n| `src/tui/chatMarkdown.ts` | Several words that can wrap |";
+    expect(chatMarkdown(source, 46).map(shown).join("\n")).toContain("│ src/tui/chatMarkdown.ts │");
+    expect(chatMarkdown(source, 32).map(shown)[3]).toMatch(/^│ src\/tui\/chatMa/);
+  });
+
+  it("labels each value when the columns cannot stand side by side", () => {
+    const source =
+      "| Reviewer | File | Finding |\n|---|---|---|\n| Spec ⚠️ | `src/tui/chatMarkdown.ts:42` | Loses a value |\n| Standards | — | |";
+    const rows = chatMarkdown(source, 24);
+    expect(rows.map(shown)).toEqual([
+      "Reviewer: Spec ⚠️",
+      "File:",
+      "src/tui/chatMarkdown.ts:",
+      "42",
+      "Finding: Loses a value",
+      "",
+      "Reviewer: Standards",
+      "File: —",
+      "Finding:",
+    ]);
+    for (const width of [1, 2, 5, 11, 24, 40, 79]) {
+      const narrow = chatMarkdown(source, width);
+      expect(narrow.every((row) => cells(row.line) <= width)).toBe(true);
+      if (width > 1) {
+        const text = narrow
+          .map(shown)
+          .join("")
+          .replace(/[\s─│┌┐└┘├┤┬┴┼]/g, "");
+        for (const value of ["⚠️", "Loses"]) expect(text).toContain(value);
+      }
+    }
+  });
+
+  it("keeps ragged rows and piped code, and ends a table at the next block", () => {
+    const rows = chatMarkdown(
+      "a | b\n--|--\n`x \\| y` | 1\nshort |\np | q | r\n- c | d\n\n| only |\n| --- |\n| one |",
+      40,
+    ).map(shown);
+    expect(rows).toEqual([
+      "┌───────┬───────┐",
+      "│ a     │ b     │",
+      "├───────┼───────┤",
+      "│ x | y │ 1     │",
+      "│ short │       │",
+      "│ p     │ q | r │",
+      "└───────┴───────┘",
+      "• c | d",
+      "",
+      "┌──────┐",
+      "│ only │",
+      "├──────┤",
+      "│ one  │",
+      "└──────┘",
+    ]);
+  });
+
+  it("gives every table row its own anchor at any width, without moving the text after it", () => {
+    const source =
+      "Intro\n| R | Finding |\n|---|---|\n" +
+      "| A reviewer | Several words that wrap over a few lines |\n".repeat(4) +
+      "After";
+    for (const width of [2, 9, 20, 33, 60, 120]) {
+      const offsets = chatMarkdown(source, width).map((row) => row.offset);
+      expect(offsets).toEqual([...new Set(offsets)].sort((a, b) => a - b));
+      expect(offsets).toContain(source.length - "After".length);
+    }
+  });
+
+  it("closes a table's border on every streamed row without rewriting the rows above", () => {
+    const source = "| Name | Note |\n|---|---|\n| one | first |\n| two | later |";
+    const header = source.indexOf("| one") - 1;
+    let last = 0;
+    for (let end = header; end <= source.length; end++) {
+      const rows = chatMarkdown(source.slice(0, end).trimEnd(), 60).map(shown);
+      expect(rows[0]).toMatch(/^┌─+┬─+┐$/);
+      expect(rows.at(-1)).toMatch(/^└─+┴─+┘$/);
+      expect(rows.join("")).not.toContain("---");
+      expect(rows.length).toBeGreaterThanOrEqual(last);
+      last = rows.length;
+    }
+  });
+
+  it("lays out a huge sparse table in bounded space", () => {
+    const wide = "|h".repeat(6000) + "|\n" + "|-".repeat(6000) + "|\n" + "|x|\n".repeat(2000);
+    const label = "| " + "L".repeat(12000) + " | b |\n|-|-|\n" + "|1|2|\n".repeat(3000);
+    for (const source of [wide, label]) {
+      const rows = chatMarkdown(source, 40);
+      const size = rows.reduce((n, row) => n + shown(row).length, 0);
+      expect(size).toBeLessThan(source.length * 12);
+      expect(rows.every((row) => cells(row.line) <= 40)).toBe(true);
+    }
+  });
+
+  it("styles markup across hard-wrapped lines, keeping each line's own anchor", () => {
+    const source = "Found **two blocking\nfindings** in `src/tui/\nChat.ts`.\n- *one\n  item* here";
+    const rows = chatMarkdown(source, 60);
+    expect(rows.map(shown)).toEqual([
+      "Found two blocking",
+      "findings in src/tui/",
+      "Chat.ts.",
+      "• one",
+      "  item here",
+    ]);
+    expect(rows[1]!.line[0]).toMatchObject({ text: "findings", bold: true });
+    expect(rows[2]!.line[0]).toMatchObject({ text: "Chat.ts", role: "info" });
+    expect(rows.map((row) => row.offset)).toEqual([0, 21, 45, 55, 62]);
+    expect(chatMarkdown("**open\n\nclosed**", 60).map(shown)).toEqual(["**open", "", "closed**"]);
+  });
+
+  it("drops the markers of nested and punctuated spans", () => {
+    for (const [source, expected] of [
+      ["**bold with *nested* and `src/*.ts`**", "bold with nested and src/*.ts"],
+      ["***both*** and *a **b** c*", "both and a b c"],
+      ["**Use `**` twice** _in `a_b` here_", "Use ** twice in a_b here"],
+      ["`` `quoted` `` 1\\. \\# \\~", "`quoted` 1. # ~"],
+      ["## Title ##", "Title"],
+      ["[`src/a.ts`](https://example.test/a)", "src/a.ts"],
+      ["[`src/a.ts`](src/a.ts#L4)", "src/a.ts (src/a.ts#L4)"],
+    ] as const)
+      expect(chatMarkdown(source, 80).map(shown)).toEqual([expected]);
+  });
+
+  it("leaves paths, globs, sums and identifiers as they were written", () => {
+    for (const source of [
+      "src/**/*.ts and test/**/*.ts",
+      "src/*.ts, test/*.ts",
+      "src/__tests__/a.ts and src/__init__.py",
+      "__tests__/one.ts __init__.py",
+      "2*3*4 and 2 * 3 * 4 and foo* bar*",
+      "some_snake_case and _private",
+      "https://example.test/?q=_a_&b=*",
+      "C:\\Users\\ben",
+    ])
+      expect(chatMarkdown(source, 80).map(shown)).toEqual([source]);
+  });
+
+  it("draws a rule, and the blocks inside a quote or a list", () => {
+    const source =
+      "---\n> **Note**\n> - one\n> ```sh\n> vp  run\n> ```\n1. First\n\n    ```ts\n    if (a) {\n      b();\n    ```\n\n   Then more words";
+    const rows = chatMarkdown(source, 16);
+    expect(rows.map(shown)).toEqual([
+      "────────────────",
+      "│ Note",
+      "│ • one",
+      "│ │ sh",
+      "│ │ vp  run",
+      "1. First",
+      "",
+      "│ ts",
+      "│ if (a) {",
+      "│   b();",
+      "",
+      "   Then more",
+      "   words",
+    ]);
+    const offsets = rows.map((row) => row.offset);
+    expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
+  });
+
+  it("keeps a list marker and every wrapped row inside a pane too narrow to hang it", () => {
+    const rows = chatMarkdown("12. abcdef", 4);
+    expect(rows.every((row) => cells(row.line) <= 4)).toBe(true);
+    expect(rows.map(shown).join("")).toBe("12.abcdef");
   });
 
   it("links checked http(s) destinations only, never hiding an unsupported one", () => {
