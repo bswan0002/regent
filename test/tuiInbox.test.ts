@@ -33,16 +33,16 @@ import {
 } from "./tuiSample.ts";
 
 /** The selected item's Thread name, after its bar and glyph. */
-const SELECTED_ITEM = /^▌ \S {2}(\S+)/;
+const SELECTED_ITEM = /^▌ \S[ •] (\S+)/;
 
 const SPEC_140 = specFrame(`
- Regent · all projects   Fleet  Inbox 6                                                               2 Messages · 2 to answer · 2 problems
+ Regent · all projects   Fleet  Inbox 6 · 2 new                                                       2 Messages · 2 to answer · 2 problems
 ───────────────────────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────
- For you · 4                                                                               │ ■ fix-peek-scroll asks to run
+ For you · 4 · 2 new                                                                       │ ■ fix-peek-scroll asks to run
 ▌ ■  fix-peek-scroll  Bash: vp test run test/peek.test.ts                               4m │
   ?  style-pass       Should the footer drop the cost segment below 60 columns, or w…   6m │ Bash
-  »  lead             Opened PR #541 for the peek fix. CI is green and the reviewer …   4m │ vp test run test/peek.test.ts
-  »  footer-fit       The footer fits at 50 columns now: the right group wraps onto …   2m │ in ~/wt/regent.fix-peek-scroll
+  »• lead             Opened PR #541 for the peek fix. CI is green and the reviewer …   4m │ vp test run test/peek.test.ts
+  »• footer-fit       The footer fits at 50 columns now: the right group wraps onto …   2m │ in ~/wt/regent.fix-peek-scroll
                                                                                            │
  Problems · 2                                                                              │ For  31m · from lead
   ⏸  style-pass       Wake budget spent: 1 Message is held                             55m │ Fix #540: peek loses its scroll position on
@@ -63,11 +63,11 @@ const SPEC_140 = specFrame(`
 const SPEC_80 = specFrame(`
  Regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems
 ────────────────────────────────────────────────────────────────────────────────
- For you · 4
+ For you · 4 · 2 new
   ■  fix-peek-scroll  Bash: vp test run test/peek.test.ts                    4m
 ▌ ?  style-pass       Should the footer drop the cost segment below 60 co…   6m
-  »  lead             Opened PR #541 for the peek fix. CI is green and th…   4m
-  »  footer-fit       The footer fits at 50 columns now: the right group …   2m
+  »• lead             Opened PR #541 for the peek fix. CI is green and th…   4m
+  »• footer-fit       The footer fits at 50 columns now: the right group …   2m
  Problems · 2
   ⏸  style-pass       Wake budget spent: 1 Message is held                  55m
   ✗  band-dots        A delivery failed after every retry: claude exited 1  20m
@@ -80,13 +80,13 @@ const SPEC_80 = specFrame(`
 `);
 
 const SPEC_60 = specFrame(`
- Regent · all projects   Fleet  Inbox 6
+ Regent · all projects   Fleet  Inbox 6 · 2 new
 ────────────────────────────────────────────────────────────
- For you · 4
+ For you · 4 · 2 new
   ■  fix-peek-scroll  Bash: vp test run test/peek.tes…   4m
   ?  style-pass       Should the footer drop the cost…   6m
-▌ »  lead             Opened PR #541 for the peek fix…   4m
-  »  footer-fit       The footer fits at 50 columns n…   2m
+▌ »• lead             Opened PR #541 for the peek fix…   4m
+  »• footer-fit       The footer fits at 50 columns n…   2m
  Problems · 2
   ⏸  style-pass       Wake budget spent: 1 Message is…  55m
   ✗  band-dots        A delivery failed after every r…  20m
@@ -100,13 +100,13 @@ const SPEC_60 = specFrame(`
 `);
 
 const SPEC_48 = specFrame(`
- Regent · all projects   Fleet  Inbox 6
+ Regent · all projects   Fleet  Inbox 6 · 2 new
 ────────────────────────────────────────────────
- For you · 4
+ For you · 4 · 2 new
 ▌ ■  fix-peek-scroll  Bash: vp test run t…   4m
   ?  style-pass       Should the footer d…   6m
-  »  lead             Opened PR #541 for …   4m
-  »  footer-fit       The footer fits at …   2m
+  »• lead             Opened PR #541 for …   4m
+  »• footer-fit       The footer fits at …   2m
  Problems · 2
   ⏸  style-pass       Wake budget spent: …  55m
   ✗  band-dots        A delivery failed a…  20m
@@ -121,11 +121,11 @@ const SPEC_48 = specFrame(`
 const SPEC_REPLY = specFrame(`
  Regent · all projects   Fleet  Inbox 6   2 Messages · 2 to answer · 2 problems
 ────────────────────────────────────────────────────────────────────────────────
- For you · 4
+ For you · 4 · 2 new
   ■  fix-peek-scroll  Bash: vp test run test/peek.test.ts                    4m
   ?  style-pass       Should the footer drop the cost segment below 60 co…   6m
-▌ »  lead             Opened PR #541 for the peek fix. CI is green and th…   4m
-  »  footer-fit       The footer fits at 50 columns now: the right group …   2m
+▌ »• lead             Opened PR #541 for the peek fix. CI is green and th…   4m
+  »• footer-fit       The footer fits at 50 columns now: the right group …   2m
  Problems · 2
   ⏸  style-pass       Wake budget spent: 1 Message is held                  55m
   ✗  band-dots        A delivery failed after every retry: claude exited 1  20m
@@ -251,9 +251,7 @@ describe("regent tui's Inbox", () => {
       // The next key goes to the Inbox again: the item's keys are unchanged, and nothing was sent.
       yield* tui.press("d");
       yield* tui.press(KEYS.down);
-      yield* tui.renders("the selection moving", () =>
-        /^▌ » {2}lead/.test(tui.selectedLine() ?? ""),
-      );
+      yield* tui.renders("the selection moving", () => /^▌ »• lead/.test(tui.selectedLine() ?? ""));
       expect(sent).toEqual([]);
     }).pipe(Effect.scoped),
   );
@@ -293,7 +291,7 @@ describe("regent tui's Inbox", () => {
       );
       expect(sent).toEqual([]);
       // A click on another item leaves the selection on the one the composer answers.
-      const lead = tui.lines().findIndex((line) => / » {2}lead /.test(line));
+      const lead = tui.lines().findIndex((line) => / »• lead /.test(line));
       yield* tui.press(`\u001B[<0;5;${lead + 1}M\u001B[<0;5;${lead + 1}m`);
       yield* tui.press(KEYS.enter);
       yield* tui.renders("the denial", () => sent.length === 1);
@@ -519,7 +517,7 @@ describe("regent tui's Inbox", () => {
         tui.lines().some((line) => line.includes("◐ style-pass")),
       );
       yield* tui.press(KEYS.tab);
-      yield* tui.renders("the Inbox", () => tui.lines()[2] === " For you · 4");
+      yield* tui.renders("the Inbox", () => tui.lines()[2] === " For you · 4 · 2 new");
       yield* tui.press("i");
       yield* tui.renders("the Fleet", () =>
         tui.lines().some((line) => line.includes("◐ style-pass")),
@@ -546,7 +544,7 @@ describe("regent tui's Inbox", () => {
       yield* step(KEYS.down);
       yield* step(KEYS.down);
       expect(marked).toEqual([]);
-      expect(tui.selectedLine()).toMatch(/^▌ » {2}lead/);
+      expect(tui.selectedLine()).toMatch(/^▌ »• lead/);
       expect(tui.lines().at(-1)).toMatch(/^ r reply {2}x mark read {2}o open Thread/);
       yield* tui.press("x");
       yield* tui.renders("the outcome", () =>

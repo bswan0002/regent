@@ -37,6 +37,7 @@ const operations = [
   Attention.HumanReceive,
   Attention.HumanInboxRead,
   Attention.AttentionList,
+  Attention.AttentionSee,
   Attention.HumanInbox,
   Attention.LegacyHumanReceive,
   Attention.LegacyHumanInboxRead,

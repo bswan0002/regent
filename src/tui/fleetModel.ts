@@ -258,6 +258,18 @@ const placeRows = (state: FleetState, view: TreeView, everyRow: boolean): Readon
 export const treeRows = (state: FleetState, view: TreeView): ReadonlyArray<Row> =>
   placeRows(state, view, false).map((placed) => placed.row);
 
+/**
+ * Whether the user has yet to look at an open item (#869). A Message's stays new until it is read,
+ * which resolves it. What an older Daemon sends has no `seenAt`, and reads as new.
+ */
+export const isNew = (item: AttentionItemView): boolean => item.seenAt == null;
+
+/** The Threads with a new item, by id. */
+export const withNewItems = (attention: ReadonlyArray<AttentionItemView>): ReadonlySet<string> =>
+  new Set(
+    attention.flatMap((item) => (item.threadId !== null && isNew(item) ? [item.threadId] : [])),
+  );
+
 /** Whether a Thread needs you: it has open attention items. */
 export const needsYou = (thread: FleetThread): boolean => thread.attentionCount > 0;
 

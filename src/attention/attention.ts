@@ -180,6 +180,11 @@ export const AttentionResolved = eventDefinition("attention.resolved", {
   payload: Schema.Struct({ itemId: Schema.String, resolution: Schema.String }),
 });
 
+/** The user looked at open items (#869), which stay open until their causes clear. */
+export const AttentionSeen = eventDefinition("attention.seen", {
+  payload: Schema.Struct({ itemIds: Schema.Array(Schema.String) }),
+});
+
 export const AttentionItemView = Schema.Struct({
   id: Schema.String,
   kind: AttentionKind,
@@ -191,6 +196,11 @@ export const AttentionItemView = Schema.Struct({
   /** How the user resolves it. */
   hint: Schema.String,
   createdAt: Schema.String,
+  /**
+   * When the user first looked at it, or null while it is new. A Message's item stays null: reading
+   * the Message resolves it. An older Daemon leaves it out.
+   */
+  seenAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   resolvedAt: Schema.NullOr(Schema.String),
   /** What resolved it, once resolved. */
   resolution: Schema.NullOr(Schema.String),
@@ -205,9 +215,13 @@ export interface AttentionRow {
   readonly summary: string;
   readonly hint: string;
   readonly created_at: number;
+  readonly seen_at: number | null;
   readonly resolved_at: number | null;
   readonly resolution: string | null;
 }
+
+const iso = (millis: number | null) =>
+  millis === null ? null : DateTime.formatIso(DateTime.makeUnsafe(millis));
 
 export const toItemView = (row: AttentionRow, thread: string | null): AttentionItemView => ({
   id: row.item_id,
@@ -217,8 +231,8 @@ export const toItemView = (row: AttentionRow, thread: string | null): AttentionI
   summary: row.summary,
   hint: row.hint,
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
-  resolvedAt:
-    row.resolved_at === null ? null : DateTime.formatIso(DateTime.makeUnsafe(row.resolved_at)),
+  seenAt: iso(row.seen_at),
+  resolvedAt: iso(row.resolved_at),
   resolution: row.resolution,
 });
 

@@ -10,7 +10,7 @@ import type { TurnState } from "../headless/readModel.ts";
 import { projectHeading } from "../threads/vocabulary.ts";
 import { commandLine, durationText } from "../waits/waits.ts";
 import type { FleetSelected } from "./bindings.ts";
-import { attachStatusOf, type FleetThread, type SettledRow } from "./fleetModel.ts";
+import { attachStatusOf, type FleetThread, isNew, type SettledRow } from "./fleetModel.ts";
 import {
   breakingWords,
   cells,
@@ -23,7 +23,7 @@ import {
   wrapText,
 } from "./line.ts";
 import { type GlyphStyle, linkedSeg, numberSeg, PR_GLYPHS, PR_ROLES } from "./pullRequestBadge.ts";
-import { SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
+import { NEW_MARK, SETTLED_GLYPH, STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 
 const PANE_FROM = 120;
 const STRIP_FROM = 72;
@@ -137,6 +137,7 @@ const itemsOf = (thread: FleetThread, context: DetailContext) =>
 
 const bang = (each: AttentionItemView): Line => [
   seg("!", each.kind === "approval-pending" ? "err" : "warn", true),
+  ...(isNew(each) ? [seg(NEW_MARK, "accent", true)] : []),
   seg(" "),
 ];
 

@@ -13,9 +13,9 @@ import { KEYS, renderTui, specFrame } from "./tuiRender.ts";
 import { item, NOW, SAMPLE, thread } from "./tuiSample.ts";
 
 const SPEC_80 = specFrame(`
- Regent · regent   Fleet  Inbox 3                                   ●3 ◐1 ◌1 ■1
+ Regent · regent   Fleet  Inbox 3 · 1 new                           ●3 ◐1 ◌1 ■1
 ────────────────────────────────────────────────────────────────────────────────
-  ● lead ◆ !1
+  ● lead ◆ !1•
 ▌ ├ ● tui-design  Design task, not a ticket: Ben finds regent tui hideou…   12m
   │ ├ ● tui-research-agents  Research for a redesign of a terminal UI (T…    9m
   │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow termin…    9m
@@ -32,9 +32,9 @@ const SPEC_80 = specFrame(`
 `);
 
 const SPEC_100 = specFrame(`
- Regent · regent   Fleet  Inbox 3              ● 3 working  ◐ 1 waiting  ◌ 1 cut off  ■ 1 approval
+ Regent · regent   Fleet  Inbox 3 · 1 new      ● 3 working  ◐ 1 waiting  ◌ 1 cut off  ■ 1 approval
 ────────────────────────────────────────────────────────────────────────────────────────────────────
-  ● lead ◆ !1                                                                          claude
+  ● lead ◆ !1•                                                                         claude
   ├ ● tui-design  Design task, not a ticket: Ben finds regent tui hideous and wants …  claude   12m
   │ ├ ● tui-research-agents  Research for a redesign of a terminal UI (TUI) called r…  pi        9m
   │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow terminals            pi        9m
@@ -52,10 +52,10 @@ const SPEC_100 = specFrame(`
 `);
 
 const SPEC_140 = specFrame(`
- Regent · all projects   Fleet  Inbox 6                                                ● 4 working  ◐ 2 waiting  ◌ 1 cut off  ■ 1 approval
+ Regent · all projects   Fleet  Inbox 6 · 1 new                                        ● 4 working  ◐ 2 waiting  ◌ 1 cut off  ■ 1 approval
 ───────────────────────────────────────────────────────────────────────────────────────────┬────────────────────────────────────────────────
- ▾ regent  7  ●3 !3                                                                        │ fix-peek-scroll  ■ needs approval
-  ● lead ◆ !1                                                                 claude       │ worker · claude · claude-opus-5-5
+ ▾ regent  7  ●3 !3•                                                                       │ fix-peek-scroll  ■ needs approval
+  ● lead ◆ !1•                                                                claude       │ worker · claude · claude-opus-5-5
   ├ ● tui-design  Design task, not a ticket: Ben finds regent tui hideous a…  claude   12m │ headless  ⎇ regent/fix-peek-scroll
   │ ├ ● tui-research-agents  Research for a redesign of a terminal UI (TUI)…  pi        9m │
   │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow terminals   pi        9m │ Request  from lead · 31m

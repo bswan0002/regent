@@ -98,6 +98,15 @@ export const thread = (name: string, fields: Fields = {}): FleetThread =>
     ...(fields.pullRequests === undefined ? {} : { pullRequests: fields.pullRequests }),
   }) as unknown as FleetThread;
 
+/** Seen already, as most of a fleet's items are, except a Message's, which is new until read. */
+const seenAt = (kind: AttentionItemView["kind"]) => (kind === "message-to-human" ? null : ago(1));
+
+/** The fleet with every open item new, as before the user looks at any. */
+export const unseen = (state: FleetState): FleetState => ({
+  ...state,
+  attention: state.attention.map((each) => ({ ...each, seenAt: null })),
+});
+
 export const item = (
   of: FleetThread,
   summary: string,
@@ -111,6 +120,7 @@ export const item = (
   summary,
   hint,
   createdAt: ago(5),
+  seenAt: seenAt(kind),
   resolvedAt: null,
   resolution: null,
 });
@@ -230,7 +240,10 @@ export const SAMPLE: FleetState = {
 /** The user's home directory in the sample, which the Inbox shows as `~`. */
 export const HOME_DIR = "/home/ben";
 
-/** An open item as the Daemon raises it: its id ends in its cause key. */
+/** An item's id as the Daemon makes it, ending in its cause key. */
+export const itemId = (cause: string) => `attention:command-${cause}:${cause}`;
+
+/** An open item as the Daemon raises it. */
 const raised = (
   of: string,
   kind: AttentionItemView["kind"],
@@ -241,13 +254,14 @@ const raised = (
 ): AttentionItemView => {
   const owner = named(of);
   return {
-    id: `attention:command-${cause}:${cause}`,
+    id: itemId(cause),
     kind,
     threadId: owner.id,
     thread: `${owner.project}:${owner.name}`,
     summary,
     hint,
     createdAt: ago(minutes),
+    seenAt: seenAt(kind),
     resolvedAt: null,
     resolution: null,
   };

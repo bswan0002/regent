@@ -13,7 +13,7 @@ import * as Exit from "effect/Exit";
 import { HOOK_CREDENTIAL_VARIABLE } from "../src/hooks/HookRuns.ts";
 import type { HookOutcome } from "../src/hooks/HookRunner.ts";
 import { ApprovalAnswer } from "../src/approvals/operations.ts";
-import { HumanInboxRead } from "../src/attention/operations.ts";
+import { AttentionSee, HumanInboxRead } from "../src/attention/operations.ts";
 import { MessageSend, WakeBudgetReset } from "../src/headless/operations.ts";
 import { QuestionAnswer } from "../src/requests/operations.ts";
 import { ThreadArchive, ThreadCreate } from "../src/threads/operations.ts";
@@ -228,6 +228,7 @@ describe("lifecycle hooks", () => {
               yield* client.tryDispatch(QuestionAnswer, { questionId: "q", answer: "yes" }),
               yield* client.tryDispatch(WakeBudgetReset, {}, { threadId }),
               yield* client.tryDispatch(HumanInboxRead, { messageIds: [] }),
+              yield* client.tryDispatch(AttentionSee, { itemIds: [] }),
             );
             return OK;
           }),
@@ -236,7 +237,13 @@ describe("lifecycle hooks", () => {
       yield* fixture.world.verbs.human.create({ where: { project: "alpha" }, name: "target" });
       yield* fixture.world.drain();
       expect(replies.map(reasonOf)).toEqual(
-        ["approval.answer", "question.answer", "wake.budget.reset", "human.inbox.read"].map(
+        [
+          "approval.answer",
+          "question.answer",
+          "wake.budget.reset",
+          "human.inbox.read",
+          "attention.see",
+        ].map(
           (type) =>
             `Hook "meddle" cannot send ${type}: a hook may not answer for the user or lift a guardrail (ADR-0015).`,
         ),

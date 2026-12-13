@@ -29,6 +29,8 @@ import {
   wrapResult,
   wrapText,
 } from "./line.ts";
+import { isNew } from "./fleetModel.ts";
+import { NEW_MARK } from "./rows.ts";
 import type { Role } from "./theme.ts";
 
 const GLYPHS: Readonly<Record<ItemWhat, { glyph: string; role: Role; bold?: boolean }>> = {
@@ -47,20 +49,31 @@ export const approvalOf = (row: InboxRow, approvals?: InboxDetails["approvals"])
   return call && !matchesApproval(row, call) ? null : call;
 };
 
-/** The item's text: the call, the question, the Message's body, or else the item's summary. */
-const itemText = (row: InboxRow, details: InboxDetails): string => {
+/** The call, the question or the Message's body, or null until the Daemon has said what it is. */
+const describedText = (row: InboxRow, details: InboxDetails): string | null => {
   const approval = approvalOf(row, details.approvals);
   if (approval) return `${approval.tool}: ${callDetail(approval.input, approval.title)}`;
-  if (row.questionId !== null) {
-    const question = details.questions.get(row.questionId);
-    if (question !== undefined) return question.task;
-  }
+  if (row.questionId !== null) return details.questions.get(row.questionId)?.task ?? null;
   if (row.messageId !== null) {
-    const message = details.messages.find((each) => each.id === row.messageId);
-    if (message !== undefined) return message.body;
+    return details.messages.find((each) => each.id === row.messageId)?.body ?? null;
   }
-  return row.item?.summary ?? "";
+  return null;
 };
+
+/** The item's text, or its summary in the text's place. */
+const itemText = (row: InboxRow, details: InboxDetails): string =>
+  describedText(row, details) ?? row.item?.summary ?? "";
+
+/** Whether `itemText` is the item's own text. A problem has only its summary. */
+const described = (row: InboxRow, details: InboxDetails) =>
+  row.group === "problems" || describedText(row, details) !== null;
+
+const visible = (text: string) => text.replace(/[\s…]/g, "").length;
+
+/** Whether the lines show enough of `text` to read, not a letter and where it was cut. */
+const showsText = (lines: ReadonlyArray<Line>, text: string) =>
+  visible(lines.flatMap((line) => line.map((part) => part.text)).join("")) >=
+  Math.min(TEXT_MIN, Math.max(1, visible(text)));
 
 export interface InboxSummary {
   readonly messages: number;
@@ -105,6 +118,9 @@ export interface InboxLinesOptions {
   readonly height?: number;
 }
 
+/** Whether the row is an open item the user has yet to see. */
+const newRow = (row: InboxRow) => row.item !== null && isNew(row.item);
+
 /** An age, right-aligned in at least 3 cells: `4m`, `55m`, `2d`. */
 const AGE_CELLS = 3;
 const GAP = "  ";
@@ -124,7 +140,7 @@ const rowLine = (
     chosen ? seg("▌", "accent") : seg(" "),
     seg(" "),
     seg(glyph, read ? "faint" : role, read ? undefined : bold),
-    seg(GAP),
+    ...(newRow(row) ? [seg(NEW_MARK, "accent", true), seg(" ")] : [seg(GAP)]),
     seg(padCells(row.name, nameWidth), read ? "faint" : undefined, chosen ? true : undefined),
   ];
   const age = ageOf(row.createdAt, now).padStart(AGE_CELLS);
@@ -162,12 +178,17 @@ export const inboxLines = (
   const groups = (["you", "problems", "read"] as const).flatMap((group) => {
     const inGroup = rows.filter((row) => row.group === group);
     if (inGroup.length === 0) return [];
+    const fresh = inGroup.filter(newRow).length;
     return [
       [
         {
           key: null,
           line: clipLine(
-            [seg(" "), seg(`${GROUP_TITLES[group]} · ${inGroup.length}`, undefined, true)],
+            [
+              seg(" "),
+              seg(`${GROUP_TITLES[group]} · ${inGroup.length}`, undefined, true),
+              ...(fresh === 0 ? [] : [seg(` · ${fresh} new`, "accent", true)]),
+            ],
             room,
           ),
         },
@@ -239,6 +260,8 @@ interface ItemDetail {
   readonly lines: ReadonlyArray<Line>;
   /** Allow only a matching call whose preview and directory fit on the screen. */
   readonly allow?: boolean;
+  /** Whether the item's own text is among the lines, not its summary in the text's place. */
+  readonly legible?: boolean;
 }
 
 /** Keep the directory in view even if the command has to give way. */
@@ -279,18 +302,27 @@ export const itemStrip = (row: InboxRow, context: ItemContext, width: number): I
       { maxLines: 3 },
     );
     const directory = preview.clipped ? directoryLines(cwd, inset, 2) : [];
-    const lines = preview.clipped
-      ? [...wrapLine([seg(text)], inset, { maxLines: 3 - directory.length }), ...directory]
+    const call = preview.clipped
+      ? wrapLine([seg(text)], inset, { maxLines: 3 - directory.length })
       : preview.lines;
-    return { lines: [first, ...lines.map((line) => [seg(" "), ...line])], allow: !preview.clipped };
+    return {
+      lines: [first, ...[...call, ...directory].map((line) => [seg(" "), ...line])],
+      allow: !preview.clipped,
+      legible: showsText(call, text),
+    };
   }
   if (row.item !== null && row.what !== "message" && row.what !== "question") {
     const summary = wrap([seg(text)], 2);
     return {
       lines: [first, ...summary, ...wrap([seg(flat(row.item.hint), "muted")], 3 - summary.length)],
+      legible: showsText(summary, text),
     };
   }
-  return { lines: [first, ...wrap([seg(text)], 3)] };
+  const body = wrap([seg(text)], 3);
+  return {
+    lines: [first, ...body],
+    legible: described(row, context.details) && showsText(body, text),
+  };
 };
 
 /** The pane's lines for the selected row, at most `width - 1` cells each and `height` lines. */
@@ -311,6 +343,8 @@ export const itemPane = (
   const keyLines = keys.length === 0 ? [] : [[], ...wrap(keys)];
   const bodyRoom = Math.max(0, height - keyLines.length);
   let allow = false;
+  // Where the item's text starts: past the last line shown, it can't be read.
+  let textAt = Number.POSITIVE_INFINITY;
   const lines: Array<Line> = [];
   switch (row.what) {
     case "approval": {
@@ -323,6 +357,7 @@ export const itemPane = (
         lines.push(...wrap([missingCall(approval)]));
         break;
       }
+      textAt = lines.length;
       const tool = wrapResult([seg(approval.tool, "accent", true)], room, { maxLines: 1 });
       const input = inputLines(approval).map((text) => wrapResult([seg(flat(text))], room));
       const directory = directoryLines(cwd, room, bodyRoom + 1);
@@ -335,7 +370,10 @@ export const itemPane = (
           Math.max(1, bodyRoom - path.length - 1),
         );
         const compact = [...wrap(heading, 1), ...call, ...path, [], ...wrap(clippedKeys)];
-        return { lines: compact.slice(0, height).map((line) => [seg(" "), ...line]) };
+        return {
+          lines: compact.slice(0, height).map((line) => [seg(" "), ...line]),
+          legible: height > 1,
+        };
       }
       // A truncated Request below a fully visible call does not obscure the call.
       if (lines.length === bodyRoom) break;
@@ -369,6 +407,9 @@ export const itemPane = (
         ...wrap([...title, seg(` · ${age} ago`, "muted")], 2),
         ...(row.path === null ? [] : wrap([seg(row.path, "muted")], 1)),
         [],
+      );
+      if (described(row, context.details)) textAt = lines.length;
+      lines.push(
         ...wrap([seg(itemText(row, context.details))]),
         ...(row.what === "question"
           ? [[], ...wrap([seg("It waits until you answer.", "muted")])]
@@ -389,6 +430,9 @@ export const itemPane = (
           2,
         ),
         [],
+      );
+      textAt = lines.length;
+      lines.push(
         ...wrap([seg(flat(row.item?.summary ?? ""))]),
         ...wrap([seg(flat(row.item?.hint ?? ""), "muted")]),
       );
@@ -404,6 +448,7 @@ export const itemPane = (
         ].slice(0, bodyRoom);
   return {
     allow,
+    legible: textAt < bodyRoom,
     lines: [...body, ...keyLines]
       .slice(0, height)
       .map((line) => (line.length === 0 ? [] : [seg(" "), ...line])),

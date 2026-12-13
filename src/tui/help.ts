@@ -9,6 +9,7 @@ import { createElement as h, type ReactElement, type Ref } from "react";
 import { HELP_GROUPS, type HelpEntry } from "./bindings.ts";
 import { cells, clipLine, type Line, padCells, seg, TextLine } from "./line.ts";
 import { type GlyphStyle, PR_GLYPHS, PR_ROLES } from "./pullRequestBadge.ts";
+import { NEW_MARK } from "./rows.ts";
 import type { Role } from "./theme.ts";
 
 /** Two columns from this width. */
@@ -29,7 +30,8 @@ const LEGEND: ReadonlyArray<LegendEntry> = [
   { glyph: "■", role: "err", text: "needs approval" },
   { glyph: "✓", role: "faint", text: "settled" },
   { glyph: "◆", role: "accent", text: "attached in Rex" },
-  { glyph: "!2", role: "warn", text: "items in your inbox" },
+  { glyph: "!2", role: "warn", text: "open items in your inbox" },
+  { glyph: NEW_MARK, role: "accent", text: "new: you have yet to see it" },
   { glyph: "»", role: "info", text: "a Message to you" },
   { glyph: "?", role: "info", text: "a question for you" },
 ];

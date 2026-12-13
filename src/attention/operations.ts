@@ -6,6 +6,7 @@ import { AttentionItemView } from "./attention.ts";
 
 export const HUMAN_RECEIVE = "human.receive";
 export const HUMAN_INBOX_READ = "human.inbox.read";
+export const ATTENTION_SEE = "attention.see";
 export const ATTENTION_LIST = "attention.list";
 export const HUMAN_INBOX = "human.inbox";
 
@@ -30,6 +31,17 @@ export const HumanInboxRead = commandOperation(HUMAN_INBOX_READ, {
   hookForbidden: true,
   payload: Schema.Struct({ messageIds: Schema.Array(Schema.String) }),
   result: Schema.Struct({ read: Schema.Array(Schema.String) }),
+});
+
+/**
+ * The user looked at these items in the TUI (#869), which clears their newness and resolves
+ * nothing. Only a client showing them to the user sends it. A Message has its own receipt,
+ * `HumanInboxRead`, so its item is left as it is.
+ */
+export const AttentionSee = commandOperation(ATTENTION_SEE, {
+  hookForbidden: true,
+  payload: Schema.Struct({ itemIds: Schema.Array(Schema.String) }),
+  result: Schema.Struct({ seen: Schema.Array(Schema.String) }),
 });
 
 export const AttentionList = queryOperation(ATTENTION_LIST, {

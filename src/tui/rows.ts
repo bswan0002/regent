@@ -60,24 +60,30 @@ const AGE_CELLS = 4;
 /** The gap between a row's parts. */
 const GAP = "  ";
 
-/** The open attention items a row's `!` badge counts, and whether one is an approval. */
+/** The open attention items a row's `!` badge counts, and whether one is an approval, or new. */
 export interface Attention {
   readonly count: number;
   readonly approval: boolean;
+  readonly fresh: boolean;
 }
 
-const NONE: Attention = { count: 0, approval: false };
+const NONE: Attention = { count: 0, approval: false, fresh: false };
 
-const own = (thread: FleetThread): Attention => ({
+/** Follows the glyph of an item, or the badge of a row with one, that the user has yet to see. */
+export const NEW_MARK = "•";
+
+const own = (thread: FleetThread, fresh: ReadonlySet<string>): Attention => ({
   count: thread.attentionCount,
   approval:
     thread.attentionCount > 0 &&
     (thread.blockedOnApproval || (thread.attentionKinds ?? []).includes("approval-pending")),
+  fresh: thread.attentionCount > 0 && fresh.has(thread.id),
 });
 
 const plus = (a: Attention, b: Attention): Attention => ({
   count: a.count + b.count,
   approval: a.approval || b.approval,
+  fresh: a.fresh || b.fresh,
 });
 
 /**
@@ -88,6 +94,7 @@ const plus = (a: Attention, b: Attention): Attention => ({
 const attentionOf = (
   rows: ReadonlyArray<Row>,
   threads: ReadonlyArray<FleetThread>,
+  fresh: ReadonlySet<string>,
 ): ReadonlyMap<string, Attention> => {
   const byId = new Map(threads.map((thread) => [thread.id, thread]));
   const shown = new Map(
@@ -99,7 +106,7 @@ const attentionOf = (
     if (attention.count === 0 || !keys.has(key)) return;
     result.set(key, plus(result.get(key) ?? NONE, attention));
   };
-  for (const row of shown.values()) add(row.thread.id, own(row.thread));
+  for (const row of shown.values()) add(row.thread.id, own(row.thread, fresh));
   for (const thread of threads) {
     if (shown.has(thread.id) || thread.attentionCount === 0) continue;
     // The nearest shown ancestor in its project decides which row hides it.
@@ -114,7 +121,7 @@ const attentionOf = (
         : holder.collapsed
           ? holder.thread.id
           : settledKeyOf(thread.project, holder.thread.id),
-      own(thread),
+      own(thread, fresh),
     );
   }
   return result;
@@ -155,23 +162,29 @@ const guidesOf = (rows: ReadonlyArray<Row>): ReadonlyArray<string> => {
   });
 };
 
-const attachBadge = (thread: FleetThread): Seg | null => {
+const attachBadge = (thread: FleetThread): Line => {
   const status = attachStatusOf(thread);
-  if (status === null) return null;
-  return status === "running" ? seg("◆", "accent") : seg("◇", "muted");
+  if (status === null) return [];
+  return [status === "running" ? seg("◆", "accent") : seg("◇", "muted")];
 };
 
-const attentionBadge = ({ count, approval }: Attention): Seg | null =>
-  count === 0 ? null : seg(`!${count}`, approval ? "err" : "warn", true);
+/** `!2`, all of them seen, or `!2•`, with a new one among them. */
+const attentionBadge = ({ count, approval, fresh }: Attention): Line =>
+  count === 0
+    ? []
+    : [
+        seg(`!${count}`, approval ? "err" : "warn", true),
+        ...(fresh ? [seg(NEW_MARK, "accent", true)] : []),
+      ];
 
-/** The badges after a name, each after a space: `+N ◆ !N ⏸N`. */
+/** The badges after a name, each after a space: `+N ◆ !N• ⏸N`. */
 const badgesOf = (row: ThreadRow, attention: Attention): Line =>
   [
-    row.collapsed && row.children > 0 ? seg(`+${row.children}`, "muted") : null,
+    row.collapsed && row.children > 0 ? [seg(`+${row.children}`, "muted")] : [],
     attachBadge(row.thread),
     attentionBadge(attention),
-    row.thread.heldCount > 0 ? seg(`⏸${row.thread.heldCount}`, "warn") : null,
-  ].flatMap((badge) => (badge === null ? [] : [seg(" "), badge]));
+    row.thread.heldCount > 0 ? [seg(`⏸${row.thread.heldCount}`, "warn")] : [],
+  ].flatMap((badge) => (badge.length === 0 ? [] : [seg(" "), ...badge]));
 
 /**
  * The fewest cells of its name a row keeps before its pull request badges give way: enough to tell
@@ -212,6 +225,8 @@ export interface RowsOptions {
   readonly selected: string | null;
   /** The fleet's Threads, for what folds hide. */
   readonly threads: ReadonlyArray<FleetThread>;
+  /** The Threads with an item the user has yet to see, by id (`withNewItems`). None by default. */
+  readonly fresh?: ReadonlySet<string>;
   /** How a pull request's state is drawn: a Nerd Font glyph, or a letter. Defaults to the glyph. */
   readonly glyphs?: GlyphStyle;
 }
@@ -313,25 +328,30 @@ const foldLine = (
   selected: boolean,
 ): Line => {
   const label = `${row.collapsed ? "▸" : "▾"} ${row.parent === null ? `settled · ${row.count}` : `${row.count} settled`}`;
-  const badge = row.collapsed ? attentionBadge(attention) : null;
+  const badge = row.collapsed ? attentionBadge(attention) : [];
   return [
     ...barOf(selected),
     seg(guides, "faint"),
     { ...seg(label, "faint", selected), italic: true },
-    ...(badge === null ? [] : [seg(" "), badge]),
+    ...(badge.length === 0 ? [] : [seg(" "), ...badge]),
   ];
 };
 
 /** A project's heading in the all-projects view: `▾ regent  7  ●3 !3`. */
-const projectLine = (row: ProjectRow, threads: ReadonlyArray<FleetThread>, room: number): Line => {
+const projectLine = (
+  row: ProjectRow,
+  threads: ReadonlyArray<FleetThread>,
+  fresh: ReadonlySet<string>,
+  room: number,
+): Line => {
   const mine = threads.filter((thread) => thread.project === row.project);
   const working = mine.filter(
     (thread) => !isSettled(thread) && thread.turnState === "working",
   ).length;
-  const attention = mine.map(own).reduce(plus, NONE);
+  const attention = mine.map((thread) => own(thread, fresh)).reduce(plus, NONE);
   const tallies: Line = [
     ...(working === 0 ? [] : [seg(" "), seg(`●${working}`, "ok")]),
-    ...(attention.count === 0 ? [] : [seg(" "), attentionBadge(attention)!]),
+    ...(attention.count === 0 ? [] : [seg(" "), ...attentionBadge(attention)]),
   ];
   const lead: Line = [seg(" "), seg(row.collapsed ? "▸ " : "▾ ", "faint")];
   const after: Line = [
@@ -353,10 +373,10 @@ const projectLine = (row: ProjectRow, threads: ReadonlyArray<FleetThread>, room:
  * measures them (`string-width`).
  */
 export const rowLines = (rows: ReadonlyArray<Row>, options: RowsOptions): ReadonlyArray<Line> => {
-  const { width, now, selected, threads } = options;
+  const { width, now, selected, threads, fresh = new Set<string>() } = options;
   const room = Math.max(0, width - 1);
   const guides = guidesOf(rows);
-  const attention = attentionOf(rows, threads);
+  const attention = attentionOf(rows, threads, fresh);
   const widths = {
     width,
     glyphs: options.glyphs ?? "nerd",
@@ -372,7 +392,7 @@ export const rowLines = (rows: ReadonlyArray<Row>, options: RowsOptions): Readon
   return rows.map((row, at) => {
     switch (row.kind) {
       case "project":
-        return clipLine(projectLine(row, threads, room), room);
+        return clipLine(projectLine(row, threads, fresh, room), room);
       case "settled":
         return clipLine(
           foldLine(row, guides[at]!, attention.get(row.key) ?? NONE, row.key === selected),
