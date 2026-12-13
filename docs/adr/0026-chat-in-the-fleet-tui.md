@@ -17,6 +17,8 @@ Ink schedules rendering and terminal writes separately. We give keyboard and mou
 
 Markdown keeps its own small renderer (#867). Native pi's output is the reading baseline, but its `Markdown` component returns finished ANSI strings, without the source offset each row needs for anchoring, selection and copying. Format by author, not by source: anything an agent wrote is Markdown, while a person's input and the command output in a wait's result stay literal. A table's rows share out their source line's offsets, so a bordered table and its narrow, labelled form hold the same reading position.
 
+Fill the pane from its left edge (#871). t3code centres one column and caps its width, which suits proportional text in a browser. In a terminal, a zoomed pane is there for the table or the code, so only prose has a cap, of 100 cells. A path or URL longer than that may run on to the pane's edge. Speakers differ by text and space before colour: what was sent to the Thread has a bar and its sender's label, as t3code puts a person's message in a bubble, and the Thread's own words have neither. A bar, a code gutter and the space above a heading are never copied. A bar alone never earns a receipt.
+
 ## Read three projections
 
 Follow t3code at `73c1866`, especially `ProjectionStore.getThreadSnapshotWindow`, `ThreadStream`, `threadSnapshotBody`, `threadHistoryPaging` and `timelineScrollAnchoring`. Keep snapshots bounded, page by stable position, subscribe before the initial read and render a replaceable projection. Regent can also have a native TUI writing independently. A second persistent transcript would miss those writes and duplicate private history. Instead `thread.chat` combines three sources without acquiring a Lease, starting a Driver or resuming a harness.
