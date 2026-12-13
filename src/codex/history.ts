@@ -16,6 +16,8 @@ import {
   promptText,
   record,
   type Row,
+  SCAN_BYTES,
+  SCAN_ROWS,
   tool,
 } from "../harness/historyPage.ts";
 import { jsonlPage, type JsonlWindow } from "../harness/jsonlHistory.ts";
@@ -96,28 +98,49 @@ const resolve = (newer: NativeHistoryItem, older: NativeHistoryItem): NativeHist
   return newer.kind === "notice" || older.kind === "notice" ? { ...item, ...unavailable } : item;
 };
 
+const isAnswer = (item: NativeHistoryItem) =>
+  item.kind === "assistant" || (item.kind === "notice" && item.text === unavailable.text);
+
 const rolloutPage = ({ page, rows, until, before }: JsonlWindow) => {
-  const entries = new Map<string, NativeHistoryItem>();
-  let pending: { id: string; end: number } | undefined;
-  for (const { item, end } of rows) {
+  const entries = new Map<string, { item: NativeHistoryItem; first: number; last: number }>();
+  let oldestSpeaker = -1;
+  for (const [i, { item }] of rows.entries()) {
     const newer = entries.get(item.id);
-    entries.set(item.id, newer ? resolve(newer, item) : item);
-    const answer =
-      item.kind === "assistant" || (item.kind === "notice" && item.text === unavailable.text);
-    if (answer || item.kind === "user") {
-      pending = answer && !newer && !item.unkeyed ? { id: item.id, end } : undefined;
+    if (newer) {
+      newer.item = resolve(newer.item, item);
+      newer.last = i;
+    } else entries.set(item.id, { item, first: i, last: i });
+    if (isAnswer(item) || item.kind === "user") oldestSpeaker = i;
+  }
+
+  // When a raw scan fills, keep its older half as lookahead for interleaved
+  // representations. A lone answer at the edge needs another scan even if
+  // the rest of this one held only tool results or invisible records.
+  let pending = rows.length;
+  if (before !== undefined) {
+    for (const { item, first, last } of entries.values()) {
+      if (first !== last || item.unkeyed || !isAnswer(item)) continue;
+      const { scanned, end } = rows[first]!;
+      if (first === oldestSpeaker || scanned >= SCAN_ROWS / 2 || until - end >= SCAN_BYTES / 2) {
+        pending = first;
+        break;
+      }
     }
   }
 
-  // A scan can end between two representations, even with invisible records
-  // between them. Read the unresolved edge again on the next page.
-  if (before !== undefined && pending) {
-    const { id, end } = pending;
-    if (end < until) {
-      before = end;
-    } else {
-      // Even a fresh scan cannot look behind this answer. Avoid a looping cursor.
-      entries.set(id, { ...entries.get(id)!, ...unavailable });
+  // Never split a known pair while moving the cursor past an intervening item.
+  if (pending < rows.length) {
+    for (let i = pending - 1; i >= 0; i--) {
+      if (entries.get(rows[i]!.item.id)!.last >= pending) pending = i;
+    }
+    const { end } = rows[pending]!;
+    if (end < until) before = end;
+    else {
+      // A fresh scan cannot verify this edge. Don't expose it or loop.
+      for (const entry of entries.values()) {
+        if (entry.first === entry.last && entry.item.kind === "assistant" && !entry.item.unkeyed)
+          entry.item = { ...entry.item, ...unavailable };
+      }
       before = undefined;
       page.warn("Older history unavailable before a large transcript entry");
     }
@@ -126,8 +149,8 @@ const rolloutPage = ({ page, rows, until, before }: JsonlWindow) => {
   // A page may be much smaller than the scan. Seek to the same snapshot end
   // and first omitted item so an older page also sees every display decision.
   let target = page.parent;
-  for (const item of entries.values()) {
-    if (before !== undefined && item.id === pending?.id) break;
+  for (const { item, first } of entries.values()) {
+    if (before !== undefined && first === pending) break;
     if (target && fingerprint(item.id) !== target) continue;
     target = undefined;
     if (!page.take([item])) return page.done(until, fingerprint(item.id));

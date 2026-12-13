@@ -18,7 +18,7 @@ interface Entry {
 /** A flat log may need to reconcile multiple records of an item before
  * charging a page for it. Keep only projected rows from the bounded scan. */
 export interface JsonlWindow {
-  readonly rows: ReadonlyArray<{ item: NativeHistoryItem; end: number }>;
+  readonly rows: ReadonlyArray<{ item: NativeHistoryItem; end: number; scanned: number }>;
   readonly until: number;
   readonly before: number | undefined;
   readonly page: ReturnType<typeof historyPage>;
@@ -84,7 +84,7 @@ export const jsonlPage = async (
         (parent === undefined ? !entry.ancestorOnly : parent === fingerprint(entry.id))
       ) {
         if (transcript.window) {
-          for (const item of entry.items) rows.push({ item, end: start + cursor });
+          for (const item of entry.items) rows.push({ item, end: start + cursor, scanned });
         } else if (!page.take(entry.items)) break;
         if (entry.parent === null) return done();
         parent = entry.parent === undefined ? undefined : fingerprint(entry.parent);

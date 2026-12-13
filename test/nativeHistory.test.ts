@@ -498,6 +498,80 @@ describe("a native history page", () => {
       }),
   );
 
+  it.effect.each(limits)(
+    "resolves interleaved Codex answers on both sides of a raw $limit cut, $last last",
+    ({ limit, last }) =>
+      Effect.gen(function* () {
+        const spec = session(yield* tempStateDir);
+        const path = rolloutFile(spec);
+        const [older, newer] = overlap(last, last === "completion" ? "legacy" : "completion");
+        const other = event({
+          type: "item_completed",
+          turn_id: "t1",
+          item: { type: "AgentMessage", id: "other", text: "Independent answer" },
+        });
+        const between = [other, event({ type: "user_message", id: "steer", message: "Adjust" })];
+        const padding =
+          limit === "rows"
+            ? Array.from({ length: 509 }, () => event({ type: "token_count" }))
+            : [
+                event({
+                  type: "token_count",
+                  body: "x".repeat(
+                    2 * 1024 * 1024 -
+                      Buffer.byteLength(
+                        lines([...between, newer, event({ type: "token_count", body: "" })]),
+                      ) -
+                      8,
+                  ),
+                }),
+              ];
+        NodeFS.writeFileSync(
+          path,
+          lines([
+            { type: "session_meta", payload: { id: spec.sessionRef } },
+            older,
+            ...between,
+            newer,
+            ...padding,
+          ]),
+        );
+        const head = yield* CODEX_HARNESS.history!(spec);
+        expect(head.items.some((item) => item.text.includes("withdrawn"))).toBe(false);
+        expect(head.before).toBeDefined();
+        const prior = yield* CODEX_HARNESS.history!(spec, head.before);
+        expect(prior.before).toBeUndefined();
+        expect([...prior.items, ...head.items].map((item) => item.text)).toEqual([
+          "Independent answer",
+          "Adjust",
+          "Assistant message unavailable",
+        ]);
+      }),
+  );
+
+  it.effect("keeps a verified Codex pair that spans the scan's lookahead", () =>
+    Effect.gen(function* () {
+      const spec = session(yield* tempStateDir);
+      const path = rolloutFile(spec);
+      const [older, newer] = overlap("completion", "neither");
+      const padding = Array.from({ length: 300 }, () => event({ type: "token_count" }));
+      NodeFS.writeFileSync(
+        path,
+        lines([
+          { type: "session_meta", payload: { id: spec.sessionRef } },
+          ...padding,
+          older,
+          ...padding,
+          newer,
+        ]),
+      );
+      const head = yield* CODEX_HARNESS.history!(spec);
+      expect(head.items).toMatchObject([{ id: "overlap", kind: "assistant" }]);
+      expect(head.warning).toBeUndefined();
+      expect(head.before).toBeDefined();
+    }),
+  );
+
   it.effect("replays the same visibility decision across a page of tools and an append", () =>
     Effect.gen(function* () {
       const spec = session(yield* tempStateDir);
