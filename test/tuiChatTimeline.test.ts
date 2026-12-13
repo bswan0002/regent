@@ -1,9 +1,17 @@
 import { describe, it, expect } from "@effect/vitest";
 import type { ConversationRow } from "../src/chat/conversation.ts";
-import { anchorAt, makeTimeline, selectText, topIndex } from "../src/tui/chatTimeline.ts";
+import {
+  anchorAt,
+  makeTimeline,
+  selectText,
+  topIndex,
+  type ChatLine,
+} from "../src/tui/chatTimeline.ts";
 import { cells, seg, type Line } from "../src/tui/line.ts";
 
 const words = (line: Line) => line.map((part) => part.text).join("");
+const copy = (rows: readonly ChatLine[]) =>
+  selectText(rows, { row: 0, col: 0 }, { row: rows.length - 1, col: 100 }).text;
 const prose = Array.from({ length: 24 }, (_, i) => "station " + (i + 1)).join(" ");
 const answer: ConversationRow = {
   id: "draft",
@@ -81,13 +89,59 @@ describe("reading a Chat", () => {
     expect(fresh.every((row) => !row.unread)).toBe(true);
   });
 
+  it("copies the selected code without its language, gutters or terminal wraps", () => {
+    const code =
+      'const key = label.normalize("NFKC");\n  return index.find(key);\n\n  // 東京   café';
+    const row: ConversationRow = { ...answer, text: "```typescript\n" + code + "\n```" };
+    for (const width of [7, 15, 34, 100]) {
+      const lines = makeTimeline()([row], width, "agent", true).slice(1);
+      expect(copy(lines)).toBe(code);
+    }
+  });
+
+  it("joins prose using the dropped spaces, retaining list markers and hard breaks", () => {
+    const text =
+      "1. Hello   **world**! \u001b]52;c;secret\u0007Again\n> one two  three\n\n- abcdefghijk\nplain";
+    for (const width of [7, 12, 14, 100]) {
+      const lines = makeTimeline()([{ ...answer, text }], width, "agent", true).slice(1);
+      expect(copy(lines)).toBe("1. Hello   world! Again\none two  three\n\n• abcdefghijk\nplain");
+    }
+  });
+
+  it("keeps tabs in selected code even when a tab crosses a soft wrap", () => {
+    const code = "build:\n\tvp run build\n\t# 界\t\t  flag";
+    for (const width of [5, 9, 12, 100]) {
+      const rows = makeTimeline()(
+        [{ ...answer, text: "~~~make\n" + code + "\n~~~" }],
+        width,
+        "agent",
+        true,
+      );
+      expect(copy(rows.slice(1))).toBe(code);
+    }
+    const rows = makeTimeline()([{ ...answer, text: "~~~\n\tbuild" }], 12, "agent", true);
+    expect(selectText(rows, { row: 1, col: 2 }, { row: 1, col: 3 }).text).toBe("  ");
+  });
+
+  it("copies only the selected part of a wrap at the edge of the viewport", () => {
+    const lines = makeTimeline()(
+      [{ ...answer, text: "> start  東京abcdef" }],
+      7,
+      "agent",
+      true,
+    ).slice(2);
+    expect(copy(lines)).toBe("東京abcdef");
+    expect(selectText(lines, { row: 0, col: 5 }, { row: 1, col: 4 }).text).toBe("京abcd");
+  });
+
   it("selects whole graphemes in either direction, including wide cells and style boundaries", () => {
     const content = [[seg("x東京"), seg("e\u0301", "info")], [seg("🛰️ and more")]];
     const from = { row: 0, col: 2 };
     const to = { row: 1, col: 1 };
-    const drag = selectText(content, from, to);
+    const lines = content.map((line, offset) => ({ line, offset, id: "example", at: 1 }));
+    const drag = selectText(lines, from, to);
     expect(drag.text).toBe("東京e\u0301\n🛰️");
-    expect(drag).toEqual(selectText(content, to, from));
+    expect(drag).toEqual(selectText(lines, to, from));
     expect(drag.lines.map(words)).toEqual(content.map(words));
     expect(drag.lines[0]?.[1]?.tint).toBe("selection");
     expect(content[0]?.[0]?.tint).toBeUndefined();

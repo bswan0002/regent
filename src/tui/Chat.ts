@@ -363,7 +363,7 @@ export const Chat = ({
     selection.session === session &&
     lines[start]?.id === selection.start.id &&
     lines[start]?.offset === selection.start.offset
-      ? selectText(content, selection.from, selection.to)
+      ? selectText(visible, selection.from, selection.to)
       : null;
   const copy = () => {
     const text =

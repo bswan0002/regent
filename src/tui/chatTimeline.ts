@@ -3,7 +3,7 @@
  * In a terminal the anchor is a message and a source offset, not distance to the end.
  */
 import type { ConversationRow } from "../chat/conversation.ts";
-import { chatMarkdown, safeChatText } from "./chatMarkdown.ts";
+import { chatMarkdown, type MarkdownRow, safeChatText } from "./chatMarkdown.ts";
 import { cells, clipLine, flat, type Line, type Seg, seg } from "./line.ts";
 import type { Role } from "./theme.ts";
 
@@ -13,8 +13,7 @@ export interface Anchor {
   readonly at: number;
 }
 
-export interface ChatLine extends Anchor {
-  readonly line: Line;
+export interface ChatLine extends Anchor, MarkdownRow {
   readonly aliases?: readonly string[];
   readonly unread?: string;
 }
@@ -89,7 +88,7 @@ const entryLines = (
       if (prior) add([], -32770);
       add([seg("Question · " + name, "muted", true)], -32769);
       for (const part of chatMarkdown(entry.question, width, true))
-        add(part.line, part.offset - 32768);
+        result.push({ ...base, ...part, offset: part.offset - 32768 });
     }
     if (entry.question || (prior && prior.kind !== "tool")) add([], -2);
     const tag = [seg(label, incoming ? "text" : "info", true), ...details];
@@ -178,16 +177,22 @@ export interface Point {
 
 const glyphs = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 /** Select from the first touched cell through the last, including either half of a wide glyph. */
-export const selectText = (lines: readonly Line[], from: Point, to: Point) => {
+export const selectText = (lines: readonly ChatLine[], from: Point, to: Point) => {
   const [a, b] =
     from.row < to.row || (from.row === to.row && from.col <= to.col) ? [from, to] : [to, from];
   const parts: string[] = [];
-  const selected = lines.map((line, index) => {
-    if (index < a.row || index > b.row) return line;
+  const selected = lines.map(({ line, join, decoration, tabs, offset }, index) => {
+    // Like t3code's markdown-clipboard, copy only the selected content of a code block.
+    if (index < a.row || index > b.row || decoration === "language") return line;
     let col = 0;
     let text = "";
     const row: Seg[] = [];
     for (const part of line) {
+      if (decoration === "gutter" && part === line[0]) {
+        row.push(part);
+        col += cells(part.text);
+        continue;
+      }
       let kept = "";
       let marked = false;
       const push = () => {
@@ -203,13 +208,19 @@ export const selectText = (lines: readonly Line[], from: Point, to: Point) => {
           marked = selected;
         }
         kept += segment;
-        if (marked) text += segment;
+        if (marked) text += tabs?.has(offset) ? "\t" : segment;
+        offset += segment.length;
         col = end;
       }
       push();
     }
+    if (parts.length) parts.push(join ?? "\n");
     parts.push(text);
     return row;
   });
-  return { lines: selected, text: parts.join("\n") };
+  // A tab may run across two rows. Only restore a fully selected tab.
+  const text = parts
+    .join("")
+    .replace(/\t {0,3}/g, (s) => (s.length === 4 ? "\t" : " ".repeat(s.length)));
+  return { lines: selected, text };
 };

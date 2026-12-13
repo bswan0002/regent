@@ -13,9 +13,15 @@ export const safeChatText = (text: string): string =>
     .replace(/\r\n?|[\u2028\u2029]/g, "\n")
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u206f]/g, "");
 
-interface Row {
+export interface MarkdownRow {
   readonly line: Line;
   readonly offset: number;
+  /** At a soft wrap, the space removed between this row and the previous one. */
+  readonly join?: string;
+  /** Exclude the first segment (gutter) or the entire row (language) when copying. */
+  readonly decoration?: "gutter" | "language";
+  /** Positions of the first of each tab's four spaces in a literal code line. */
+  readonly tabs?: ReadonlySet<number>;
 }
 
 const markup = new RegExp(
@@ -61,20 +67,39 @@ const clusters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 /** A wrapping delimiter counts towards the anchor even if it falls off the right edge. */
 const wrap = (
-  rows: Row[],
+  rows: MarkdownRow[],
   line: Line,
   width: number,
   offset: number,
-  prefix = "",
-  hanging = prefix,
-  literal = false,
+  options: {
+    readonly marker?: string;
+    readonly kind?: "code" | "quote" | "language" | "literal";
+    readonly tabs?: ReadonlySet<number>;
+  } = {},
 ) => {
+  const { marker, kind, tabs } = options;
+  const literal = kind === "literal" || kind === "code";
+  let prefix = marker ?? (kind && kind !== "literal" ? "│ " : "");
   const reserve = cells(prefix);
-  if (reserve + 2 > width) prefix = hanging = "";
+  if (reserve + 2 > width) prefix = "";
+  const hanging = marker ? " ".repeat(prefix.length) : prefix;
   const room = width - (prefix ? reserve : 0);
-  const gutter = (value: string) => (value ? [seg(value, "muted")] : []);
+  let join: string | undefined;
+  const emit = (parts: Line) => {
+    rows.push({
+      line: prefix ? [seg(prefix, "muted"), ...parts] : parts,
+      offset,
+      ...(join === undefined ? {} : { join }),
+      ...(tabs ? { tabs } : {}),
+      ...(kind === "language"
+        ? { decoration: "language" }
+        : prefix && prefix === hanging
+          ? { decoration: "gutter" }
+          : {}),
+    });
+  };
   if (line.reduce((n, part) => n + part.text.length, 0) <= room && cells(line) <= room) {
-    rows.push({ line: [...gutter(prefix), ...line], offset });
+    emit(line);
     return;
   }
 
@@ -103,18 +128,22 @@ const wrap = (
   let used = 0;
   let current: Seg[] = [];
   const end = () => {
+    let removed = "";
     if (!literal) {
       while (current.length) {
         const last = current.at(-1)!;
         if (!last.text.endsWith(" ")) break;
-        if (last.text.trimEnd()) {
-          current[current.length - 1] = { ...last, text: last.text.trimEnd() };
+        const trimmed = last.text.trimEnd();
+        removed = last.text.slice(trimmed.length) + removed;
+        if (trimmed) {
+          current[current.length - 1] = { ...last, text: trimmed };
           break;
         }
         current.pop();
       }
     }
-    rows.push({ line: [...gutter(prefix), ...current], offset });
+    emit(current);
+    join = removed;
     current = [];
     used = 0;
     prefix = hanging;
@@ -133,6 +162,7 @@ const wrap = (
         flush();
         end();
         if (word.startsWith(" ")) {
+          join = (join ?? "") + word;
           at += word.length;
           offset = at;
           continue;
@@ -172,7 +202,7 @@ const table = (
   lines: readonly string[],
   start: number,
   width: number,
-  rows: Row[],
+  rows: MarkdownRow[],
   offset: number,
 ) => {
   const rule = lines[start + 1];
@@ -220,10 +250,12 @@ export const chatMarkdown = (
   text: string,
   width: number,
   plain: boolean | "literal" = false,
-): readonly Row[] => {
-  const rows: Row[] = [];
+): readonly MarkdownRow[] => {
+  const rows: MarkdownRow[] = [];
   if (width < 1) return rows;
-  const lines = safeChatText(text).replaceAll("\t", "    ").split("\n");
+  const clean = safeChatText(text);
+  const original = !plain && clean.includes("\t") ? clean.split("\n") : undefined;
+  const lines = clean.replaceAll("\t", "    ").split("\n");
   let offset = 0;
   let fence: string | undefined;
   for (let i = 0; i < lines.length; i++) {
@@ -231,13 +263,21 @@ export const chatMarkdown = (
     const start = offset;
     offset += source.length + 1;
     if (plain) {
-      wrap(rows, [seg(source)], width, start, "", "", plain === "literal");
+      wrap(rows, [seg(source)], width, start, plain === "literal" ? { kind: "literal" } : {});
       continue;
     }
     const boundary = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(source);
     if (fence !== undefined) {
       if (boundary && boundary[1]!.startsWith(fence) && !boundary[2]!.trim()) fence = undefined;
-      else wrap(rows, [seg(source)], width, start, "│ ", "│ ", true);
+      else {
+        const raw = original?.[i];
+        let tabs: Set<number> | undefined;
+        if (raw && raw !== source) {
+          tabs = new Set();
+          for (const tab of raw.matchAll(/\t/g)) tabs.add(start + tab.index + 3 * tabs.size);
+        }
+        wrap(rows, [seg(source)], width, start, { kind: "code", ...(tabs ? { tabs } : {}) });
+      }
       continue;
     }
     // Markdown paragraphs can share a single blank row. Advance the source
@@ -246,7 +286,7 @@ export const chatMarkdown = (
     if (boundary && !(boundary[1]![0] === "`" && boundary[2]!.includes("`"))) {
       fence = boundary[1];
       const language = boundary[2]!.trim();
-      if (language) wrap(rows, [seg(language, "muted")], width, start, "│ ");
+      if (language) wrap(rows, [seg(language, "muted")], width, start, { kind: "language" });
       continue;
     }
     if (source.includes("|")) {
@@ -269,8 +309,8 @@ export const chatMarkdown = (
       );
     else if (bullet) {
       const marker = bullet[1]! + (bullet[2]!.length === 1 ? "•" : bullet[2]!) + " ";
-      wrap(rows, inline(bullet[3]!), width, start, marker, " ".repeat(marker.length));
-    } else if (quote) wrap(rows, inline(quote[1]!), width, start, "│ ");
+      wrap(rows, inline(bullet[3]!), width, start, { marker });
+    } else if (quote) wrap(rows, inline(quote[1]!), width, start, { kind: "quote" });
     else wrap(rows, inline(source), width, start);
   }
   return rows;
