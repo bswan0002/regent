@@ -30,6 +30,16 @@ export const emptyConversation: Conversation = { latest: {} };
 
 const MAX_ROWS = 1024;
 const MAX_CHARS = 1024 * 1024;
+const MAX_BREAKS = 16_384;
+const breaks = new WeakMap<ChatEntry, number>();
+const hardBreaks = (entry: ChatEntry) => {
+  const known = breaks.get(entry);
+  if (known !== undefined) return known;
+  const count = (value: string) => value.match(/\r\n?|[\n\u2028\u2029]/g)?.length ?? 0;
+  const n = count(entry.text) + (entry.question ? count(entry.question) : 0);
+  breaks.set(entry, n);
+  return n;
+};
 
 type Page = RecordedEvent | NativeEvent;
 
@@ -57,12 +67,16 @@ export const previousPage = (view: Conversation): PageRequest | undefined => {
   };
 };
 
+// An individual page already has wire limits. Keep it whole even if very
+// dense so its cursor never skips rows. Limit the pages we retain with it.
 const pageLimit = (items: readonly ChatEntry[]) => {
   let size = 0;
+  let lines = 0;
   for (let i = 0; i < items.length; i++) {
     const row = items[i]!;
     size += row.text.length + (row.question?.length ?? 0);
-    if (i >= MAX_ROWS || size > MAX_CHARS) return i;
+    lines += hardBreaks(row);
+    if (i >= MAX_ROWS || size > MAX_CHARS || lines > MAX_BREAKS) return i;
   }
   return items.length;
 };
@@ -79,7 +93,7 @@ const refresh = (current: Page | undefined, incoming: Page): Page | undefined =>
     return last && (!first || first.at >= last.at) ? undefined : incoming;
   }
   const items = join(current.items.slice(0, start), incoming.items);
-  if (pageLimit(items) < items.length) return undefined;
+  if (items.length > incoming.items.length && pageLimit(items) < items.length) return undefined;
   const page = { ...incoming, items };
   if (current.before === undefined) delete page.before;
   else page.before = current.before;
@@ -190,7 +204,7 @@ export const receive = (
   if (request && event.type !== "live") {
     const current = view[event.type]!;
     const items = join(event.items, current.items);
-    const end = pageLimit(items);
+    const end = Math.max(event.items.length, pageLimit(items));
     const page = { ...event, items: items.slice(0, end) };
     if (end === items.length) return { ...view, [event.type]: page };
     const until = Math.min(view.until ?? Infinity, items[end - 1]!.at);

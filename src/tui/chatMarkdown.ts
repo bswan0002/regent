@@ -240,6 +240,9 @@ export const chatMarkdown = (
       else wrap(rows, [seg(source)], width, start, "│ ", "│ ", true);
       continue;
     }
+    // Markdown paragraphs can share a single blank row. Advance the source
+    // offset for every newline, including ones with no corresponding row.
+    if (source === "" && lines[i - 1] === "") continue;
     if (boundary && !(boundary[1]![0] === "`" && boundary[2]!.includes("`"))) {
       fence = boundary[1];
       const language = boundary[2]!.trim();

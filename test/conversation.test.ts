@@ -513,6 +513,17 @@ describe("bounded reading and reconnection", () => {
     expect(conversationRows(hiddenNative)).toMatchObject([{ id: "draft", text: "Unavailable" }]);
   });
 
+  it("limits dense transcripts by hard breaks, retaining the whole requested page and the latest tail", () => {
+    const text = "x\n".repeat(4000);
+    let view = viewOf(recorded([]), native([row("10", 10, { text })], "before10"));
+    for (let i = 9; i >= 1; i--) {
+      view = receive(view, native([row(String(i), i, { text })], "before" + i), previousPage(view));
+    }
+    expect(view.native!.items.map((r) => r.id)).toEqual(["1", "2", "3", "4"]);
+    expect(previousPage(view)?.native).toBe("before1");
+    expect(toLatest(view).native?.items.map((r) => r.id)).toEqual(["10"]);
+  });
+
   it("counts the paired Question as well as each short answer against the reading budget", () => {
     const question = "x".repeat(4096);
     let view = viewOf(recorded([row("new", 1000)], 1000), native([]));

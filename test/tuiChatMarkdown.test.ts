@@ -12,6 +12,15 @@ describe("Chat markdown", () => {
     }
   });
 
+  it("folds blank markdown runs without moving source anchors or changing code and plain text", () => {
+    const text = "a" + "\n".repeat(32766) + "b";
+    const lines = chatMarkdown(text, 40);
+    expect(lines.map(shown)).toEqual(["a", "", "b"]);
+    expect(lines.at(-1)?.offset).toBe(text.length - 1);
+    expect(chatMarkdown("a\n\n\nb", 40, true).map(shown)).toEqual(["a", "", "", "b"]);
+    expect(chatMarkdown("~~~\na\n\n\nb\n~~~", 40).map(shown)).toEqual(["│ a", "│ ", "│ ", "│ b"]);
+  });
+
   it("lays out a streamed reply with restrained headings, list markers and quotes", () => {
     const rows = chatMarkdown(
       "# Changes\n\n- **Build** with `vp`\n  - *Nested* list\n> A quote",
