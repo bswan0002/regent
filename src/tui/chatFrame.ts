@@ -114,8 +114,10 @@ export const composerRule = (width: number, context: string, behind: Behind | un
   };
 };
 
+/** The keys after a status, which leaves room for the first one: what Enter does. */
 export const hintLine = (width: number, labels: readonly string[], status: Line = []) => {
-  const line: Seg[] = [...status];
+  const room = width - (labels[0] ? cells(labels[0]) + 2 : 0);
+  const line: Seg[] = [...clipLine(status, Math.max(0, room), { ellipsis: true })];
   for (const label of labels) {
     const [key, ...words] = label.split(" ");
     const more = [
@@ -164,7 +166,7 @@ export const chatKeys = (now: { readonly shiftEnter: boolean; readonly targets: 
   "Ctrl+↑/↓    Scroll one line",
   "Ctrl+L      Jump to latest",
   "Ctrl+End    Jump to latest",
-  "Ctrl+R      Reconnect, or retry what failed",
+  "Ctrl+R      Retry all failed, or reconnect",
   "↑           Edit a Message that failed",
   "Shift+←/→   Select draft text",
   "Ctrl+Z/Y    Undo / redo",

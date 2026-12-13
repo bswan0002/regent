@@ -20,7 +20,7 @@ export interface MarkdownRow {
   readonly offset: number;
   /** At a soft wrap, the space removed between this row and the previous one. */
   readonly join?: string;
-  /** Exclude the first segment (gutter) or the entire row (language, spacer) when copying. */
+  /** Exclude the first segment (gutter) or the entire row (label, spacer) when copying. */
   readonly decoration?: "gutter" | "label" | "spacer";
   /** Positions of the first of each tab's four spaces in a literal code line. */
   readonly tabs?: ReadonlySet<number>;

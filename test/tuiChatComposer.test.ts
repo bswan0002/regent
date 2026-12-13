@@ -298,6 +298,33 @@ describe("sending a Message", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("keeps a retried Message in sight until its saved row comes", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ size: [60, 24], recordedPage: () => [] });
+      yield* chat.press("Alpha");
+      yield* chat.renders("the draft", () => chat.draft() === "Alpha");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the send", () => chat.sent.length === 1);
+      chat.sent[0]!.end(err("The disk is full."));
+      yield* chat.renders("the failure", () => chat.text().includes("Not sent"));
+      yield* chat.tail(said("later", NOW + 60_000, "Much later.\n".repeat(30)));
+      yield* chat.renders("the tail", () => chat.text().includes("Much later."));
+      yield* chat.press(CTRL_R);
+      yield* chat.renders("the retry", () => chat.sent.length === 2);
+      chat.sent[1]!.end(ok("Sent"));
+      yield* chat.press("x");
+      yield* chat.renders("a later frame", () => chat.draft() === "x");
+      expect(chat.count("┃ Alpha")).toBe(1);
+      yield* chat.tail(
+        said("later", NOW + 60_000, "Much later.\n".repeat(30)),
+        chat.saved(chat.sent[1]!, NOW + 120_000),
+      );
+      yield* chat.press("y");
+      yield* chat.renders("another frame", () => chat.draft() === "xy");
+      expect(chat.count("┃ Alpha")).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("takes a failed Message back for editing only into an empty composer", () =>
     Effect.gen(function* () {
       const chat = yield* openChat();
@@ -378,6 +405,17 @@ describe("a failed approval", () => {
       yield* tui.press(KEYS.enter);
       yield* tui.renders("the failure", () => tui.lines().join("\n").includes("× The daemon"));
       expect(call()).toBe(true);
+      // However little room the error leaves, what Enter does stays in sight.
+      yield* tui.resize(28, 7);
+      yield* tui.renders("the smallest pane", () => tui.lines()[1]?.length === 27);
+      for (const [key, cue] of [
+        ["n", "Allow Bash?"],
+        ["y", "↵ confirm"],
+      ] as const) {
+        yield* tui.press(key);
+        yield* tui.renders(cue, () => tui.lines().join("\n").includes(cue));
+      }
+      expect(tui.lines().at(-1)).toContain("×");
     }).pipe(Effect.scoped),
   );
 });

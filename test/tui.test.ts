@@ -29,6 +29,7 @@ import { layoutNamesIn } from "../src/attach/Layout.ts";
 import { field, piTurn, setupCreate, single, createdThread } from "./createFixture.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { socketProxy } from "./socketProxy.ts";
+import { countFlushes } from "./tuiRender.ts";
 import { makeWorld } from "./world.ts";
 
 const KEYS = { down: "\u001B[B", up: "\u001B[A", left: "\u001B[D", right: "\u001B[C", enter: "\r" };
@@ -152,15 +153,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       ),
       (app) => Effect.sync(() => app.unmount()),
     );
-    // Ink flushes a confirmation by writing an empty chunk and awaiting its
-    // callback. ink-testing-library records that as a frame and drops the callback.
-    const write = app.stdout.write;
-    let flushes = 0;
-    app.stdout.write = (chunk, flushed?: () => void) => {
-      if (chunk) write(chunk);
-      else if (flushed) flushes++;
-      flushed?.();
-    };
+    const flushes = countFlushes(app.stdout);
     const resize = (columns: number, rows = options.rows ?? 30) =>
       Effect.sync(() => {
         Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
@@ -227,7 +220,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       rex,
       attaches,
       written,
-      flushes: () => flushes,
+      flushes,
       frame,
       lines,
       footer,

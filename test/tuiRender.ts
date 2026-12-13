@@ -47,6 +47,19 @@ export const specFrame = (text: string) =>
     .split("\n")
     .map((line) => line.trimEnd());
 
+/** Ink flushes a confirmation by writing an empty chunk and awaiting its callback.
+ * ink-testing-library records that as a frame and drops the callback. Returns the count so far. */
+export const countFlushes = (stdout: ReturnType<typeof render>["stdout"]) => {
+  const write = stdout.write;
+  let flushes = 0;
+  stdout.write = (chunk: string, flushed?: () => void) => {
+    if (chunk) write(chunk);
+    else if (flushed) flushes++;
+    flushed?.();
+  };
+  return () => flushes;
+};
+
 /** A Chat that opens and hears nothing. */
 export const QUIET_CHAT: ChatSource = {
   settings: () => null,
@@ -119,15 +132,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       ),
       (app) => Effect.sync(() => app.unmount()),
     );
-    // Ink flushes a confirmation by writing an empty chunk and awaiting its callback, which the
-    // test renderer drops.
-    const write = app.stdout.write;
-    let flushes = 0;
-    app.stdout.write = (chunk: string, flushed?: () => void) => {
-      if (chunk) write(chunk);
-      else if (flushed) flushes++;
-      flushed?.();
-    };
+    const flushes = countFlushes(app.stdout);
     const resize = (columns: number, rows: number) =>
       Effect.sync(() => {
         Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
@@ -153,7 +158,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
     // The feed is followed once the app has mounted.
     yield* renders("connecting", () => lines().join("\n").includes("Connecting"));
     return {
-      flushes: () => flushes,
+      flushes,
       attached,
       archived,
       peeked,

@@ -39,6 +39,8 @@ export interface Outgoing {
   readonly at: number;
   readonly state: "waiting" | "sending" | "accepted" | "refused" | "unknown";
   readonly reason?: string;
+  /** The newest history when the Daemon took it. Only a later one can have left it behind. */
+  readonly takenAt?: object;
 }
 const none: readonly Outgoing[] = [];
 
@@ -48,6 +50,14 @@ const prepare = (source: Sender, threadId: string, input: Submission): Prepared 
   const id = SecureRandom.uuidV4Unsafe();
   return { id, input: JSON.stringify(input), run: source.prepare(threadId, input, id) };
 };
+
+const waiting = (command: Prepared, text: string, at: number): Outgoing => ({
+  id: command.id,
+  command,
+  text,
+  at,
+  state: "waiting",
+});
 
 /** The same command again for the same input, so that a retry never acts twice. */
 const reuse = (
@@ -177,13 +187,7 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
       const { draft, retry } = get(key);
       const input: Submission = { kind: "message", body: draft.text };
       const command = reuse(retry, source, threadId, input);
-      const message: Outgoing = {
-        id: command.id,
-        command,
-        text: draft.text,
-        at,
-        state: "waiting",
-      };
+      const message = waiting(command, draft.text, at);
       set(key, { draft: emptyDraft, sent: true });
       setOutgoing(threadId, [...outgoing(threadId), message]);
       return () => {
@@ -208,7 +212,7 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
             state === "unknown"
               ? message.command
               : prepare(source, threadId, { kind: "message", body: text });
-          return { id: command.id, command, text, at, state: "waiting" };
+          return waiting(command, text, at);
         }),
       );
       void dispatch(threadId);
@@ -227,11 +231,17 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
     },
     /** Drop the Messages the Daemon shows itself, and those it took whose rows are older than
      * the tail it sends. */
-    settle: (threadId: string, saved: ReadonlySet<string>, tailFrom: number) =>
-      keep(
-        threadId,
-        ({ id, at, state }) => !saved.has(id) && !(state === "accepted" && at < tailFrom),
-      ),
+    settle: (threadId: string, saved: ReadonlySet<string>, tail: object, tailFrom: number) => {
+      const before = outgoing(threadId);
+      const after = before.flatMap((message) => {
+        if (saved.has(message.id)) return [];
+        if (message.state !== "accepted") return [message];
+        if (!message.takenAt) return [{ ...message, takenAt: tail }];
+        return message.takenAt !== tail && message.at < tailFrom ? [] : [message];
+      });
+      if (after.length < before.length || after.some((message, i) => message !== before[i]))
+        setOutgoing(threadId, after);
+    },
   };
 };
 export type Drafts = ReturnType<typeof makeDrafts>;
