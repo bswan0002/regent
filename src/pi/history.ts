@@ -44,7 +44,7 @@ const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
       .map((block) => (block === first ? { ...block, text: contentText(message.content) } : block));
   }
   if (message?.role !== "user") return [];
-  return [{ id, at, kind: "user", text: userText(message.content) }];
+  return [{ id, at, kind: "user", text: userText(message.content), senderUnsaved: true }];
 };
 
 export const readHistory = (spec: TranscriptSpec, before?: string) =>

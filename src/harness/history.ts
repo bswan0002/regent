@@ -11,6 +11,8 @@ export interface NativeHistoryItem {
   readonly text: string;
   /** Set on a prompt only where the harness recorded that a person sent it. */
   readonly author?: "human";
+  /** The harness saves no sender, so the Turn ledger may name one. */
+  readonly senderUnsaved?: true;
   readonly turnId?: string;
   readonly toolId?: string;
   readonly clipped?: boolean;

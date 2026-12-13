@@ -99,7 +99,7 @@ The TUI uses your terminal's own colours. To replace some of them, set any of th
 | `selection` | The background of the selected row or text                                      |
 | `hover`     | The background under the pointer                                                |
 
-What you type in a harness's own TUI shows as `You` when the harness records that a person sent it, as Claude Code and Codex do. Otherwise, as with pi and OpenCode, it shows as `Prompt`. A `Prompt` takes `human` even if an agent or a [hook](glossary.md#hook) sent it. The Thread's own replies and Regent's notices take neither colour.
+What you type in a harness's own TUI shows as `You` when Regent can tell a person sent it. In Claude Code and Codex that's all you type. In pi it's what starts a turn, not what you add while one runs. Anything else, and everything in OpenCode, shows as `Prompt`. A `Prompt` takes `human` even if an agent or a [hook](glossary.md#hook) sent it. The Thread's own replies and Regent's notices take neither colour.
 
 For example, for a dark terminal:
 

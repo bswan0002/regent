@@ -12,6 +12,7 @@ import { isEvent } from "../engine/Event.ts";
 import { CommandRejected, type EngineHandle, stream } from "../engine/Module.ts";
 import { WakeReset } from "../headless/wakeBudget.ts";
 import { threadEnv } from "../headless/launchEnv.ts";
+import type { NativeHistoryItem } from "../harness/history.ts";
 import type { Supervisor } from "../headless/Supervisor.ts";
 import { type RoleSource, threadLaunchSettings } from "../roles/Roles.ts";
 import * as NodeSqliteClient from "../sqlite/NodeSqliteClient.ts";
@@ -19,7 +20,36 @@ import { readThread, type ThreadRow } from "../threads/row.ts";
 import { type ChatEvent, type NativeEvent, ThreadChat } from "./operations.ts";
 import { recordedPage, sessionKey } from "./recorded.ts";
 
+/** An attached pi waits for its turn-started report, then saves the prompt: 25-80 ms in practice. */
+const PROMPT_SAVED_WITHIN = 2000;
+
+/**
+ * The prompts that opened turns the user typed (#883). Only the first prompt saved after such a
+ * turn starts is known to be theirs: a later one may be an extension's.
+ */
+const openedByHuman = Effect.fn("Chat.openedByHuman")(function* (
+  sql: SqlClient.SqlClient,
+  threadId: string,
+  sessionRef: string,
+  items: ReadonlyArray<NativeHistoryItem>,
+) {
+  const prompts = items.filter((item) => item.kind === "user" && item.senderUnsaved);
+  const times = prompts.map((item) => item.at);
+  if (times.length === 0) return new Set<string>();
+  const turns = yield* Effect.orDie(sql<{ readonly started_at: number }>`
+    SELECT started_at FROM turns
+    WHERE thread_id = ${threadId} AND session_ref = ${sessionRef} AND origin = 'human'
+      AND started_at BETWEEN ${Math.min(...times) - PROMPT_SAVED_WITHIN} AND ${Math.max(...times)}`);
+  return new Set(
+    turns.flatMap(({ started_at: start }) => {
+      const opening = prompts.find((item) => item.at >= start);
+      return opening && opening.at <= start + PROMPT_SAVED_WITHIN ? [opening.id] : [];
+    }),
+  );
+});
+
 const nativePage = Effect.fn("Chat.nativePage")(function* (
+  sql: SqlClient.SqlClient,
   source: RoleSource,
   thread: ThreadRow,
   session: string,
@@ -32,12 +62,14 @@ const nativePage = Effect.fn("Chat.nativePage")(function* (
   if (!read) return { ...empty, invalidated: true, warning: "Native history unavailable" };
   const env = threadEnv(threadLaunchSettings(source, thread).env);
   const page = yield* read({ sessionRef: ref, cwd, env }, before);
+  const typed = yield* openedByHuman(sql, thread.thread_id, ref, page.items);
   return {
     ...page,
     type: "native",
     session,
-    items: page.items.map(({ unkeyed, ...item }) => ({
+    items: page.items.map(({ unkeyed, senderUnsaved: _, ...item }) => ({
       ...item,
+      ...(typed.has(item.id) ? { author: "human" } : {}),
       id: `native:${session}:${item.id}`,
       ...(unkeyed ? {} : { nativeId: item.id }),
     })),
@@ -82,7 +114,7 @@ export const chatStream = (
             ? ready
             : Stream.concat(
                 ready,
-                Stream.fromEffect(nativePage(source, thread, session, page.native)),
+                Stream.fromEffect(nativePage(sql, source, thread, session, page.native)),
               );
         }
 
@@ -102,7 +134,7 @@ export const chatStream = (
           Stream.runForEach((request) =>
             Effect.gen(function* () {
               if (request !== latest) return;
-              const result = yield* nativePage(source, request.thread, request.session);
+              const result = yield* nativePage(sql, source, request.thread, request.session);
               if (request !== latest) return;
               ready = result;
               signal();
