@@ -1,9 +1,9 @@
   ‹ Fleet  orchard / brief                                     codex · waiting
   Native history unavailable ─────────────────────────────────────────────────
-  You  16:35
+  You  17:24
   Set the default station order.
 
-  brief  16:35
+  brief  17:24
   I need your choice before I can sort the list.
 
   Question
@@ -21,4 +21,4 @@
 
   Answer question ────────────────────────────────────────────────────────────
   ›  Your answer…
-  ↵ answer  Esc back  Tab next  ^J newline  ^O keys  PgUp history
+  ↵ answer  Esc back  Tab next  ^O keys  ^J newline  PgUp history

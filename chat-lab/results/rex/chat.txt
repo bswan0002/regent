@@ -2,17 +2,17 @@
   ────────────────────────────────────────────────────────────────────────────
   ↳ Tool · read
   ↳ Tool · test
-  atlas  16:34
+  atlas  17:23
   Route 10000 matches.
 
   3 stops · 京都 → 名古屋 → 東京
 
   No missed connections on the evening service.
 
-  You  16:35
+  You  17:24
   What's left on the station search?
 
-  atlas  16:35
+  atlas  17:24
   The index is ready. 24 checks passed, including 京都 and café.
 
   • Keep the station names in their original script.
@@ -21,4 +21,4 @@
   Try src/stations.ts next.
   Message ────────────────────────────────────────────────────────────────────
   ›  Write a message…
-  ↵ send  Esc back  ^J newline  ^O keys  PgUp history
+  ↵ send  Esc back  ^O keys  ^J newline  PgUp history

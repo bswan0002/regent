@@ -9,13 +9,14 @@ from ptyrun import Session, runtime
 
 
 class Demo:
-    def __init__(self, product, rows):
+    def __init__(self, product, rows, rapid=False):
         self.process = subprocess.Popen(
             [
                 runtime("node"),
                 "chat-lab/demo/main.mjs",
                 str(product),
                 "--serve",
+                *(["--rapid"] if rapid else []),
                 "--rows",
                 str(rows),
             ],

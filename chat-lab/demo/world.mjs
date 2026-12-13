@@ -111,7 +111,7 @@ function transcript(home, cwd, count) {
   };
 }
 
-export function fixture({ makeWorld, Effect, home, cwd, rows, looseCommand }) {
+export function fixture({ makeWorld, Effect, home, cwd, rows, looseCommand, rapid }) {
   return Effect.gen(function* () {
     const scope = yield* Effect.scope;
     let ready = false;
@@ -160,11 +160,18 @@ export function fixture({ makeWorld, Effect, home, cwd, rows, looseCommand }) {
           ? decision === "allow"
             ? "Approval received. No file was written in the demo."
             : "I left the draft untouched."
-          : response + "\n\n*Fixture reply " + number + "*";
-        for (const part of text.match(/.{1,5}|\n/g)) {
+          : (rapid
+              ? Array.from({ length: 30 }, (_, i) =>
+                  response.replace("Station search", "Station search " + (i + 1)),
+                ).join("\n\n")
+              : response) +
+            "\n\n*Fixture reply " +
+            number +
+            "*";
+        for (const part of text.match(rapid ? /[\s\S]{1,12}/g : /.{1,5}|\n/g)) {
           if (proc.exited) return;
           yield* proc.delta(id, part);
-          yield* Effect.sleep(45);
+          yield* Effect.sleep(rapid ? 4 : 45);
         }
         if (proc.exited) return;
         if (proc.sessionRef === atlasRef && proc.spec.threadId === atlas.id) history.reply(text);

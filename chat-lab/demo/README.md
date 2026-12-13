@@ -8,6 +8,8 @@ node chat-lab/demo/main.mjs ../product
 
 Use synthetic prompts. Each run owns an empty temporary home, config, project and state. The TUI launcher cannot start or stop a Daemon. Layouts, waits, notifications, hooks, GitHub and all four harness processes are test doubles. The launcher discards the caller's environment, including Rex, credentials and API settings. Its PATH contains only failing stubs for `rex`, `gh` and `git`. No model calls run. A normal exit removes the disposable directory.
 
+The optional `--rapid` flag sends a much longer reply in twelve-character pieces with a four-millisecond wait between pieces. The [stress check](../measure/rapid.py) uses this mode. Keep the default for interactive review.
+
 ## Try it
 
 - Press Enter on **atlas**. Page up into the 10,000-entry pi session. Paste multiple lines or insert a newline with Ctrl+J. Enter sends your Message to a scripted Driver. The tool event, streaming Markdown and final all travel through the real Daemon. Escape returns to Fleet.

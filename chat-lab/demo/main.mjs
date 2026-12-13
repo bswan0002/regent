@@ -13,6 +13,7 @@ const { positionals, values } = NodeUtil.parseArgs({
   allowPositionals: true,
   options: {
     serve: { type: "boolean" },
+    rapid: { type: "boolean" },
     check: { type: "boolean" },
     rows: { type: "string", default: "10000" },
   },
@@ -78,7 +79,15 @@ try {
   await Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
-        const demo = yield* fixture({ makeWorld, Effect, home, cwd, rows, looseCommand });
+        const demo = yield* fixture({
+          makeWorld,
+          Effect,
+          home,
+          cwd,
+          rows,
+          looseCommand,
+          rapid: values.rapid,
+        });
         if (stopping) return;
         if (values.check) {
           const [{ check }, Stream, { causeIdOf }] = yield* Effect.promise(() =>

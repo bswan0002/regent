@@ -1,0 +1,49 @@
+{
+  "frames": 32,
+  "clipboard": ["const key = label.normalize(\"NFKC\");\nreturn index.find(key);\n"],
+  "review": [
+    " ‹ Inbox  editor   approval",
+    " Native history unavailable",
+    " {",
+    "   \"file_path\": \"docs/stati",
+    " ons.md\",",
+    "   \"content\": \"# Stations\\n",
+    " \\n- 京都\\n- 東京\\n\"",
+    " }",
+    " Review Write ─────────────",
+    " y once  Y session  d deny",
+    " PgUp review  Esc back"
+  ],
+  "closed": [
+    " ‹ Inbox  editor    working",
+    " Native history unavailable",
+    " You  17:25",
+    " Save a draft of the",
+    " station list.",
+    "",
+    " Approval",
+    " Item no longer open.",
+    "",
+    " ──────────────────────────",
+    " Tab switch  Esc back"
+  ],
+  "help": [
+    " ‹ Fleet  atlas         pi · idle",
+    " Chat keys · 1–13 / 15 ──────────",
+    " Enter     Send or confirm",
+    " Ctrl+J    New line",
+    " Alt+Enter New line",
+    " Tab       Switch reply target",
+    " PgUp/Dn   Scroll history",
+    " Ctrl+↑/↓  Scroll one line",
+    " Ctrl+L    Follow latest",
+    " Ctrl+R    Reconnect",
+    " Shift+←/→ Select draft text",
+    " Ctrl+Z/Y  Undo / redo",
+    " Drag      Select visible text",
+    " Ctrl+G    Copy via OSC 52",
+    " Ctrl+T    Toggle mouse",
+    " ^O close  ↑↓ scroll  Esc back"
+  ],
+  "draft": [" Message draft · unsent ─────────", " › Unsent words", " ↵ send  Esc back  ^O keys"]
+}
