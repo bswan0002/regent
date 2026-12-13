@@ -144,8 +144,10 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
     // Ink flushes a confirmation by writing an empty chunk and awaiting its
     // callback. ink-testing-library records that as a frame and drops the callback.
     const write = app.stdout.write;
+    let flushes = 0;
     app.stdout.write = (chunk, flushed?: () => void) => {
       if (chunk) write(chunk);
+      else if (flushed) flushes++;
       flushed?.();
     };
     const resize = (columns: number, rows = options.rows ?? 30) =>
@@ -212,6 +214,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       rex,
       attaches,
       written,
+      flushes: () => flushes,
       frame,
       lines,
       footer,
@@ -1829,8 +1832,12 @@ describe("built-in Chat", () => {
             .map((line) => line.trim())
             .filter((line) => line.startsWith("In  "));
         expect(directories()).toEqual(["In  /other/project"]);
+        const before = tui.flushes();
         yield* tui.press("y");
-        yield* tui.renders("the confirmation", () => tui.text().includes("Allow once?"));
+        yield* tui.renders(
+          "the flushed confirmation",
+          () => tui.text().includes("Allow once?") && tui.flushes() > before,
+        );
         expect(directories()).toEqual(["In  /other/project"]);
         yield* world.drain();
         expect(proc.answers).toEqual([]);
