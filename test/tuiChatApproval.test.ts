@@ -64,6 +64,11 @@ describe("a pending call's text", () => {
     expect(body).toMatch(/\n}\nmake release\nIn {2}\/work$/);
   });
 
+  it("quotes a name with a space at its edge", () => {
+    const body = call({ file_path: " report.txt" })!.body;
+    expect(body).toMatch(/\n}\n" report\.txt"\nIn {2}\/work$/);
+  });
+
   it("tells a Thread's odd directory from one that spells out its escape", () => {
     const at = (cwd: string) =>
       callText({ tool: "Bash", input: { command: "make" }, title: null, reason: null }, cwd)!.body;

@@ -66,16 +66,23 @@ export const callText = (
   const detail = callDetail(input, title);
   // Without a command, path or title, the request is its own description.
   const unnamed = detail === JSON.stringify(input) || detail.trim() === "";
-  // The row beside the directory has to say something, so leave blank ends to the request.
-  const trimmed = detail.trim();
-  const head = trimmed.split("\n").slice(0, HEAD_LINES).join("\n").slice(0, HEAD_CHARS).trimEnd();
+  // The row beside the directory has to say something, so leave blank lines at either end to
+  // the request. A space at the edge of a name is part of it, so show it quoted.
+  const lines = detail.split("\n");
+  const first = lines.findIndex((line) => line.trim());
+  const some = lines.slice(first, first + HEAD_LINES);
+  const head = some
+    .slice(0, some.findLastIndex((line) => line.trim()) + 1)
+    .join("\n")
+    .slice(0, HEAD_CHARS);
+  const operation = !head.includes("\n") && head.trim() !== head ? JSON.stringify(head) : head;
   const before = [
     title && title !== detail && (unnamed || !title.includes(detail)) ? literal(title) : null,
     reason ? literal(reason) : null,
   ].filter((part) => part !== null);
   const request = unnamed || !complete(input, head) ? literal(full) : null;
   const start = [...before, ...(unnamed || !request ? [] : [request])].join("\n");
-  const shown = unnamed ? literal(full) : literal(head);
+  const shown = unnamed ? literal(full) : literal(operation);
   const body = start ? start + "\n" + shown : shown;
   // A title or reason can be long too.
   if (body.length > 80_000) return null;
@@ -85,7 +92,7 @@ export const callText = (
     operation: start ? start.length + 1 : 0,
     directory: body.length + 1,
     named: !unnamed,
-    shortened: !unnamed && head !== trimmed,
+    shortened: !unnamed && head !== detail,
   };
 };
 

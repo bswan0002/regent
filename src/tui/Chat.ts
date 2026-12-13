@@ -430,7 +430,7 @@ export const Chat = ({
     notify("Sent selection to terminal clipboard");
     select(null);
   };
-  const textInput = (text: string, typed = false) => {
+  const textInput = (text: string) => {
     if (
       closed.current ||
       tiny ||
@@ -442,8 +442,9 @@ export const Chat = ({
     const next = target.current();
     if (next?.what === "approval" && !permission.denying()) {
       decide(null);
-      if (typed && !isChoice(text)) sentence.current = next.key;
-      return notify("Choose y, Y or d · " + tab);
+      if (isChoice(text)) return notify("Choose y, Y or d · " + tab);
+      sentence.current = next.key;
+      return notify("Enter, then y, Y or d · " + tab);
     }
     drag.current = null;
     select(null);
@@ -506,7 +507,7 @@ export const Chat = ({
       return notify("Cannot send here.");
     }
     if (selected !== target.current() || !permission.current()) {
-      if (!key.ctrl && !key.meta && !key.super && !key.hyper && !key.return) textInput(input, true);
+      if (!key.ctrl && !key.meta && !key.super && !key.hyper && !key.return) textInput(input);
       return;
     }
     if (key.return && approval && decision !== "deny" && sentence.current === selected.key) {
@@ -607,7 +608,7 @@ export const Chat = ({
   useTerminalSelection(!mouse || tiny);
   useImperativeHandle(controls, () => ({
     onInput,
-    onPaste: (text) => textInput(text),
+    onPaste: textInput,
     mouse: mouse && !tiny ? pointer : null,
   }));
 

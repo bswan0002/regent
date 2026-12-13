@@ -2966,7 +2966,7 @@ describe("built-in Chat", () => {
         expect(process.answers).toEqual([]);
         yield* tui.press("\u001b[200~yes please\u001b[201~");
         yield* tui.renders("a way to write", () =>
-          tui.text().includes("Choose y, Y or d · Tab to write a message"),
+          tui.text().includes("Enter, then y, Y or d · Tab to write a message"),
         );
         expect(tui.text()).toContain("d deny");
         yield* world.drain();
@@ -2996,7 +2996,7 @@ describe("built-in Chat", () => {
       }).pipe(Effect.scoped),
     );
 
-    it.effect.each(["while the call loads", "before Chat opens"] as const)(
+    it.effect.each(["while the call loads", "before Chat opens", "in a paste"] as const)(
       "keeps a sentence begun %s from ending in a choice",
       (when) =>
         Effect.gen(function* () {
@@ -3019,6 +3019,7 @@ describe("built-in Chat", () => {
           yield* tui.press(when === "before Chat opens" ? "\u001b[13unot oka" : KEYS.enter);
           yield* tui.renders("the loading card", () => tui.text().includes("Loading…"));
           if (when === "while the call loads") for (const key of "not oka") yield* tui.press(key);
+          if (when === "in a paste") yield* tui.press("\u001b[200~not oka\u001b[201~");
           loaded.resolve();
           yield* tui.renders("the decision", () => tui.text().includes("d deny"));
           yield* tui.press("y");
@@ -3225,6 +3226,9 @@ describe("built-in Chat", () => {
           () => tui.text().includes("one.ts") && tui.text().includes("Allow Write?"),
         );
         yield* tui.press("\u001b[200~Y\r\u001b[<0;3;1M\u001b[201~");
+        yield* tui.renders("the paste refused", () => tui.text().includes("Enter, then y"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the choices again", () => tui.text().includes("Nothing sent"));
         yield* tui.press("y");
         yield* tui.renders("a confirmation", () => tui.text().includes("Allow once?"));
         yield* world.drain();
