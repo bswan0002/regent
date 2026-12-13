@@ -258,9 +258,9 @@ export const App = ({
   const [visit, setVisit, visitNow] = useInputState<Visit | null>(null);
   const controls = useRef<ChatControls | null>(null);
   const guardEscapeUntil = useRef(0);
-  const [drafts] = useState(makeDrafts);
   const [openHint, setOpenHint] = useState(() => chat && (chat.settings()?.open ?? "chat"));
   const chatError = useCallback((message: string) => setStatus(err(message)), []);
+  const [drafts] = useState(() => makeDrafts(chatError));
   const [lost, setLost] = useState<Lost | null>(null);
   const following = useRef<Following | null>(null);
   const [clock, setClock] = useState(now);
@@ -882,6 +882,8 @@ export const App = ({
   };
   useInput((input, key) => {
     if (key.eventType === "release" || (key.escape && key.eventType === "repeat")) return;
+    // Cmd with a letter reaches regent in a Kitty-protocol terminal. It is not that letter.
+    if (key.super || key.hyper) return;
     if (visit) return controls.current?.onInput(input, key);
     if (visitNow.current) {
       if (key.escape) return closeChat();
@@ -1231,6 +1233,7 @@ export const App = ({
       controls,
       visit,
       typedAhead: () => typedEarly.current === visit,
+      now,
       source: chat,
       drafts,
       items,

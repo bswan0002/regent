@@ -101,12 +101,17 @@ export const headerLine = (
   return button === undefined ? line : tinted(line, button);
 };
 
+/** The label of the tab the screen is on. Chat's way back looks the same (#872). */
+export const activeTab = (label: string): Seg => ({
+  text: label,
+  role: "accent",
+  bold: true,
+  underline: true,
+});
+
 const fittedLine = (model: HeaderModel, width: number): Line => {
   const tab = (view: HeaderView, label: string, active: boolean): Line => [
-    onTab(
-      view,
-      active ? { text: label, role: "accent", bold: true, underline: true } : seg(label, "muted"),
-    ),
+    onTab(view, active ? activeTab(label) : seg(label, "muted")),
   ];
   const brand: Line = [
     seg(" "),

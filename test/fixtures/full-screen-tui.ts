@@ -30,24 +30,32 @@ class TerminalInput extends NodeEvents.EventEmitter {
     return data;
   }
   setEncoding() {}
-  setRawMode() {}
+  raw = false;
+  setRawMode(raw: boolean) {
+    this.raw = raw;
+  }
   resume() {}
   pause() {}
   ref() {}
   unref() {}
 }
 
+const input = new TerminalInput();
+
 const terminal = Object.assign(
   new NodeStream.Writable({
     write: (chunk: Buffer, _encoding, done) => {
       NodeFS.writeSync(1, chunk);
+      // It answers for the Kitty keyboard protocol at once, and echoes input until raw mode.
+      if (chunk.includes("\u001B[?u")) {
+        if (!input.raw) NodeFS.writeSync(1, "^[[?0u");
+        setImmediate(() => input.write("\u001B[?0u"));
+      }
       done();
     },
   }),
   { isTTY: true, columns: 40, rows: 10 },
 );
-
-const input = new TerminalInput();
 
 process.stdin.setEncoding("utf8").on("data", (lines: string) => {
   for (const line of lines.split("\n").filter((line) => line !== "")) {

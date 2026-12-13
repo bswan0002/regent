@@ -9,8 +9,8 @@ import * as Effect from "effect/Effect";
 import { vi } from "vite-plus/test";
 import { type HoverTarget, hoverStep, shownHover } from "../src/tui/hover.ts";
 import { cells } from "../src/tui/line.ts";
-import { renderTui } from "./tuiRender.ts";
-import { SAMPLE, thread } from "./tuiSample.ts";
+import { QUIET_CHAT, renderTui } from "./tuiRender.ts";
+import { INBOX_SAMPLE, SAMPLE, sampleInbox, thread } from "./tuiSample.ts";
 
 // The tints are colours, so this file's Ink draws them: set before chalk reads it at import.
 vi.hoisted(() => {
@@ -178,6 +178,45 @@ describe("hover in regent tui", () => {
       yield* tui.renders("the attach", () => tui.attached.length === 1);
       expect(tui.attached).toEqual(["tui-design"]);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["Fleet", "Inbox"] as const)(
+    "draws Chat's way back to the %s as that tab, hover and all (#872)",
+    (origin) =>
+      Effect.gen(function* () {
+        const { source: inbox } = sampleInbox();
+        const tui = yield* renderTui(100, 30, { chat: QUIET_CHAT, inbox });
+        yield* tui.emit(INBOX_SAMPLE);
+        if (origin === "Inbox") yield* tui.press("i");
+        // The styles the active tab's label starts with, whatever order Ink nests them in.
+        const styled = (label: string) => {
+          const before = rawLine(tui.raw(), 1).split(label)[0]!;
+          return before
+            .match(/(?:\u001B\[[0-9;]*m)*$/)![0]
+            .split("\u001B")
+            .toSorted();
+        };
+        yield* tui.renders("the active tab", () => styled(origin).includes("[4m"));
+        const tab = styled(origin);
+        const selected = tui.selectedLine();
+        yield* tui.press("C");
+        const back = "‹ " + origin;
+        yield* tui.renders("the Chat", () => tui.lines()[0]!.includes(back));
+        expect(styled(back)).toEqual(tab);
+        const from = columnOf(tui.lines(), back);
+        const label = Array.from({ length: cells(back) }, (_, i) => from + i);
+        const hovered = () => hoverColumns(rawLine(tui.raw(), 1));
+        yield* tui.move(from, 1);
+        yield* tui.renders("the hover", () => hovered().length > 0);
+        expect(hovered()).toEqual(label);
+        yield* tui.move(label.at(-1)! + 1, 1);
+        yield* tui.renders("the hover cleared beside it", () => hovered().length === 0);
+        yield* tui.move(label.at(-1)!, 1);
+        yield* tui.renders("the hover at its end", () => hovered().length > 0);
+        yield* tui.click(label.at(-1)!, 1);
+        yield* tui.renders("the same place", () => tui.selectedLine() === selected);
+        expect(styled(origin)).toEqual(tab);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("tints the row scrolled under the pointer once it moves (#868)", () =>

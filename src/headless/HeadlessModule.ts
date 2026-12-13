@@ -1474,7 +1474,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               `Regent cannot run ${thread.harness} Threads headless yet, so ${qualifiedName(thread)} cannot receive Messages.`,
             );
           }
-          const messageId = SecureRandom.uuidV4Unsafe();
+          // The sender knows the id before the Daemon answers, so Chat can tell its own Message.
+          const messageId = commandId;
           // A delayed Message of the user's is their speaking to the Thread neither now nor at its time:
           // a stop they make meanwhile still holds it.
           const fromHuman = actor === "human" && afterMs === undefined;

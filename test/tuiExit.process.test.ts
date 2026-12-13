@@ -1,6 +1,6 @@
 /**
- * `regent tui` leaves the terminal as it found it (#163): mouse reporting off and the alternate
- * screen left, however it ends.
+ * `regent tui` leaves the terminal as it found it (#163): mouse reporting off, its keyboard
+ * protocol dropped (#872) and the alternate screen left, however it ends.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Runs the TUI in a process of its own and signals it.
 import * as NodeChildProcess from "node:child_process";
@@ -14,6 +14,8 @@ import { waitOutsideDaemon } from "./realWait.ts";
 const SCRIPT = NodePath.join(import.meta.dirname, "fixtures", "full-screen-tui.ts");
 const ALTERNATE_ON = "\u001B[?1049h";
 const ALTERNATE_OFF = "\u001B[?1049l";
+const KITTY_ON = "\u001B[>1u";
+const KITTY_OFF = "\u001B[<u";
 
 /** The TUI in its own process, until the scope closes. */
 const startTui = Effect.acquireRelease(
@@ -73,14 +75,20 @@ describe("regent tui's terminal", () => {
       const run = yield* startTui;
       yield* waitOutsideDaemon(
         "the TUI process turns mouse reporting on and renders",
-        () => run.output.includes(MOUSE_ON) && run.output.includes("Connecting to the Daemon…"),
+        () =>
+          run.output.includes(MOUSE_ON) &&
+          run.output.includes(KITTY_ON) &&
+          run.output.includes("Connecting to the Daemon…"),
         { timeoutMs: 15_000 },
       );
+      // The terminal's answer arrives before Ink first reads a key. It is never echoed.
+      expect(run.output).not.toContain("^[[?0u");
       expect(run.output.indexOf(ALTERNATE_ON)).toBeLessThan(run.output.indexOf(MOUSE_ON));
       end(run);
       yield* waitOutsideDaemon("the TUI process exits", () => run.closed, { timeoutMs: 15_000 });
       const after = run.output.slice(run.output.lastIndexOf(MOUSE_ON));
       expect(after, run.errors).toContain(MOUSE_OFF);
+      expect(after, run.errors).toContain(KITTY_OFF);
       expect(after, run.errors).toContain(ALTERNATE_OFF);
     }).pipe(Effect.scoped),
   );

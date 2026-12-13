@@ -5,10 +5,9 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import type { ChatSource } from "../src/tui/chatSource.ts";
 import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
 import { placeScroll, scrollThumb, type TreeScroll } from "../src/tui/treeScroll.ts";
-import { KEYS, renderTui, type RenderOptions } from "./tuiRender.ts";
+import { KEYS, QUIET_CHAT, renderTui, type RenderOptions } from "./tuiRender.ts";
 import { thread } from "./tuiSample.ts";
 
 const keys = (from: number, to: number) =>
@@ -105,18 +104,6 @@ const fleet = (threads: ReadonlyArray<FleetThread>): FleetState => ({
   threads,
   attention: [],
 });
-
-/** A Chat that opens and hears nothing. */
-const QUIET_CHAT: ChatSource = {
-  settings: () => null,
-  speaker: "human",
-  follow: () => ({
-    page: () => Promise.reject(new Error("unused")),
-    receipts: () => Promise.resolve([]),
-    stop: () => {},
-  }),
-  prepare: () => () => Promise.reject(new Error("unused")),
-} as unknown as ChatSource;
 
 /** 30 Threads in an 80-column pane with 10 rows for the tree, and what a test reads from it. */
 const longTree = (
@@ -469,7 +456,7 @@ describe("scrolling the Fleet", () => {
       yield* tui.top("t-12");
       const before = tui.shown();
       yield* tui.click(8, tui.rowOf("t-14"));
-      yield* tui.renders("Chat", () => tui.lines().join(" ").includes("Write a message"));
+      yield* tui.renders("Chat", () => tui.lines().some((line) => line.trim() === "›"));
       yield* tui.wheel("up", 3);
       yield* tui.press(KEYS.pageUp);
       yield* tui.update({ threads: [{ ...thread("new"), createdAt: "2026-12-04T09:00:00Z" }] });

@@ -49,7 +49,8 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
   if (key.ctrl && input === "c") return "ctrl+c";
   if ((input === "y" || input === "Y" || input === "d" || key.return) && !deliberatePress(key))
     return;
-  if (key.return) return "return";
+  // A newline key, which nothing but Chat has a use for. It must never send.
+  if (key.return) return key.shift ? undefined : "return";
   if (key.escape) return "escape";
   if (key.tab && !key.shift) return "tab";
   if (key.upArrow) return "up";

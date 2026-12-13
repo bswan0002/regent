@@ -155,6 +155,10 @@ describe("the binding table", () => {
     expect(keyOf("v", ink())).toBe("v");
   });
 
+  it("takes Shift+Enter for no key, so it never sends where a line cannot be added (#872)", () => {
+    expect(keyOf("", ink({ return: true, shift: true }))).toBeUndefined();
+  });
+
   it("does not take modified keys, repeats or releases for an approval or confirmation", () => {
     for (const input of ["y", "Y", "d"]) {
       for (const key of [

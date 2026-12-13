@@ -11,6 +11,7 @@ import * as Effect from "effect/Effect";
 import { render } from "ink-testing-library";
 import { createElement } from "react";
 import { AttachCancel, ThreadAttach } from "../src/attach/operations.ts";
+import { ConnectionLost } from "../src/client/Connection.ts";
 import type { Speaker } from "../src/client/Verbs.ts";
 import type { DaemonClient } from "../src/client/DaemonClient.ts";
 import { makeChatSource, type ChatSource } from "../src/tui/chatSource.ts";
@@ -28,6 +29,7 @@ import { layoutNamesIn } from "../src/attach/Layout.ts";
 import { field, piTurn, setupCreate, single, createdThread } from "./createFixture.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { socketProxy } from "./socketProxy.ts";
+import { countFlushes } from "./tuiRender.ts";
 import { makeWorld } from "./world.ts";
 
 const KEYS = { down: "\u001B[B", up: "\u001B[A", left: "\u001B[D", right: "\u001B[C", enter: "\r" };
@@ -151,15 +153,7 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       ),
       (app) => Effect.sync(() => app.unmount()),
     );
-    // Ink flushes a confirmation by writing an empty chunk and awaiting its
-    // callback. ink-testing-library records that as a frame and drops the callback.
-    const write = app.stdout.write;
-    let flushes = 0;
-    app.stdout.write = (chunk, flushed?: () => void) => {
-      if (chunk) write(chunk);
-      else if (flushed) flushes++;
-      flushed?.();
-    };
+    const flushes = countFlushes(app.stdout);
     const resize = (columns: number, rows = options.rows ?? 30) =>
       Effect.sync(() => {
         Object.defineProperty(app.stdout, "columns", { value: columns, configurable: true });
@@ -182,6 +176,8 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
     const footer = () => lines().findLast((line) => line.endsWith("? help")) ?? "";
     /** The frame's words, as wrapped lines read on. */
     const text = () => lines().join(" ");
+    /** Whether Chat's composer is empty and answers nothing: a prompt on its own. */
+    const prompting = () => lines().some((line) => line.trim() === "›");
     /** The frame's line for a Thread, by name. */
     const row = (name: string) => lines().find((line) => ROW_NAME.exec(line)?.[1] === name);
     const press = (key: string) => Effect.sync(() => app.stdin.write(key));
@@ -224,11 +220,12 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       rex,
       attaches,
       written,
-      flushes: () => flushes,
+      flushes,
       frame,
       lines,
       footer,
       text,
+      prompting,
       row,
       press,
       resize,
@@ -1729,13 +1726,24 @@ describe("regent tui", () => {
 
 type ChatWorld = Effect.Success<ReturnType<typeof makeWorld>>;
 
-const chatFrom = (world: ChatWorld) =>
+const chatFrom = (world: ChatWorld, client: DaemonClient = world.client) =>
   makeChatSource({
     configDir: world.configDir,
-    current: () => world.client,
+    current: () => client,
     connect: connect(world.socketPath),
     speaker: { kind: "human" },
   });
+
+/** The world's client, counting the commands the Daemon committed. */
+const counting = (world: ChatWorld) => {
+  let committed = 0;
+  const client: DaemonClient = {
+    ...world.client,
+    dispatch: (...call) =>
+      world.client.dispatch(...call).pipe(Effect.tap(() => Effect.sync(() => committed++))),
+  };
+  return { client, committed: () => committed };
+};
 
 describe("built-in Chat", () => {
   it.effect(
@@ -1763,7 +1771,7 @@ describe("built-in Chat", () => {
         });
         yield* tui.renders("the second row", () => !!tui.row("second"));
         yield* tui.press(KEYS.down + KEYS.enter);
-        yield* tui.renders("the second Chat", () => tui.text().includes("Write a message"));
+        yield* tui.renders("the second Chat", () => tui.prompting());
         listener.onLost({ reason: "lost", retryIn: 30 });
         yield* tui.renders("the lost Fleet", () => tui.text().includes("Fleet disconnected"));
         yield* tui.press("\u0012");
@@ -1895,6 +1903,67 @@ describe("built-in Chat", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "settles a Message whose acknowledgement was lost, and delivers one that never left once",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        yield* world.dispatch("thread.create", { project: "alpha", name: "worker" });
+        yield* world.drain();
+        const { client: daemon, committed } = counting(world);
+        let lose: "nothing" | "the reply" | "the command" = "the reply";
+        const lost = Effect.fail(new ConnectionLost({ socketPath: world.socketPath }));
+        const client: DaemonClient = {
+          ...daemon,
+          dispatch: (...call) => {
+            if (lose === "the command") return lost;
+            const sent = daemon.dispatch(...call);
+            return lose === "the reply" ? sent.pipe(Effect.andThen(lost)) : sent;
+          },
+        };
+        const tui = yield* renderTui(world, {
+          chat: chatFrom(world, client),
+        });
+        yield* tui.renders("the worker", () => !!tui.row("worker"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the conversation", () => tui.prompting());
+        const count = (text: string) => tui.text().split(text).length - 1;
+        yield* tui.press("Sweep the yard");
+        yield* tui.renders("the draft", () => tui.text().includes("› Sweep the yard"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("an empty composer", () => tui.prompting());
+        yield* waitOutsideDaemon("the TUI's send reaches the Daemon", () => committed() === 1);
+        yield* world.drain();
+        expect(world.pi.prompts).toHaveLength(1);
+        const proc = world.pi.processes[0]!;
+        yield* proc.startTurn;
+        yield* proc.endTurn("completed", "Swept.");
+        yield* proc.handled;
+        yield* world.drain();
+        yield* tui.renders(
+          "the saved Message and its answer",
+          () => tui.text().includes("Swept.") && !tui.text().includes("Delivery unknown"),
+        );
+        expect(count("Sweep the yard")).toBe(1);
+
+        lose = "the command";
+        yield* tui.press("Rake the leaves");
+        yield* tui.renders("the second draft", () => tui.text().includes("› Rake the leaves"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the unknown delivery", () => tui.text().includes("Delivery unknown"));
+        yield* world.drain();
+        expect(world.pi.prompts).toHaveLength(1);
+        lose = "nothing";
+        yield* tui.press("\u0012");
+        yield* tui.press("\u0012");
+        yield* tui.renders("the retry", () => !tui.text().includes("Delivery unknown"));
+        yield* waitOutsideDaemon("the TUI's retry reaches the Daemon", () => committed() === 2);
+        yield* world.drain();
+        expect(world.pi.prompts).toHaveLength(2);
+        expect(count("Rake the leaves")).toBe(1);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("Escape dismisses Chat keys before leaving the draft", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
@@ -1903,7 +1972,7 @@ describe("built-in Chat", () => {
       const tui = yield* renderTui(world, { chat: chatFrom(world) });
       yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
       yield* tui.press(KEYS.enter);
-      yield* tui.renders("the conversation", () => tui.text().includes("Write a message"));
+      yield* tui.renders("the conversation", () => tui.prompting());
       yield* tui.press("Unsent");
       yield* tui.renders("the draft", () => tui.text().includes("Unsent"));
       yield* tui.press("\u000f");
@@ -1932,7 +2001,7 @@ describe("built-in Chat", () => {
         const tui = yield* renderTui(world, { chat: chatFrom(world), now: () => clock });
         yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
         yield* tui.press(KEYS.enter);
-        yield* tui.renders("the conversation", () => tui.text().includes("Write a message"));
+        yield* tui.renders("the conversation", () => tui.prompting());
         yield* tui.press("Unsent");
         yield* tui.renders("the draft", () => tui.text().includes("Unsent"));
         yield* tui.press("\u001b");
@@ -2067,7 +2136,7 @@ describe("built-in Chat", () => {
       const tui = yield* renderTui(world, { chat: chatFrom(world) });
       yield* tui.renders("the Thread", () => !!tui.row("first"));
       yield* tui.press(KEYS.enter);
-      yield* tui.renders("the Chat", () => tui.text().includes("Write a message"));
+      yield* tui.renders("the Chat", () => tui.prompting());
       yield* tui.press("prefix");
       yield* tui.press("\u001b[200~" + "x".repeat(66_000) + "\u001b[201~");
       yield* tui.renders("the warning", () => tui.text().includes("Edit skipped"));
@@ -2229,7 +2298,12 @@ describe("built-in Chat", () => {
           });
         }
         yield* world.drain();
-        const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 38, rows: 10 });
+        const { client, committed } = counting(world);
+        const tui = yield* renderTui(world, {
+          chat: chatFrom(world, client),
+          columns: 38,
+          rows: 10,
+        });
         yield* tui.renders("a labeled Chat key", () => tui.footer().includes("⏎ chat"));
         yield* tui.press("G");
         yield* tui.renders(
@@ -2301,7 +2375,8 @@ describe("built-in Chat", () => {
         yield* tui.click(1);
         yield* tui.renders("the saved draft", () => tui.text().includes("東京の駅"));
         yield* tui.press(KEYS.enter);
-        yield* tui.renders("a send result", () => tui.text().includes("Sent"));
+        yield* tui.renders("the sent Message", () => tui.text().includes("┃ 東京の駅"));
+        yield* waitOutsideDaemon("the TUI's send reaches the Daemon", () => committed() === 1);
         yield* world.drain();
         expect(world.pi.prompts).toHaveLength(1);
         expect(world.pi.prompts[0]).toContain("Check café\n東京の駅");
@@ -2415,7 +2490,7 @@ describe("built-in Chat", () => {
         const { world, process, link } = yield* waiting();
         const tui = yield* open(world);
         yield* tui.press(KEYS.enter);
-        yield* tui.renders("a Message composer", () => tui.text().includes("Write a message…"));
+        yield* tui.renders("a Message composer", () => tui.prompting());
         yield* link.ask({ question: "Coffee or tea?" });
         yield* tui.renders(
           "the Question as the target",
@@ -2431,7 +2506,7 @@ describe("built-in Chat", () => {
           () => tui.text().includes("Question · ours") && tui.text().includes("You  Answer"),
         );
         expect(tui.text()).toContain("Coffee or tea?");
-        yield* tui.renders("the next Message", () => tui.text().includes("Write a message…"));
+        yield* tui.renders("the next Message", () => tui.prompting());
         expect(yield* world.regent.attention()).toEqual([]);
         yield* process.endTurn("completed", "Coffee it is!");
         yield* process.handled;
@@ -2446,7 +2521,7 @@ describe("built-in Chat", () => {
         const { world, link } = yield* waiting();
         const tui = yield* open(world);
         yield* tui.press(KEYS.enter);
-        yield* tui.renders("a Message composer", () => tui.text().includes("Write a message…"));
+        yield* tui.renders("a Message composer", () => tui.prompting());
         yield* tui.press("Also check the docs");
         yield* tui.renders("the draft", () => tui.text().includes("› Also check the docs"));
         yield* link.ask({ question: "Coffee or tea?" });
@@ -2468,7 +2543,8 @@ describe("built-in Chat", () => {
           "the Question once the Message is sent",
           () => tui.text().includes("Your answer…") && tui.text().includes("Coffee or tea?"),
         );
-        expect(tui.text()).toContain("Queued for the next turn · Answer question");
+        expect(tui.text()).toContain("┃ Also check the docs");
+        expect(tui.text()).toContain("Answer question · Tab for message");
         expect((yield* world.regent.attention()).map((item) => item.kind)).toEqual([
           "question-unanswered",
         ]);
@@ -2480,15 +2556,16 @@ describe("built-in Chat", () => {
         const { world, link } = yield* waiting();
         const tui = yield* open(world);
         yield* tui.press(KEYS.enter);
-        yield* tui.renders("a Message composer", () => tui.text().includes("Write a message…"));
+        yield* tui.renders("a Message composer", () => tui.prompting());
         yield* tui.press("no");
         yield* tui.renders("the draft", () => tui.text().includes("› no"));
         yield* link.ask({ question: "Coffee or tea?" });
         yield* tui.renders("the Question", () => tui.text().includes("Coffee or tea?"));
         yield* tui.press("\u007f");
         yield* tui.press("\u007f");
-        yield* tui.renders("an empty draft", () =>
-          /Write a message…|Your answer…/.test(tui.text()),
+        yield* tui.renders(
+          "an empty draft",
+          () => tui.prompting() || tui.text().includes("Your answer…"),
         );
         yield* tui.press("Check the docs");
         yield* tui.renders("the new draft", () => tui.text().includes("› Check the docs"));
@@ -2512,7 +2589,7 @@ describe("built-in Chat", () => {
         yield* tui.press(KEYS.enter);
         yield* tui.renders("the Question", () => tui.text().includes("Your answer…"));
         yield* tui.press("\t");
-        yield* tui.renders("the Message", () => tui.text().includes("Write a message…"));
+        yield* tui.renders("the Message", () => tui.prompting());
         yield* tui.press("no");
         yield* tui.renders("the draft", () => tui.text().includes("› no"));
         const [item] = yield* world.regent.attention();
@@ -2520,7 +2597,7 @@ describe("built-in Chat", () => {
         yield* tui.renders("no Question", () => !tui.text().includes("Coffee or tea?"));
         yield* tui.press("\u007f");
         yield* tui.press("\u007f");
-        yield* tui.renders("an empty draft", () => tui.text().includes("Write a message…"));
+        yield* tui.renders("an empty draft", () => tui.prompting());
         listener.onEvent({ type: "update", threads: [], removed: [], attention: [item!] });
         yield* tui.renders("the Question again", () => tui.text().includes("Coffee or tea?"));
         yield* tui.press("Check the docs");
@@ -2583,7 +2660,7 @@ describe("built-in Chat", () => {
         yield* tui.press("\t");
         yield* tui.renders(
           "the Message and its Question",
-          () => tui.text().includes("Write a message…") && tui.text().includes("Which station?"),
+          () => tui.prompting() && tui.text().includes("Which station?"),
         );
         expect(tui.text()).toContain("Question 2 of 2");
         expect(tui.text()).toContain("Tab for question 1 of 2");
@@ -2687,7 +2764,7 @@ describe("built-in Chat", () => {
           yield* tui.press(body);
           yield* tui.renders("the note", () => tui.text().includes("› " + body));
           yield* tui.press(KEYS.enter);
-          yield* tui.renders("an empty Message", () => tui.text().includes("Write a message…"));
+          yield* tui.renders("an empty Message", () => tui.prompting());
         }
         yield* link.ask({ question: "Window or aisle?" });
         yield* tui.renders(
@@ -2730,7 +2807,7 @@ describe("built-in Chat", () => {
           yield* tui.press("\t");
           yield* tui.renders("an empty new target", () =>
             how === "withdrawn"
-              ? tui.text().includes("Write a message…")
+              ? tui.prompting()
               : tui.text().includes("Your answer…") && tui.text().includes("Which station?"),
           );
           expect(tui.text()).not.toContain("› coffee");
@@ -2856,13 +2933,13 @@ describe("built-in Chat", () => {
         yield* tui.press(KEYS.enter);
         yield* tui.renders("the history", () => tui.text().includes("Line of history."));
         yield* tui.press("\u001b[5~");
-        yield* tui.renders("an earlier part", () => /↓ \d+ lines/.test(tui.text()));
+        yield* tui.renders("an earlier part", () => /↓ .*\d+/.test(tui.text()));
         yield* process.startTurn;
         yield* link.ask({ question: "Coffee or tea?" });
         yield* tui.renders("the new target", () => tui.text().includes("Answer question"));
         yield* tui.press("\u000c");
         yield* waitOutsideDaemon("the report", () => reports.length > 0);
-        expect(reports.filter((shown) => /↓ \d+ lines/.test(shown))).toEqual([]);
+        expect(reports.filter((shown) => /↓ .*\d+/.test(shown))).toEqual([]);
       }).pipe(Effect.scoped),
     );
 
@@ -2885,7 +2962,7 @@ describe("built-in Chat", () => {
             tui.text().includes("Coffee or tea?"),
         );
         expect(tui.text()).toContain("Message · Tab for question");
-        expect(tui.text()).toContain("Write a message…");
+        expect(tui.prompting()).toBe(true);
       }).pipe(Effect.scoped),
     );
   });
@@ -2943,7 +3020,7 @@ describe("built-in Chat", () => {
         const { world, process, run } = yield* waiting();
         const tui = yield* open(world, 0);
         yield* tui.press(KEYS.enter);
-        yield* tui.renders("a Message composer", () => tui.text().includes("Write a message…"));
+        yield* tui.renders("a Message composer", () => tui.prompting());
         yield* run("make release");
         yield* tui.renders("the card", () => tui.text().includes("make release"));
         expect(tui.text()).toContain("┌ Approval · Bash");
@@ -3084,7 +3161,7 @@ describe("built-in Chat", () => {
         yield* tui.press(KEYS.enter);
         yield* tui.renders("the history", () => tui.text().includes("Step 60"));
         yield* tui.press("\u001b[5~");
-        yield* tui.renders("an earlier part", () => /↓ \d+ lines/.test(tui.text()));
+        yield* tui.renders("an earlier part", () => /↓ .*\d+/.test(tui.text()));
         yield* run("make one");
         yield* run("make two");
         yield* tui.renders("the calls waiting below", () =>
@@ -3108,7 +3185,7 @@ describe("built-in Chat", () => {
         yield* tui.press("\t");
         yield* tui.renders("the second call", () => tui.text().includes("│ make two"));
         yield* other.renders("nothing new", () => /Inbox 3(?! ·)/.test(other.lines()[0]!));
-        expect(reports.filter((shown) => /↓ \d+ lines/.test(shown))).toEqual([]);
+        expect(reports.filter((shown) => /↓ .*\d+/.test(shown))).toEqual([]);
         yield* world.drain();
         expect(process.answers).toEqual([]);
         expect(yield* seen).toHaveLength(3);

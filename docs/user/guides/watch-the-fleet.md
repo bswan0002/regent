@@ -93,26 +93,28 @@ What agents write is formatted, whether it's a live reply, saved history or a re
 
 Chat uses the pane's full width. Zoom the pane to give tables, code and command output more room. Paragraphs stop at a readable length. Tables wrap inside their columns, and in a narrow pane each row becomes a list of labelled values. Resizing keeps your place.
 
-| Key                 | In chat                                                         |
-| ------------------- | --------------------------------------------------------------- |
-| PgUp, PgDn or wheel | Read earlier turns or scroll down. Going up loads more.         |
-| Ctrl+L              | Follow new replies again                                        |
-| Ctrl+J or Alt+Enter | Add a line. You can also paste several lines.                   |
-| Enter               | Answer the question, or send to the target above the draft      |
-| Tab                 | Go to the next open question or approval, or back to a Message  |
-| Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                            |
-| Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52           |
-| Ctrl+T              | Toggle mouse handling to use your terminal's own selection      |
-| Ctrl+R              | Retry a lost connection                                         |
-| Ctrl+O              | Open or close the scrollable key list without losing your place |
+| Key                 | In chat                                                                 |
+| ------------------- | ----------------------------------------------------------------------- |
+| PgUp, PgDn or wheel | Read earlier turns or scroll down. Going up loads more.                 |
+| Ctrl+L or Ctrl+End  | Jump to the latest line and follow it. Or click ↓ Jump to latest.       |
+| Enter               | Send, or answer the question                                            |
+| Shift+Enter, Ctrl+J | Add a line. You can also paste several lines.                           |
+| Tab                 | Go to the next question, approval or Message. Indent if none is waiting |
+| Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                                    |
+| Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52                   |
+| Ctrl+T              | Toggle mouse handling to use your terminal's own selection              |
+| Ctrl+R              | Retry every failed Message, or a lost connection                        |
+| Ctrl+O              | Open or close the scrollable key list without losing your place         |
 
-An open question appears under the conversation, and what you type answers it. To write a separate Message instead, press Tab until the line above the draft says Message. Tab also moves between several questions and approvals. Chat stays on Messages until the Thread asks something new. A question that arrives while you're writing a Message leaves your draft alone and waits until you send it. If you opened chat from a Message in the Inbox tab, you reply to that Message.
+Some terminals can't tell Shift+Enter from Enter. Ctrl+O lists Shift+Enter only where it works. Ctrl+J and Alt+Enter always add a line.
+
+An open question appears under the conversation, and what you type answers it. To write a separate Message instead, press Tab until the line above the draft starts with Message. Tab also moves between several questions and approvals. Chat stays on Messages until the Thread asks something new. A question that arrives while you're writing a Message leaves your draft alone and waits until you send it. If you opened chat from a Message in the Inbox tab, you reply to that Message.
 
 An approval appears under the conversation as a card with the command or file and its working directory. While the card is short, typing still writes your Message or answer. Press Tab until it shows the whole request with its choices. Chat opens there if you have no question or draft waiting. Use PgUp to review a long one. Choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. Esc takes the choice back.
 
 If someone else answers first, or the question or call is withdrawn, Enter sends nothing. Your text stays, and Tab moves on.
 
-Esc keeps recent drafts in this TUI. A Message can wake the Thread or wait in its inbox. If delivery is uncertain, reconnect and retry the unchanged draft so Regent can check the same send.
+A Message you send appears in the conversation at once. It can wake the Thread or wait in its inbox. If it fails, the reason appears under it and your text stays there. Press Ctrl+R to retry every failed Message in order, or ↑ in an empty composer to edit the last one. If delivery is unknown, a retry never sends it twice. Esc keeps your recent drafts and failed Messages until you quit.
 
 ### Attach
 

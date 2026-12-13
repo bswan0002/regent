@@ -24,11 +24,9 @@ const open = (what: InboxRow["what"], items: readonly InboxRow[], id: string) =>
 export const chatField = (id: string, target: InboxRow | null) =>
   JSON.stringify([id, target?.key ?? null]);
 
-/** A Message someone started, or one still on its way, stays a Message. */
-const messageHeld = (drafts: Drafts, id: string) => {
-  const { draft, status } = drafts.get(chatField(id, null));
-  return draft.text !== "" || status?.kind === "busy";
-};
+/** A Message someone started stays a Message. */
+const messageHeld = (drafts: Drafts, id: string) =>
+  drafts.get(chatField(id, null)).draft.text !== "";
 
 /** The Question that plain typing answers, unless a Message is under way: the one
  * with a saved answer, else the oldest. */
@@ -151,7 +149,7 @@ export const useTarget = (
     () => new Set(visit.origin?.what === "message" ? questions.map((item) => item.key) : []),
   );
   const [selected, select, latest] = useInputState(visit.initial);
-  const { status } = useField(drafts, chatField(id, null));
+  const { sent } = useField(drafts, chatField(id, null));
   const held = messageHeld(drafts, id);
   const wasHeld = useRef(held);
   const next = questionFor(
@@ -164,7 +162,7 @@ export const useTarget = (
   useLayoutEffect(() => {
     for (const { key } of questions) seen.current.add(key);
     if (selected?.what === "question") read.current = selected.key;
-    const cleared = wasHeld.current && !held && status?.kind !== "ok";
+    const cleared = wasHeld.current && !held && !sent;
     wasHeld.current = held;
     if (latest.current) return;
     // Someone who clears a Message may be about to retype it. Only sending it

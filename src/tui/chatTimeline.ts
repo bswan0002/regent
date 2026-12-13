@@ -10,7 +10,16 @@ import {
   safeChatText,
   type TextMode,
 } from "./chatMarkdown.ts";
-import { cells, clipLine, flat, type Line, type Seg, seg } from "./line.ts";
+import {
+  breakingWords,
+  cells,
+  clipLine,
+  flat,
+  type Line,
+  type Seg,
+  seg,
+  wrapLine,
+} from "./line.ts";
 import type { Role } from "./theme.ts";
 
 export interface Anchor {
@@ -18,6 +27,9 @@ export interface Anchor {
   readonly offset: number;
   readonly at: number;
 }
+
+/** A Message this Chat sent and the Daemon has not taken says why, and what to do. */
+export type TimelineRow = ConversationRow & { readonly failure?: readonly string[] };
 
 export interface ChatLine extends Anchor, MarkdownRow {
   readonly aliases?: readonly string[];
@@ -80,7 +92,7 @@ const speakerOf = (
 const BAR = "┃ ";
 
 const entryLines = (
-  entry: ConversationRow,
+  entry: TimelineRow,
   prior: ConversationRow | undefined,
   width: number,
   name: string,
@@ -102,7 +114,12 @@ const entryLines = (
     if (entry.unread) details.push(seg(" ●", "info"));
     if (kind === "reply") details.push(seg("  Inbox", "info"));
     if (entry.question) details.push(seg("  Answer", "info"));
-    if (status && status !== "delivered" && status !== "streaming")
+    // Reaching the Thread is expected of what a person typed. Only trouble needs a word.
+    const expected =
+      kind === "message" &&
+      entry.author === "human" &&
+      (status === "pending" || status === "delivering");
+    if (status && status !== "delivered" && status !== "streaming" && !expected)
       details.push(seg("  " + flat(safeChatText(status)), status === "failed" ? "err" : "warn"));
     if (status === "streaming") details.push(seg("  ◌", "info"));
     if (entry.question) {
@@ -127,19 +144,28 @@ const entryLines = (
     // A blank end shows nothing in Markdown. What was typed or printed stays whole.
     for (const item of chatMarkdown(mode === "markdown" ? text.trimEnd() : text, room, mode))
       push(item, entry.unread);
+    for (const [at, reason] of (entry.failure ?? []).entries())
+      for (const line of wrapLine(
+        breakingWords(
+          [seg((at ? "" : "× ") + flat(safeChatText(reason)), at ? "muted" : "err")],
+          room,
+        ),
+        room,
+      ))
+        push({ line, offset: Number.MAX_SAFE_INTEGER, decoration: "label" });
   }
   return result;
 };
 
 interface Cached {
-  readonly row: ConversationRow;
+  readonly row: TimelineRow;
   readonly after: ConversationRow["kind"] | undefined;
   readonly lines: readonly ChatLine[];
 }
 
 // Conversation rows with aliases are reallocated at the live/transcript seam.
 // Compare only what is drawn. Never serialize the entire history on every token.
-const matches = (a: ConversationRow, b: ConversationRow) =>
+const matches = (a: TimelineRow, b: TimelineRow) =>
   a === b ||
   (a.kind === b.kind &&
     a.at === b.at &&
@@ -148,6 +174,7 @@ const matches = (a: ConversationRow, b: ConversationRow) =>
     a.unread === b.unread &&
     a.text === b.text &&
     a.question === b.question &&
+    a.failure?.join("\n") === b.failure?.join("\n") &&
     a.aliases?.length === b.aliases?.length &&
     (a.aliases === b.aliases || a.aliases?.every((alias, i) => alias === b.aliases?.[i])));
 
@@ -155,7 +182,7 @@ export const makeTimeline = () => {
   let saved = new Map<string, Cached>();
   let layout = "";
   return (
-    rows: readonly ConversationRow[],
+    rows: readonly TimelineRow[],
     width: number,
     name: string,
     human: boolean,
@@ -213,7 +240,7 @@ export const selectText = (lines: readonly ChatLine[], from: Point, to: Point) =
   const parts: string[] = [];
   const selected = lines.map(({ line, join, decoration, tabs, offset }, index) => {
     // Like t3code's markdown-clipboard, copy only the selected content of a code block.
-    if (index < a.row || index > b.row || decoration === "language" || decoration === "spacer")
+    if (index < a.row || index > b.row || decoration === "label" || decoration === "spacer")
       return line;
     let col = 0;
     let text = "";
