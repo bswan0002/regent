@@ -20,6 +20,7 @@
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as HostProcess from "../HostProcess.ts";
 import { channelDeliveryId } from "./channelWrapper.ts";
 
 /** How much of the transcript's end is read. A turn's own rows are near the end. */
@@ -265,12 +266,17 @@ export const claudeTranscriptPath = (
   env: Readonly<Record<string, string>>,
   cwd: string,
   sessionId: string,
+  platform = HostProcess.Platform.defaultValue(),
 ): string =>
   NodePath.resolve(
     cwd,
     env["CLAUDE_CONFIG_DIR"] ?? NodePath.join(env["HOME"] || NodeOS.homedir(), ".claude"),
     "projects",
-    projectKey(cwd, env["CLAUDE_CONFIG_DIR"] && env["CLAUDE_CODE_PROJECT_DIR_NAME"]),
+    // The Claude Agent SDK normalizes the working directory only on macOS.
+    projectKey(
+      platform === "darwin" ? cwd.normalize("NFC") : cwd,
+      env["CLAUDE_CONFIG_DIR"] && env["CLAUDE_CODE_PROJECT_DIR_NAME"],
+    ),
     `${sessionId}.jsonl`,
   );
 

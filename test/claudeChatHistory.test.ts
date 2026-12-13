@@ -191,15 +191,27 @@ describe("Claude Code Chat history", () => {
     expect(dir("slug", false)).toBe("/fixture/.claude/projects/-work/transcript.jsonl");
   });
 
+  const projectDir = (cwd: string, platform?: NodeJS.Platform) =>
+    NodePath.basename(
+      NodePath.dirname(
+        claudeTranscriptPath({ CLAUDE_CONFIG_DIR: "/fixture" }, cwd, sessionId, platform),
+      ),
+    );
+
   it("matches Claude's project directory name past 200 UTF-16 units", () => {
     const prefix = "/" + "a".repeat(199);
-    const dir = (cwd: string) =>
-      NodePath.basename(
-        NodePath.dirname(claudeTranscriptPath({ CLAUDE_CONFIG_DIR: "/fixture" }, cwd, sessionId)),
-      );
     const key = "-" + "a".repeat(199);
-    expect(dir(prefix)).toBe(key);
-    expect(dir(prefix + "a")).toBe(key + "-b6ymvl");
-    expect(dir(prefix + "漢😀")).toBe(key + "-upaer1");
+    expect(projectDir(prefix)).toBe(key);
+    expect(projectDir(prefix + "a")).toBe(key + "-b6ymvl");
+    expect(projectDir(prefix + "漢😀")).toBe(key + "-upaer1");
+  });
+
+  it("matches Claude's macOS normalization before escaping or hashing the project path", () => {
+    // Project keys returned by the Agent SDK's listSessions for a decomposed é.
+    const prefix = "a".repeat(199);
+    expect(projectDir("/cafe\u0301", "darwin")).toBe("-caf-");
+    expect(projectDir("/cafe\u0301", "linux")).toBe("-cafe-");
+    expect(projectDir("/" + prefix + "e\u0301", "darwin")).toBe("-" + prefix + "-b6ymrt");
+    expect(projectDir("/" + prefix + "e\u0301", "linux")).toBe("-" + prefix + "-85qlda");
   });
 });
