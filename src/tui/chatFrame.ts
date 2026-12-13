@@ -1,4 +1,5 @@
 /** Narrow first. Keep the destination and the current reply action visible at every width. */
+import { NO_PROJECT } from "../threads/vocabulary.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import { safeChatText } from "./chatMarkdown.ts";
 import { cells, clipLine, clipMiddle, flat, type Line, type Seg, seg } from "./line.ts";
@@ -34,7 +35,8 @@ export const chatTitle = (thread: FleetThread, from: string, width: number, offl
         ? "ok"
         : "muted",
   );
-  const details = [seg(harness + " · ", "muted"), state];
+  const native = thread.mode === "attached" ? " · attached" : "";
+  const details = [seg(harness + native + " · ", "muted"), state];
   const room = width - cells(prefix);
   const right =
     room >= cells(details) + Math.min(cells(name), 15) + 3
@@ -44,7 +46,10 @@ export const chatTitle = (thread: FleetThread, from: string, width: number, offl
         : [];
   const available = room - (right.length ? cells(right) + 2 : 0);
   const context =
-    project && project !== "-" && available >= cells(name) + cells(project) + 5 && width >= 56
+    project &&
+    project !== NO_PROJECT &&
+    available >= cells(name) + cells(project) + 5 &&
+    width >= 56
       ? project + " / "
       : "";
   return {

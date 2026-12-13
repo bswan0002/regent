@@ -96,6 +96,11 @@ export const mouseParser = (
   };
 };
 
+/** A resize can reach the output stream before React has laid out the new frame. */
+export const currentViewport = (stdout: NodeJS.WritableStream, columns: number, rows: number) =>
+  (!("columns" in stdout) || !stdout.columns || columns === stdout.columns) &&
+  (!("rows" in stdout) || !stdout.rows || rows === stdout.rows);
+
 /**
  * Reports the terminal's left and right clicks to `onClick`, and the pointer's motion to
  * `onMotion`, while the component is mounted, with mouse reporting on. Unmounting turns it off:
@@ -120,8 +125,7 @@ export const useMouse = (handlers: {
     if (
       !active ||
       (size &&
-        (("columns" in stdout && stdout.columns && size.columns !== stdout.columns) ||
-          ("rows" in stdout && stdout.rows && size.rows !== stdout.rows) ||
+        (!currentViewport(stdout, size.columns, size.rows) ||
           report.row > size.rows ||
           report.column > size.columns))
     )

@@ -5,13 +5,14 @@
 import { Box, useCursor, useInput, usePaste, useStdout, useWindowSize } from "ink";
 import { createElement as h, useEffect, useMemo, useRef, useState } from "react";
 import { conversationRows } from "../chat/conversation.ts";
+import { useDecision } from "./chatDecision.ts";
 import { useField, type Drafts } from "./chatDrafts.ts";
 import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
 import { chatKeys, chatTitle, hintLine, oneLine, ruleLine } from "./chatFrame.ts";
 import { useHistory, useReadReceipts } from "./chatHistory.ts";
 import { chatMarkdown } from "./chatMarkdown.ts";
 import type { ChatSource, Submission } from "./chatSource.ts";
-import { type Visit, useTarget } from "./chatTarget.ts";
+import { chatField, chatFits, type Visit, useTarget } from "./chatTarget.ts";
 import {
   type Anchor,
   anchorAt,
@@ -24,8 +25,9 @@ import {
 import type { FleetThread } from "./fleetModel.ts";
 import type { InboxDetails, InboxRow } from "./inboxRows.ts";
 import type { InboxSource } from "./inboxSource.ts";
+import { useInputState } from "./inputState.ts";
 import { type Line, seg, TextLine } from "./line.ts";
-import { useMouse, type Motion } from "./mouse.ts";
+import { currentViewport, useMouse, type Motion } from "./mouse.ts";
 
 interface ChatProps {
   readonly visit: Visit;
@@ -40,12 +42,11 @@ interface ChatProps {
   readonly onError: (message: string) => void;
 }
 
-type Decision = "once" | "session" | "deny" | null;
 interface Selection {
   readonly from: Point;
   readonly to: Point;
-  readonly lines: readonly Line[];
-  readonly width: number;
+  readonly start: Anchor;
+  readonly session: string | undefined;
 }
 
 export const Chat = ({
@@ -68,18 +69,30 @@ export const Chat = ({
   const name = oneLine(current.name);
   const history = useHistory(source, id);
   const { view } = history;
-  const active = connected && !history.lost && !!view.recorded;
+  // The draft and the command connection are ready before a cold history socket.
+  // Never drop a deliberate send just because the first page has not arrived yet.
+  const active = connected && !history.lost;
   const target = useTarget(visit, items, inbox, active);
   const { selected } = target;
   const approval = selected?.what === "approval";
-  const field = JSON.stringify([id, selected?.key ?? null]);
+  const tiny = !chatFits(columns, rows, selected);
+  const field = chatField(id, selected);
   const { draft, status } = useField(drafts, field);
-  const [decision, decide] = useState<Decision>(null);
+  const permission = useDecision(
+    active && !tiny && target.ready ? (selected?.approvalId ?? null) : null,
+  );
+  const { decision, decide } = permission;
   const [mouse, setMouse] = useState(true);
   const [anchor, setAnchor] = useState<Anchor | null>(null);
   const [selection, select] = useState<Selection | null>(null);
-  const drag = useRef<"draft" | "history" | null>(null);
-  const [keys, setKeys] = useState(false);
+  const drag = useRef<"draft" | Point | null>(null);
+  const [keys, setKeys, showingKeys] = useInputState(false);
+  const closed = useRef(false);
+  const leaveChat = () => {
+    if (closed.current) return;
+    closed.current = true;
+    close();
+  };
   const [notice, notify] = useState<string | null>(null);
   const [success, confirm] = useState<string | null>(null);
   const [ready] = useState(() => ({ active: true }));
@@ -132,19 +145,29 @@ export const Chat = ({
     [entries, width, name, timeline, source.speaker],
   );
   const originId = visit.origin?.messageId;
+  // Keep an older Inbox Message in sight after its receipt removes the Inbox
+  // row. Put it before the window so that it can never obscure a new reply.
+  const origin = originId
+    ? details.messages.find((m) => m.id === originId && m.fromThreadId === id)
+    : undefined;
+  const [contextMessage, remember] = useState(origin);
+  useEffect(() => {
+    if (origin && !contextMessage) remember(origin);
+  }, [origin, contextMessage]);
   const quote =
-    originId && !entries.some((entry) => entry.id === "reply:" + originId)
-      ? details.messages.find((m) => m.id === originId && m.fromThreadId === id)
+    contextMessage && !entries.some((entry) => entry.id === "reply:" + originId)
+      ? contextMessage
       : undefined;
   const lines = useMemo(() => {
     const add: ChatLine[] = [];
-    const append = (key: string, label: string, text: string, plain: boolean) => {
+    const append = (key: string, label: string, text: string, plain: boolean, unread?: string) => {
       const base = { id: key, at: Number.MAX_SAFE_INTEGER };
       add.push(
         { ...base, line: [], offset: -2 },
         { ...base, line: [seg(label, "info", true)], offset: -1 },
       );
-      for (const item of chatMarkdown(text, width, plain)) add.push({ ...base, ...item });
+      for (const item of chatMarkdown(text, width, plain))
+        add.push({ ...base, ...item, ...(unread ? { unread } : {}) });
     };
     if (keys) append("keys", "Chat keys", chatKeys.join("\n"), true);
     else if (selected)
@@ -154,8 +177,19 @@ export const Chat = ({
         target.body,
         true,
       );
-    else if (quote && view.recorded && view.native)
-      append("context:" + quote.id, "From Inbox · earlier Message", quote.body, true);
+    else if (quote && view.recorded && view.native) {
+      const text =
+        quote.body.length > 32768 ? quote.body.slice(0, 32768) + "\n[… truncated]" : quote.body;
+      append(
+        "reply:" + quote.id,
+        "From Inbox · earlier Message",
+        text,
+        true,
+        quote.readAt === null ? quote.id : undefined,
+      );
+      add.push({ id: "gap", at: 0, offset: 0, line: ruleLine(width, "Recent history") });
+      return [...add, ...threadLines];
+    }
     if (!add.length && !threadLines.length)
       append(
         "empty",
@@ -180,20 +214,28 @@ export const Chat = ({
     threadLines,
     quote,
   ]);
-  const start = topIndex(lines, linesAvailable, anchor);
+  const session = view.recorded?.session;
+  const start = topIndex(
+    lines,
+    linesAvailable,
+    selection?.session === session ? (selection?.start ?? anchor) : anchor,
+  );
   const visible = lines.slice(start, start + linesAvailable);
   const [focused, focus] = useState(false);
   // An Inbox Message inside the loaded window may sit above the first screen.
   useEffect(() => {
-    if (!originId || focused || !view.native) return;
-    focus(true);
+    if (!originId || focused || !view.native || tiny) return;
     const index = lines.findIndex((line) => line.id === "reply:" + originId && line.offset === -1);
-    if (index >= 0 && index < start) setAnchor(anchorAt(lines, index));
-  }, [originId, focused, view.native, lines, start]);
+    if (index < 0) return;
+    focus(true);
+    if (index < start) setAnchor(anchorAt(lines, index));
+  }, [originId, focused, view.native, lines, start, tiny]);
   useReadReceipts(
     source,
-    !keys && !selection && active
-      ? visible.flatMap((line) => (line.unread ? [line.unread] : []))
+    !tiny && !keys && active
+      ? visible.flatMap(({ line, unread }) =>
+          unread && line.some((part) => part.text.trim()) ? [unread] : [],
+        )
       : [],
     notify,
     history.acknowledge,
@@ -211,15 +253,18 @@ export const Chat = ({
   useEffect(() => {
     drag.current = null;
     select(null);
-  }, [columns, rows]);
-  history.reading.current = !!anchor;
+  }, [columns, rows, session, selected, target.stale, linesAvailable]);
+  history.reading.current = !!anchor || !!selection;
   const end = Math.max(0, lines.length - linesAvailable);
   const latest = () => {
+    focus(true);
     setAnchor(null);
     select(null);
     history.latest();
   };
   const scroll = (by: number) => {
+    drag.current = null;
+    focus(true);
     select(null);
     if (by < 0 && start + by <= 4 && history.more) history.load();
     setAnchor((a) => {
@@ -252,7 +297,8 @@ export const Chat = ({
   const submit = () => {
     const data = drafts.get(field).draft;
     if (approval) {
-      if (!decision || !selected.approvalId) return;
+      if (!target.ready) return notify("Cannot send here. Check the connection and target.");
+      if (!decision || !selected.approvalId || !permission.confirmed()) return;
       send({
         kind: "approval",
         approvalId: selected.approvalId,
@@ -271,8 +317,11 @@ export const Chat = ({
 
   const content = visible.map((item) => item.line);
   const highlight =
-    selection && selection.width === width
-      ? selectText(selection.lines, selection.from, selection.to)
+    selection &&
+    selection.session === session &&
+    lines[start]?.id === selection.start.id &&
+    lines[start]?.offset === selection.start.offset
+      ? selectText(content, selection.from, selection.to)
       : null;
   const copy = () => {
     const text =
@@ -287,20 +336,39 @@ export const Chat = ({
     notify("Sent selection to terminal clipboard");
     select(null);
   };
+  const textInput = (text: string) => {
+    if (
+      closed.current ||
+      tiny ||
+      showingKeys.current ||
+      !text ||
+      !currentViewport(stdout, columns, rows)
+    )
+      return;
+    const next = target.current();
+    if (next?.what === "approval" && !permission.denying()) return decide(null);
+    drag.current = null;
+    select(null);
+    drafts.edit(chatField(id, next), (d) => pasteDraft(d, text));
+  };
   useInput((input, key) => {
-    if (key.eventType === "release") return;
-    if (key.escape) return close();
+    if (closed.current || key.eventType === "release") return;
+    if (key.escape) return leaveChat();
+    if (tiny || !currentViewport(stdout, columns, rows)) return;
+    drag.current = null;
     const ctrl = (char: string) => key.ctrl && input === char;
     if (ctrl("g")) return copy();
     select(null);
     notify(null);
     confirm(null);
     if (ctrl("o")) {
-      setKeys((value) => !value);
+      decide(null);
+      setKeys(!showingKeys.current);
       latest();
       return;
     }
     if (ctrl("r")) {
+      decide(null);
       history.reconnect();
       target.refresh();
       return;
@@ -314,29 +382,48 @@ export const Chat = ({
       return scroll((key.pageUp ? -1 : 1) * Math.max(1, linesAvailable - 2));
     if ((key.ctrl || key.meta) && (key.upArrow || key.downArrow))
       return scroll(key.upArrow ? -1 : 1);
-    if (keys) return;
-    if (key.tab && (selected || target.pending.length)) {
+    if (keys || showingKeys.current) return;
+    if (key.tab && (target.current() || target.pending.length)) {
       if (status?.kind === "busy") return;
       target.cycle();
       decide(null);
       latest();
       return;
     }
-    if (key.return && !key.meta && !key.shift && key.eventType !== "repeat") return submit();
+    if (selected !== target.current() || !permission.current()) {
+      if (!key.ctrl && !key.meta && !key.super && !key.hyper && !key.return) textInput(input);
+      return;
+    }
+    if (key.return && !key.meta && !key.shift && key.eventType !== "repeat") {
+      // Keyboard and mouse use separate Ink/Node listeners. Let both process
+      // this chunk so Back can invalidate an Enter regardless of listener order.
+      const initial = drafts.get(field);
+      queueMicrotask(() => {
+        if (
+          closed.current ||
+          selected !== target.current() ||
+          showingKeys.current ||
+          !permission.current() ||
+          drafts.get(field) !== initial
+        )
+          return;
+        if (!currentViewport(stdout, columns, rows)) return;
+        submit();
+      });
+      return;
+    }
     if (approval && decision !== "deny") {
       if (target.ready && status?.kind !== "busy" && !key.ctrl && !key.meta) {
         if (input === "y") decide("once");
-        if (input === "Y") decide("session");
-        if (input === "d") decide("deny");
-        if (input === "n") decide(null);
+        else if (input === "Y") decide("session");
+        else if (input === "d") decide("deny");
+        else if (input) decide(null);
       }
       return;
     }
     if (editable) drafts.edit(field, (d) => editDraft(d, input, key, size, maxRows));
   });
-  usePaste((text) => {
-    if (editable && !keys) drafts.edit(field, (d) => pasteDraft(d, text));
-  });
+  usePaste(textInput);
 
   const editorStart = 3 + linesAvailable;
   const point = ({ column, row }: Motion): Point => ({
@@ -356,22 +443,28 @@ export const Chat = ({
     );
   const dragTo = (pos: Motion) => {
     if (drag.current === "draft") moveCaret(pos, true);
-    else if (drag.current === "history")
-      select((previous) => (previous ? { ...previous, to: point(pos) } : null));
+    else if (drag.current) {
+      const from = drag.current;
+      const to = point(pos);
+      const first = anchorAt(lines, start);
+      select(
+        first && (from.col !== to.col || from.row !== to.row)
+          ? { from, to, start: first, session }
+          : null,
+      );
+    }
   };
   useMouse({
-    active: mouse,
+    active: mouse && !tiny,
     viewport: { columns, rows },
     onWheel: (direction) => scroll(3 * direction),
     onClick: (pos) => {
-      if (pos.button !== "left") return;
+      if (closed.current || pos.button !== "left") return;
       drag.current = null;
       select(null);
-      if (pos.row === 1 && pos.column <= title.back + padding) return close();
+      if (pos.row === 1 && pos.column <= title.back + padding) return leaveChat();
       if (pos.row >= 3 && pos.row < 3 + content.length) {
-        const from = point(pos);
-        drag.current = "history";
-        select({ from, to: from, lines: content, width });
+        drag.current = point(pos);
       } else if (
         pos.row > editorStart &&
         pos.row <= editorStart + editor.lines.length &&
@@ -482,13 +575,12 @@ export const Chat = ({
     ...inputLines,
     hintLine(width, keyHints),
   ];
-  const tiny = rows < 6 || columns < 8;
   setCursorPosition(
     !tiny && editable && !keys && !highlight
       ? { x: padding + 2 + editor.cursorColumn, y: editorStart + editor.cursorRow }
       : undefined,
   );
-  const shown = tiny ? [[seg("Esc back", "muted")]] : frame;
+  const shown = tiny ? [[seg(columns >= 18 ? "Resize · Esc back" : "Esc back", "muted")]] : frame;
   return h(
     Box,
     { flexDirection: "column", height: rows, width: columns, overflow: "hidden" },

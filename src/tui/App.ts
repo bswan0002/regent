@@ -22,13 +22,16 @@ import {
   useApp,
   useInput,
   usePaste,
+  useStdout,
   useWindowSize,
 } from "ink";
 import { createElement as h, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Chat } from "./Chat.ts";
 import { makeDrafts } from "./chatDrafts.ts";
 import type { ChatSource } from "./chatSource.ts";
-import type { Visit } from "./chatTarget.ts";
+import { chatField, chatFits, firstTarget, type Visit } from "./chatTarget.ts";
+import { pasteDraft } from "./chatEditor.ts";
+import { useInputState } from "./inputState.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
 import { isLive, projectWhere, scopeFleet } from "../fleet/scope.ts";
 import {
@@ -88,7 +91,7 @@ import {
   menuKey,
   MenuView,
 } from "./menu.ts";
-import { useMouse } from "./mouse.ts";
+import { currentViewport, useMouse } from "./mouse.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { GlyphStyle } from "./pullRequestBadge.ts";
 import type { SettleStatus } from "./settle.ts";
@@ -247,6 +250,7 @@ export const App = ({
   openingGraceMs = 2_000,
 }: AppProps) => {
   const { exit } = useApp();
+  const { stdout } = useStdout();
   const { columns, rows: screenRows } = useWindowSize();
   const [fleet, setFleet] = useState<FleetState>(emptyFleet);
   const [archived, setArchived] = useState(false);
@@ -254,13 +258,9 @@ export const App = ({
   const [collapsedProjects, setCollapsedProjects] = useState<ReadonlySet<string>>(new Set());
   const [expandedSettled, setExpandedSettled] = useState<ReadonlySet<string>>(new Set());
   const [everyProject, setEveryProject] = useState(all || home === null);
-  const [selected, setSelected] = useState<string | null>(null);
-  // The selection as the latest input left it, for a settle that resolves after the user moved.
-  const selectedNow = useRef(selected);
-  selectedNow.current = selected;
+  const [selected, setSelected, selectedNow] = useInputState<string | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
-  const [visit, setVisit] = useState<Visit | null>(null);
-  const visitNow = useRef<Visit | null>(null);
+  const [visit, setVisit, visitNow] = useInputState<Visit | null>(null);
   const [drafts] = useState(makeDrafts);
   const [openHint, setOpenHint] = useState(() => {
     const settings = chat?.settings();
@@ -271,7 +271,7 @@ export const App = ({
   const following = useRef<Following | null>(null);
   const [clock, setClock] = useState(now);
   const [opening, setOpening] = useState<Opening | null>(null);
-  const [help, setHelp] = useState(false);
+  const [help, setHelp, helpNow] = useInputState(false);
   const [menu, setMenuState] = useState<Menu | null>(null);
   // The menu as the latest key left it: keys typed faster than a render each see the last.
   const menuNow = useRef(menu);
@@ -296,12 +296,12 @@ export const App = ({
     setHoverState(next);
   };
   const [helpOffset, setHelpOffset] = useState(0);
-  const [mode, setMode] = useState<"fleet" | "inbox">("fleet");
+  const [mode, setMode, modeNow] = useInputState<"fleet" | "inbox">("fleet");
   const [showRead, setShowRead] = useState(false);
   const [details, setDetails] = useState<InboxDetails>(noDetails);
   const detailsNow = useRef(details);
   detailsNow.current = details;
-  const [inboxSelected, setInboxSelected] = useState<string | null>(null);
+  const [inboxSelected, setInboxSelected, inboxNow] = useInputState<string | null>(null);
   const [composing, setComposingState] = useState<Composing | null>(null);
   // The composer as the latest key left it: keys typed faster than a render each see the last.
   const composingNow = useRef(composing);
@@ -449,14 +449,19 @@ export const App = ({
   const selectable = rows.filter(
     (row): row is FleetSelected => row.kind === "thread" || row.kind === "settled",
   );
-  const index = Math.max(
-    0,
-    selectable.findIndex((row) => rowKey(row) === selected),
-  );
-  const current = selectable[index];
-
-  const found = items.findIndex((row) => row.key === inboxSelected);
-  const itemIndex = found === -1 ? Math.min(inboxAt.current, items.length - 1) : found;
+  const fleetIndex = (key: string | null) =>
+    Math.max(
+      0,
+      selectable.findIndex((row) => rowKey(row) === key),
+    );
+  const current = selectable[fleetIndex(selected)];
+  const inboxIndex = (key: string | null) => {
+    const found = items.findIndex((row) => row.key === key);
+    return found === -1 ? Math.min(inboxAt.current, items.length - 1) : found;
+  };
+  const itemIndex = inboxIndex(inboxSelected);
+  const itemNow = () =>
+    modeNow.current === "inbox" ? (items[inboxIndex(inboxNow.current)] ?? null) : null;
   if (!visit) inboxAt.current = Math.max(0, itemIndex);
   const currentItem: InboxRow | undefined = items[itemIndex];
 
@@ -515,11 +520,14 @@ export const App = ({
   const treeView = { collapsed, collapsedProjects, expandedSettled, project };
 
   /** The menu's Thread, as the fleet has it now; undefined once it is gone. */
-  const menuThread =
-    menu === null ? undefined : fleet.threads.find((thread) => thread.id === menu.threadId);
+  const menuTarget = (open: Menu | null) =>
+    open === null ? undefined : fleet.threads.find((thread) => thread.id === open.threadId);
+  const menuThread = menuTarget(menu);
   const shownMenu = menuThread === undefined ? null : menu;
   const shownItems =
-    shownMenu === null || menuThread === undefined ? [] : menuItems(menuThread, shownMenu.layouts);
+    shownMenu === null || menuThread === undefined
+      ? []
+      : menuItems(menuThread, shownMenu.layouts, !!chat);
   const boxes =
     shownMenu === null ? null : menuBoxes(shownMenu, shownItems, { columns, rows: screenRows });
 
@@ -535,23 +543,25 @@ export const App = ({
   };
 
   /** Runs a menu item on the menu's Thread. */
-  const runMenu = (action: MenuAction | undefined) => {
-    if (action === undefined || menuThread === undefined) return;
+  const runMenu = (action: MenuAction | undefined, thread: FleetThread) => {
+    if (action === undefined) return;
     switch (action.kind) {
+      case "chat":
+        return visitThread(thread, "chat");
       case "open":
-        return open(menuThread);
+        return open(thread);
       case "open-in":
-        return open(menuThread, action.layout);
+        return open(thread, action.layout);
       case "peek":
-        return actions.peek(menuThread);
+        return actions.peek(thread);
       case "settle":
-        return actions.settle(menuThread);
+        return actions.settle(thread);
       case "unsettle":
-        return actions.unsettle(menuThread);
+        return actions.unsettle(thread);
       case "refresh-pull-requests":
-        return actions.refreshPullRequests(menuThread);
+        return actions.refreshPullRequests(thread);
       case "archive":
-        return actions.askArchive(menuThread);
+        return actions.askArchive(thread);
     }
   };
 
@@ -577,15 +587,17 @@ export const App = ({
     const next: Visit = {
       thread,
       ...(homeDir ? { homeDir } : {}),
-      from: mode === "inbox" ? "Inbox" : "Fleet",
+      from: modeNow.current === "inbox" ? "Inbox" : "Fleet",
+      initial: firstTarget(items, thread.id, origin),
       origin,
       settings,
     };
     setHover(null);
     setStatus(null);
-    if (origin) setInboxSelected(origin.key);
-    else setSelected(thread.id);
-    visitNow.current = next;
+    if (origin) {
+      inboxAt.current = Math.max(0, inboxIndex(origin.key));
+      setInboxSelected(origin.key);
+    } else setSelected(thread.id);
     setVisit(next);
   };
   const closeChat = () => {
@@ -599,18 +611,21 @@ export const App = ({
     }
     setHover(null);
     setVisit(null);
-    visitNow.current = null;
   };
 
   const actions: FleetActions = {
     quit: () => exit(),
     move: (by) => {
-      if (mode === "inbox") {
-        const next = items[Math.min(items.length - 1, Math.max(0, itemIndex + by))];
+      if (modeNow.current === "inbox") {
+        const next =
+          items[Math.min(items.length - 1, Math.max(0, inboxIndex(inboxNow.current) + by))];
         if (next !== undefined) setInboxSelected(next.key);
         return;
       }
-      const next = selectable[Math.min(selectable.length - 1, Math.max(0, index + by))];
+      const next =
+        selectable[
+          Math.min(selectable.length - 1, Math.max(0, fleetIndex(selectedNow.current) + by))
+        ];
       if (next !== undefined) setSelected(rowKey(next));
     },
     toggleArchived: () => {
@@ -631,14 +646,14 @@ export const App = ({
     select: setSelected,
     foldThread: (row, collapse) => setCollapsed((set) => toggled(set, row.thread.id, collapse)),
     foldSettled,
-    open: (thread) => visitThread(thread, "open", mode === "inbox" ? (currentItem ?? null) : null),
-    chat: (thread) => visitThread(thread, "chat", mode === "inbox" ? (currentItem ?? null) : null),
+    open: (thread) => visitThread(thread, "open", itemNow()),
+    chat: (thread) => visitThread(thread, "chat", itemNow()),
     native: open,
     settle: (thread) => {
       // Planned before the settle, and followed only once it succeeds and only if the user has
       // not moved meanwhile, as t3code's `attemptSettle` (`Sidebar.tsx:1693-1733`) does (#514).
       const next = nextUnsettled(rows, thread.id);
-      const from = selected;
+      const from = selectedNow.current;
       const asked = busy(`Settling ${thread.name}…`);
       setStatus(asked);
       void settle(thread).then((result) => {
@@ -652,7 +667,7 @@ export const App = ({
       void unsettle(thread).then((result) => follow(asked, settled(result)));
     },
     toggleHelp: () => {
-      setHelp((shown) => !shown);
+      setHelp(!helpNow.current);
       setHelpOffset(0);
     },
     scrollHelp: (by) =>
@@ -666,7 +681,7 @@ export const App = ({
       const next = nextNeedingYou(
         fleet,
         treeView,
-        current === undefined ? null : rowKey(current),
+        selectedNow.current ?? (current === undefined ? null : rowKey(current)),
         by,
       );
       if (next === null) return;
@@ -676,7 +691,7 @@ export const App = ({
       setSelected(next.key);
     },
     selectEnd: (end) => {
-      if (mode === "inbox") {
+      if (modeNow.current === "inbox") {
         const item = end === "last" ? items.at(-1) : items[0];
         if (item !== undefined) setInboxSelected(item.key);
         return;
@@ -744,10 +759,11 @@ export const App = ({
     },
     menuKey: (key) => {
       const latest = menuNow.current;
-      if (latest === null || menuThread === undefined) return setMenu(null);
-      const step = menuKey(latest, menuItems(menuThread, latest.layouts), key);
+      const thread = menuTarget(latest);
+      if (latest === null || thread === undefined) return setMenu(null);
+      const step = menuKey(latest, menuItems(thread, latest.layouts, !!chat), key);
       setMenu(step.menu);
-      runMenu(step.run);
+      runMenu(step.run, thread);
     },
     closeMenu: () => setMenu(null),
     askArchive: (thread) => {
@@ -779,19 +795,37 @@ export const App = ({
   // The composer takes every key its bindings don't as text, so it comes before help.
   /** The view keys go to, from the menu and the question as the latest key left them. */
   const viewNow = () =>
-    composing !== null
+    composingNow.current !== null
       ? "compose"
       : archivingNow.current !== null
         ? "confirm"
-        : menuNow.current !== null && menuThread !== undefined
+        : menuTarget(menuNow.current) !== undefined
           ? "menu"
-          : help
+          : helpNow.current
             ? "help"
-            : mode;
+            : modeNow.current;
   const view = viewNow();
   const chosen = inInbox ? currentItem : current;
+  // A single read can contain Enter and the start of a draft. The Chat input
+  // hooks mount on the next commit. Accept text here, never a submit or grant.
+  const openingText = (text: string) => {
+    const next = visitNow.current;
+    if (
+      !text ||
+      !next ||
+      next.initial?.what === "approval" ||
+      !chatFits(columns, screenRows, next.initial)
+    )
+      return;
+    drafts.edit(chatField(next.thread.id, next.initial), (draft) => pasteDraft(draft, text));
+  };
   useInput((input, key) => {
-    if (visit || visitNow.current || key.eventType === "release") return;
+    if (visit || key.eventType === "release") return;
+    if (visitNow.current) {
+      if (key.escape) return closeChat();
+      if (!key.ctrl && !key.meta && !key.super && !key.hyper) openingText(input);
+      return;
+    }
     setStatus(afterKey);
     // A key may move what is under the pointer, which reports nothing until it moves again.
     setHover(null);
@@ -803,11 +837,26 @@ export const App = ({
       if (binding !== undefined) return binding.run(actions, open.row, name!);
       return setComposing({ ...open, text: edited(open.text, input, key) });
     }
-    dispatch(viewNow(), keyOf(input, key), actions, chosen, context);
+    const focus =
+      modeNow.current === "inbox"
+        ? (itemNow() ?? undefined)
+        : selectable[fleetIndex(selectedNow.current)];
+    // A permission shortcut must always refer to the approval actually on screen.
+    if (
+      (input === "y" || input === "Y") &&
+      (focus !== chosen ||
+        viewNow() !== view ||
+        columns < 16 ||
+        screenRows < 7 ||
+        !currentViewport(stdout, columns, screenRows))
+    )
+      return;
+    dispatch(viewNow(), keyOf(input, key), actions, focus, context);
   });
   // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
   usePaste((pasted) => {
-    if (visit || visitNow.current) return;
+    if (visit) return;
+    if (visitNow.current) return openingText(pasted);
     const open = composingNow.current;
     if (open !== null) setComposing({ ...open, text: withTyped(open.text, pasted) });
   });
@@ -894,7 +943,10 @@ export const App = ({
     const latest = menuNow.current;
     if (latest !== null && menuThread !== undefined) {
       const hit = menuHit(
-        menuBoxes(latest, menuItems(menuThread, latest.layouts), { columns, rows: screenRows }),
+        menuBoxes(latest, menuItems(menuThread, latest.layouts, !!chat), {
+          columns,
+          rows: screenRows,
+        }),
         column,
         screenRow,
       );
@@ -916,7 +968,12 @@ export const App = ({
   };
   /** Whether clicks are read at all: not under help, the composer, or the archive's question. */
   const clickable = () =>
-    !visitNow.current && !help && composingNow.current === null && archivingNow.current === null;
+    !visitNow.current &&
+    !helpNow.current &&
+    modeNow.current === mode &&
+    menuNow.current?.threadId === menu?.threadId &&
+    composingNow.current === null &&
+    archivingNow.current === null;
 
   /**
    * What the screen under the pointer is laid out as: a hover found in one layout is not shown
@@ -978,9 +1035,9 @@ export const App = ({
         // Only a left click runs an item; a right click on the menu leaves it as it is.
         if (target?.kind === "menu") {
           if (button === "right") return;
-          const step = menuClick(latest, menuItems(menuThread, latest.layouts), target.hit);
+          const step = menuClick(latest, menuItems(menuThread, latest.layouts, !!chat), target.hit);
           setMenu(step.menu);
-          return runMenu(step.run);
+          return runMenu(step.run, menuThread);
         }
         setMenu(null);
         // A click outside only closes the menu, but a header tab still switches, and a right
@@ -1083,7 +1140,7 @@ export const App = ({
           threads: fleet.threads,
           firstShown,
           listHeight,
-          selected: current === undefined ? null : rowKey(current),
+          selected: selectedNow.current ?? (current === undefined ? null : rowKey(current)),
           hovered: hovered?.kind === "line" ? hovered.key : null,
           columns: listWidth,
           now: clock,
