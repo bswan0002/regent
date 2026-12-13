@@ -11,7 +11,8 @@ export interface Visit {
   readonly from: "Fleet" | "Inbox";
   readonly origin: InboxRow | null;
   readonly initial: InboxRow | null;
-  readonly settings: TuiSettings;
+  /** An invalid config still lets the user read Chat. Neither local command may run. */
+  readonly settings: TuiSettings | null;
   readonly homeDir?: string;
 }
 

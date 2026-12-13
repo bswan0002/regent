@@ -125,15 +125,19 @@ export const Chat = ({
     closed.current = true;
     close();
   };
-  const [notice, notify] = useState<string | null>(null);
+  const [notice, notify] = useState<string | null>(
+    visit.settings ? null : "Invalid config.toml · using defaults",
+  );
   const [success, confirm] = useState<string | null>(null);
   const [ready] = useState(() => ({ active: true }));
   useEffect(() => {
     ready.active = true;
-    const leave = source.lifecycle?.enter(visit.settings, visit.thread, (message) => {
-      if (ready.active) notify(message);
-      else onError(message);
-    });
+    const leave =
+      visit.settings &&
+      source.lifecycle?.enter(visit.settings, visit.thread, (message) => {
+        if (ready.active) notify(message);
+        else onError(message);
+      });
     return () => {
       ready.active = false;
       leave?.();

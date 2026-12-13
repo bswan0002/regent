@@ -73,7 +73,7 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | o           | [Attach](../reference/glossary.md#attach) or focus its native TUI                        |
 | v           | [Peek](../reference/glossary.md#peek) at the selected Thread                             |
 | ?           | Show every key and what each mark means. Press ? or Esc to close it                      |
-| q, or Esc   | Quit. Esc closes the help first when it's open                                           |
+| q, or Esc   | Quit. Esc closes help first. Use q to quit right after returning from chat               |
 
 Click a Thread to open it, a project or settled line to fold it, or `Fleet` or `Inbox` to switch views. Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Peek, Settle or Unsettle, Refresh pull requests or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
 
@@ -81,7 +81,7 @@ Click a Thread to open it, a project or settled line to fold it, or `Fleet` or `
 
 ### Chat
 
-Click a Thread or press Enter. You can do the same on an Inbox item that names a Thread. Chat fills this pane. Esc returns to your place. If the item has gone, the selection moves to a nearby one. [Configure Enter and clicks](../reference/config.md#tui) separately, or press `C` for chat regardless of your settings.
+Click a Thread or press Enter. You can do the same on an Inbox item that names a Thread. Chat fills this pane. Esc returns to your place. If the key list is open, Esc closes it first. If the item has gone, the selection moves to a nearby one. [Configure Enter and clicks](../reference/config.md#tui) separately, or press `C` for chat regardless of your settings.
 
 You'll see recent [Messages](../reference/glossary.md#message) and replies, plus what the current harness session has saved. Reading leaves the Thread in its current mode. A running agent can stream text and tool updates. With a separate native TUI, new text may appear only after the harness saves it. Chat flags missing or shortened history. Older sessions show Regent history only.
 

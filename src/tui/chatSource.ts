@@ -15,7 +15,7 @@ import { type ChatEvent, type PageRequest, ThreadChat } from "../chat/operations
 import { CallFailed } from "../client/Connection.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
-import { formatProblem, loadSettings, type TuiSettings } from "../config/Config.ts";
+import { loadSettings, type TuiSettings } from "../config/Config.ts";
 import { MessageSend } from "../headless/operations.ts";
 import { QuestionAnswer } from "../requests/operations.ts";
 import type { ChatLifecycle } from "./chatLifecycle.ts";
@@ -33,7 +33,7 @@ export interface ChatConnection {
 }
 
 export interface ChatSource {
-  readonly settings: () => TuiSettings | string;
+  readonly settings: () => TuiSettings | null;
   readonly lifecycle?: ChatLifecycle;
   readonly speaker: "human" | "agent" | "unidentified";
   readonly follow: (
@@ -123,7 +123,7 @@ export const makeChatSource = (options: Options): ChatSource => {
   return {
     settings: () => {
       const settings = loadSettings(options.configDir);
-      return "problem" in settings ? formatProblem(settings) : settings.tui;
+      return "problem" in settings ? null : settings.tui;
     },
     speaker: human ? "human" : speaker.kind === "agent" ? "agent" : "unidentified",
     ...(human && options.lifecycle ? { lifecycle: options.lifecycle } : {}),

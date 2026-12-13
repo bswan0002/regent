@@ -264,10 +264,7 @@ export const App = ({
   const controls = useRef<ChatControls | null>(null);
   const guardEscapeUntil = useRef(0);
   const [drafts] = useState(makeDrafts);
-  const [openHint, setOpenHint] = useState(() => {
-    const settings = chat?.settings();
-    return typeof settings === "string" ? "chat" : settings?.open;
-  });
+  const [openHint, setOpenHint] = useState(() => chat && (chat.settings()?.open ?? "chat"));
   const chatError = useCallback((message: string) => setStatus(err(message)), []);
   const [lost, setLost] = useState<Lost | null>(null);
   const following = useRef<Following | null>(null);
@@ -592,9 +589,8 @@ export const App = ({
       return;
     }
     const settings = chat.settings();
-    if (typeof settings === "string") return setStatus(err(settings));
-    setOpenHint(settings.open);
-    const action = via === "chat" ? "chat" : settings[via];
+    setOpenHint(settings?.open ?? "chat");
+    const action = via === "chat" ? "chat" : (settings?.[via] ?? "chat");
     if (action === "select") return;
     if (lost) return setStatus(err("The Daemon is disconnected."));
     if (action === "attach") return open(thread);

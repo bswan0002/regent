@@ -47,6 +47,8 @@ open = "chat"
 click = "select"
 ```
 
+If you edit `config.toml` while the TUI is open and the file becomes invalid, Enter and clicks open chat with a warning. Both chat commands stay off until you fix the file.
+
 #### Run a command on entering or leaving chat
 
 `chat_enter` and `chat_leave` are optional local commands. Each takes an executable script path or a list of a program and its arguments. Relative script paths start in the config directory. Only your own TUI runs these commands. They're skipped in an agent's shell.

@@ -1904,6 +1904,73 @@ describe("built-in Chat", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["Enter", "click", "C"])(
+    "opens Chat safely with %s when config.toml is invalid",
+    (key) =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        yield* world.dispatch("thread.create", { project: "alpha", name: "reader" });
+        yield* world.drain();
+        const path = NodePath.join(world.configDir, "config.toml");
+        const visits: string[] = [];
+        const tui = yield* renderTui(world, {
+          chat: {
+            ...chatFrom(world),
+            lifecycle: {
+              enter: () => {
+                visits.push("enter");
+                return () => visits.push("leave");
+              },
+              drain: async () => {},
+            },
+          },
+        });
+        yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
+        // The Fleet keeps serving its last good settings across an invalid edit.
+        NodeFS.writeFileSync(
+          path,
+          'wake_budget = 0\n[tui]\nopen = "attach"\nclick = "peek"\nchat_enter = "skip"\nchat_leave = "skip"\n',
+        );
+        yield* key === "click"
+          ? tui.click(tui.rowOf("reader"))
+          : tui.press(key === "Enter" ? KEYS.enter : key);
+        yield* tui.renders("the config warning", () => tui.text().includes("config.toml"));
+        expect(tui.text()).toContain("‹ Fleet");
+        expect(tui.text()).toContain("using defaults");
+        yield* tui.press("Unsent");
+        yield* tui.renders("the draft", () => tui.text().includes("Unsent"));
+        yield* tui.press("\u001b");
+        yield* tui.renders("the original list", () => !!tui.row("reader"));
+        expect(visits).toEqual([]);
+        expect(tui.attaches).toEqual([]);
+        expect(tui.rex.peeks).toEqual([]);
+
+        // A broken lifecycle entry also invalidates the pair.
+        NodeFS.writeFileSync(path, '[tui]\nchat_enter = []\nchat_leave = "skip"\n');
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the draft and warning",
+          () => tui.text().includes("Unsent") && tui.text().includes("config.toml"),
+        );
+        yield* tui.press("\u001b");
+        yield* tui.renders("back to the list", () => !!tui.row("reader"));
+        expect(visits).toEqual([]);
+
+        NodeFS.writeFileSync(path, '[tui]\nchat_enter = "on"\nchat_leave = "off"\n');
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the draft without a warning",
+          () => tui.text().includes("Unsent") && !tui.text().includes("config.toml"),
+        );
+        yield* tui.press("\u001b");
+        yield* waitOutsideDaemon(
+          "Chat runs the corrected pair of commands",
+          () => visits.length === 2,
+        );
+        expect(visits).toEqual(["enter", "leave"]);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps the entire tool name readable on a narrow approval", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({
