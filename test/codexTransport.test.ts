@@ -86,6 +86,7 @@ describe("the Codex driver's transport", () => {
           type: "turn-ended",
           outcome: "completed",
           finalText: "echo: hello",
+          finalItemId: "a-turn-1",
           promptRefs: [prompted.ref],
         });
 
