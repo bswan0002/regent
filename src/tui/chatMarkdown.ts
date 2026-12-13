@@ -1,6 +1,7 @@
 /**
  * Like t3code's ChatMarkdown and markdownStreamBlocks, keep code literal through an open
- * fence. Work one line at a time, so an unfinished reply needn't form a valid document.
+ * fence. Work block by block over source lines, so an unfinished reply needn't form a valid
+ * document and every row keeps an anchor in its source.
  */
 import { cells, type Line, type Seg, seg } from "./line.ts";
 
@@ -24,43 +25,140 @@ export interface MarkdownRow {
   readonly tabs?: ReadonlySet<number>;
 }
 
+/** Read whole before any delimiter, so a marker in code or a URL stays literal. */
 const markup = new RegExp(
   [
-    /\\[\\`*_[\]|]/.source,
-    /(?<ticks>`{1,3})(?<code>[^`]+)\k<ticks>/.source,
-    /\[(?<label>[^[\]]+)\]\((?<href>https?:\/\/[^\s()<>]+)\)|<(?<auto>https?:\/\/[^\s<>]+)>/.source,
-    /\*\*(?!\s)(?<strong>[^*]+?)(?<!\s)\*\*|(?<!\w)__(?!\s)(?<heavy>[^_]+?)(?<!\s)__(?!\w)/.source,
-    /(?<![\w*])\*(?!\s)(?<em>[^*]+?)(?<!\s)\*(?![\w*])|(?<!\w)_(?!\s)(?<italic>[^_]+?)(?<!\s)_(?!\w)/
+    /\\(?<escaped>[!-/:-@[-`{-~])/.source,
+    /(?<!`)(?<ticks>`+)(?!`)(?<code>[^]*?[^`])\k<ticks>(?!`)/.source,
+    /\[(?<label>(?:[^[\]`]|`[^`]*`)+)\]\((?<href>[^\s()<>]+)\)|<(?<auto>https?:\/\/[^\s<>]+)>/
       .source,
+    /(?<url>https?:\/\/[^\s<>*`]+)/.source,
+    /(?<run>\*+|_+)/.source,
   ].join("|"),
   "g",
 );
 
-const inline = (text: string, nested = true): Line => {
-  const parts: Seg[] = [];
+interface Piece {
+  seg: Seg;
+  /** The change in nesting from this piece on. */
+  bold: number;
+  italic: number;
+}
+
+const linked = (label: Line, href: string, source: string): Line => {
+  if (!/^https?:\/\//.test(href)) {
+    // A terminal cannot open a relative path. Say where it points.
+    if (!/[./#]/.test(href)) return [seg(source)];
+    const shown = label.map((part) => part.text).join("");
+    return shown === href ? label : [...label, seg(" (" + href + ")")];
+  }
+  const url = href.length <= 2048 && !href.includes("\\") ? URL.parse(href) : null;
+  return url && !url.username && !url.password && url.href.length <= 2048
+    ? label.map((part) => ({
+        ...part,
+        link: url.href,
+        underline: true,
+        role: "accent" as const,
+      }))
+    : [seg(source)];
+};
+
+/**
+ * CommonMark's delimiter stack, with one stack per marker so an unmatched run costs nothing.
+ * Stricter about a slash or a word beside a marker, which in a review is a glob, a path or a sum.
+ */
+const inline = (text: string): Line => {
+  const pieces: Piece[] = [];
+  const add = (part: Seg) => pieces.push({ seg: part, bold: 0, italic: 0 });
+  const open = new Map<string, number[]>();
+  const nearest = (marker: string) => open.get(marker)?.at(-1) ?? -1;
   let from = 0;
   for (const match of text.matchAll(markup)) {
-    const { code, label, href, auto, strong, heavy, em, italic } = match.groups!;
-    const target = href ?? auto;
-    const span = strong ?? heavy ?? em ?? italic;
-    if (from < match.index) parts.push(seg(text.slice(from, match.index)));
-    if (code !== undefined) parts.push(seg(code, "info"));
-    else if (target !== undefined) {
-      const url = target.length <= 2048 && !target.includes("\\") ? URL.parse(target) : null;
-      parts.push(
-        url && !url.username && !url.password && url.href.length <= 2048
-          ? { text: label ?? target, link: url.href, underline: true, role: "accent" }
-          : seg(match[0]),
-      );
-    } else if (span !== undefined) {
-      const style = strong || heavy ? { bold: true } : { italic: true };
-      for (const part of nested && /[`*_[<]/.test(span) ? inline(span, false) : [seg(span)])
-        parts.push({ ...part, ...style });
-    } else parts.push(seg(match[0].slice(1)));
-    from = match.index + match[0].length;
+    const { escaped, code, label, href, auto, url, run } = match.groups!;
+    const source = match[0];
+    if (from < match.index) add(seg(text.slice(from, match.index)));
+    from = match.index + source.length;
+    if (code !== undefined) {
+      const padded = code.startsWith(" ") && code.endsWith(" ") && code.trim();
+      add(seg(padded ? code.slice(1, -1) : code, "info"));
+    } else if (href !== undefined)
+      for (const part of linked(inline(label!), href, source)) add(part);
+    else if (auto !== undefined) for (const part of linked([seg(auto)], auto, source)) add(part);
+    else if (run === undefined) add(seg(escaped ?? url!));
+    else {
+      const before = text[match.index - 1] ?? " ";
+      const after = text[from] ?? " ";
+      const glob = before === "/" && (after === "/" || run === "*");
+      const word = run[0] === "_" || run === "*";
+      const usable = run.length <= 3 && !glob;
+      const opens = usable && /\S/.test(after) && !(word && /[\w/]/.test(before));
+      const closes =
+        usable &&
+        /\S/.test(before) &&
+        !(word && /^(?:[\w/]|\.\w)/.test(text.slice(from, from + 2)));
+      const markers = run.length === 3 ? [run.slice(1), run.slice(2)] : [run];
+      if (closes) markers.sort((a, b) => nearest(b) - nearest(a));
+      for (const marker of markers) {
+        const start = closes ? nearest(marker) : -1;
+        add(seg(marker));
+        const end = pieces.length - 1;
+        // Two globs, as in "**/a.ts and src/**", not a span between slashes.
+        const globs = before === "/" && pieces[start + 1]!.seg.text.startsWith("/");
+        if (start >= 0 && !globs) {
+          const style = marker.length === 2 ? "bold" : "italic";
+          pieces[start]!.seg = pieces[end]!.seg = seg("");
+          pieces[start]![style]++;
+          pieces[end]![style]--;
+          // A marker left open inside the span belongs to the text.
+          for (const marks of open.values()) while ((marks.at(-1) ?? -1) >= start) marks.pop();
+        } else if (opens) {
+          const marks = open.get(marker);
+          if (marks) marks.push(end);
+          else open.set(marker, [end]);
+        }
+      }
+    }
   }
-  if (from < text.length) parts.push(seg(text.slice(from)));
+  if (from < text.length) add(seg(text.slice(from)));
+  const parts: Seg[] = [];
+  let plain = "";
+  let bold = 0;
+  let italic = 0;
+  const flush = () => {
+    if (plain)
+      parts.push({
+        text: plain,
+        ...(bold ? { bold: true } : {}),
+        ...(italic ? { italic: true } : {}),
+      });
+    plain = "";
+  };
+  for (const piece of pieces) {
+    if (piece.bold || piece.italic) flush();
+    bold += piece.bold;
+    italic += piece.italic;
+    if (piece.seg.role || piece.seg.link) {
+      flush();
+      parts.push({
+        ...piece.seg,
+        ...(bold ? { bold: true } : {}),
+        ...(italic ? { italic: true } : {}),
+      });
+    } else plain += piece.seg.text;
+  }
+  flush();
   return parts;
+};
+
+/** A span may cross the author's own line breaks, which stay. */
+const inlineLines = (text: string): Seg[][] => {
+  const lines: Seg[][] = [[]];
+  for (const part of inline(text))
+    for (const [i, piece] of part.text.split("\n").entries()) {
+      if (i) lines.push([]);
+      if (piece) lines.at(-1)!.push({ ...part, text: piece });
+    }
+  return lines;
 };
 
 const clusters = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -73,7 +171,7 @@ const wrap = (
   offset: number,
   options: {
     readonly marker?: string;
-    readonly kind?: "code" | "quote" | "language" | "literal";
+    readonly kind?: "code" | "language" | "literal";
     readonly tabs?: ReadonlySet<number>;
   } = {},
 ) => {
@@ -81,8 +179,12 @@ const wrap = (
   const literal = kind === "literal" || kind === "code";
   let prefix = marker ?? (kind && kind !== "literal" ? "│ " : "");
   const reserve = cells(prefix);
-  if (reserve + 2 > width) prefix = "";
-  const hanging = marker ? " ".repeat(prefix.length) : prefix;
+  if (reserve + 2 > width) {
+    // A list number is content. It can still lead the text it cannot hang.
+    if (marker?.trim()) line = [seg(marker.trimStart(), "muted"), ...line];
+    prefix = "";
+  }
+  const hanging = marker && prefix ? " ".repeat(reserve) : prefix;
   const room = width - (prefix ? reserve : 0);
   let join: string | undefined;
   const emit = (parts: Line) => {
@@ -93,7 +195,7 @@ const wrap = (
       ...(tabs ? { tabs } : {}),
       ...(kind === "language"
         ? { decoration: "language" }
-        : prefix && prefix === hanging
+        : prefix && (!marker || join !== undefined)
           ? { decoration: "gutter" }
           : {}),
     });
@@ -190,128 +292,351 @@ const wrap = (
   if (current.length) end();
 };
 
-const columns = (source: string) =>
-  source
-    .trim()
-    .replace(/^\||(?<!\\)\|$/g, "")
-    .split(/(?<!\\)\|/)
-    .map((field) => field.trim());
+interface Source {
+  readonly text: string;
+  readonly at: number;
+  readonly tabs?: ReadonlySet<number>;
+}
 
-/** A narrow table wraps each row. Padding wider tables can't shift the anchors that follow. */
-const table = (
-  lines: readonly string[],
-  start: number,
-  width: number,
-  rows: MarkdownRow[],
-  offset: number,
-) => {
-  const rule = lines[start + 1];
-  if (!rule?.includes("|")) return;
-  const fields = columns(rule);
-  if (fields.length < 2 || fields.length > 16 || !fields.every((field) => /^:?-+:?$/.test(field)))
-    return;
-  const sizes = fields.map(() => 0);
-  const body: Line[][] = [];
-  let i = start;
-  while (i < lines.length && lines[i]!.includes("|")) {
-    const values = columns(lines[i]!);
-    if (values.length !== sizes.length) break;
-    const row = values.map((field) => inline(field));
-    row.forEach((parts, col) => {
-      sizes[col] = Math.max(sizes[col]!, cells(parts));
-    });
-    body.push(row);
-    i += i === start ? 2 : 1;
-  }
-  if (!body.length) return;
-  const align = sizes.reduce((n, x) => n + x + 3, -3) <= width;
-  for (const [index, row] of body.entries()) {
-    const line: Seg[] = [];
-    let length = 0;
-    row.forEach((parts, col) => {
-      if (col > 0) {
-        line.push(seg(" │ ", "muted"));
-        length += 3;
-      }
-      for (const part of parts) {
-        line.push(index === 0 ? { ...part, bold: true } : part);
-        length += part.text.length;
-      }
-      if (align && col < sizes.length - 1) line.push(seg(" ".repeat(sizes[col]! - cells(parts))));
-    });
-    wrap(rows, line, width, offset);
-    offset += length + 1;
-  }
-  return { next: i, offset };
+const FENCE = /^( *)(`{3,}|~{3,})(.*)$/;
+const RULE = /^ {0,3}([-*_])(?: *\1){2,} *$/;
+const HEADING = /^ {0,3}#{1,6} +(.+)$/;
+const QUOTE = /^ {0,3}> ?/;
+const BULLET = /^( *)([-+*]|\d{1,9}[.)]) +(.+)$/;
+
+const fenceOf = (text: string) => {
+  const match = FENCE.exec(text);
+  return match && !(match[2]![0] === "`" && match[3]!.includes("`")) ? match : undefined;
 };
 
-/** A UTF-16 anchor per source line, plus its offset in the unwrapped display. Tables use their compact form. */
+const unwrapped = (source: string) => source.trim().replace(/^\||(?<!\\)\|$/g, "");
+const field = (text: string) => text.trim().replaceAll("\\|", "|");
+const columns = (source: string) =>
+  unwrapped(source)
+    .split(/(?<!\\)\|/)
+    .map(field);
+
+/**
+ * GFM splits code at an unescaped pipe and drops the extra fields. Where a row has too many, keep
+ * its code whole, then keep whatever is still left over in the last column.
+ */
+const fieldsOf = (source: string, count: number) => {
+  const fields = columns(source);
+  if (fields.length <= count) return fields;
+  const text = unwrapped(source);
+  const whole: string[] = [];
+  let from = 0;
+  for (const match of text.matchAll(/(`+)[^`]*\1|\\.|\|/g)) {
+    if (match[0] !== "|" || whole.length === count - 1) continue;
+    whole.push(field(text.slice(from, match.index)));
+    from = match.index + 1;
+  }
+  whole.push(field(text.slice(from)));
+  return whole;
+};
+
+const tableAt = (lines: readonly Source[], at: number) => {
+  const rule = lines[at + 1]?.text;
+  if (!rule?.includes("|") || !lines[at]!.text.includes("|")) return;
+  const fields = columns(rule);
+  if (!fields.every((field) => /^:?-+:?$/.test(field))) return;
+  const header = columns(lines[at]!.text);
+  return header.length === fields.length ? header : undefined;
+};
+
+const startsBlock = (lines: readonly Source[], at: number) => {
+  const { text } = lines[at]!;
+  return (
+    !text.trim() ||
+    [RULE, HEADING, QUOTE, BULLET].some((pattern) => pattern.test(text)) ||
+    !!fenceOf(text) ||
+    !!tableAt(lines, at)
+  );
+};
+
+/** A body row may have fewer cells than the header. Never pad it before a layout is chosen. */
+interface TableRow {
+  readonly source: Source;
+  readonly cells: readonly Line[];
+}
+
+const longestWord = (line: Line, limit: number) => {
+  let size = 1;
+  for (const word of line
+    .map((part) => part.text)
+    .join("")
+    .split(/ +/)) {
+    size = Math.max(size, word.length > 4 * limit ? limit : cells(word));
+    if (size >= limit) return limit;
+  }
+  return size;
+};
+
+/**
+ * Column widths, or nothing where the columns can't stand side by side. Like pi-tui's Markdown
+ * table, start from each column's longest word. Then widen the narrowest first, so a long finding
+ * never breaks a short name.
+ */
+const columnWidths = (rows: readonly TableRow[], width: number) => {
+  const count = rows[0]!.cells.length;
+  const inside = width - 3 * count - 1;
+  if (inside < count) return;
+  const natural = Array.from({ length: count }, () => 1);
+  const words = Array.from({ length: count }, () => 1);
+  for (const row of rows)
+    row.cells.forEach((cell, col) => {
+      natural[col] = Math.max(natural[col]!, cells(cell));
+      words[col] = Math.max(words[col]!, longestWord(cell, 30));
+    });
+  // Keep a path whole where there is room, else break it before giving up the columns.
+  let sizes = words;
+  let room = inside - sizes.reduce((sum, size) => sum + size, 0);
+  if (room < 0) {
+    sizes = words.map((size) => Math.min(size, 16));
+    room = inside - sizes.reduce((sum, size) => sum + size, 0);
+  }
+  if (room < 0) return;
+  for (; room > 0; room--) {
+    let next = -1;
+    for (let col = 0; col < count; col++)
+      if (sizes[col]! < natural[col]! && (next < 0 || sizes[col]! < sizes[next]!)) next = col;
+    if (next < 0) break;
+    sizes[next]!++;
+  }
+  return sizes;
+};
+
+/** Spread the rows drawn for one source line over it. A resize returns to the same place in it. */
+const spread = (rows: MarkdownRow[], drawn: readonly MarkdownRow[], { at, text }: Source) =>
+  drawn.forEach((row, i) =>
+    rows.push({ ...row, offset: at + ((text.length + 1) * i) / drawn.length }),
+  );
+
+const bordered = (
+  rows: MarkdownRow[],
+  body: readonly TableRow[],
+  rule: Source,
+  sizes: readonly number[],
+) => {
+  const border = (left: string, middle: string, right: string): MarkdownRow => ({
+    offset: 0,
+    line: [seg(left + sizes.map((size) => "─".repeat(size + 2)).join(middle) + right, "muted")],
+  });
+  const drawn = body.map((row) => {
+    const wrapped = sizes.map((size, col) => {
+      const lines: MarkdownRow[] = [];
+      wrap(lines, row.cells[col] ?? [], size, 0);
+      return lines.map(({ line }) => line);
+    });
+    const height = Math.max(...wrapped.map((lines) => lines.length));
+    return Array.from({ length: height }, (_, i): MarkdownRow => {
+      const line: Seg[] = [];
+      wrapped.forEach((lines, col) => {
+        const part = lines[i] ?? [];
+        line.push(seg(col ? " │ " : "│ ", "muted"), ...part);
+        line.push(seg(" ".repeat(sizes[col]! - cells(part))));
+      });
+      line.push(seg(" │", "muted"));
+      return { line, offset: 0 };
+    });
+  });
+  // One line per row reads well without a rule between them.
+  const tall = drawn.slice(1).some((lines) => lines.length > 1);
+  const divider = border("├", "┼", "┤");
+  const bottom = border("└", "┴", "┘");
+  const last = body.length - 1;
+  body.forEach(({ source }, i) => {
+    if (i === 0) {
+      spread(rows, [border("┌", "┬", "┐"), ...drawn[0]!], source);
+      spread(rows, last ? [divider] : [divider, bottom], rule);
+    } else spread(rows, [...drawn[i]!, ...(i === last ? [bottom] : tall ? [divider] : [])], source);
+  });
+};
+
+const labelled = (rows: MarkdownRow[], [header, ...body]: readonly TableRow[], width: number) => {
+  if (!body.length) {
+    const line = header!.cells.flatMap((cell, col) =>
+      col ? [seg(" │ ", "muted"), ...cell] : cell,
+    );
+    const drawn: MarkdownRow[] = [];
+    wrap(drawn, line, width, 0);
+    return spread(rows, drawn, header!.source);
+  }
+  body.forEach((row, i) => {
+    const drawn: MarkdownRow[] = [];
+    row.cells.forEach((cell, col) => {
+      const label = header!.cells[col]!;
+      const line = label.length
+        ? [...label, seg(cell.length ? ": " : ":", "muted"), ...cell]
+        : cell;
+      wrap(drawn, line, width, 0);
+    });
+    if (i < body.length - 1) drawn.push({ line: [], offset: 0 });
+    spread(rows, drawn, row.source);
+  });
+};
+
+const MAX_LABELS = 65_536;
+
+/** Returns the line after the table. One whose labels would dwarf it stays as its source text. */
+const table = (lines: readonly Source[], start: number, width: number, rows: MarkdownRow[]) => {
+  const header = tableAt(lines, start);
+  if (!header) return;
+  const body: TableRow[] = [
+    {
+      source: lines[start]!,
+      cells: header.map((text) => inline(text).map((part) => ({ ...part, bold: true }))),
+    },
+  ];
+  let labels = 0;
+  let end = start + 2;
+  for (; end < lines.length && lines[end]!.text.includes("|") && !startsBlock(lines, end); end++) {
+    const source = lines[end]!;
+    const fields = fieldsOf(source.text, header.length);
+    for (const col of fields.keys()) labels += header[col]!.length + 2;
+    body.push({ source, cells: fields.map(inline) });
+  }
+  const sizes = columnWidths(body, width);
+  if (sizes) bordered(rows, body, lines[start + 1]!, sizes);
+  else if (labels > MAX_LABELS) return;
+  else labelled(rows, body, width);
+  return end;
+};
+
+const GUTTER = "│ ";
+
+const layout = (lines: readonly Source[], width: number, depth = 0): readonly MarkdownRow[] => {
+  const rows: MarkdownRow[] = [];
+  let fence: { readonly marker: string; readonly indent: number } | undefined;
+  for (let i = 0; i < lines.length; i++) {
+    const { text, at, tabs } = lines[i]!;
+    const boundary = fenceOf(text);
+    if (fence) {
+      if (
+        boundary?.[2]!.startsWith(fence.marker) &&
+        !boundary[3]!.trim() &&
+        boundary[1]!.length <= fence.indent + 3
+      )
+        fence = undefined;
+      else {
+        // A fence in a list is indented with it. The code starts where the fence does.
+        const cut = Math.min(fence.indent, text.length - text.trimStart().length);
+        wrap(rows, [seg(text.slice(cut))], width, at + cut, {
+          kind: "code",
+          ...(tabs ? { tabs } : {}),
+        });
+      }
+      continue;
+    }
+    // Markdown paragraphs can share a single blank row.
+    if (text === "" && lines[i - 1]?.text === "") continue;
+    if (boundary) {
+      fence = { marker: boundary[2]!, indent: boundary[1]!.length };
+      const language = boundary[3]!.trim();
+      if (language) wrap(rows, [seg(language, "muted")], width, at, { kind: "language" });
+      continue;
+    }
+    const next = table(lines, i, width, rows);
+    if (next !== undefined) {
+      i = next - 1;
+      continue;
+    }
+    if (RULE.test(text)) {
+      rows.push({ line: [seg("─".repeat(Math.min(width, 80)), "muted")], offset: at });
+      continue;
+    }
+    const heading = HEADING.exec(text)?.[1]!
+      .trimEnd()
+      .replace(/(?<! ) +#+$/, "");
+    if (heading) {
+      wrap(
+        rows,
+        inline(heading).map((part) => ({ ...part, bold: true })),
+        width,
+        at,
+      );
+      continue;
+    }
+    if (depth < 4 && QUOTE.test(text)) {
+      const inside: Source[] = [];
+      for (; i < lines.length; i++) {
+        const line = lines[i]!;
+        const mark = QUOTE.exec(line.text)?.[0].length;
+        if (mark === undefined) break;
+        inside.push({ ...line, text: line.text.slice(mark), at: line.at + mark });
+      }
+      i--;
+      const roomy = width >= cells(GUTTER) + 2;
+      for (const row of layout(inside, roomy ? width - cells(GUTTER) : width, depth + 1)) {
+        if (!roomy) rows.push(row);
+        else if (row.decoration === "gutter")
+          rows.push({
+            ...row,
+            line: [seg(GUTTER + row.line[0]!.text, "muted"), ...row.line.slice(1)],
+          });
+        else rows.push({ decoration: "gutter", ...row, line: [seg(GUTTER, "muted"), ...row.line] });
+      }
+      continue;
+    }
+    const bullet = BULLET.exec(text);
+    const marker = bullet && bullet[1]! + (bullet[2]!.length === 1 ? "•" : bullet[2]!) + " ";
+    const nested = bullet && fenceOf(bullet[3]!);
+    if (nested) {
+      const indent = text.length - bullet[3]!.length;
+      wrap(rows, [], width, at, { marker: marker! });
+      fence = { marker: nested[2]!, indent };
+      const language = nested[3]!.trim();
+      if (language)
+        wrap(rows, [seg(language, "muted")], width, at + indent + nested[2]!.length, {
+          kind: "language",
+        });
+      continue;
+    }
+    const block = [bullet ? bullet[3]! : text];
+    const first = i;
+    while (text.trim() && i + 1 < lines.length && !startsBlock(lines, i + 1))
+      block.push(lines[++i]!.text);
+    for (const [n, line] of inlineLines(block.join("\n")).entries()) {
+      const offset = lines[first + n]!.at;
+      if (marker && n === 0) {
+        wrap(rows, line, width, offset, { marker });
+        continue;
+      }
+      const [start, ...rest] = line;
+      const indent = start && !start.role ? start.text.length - start.text.trimStart().length : 0;
+      if (indent && 2 * indent < width)
+        wrap(rows, [{ ...start!, text: start!.text.slice(indent) }, ...rest], width, offset, {
+          marker: " ".repeat(indent),
+        });
+      else wrap(rows, line, width, offset);
+    }
+  }
+  return rows;
+};
+
+/** A UTF-16 anchor per row: its source line, plus an offset into what that line displays. */
 export const chatMarkdown = (
   text: string,
   width: number,
   plain: boolean | "literal" = false,
 ): readonly MarkdownRow[] => {
-  const rows: MarkdownRow[] = [];
-  if (width < 1) return rows;
+  if (width < 1) return [];
   const clean = safeChatText(text);
-  const original = !plain && clean.includes("\t") ? clean.split("\n") : undefined;
-  const lines = clean.replaceAll("\t", "    ").split("\n");
-  let offset = 0;
-  let fence: string | undefined;
-  for (let i = 0; i < lines.length; i++) {
-    const source = lines[i]!;
-    const start = offset;
-    offset += source.length + 1;
-    if (plain) {
-      wrap(rows, [seg(source)], width, start, plain === "literal" ? { kind: "literal" } : {});
-      continue;
+  const lines: Source[] = [];
+  let at = 0;
+  for (const raw of clean.split("\n")) {
+    const source = raw.replaceAll("\t", "    ");
+    let tabs: Set<number> | undefined;
+    if (raw !== source) {
+      tabs = new Set();
+      for (const tab of raw.matchAll(/\t/g)) tabs.add(at + tab.index + 3 * tabs.size);
     }
-    const boundary = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(source);
-    if (fence !== undefined) {
-      if (boundary && boundary[1]!.startsWith(fence) && !boundary[2]!.trim()) fence = undefined;
-      else {
-        const raw = original?.[i];
-        let tabs: Set<number> | undefined;
-        if (raw && raw !== source) {
-          tabs = new Set();
-          for (const tab of raw.matchAll(/\t/g)) tabs.add(start + tab.index + 3 * tabs.size);
-        }
-        wrap(rows, [seg(source)], width, start, { kind: "code", ...(tabs ? { tabs } : {}) });
-      }
-      continue;
-    }
-    // Markdown paragraphs can share a single blank row. Advance the source
-    // offset for every newline, including ones with no corresponding row.
-    if (source === "" && lines[i - 1] === "") continue;
-    if (boundary && !(boundary[1]![0] === "`" && boundary[2]!.includes("`"))) {
-      fence = boundary[1];
-      const language = boundary[2]!.trim();
-      if (language) wrap(rows, [seg(language, "muted")], width, start, { kind: "language" });
-      continue;
-    }
-    if (source.includes("|")) {
-      const block = table(lines, i, width, rows, start);
-      if (block) {
-        offset = block.offset;
-        i = block.next - 1;
-        continue;
-      }
-    }
-    const heading = /^ {0,3}#{1,6} +(.+)$/.exec(source);
-    const bullet = /^( *)([-+*]|\d{1,9}[.)]) +(.+)$/.exec(source);
-    const quote = /^ {0,3}> ?(.*)$/.exec(source);
-    if (heading)
-      wrap(
-        rows,
-        inline(heading[1]!).map((part) => ({ ...part, bold: true })),
-        width,
-        start,
-      );
-    else if (bullet) {
-      const marker = bullet[1]! + (bullet[2]!.length === 1 ? "•" : bullet[2]!) + " ";
-      wrap(rows, inline(bullet[3]!), width, start, { marker });
-    } else if (quote) wrap(rows, inline(quote[1]!), width, start, { kind: "quote" });
-    else wrap(rows, inline(source), width, start);
+    lines.push({ text: source, at, ...(tabs ? { tabs } : {}) });
+    at += source.length + 1;
   }
+  if (!plain) return layout(lines, width);
+  const rows: MarkdownRow[] = [];
+  for (const line of lines)
+    wrap(rows, [seg(line.text)], width, line.at, plain === "literal" ? { kind: "literal" } : {});
   return rows;
 };

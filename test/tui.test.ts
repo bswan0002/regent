@@ -2574,6 +2574,29 @@ describe("built-in Chat", () => {
       }).pipe(Effect.scoped),
     );
 
+    it.effect("names the Question in the composer while it is scrolled out of sight", () =>
+      Effect.gen(function* () {
+        const { world, link } = yield* waiting();
+        const body = Array.from({ length: 40 }, (_, i) => "Step " + (i + 1)).join("\n\n");
+        yield* link.send({ to: "human", body });
+        yield* link.ask({ question: "**Coffee** or tea?" });
+        yield* world.drain();
+        const tui = yield* open(world, { columns: 80 });
+        yield* tui.renders("two items", () => tui.footer().includes("i inbox 2"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders(
+          "the Question under the history",
+          () => tui.text().includes("Step 40") && tui.text().includes("Coffee or tea?"),
+        );
+        yield* tui.press("\u001b[5~");
+        yield* tui.press("\u001b[5~");
+        yield* tui.renders("earlier steps and the Question's text", () =>
+          tui.lines().some((line) => line.includes("Tab for message · Coffee or tea?")),
+        );
+        expect(tui.text()).not.toContain("Step 40");
+      }).pipe(Effect.scoped),
+    );
+
     it.effect("drops text typed after a Tab that Chat was not open to see", () =>
       Effect.gen(function* () {
         const { world } = yield* waiting("Coffee or tea?");

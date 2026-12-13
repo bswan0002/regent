@@ -229,7 +229,7 @@ export const Chat = ({
         "reply:" + quote.id,
         "From Inbox · earlier Message",
         text,
-        true,
+        false,
         quote.readAt === null ? quote.id : undefined,
       );
       add.push({ id: "gap", at: 0, offset: 0, line: ruleLine(width, "Recent history") });
@@ -244,7 +244,7 @@ export const Chat = ({
         shown.key,
         longTool ? "Approval" : title,
         longTool ? "Tool  " + JSON.stringify(target.tool) + "\n" + target.body : target.body,
-        approval ? "literal" : true,
+        approval ? "literal" : false,
       );
     }
     if (!above.length && !add.length && !threadLines.length)
@@ -590,7 +590,13 @@ export const Chat = ({
   // Scrolled back, the composer still says which Question it is about.
   const excerpt =
     shown?.what === "question" && !visible.some((line) => line.id === shown.key)
-      ? " · " + oneLine(target.body)
+      ? " · " +
+        oneLine(
+          lines
+            .filter((row) => row.id === shown.key && row.offset >= 0)
+            .map((row) => row.line.map((part) => part.text).join(""))
+            .join(" "),
+        )
       : "";
   const context = target.stale
     ? showEditor && draft.text

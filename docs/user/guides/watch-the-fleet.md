@@ -60,6 +60,8 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | n, or N     | Select the next or previous Thread that needs you, opening the folds it's behind         |
 | i, or Tab   | Switch to the Inbox tab. On a Thread that needs you, select its oldest item              |
 | g, or G     | Select the first or last row                                                             |
+| PgUp, PgDn  | Scroll the tree a page, without moving the selection                                     |
+| Home, End   | Scroll to the top or bottom, without moving the selection                                |
 | s           | Settle the selected Thread and select the next one in play                               |
 | u           | Unsettle the selected Thread                                                             |
 | c           | Cancel the selected Thread's oldest wait, as `regent cancel <wait-id>` does              |
@@ -75,6 +77,8 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | ?           | Show every key and what each mark means. Press ? or Esc to close it                      |
 | q, or Esc   | Quit. Esc closes help first. Use q to quit right after returning from chat               |
 
+When the tree is longer than the pane, a `┃` at its right edge shows how far down you are. The wheel or a trackpad scrolls it a few rows at a time. You can scroll the selected row out of sight: ↑ ↓ still move from it and bring it back. Enter, or any other key that acts on the selected row, only brings it back the first time, so you never act on a row you can't see.
+
 Click a Thread to open it, a project or settled line to fold it, or `Fleet` or `Inbox` to switch views. Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Peek, Settle or Unsettle, Refresh pull requests or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
 
 ## 3. Open a Thread
@@ -84,6 +88,8 @@ Click a Thread to open it, a project or settled line to fold it, or `Fleet` or `
 Click a Thread or press Enter. You can do the same on an Inbox item that names a Thread. Chat fills this pane. Esc returns to your place. If the key list is open, Esc closes it first. If the item has gone, the selection moves to a nearby one. [Configure Enter and clicks](../reference/config.md#tui) separately, or press `C` for chat regardless of your settings.
 
 You'll see recent [Messages](../reference/glossary.md#message) and replies, plus what the current harness session has saved. Reading leaves the Thread in its current mode. A running agent can stream text and tool updates. With a separate native TUI, new text may appear only after the harness saves it. Chat flags missing or shortened history. Older sessions show Regent history only.
+
+What agents write is formatted, whether it's a live reply, saved history or a report from another Thread. Tables wrap inside their columns. In a narrow pane, each row becomes a list of labelled values. Your own prompts, code and command output stay as written.
 
 | Key                 | In chat                                                         |
 | ------------------- | --------------------------------------------------------------- |

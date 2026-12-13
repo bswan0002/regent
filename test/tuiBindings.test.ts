@@ -83,6 +83,8 @@ const press = (
   const actions: FleetActions = {
     quit: record("quit"),
     move: record("move"),
+    scroll: record("scroll"),
+    showSelection: record("showSelection"),
     toggleArchived: record("toggleArchived"),
     toggleScope: record("toggleScope"),
     select: record("select"),
@@ -307,11 +309,45 @@ describe("the binding table", () => {
     expect(press("q", row, "fleet", LOST)).toEqual(["quit"]);
   });
 
+  it("scrolls the Fleet's tree with the page keys, and no other view (#868)", () => {
+    expect(keyOf("", ink({ pageUp: true }))).toBe("pageup");
+    expect(keyOf("", ink({ pageDown: true }))).toBe("pagedown");
+    expect(keyOf("", ink({ home: true }))).toBe("home");
+    expect(keyOf("", ink({ end: true }))).toBe("end");
+    for (const key of ["pageup", "pagedown", "home", "end"]) {
+      expect(press(key, threadRow())).toEqual([`scroll ${key}`]);
+      expect(press(key, threadRow(), "fleet", LOST)).toEqual([`scroll ${key}`]);
+      for (const view of ["inbox", "help", "menu", "compose", "confirm"] as const)
+        expect(press(key, threadRow(), view)).toEqual([]);
+    }
+  });
+
+  it("only shows a selection out of sight, on every key that would act on it (#868)", () => {
+    const away = { ...CALM, outOfSight: true };
+    const rows = [
+      threadRow({
+        thread: { ...thread("worker"), waits: [{ id: "w" }] } as unknown as FleetThread,
+      }),
+      settledRow(),
+    ];
+    const acts =
+      /^(open|native|chat|peek|settle|unsettle|cancelWait|openMenu|askArchive|fold|select )/;
+    for (const row of rows) {
+      const keys = new Set(BINDINGS.flatMap((binding) => binding.keys));
+      const acting = [...keys].filter((key) => press(key, row).some((call) => acts.test(call)));
+      expect(acting.length).toBeGreaterThan(3);
+      for (const key of acting) expect(press(key, row, "fleet", away)).toEqual(["showSelection"]);
+      expect(hints(row, false, away)).toMatch(/^⏎ show selection \(show\) {2}p /);
+    }
+    expect(press("j", rows[0], "fleet", away)).toEqual(["move 1"]);
+  });
+
   it("gives each binding the spec's priority", () => {
     const priorities = BINDINGS.map(
       (binding) => `${String(binding.view)} ${binding.hint}: ${binding.priority}`,
     );
     expect(priorities).toEqual([
+      "fleet ⏎: 0",
       "fleet ⏎: 0",
       "fleet ⏎: 0",
       "fleet i: 0",
@@ -335,6 +371,8 @@ describe("the binding table", () => {
       "fleet ←→: 4",
       "fleet n: 1",
       "fleet,inbox g: undefined",
+      "fleet PgDn: undefined",
+      "fleet End: undefined",
       "fleet p: 5",
       "fleet a: 6",
       "fleet R: 7",
@@ -453,7 +491,7 @@ describe("the help's entries", () => {
         ].join(": "),
       ),
     ).toEqual([
-      "Move: ↑↓ jk: ←→ hl: n  N: g  G",
+      "Move: ↑↓ jk: ←→ hl: n  N: g  G: Pg↑↓: Home",
       "Act on the selected Thread: ⏎: o: C: v: s: u: c: m: X",
       "Menu: ↑↓ jk: ⏎: → ←: Esc",
       "View: p: a: R: r: ?: q Esc",

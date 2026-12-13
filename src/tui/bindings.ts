@@ -24,6 +24,10 @@ export type KeyName =
   | "right"
   | "space"
   | "tab"
+  | "pageup"
+  | "pagedown"
+  | "home"
+  | "end"
   | "ctrl+c"
   | (string & {});
 
@@ -52,6 +56,10 @@ export const keyOf = (input: string, key: Key): KeyName | undefined => {
   if (key.downArrow) return "down";
   if (key.leftArrow) return "left";
   if (key.rightArrow) return "right";
+  if (key.pageUp) return "pageup";
+  if (key.pageDown) return "pagedown";
+  if (key.home) return "home";
+  if (key.end) return "end";
   if (input === " ") return "space";
   return [...input].length === 1 ? input : undefined;
 };
@@ -69,11 +77,17 @@ export type FleetSelected = ThreadRow | SettledRow;
 /** The row the selection is on: the Fleet view's, or in the Inbox an item. */
 export type Selected = FleetSelected | InboxRow;
 
+/** Where a key scrolls the Fleet's tree to: a page up or down, or an end. */
+export type ScrollTo = "pageup" | "pagedown" | "home" | "end";
+
 /** What a binding can do to the app. */
 export interface FleetActions {
   readonly quit: () => void;
   /** Moves the selection by `by` selectable rows. */
   readonly move: (by: number) => void;
+  /** Scrolls the Fleet's tree and leaves the selection (#868). */
+  readonly scroll: (to: ScrollTo) => void;
+  readonly showSelection: () => void;
   readonly toggleArchived: () => void;
   readonly toggleScope: () => void;
   readonly select: (key: string) => void;
@@ -146,6 +160,8 @@ export interface BindingContext {
   readonly inbox: number;
   /** The Inbox shows the Messages you have read. */
   readonly showRead: boolean;
+  /** The Fleet's tree is scrolled off the selected row (#868). */
+  readonly outOfSight?: boolean;
 }
 
 /** A label, fixed or read from the selection and the view's state. */
@@ -189,6 +205,8 @@ export interface Binding {
    * it needs the Daemon, and waits for it.
    */
   readonly whileLost?: "hint" | "run";
+  /** It acts on the selected row, so in the Fleet it runs only while that is in sight (#868). */
+  readonly onSelection?: boolean;
   readonly when: (selected: Selected | undefined, context: BindingContext) => boolean;
   readonly run: (actions: FleetActions, selected: Selected | undefined, key: KeyName) => void;
 }
@@ -258,6 +276,7 @@ const onThread = (
   },
 ): Binding => ({
   ...binding,
+  onSelection: true,
   when: isThread,
   run: (actions, selected, key) => {
     if (isThread(selected)) binding.run(actions, selected, key);
@@ -290,8 +309,22 @@ const fold = (actions: FleetActions, selected: Selected | undefined, key: KeyNam
   if (selected.children > 0) actions.foldThread(selected, !selected.collapsed);
 };
 
+/** What a key that acts on the selected row does while that is scrolled out of sight (#868). */
+const SHOW_SELECTION: Binding = {
+  keys: ["return"],
+  hint: "⏎",
+  label: "show selection",
+  short: "show",
+  priority: 0,
+  view: "fleet",
+  whileLost: "run",
+  when: (selected, { outOfSight }) => outOfSight === true && selected !== undefined,
+  run: (actions) => actions.showSelection(),
+};
+
 /** In the footer's order. Dispatch takes the first binding that matches. */
 export const BINDINGS: ReadonlyArray<Binding> = [
+  SHOW_SELECTION,
   onThread({
     keys: ["return"],
     hint: "⏎",
@@ -317,6 +350,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     priority: 0,
     view: "fleet",
     whileLost: "run",
+    onSelection: true,
     when: isSettledRow,
     run: (actions, selected) => {
       if (isSettledRow(selected)) actions.foldSettled(selected, !selected.collapsed);
@@ -351,6 +385,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     priority: 1,
     help: { group: "Act on the selected Thread", keys: "C", text: "Chat here, Esc to return" },
     view: ["fleet", "inbox"],
+    onSelection: true,
     when: (selected) => isThread(selected) || onItsThread(selected),
     shown: (_, context) => context.open !== undefined && context.open !== "chat",
     run: (actions, selected) => {
@@ -398,6 +433,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     priority: 2,
     help: { group: "Act on the selected Thread", keys: "c", text: "cancel its oldest wait" },
     view: "fleet",
+    onSelection: true,
     when: hasWait,
     run: (actions, selected) => {
       if (hasWait(selected)) actions.cancelWait(selected.thread);
@@ -421,6 +457,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     label: "archive",
     help: { group: "Act on the selected Thread", keys: "X", text: "archive, once you confirm" },
     view: "fleet",
+    onSelection: true,
     when: (selected) => isThread(selected) && isLive(selected.thread),
     run: (actions, selected) => {
       if (isThread(selected)) actions.askArchive(selected.thread);
@@ -524,6 +561,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     help: { group: "Move", keys: "←→ hl", text: "fold / unfold, or to parent" },
     view: "fleet",
     whileLost: "run",
+    onSelection: true,
     when: (selected) => selected !== undefined,
     run: fold,
   },
@@ -549,6 +587,26 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     whileLost: "run",
     when: always,
     run: (actions, _selected, key) => actions.selectEnd(key === "G" ? "last" : "first"),
+  },
+  {
+    keys: ["pageup", "pagedown"],
+    hint: "PgDn",
+    label: "scroll",
+    help: { group: "Move", keys: "Pg↑↓", text: "scroll a page, or use the wheel" },
+    view: "fleet",
+    whileLost: "run",
+    when: always,
+    run: (actions, _selected, key) => actions.scroll(key === "pageup" ? "pageup" : "pagedown"),
+  },
+  {
+    keys: ["home", "end"],
+    hint: "End",
+    label: "scroll to an end",
+    help: { group: "Move", keys: "Home", text: "scroll to top, End to bottom" },
+    view: "fleet",
+    whileLost: "run",
+    when: always,
+    run: (actions, _selected, key) => actions.scroll(key === "home" ? "home" : "end"),
   },
   {
     keys: ["p"],
@@ -845,10 +903,13 @@ export const bindingFor = (
   key: KeyName,
   selected: Selected | undefined,
   context: BindingContext,
-): Binding | undefined =>
-  BINDINGS.find(
+): Binding | undefined => {
+  const found = BINDINGS.find(
     (binding) => binding.keys.includes(key) && applies(binding, view, selected, context),
   );
+  const hidden = view === "fleet" && context.outOfSight === true && found?.onSelection === true;
+  return hidden ? SHOW_SELECTION : found;
+};
 
 /** Runs the key's binding, if one applies. */
 export const dispatch = (
@@ -880,7 +941,10 @@ export interface Hint {
 const labelOf = (label: Label, selected: Selected | undefined, context: BindingContext) =>
   typeof label === "string" ? label : label(selected, context);
 
-/** The hints a view shows for the selected row, in table order. */
+/**
+ * The hints a view shows for the selected row, in table order. A binding whose key another one
+ * takes first is not hinted.
+ */
 export const hintsFor = (
   view: View,
   selected: Selected | undefined,
@@ -889,7 +953,7 @@ export const hintsFor = (
   BINDINGS.filter(
     (binding) =>
       binding.priority !== undefined &&
-      applies(binding, view, selected, context) &&
+      bindingFor(view, binding.keys[0]!, selected, context) === binding &&
       (!context.lost || binding.whileLost === "hint") &&
       (binding.shown?.(selected, context) ?? true),
   ).map((binding) => ({

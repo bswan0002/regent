@@ -149,7 +149,8 @@ describe("the footer", () => {
 /**
  * The spec's frames, with `r` (#549), which reconnects only while the Daemon is lost, and the
  * Inbox's `a` (#547), which shows the Messages you have read, ◐ for a wait as well as a Reply (#714),
- * a pull request's states (#792), and `R` (#803), which refreshes the pull requests of every Thread in view.
+ * a pull request's states (#792), and `R` (#803), which refreshes the pull requests of every Thread in view,
+ * and the keys that scroll the Fleet's tree (#868).
  */
 const HELP_80 = `
  ╭─ Keys ────────────────────────────────────────────────────────────────────╮
@@ -158,27 +159,27 @@ const HELP_80 = `
  │ ←→ hl  fold / unfold, or to parent      ⏎      run it, as a click does    │
  │ n  N   next / previous that needs you   → ←    open / close Open in ▸     │
  │ g  G   first / last row                 Esc    close it, or click outside │
- │                                                                           │
- │ Act on the selected Thread              Inbox                             │
- │ ⏎      open Thread (Chat by default)    i Tab  fleet ⇄ inbox              │
- │ o      attach or focus native TUI       y  Y   allow / for the session    │
- │ C      Chat here, Esc to return         d      deny, with a reason        │
- │ v      peek at its live turns           r      reply, or answer           │
- │ s      settle; select the next in play  x      mark a Message read        │
- │ u      unsettle                         b      reset the Wake budget      │
- │ c      cancel its oldest wait           ⏎      open the item's Thread     │
- │ m      menu (or right-click a row)      o      attach to its native TUI   │
- │ X      archive, once you confirm        a      show read Messages         │
- │                                                                           │
- │ View                                    Legend                            │
- │ p      this project / all projects      ●  working                        │
- │ a      show archived Threads            ◐  waiting on a Reply or a wait   │
- │ R      refresh pull requests in view    ○  idle                           │
- │ r      reconnect to a lost Daemon now   ◌  cut off                        │
- │ ?      this help                        ■  needs approval                 │
- │ q Esc  quit                             ✓  settled                        │
- │                                         ◆  attached in Rex                │
- │                                         !2 items in your inbox            │
+ │ Pg↑↓   scroll a page, or use the wheel                                    │
+ │ Home   scroll to top, End to bottom     Inbox                             │
+ │                                         i Tab  fleet ⇄ inbox              │
+ │ Act on the selected Thread              y  Y   allow / for the session    │
+ │ ⏎      open Thread (Chat by default)    d      deny, with a reason        │
+ │ o      attach or focus native TUI       r      reply, or answer           │
+ │ C      Chat here, Esc to return         x      mark a Message read        │
+ │ v      peek at its live turns           b      reset the Wake budget      │
+ │ s      settle; select the next in play  ⏎      open the item's Thread     │
+ │ u      unsettle                         o      attach to its native TUI   │
+ │ c      cancel its oldest wait           a      show read Messages         │
+ │ m      menu (or right-click a row)                                        │
+ │ X      archive, once you confirm        Legend                            │
+ │                                         ●  working                        │
+ │ View                                    ◐  waiting on a Reply or a wait   │
+ │ p      this project / all projects      ○  idle                           │
+ │ a      show archived Threads            ◌  cut off                        │
+ │ R      refresh pull requests in view    ■  needs approval                 │
+ │ r      reconnect to a lost Daemon now   ✓  settled                        │
+ │ ?      this help                        ◆  attached in Rex                │
+ │ q Esc  quit                             !2 items in your inbox            │
  │                                         »  a Message to you               │
  │                                         ?  a question for you             │
  │                                           pull request open              │
@@ -195,6 +196,8 @@ const HELP_48 = `
  │ ←→ hl  fold / unfold, or to parent         │
  │ n  N   next / previous that needs you      │
  │ g  G   first / last row                    │
+ │ Pg↑↓   scroll a page, or use the wheel     │
+ │ Home   scroll to top, End to bottom        │
  │                                            │
  │ Act on the selected Thread                 │
  │ ⏎      open Thread (Chat by default)       │
