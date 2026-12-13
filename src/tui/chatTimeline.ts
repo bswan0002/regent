@@ -74,15 +74,14 @@ interface Speaker {
   readonly sent: boolean;
 }
 
-const speakerOf = (
-  { kind, author = "human" }: ConversationRow,
-  name: string,
-  human: boolean,
-): Speaker => {
-  // A native user role alone cannot distinguish a person from an agent or a hook.
-  if (kind === "user") return { label: "Prompt", role: "human", mode: "prompt", sent: true };
-  if (kind !== "message") return { label: name, role: "text", mode: "markdown", sent: false };
-  if (author === "human")
+const speakerOf = ({ kind, author }: ConversationRow, name: string, human: boolean): Speaker => {
+  // A native user role alone cannot distinguish a person from an agent or a hook. The harness's
+  // own record of a person does (#883).
+  if (kind === "user" && author !== "human")
+    return { label: "Prompt", role: "human", mode: "prompt", sent: true };
+  if (kind !== "message" && kind !== "user")
+    return { label: name, role: "text", mode: "markdown", sent: false };
+  if (author === undefined || author === "human")
     return { label: human ? "You" : "Human", role: "human", mode: "prompt", sent: true };
   // Regent quotes a command's output after a wait.
   if (author === "regent") return { label: author, role: "muted", mode: "output", sent: true };

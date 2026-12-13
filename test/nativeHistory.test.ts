@@ -314,7 +314,7 @@ describe("a native history page", () => {
       const add = (index: number, item: unknown, thread = spec.sessionRef) =>
         insert.run(thread, `message-${index}`, index, at, JSON.stringify(item));
       try {
-        add(0, { type: "userMessage", content: [text("attached")] });
+        add(0, { type: "userMessage", content: [text("attached")], clientId: "tui-uuid" });
         add(1, { type: "userMessage", content: [text("delivered")], clientId: "regent:d1" });
         add(2, { type: "agentMessage", text: "wrong session" }, "another");
         add(2, { type: "commandExecution", command: "private", aggregatedOutput: "private" });
@@ -337,6 +337,8 @@ describe("a native history page", () => {
         });
         add(70, { type: "agentMessage", text: "more" });
         const older = yield* CODEX_HARNESS.history!(spec, first.before);
+        // The TUI gives its input a client id.
+        expect(older.items[0]?.author).toBe("human");
         expect(visible(older)).toEqual([
           "attached",
           "command",
@@ -693,6 +695,8 @@ describe("a native history page", () => {
         "Assistant message unavailable",
         "new format",
       ]);
+      // Codex's own input has no client id, so nothing says a person sent it.
+      expect(legacy.items[0]?.author).toBeUndefined();
       expect(legacy.items[1]?.unkeyed).toBe(true);
       expect(legacy.items[2]).toMatchObject({ id: "msg-1", kind: "notice" });
       expect(legacy.items[2]?.unkeyed).toBeUndefined();

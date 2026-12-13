@@ -55,7 +55,9 @@ const items = (
     case "userMessage": {
       const client = row.clientId ?? row.client_id;
       if (typeof client === "string" && client.startsWith("regent:")) return [];
-      return [{ ...base, kind: "user", text: promptText(text()) }];
+      // As in CodexDriver: the TUI gives a person's input its client id, Codex's own has none.
+      const author = typeof client === "string" ? ({ author: "human" } as const) : {};
+      return [{ ...base, ...author, kind: "user", text: promptText(text()) }];
     }
     case "agent_message":
     case "AgentMessage":

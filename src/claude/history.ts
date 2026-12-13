@@ -40,7 +40,7 @@ const humanPrompt = (row: Row, id: string, message: Row | undefined) => {
       delivered(source)
     )
       return undefined;
-    return { id: source, text: contentText(queued.prompt) };
+    return { id: source, text: contentText(queued.prompt), author: "human" as const };
   }
   if (
     !isClaudePrompt(row) ||
@@ -49,7 +49,9 @@ const humanPrompt = (row: Row, id: string, message: Row | undefined) => {
     (row.turnOrigin !== undefined && row.turnOrigin !== "human")
   )
     return undefined;
-  return { id, text: contentText(message.content) };
+  // A row without an origin can be Claude Code's own, such as a shell command's output.
+  const author = record(row.origin)?.kind === "human" ? ({ author: "human" } as const) : {};
+  return { id, text: contentText(message.content), ...author };
 };
 
 const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
@@ -73,12 +75,12 @@ const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
   }
   const prompt = humanPrompt(row, id, message);
   if (!prompt) return [];
-  const { text } = prompt;
+  const { text, ...sent } = prompt;
   if (/^<(?:agent-message|task-notification|system-reminder|local-command-)/.test(text.trimStart()))
     return [];
   if (text.startsWith("[Request interrupted by user"))
     return [{ ...base, kind: "notice", text: "Interrupted" }];
-  return [{ ...base, id: prompt.id, kind: "user", text: promptText(text) }];
+  return [{ ...base, ...sent, kind: "user", text: promptText(text) }];
 };
 
 export const readHistory = async (
