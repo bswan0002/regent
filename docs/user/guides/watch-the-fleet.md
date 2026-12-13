@@ -96,7 +96,7 @@ What agents write is formatted, whether it's a live reply, saved history or a re
 | PgUp, PgDn or wheel | Read earlier turns or scroll down. Going up loads more.         |
 | Ctrl+L              | Follow new replies again                                        |
 | Ctrl+J or Alt+Enter | Add a line. You can also paste several lines.                   |
-| Enter               | Send to the target above the draft                              |
+| Enter               | Answer the question, or send to the target above the draft      |
 | Tab                 | Switch between a Message, an open question and an approval      |
 | Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                            |
 | Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52           |
@@ -104,7 +104,9 @@ What agents write is formatted, whether it's a live reply, saved history or a re
 | Ctrl+R              | Retry a lost connection                                         |
 | Ctrl+O              | Open or close the scrollable key list without losing your place |
 
-Check the target before sending. An answer goes to that question. For an approval, use PgUp to review a long call. Choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. If someone else answers first, switch targets with Tab.
+An open question appears under the conversation, and what you type answers it. To write a separate Message instead, press Tab until the line above the draft says Message. Tab also moves between several questions and approvals. Chat stays on Messages until the Thread asks something new. A question that arrives while you're writing a Message leaves your draft alone and waits until you send it. If you opened chat from a Message in the Inbox tab, you reply to that Message.
+
+For an approval, use PgUp to review a long call. Choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. If someone else answers first, or the question is withdrawn, Enter sends nothing. Your text stays, and Tab switches targets.
 
 Esc keeps recent drafts in this TUI. A Message can wake the Thread or wait in its inbox. If delivery is uncertain, reconnect and retry the unchanged draft so Regent can check the same send.
 

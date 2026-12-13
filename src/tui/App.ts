@@ -616,7 +616,7 @@ export const App = ({
       thread,
       ...(homeDir ? { homeDir } : {}),
       from: modeNow.current === "inbox" ? "Inbox" : "Fleet",
-      initial: firstTarget(items, thread.id, origin),
+      initial: firstTarget(items, thread.id, origin, drafts),
       origin,
       settings,
     };
@@ -846,6 +846,9 @@ export const App = ({
             : modeNow.current;
   const view = viewNow();
   const chosen = inInbox ? currentItem : current;
+  // Chat cannot act on a Tab before its first frame. Text after one was meant for
+  // another target, so drop it.
+  const switchedEarly = useRef<Visit | null>(null);
   // A single read can contain Enter and the start of a draft. Chat takes
   // input on the next commit. Accept text here, never a submit or grant.
   const openingText = (text: string) => {
@@ -853,6 +856,7 @@ export const App = ({
     if (
       !text ||
       !next ||
+      switchedEarly.current === next ||
       next.initial?.what === "approval" ||
       !chatFits(columns, screenRows, next.initial)
     )
@@ -864,7 +868,8 @@ export const App = ({
     if (visit) return controls.current?.onInput(input, key);
     if (visitNow.current) {
       if (key.escape) return closeChat();
-      if (!key.ctrl && !key.meta && !key.super && !key.hyper) openingText(input);
+      if (key.tab) switchedEarly.current = visitNow.current;
+      else if (!key.ctrl && !key.meta && !key.super && !key.hyper) openingText(input);
       return;
     }
     if (key.escape && viewNow() === modeNow.current) {
