@@ -146,7 +146,7 @@ describe("the Codex driver", () => {
         { type: "turn-started" },
         {
           type: "activity",
-          activity: { kind: "text", textId: `a-${turnId}`, text: "echo: hello" },
+          activity: { kind: "text", nativeId: `a-${turnId}`, text: "echo: hello" },
         },
         {
           type: "turn-ended",
@@ -680,7 +680,7 @@ describe("the Codex driver", () => {
         yield* server.notify("item/agentMessage/delta", { ...delta, delta: "Check" });
         expect(yield* events.next("text-delta")).toEqual({
           type: "text-delta",
-          textId: "a1",
+          nativeId: "a1",
           text: "Check",
         });
         const command = { type: "commandExecution", id: "cmd-2", command: "ls" };
@@ -705,13 +705,13 @@ describe("the Codex driver", () => {
         expect(
           (yield* events.all).filter((e) => e.type === "text-delta" || e.type === "activity"),
         ).toEqual([
-          { type: "text-delta", textId: "a1", text: "Check" },
+          { type: "text-delta", nativeId: "a1", text: "Check" },
           {
             type: "activity",
             activity: { kind: "tool-started", toolId: "cmd-2", tool: "command", summary: "ls" },
           },
-          { type: "text-delta", textId: "a1", text: "." },
-          { type: "activity", activity: { kind: "text", textId: "a1", text: "Check." } },
+          { type: "text-delta", nativeId: "a1", text: "." },
+          { type: "activity", activity: { kind: "text", nativeId: "a1", text: "Check." } },
           {
             type: "activity",
             activity: { kind: "tool-ended", toolId: "cmd-2", tool: "command", isError: false },
@@ -769,11 +769,11 @@ describe("the Codex driver", () => {
         expect(
           (yield* events.all).filter((e) => e.type === "text-delta" || e.type === "activity"),
         ).toEqual([
-          { type: "activity", activity: { kind: "text", textId: "note", text: "Checking" } },
-          { type: "text-delta", textId: "a1", text: "draft" },
-          ...["a1", "a2", "a3"].map((textId) => ({
+          { type: "activity", activity: { kind: "text", nativeId: "note", text: "Checking" } },
+          { type: "text-delta", nativeId: "a1", text: "draft" },
+          ...["a1", "a2", "a3"].map((nativeId) => ({
             type: "activity",
-            activity: { kind: "text", textId, hidden: true, text: "" },
+            activity: { kind: "text", nativeId, hidden: true, text: "" },
           })),
         ]);
       }).pipe(Effect.scoped),

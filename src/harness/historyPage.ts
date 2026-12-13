@@ -32,8 +32,13 @@ export const idOf = (value: unknown): string | undefined =>
 
 export const compacted = { kind: "notice", text: "Context compacted" } as const;
 
+/** Some providers return composite ids (pi's OpenAI calls use a pipe). Pair
+ * them with the Driver without relaxing path validation or retaining arbitrary input. */
+export const correlationId = (value: unknown): string | undefined =>
+  typeof value === "string" && value ? (idOf(value) ?? "~" + fingerprint(value)) : undefined;
+
 export const tool = (name: unknown, id: unknown) => {
-  const toolId = idOf(id);
+  const toolId = correlationId(id);
   return {
     kind: "tool" as const,
     text: idOf(name) ?? "tool",

@@ -7,6 +7,7 @@ import * as Stream from "effect/Stream";
 import type { ChatEvent, Earlier } from "../src/chat/operations.ts";
 import { turnActivity } from "../src/chat/activity.ts";
 import type { NativeHistoryReader } from "../src/harness/history.ts";
+import { tool } from "../src/harness/historyPage.ts";
 import { hiddenAgentMessage } from "../src/codex/agentMessage.ts";
 import { piTurn, startedBatch } from "./createFixture.ts";
 import { makeWorld } from "./world.ts";
@@ -242,6 +243,37 @@ describe("Chat on a Thread", () => {
 });
 
 describe("volatile activity", () => {
+  it("matches pi provider ids without copying long or unsafe ones onto the wire", () => {
+    const chat = turnActivity("pi", "session", "epoch");
+    for (const toolId of ["call_abc|fc_def", "a".repeat(2_000_000)]) {
+      const saved = tool("read", toolId);
+      expect(saved.toolId).toBeDefined();
+      expect(saved.toolId).not.toBe(toolId);
+      chat.update(
+        {
+          type: "activity",
+          activity: { kind: "tool-started", tool: "read", toolId, summary: "private" },
+        },
+        0,
+      );
+      chat.update(
+        {
+          type: "activity",
+          activity: { kind: "tool-ended", tool: "read", toolId, isError: false },
+        },
+        1,
+      );
+      expect(chat.snapshot().items.at(-1)).toMatchObject({ ...saved, status: "done" });
+    }
+    const nativeId = "an unsafe id".repeat(10000);
+    chat.update({ type: "text-delta", textId: "local", text: "Draft" }, 2);
+    chat.update(
+      { type: "activity", activity: { kind: "text", textId: "local", nativeId, text: "Nice" } },
+      3,
+    );
+    expect(chat.snapshot().items).toHaveLength(3);
+    expect(JSON.stringify(chat.snapshot()).length).toBeLessThan(1024);
+  });
   it("retracts hidden text, pairs parallel tools and bounds the projection", () => {
     const chat = turnActivity("codex", "session", "epoch");
     chat.update({ type: "text-delta", textId: "one", text: "private" }, 0);

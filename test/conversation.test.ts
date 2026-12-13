@@ -191,8 +191,9 @@ describe("the live to recorded handoff", () => {
     (harness) => {
       const text = "A".repeat(32_767) + "👋" + "z".repeat(5000);
       const chat = turnActivity(harness, "fixture", "gen");
-      chat.update({ type: "text-delta", textId: "one", text }, 50);
-      chat.update({ type: "activity", activity: { kind: "text", textId: "one", text } }, 100);
+      const part = harness === "codex" ? { nativeId: "one" } : { textId: "one" };
+      chat.update({ type: "text-delta", ...part, text }, 50);
+      chat.update({ type: "activity", activity: { kind: "text", ...part, text } }, 100);
       const final = row("turn", 150, {
         startedAt: 45,
         clipped: true,
@@ -286,7 +287,7 @@ describe("native order and withdrawn text", () => {
 
   it("keeps an unavailable notice even after a duplicate authoritative text event", () => {
     const chat = turnActivity("codex", "fixture", "gen");
-    const complete = { kind: "text" as const, text: "withdrawn", textId: "x" };
+    const complete = { kind: "text" as const, text: "withdrawn", nativeId: "x" };
     chat.update({ type: "activity", activity: { ...complete, text: "", hidden: true } }, 50);
     chat.update({ type: "activity", activity: complete }, 51);
     const overlay = receive(

@@ -484,10 +484,10 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             stringField(params, "turnId") !== activeTurnId
           )
             return;
-          const textId = stringField(params, "itemId");
+          const nativeId = stringField(params, "itemId");
           const text = stringField(params, "delta");
-          if (!textId || !text || hiddenItems.has(textId)) return;
-          return yield* emit({ type: "text-delta", textId, text });
+          if (!nativeId || !text || hiddenItems.has(nativeId)) return;
+          return yield* emit({ type: "text-delta", nativeId, text });
         }
         case "item/completed": {
           const item = field(params, "item");
@@ -500,7 +500,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
             const turnId = stringField(params, "turnId");
             if (activeTurnId === undefined || (turnId !== undefined && turnId !== activeTurnId))
               return;
-            const identity = id === undefined ? {} : { textId: id };
+            const identity = id === undefined ? {} : { nativeId: id };
             if ((id !== undefined && hiddenItems.has(id)) || hiddenAgentMessage(item)) {
               if (id !== undefined) hiddenItems.add(id);
               finalText = undefined;

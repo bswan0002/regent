@@ -572,7 +572,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
           if (!running) return;
           const messageId = stringField(data, "assistantMessageID");
           const ordinal = field(data, "ordinal");
-          const textId =
+          const nativeId =
             messageId &&
             typeof ordinal === "number" &&
             Number.isSafeInteger(ordinal) &&
@@ -581,15 +581,15 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
               : undefined;
           if (event.type === "session.text.delta") {
             const text = stringField(data, "delta");
-            if (textId === undefined || !text) return;
-            return yield* emit({ type: "text-delta", textId, text });
+            if (nativeId === undefined || !text) return;
+            return yield* emit({ type: "text-delta", nativeId, text });
           }
           const text = stringField(data, "text");
           if (text === undefined || text.trim().length === 0) return;
           finalText = text;
           return yield* emit({
             type: "activity",
-            activity: { kind: "text", text, ...(textId === undefined ? {} : { textId }) },
+            activity: { kind: "text", text, ...(nativeId === undefined ? {} : { nativeId }) },
           });
         }
         // regent's context goes back with the next prompt (the registry's `driver` method).

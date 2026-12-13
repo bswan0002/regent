@@ -240,7 +240,7 @@ describe("the OpenCode driver", () => {
       yield* server.emitSession("session.text.delta", { ...part, delta: "one" });
       expect(yield* events.next("text-delta")).toEqual({
         type: "text-delta",
-        textId: "message-1:0",
+        nativeId: "message-1:0",
         text: "one",
       });
       yield* server.emitSession("session.text.ended", { ...part, text: "one!" });
@@ -252,10 +252,10 @@ describe("the OpenCode driver", () => {
       expect(
         (yield* events.all).filter((e) => e.type === "text-delta" || e.type === "activity"),
       ).toEqual([
-        { type: "text-delta", textId: "message-1:0", text: "one" },
-        { type: "activity", activity: { kind: "text", textId: "message-1:0", text: "one!" } },
-        { type: "text-delta", textId: "message-1:1", text: "two" },
-        { type: "activity", activity: { kind: "text", textId: "message-1:1", text: "two." } },
+        { type: "text-delta", nativeId: "message-1:0", text: "one" },
+        { type: "activity", activity: { kind: "text", nativeId: "message-1:0", text: "one!" } },
+        { type: "text-delta", nativeId: "message-1:1", text: "two" },
+        { type: "activity", activity: { kind: "text", nativeId: "message-1:1", text: "two." } },
       ]);
     }).pipe(Effect.scoped),
   );

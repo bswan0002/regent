@@ -191,10 +191,16 @@ export type DriverEvent =
    */
   | { readonly type: "approval-withdrawn"; readonly requestId: string }
   /**
-   * Provisional assistant text for Chat. Only deltas with the same textId in this turn go
-   * together. The complete text activity replaces them, including after a partial stream.
+   * Provisional assistant text for Chat. Correlate by the transcript's nativeId
+   * or, when it is unknown or changes, a turn-local textId. A complete text
+   * activity replaces those deltas. Only nativeId can match a transcript row.
    */
-  | { readonly type: "text-delta"; readonly textId?: string; readonly text: string }
+  | {
+      readonly type: "text-delta";
+      readonly textId?: string;
+      readonly nativeId?: string;
+      readonly text: string;
+    }
   /** Live activity for Chat and peek. Not recorded. */
   | {
       readonly type: "activity";
@@ -215,7 +221,7 @@ export type DriverEvent =
             readonly kind: "text";
             readonly text: string;
             readonly textId?: string;
-            /** The transcript row when its id differs from the stream's, as Claude's does. */
+            /** The corresponding transcript row, when known. */
             readonly nativeId?: string;
             /** Retract any provisional text. No reply body is available to present or record. */
             readonly hidden?: true;

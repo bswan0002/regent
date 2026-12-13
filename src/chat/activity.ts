@@ -1,4 +1,5 @@
 /** A process's current turn. No event log, tool input, result, thinking or disk writes. */
+import { correlationId } from "../harness/historyPage.ts";
 import type { DriverEvent } from "../headless/Driver.ts";
 import type { ChatEntry, LiveEvent } from "./operations.ts";
 import { sessionKey } from "./recorded.ts";
@@ -42,17 +43,18 @@ export const turnActivity = (harness: string, ref: string, generation: string) =
         const part =
           event.type === "activity" ? event.activity : { ...event, kind: "delta" as const };
         if (part.kind === "tool-started" || part.kind === "tool-ended") {
+          const toolId = correlationId(part.toolId);
           const index = rows.findLastIndex(
             (row) =>
               row.kind === "tool" &&
-              (part.toolId === undefined
+              (toolId === undefined
                 ? row.text === part.tool && row.status === "running"
-                : row.toolId === part.toolId),
+                : row.toolId === toolId),
           );
           const previous = index < 0 ? undefined : rows[index];
           const status =
             part.kind === "tool-started" ? "running" : part.isError ? "failed" : "done";
-          if (previous !== undefined && (part.kind === "tool-ended" || part.toolId !== undefined)) {
+          if (previous !== undefined && (part.kind === "tool-ended" || toolId !== undefined)) {
             rows[index] = { ...previous, status };
           } else {
             rows.push({
@@ -61,15 +63,15 @@ export const turnActivity = (harness: string, ref: string, generation: string) =
               text: part.tool.slice(0, 128),
               at,
               status,
-              ...(part.toolId === undefined ? {} : { toolId: part.toolId }),
+              ...(toolId === undefined ? {} : { toolId }),
             });
           }
           break;
         }
+        const nativeId = correlationId(part.nativeId);
+        const textId = correlationId(part.textId) ?? nativeId;
         const index = rows.findLastIndex((row) =>
-          part.textId === undefined
-            ? row.status === "streaming"
-            : textIds.get(row.id) === part.textId,
+          textId === undefined ? row.status === "streaming" : textIds.get(row.id) === textId,
         );
         const previous = index < 0 ? undefined : rows[index];
         if (previous?.kind === "notice") return false;
@@ -81,10 +83,6 @@ export const turnActivity = (harness: string, ref: string, generation: string) =
           : part.kind === "text"
             ? part.text
             : (previous?.text ?? "") + part.text;
-        // pi RPC's textId correlates stream blocks in one process, never a session row.
-        const nativeId =
-          (part.kind === "text" ? part.nativeId : undefined) ??
-          (harness === "pi" ? undefined : part.textId);
         const item: ChatEntry = {
           id: previous?.id ?? id(),
           at: previous?.at ?? at,
@@ -93,7 +91,7 @@ export const turnActivity = (harness: string, ref: string, generation: string) =
           ...(nativeId === undefined ? {} : { nativeId }),
           ...(part.kind === "delta" ? { status: "streaming" } : { completedAt: at }),
         };
-        if (part.textId !== undefined) textIds.set(item.id, part.textId);
+        if (textId !== undefined) textIds.set(item.id, textId);
         if (index < 0) rows.push(item);
         else rows[index] = item;
         break;
