@@ -35,6 +35,7 @@ const openChat = (
     readonly page?: () => Promise<readonly ChatEvent[]>;
     /** What the Daemon saved before the tail that `tail` sends. */
     readonly recordedPage?: () => readonly ChatEntry[];
+    readonly read?: () => Promise<void>;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -44,6 +45,7 @@ const openChat = (
     const record = () =>
       emit({ type: "recorded", session: "s", previousSession: false, items: [...items] });
     const source: ChatSource = {
+      ...(options.read ? { read: options.read } : {}),
       settings: () => ({ open: "chat", click: "chat" }),
       speaker: "human",
       prepare: (_thread, input, id) => () => {
@@ -300,27 +302,43 @@ describe("sending a Message", () => {
 
   it.effect("keeps a retried Message in sight until its saved row comes", () =>
     Effect.gen(function* () {
-      const chat = yield* openChat({ size: [60, 24], recordedPage: () => [] });
+      const receipt = Promise.withResolvers<void>();
+      let reported = false;
+      const chat = yield* openChat({
+        size: [60, 24],
+        recordedPage: () => [],
+        read: () => {
+          reported = true;
+          return receipt.promise;
+        },
+      });
       yield* chat.press("Alpha");
       yield* chat.renders("the draft", () => chat.draft() === "Alpha");
       yield* chat.press(KEYS.enter);
       yield* chat.renders("the send", () => chat.sent.length === 1);
       chat.sent[0]!.end(err("The disk is full."));
       yield* chat.renders("the failure", () => chat.text().includes("Not sent"));
-      yield* chat.tail(said("later", NOW + 60_000, "Much later.\n".repeat(30)));
+      const later = {
+        ...said("later", NOW + 60_000, "Much later.\n".repeat(30)),
+        unread: "later",
+      };
+      yield* chat.tail(later);
       yield* chat.renders("the tail", () => chat.text().includes("Much later."));
+      yield* chat.renders("its receipt on the way", () => reported);
       yield* chat.press(CTRL_R);
       yield* chat.renders("the retry", () => chat.sent.length === 2);
       chat.sent[1]!.end(ok("Sent"));
       yield* chat.press("x");
       yield* chat.renders("a later frame", () => chat.draft() === "x");
       expect(chat.count("┃ Alpha")).toBe(1);
-      yield* chat.tail(
-        said("later", NOW + 60_000, "Much later.\n".repeat(30)),
-        chat.saved(chat.sent[1]!, NOW + 120_000),
-      );
+      // A receipt changes the history on screen. It brings no newer one.
+      receipt.resolve();
       yield* chat.press("y");
-      yield* chat.renders("another frame", () => chat.draft() === "xy");
+      yield* chat.renders("the frame after it", () => chat.draft() === "xy");
+      expect(chat.count("┃ Alpha")).toBe(1);
+      yield* chat.tail(later, chat.saved(chat.sent[1]!, NOW + 120_000));
+      yield* chat.press("z");
+      yield* chat.renders("another frame", () => chat.draft() === "xyz");
       expect(chat.count("┃ Alpha")).toBe(1);
     }).pipe(Effect.scoped),
   );

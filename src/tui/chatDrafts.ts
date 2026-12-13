@@ -39,9 +39,12 @@ export interface Outgoing {
   readonly at: number;
   readonly state: "waiting" | "sending" | "accepted" | "refused" | "unknown";
   readonly reason?: string;
-  /** The newest history when the Daemon took it. Only a later one can have left it behind. */
-  readonly takenAt?: object;
+  /** The tail's cursor when the Daemon took it. Only a later tail can have left it behind. */
+  readonly takenAt?: { readonly cursor: Cursor };
 }
+/** Where the tail of the history begins. Every tail the Daemon sends has its own object, and a
+ * receipt that changes the rows on screen keeps it. */
+type Cursor = { readonly at: number } | undefined;
 const none: readonly Outgoing[] = [];
 
 export const isFailed = ({ state }: Outgoing) => state === "refused" || state === "unknown";
@@ -231,13 +234,14 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
     },
     /** Drop the Messages the Daemon shows itself, and those it took whose rows are older than
      * the tail it sends. */
-    settle: (threadId: string, saved: ReadonlySet<string>, tail: object, tailFrom: number) => {
+    settle: (threadId: string, saved: ReadonlySet<string>, cursor: Cursor) => {
       const before = outgoing(threadId);
       const after = before.flatMap((message) => {
         if (saved.has(message.id)) return [];
         if (message.state !== "accepted") return [message];
-        if (!message.takenAt) return [{ ...message, takenAt: tail }];
-        return message.takenAt !== tail && message.at < tailFrom ? [] : [message];
+        if (!message.takenAt) return [{ ...message, takenAt: { cursor } }];
+        const left = cursor && cursor !== message.takenAt.cursor && message.at < cursor.at;
+        return left ? [] : [message];
       });
       if (after.length < before.length || after.some((message, i) => message !== before[i]))
         setOutgoing(threadId, after);

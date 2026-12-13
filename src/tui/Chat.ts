@@ -231,7 +231,7 @@ export const Chat = ({
   );
   // In the same commit, so that no key acts on a Message that has just left the screen.
   useLayoutEffect(() => {
-    if (tail && outgoing.length) drafts.settle(id, saved, tail, tail.before?.at ?? -Infinity);
+    if (tail && outgoing.length) drafts.settle(id, saved, tail.before);
   }, [saved, tail, outgoing, drafts, id]);
   const editsFailed = !selected && draft.text === "";
   const entries = useMemo(() => {
