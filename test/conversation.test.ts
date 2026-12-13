@@ -435,6 +435,37 @@ describe("bounded reading and reconnection", () => {
     ]);
   });
 
+  it("applies a withdrawal before accepting a rewound native branch", () => {
+    const item = row("logged", 42, { nativeId: "entry", text: "withdrawn" });
+    const hidden = receive(viewOf(recorded([]), native([item, row("later", 43)])), {
+      session,
+      type: "live",
+      clipped: false,
+      items: [row("draft", 41, { nativeId: "entry", kind: "notice", text: "Unavailable" })],
+    });
+    const rewound = receive(hidden, native([item]));
+    expect(conversationRows(rewound)).toMatchObject([{ id: "logged", text: "Unavailable" }]);
+    expect(conversationRows(toLatest(rewound))).toEqual(conversationRows(rewound));
+  });
+
+  it("keeps following a separate TUI when its transcript resets", () => {
+    const view = receive(viewOf(recorded([]), { ...page(1), source: "a" }), {
+      session,
+      type: "live",
+      clipped: false,
+      driven: false,
+      items: [],
+    });
+    for (const tail of [
+      native([]),
+      { ...native([]), invalidated: true },
+      { ...page(3), source: "b" },
+    ]) {
+      const next = receive(view, tail);
+      expect(next.latest.live).toMatchObject({ driven: false, items: [] });
+    }
+  });
+
   it("redacts the same native response across a detached live window and the reverse", () => {
     const item = row("logged", 42, { nativeId: "entry", text: "withdrawn" });
     const withdrawn = { nativeId: "entry", text: "Unavailable", kind: "notice" as const };

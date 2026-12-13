@@ -147,10 +147,19 @@ const nativeBoundary = (
   const native: NativeEvent = request
     ? { type: "native", session: event.session, items: [], warning }
     : { ...event, warning };
-  const latest = { recorded: view.latest.recorded!, native };
+  // A rewind can displace every live row. A separate TUI still needs a
+  // native tail refresh even if Regent never sees another Driver event.
+  const separate =
+    view.latest.live?.driven === false ? { live: { ...view.latest.live, items: [] } } : {};
+  const latest = { recorded: view.latest.recorded!, native, ...separate };
   if (reset || view.until !== undefined) return { ...latest, latest };
   const page = refresh(current, native);
-  return { recorded: view.recorded!, native: page?.type === "native" ? page : native, latest };
+  return {
+    ...separate,
+    recorded: view.recorded!,
+    native: page?.type === "native" ? page : native,
+    latest,
+  };
 };
 
 export const receive = (
@@ -170,13 +179,13 @@ export const receive = (
     if (!current || cursor === undefined || current.before !== cursor) return view;
   }
   if (event.type === "native") {
-    const replacement = nativeBoundary(view, event, request);
-    if (replacement) return replacement;
     // A writer may still return the old item after the Driver withdrew it.
     const held = new Set([view.live, view.native, view.latest.live, view.latest.native]);
     for (const page of held) {
       if (page) event = retract({ native: event }, page).native;
     }
+    const replacement = nativeBoundary(view, event, request);
+    if (replacement) return replacement;
   }
   if (request && event.type !== "live") {
     const current = view[event.type]!;
