@@ -82,7 +82,7 @@ chat_leave = "chat-zoom.sh"
 
 #### Choose colours {#tui-colors}
 
-The TUI uses your terminal's own colours. To replace some of them, set any of these keys to `#` and six hex digits. A key you leave out keeps its terminal colour. Other text, the background, and the success, warning and error colours always come from the terminal.
+The TUI uses your terminal's own colours. To replace some of them, set any of these keys to `#` and six hex digits. A key you leave out keeps its terminal colour, except that `speaker` fills in for `human` and `agent`. Other text, the background, and the success, warning and error colours always come from the terminal.
 
 | Key         | Colours                                                                         |
 | ----------- | ------------------------------------------------------------------------------- |
@@ -99,7 +99,7 @@ The TUI uses your terminal's own colours. To replace some of them, set any of th
 | `selection` | The background of the selected row or text                                      |
 | `hover`     | The background under the pointer                                                |
 
-Chat marks a prompt it finds only in the harness's own history `Prompt`. The harness doesn't say who sent it, so it takes `human` even if an agent or a hook did. The Thread's own replies and Regent's notices take neither colour.
+Chat marks a prompt it finds only in the harness's own history `Prompt`. The harness doesn't say who sent it, so it takes `human` even if an agent or a [hook](glossary.md#hook) did. The Thread's own replies and Regent's notices take neither colour.
 
 For example, for a dark terminal:
 

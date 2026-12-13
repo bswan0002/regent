@@ -72,7 +72,7 @@ const HexColour = Schema.String.pipe(
 );
 export type HexColour = typeof HexColour.Type;
 
-/** The `[tui.colors]` table (#880). An unset key keeps the terminal's own colour. */
+/** The `[tui.colors]` table (#880). An unset key keeps the terminal's own colour, but `speaker` stands in for `human` and `agent`. */
 const TuiColors = Schema.Struct({
   accent: Schema.optionalKey(HexColour),
   speaker: Schema.optionalKey(HexColour),
