@@ -85,20 +85,20 @@ Click a Thread or press Enter. You can do the same on an Inbox item that names a
 
 You'll see recent [Messages](../reference/glossary.md#message) and replies, plus what the current harness session has saved. Reading leaves the Thread in its current mode. A running agent can stream text and tool updates. With a separate native TUI, new text may appear only after the harness saves it. Chat flags missing or shortened history. Older sessions show Regent history only.
 
-| Key                 | In chat                                                    |
-| ------------------- | ---------------------------------------------------------- |
-| PgUp, PgDn or wheel | Read earlier turns or scroll down. Going up loads more.    |
-| Ctrl+L              | Follow new replies again                                   |
-| Ctrl+J or Alt+Enter | Add a line. You can also paste several lines.              |
-| Enter               | Send to the target above the draft                         |
-| Tab                 | Switch between a Message, an open question and an approval |
-| Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                       |
-| Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52      |
-| Ctrl+T              | Toggle mouse handling to use your terminal's own selection |
-| Ctrl+R              | Retry a lost connection                                    |
-| Ctrl+O              | Show or hide the keys                                      |
+| Key                 | In chat                                                         |
+| ------------------- | --------------------------------------------------------------- |
+| PgUp, PgDn or wheel | Read earlier turns or scroll down. Going up loads more.         |
+| Ctrl+L              | Follow new replies again                                        |
+| Ctrl+J or Alt+Enter | Add a line. You can also paste several lines.                   |
+| Enter               | Send to the target above the draft                              |
+| Tab                 | Switch between a Message, an open question and an approval      |
+| Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                            |
+| Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52           |
+| Ctrl+T              | Toggle mouse handling to use your terminal's own selection      |
+| Ctrl+R              | Retry a lost connection                                         |
+| Ctrl+O              | Open or close the scrollable key list without losing your place |
 
-Check the target before sending. An answer goes to that question. For an approval, review the call, choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. If someone else answers first, switch targets with Tab.
+Check the target before sending. An answer goes to that question. For an approval, use PgUp to review a long call. Choose `y` for once, `Y` for the session or `d` to deny, then press Enter to confirm. A denial can include a reason. If someone else answers first, switch targets with Tab.
 
 Esc keeps recent drafts in this TUI. A Message can wake the Thread or wait in its inbox. If delivery is uncertain, reconnect and retry the unchanged draft so Regent can check the same send.
 

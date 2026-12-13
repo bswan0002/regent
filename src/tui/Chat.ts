@@ -102,6 +102,7 @@ export const Chat = ({
   const [selection, select] = useState<Selection | null>(null);
   const drag = useRef<"draft" | Point | null>(null);
   const [keys, setKeys, showingKeys] = useInputState(false);
+  const [keysTop, setKeysTop] = useState(0);
   const closed = useRef(false);
   const leaveChat = () => {
     if (closed.current) return;
@@ -152,7 +153,10 @@ export const Chat = ({
                     : view.live?.clipped
                       ? "Some live activity shortened"
                       : "")))));
-  const linesAvailable = Math.max(1, rows - 4 - (showEditor ? editor.lines.length : 1));
+  const linesAvailable = Math.max(
+    1,
+    keys ? rows - 3 : rows - 4 - (showEditor ? editor.lines.length : 1),
+  );
   const [timeline] = useState(makeTimeline);
   const entries = useMemo(() => conversationRows(view), [view]);
   const threadLines = useMemo(
@@ -190,8 +194,16 @@ export const Chat = ({
       for (const item of chatMarkdown(text, width, plain))
         add.push({ ...base, ...item, ...(unread ? { unread } : {}) });
     };
-    if (keys) append("keys", "Chat keys", chatKeys.join("\n"), true);
-    else if (selected) {
+    if (keys) {
+      // The shortcuts have their own viewport. The reply target, reading
+      // anchor and draft stay where they were before opening it.
+      return chatMarkdown(chatKeys.join("\n"), width, true).map((row): ChatLine => ({
+        ...row,
+        id: "keys",
+        at: 0,
+      }));
+    }
+    if (selected) {
       const title = approval
         ? "Approval" + (target.tool ? " · " + oneLine(target.tool) : "")
         : "Question";
@@ -240,21 +252,24 @@ export const Chat = ({
     quote,
   ]);
   const session = view.recorded?.session;
-  const start = topIndex(
-    lines,
-    linesAvailable,
-    selection?.session === session ? (selection?.start ?? anchor) : anchor,
-  );
+  const end = Math.max(0, lines.length - linesAvailable);
+  const start = keys
+    ? Math.min(keysTop, end)
+    : topIndex(
+        lines,
+        linesAvailable,
+        selection?.session === session ? (selection?.start ?? anchor) : anchor,
+      );
   const visible = lines.slice(start, start + linesAvailable);
   const [focused, focus] = useState(false);
   // An Inbox Message inside the loaded window may sit above the first screen.
   useEffect(() => {
-    if (!originId || focused || !view.native || tiny) return;
+    if (keys || !originId || focused || !view.native || tiny) return;
     const index = lines.findIndex((line) => line.id === "reply:" + originId && line.offset === -1);
     if (index < 0) return;
     focus(true);
     if (index < start) setAnchor(anchorAt(lines, index));
-  }, [originId, focused, view.native, lines, start, tiny]);
+  }, [originId, focused, view.native, lines, start, tiny, keys]);
   useReadReceipts(
     source,
     !tiny && !keys && active
@@ -267,7 +282,8 @@ export const Chat = ({
   );
   const lastPage = useRef(0);
   useEffect(() => {
-    if (!history.more || history.loading || history.error || !view.native || history.lost) return;
+    if (keys || !history.more || history.loading || history.error || !view.native || history.lost)
+      return;
     // Fill a tall viewport, skipping an empty native page. Do not loop over a huge
     // filtered transcript without a deliberate scroll.
     if (lines.length <= linesAvailable && lastPage.current < 3) {
@@ -280,7 +296,6 @@ export const Chat = ({
     select(null);
   }, [columns, rows, session, selected, target.stale, linesAvailable]);
   history.reading.current = !!anchor || !!selection;
-  const end = Math.max(0, lines.length - linesAvailable);
   const latest = () => {
     focus(true);
     setAnchor(null);
@@ -289,8 +304,9 @@ export const Chat = ({
   };
   const scroll = (by: number) => {
     drag.current = null;
-    focus(true);
     select(null);
+    if (keys) return setKeysTop((top) => Math.max(0, Math.min(end, Math.min(top, end) + by)));
+    focus(true);
     if (by < 0 && start + by <= 4 && history.more) history.load();
     setAnchor((a) => {
       const at = Math.min(end, Math.max(0, topIndex(lines, linesAvailable, a) + by));
@@ -383,14 +399,14 @@ export const Chat = ({
     if (tiny || !currentViewport(stdout, columns, rows)) return;
     drag.current = null;
     const ctrl = (char: string) => key.ctrl && input === char;
-    if (ctrl("g")) return copy();
+    if (ctrl("g") && (!keys || highlight)) return copy();
     select(null);
     notify(null);
     confirm(null);
     if (ctrl("o")) {
       decide(null);
+      setKeysTop(0);
       setKeys(!showingKeys.current);
-      latest();
       return;
     }
     if (ctrl("r")) {
@@ -404,18 +420,24 @@ export const Chat = ({
       setMouse((value) => !value);
       return;
     }
-    if (ctrl("l") || (key.end && (anchor || view.until !== undefined))) return latest();
+    if (keys !== showingKeys.current) return;
     if (key.pageUp || key.pageDown)
       return scroll((key.pageUp ? -1 : 1) * Math.max(1, linesAvailable - 2));
-    if ((key.ctrl || key.meta) && (key.upArrow || key.downArrow))
+    if ((keys || key.ctrl || key.meta) && (key.upArrow || key.downArrow))
       return scroll(key.upArrow ? -1 : 1);
-    if (keys || showingKeys.current) return;
+    if (keys) return;
+    if (ctrl("l") || (key.end && (anchor || view.until !== undefined))) return latest();
     if (key.tab && (target.current() || target.pending.length)) {
       if (status?.kind === "busy") return;
       target.cycle();
       decide(null);
       latest();
       return;
+    }
+    // A withdrawal can invalidate a pending confirmation in the same
+    // frame. Refuse the closed target even while that choice is clearing.
+    if (target.stale && key.return && !key.shift && deliberatePress(key)) {
+      return notify("Cannot send here. The item is closed.");
     }
     if (selected !== target.current() || !permission.current()) {
       if (!key.ctrl && !key.meta && !key.super && !key.hyper && !key.return) textInput(input);
@@ -509,48 +531,54 @@ export const Chat = ({
     },
   });
 
+  const moreAbove = selected && lines[start]?.id === selected.key && lines[start]!.offset >= 0;
   const keyHints = keys
-    ? ["^O close keys", "PgUp/Dn scroll", "Esc back"]
+    ? ["^O close", "↑↓ scroll", "Esc back"]
     : !mouse
       ? ["^T resume mouse", "Esc back"]
       : highlight || draft.anchor !== draft.cursor
         ? ["^G copy", "^T terminal select", "Esc back"]
-        : approval && !decision
-          ? ["Tab switch", "Esc back", "PgUp review"]
-          : [
-              approval ? "↵ confirm" : selected ? "↵ answer" : "↵ send",
-              "Esc back",
-              ...(anchor ? ["^L latest"] : []),
-              ...(selected || target.pending.length ? ["Tab next"] : []),
-              ...(showEditor ? ["^J newline"] : []),
-              "^O keys",
-              "PgUp history",
-            ];
-  const context = keys
-    ? "Shortcuts"
-    : target.stale
-      ? "Closed · Tab to switch"
-      : approval
-        ? decision === "deny"
-          ? "Deny · optional reason"
-          : target.tool
-            ? "Review " + oneLine(target.tool)
-            : "Review call"
-        : selected
-          ? "Answer question"
-          : target.pending.length
-            ? "Message · Tab for " + target.pending[0]!.what
-            : source.speaker === "human"
-              ? "Message"
-              : source.speaker === "agent"
-                ? "Message as agent"
-                : "Message as unidentified agent";
-  const hint = draft.warning ?? success ?? status?.text;
+        : target.stale
+          ? ["Tab switch", "Esc back", "^O keys"]
+          : approval && !decision
+            ? moreAbove
+              ? ["PgUp review", "Esc back", "Tab next", "^O keys"]
+              : ["Tab switch", "Esc back", "^O keys", "PgUp review"]
+            : [
+                approval ? "↵ confirm" : selected ? "↵ answer" : "↵ send",
+                selected && width < 36 ? "Esc" : "Esc back",
+                ...(anchor ? ["^L latest"] : []),
+                ...(selected || target.pending.length ? ["Tab next"] : []),
+                "^O keys",
+                ...(showEditor ? ["^J newline"] : []),
+                "PgUp history",
+              ];
+  const context = target.stale
+    ? "Closed · Tab to switch"
+    : approval
+      ? decision === "deny"
+        ? "Deny · optional reason"
+        : target.tool
+          ? "Review " + oneLine(target.tool)
+          : "Review call"
+      : selected
+        ? "Answer question"
+        : target.pending.length
+          ? "Message · Tab for " + target.pending[0]!.what
+          : source.speaker === "human"
+            ? "Message"
+            : source.speaker === "agent"
+              ? "Message as agent"
+              : "Message as unidentified agent";
+  const restoredDraft = !!success && !selected && draft.text !== "" && !status;
+  const hint = draft.warning ?? (status?.kind === "err" ? status.text : (success ?? status?.text));
   const activity = anchor ? " · ↓ " + Math.max(0, end - start) + " lines" : "";
   const label =
-    (status?.kind === "err" || draft.warning || success) && hint
-      ? oneLine(hint)
-      : context + activity + (hint ? " · " + oneLine(hint) : "");
+    restoredDraft && !draft.warning
+      ? "Message draft · unsent"
+      : (status?.kind === "err" || draft.warning || success) && hint
+        ? oneLine(hint)
+        : context + activity + (hint ? " · " + oneLine(hint) : "");
   const inputLines: Line[] = showEditor
     ? editor.lines.map((line, index) => [
         seg(
@@ -570,38 +598,61 @@ export const Chat = ({
           : []),
       ])
     : [
-        decision
-          ? [
-              seg(decision === "once" ? "Allow once?" : "Allow for this session?", "warn", true),
-              seg("  n cancel", "muted"),
-            ]
-          : [
-              seg("y ", "ok", true),
-              seg("once   "),
-              seg("Y ", "warn", true),
-              seg("session   "),
-              seg("d ", "err", true),
-              seg("deny"),
-            ],
+        !target.ready
+          ? [seg(target.stale ? "Approval closed" : "Review unavailable", "muted")]
+          : decision
+            ? [
+                seg(
+                  decision === "once"
+                    ? "Allow once?"
+                    : width < 33
+                      ? "Allow session?"
+                      : "Allow for this session?",
+                  "warn",
+                  true,
+                ),
+                seg("  n cancel", "muted"),
+              ]
+            : [
+                seg("y ", "ok", true),
+                seg(width < 27 ? "once  " : "once   "),
+                seg("Y ", "warn", true),
+                seg(width < 27 ? "session  " : "session   "),
+                seg("d ", "err", true),
+                seg("deny"),
+              ],
       ];
   const body = [...(highlight?.lines ?? content)];
   while (body.length < linesAvailable) body.push(blank);
-  const frame: Line[] = [
-    title.line,
-    ruleLine(width, banner, banner && !history.loading ? "warn" : "muted"),
-    ...body,
-    ruleLine(
-      width,
-      label,
-      status?.kind === "err" || draft.warning
-        ? "err"
-        : success || status?.kind === "ok"
-          ? "ok"
-          : "muted",
-    ),
-    ...inputLines,
-    hintLine(width, keyHints),
-  ];
+  const frame: Line[] = keys
+    ? [
+        title.line,
+        ruleLine(
+          width,
+          "Chat keys" + (end ? ` · ${start + 1}–${start + visible.length} / ${lines.length}` : ""),
+          "info",
+        ),
+        ...body,
+        hintLine(width, keyHints),
+      ]
+    : [
+        title.line,
+        ruleLine(width, banner, banner && !history.loading ? "warn" : "muted"),
+        ...body,
+        ruleLine(
+          width,
+          label,
+          status?.kind === "err" || draft.warning
+            ? "err"
+            : restoredDraft
+              ? "info"
+              : success || status?.kind === "ok"
+                ? "ok"
+                : "muted",
+        ),
+        ...inputLines,
+        hintLine(width, keyHints),
+      ];
   setCursorPosition(
     !tiny && editable && !keys && !highlight
       ? { x: padding + 2 + editor.cursorColumn, y: editorStart + editor.cursorRow }

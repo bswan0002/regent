@@ -77,7 +77,10 @@ export const hintLine = (width: number, labels: readonly string[]) => {
   const line: Seg[] = [];
   for (const label of labels) {
     const [key, ...words] = label.split(" ");
-    const more = [seg(key!, "muted", true), seg(" " + words.join(" "), "muted")];
+    const more = [
+      seg(key!, "muted", true),
+      seg(words.length ? " " + words.join(" ") : "", "muted"),
+    ];
     const pad = line.length ? "  " : "";
     if (line.length && cells(line) + pad.length + cells(more) > width) continue;
     line.push(seg(pad), ...more);

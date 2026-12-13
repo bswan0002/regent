@@ -161,7 +161,7 @@ export const makeChatSource = (options: Options): ChatSource => {
                 { questionId: input.questionId, answer: input.answer },
                 address,
               )
-              .pipe(Effect.as(ok("Answered")));
+              .pipe(Effect.as(ok("Question answered")));
           case "approval":
             return verbs
               .command(ApprovalAnswer, { approvalId: input.approvalId, ...input.choice }, address)

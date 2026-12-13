@@ -1755,6 +1755,45 @@ describe("built-in Chat", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "scrolls shortcuts separately and returns to the same text and draft in a sidebar",
+    () =>
+      Effect.gen(function* () {
+        const world = yield* makeWorld({ projects: { alpha: PI_PROJECT } });
+        const thread = createdThread(
+          yield* world.dispatch("thread.create", { project: "alpha", name: "reader" }),
+        );
+        const body = Array.from({ length: 32 }, (_, i) => "Stop " + (i + 1) + ".").join("\n");
+        yield* world.wake(world.pi, thread.id, body);
+        const tui = yield* renderTui(world, { chat: chatFrom(world), columns: 34, rows: 16 });
+        yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
+        yield* tui.press(KEYS.enter);
+        yield* tui.renders("the newest line", () => tui.text().includes("Stop 32."));
+        expect(tui.lines().at(-1)).toContain("^O keys");
+        yield* tui.press("\u001b[200~East\nWest\u001b[201~");
+        yield* tui.renders("the local draft", () => tui.text().includes("West"));
+        yield* tui.press("\u001b[5~");
+        yield* tui.renders(
+          "a previous page",
+          () => tui.text().includes("↓") && !tui.text().includes("Stop 32."),
+        );
+        const reading = tui.lines().slice(2, 9);
+        yield* tui.press("\u000f");
+        yield* tui.renders(
+          "the beginning of the shortcuts",
+          () => tui.text().includes("Chat keys") && tui.text().includes("Send or confirm"),
+        );
+        yield* tui.press("\u001b[6~");
+        yield* tui.renders("the last shortcut", () => tui.text().includes("Close keys"));
+        yield* tui.press("\u000f");
+        yield* tui.renders(
+          "the same draft",
+          () => tui.text().includes("West") && !tui.text().includes("Chat keys"),
+        );
+        expect(tui.lines().slice(2, 9)).toEqual(reading);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("keeps the entire tool name readable on a narrow approval", () =>
     Effect.gen(function* () {
       const world = yield* makeWorld({
@@ -1773,6 +1812,15 @@ describe("built-in Chat", () => {
       yield* tui.press(KEYS.enter);
       yield* tui.renders("the full approval request", () => tui.text().includes("amount"));
       expect(tui.text().replace(/\s/g, "")).toContain(tool);
+      yield* tui.resize(28, 11);
+      yield* tui.renders("the narrow approval", () => tui.lines().length === 11);
+      expect(tui.text()).toContain("PgUp review");
+      expect(tui.text()).toContain("d deny");
+      yield* tui.press("Y");
+      yield* tui.renders("the narrow confirmation", () => tui.text().includes("Allow"));
+      expect(tui.text()).toContain("n cancel");
+      yield* tui.press("n");
+      yield* tui.renders("the restored choices", () => tui.text().includes("y once"));
       yield* tui.press("\u001b[121;1:2u");
       yield* tui.press("\r");
       yield* tui.press("\u001b");
@@ -2046,10 +2094,15 @@ describe("built-in Chat", () => {
         yield* tui.press(KEYS.enter);
         yield* tui.renders(
           "the linked answer",
-          () => tui.text().includes("Question · ours") && tui.text().includes("You  Answer"),
+          () =>
+            tui.text().includes("Question · ours") &&
+            tui.text().includes("You  Answer") &&
+            tui.text().includes("A separate draft"),
         );
         yield* world.drain();
         expect(process.prompts).toHaveLength(2);
+        expect(tui.text()).toContain("Message draft");
+        expect(tui.text()).toContain("A separate draft");
         expect(process.prompts[1]).toMatch(/The answer follows\.\]\n\nCentral$/);
         expect(yield* world.regent.attention()).toEqual([]);
         yield* tui.press("\u001b");
@@ -2097,6 +2150,7 @@ describe("built-in Chat", () => {
         yield* world.drain();
         yield* ask("two");
         yield* tui.renders("a stale approval", () => tui.text().includes("no longer open"));
+        expect(tui.text()).not.toMatch(/y once|Allow once|d deny/);
         yield* tui.press(KEYS.enter);
         yield* tui.renders("a stale action refused", () => tui.text().includes("Cannot send here"));
         yield* world.drain();
