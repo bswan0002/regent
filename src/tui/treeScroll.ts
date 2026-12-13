@@ -4,13 +4,13 @@
  * (`apps/web/src/components/sidebar/routeReveal.ts`, commit 73c1866), only choosing a row brings
  * the view to it: a live update never does.
  */
+import type { Thumb } from "./body.ts";
 
 export interface TreeScroll {
   /** The rows' keys as last drawn, from `hoverKeyOf`. */
   readonly keys: ReadonlyArray<string>;
-  /** The first row shown. */
   readonly first: number;
-  /** The view keeps the selection in sight, until the user scrolls it out. */
+  /** The view keeps the selection in sight: from when the user chooses a row until they scroll. */
   readonly follows: boolean;
 }
 
@@ -25,14 +25,26 @@ interface Tree {
 }
 
 /**
- * A pane too short for any row measures the list at 0 rows. That counts as one: with none, no
- * first row holds the selection, so each render would move it and set it again, until React stops
- * the loop with "Too many re-renders".
+ * A pane too short for any list row measures the list at 0 rows. That counts as one row here:
+ * with none, no first row holds the selection, so each render would move it and set it again,
+ * until React stops the loop with "Too many re-renders".
  */
-const shownRows = (height: number) => Math.max(1, height);
+const atLeastOne = (height: number) => Math.max(1, height);
 
-const clamp = (first: number, { keys, height }: Tree) =>
-  Math.max(0, Math.min(first, keys.length - shownRows(height)));
+/** `first`, but never so far down that rows go unused. */
+const clamp = (first: number, height: number, count: number) =>
+  Math.max(0, Math.min(first, count - atLeastOne(height)));
+
+/** The first row shown: `last` unless the selection has left the `height` rows shown from it. */
+export const firstShownFor = (
+  last: number,
+  selected: number,
+  height: number,
+  count: number,
+): number => {
+  const lowest = selected - atLeastOne(height) + 1;
+  return Math.max(0, Math.min(selected, Math.max(lowest, clamp(last, height, count))));
+};
 
 /** The first row shown before, or the next one still in the tree. At the top, the top. */
 const held = (was: TreeScroll, keys: ReadonlyArray<string>) => {
@@ -45,30 +57,27 @@ const held = (was: TreeScroll, keys: ReadonlyArray<string>) => {
   return was.first;
 };
 
-export const inSight = (first: number, height: number, row: number) =>
-  row >= first && row < first + shownRows(height);
-
 /** The scroll over the tree as it is now: `was` itself when nothing about it changed. */
 export const placeScroll = (was: TreeScroll, tree: Tree): TreeScroll => {
   const { keys, height, selected } = tree;
   if (keys.length === 0) return was;
-  let first = clamp(held(was, keys), tree);
-  if (was.follows && selected !== null)
-    first = Math.min(selected, Math.max(first, selected - shownRows(height) + 1));
-  return keys === was.keys && first === was.first ? was : { keys, first, follows: was.follows };
+  const last = held(was, keys);
+  const first =
+    was.follows && selected !== null
+      ? firstShownFor(last, selected, height, keys.length)
+      : clamp(last, height, keys.length);
+  return keys === was.keys && first === was.first ? was : { ...was, keys, first };
 };
 
-/** The view moved by `by` rows. It follows the selection on only while that is still in sight. */
+/** The view moved by `by` rows. The user is reading there, so it stops following the selection. */
 export const scrollTree = (was: TreeScroll, tree: Tree, by: number): TreeScroll => {
   const placed = placeScroll(was, tree);
-  const first = clamp(placed.first + by, tree);
-  if (first === placed.first) return placed;
-  const follows = tree.selected !== null && inSight(first, tree.height, tree.selected);
-  return { ...placed, first, follows };
+  const first = clamp(placed.first + by, tree.height, tree.keys.length);
+  return first === placed.first ? placed : { ...placed, first, follows: false };
 };
 
 /** The list's lines that mark how far down `count` rows the view is, or null when all show. */
-export const scrollThumb = (first: number, height: number, count: number) => {
+export const scrollThumb = (first: number, height: number, count: number): Thumb | null => {
   if (height < 2 || count <= height) return null;
   const size = Math.max(1, Math.round((height * height) / count));
   const last = count - height;

@@ -223,6 +223,57 @@ describe("scrolling the Fleet", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("acts on nothing until the selection is drawn, however fast the keys come", () =>
+    Effect.gen(function* () {
+      const tui = yield* longTree();
+      for (const keys of [KEYS.enter + KEYS.enter, `${KEYS.enter}v`, `j${KEYS.enter}`]) {
+        yield* tui.press(KEYS.end);
+        yield* tui.renders("the end", () => tui.shown().at(-1) === "t-29");
+        // One write a key, all before React draws a frame.
+        yield* Effect.forEach([...keys], tui.press, { discard: true });
+        yield* tui.renders("the selection", () => tui.selectedLine() !== undefined);
+      }
+      // A pane too short for any row of the tree shows no selection to act on.
+      yield* tui.resize(80, 4);
+      yield* tui.renders("no rows", () => tui.footer().includes("⏎ show"));
+      expect(tui.lines()).toHaveLength(4);
+      yield* tui.press(KEYS.enter);
+      yield* tui.press("v");
+      yield* tui.resize(80, 17);
+      yield* tui.renders("the tree", () => tui.selectedLine() !== undefined);
+      expect([tui.attached, tui.peeked]).toEqual([[], []]);
+      yield* tui.press("v");
+      yield* tui.renders("the peek", () => tui.peeked.length === 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("holds its place over a selection still in sight as children arrive above it", () =>
+    Effect.gen(function* () {
+      const tui = yield* longTree();
+      yield* tui.press("G");
+      yield* tui.renders("the last row", () => tui.selectedLine()?.includes("t-29") === true);
+      yield* tui.press("k");
+      yield* tui.press("k");
+      yield* tui.press("k");
+      yield* tui.renders("t-26 selected", () => tui.selectedLine()?.includes("t-26") === true);
+      yield* tui.wheel("up");
+      yield* tui.renders("it as the last row", () => tui.shown().at(-1) === "t-26");
+      const first = tui.shown()[0]!;
+      const children = ["x", "y"].map((name) => ({
+        ...thread(name, { parent: "t-20" }),
+        createdAt: "2026-12-04T11:00:00Z",
+      }));
+      yield* tui.update({ threads: children });
+      yield* tui.renders("the children", () => tui.shown().includes("y"));
+      expect(tui.shown()[0]).toBe(first);
+      yield* tui.renders("the hint", () => tui.footer().includes("⏎ show selection"));
+      // The rows below the new ones moved, and a click finds them where they are.
+      yield* tui.click(8, tui.rowOf("t-22"));
+      yield* tui.renders("the attach", () => tui.attached.length === 1);
+      expect(tui.attached).toEqual(["t-22"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("maps clicks and the menu to the rows scrolled into sight", () =>
     Effect.gen(function* () {
       const tui = yield* longTree();
@@ -288,6 +339,9 @@ describe("scrolling the Fleet", () => {
       yield* tui.resize(60, 14);
       yield* tui.renders("a shorter pane", () => tui.lines().length === 14);
       yield* tui.top("t-12");
+      yield* tui.click(8, tui.rowOf("t-14"));
+      yield* tui.renders("the attach", () => tui.attached.length === 1);
+      expect(tui.attached).toEqual(["t-14"]);
       yield* tui.resize(80, 60);
       yield* tui.renders("the whole tree", () => tui.shown()[0] === "t-01");
     }).pipe(Effect.scoped),
@@ -320,6 +374,9 @@ describe("scrolling the Fleet", () => {
       yield* tui.click(4, tui.rowOf("gamma"));
       yield* heading("▾");
       expect(tui.shown()).toEqual(folded);
+      yield* tui.click(8, tui.rowOf("b-09"));
+      yield* tui.renders("the attach", () => tui.attached.length === 1);
+      expect(tui.attached).toEqual(["b-09"]);
     }).pipe(Effect.scoped),
   );
 
@@ -365,30 +422,44 @@ describe("scrolling the Fleet", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("leaves the wheel and the page keys to help, the Inbox, and the question", () =>
-    Effect.gen(function* () {
-      const tui = yield* longTree();
-      yield* tui.press(KEYS.end);
-      yield* tui.renders("the end", () => tui.shown().at(-1) === "t-29");
-      const before = tui.shown();
-      const scroll = Effect.gen(function* () {
-        yield* tui.wheel("up", 2);
-        yield* tui.press(KEYS.pageUp);
-        yield* tui.press(KEYS.home);
-      });
-      yield* tui.press("?");
-      yield* tui.renders("help", () => tui.lines().some((line) => line.includes("Keys")));
-      yield* scroll;
-      yield* tui.press("?");
-      yield* tui.renders("the tree", () => tui.shown().length === before.length);
-      expect(tui.shown()).toEqual(before);
-      yield* tui.press(KEYS.tab);
-      yield* tui.renders("the Inbox", () => tui.lines().join(" ").includes("Nothing needs you."));
-      yield* scroll;
-      yield* tui.press(KEYS.tab);
-      yield* tui.renders("the tree", () => tui.shown().length === before.length);
-      expect(tui.shown()).toEqual(before);
-    }).pipe(Effect.scoped),
+  it.effect(
+    "ignores the wheel and the page keys under help, the Inbox, and the archive question",
+    () =>
+      Effect.gen(function* () {
+        const tui = yield* longTree();
+        yield* tui.press(KEYS.end);
+        yield* tui.renders("the end", () => tui.shown().at(-1) === "t-29");
+        const before = tui.shown();
+        const scroll = Effect.gen(function* () {
+          yield* tui.wheel("up", 2);
+          yield* tui.press(KEYS.pageUp);
+          yield* tui.press(KEYS.home);
+        });
+        yield* tui.press("?");
+        yield* tui.renders("help", () => tui.lines().some((line) => line.includes("Keys")));
+        yield* scroll;
+        yield* tui.press("?");
+        yield* tui.renders("the tree", () => tui.shown().length === before.length);
+        expect(tui.shown()).toEqual(before);
+        yield* tui.press(KEYS.tab);
+        yield* tui.renders("the Inbox", () => tui.lines().join(" ").includes("Nothing needs you."));
+        yield* scroll;
+        yield* tui.press(KEYS.tab);
+        yield* tui.renders("the tree", () => tui.shown().length === before.length);
+        expect(tui.shown()).toEqual(before);
+        yield* tui.press("G");
+        yield* tui.renders("the last row", () => tui.selectedLine()?.includes("t-29") === true);
+        yield* tui.press("X");
+        const asking = () => tui.lines().join(" ").includes("Archive t-29?");
+        yield* tui.renders("the question", asking);
+        yield* scroll;
+        yield* tui.press("j");
+        expect(asking()).toBe(true);
+        yield* tui.press("n");
+        yield* tui.renders("the answer", () => tui.lines().join(" ").includes("Kept t-29."));
+        expect(tui.shown().at(-1)).toBe("t-29");
+        expect(tui.archived).toEqual([]);
+      }).pipe(Effect.scoped),
   );
 
   it.effect("keeps its place under a Chat, which takes the wheel", () =>

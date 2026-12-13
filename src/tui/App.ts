@@ -105,7 +105,7 @@ import {
   statusLines,
 } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
-import { inSight, placeScroll, scrollThumb, scrollTree, topOfTree } from "./treeScroll.ts";
+import { firstShownFor, placeScroll, scrollThumb, scrollTree, topOfTree } from "./treeScroll.ts";
 
 /** What the app hears from the `fleet` stream. */
 export interface FeedListener {
@@ -186,22 +186,6 @@ export interface AppProps {
   /** How long the fleet may lag an attach's reply, in milliseconds. */
   readonly openingGraceMs?: number;
 }
-
-/**
- * The first line of the Inbox shown: the last one unless the selection has left the `height` rows
- * shown from it, and never so far down that rows go unused.
- *
- * A pane too short for any list row measures the list at 0 rows. That counts as one row here:
- * with none, no first row holds the selection, so each render would move it and set it again,
- * until React stops the loop with "Too many re-renders".
- */
-const firstShownFor = (last: number, selected: number, rows: number, count: number) => {
-  const height = Math.max(1, rows);
-  const first = Math.min(last, Math.max(0, count - height));
-  if (selected < first) return Math.max(0, selected);
-  if (selected >= first + height) return selected - height + 1;
-  return first;
-};
 
 const toggled = (set: ReadonlySet<string>, id: string, collapse: boolean) => {
   const next = new Set(set);
@@ -513,11 +497,14 @@ export const App = ({
   /** Whether the selection, as the latest input left it, is scrolled out of sight. */
   const outOfSight = () => {
     const { first, follows } = scrollNow.current;
-    const row = selectable[fleetIndex(selectedNow.current)];
+    const key = selectedNow.current;
+    const row = selectable[fleetIndex(key)];
+    if (row === undefined) return false;
+    if (listHeight < 1) return true;
     // A row just chosen is in sight from the next frame.
-    if (row === undefined || (follows && treeAt(selectedNow.current).selected !== null))
-      return false;
-    return !inSight(first, listHeight, rows.indexOf(row));
+    if (follows && treeAt(key).selected !== null) return false;
+    const line = rows.indexOf(row) - first;
+    return line < 0 || line >= listHeight;
   };
   // The screen rows above the list.
   const listStart = HEADER_LINES + lostLines(lost);
@@ -704,6 +691,8 @@ export const App = ({
       // Planned before the settle, and followed only once it succeeds and only if the user has
       // not moved meanwhile, as t3code's `attemptSettle` (`Sidebar.tsx:1693-1733`) does (#514).
       const next = nextUnsettled(rows, thread.id);
+      // The view goes on to the next one, unless the user scrolls meanwhile.
+      choose(thread.id);
       const from = selectedNow.current;
       const asked = busy(`Settling ${thread.name}…`);
       setStatus(asked);
@@ -913,7 +902,8 @@ export const App = ({
       return;
     dispatch(viewNow(), keyOf(input, key), actions, focus, {
       ...context,
-      outOfSight: outOfSight(),
+      // Out of sight on the screen the key was typed at, or since.
+      outOfSight: context.outOfSight === true || outOfSight(),
     });
   });
   // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
