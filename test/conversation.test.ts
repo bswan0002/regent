@@ -98,6 +98,17 @@ describe("a Chat conversation", () => {
     }
   });
 
+  it("keeps a prompt the human typed beside an agent's identical command", () => {
+    const text = "/check quality";
+    const sent = row("sent", 10, { kind: "message", text, author: "reviewer", deliveredAt: 12 });
+    const typed = row("typed", 13, { kind: "user", text, author: "human" });
+    const rows = conversationRows(viewOf(recorded([sent]), native([typed])));
+    expect(rows).toMatchObject([
+      { id: "sent", author: "reviewer" },
+      { id: "typed", author: "human" },
+    ]);
+  });
+
   it("only joins the named final when a previous session replied with the same text", () => {
     const text = "Done.";
     const final = row("turn:old", 3, { text });

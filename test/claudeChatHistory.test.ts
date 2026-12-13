@@ -158,7 +158,8 @@ describe("Claude Code Chat history", () => {
         row("shell", "queued", "user", "<bash-stdout>ok</bash-stdout>", { turnOrigin: "human" }),
         row("loop", "shell", "user", "Check the build", { turnOrigin: "scheduled" }),
         row("old", "loop", "user", "No origin recorded"),
-        row("peer", "old", "user", "From an agent", { origin: { kind: "peer" } }),
+        row("keyed", "old", "user", "Typed", { turnOrigin: "human", promptSource: "typed" }),
+        row("peer", "keyed", "user", "From an agent", { origin: { kind: "peer" } }),
         row("goal", "peer", "user", "Go on", { origin: { kind: "auto-continuation" } }),
       ]);
       expect((yield* read()).items.map((item) => [item.id, item.author])).toEqual([
@@ -167,6 +168,7 @@ describe("Claude Code Chat history", () => {
         ["queued", "human"],
         ["shell", undefined],
         ["old", undefined],
+        ["keyed", "human"],
       ]);
     }),
   );
@@ -180,6 +182,8 @@ describe("Claude Code Chat history", () => {
         write([...branch, queued]);
         const one = yield* read();
         expect(one.items.map((item) => item.id)).toEqual(["start", "answer"]);
+        // Only the copy names the human. Both pages must agree.
+        expect(one.items[0]?.author).toBe("human");
 
         write([
           ...branch,

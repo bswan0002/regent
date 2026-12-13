@@ -87,7 +87,7 @@ The TUI uses your terminal's own colours. To replace some of them, set any of th
 | Key         | Colours                                                                         |
 | ----------- | ------------------------------------------------------------------------------- |
 | `accent`    | Navigation: tabs, the keys in hints, the selection bar and marks for what's new |
-| `human`     | In chat, the label and bar of your Messages, and of every `Prompt`              |
+| `human`     | In chat, the label and bar of `You` and `Prompt`                                |
 | `agent`     | In chat, the label and bar of another Thread's Messages                         |
 | `speaker`   | Both of those, for whichever of `human` and `agent` you leave out               |
 | `heading`   | Headings in chat                                                                |

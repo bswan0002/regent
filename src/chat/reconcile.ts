@@ -46,6 +46,8 @@ const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
   entry.deliveredAt !== undefined &&
   entry.kind === "message" &&
   candidate.kind === "user" &&
+  // What a person typed into the TUI is never the echo of a delivery.
+  candidate.author === undefined &&
   Math.abs(candidate.at - entry.deliveredAt) <= 5000 &&
   sameBody(entry, candidate);
 
