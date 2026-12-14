@@ -16,7 +16,7 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
  general-1  ● working  general · claude
  lead · 4m  Add tests for the date parser in src/dates.ts.
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ chat  i inbox 1  v peek  o attach  n next !  q quit                   ? help
+ ⏎ chat  i inbox 1  o attach  n next !  p scope  q quit         ctrl+p commands
 ```
 
 The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item), then the ones that are new to you: `Inbox 4 · 1 new` is four open items, one of which you have yet to see. See [Read your inbox](#_7-read-your-inbox).
@@ -39,9 +39,9 @@ As the pane narrows, the role goes first, then the harness, the Request, and the
 
 Every Thread stays in the tree until you archive it, even after it replies. A collapsed Thread counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
 
-The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model, and whether it's attached and its branch. Below those, it shows only what is present: each pull request, with its repo, state, and whole URL; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and each pending wait, with what it runs, how long it has run, and its timeout (`Waits`). In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request, if it has one. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection and peeking leave Messages unread. Chat marks the Messages you see read. Press `a` to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
+The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model, and whether it's attached and its branch. Below those, it shows only what is present: each pull request, with its repo, state, and whole URL; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and each pending wait, with what it runs, how long it has run, and its timeout (`Waits`). In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request, if it has one. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection leaves Messages unread. Chat marks the Messages you see read. Press `a` to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
 
-The footer shows the keys for the selected row, `R`, which refreshes the pull requests of every workspace in view, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, `R` first, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
+The footer shows the keys for the selected row, `R`, which refreshes the pull requests of every workspace in view, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, `R` first. `ctrl+p commands` always stays at the bottom right, and [finds a Thread or runs a command](#_3-find-a-thread-or-run-a-command). While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
 Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent create`.
 
@@ -69,15 +69,44 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | Enter       | Open the selected Thread                                                                 |
 | C           | Chat here                                                                                |
 | o           | [Attach](../reference/glossary.md#attach) or focus its native TUI                        |
-| v           | [Peek](../reference/glossary.md#peek) at the selected Thread                             |
 | ?           | Show every key and what each mark means. Press ? or Esc to close it                      |
+| Ctrl+P      | Find a Thread or run a command, from any screen                                          |
 | q, or Esc   | Quit. Esc closes help first. Use q to quit right after returning from chat               |
 
 When the tree is longer than the pane, a `┃` at its right edge shows how far down you are. The wheel or a trackpad scrolls it a few rows at a time. You can scroll the selected row out of sight: ↑ ↓ still move from it and bring it back. Enter, or any other key that acts on the selected row, only brings it back the first time, so you never act on a row you can't see.
 
-Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch views. Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Peek, Refresh pull requests or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
+Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch views. Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Refresh pull requests or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
 
-## 3. Open a Thread
+## 3. Find a Thread or run a command
+
+Press Ctrl+P in the tree, the Inbox tab or chat, or click `ctrl+p commands` at the bottom right.
+
+```text
+╭─ demo ───────────────────────────────────────────────────────╮
+│ ›  Find a Thread or command                                  │
+│                                                              │
+│ Waiting for you                                              │
+│ ■ reviewer-1  needs approval                                 │
+│                                                              │
+│ Recent                                                       │
+│ ● general-1                                                  │
+│                                                              │
+│ Commands                                                     │
+│ Open Inbox                                                 i │
+│ Open Chat  lead                                            C │
+│ Archive…  lead                                             X │
+│                                                              │
+│ ⏎ open  tab all projects  > commands  esc close              │
+╰──────────────────────────────────────────────────────────────╯
+```
+
+With nothing typed, it lists the Threads waiting for you, approvals first, then the ones you visited, then the commands that apply now with their keys. Type to search, folded children included. It starts in this project each time. Press Tab to search every project, and again to come back. Start with `>` to search commands only.
+
+Enter or a click opens the Thread as [Enter does in the tree](../reference/config.md#tui), or runs the command. Going to another Thread keeps the draft you were writing. Esc, Ctrl+P or a click outside closes the list.
+
+If another Thread starts waiting for you while the list is open, nothing moves. Choose `↓ Show 1 new result` to add it.
+
+## 4. Open a Thread
 
 ### Chat
 
@@ -102,11 +131,11 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 | Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52                   |
 | Ctrl+T              | Toggle mouse handling to use your terminal's own selection              |
 | Ctrl+R              | Retry every failed Message, or a lost connection                        |
-| Ctrl+O              | Open or close the scrollable key list without losing your place         |
+| Ctrl+P              | Find a Thread or run a command                                          |
 
-Click `? help` at the bottom right to open the same key list. In Chat, typing `?` adds it to your draft.
+To see every key, press Ctrl+P and choose Keyboard shortcuts. In chat, typing `?` adds it to your draft.
 
-Some terminals can't tell Shift+Enter from Enter. Ctrl+O lists Shift+Enter only where it works. Ctrl+J and Alt+Enter always add a line.
+Some terminals can't tell Shift+Enter from Enter. The key list shows Shift+Enter only where it works. Ctrl+J and Alt+Enter always add a line.
 
 An open question appears under the conversation, and what you type answers it. To write a separate Message instead, press Tab until the line above the draft starts with Message. Tab also moves between several questions and approvals. Chat stays on Messages until the Thread asks something new. A question that arrives while you're writing a Message leaves your draft alone and waits until you send it. If you opened chat from a Message in the Inbox tab, you reply to that Message.
 
@@ -122,15 +151,9 @@ Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layo
 
 ### Act from the menu
 
-Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in ▸, Peek, Refresh pull requests on a Thread with its own workspace, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
+Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in ▸, Refresh pull requests on a Thread with its own workspace, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
 
 Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
-
-## 4. Peek at a Thread
-
-Select a Thread and press `v`. Peek floats over the tree's tab and follows the Thread's turns and tool calls live. Press Ctrl-C to close it. To place peek somewhere else, set [`peek_layout`](../reference/config.md#peek).
-
-Outside Rex, the TUI can't float peek. Run `regent peek <thread>` in another terminal instead.
 
 ## 5. Archive what's done
 
@@ -170,7 +193,7 @@ Press `i` or Tab. The Inbox tab lists every open attention item in the projects 
  » lead  Message · 2m ago
  The date parser tests pass. Ready for you to merge.
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ chat  r reply  x mark read  o attach  i fleet  a read Messages        ? help
+ r reply  x read  ⏎ chat  o open  i fleet  a read  q quit       ctrl+p commands
 ```
 
 Select an item to see its details beside the list or underneath it. Check the command and its working directory before you allow a call. If the details are cut off, press `C` to review the call in chat. The Inbox enables `y` and `Y` once the pending call loads and there's room to show its details.
@@ -186,7 +209,6 @@ Select an item to see its details beside the list or underneath it. Check the co
 | Enter     | Open the item's Thread, by default in chat                                                                  |
 | C         | Chat here                                                                                                   |
 | o         | Attach or focus its native TUI                                                                              |
-| v         | Peek at that Thread                                                                                         |
 | a         | Show or hide the Messages you've read                                                                       |
 | i, or Tab | Go back to the tree                                                                                         |
 
@@ -198,14 +220,14 @@ Deny is `d`, never `n`, so reaching for "next" can't deny a call. The footer sho
  reply to lead › Merged. Retry band-dots now, and archive the reviewer when it's
                  done.
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ send  Esc cancel                                                      ? help
+ ⏎ send  Esc cancel                                             ctrl+p commands
 ```
 
 Enter sends it, and Esc closes it without sending anything. While it's open, every other key, `q` included, is text, and pasted text never acts as a key. The status line says how it went, such as `✓ Sent your reply to lead, which wakes for it.`
 
 A `•` marks an item that is new to you. A question, an approval or a problem stops being new once you choose it here and its details stay in view for a moment, or once you see a question or approval in chat. It stays in the list and in the counts until it's resolved, and looking never answers or allows anything. What you've seen is kept for every TUI and your next visit.
 
-A Message stays new until it's read. Moving the selection or peeking never reads one. It is read, and leaves the Inbox tab until you press `a`, when you reply to it with `r`, press `x`, run `regent inbox`, or see it in chat. Attaching reads every Message that Thread sent you, once its TUI opens.
+A Message stays new until it's read. Moving the selection never reads one. It is read, and leaves the Inbox tab until you press `a`, when you reply to it with `r`, press `x`, run `regent inbox`, or see it in chat. Attaching reads every Message that Thread sent you, once its TUI opens.
 
 ## 8. Act on what you see
 

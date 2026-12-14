@@ -9,6 +9,8 @@ import { useInputState } from "./inputState.ts";
 import type { InboxSource } from "./inboxSource.ts";
 
 export interface Visit {
+  /** Tells this visit from any other, of the same Thread too. */
+  readonly serial: number;
   readonly thread: FleetThread;
   readonly from: "Fleet" | "Inbox";
   readonly origin: InboxRow | null;
@@ -46,6 +48,10 @@ export const firstTarget = (
   if (origin?.what === "question" || origin?.what === "approval") return origin;
   // The reader picked this Message, so the reply goes to it.
   if (origin?.what === "message") return null;
+  // An answer left unsent keeps its Question, even one that closed meanwhile: Chat then says so.
+  // Another Question must never take the text.
+  const left = drafts.addressee(id);
+  if (left && drafts.get(chatField(id, left)).draft.text !== "") return left;
   const questions = open("question", items, id);
   if (questions.length) return questionFor(questions, id, drafts);
   // Its card is in sight either way, so a Message already begun keeps the composer.
@@ -157,6 +163,7 @@ export const useTarget = (
     id,
     drafts,
   );
+  useEffect(() => () => drafts.address(id, latest.current), [drafts, id, latest]);
   // Writing a Message keeps the Question last read in sight.
   const read = useRef<string | null>(null);
   useLayoutEffect(() => {

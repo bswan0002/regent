@@ -9,7 +9,7 @@
 import * as NodeCrypto from "node:crypto";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { type LayoutRequest, makeRexLayout, type PeekRequest } from "../src/attach/Layout.ts";
+import { type LayoutRequest, makeRexLayout } from "../src/attach/Layout.ts";
 import { DEFAULT_LAYOUT_CASES } from "./defaultLayoutCases.ts";
 import { waitOutsideDaemon } from "./realWait.ts";
 import { closeRexSessionOnExit, newScratchRexSession, rex } from "./rexScratch.ts";
@@ -122,35 +122,39 @@ const floating = (session: string) =>
     };
   });
 
-describe.skipIf(!LIVE)("Peek in real Rex", () => {
+describe.skipIf(!LIVE)("The float layout in real Rex", () => {
   it.effect("floats over the origin's window, focused, and closes on Ctrl-C", () =>
     Effect.gen(function* () {
       const project = yield* scratchSession(["orchestrator", "tui"]);
       const tuiWindow = () => sessionView(project.id).windows.find((w) => w.label === "tui")!;
-      const request: PeekRequest = {
+      const request: LayoutRequest = {
         version: 1,
         thread: { id: "t-live", name: "worker" },
         project: { name: "alpha", root: "/tmp", rexSession: project.label },
+        harness: "pi",
+        parent: null,
+        requestedBy: "human",
+        focus: true,
         cwd: "/tmp",
         origin: { block: tuiWindow().layers[0]!.blocks[0]!.block_id },
         // Announces itself once it has outlived Rex's quick-exit window (see below).
-        command: ["/bin/sh", "-c", "sleep 0.5; echo peeking; exec /bin/cat"],
+        command: ["/bin/sh", "-c", "sleep 0.5; echo floating; exec /bin/cat"],
       };
-      yield* makeRexLayout().peek(request, undefined);
+      yield* makeRexLayout().open(request, "float");
       expect(floating(project.id)).toEqual([
         { window: "orchestrator", layers: [], focused: "shell" },
-        { window: "tui", layers: [["peek worker"]], focused: "peek worker" },
+        { window: "tui", layers: [["worker"]], focused: "worker" },
       ]);
 
-      const peek = tuiWindow().focused_block_id;
+      const block = tuiWindow().focused_block_id;
       // Rex keeps a terminal open when its program exits within `quick_exit_threshold_ms`
       // (250 by default), so the user can read the error. Ctrl-C waits until it has outlived that (#276).
-      yield* waitOutsideDaemon("the peek's program in real Rex prints that it is peeking", () =>
-        rex("block", "capture", "-s", peek, "-b", peek).includes("peeking"),
+      yield* waitOutsideDaemon("the command floating in real Rex has started", () =>
+        rex("block", "capture", "-s", block, "-b", block).includes("floating"),
       );
-      rex("send-key", "-s", peek, "-b", peek, "ctrl+c");
+      rex("send-key", "-s", block, "-b", block, "ctrl+c");
       yield* waitOutsideDaemon(
-        "real Rex closes the peek's floating layer",
+        "real Rex closes the floating layer",
         () => floating(project.id)[1]!.layers.length === 0,
       );
     }).pipe(Effect.scoped),

@@ -14,6 +14,7 @@
 import {
   Box,
   type DOMElement,
+  type Key,
   measureElement,
   useApp,
   useInput,
@@ -21,7 +22,16 @@ import {
   useStdout,
   useWindowSize,
 } from "ink";
-import { createElement as h, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  createElement as h,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import { Chat, type ChatControls } from "./Chat.ts";
 import { useReceipts } from "./chatHistory.ts";
 import { makeDrafts } from "./chatDrafts.ts";
@@ -53,11 +63,15 @@ import {
   helpEntries,
   hintsFor,
   keyOf,
+  PALETTE,
+  paletteCommands,
+  type Selected,
+  type View,
 } from "./bindings.ts";
 import { Body, hoverKeyOf, ListBody, Pane } from "./body.ts";
 import { Composer, type Composing, composerRows, edited, sendable, withTyped } from "./composer.ts";
 import { detailLayout, paneLines, stripLines } from "./detail.ts";
-import { FOOTER_LINES, Footer } from "./footer.ts";
+import { FOOTER_LINES, Footer, paletteHintAt } from "./footer.ts";
 import { HEADER_LINES, Header, type HeaderView, headerLine, tabAt, talliesOf } from "./header.ts";
 import { type Hover, type HoverTarget, hoverStep, shownHover } from "./hover.ts";
 import { Help, helpScrollMax } from "./help.ts";
@@ -89,6 +103,7 @@ import {
   MenuView,
 } from "./menu.ts";
 import { currentViewport, type MouseHandlers, useMouse } from "./mouse.ts";
+import { type PaletteModel, type PaletteState, usePalette } from "./palette.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { GlyphStyle } from "./pullRequestBadge.ts";
 import type { PendingWait } from "../waits/operations.ts";
@@ -104,6 +119,7 @@ import {
   statusLines,
 } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
+import { dimmedTheme, ThemeContext } from "./theme.ts";
 import { firstShownFor, placeScroll, scrollThumb, scrollTree, topOfTree } from "./treeScroll.ts";
 
 /** What the app hears from the `fleet` stream. */
@@ -155,8 +171,6 @@ export interface AppProps {
   readonly archive: (thread: FleetThread) => Promise<Status>;
   /** The named layouts the menu's **Open in ▸** lists, read from config at each menu (#782). */
   readonly layouts: () => ReadonlyArray<string>;
-  /** Opens peek on the Thread. Resolves with a status line, or rejects with why it did not. */
-  readonly peek: (thread: FleetThread) => Promise<string>;
   /**
    * Refreshes pull requests now, resolving with what the status line says (#798): the workspace of
    * a Thread, from its menu, or with `R` every workspace in a project, or with null in every one.
@@ -215,13 +229,34 @@ const attachPhaseOf = (thread: FleetThread | undefined) => {
   return thread.attach.status === "running" ? "running" : "in-progress";
 };
 
+/**
+ * Ink reports a read of several characters as one text. Part Ctrl+P from what is around it, and
+ * Enter and Tab from what is typed into the palette: a query and its Enter can come in one read.
+ * A paste is none of this (`usePaste`).
+ */
+const keysIn = (input: string, key: Key, open: boolean): ReadonlyArray<readonly [string, Key]> => {
+  const at = open ? 0 : input.indexOf(CTRL_P);
+  if (at < 0 || input.length < 2) return [[input, key]];
+  return [...(at > 0 ? [input.slice(0, at)] : []), ...input.slice(at).split(/([\u0010\r\t])/)]
+    .filter((piece) => piece !== "")
+    .map((piece) => [
+      piece === CTRL_P ? "p" : piece,
+      {
+        ...key,
+        ctrl: key.ctrl || piece === CTRL_P,
+        return: key.return || piece === "\r",
+        tab: key.tab || piece === "\t",
+      },
+    ]);
+};
+const CTRL_P = "\u0010";
+
 export const App = ({
   chat,
   feed,
   attach,
   archive,
   layouts,
-  peek,
   cancelWait,
   refreshPullRequests,
   inbox,
@@ -245,7 +280,13 @@ export const App = ({
   const [selected, setSelected, selectedNow] = useInputState<string | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [visit, setVisit, visitNow] = useInputState<Visit | null>(null);
+  const visits = useRef(0);
+  // The Threads visited in this run of the TUI, latest first.
+  const [recent, setRecent] = useState<ReadonlyArray<string>>([]);
+  const visited = (id: string) => setRecent((ids) => [id, ...ids.filter((each) => each !== id)]);
   const controls = useRef<ChatControls | null>(null);
+  const theme = useContext(ThemeContext);
+  const dimmed = useMemo(() => dimmedTheme(theme), [theme]);
   const guardEscapeUntil = useRef(0);
   const [openHint, setOpenHint] = useState(() => chat && (chat.settings()?.open ?? "chat"));
   const chatError = useCallback((message: string) => setStatus(err(message)), []);
@@ -255,6 +296,8 @@ export const App = ({
   const [clock, setClock] = useState(now);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [help, setHelp, helpNow] = useInputState(false);
+  // The palette the keys were opened from, which closing them goes back to.
+  const behindHelp = useRef<PaletteState | null>(null);
   const [menu, setMenuState] = useState<Menu | null>(null);
   // The menu as the latest key left it: keys typed faster than a render each see the last.
   const menuNow = useRef(menu);
@@ -346,6 +389,7 @@ export const App = ({
     }
     if (phase === "headless" && !opening.caughtUp) return;
     setOpening(null);
+    if (phase === "running") visited(opening.threadId);
     const next = phase === "running" ? ok(`Opened ${opening.name}.`) : null;
     setStatus((shown) => (shown === opening.status || shown === null ? next : shown));
   }, [fleet, opening]);
@@ -375,6 +419,19 @@ export const App = ({
         project,
       }),
     [shown.attention, fleet.threads, details, showRead, project],
+  );
+
+  // Chat and the palette reach every project's Threads, whichever the Fleet shows.
+  const allItems = useMemo(
+    () =>
+      inboxRows({
+        attention: fleet.attention,
+        threads: fleet.threads,
+        details: noDetails,
+        showRead: false,
+        project: null,
+      }),
+    [fleet.attention, fleet.threads],
   );
 
   // What the items are about, queried when the Inbox opens, when its items change, and when the
@@ -523,6 +580,7 @@ export const App = ({
     const earlierFailures = new Set(attachFailures(fleet, thread.id));
     void (layout === undefined ? attach(thread) : attach(thread, layout)).then((replied) => {
       follow(asked, replied);
+      if (replied.kind === "ok") visited(thread.id);
       if (replied.kind === "busy") {
         setOpening({
           threadId: thread.id,
@@ -551,6 +609,8 @@ export const App = ({
 
   /** Opens the menu on the Thread, at a click or beside its row. */
   const openMenu = (thread: FleetThread, anchor: Menu["anchor"]) => {
+    // An archived Thread has none of them without Chat.
+    if (!menuItems(thread, [], !!chat).length) return;
     let names: ReadonlyArray<string> = [];
     try {
       names = layouts();
@@ -570,8 +630,6 @@ export const App = ({
         return open(thread);
       case "open-in":
         return open(thread, action.layout);
-      case "peek":
-        return actions.peek(thread);
       case "refresh-pull-requests":
         return actions.refreshPullRequests(thread);
       case "archive":
@@ -579,29 +637,32 @@ export const App = ({
     }
   };
 
-  const visitThread = (
+  /** Goes to the Thread as `via` is configured to, or says why it can't. */
+  const enterThread = (
     thread: FleetThread | null,
     via: "open" | "click" | "chat",
     origin: InboxRow | null = null,
-  ) => {
-    if (!thread) return setStatus(err("This item no longer has a Thread in the Fleet."));
-    if (visitNow.current) return;
-    if (!chat) {
-      if (via !== "click" || !origin) open(thread);
-      return;
-    }
+  ): string | null => {
+    if (!thread) return "This item no longer has a Thread in the Fleet.";
+    const native = () => {
+      open(thread);
+      return null;
+    };
+    if (!chat) return via !== "click" || !origin ? native() : null;
     const settings = chat.settings();
     setOpenHint(settings?.open ?? "chat");
     const action = via === "chat" ? "chat" : (settings?.[via] ?? "chat");
-    if (action === "select") return;
-    if (lost) return setStatus(err("The Daemon is disconnected."));
-    if (action === "attach") return open(thread);
-    if (action === "peek") return actions.peek(thread);
+    if (action === "select") return null;
+    if (lost) return "The Daemon is disconnected.";
+    if (action === "attach") return native();
+    // Staying is no new visit: no command runs, and no receipt starts again.
+    if (visitNow.current?.thread.id === thread.id) return null;
     const next: Visit = {
+      serial: ++visits.current,
       thread,
       ...(homeDir ? { homeDir } : {}),
       from: modeNow.current === "inbox" ? "Inbox" : "Fleet",
-      initial: firstTarget(items, thread.id, origin, drafts),
+      initial: firstTarget(allItems, thread.id, origin, drafts),
       origin,
       settings,
     };
@@ -610,12 +671,42 @@ export const App = ({
     if (origin) {
       inboxAt.current = Math.max(0, inboxIndex(origin.key));
       chooseItem(origin.key);
-    } else choose(thread.id);
+    }
+    visited(thread.id);
     setVisit(next);
+    return null;
+  };
+  const visitThread = (...to: Parameters<typeof enterThread>) => {
+    const problem = enterThread(...to);
+    if (problem !== null) setStatus(err(problem));
+  };
+  /**
+   * Selects what the screen under Chat shows of the Thread: in the Fleet its row, or the one it is
+   * folded under, and in the Inbox its oldest item. Neither's filters change for it.
+   */
+  const landOn = (thread: FleetThread) => {
+    if (modeNow.current === "inbox") {
+      // The composer's item stays beside its draft.
+      const item = composingNow.current === null ? oldestFor(items, thread.id) : null;
+      if (!item) return;
+      setInboxSelected(item.key);
+      // It was not read here, so it is not yet seen.
+      return setLandedOn(item.key);
+    }
+    const known = new Map(fleet.threads.map((each) => [each.id, each]));
+    for (
+      let at: FleetThread | undefined = known.get(thread.id);
+      at;
+      at = at.parent === null ? undefined : known.get(at.parent)
+    ) {
+      const { id } = at;
+      if (selectable.some((row) => row.thread.id === id)) return choose(id);
+    }
   };
   const closeChat = () => {
     guardEscapeUntil.current = now() + ESCAPE_GUARD_MS;
-    const origin = visitNow.current?.origin;
+    const left = visitNow.current;
+    const origin = left?.origin;
     if (origin && !items.some((row) => row.key === origin.key)) {
       const same = origin.messageId
         ? items.find((row) => row.messageId === origin.messageId)
@@ -623,9 +714,32 @@ export const App = ({
       const next = same ?? items[Math.min(items.length - 1, inboxAt.current)];
       setInboxSelected(next?.key ?? null);
       setLandedOn(next?.key ?? null);
-    }
+    } else if (left && !origin) landOn(left.thread);
     setHover(null);
+    setHelp(false);
     setVisit(null);
+  };
+  const showHelp = () => {
+    setHelp(true);
+    setHelpOffset(0);
+  };
+  /** Closes the keys, and goes back to the search they were found with. */
+  const closeHelp = () => {
+    setHelp(false);
+    const from = behindHelp.current;
+    behindHelp.current = null;
+    if (from) palette.show(from);
+  };
+  /** Opens the palette over any screen, but never over a choice that waits to be confirmed. */
+  const togglePalette = () => {
+    if (palette.isOpen()) return palette.dismiss();
+    if (archivingNow.current !== null) return;
+    if (visit && visitNow.current === visit && controls.current?.confirming()) return;
+    setMenu(null);
+    setHover(null);
+    if (helpNow.current && behindHelp.current) return closeHelp();
+    setHelp(false);
+    palette.show();
   };
 
   const actions: FleetActions = {
@@ -672,9 +786,10 @@ export const App = ({
     open: (thread) => visitThread(thread, "open", itemNow()),
     chat: (thread) => visitThread(thread, "chat", itemNow()),
     native: open,
-    toggleHelp: () => {
-      setHelp(!helpNow.current);
-      setHelpOffset(0);
+    toggleHelp: () => (helpNow.current ? closeHelp() : showHelp()),
+    togglePalette,
+    get conversation() {
+      return (visitNow.current && controls.current?.actions) || null;
     },
     scrollHelp: (by) =>
       setHelpOffset((offset) =>
@@ -723,6 +838,10 @@ export const App = ({
     send: () => {
       const composing = composingNow.current;
       if (composing === null || !sendable(composing)) return;
+      if (composedClosed(composing))
+        return setStatus(
+          err(`${composing.row.name}'s request is no longer open. Nothing was sent.`),
+        );
       setComposing(null);
       const { row, purpose } = composing;
       const text = composing.text.trim();
@@ -783,33 +902,30 @@ export const App = ({
       if (!yes) return setStatus(ok(`Kept ${thread.name}.`));
       writing(`Archiving ${thread.name}…`, () => archive(thread));
     },
-    peek: (thread) => {
-      const asked = busy(`Opening peek on ${thread.name}…`);
-      setStatus(asked);
-      peek(thread).then(
-        (message) => follow(asked, ok(message)),
-        (error: unknown) =>
-          follow(
-            asked,
-            err(`Peek failed: ${error instanceof Error ? error.message : String(error)}`),
-          ),
-      );
-    },
   };
 
   const inInbox = mode === "inbox";
-  // The composer takes every key its bindings don't as text, so it comes before help.
+  /** Answered elsewhere, or withdrawn, while its answer was being written. */
+  const composedClosed = ({ row, purpose }: Composing) =>
+    fleet.loaded &&
+    (purpose === "answer" || purpose === "deny") &&
+    !allItems.some((item) => item.key === row.key);
   /** The view keys go to, from the menu and the question as the latest key left them. */
-  const viewNow = () =>
-    composingNow.current !== null
-      ? "compose"
-      : archivingNow.current !== null
-        ? "confirm"
-        : menuTarget(menuNow.current) !== undefined
-          ? "menu"
-          : helpNow.current
-            ? "help"
-            : modeNow.current;
+  const viewNow = (): View =>
+    visitNow.current
+      ? helpNow.current
+        ? "chat-keys"
+        : "chat"
+      : helpNow.current
+        ? "help"
+        : // The composer takes every key its bindings don't as text.
+          composingNow.current !== null
+          ? "compose"
+          : archivingNow.current !== null
+            ? "confirm"
+            : menuTarget(menuNow.current) !== undefined
+              ? "menu"
+              : modeNow.current;
   const view = viewNow();
   const chosen = inInbox ? currentItem : current;
   // Chat cannot act on a Tab before its first frame. Text after one was meant for
@@ -832,16 +948,30 @@ export const App = ({
       return;
     drafts.edit(chatField(next.thread.id, next.initial), (draft) => pasteDraft(draft, text));
   };
-  useInput((input, key) => {
-    if (key.eventType === "release" || (key.escape && key.eventType === "repeat")) return;
-    // Cmd with a letter reaches regent in a Kitty-protocol terminal. It is not that letter.
-    if (key.super || key.hyper) return;
-    if (visit) return controls.current?.onInput(input, key);
-    if (visitNow.current) {
-      if (key.escape) return closeChat();
-      if (key.tab) switchedEarly.current = visitNow.current;
-      else if (!key.ctrl && !key.meta && !key.super && !key.hyper) openingText(input);
+  /** What the view's keys act on, as the latest key left the selection. */
+  const focusNow = () =>
+    modeNow.current === "inbox"
+      ? (itemNow() ?? undefined)
+      : selectable[fleetIndex(selectedNow.current)];
+  const onKey = (input: string, key: Key) => {
+    if (keyOf(input, key) === PALETTE.keys[0]) {
+      // Held, it must not open and close the palette in turn.
+      if (key.eventType !== "repeat") PALETTE.run(actions);
       return;
+    }
+    if (palette.isOpen()) return palette.onInput(input, key);
+    const next = visitNow.current;
+    if (next && next !== visit) {
+      if (key.escape) return closeChat();
+      if (key.tab) switchedEarly.current = next;
+      else if (!key.ctrl && !key.meta) openingText(input);
+      return;
+    }
+    // Typed at the palette, before the frame without it.
+    if (palette.turned()) return;
+    if (visit) {
+      setStatus(afterKey);
+      return controls.current?.onInput(input, key);
     }
     if (key.escape && viewNow() === modeNow.current) {
       const at = now();
@@ -854,7 +984,7 @@ export const App = ({
     setStatus(afterKey);
     // A key may move what is under the pointer, which reports nothing until it moves again.
     setHover(null);
-    const open = composingNow.current;
+    const open = helpNow.current ? null : composingNow.current;
     if (open !== null) {
       const name = keyOf(input, key);
       const binding =
@@ -862,10 +992,7 @@ export const App = ({
       if (binding !== undefined) return binding.run(actions, open.row, name!);
       return setComposing({ ...open, text: edited(open.text, input, key) });
     }
-    const focus =
-      modeNow.current === "inbox"
-        ? (itemNow() ?? undefined)
-        : selectable[fleetIndex(selectedNow.current)];
+    const focus = focusNow();
     // A permission shortcut must always refer to the approval actually on screen.
     if (
       (input === "y" || input === "Y") &&
@@ -881,12 +1008,20 @@ export const App = ({
       // Out of sight on the screen the key was typed at, or since.
       outOfSight: context.outOfSight === true || outOfSight(),
     });
+  };
+  useInput((input, key) => {
+    if (key.eventType === "release" || (key.escape && key.eventType === "repeat")) return;
+    // Cmd with a letter reaches regent in a Kitty-protocol terminal. It is not that letter.
+    if (key.super || key.hyper) return;
+    for (const each of keysIn(input, key, palette.isOpen())) onKey(...each);
   });
   // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
   usePaste((pasted) => {
+    if (palette.isOpen()) return palette.onPaste(pasted);
+    if (visitNow.current && visitNow.current !== visit) return openingText(pasted);
+    if (palette.turned()) return;
     if (visit) return controls.current?.onPaste(pasted);
-    if (visitNow.current) return openingText(pasted);
-    const open = composingNow.current;
+    const open = helpNow.current ? null : composingNow.current;
     if (open !== null) setComposing({ ...open, text: withTyped(open.text, pasted) });
   });
 
@@ -916,9 +1051,11 @@ export const App = ({
       : stripLines(current, detailContext, columns);
   // The composer's rows come out of the list and the pane, above the footer's rule.
   // A long draft shows its end, and takes at most half the rows between header and footer.
+  const shownComposing =
+    composing === null || help ? null : { ...composing, closed: composedClosed(composing) };
   const composerMax = Math.max(1, Math.floor((screenRows - HEADER_LINES - FOOTER_LINES) / 2) - 1);
   const middleRows =
-    screenRows - HEADER_LINES - FOOTER_LINES - composerRows(composing, columns, composerMax);
+    screenRows - HEADER_LINES - FOOTER_LINES - composerRows(shownComposing, columns, composerMax);
   const rowsAt = (width: number) =>
     middleRows - lostLines(lost) - statusLines(shownStatus, width).length;
   const layout =
@@ -950,9 +1087,52 @@ export const App = ({
     lost: lost !== null,
     inbox: shown.attention.length,
     showRead,
+    archived,
     outOfSight: outOfSight(),
+    outsideProject: home === null,
   };
   const withApproval = { ...basic, approvals: details.approvals };
+  /** Chat's Thread as the fleet has it now. */
+  const visitedNow = ({ thread }: Visit): Selected => ({
+    kind: "visited",
+    thread: fleet.threads.find((row) => row.id === thread.id) ?? thread,
+  });
+  const chatContext = (): BindingContext => {
+    const conversation = controls.current?.state;
+    return { ...basic, ...(conversation ? { conversation } : {}) };
+  };
+  const palette = usePalette({
+    screen: { columns, rows: screenRows },
+    read: (): PaletteModel => {
+      const on = visitNow.current;
+      const view = viewNow();
+      const commands = on
+        ? // Chat's own commands reach it only once it has drawn.
+          paletteCommands(view, visitedNow(on), chatContext())
+        : paletteCommands(view, focusNow(), basic);
+      return {
+        threads: fleet.threads,
+        items: allItems,
+        recent,
+        current: on?.thread.id ?? null,
+        home,
+        commands,
+      };
+    },
+    open: (thread) => {
+      const problem = enterThread(thread, "open");
+      // An attach leaves this screen where it is, with the Thread selected.
+      if (problem === null && !visitNow.current) landOn(thread);
+      return problem;
+    },
+    run: (command, from) => {
+      command.run(actions);
+      if (helpNow.current) behindHelp.current = from;
+    },
+    dismissed: () => {
+      guardEscapeUntil.current = now() + ESCAPE_GUARD_MS;
+    },
+  });
   // The selected item's own keys, which its pane lists after it, the composer open or not.
   const itemKeys = (options: BindingContext): Line =>
     hintsFor("inbox", chosen, options)
@@ -1002,6 +1182,7 @@ export const App = ({
   const viewed =
     legible &&
     !help &&
+    !palette.shown &&
     connected &&
     currentItem?.key === inboxSelected &&
     currentItem.key !== landedOn
@@ -1024,8 +1205,11 @@ export const App = ({
     summary: summaryLine(summaryOf(items)),
   };
 
+  const hints = hintsFor(view, chosen, context);
+
   /** What a click or the pointer at a 1-based cell lands on, as the latest key left the menu. */
   type Target =
+    | { readonly kind: "palette" }
     | { readonly kind: "menu"; readonly hit: NonNullable<MenuHit> }
     | { readonly kind: "tab"; readonly view: HeaderView }
     | { readonly kind: "item"; readonly key: string }
@@ -1048,7 +1232,11 @@ export const App = ({
       const view = tabAt(headerModel, columns, column, screenRow);
       return view === null ? null : { kind: "tab", view };
     }
-    if (column > listWidth) return null;
+    if (screenRow === screenRows) {
+      const { start, end } = paletteHintAt(hints, columns);
+      return column > start && column <= end ? { kind: "palette" } : null;
+    }
+    if (column > listWidth || helpNow.current || composingNow.current !== null) return null;
     const line = screenRow - 1 - listStart;
     if (line < 0 || line >= listHeight) return null;
     if (inInbox) {
@@ -1058,14 +1246,21 @@ export const App = ({
     const row = rows[firstShown + line];
     return row === undefined ? null : { kind: "row", row };
   };
-  /** Whether clicks are read at all: not under help, the composer, or the archive's question. */
-  const clickable = () =>
+  /**
+   * Whether the screen's own rows are clicked: not under help, the composer, or the archive's
+   * question. The palette's hint is, under all but the last.
+   */
+  const clickable = () => !helpNow.current && composingNow.current === null && hintClickable();
+  const hintClickable = () =>
     !visitNow.current &&
-    !helpNow.current &&
     modeNow.current === mode &&
     menuNow.current?.threadId === menu?.threadId &&
-    composingNow.current === null &&
     archivingNow.current === null;
+  const clickedAt = (column: number, screenRow: number): Target => {
+    if (!hintClickable()) return null;
+    const target = targetAt(column, screenRow);
+    return target?.kind === "palette" || clickable() ? target : null;
+  };
 
   /**
    * What the screen under the pointer is laid out as: a hover found in one layout is not shown
@@ -1101,7 +1296,7 @@ export const App = ({
       if (scrollable()) scrollBy(WHEEL_ROWS * direction);
     },
     onMotion: ({ column, row: screenRow }) => {
-      const target = clickable() ? targetAt(column, screenRow) : null;
+      const target = clickedAt(column, screenRow);
       const over: HoverTarget | null =
         target === null
           ? null
@@ -1109,7 +1304,7 @@ export const App = ({
             ? target.hit.index === null
               ? null
               : { kind: "menu", box: target.hit.box, index: target.hit.index }
-            : target.kind === "tab"
+            : target.kind === "tab" || target.kind === "palette"
               ? target
               : target.kind === "item"
                 ? { kind: "line", key: target.key }
@@ -1120,9 +1315,10 @@ export const App = ({
       setHover(hoverStep(hoverNow.current, over, layoutKey));
     },
     onClick: ({ row: screenRow, column, button }) => {
+      const target = clickedAt(column, screenRow);
+      if (target?.kind === "palette") return button === "left" ? togglePalette() : undefined;
       // While the composer is open, the selection stays on the item it answers.
       if (!clickable()) return;
-      const target = targetAt(column, screenRow);
       const latest = menuNow.current;
       if (latest !== null && menuThread !== undefined) {
         // Only a left click runs an item; a right click on the menu leaves it as it is.
@@ -1176,27 +1372,56 @@ export const App = ({
     modeNow.current === "fleet" && clickable() && menuTarget(menuNow.current) === undefined;
   // One stdin listener after Ink’s own. Keep it through view changes, including
   // the interval between the first frame and React’s passive effects.
-  useMouse(() => (visit ? (controls.current?.mouse ?? null) : fleetMouse));
+  useMouse(() => {
+    if (palette.isOpen()) return palette.mouse;
+    // A click that closed the palette does nothing more, before the frame without it.
+    if (palette.turned()) return null;
+    if (!visit) return visitNow.current ? null : fleetMouse;
+    return visitNow.current && visitNow.current !== visit
+      ? null
+      : (controls.current?.mouse ?? null);
+  });
 
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
+  /** The view under the palette: the theme dims it, and it stays mounted. */
+  const framed = (under: ReactElement) =>
+    h(
+      Box,
+      { width: columns, height: screenRows, overflow: "hidden" },
+      h(ThemeContext, { key: "under", value: palette.shown ? dimmed : theme }, under),
+      palette.view,
+    );
   if (visit && chat)
-    return h(Chat, {
-      controls,
-      visit,
-      typedAhead: () => typedEarly.current === visit,
-      now,
-      source: chat,
-      drafts,
-      items,
-      details,
-      inbox,
-      connected,
-      thread: fleet.threads.find((row) => row.id === visit.thread.id),
-      reconnect: actions.reconnect,
-      close: closeChat,
-      onError: chatError,
-    });
-  const hints = hintsFor(view, chosen, context);
+    return framed(
+      h(Chat, {
+        key: visit.serial,
+        controls,
+        visit,
+        typedAhead: () => typedEarly.current === visit,
+        now,
+        source: chat,
+        drafts,
+        items: allItems,
+        details,
+        inbox,
+        connected,
+        thread: fleet.threads.find((row) => row.id === visit.thread.id),
+        reconnect: actions.reconnect,
+        close: closeChat,
+        runKey: (name) => {
+          const on = visitedNow(visit);
+          const binding = bindingFor(viewNow(), name, on, chatContext());
+          binding?.run(actions, on, name);
+          return binding !== undefined;
+        },
+        openPalette: togglePalette,
+        covered: palette.shown,
+        keys: help,
+        keysNow: () => helpNow.current,
+        status,
+        onError: chatError,
+      }),
+    );
 
   const paneSplit = pane === null ? null : { at: listWidth, junction: "┴" as const };
 
@@ -1248,56 +1473,63 @@ export const App = ({
           listRef: list,
         });
 
-  return h(
-    Box,
-    { flexDirection: "column", width: columns, height: screenRows },
+  return framed(
     h(
       Box,
-      { flexDirection: "column", flexShrink: 0 },
-      h(Header, {
-        ...headerModel,
-        columns,
-        hovered: hovered?.kind === "tab" ? hovered.view : null,
-        split: pane === null ? null : { at: listWidth, junction: "┬" },
-      }),
-      pane === null ? h(DaemonLost, { lost, columns }) : null,
-    ),
-    pane === null || chosen === undefined
-      ? body
-      : h(
-          Box,
-          { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, overflow: "hidden" },
-          h(
-            Box,
-            { flexDirection: "column", width: listWidth, flexShrink: 0 },
-            h(DaemonLost, { lost, columns: listWidth }),
-            body,
-            h(StatusLine, { status: shownStatus, columns: listWidth }),
-          ),
-          h(Pane, {
-            lines:
-              chosen.kind === "item"
-                ? beside!.lines
-                : paneLines(chosen, detailContext, pane.paneWidth, middleRows),
-            width: pane.paneWidth,
-          }),
-        ),
-    shownStrip ? h(Strip, { lines: shownStrip, columns }) : null,
-    h(
-      Box,
-      { flexDirection: "column", flexShrink: 0 },
-      pane === null ? h(StatusLine, { status: shownStatus, columns }) : null,
-      composing === null
-        ? null
-        : h(Composer, { composing, columns, maxLines: composerMax, split: paneSplit }),
-      h(Rule, { width: columns, split: composing === null ? paneSplit : null }),
-      h(Footer, { hints, columns }),
-    ),
-    boxes === null
-      ? null
-      : h(MenuView, {
-          boxes,
-          hovered: hovered?.kind === "menu" ? { box: hovered.box, index: hovered.index } : null,
+      { flexDirection: "column", width: columns, height: screenRows },
+      h(
+        Box,
+        { flexDirection: "column", flexShrink: 0 },
+        h(Header, {
+          ...headerModel,
+          columns,
+          hovered: hovered?.kind === "tab" ? hovered.view : null,
+          split: pane === null ? null : { at: listWidth, junction: "┬" },
         }),
+        pane === null ? h(DaemonLost, { lost, columns }) : null,
+      ),
+      pane === null || chosen === undefined
+        ? body
+        : h(
+            Box,
+            { flexDirection: "row", flexGrow: 1, flexShrink: 1, flexBasis: 0, overflow: "hidden" },
+            h(
+              Box,
+              { flexDirection: "column", width: listWidth, flexShrink: 0 },
+              h(DaemonLost, { lost, columns: listWidth }),
+              body,
+              h(StatusLine, { status: shownStatus, columns: listWidth }),
+            ),
+            h(Pane, {
+              lines:
+                chosen.kind === "item"
+                  ? beside!.lines
+                  : paneLines(chosen, detailContext, pane.paneWidth, middleRows),
+              width: pane.paneWidth,
+            }),
+          ),
+      shownStrip ? h(Strip, { lines: shownStrip, columns }) : null,
+      h(
+        Box,
+        { flexDirection: "column", flexShrink: 0 },
+        pane === null ? h(StatusLine, { status: shownStatus, columns }) : null,
+        shownComposing === null
+          ? null
+          : h(Composer, {
+              composing: shownComposing,
+              columns,
+              maxLines: composerMax,
+              split: paneSplit,
+            }),
+        h(Rule, { width: columns, split: shownComposing === null ? paneSplit : null }),
+        h(Footer, { hints, columns, hovered: hovered?.kind === "palette" }),
+      ),
+      boxes === null
+        ? null
+        : h(MenuView, {
+            boxes,
+            hovered: hovered?.kind === "menu" ? { box: hovered.box, index: hovered.index } : null,
+          }),
+    ),
   );
 };

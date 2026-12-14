@@ -18,7 +18,6 @@ const frame = (lines: ReadonlyArray<Line>) => lines.map((line) => text(line).tri
 const SPEC_HINTS: ReadonlyArray<Hint> = [
   { key: "⏎", label: "open", priority: 0 },
   { key: "i", label: "inbox 3", priority: 0 },
-  { key: "v", label: "peek", priority: 1 },
   { key: "←→", label: "fold", priority: 4 },
   { key: "n", label: "next needing you", short: "next !", priority: 1 },
   { key: "p", label: "all projects", short: "scope", priority: 5 },
@@ -28,13 +27,13 @@ const SPEC_HINTS: ReadonlyArray<Hint> = [
 
 /** The spec's ladder, at each width. */
 const LADDER = `
-140 │  ⏎ open  i inbox 3  v peek  ←→ fold  n next needing you  p all projects  a archived  q quit                                          ? help
-100 │  ⏎ open  i inbox 3  v peek  ←→ fold  n next needing you  p all projects  a archived  q quit  ? help
- 80 │  ⏎ open  i inbox 3  v peek  ←→ fold  n next !  p scope  q quit           ? help
- 64 │  ⏎ open  i inbox 3  v peek  ←→ fold  n next !  q quit    ? help
- 52 │  ⏎ open  i inbox 3  v peek  n next !         ? help
- 40 │  ⏎ i v n                         ? help
- 30 │  ⏎ i v n               ? help
+140 │  ⏎ open  i inbox 3  ←→ fold  n next needing you  p all projects  a archived  q quit                                         ctrl+p commands
+100 │  ⏎ open  i inbox 3  ←→ fold  n next !  p scope  a archived  q quit                  ctrl+p commands
+ 80 │  ⏎ open  i inbox 3  ←→ fold  n next !  p scope  q quit          ctrl+p commands
+ 64 │  ⏎ open  i inbox 3  ←→ fold  n next !  q quit   ctrl+p commands
+ 52 │  ⏎ open  i inbox 3  n next !        ctrl+p commands
+ 40 │  ⏎ open  i inbox 3  n next !     ctrl+p
+ 30 │  ⏎ i n                 ctrl+p
 `
   .trim()
   .split("\n")
@@ -68,31 +67,31 @@ describe("the footer", () => {
     expect(text(fitHints(SPEC_HINTS, width)).trimEnd()).toBe(footer);
   });
 
-  it("fits every width from 30 to 140 whole, with ? help at the right edge", () => {
+  it("fits every width from 30 to 140 whole, with the way to the palette at the right edge", () => {
     for (const hints of [SPEC_HINTS, tableHints, hintsFor("help", selected, CONTEXT)]) {
       for (let width = 30; width <= 140; width++) {
         const line = fitHints(hints, width);
         expect(cells(line), `${width}`).toBe(width);
         expect(text(line)).not.toContain("…");
-        expect(text(line).endsWith("? help "), `${width}: ${text(line)}`).toBe(true);
+        expect(text(line), `${width}`).toMatch(/ {2}ctrl\+p(?: commands)? $/);
       }
     }
   });
 
   it.each([
-    [140, " ⏎ open  i inbox 3  v peek  ←→ fold  p all projects  a archived  R refresh PRs  q quit"],
-    [100, " ⏎ open  i inbox 3  v peek  ←→ fold  p all projects  a archived  R refresh PRs  q quit"],
-    [90, " ⏎ open  i inbox 3  v peek  ←→ fold  p scope  a archived  R refresh  q quit"],
+    [140, " ⏎ open  i inbox 3  ←→ fold  p all projects  a archived  R refresh PRs  q quit"],
+    [100, " ⏎ open  i inbox 3  ←→ fold  p all projects  a archived  R refresh PRs  q quit"],
+    [90, " ⏎ open  i inbox 3  ←→ fold  p scope  a archived  R refresh  q quit"],
     // R goes first.
-    [80, " ⏎ open  i inbox 3  v peek  ←→ fold  p scope  a archived  q quit"],
-    [64, " ⏎ open  i inbox 3  v peek  ←→ fold  p scope  q quit"],
-    [52, " ⏎ open  i inbox 3  v peek  ←→ fold  q quit"],
-    [40, " ⏎ open  i inbox 3  v peek"],
-    [30, " ⏎ i v"],
+    [80, " ⏎ open  i inbox 3  ←→ fold  p scope  a archived  q quit"],
+    [64, " ⏎ open  i inbox 3  ←→ fold  p scope  q quit"],
+    [52, " ⏎ open  i inbox 3  q quit"],
+    [40, " ⏎ open  i inbox 3"],
+    [30, " ⏎ open  i inbox 3"],
   ])("keeps the spec's ladder for the table's own hints at %i columns", (width, kept) => {
     const footer = text(fitHints(tableHints, width));
     expect(footer.slice(0, kept.length)).toBe(kept);
-    expect(footer.slice(kept.length).trim()).toBe("? help");
+    expect(footer.slice(kept.length).trim()).toBe(width > 30 ? "ctrl+p commands" : "ctrl+p");
   });
 
   it("never cuts a hint or fails, down to no width at all", () => {
@@ -109,7 +108,9 @@ describe("the footer", () => {
     const line = fitHints(SPEC_HINTS.slice(0, 1), 40);
     expect(line.find((part) => part.text === "⏎")).toMatchObject({ role: "accent", bold: true });
     expect(line.find((part) => part.text === " open")).toMatchObject({ role: "muted" });
-    expect(line.find((part) => part.text === "?")).toMatchObject({ role: "accent", bold: true });
+    // The palette's key is no accent.
+    expect(line.find((part) => part.text === "ctrl+p")).toMatchObject({ role: "text" });
+    expect(line.find((part) => part.text === " commands")).toMatchObject({ role: "muted" });
   });
 
   it("drops keys too, lowest priority first, rather than cut one, when keys alone don't fit", () => {
@@ -120,17 +121,16 @@ describe("the footer", () => {
     }));
     const line = text(fitHints(many, 30));
     // The priority-1 keys go first, then the rightmost of the priority-0 ones.
-    expect(line).toBe(" k0 k2 k4 k6 k8 k10    ? help ");
+    expect(line).toBe(" k0 k2 k4 k6 k8 k10    ctrl+p ");
   });
 
   it("hints i inbox N second, while any item is open", () => {
     expect(text(fitHints(tableHints, 100)).trimEnd()).toBe(
-      " ⏎ open  i inbox 3  v peek  ←→ fold  p all projects  a archived  R refresh PRs  q quit       ? help",
+      " ⏎ open  i inbox 3  ←→ fold  p all projects  a archived  R refresh PRs  q quit      ctrl+p commands",
     );
-    expect(text(fitHints(tableHints, 30)).trimEnd()).toBe(" ⏎ i v                 ? help");
+    expect(text(fitHints(tableHints, 30)).trimEnd()).toBe(" ⏎ open  i inbox 3     ctrl+p");
     expect(hintsFor("fleet", selected, { ...CONTEXT, inbox: 0 }).map((hint) => hint.key)).toEqual([
       "⏎",
-      "v",
       "←→",
       "p",
       "a",
@@ -147,85 +147,85 @@ describe("the footer", () => {
  * and the keys that scroll the Fleet's tree (#868).
  */
 const HELP_80 = `
- ╭─ Keys ────────────────────────────────────────────────────────────────────╮
- │ Move                                    Menu                              │
- │ ↑↓ jk  previous / next row              ↑↓ jk  previous / next item       │
- │ ←→ hl  fold / unfold, or to parent      ⏎      run it, as a click does    │
- │ n  N   next / previous that needs you   → ←    open / close Open in ▸     │
- │ g  G   first / last row                 Esc    close it, or click outside │
- │ Pg↑↓   scroll a page, or use the wheel                                    │
- │ Home   scroll to top, End to bottom     Inbox                             │
- │                                         i Tab  fleet ⇄ inbox              │
- │ Act on the selected Thread              y  Y   allow / for the session    │
- │ ⏎      open Thread (Chat by default)    d      deny, with a reason        │
- │ o      attach or focus native TUI       r      reply, or answer           │
- │ C      Chat here, Esc to return         x      mark a Message read        │
- │ v      peek at its live turns           b      reset the Wake budget      │
- │ c      cancel its oldest wait           ⏎      open the item's Thread     │
- │ m      menu (or right-click a row)      o      attach to its native TUI   │
- │ X      archive, once you confirm        a      show read Messages         │
- │                                                                           │
- │ View                                    Legend                            │
- │ p      this project / all projects      ●  working                        │
- │ a      show archived Threads            ◐  waiting on a Reply or a wait   │
- │ R      refresh pull requests in view    ○  idle                           │
- │ r      reconnect to a lost Daemon now   ◌  cut off                        │
- │ ?      this help                        ■  needs approval                 │
- │ q Esc  quit                             ◆  attached in Rex                │
- │                                         !2 open items in your inbox       │
- │                                         •  new: you have yet to see it    │
- │                                         »  a Message to you               │
- │                                         ?  a question for you             │
- │                                           pull request open              │
- │                                           pull request draft             │
- │                                           pull request merged            │
- │                                           pull request closed            │
- ╰───────────────────────────────────────────────────────────────────────────╯
+ ╭─ Keys ─────────────────────────────────────────────────────────────────────╮
+ │ Move                                    Menu                               │
+ │ ↑↓ jk   previous / next row             ↑↓ jk   previous / next item       │
+ │ ←→ hl   fold / unfold, or to parent     ⏎       run it, as a click does    │
+ │ n  N    next / previous that needs you  → ←     open / close Open in ▸     │
+ │ g  G    first / last row                Esc     close it, or click outside │
+ │ Pg↑↓    scroll a page, or the wheel                                        │
+ │ Home    scroll to top, End to bottom    Inbox                              │
+ │                                         i Tab   fleet ⇄ inbox              │
+ │ Act on the selected Thread              y  Y    allow / for the session    │
+ │ ⏎       open Thread (Chat by default)   d       deny, with a reason        │
+ │ o       attach or focus native TUI      r       reply, or answer           │
+ │ C       Chat here, Esc to return        x       mark a Message read        │
+ │ c       cancel its oldest wait          b       reset the Wake budget      │
+ │ m       menu (or right-click a row)     ⏎       open the item's Thread     │
+ │ X       archive, once you confirm       o       attach to its native TUI   │
+ │                                         a       show read Messages         │
+ │ View                                                                       │
+ │ p       this project / all projects     Legend                             │
+ │ a       show archived Threads           ●  working                         │
+ │ R       refresh pull requests in view   ◐  waiting on a Reply or a wait    │
+ │ r       reconnect to a lost Daemon now  ○  idle                            │
+ │ Ctrl+P  find a Thread or command        ◌  cut off                         │
+ │ ?       this help                       ■  needs approval                  │
+ │ q Esc   quit                            ◆  attached in Rex                 │
+ │                                         !2 open items in your inbox        │
+ │                                         •  new: you have yet to see it     │
+ │                                         »  a Message to you                │
+ │                                         ?  a question for you              │
+ │                                           pull request open               │
+ │                                           pull request draft              │
+ │                                           pull request merged             │
+ │                                           pull request closed             │
+ ╰────────────────────────────────────────────────────────────────────────────╯
    ? or Esc closes`;
 
 const HELP_48 = `
  ╭─ Keys ─────────────────────────────────────╮
  │ Move                                       │
- │ ↑↓ jk  previous / next row                 │
- │ ←→ hl  fold / unfold, or to parent         │
- │ n  N   next / previous that needs you      │
- │ g  G   first / last row                    │
- │ Pg↑↓   scroll a page, or use the wheel     │
- │ Home   scroll to top, End to bottom        │
+ │ ↑↓ jk   previous / next row                │
+ │ ←→ hl   fold / unfold, or to parent        │
+ │ n  N    next / previous that needs you     │
+ │ g  G    first / last row                   │
+ │ Pg↑↓    scroll a page, or the wheel        │
+ │ Home    scroll to top, End to bottom       │
  │                                            │
  │ Act on the selected Thread                 │
- │ ⏎      open Thread (Chat by default)       │
- │ o      attach or focus native TUI          │
- │ C      Chat here, Esc to return            │
- │ v      peek at its live turns              │
- │ c      cancel its oldest wait              │
- │ m      menu (or right-click a row)         │
- │ X      archive, once you confirm           │
+ │ ⏎       open Thread (Chat by default)      │
+ │ o       attach or focus native TUI         │
+ │ C       Chat here, Esc to return           │
+ │ c       cancel its oldest wait             │
+ │ m       menu (or right-click a row)        │
+ │ X       archive, once you confirm          │
  │                                            │
  │ Menu                                       │
- │ ↑↓ jk  previous / next item                │
- │ ⏎      run it, as a click does             │
- │ → ←    open / close Open in ▸              │
- │ Esc    close it, or click outside          │
+ │ ↑↓ jk   previous / next item               │
+ │ ⏎       run it, as a click does            │
+ │ → ←     open / close Open in ▸             │
+ │ Esc     close it, or click outside         │
  │                                            │
  │ View                                       │
- │ p      this project / all projects         │
- │ a      show archived Threads               │
- │ R      refresh pull requests in view       │
- │ r      reconnect to a lost Daemon now      │
- │ ?      this help                           │
- │ q Esc  quit                                │
+ │ p       this project / all projects        │
+ │ a       show archived Threads              │
+ │ R       refresh pull requests in view      │
+ │ r       reconnect to a lost Daemon now     │
+ │ Ctrl+P  find a Thread or command           │
+ │ ?       this help                          │
+ │ q Esc   quit                               │
  │                                            │
  │ Inbox                                      │
- │ i Tab  fleet ⇄ inbox                       │
- │ y  Y   allow / for the session             │
- │ d      deny, with a reason                 │
- │ r      reply, or answer                    │
- │ x      mark a Message read                 │
- │ b      reset the Wake budget               │
- │ ⏎      open the item's Thread              │
- │ o      attach to its native TUI            │
- │ a      show read Messages                  │
+ │ i Tab   fleet ⇄ inbox                      │
+ │ y  Y    allow / for the session            │
+ │ d       deny, with a reason                │
+ │ r       reply, or answer                   │
+ │ x       mark a Message read                │
+ │ b       reset the Wake budget              │
+ │ ⏎       open the item's Thread             │
+ │ o       attach to its native TUI           │
+ │ a       show read Messages                 │
  │                                            │
  │ Legend                                     │
  │ ●  working                                 │

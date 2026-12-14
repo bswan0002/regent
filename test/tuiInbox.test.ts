@@ -57,7 +57,7 @@ const SPEC_140 = specFrame(`
                                                                                            │
                                                                                            │
 ───────────────────────────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────
- y allow  Y allow for session  d deny  o open Thread  i fleet  a read Messages  q quit                                               ? help
+ y allow  Y allow for session  d deny  o open Thread  i fleet  a read Messages  q quit                                      ctrl+p commands
 `);
 
 const SPEC_80 = specFrame(`
@@ -76,7 +76,7 @@ const SPEC_80 = specFrame(`
  Should the footer drop the cost segment below 60 columns, or wrap it onto a
  second line?
 ────────────────────────────────────────────────────────────────────────────────
- r answer  o open Thread  i fleet  a read Messages  q quit               ? help
+ r answer  o open Thread  i fleet  a read Messages  q quit      ctrl+p commands
 `);
 
 const SPEC_60 = specFrame(`
@@ -96,7 +96,7 @@ const SPEC_60 = specFrame(`
  reviewer found nothing blocking, so it's ready for you to
  merge. band-dots is still cut off; I'll retry it after th…
 ────────────────────────────────────────────────────────────
- r reply  x read  o open  i fleet  a read  q quit    ? help
+ r reply  x read  o open  i fleet  q quit   ctrl+p commands
 `);
 
 const SPEC_48 = specFrame(`
@@ -115,7 +115,7 @@ const SPEC_48 = specFrame(`
  Bash: vp test run test/peek.test.ts  in
  ~/wt/regent.fix-peek-scroll
 ────────────────────────────────────────────────
- y allow  Y session  d deny  i fleet     ? help
+ y allow  Y session  d deny  i fleet     ctrl+p
 `);
 
 const SPEC_REPLY = specFrame(`
@@ -138,7 +138,7 @@ const SPEC_REPLY = specFrame(`
  reply to lead › Merged. Retry band-dots now, and settle the reviewer when it's
                  done.
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ send  Esc cancel                                                      ? help
+ ⏎ send  Esc cancel                                             ctrl+p commands
 `);
 
 /** The sample Inbox, every project shown, with the item whose Thread is `name` selected. */
@@ -236,7 +236,7 @@ describe("regent tui's Inbox", () => {
       yield* tui.press("r");
       yield* tui.renders("the composer", () => tui.lines().includes(" answer style-pass ›"));
       expect(tui.lines().at(-1)).toBe(
-        " ⏎ send  Esc cancel                                                      ? help",
+        " ⏎ send  Esc cancel                                             ctrl+p commands",
       );
       // Keys the Inbox binds are text here; ⏎ on no text sends nothing.
       yield* tui.press(KEYS.enter);
@@ -267,7 +267,7 @@ describe("regent tui's Inbox", () => {
       );
       expect(tui.lines()).toHaveLength(24);
       expect(tui.lines().at(-1)).toBe(
-        " ⏎ send  Esc cancel                                                      ? help",
+        " ⏎ send  Esc cancel                                             ctrl+p commands",
       );
     }).pipe(Effect.scoped),
   );
@@ -545,7 +545,7 @@ describe("regent tui's Inbox", () => {
       yield* step(KEYS.down);
       expect(marked).toEqual([]);
       expect(tui.selectedLine()).toMatch(/^▌ »• lead/);
-      expect(tui.lines().at(-1)).toMatch(/^ r reply {2}x mark read {2}o open Thread/);
+      expect(tui.lines().at(-1)).toMatch(/^ r reply {2}x read {2}o open/);
       yield* tui.press("x");
       yield* tui.renders("the outcome", () =>
         tui.lines().some((line) => line === " ✓ Marked the Message from lead read."),
@@ -554,19 +554,14 @@ describe("regent tui's Inbox", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("opens the item's Thread with o, and peeks at a problem's with v", () =>
+  it.effect("opens the item's Thread with o", () =>
     Effect.gen(function* () {
       const { tui } = yield* inboxAt(140, 24, "band-dots");
-      expect(tui.lines().at(-1)).toMatch(
-        /^ r message Thread {2}v peek {2}o open Thread {2}i fleet/,
-      );
+      expect(tui.lines().at(-1)).toMatch(/^ r message Thread {2}o open Thread {2}i fleet/);
       // The pane lists the item's own keys after it.
-      expect(tui.lines().some((line) => line.endsWith("│ r message Thread  v peek"))).toBe(true);
-      yield* tui.press("v");
-      yield* tui.renders("the peek", () => tui.peeked.length === 1);
+      expect(tui.lines().some((line) => line.endsWith("│ r message Thread"))).toBe(true);
       yield* tui.press("o");
       yield* tui.renders("the attach", () => tui.attached.length === 1);
-      expect(tui.peeked).toEqual(["band-dots"]);
       expect(tui.attached).toEqual(["band-dots"]);
     }).pipe(Effect.scoped),
   );
@@ -614,7 +609,7 @@ describe("regent tui's Inbox", () => {
             expect(cells(line), `${columns}×${rows}`).toBeLessThanOrEqual(columns);
           expect(lines.length).toBeLessThanOrEqual(rows);
           const footer = lines.at(-1)!;
-          expect(footer.endsWith("? help"), `${columns}×${rows}: ${footer}`).toBe(true);
+          expect(footer, `${columns}×${rows}`).toMatch(/ctrl\+p(?: commands)?$/);
           expect(footer).not.toContain("…");
         }
       }

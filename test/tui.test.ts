@@ -1,7 +1,7 @@
 /**
  * `regent tui` (#54, #161), rendered with Ink's test renderer against a real in-process daemon's
- * `fleet` stream, with keys typed into it, attaches dispatched over the socket, and layout opens,
- * focuses, and peeks recorded by the fake Rex executor.
+ * `fleet` stream, with keys typed into it, attaches dispatched over the socket, and and layout opens
+ * and focuses recorded by the fake Rex executor.
  */
 import { describe, expect, it } from "@effect/vitest";
 // @effect-diagnostics nodeBuiltinImport:off -- Leaves an untracked file in a real worktree.
@@ -22,7 +22,6 @@ import { connectionFeed } from "../src/tui/feed.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
 import { cells } from "../src/tui/line.ts";
 import { MOUSE_OFF, MOUSE_ON } from "../src/tui/mouse.ts";
-import { peekFromTui } from "../src/tui/peek.ts";
 import { setupAttach } from "./attachFixture.ts";
 import type { FakeLayout } from "./fakeLayout.ts";
 import { layoutNamesIn } from "../src/attach/Layout.ts";
@@ -61,7 +60,7 @@ interface TuiWorld {
   /** The world's connection, as the user. */
   readonly client: DaemonClient;
   readonly layout: FakeLayout;
-  /** Where `config.toml`, and so `peek_layout`, is read from. */
+  /** Where `config.toml` is read from. */
   readonly configDir: string;
 }
 
@@ -134,12 +133,6 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
             inbox: options.wrapInbox?.(calls.inbox) ?? calls.inbox,
             ...(options.chat ? { chat: options.chat } : {}),
             layouts: () => layoutNamesIn(world.configDir),
-            peek: peekFromTui({
-              rex: rex.layout,
-              origin: block,
-              regent: ["node", "regent.ts"],
-              configDir: world.configDir,
-            }),
             home: options.home === undefined ? "alpha" : options.home,
             all: options.all ?? false,
             now: options.now ?? (() => OPENED_AT_CLOCK),
@@ -172,8 +165,8 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
         .filter((write) => PROGRAM_STATUS.test(write))
         .map(readProgramStatus);
     const lines = () => frame().split("\n");
-    /** The footer: the frame's line with `? help` at its right edge. */
-    const footer = () => lines().findLast((line) => line.endsWith("? help")) ?? "";
+    /** The footer: the frame's line with the palette's hint at its right edge. */
+    const footer = () => lines().findLast((line) => /ctrl\+p( commands)?$/.test(line)) ?? "";
     /** The frame's words, as wrapped lines read on. */
     const text = () => lines().join(" ");
     /** Whether Chat's composer is empty and answers nothing: a prompt on its own. */
@@ -209,12 +202,6 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
         `the TUI has written ${count} Program Status reports`,
         () => statuses().length === count,
       );
-    /** The TUI calls the layout for a peek itself, not through the daemon. */
-    const peeked = (count: number) =>
-      waitOutsideDaemon(
-        `the TUI has asked the layout for ${count} peeks`,
-        () => rex.peeks.length === count,
-      );
     return {
       app,
       rex,
@@ -235,7 +222,6 @@ const renderTui = (world: TuiWorld, options: TuiOptions = {}) =>
       click,
       renders,
       reported,
-      peeked,
     };
   });
 
@@ -309,7 +295,7 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("moves, collapses, toggles archived, and opens peek on v", () =>
+  it.effect("moves, collapses, and toggles archived", () =>
     Effect.gen(function* () {
       const fixture = yield* setupCreate();
       const {
@@ -331,28 +317,9 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture.world);
       yield* tui.renders("scout's row", () => tui.row("scout") !== undefined);
 
-      // Down selects the child; `v` opens peek on it, floating over the TUI's tab.
+      // Down selects the child.
       yield* tui.press(KEYS.down);
       yield* tui.renders("scout selected", () => tui.row("scout")?.startsWith("▌") === true);
-      yield* tui.press("v");
-      yield* tui.peeked(1);
-      expect(tui.rex.peeks[0]).toEqual({
-        request: {
-          version: 1,
-          thread: { id: started.thread.id, name: "scout" },
-          project: {
-            name: "alpha",
-            root: NodeFS.realpathSync(fixture.alpha),
-            rexSession: "alpha",
-          },
-          cwd: started.thread.cwd,
-          origin: { block: "block:tui" },
-          command: ["node", "regent.ts", "peek", started.thread.id],
-        },
-        layout: undefined,
-      });
-      yield* tui.renders("the peek's status", () => tui.frame().includes("Peek on scout opened."));
-
       // Left on a child selects its parent; left again collapses the parent's subtree.
       yield* tui.press(KEYS.left);
       yield* tui.renders("lead selected", () => tui.row("lead")?.startsWith("▌") === true);
@@ -638,7 +605,7 @@ describe("regent tui", () => {
       // Esc in the composer denies nothing.
       yield* tui.press("d");
       yield* tui.renders("the composer", () => tui.text().includes("deny ours because ›"));
-      expect(tui.footer()).toMatch(/^ ⏎ send {2}Esc cancel +\? help$/);
+      expect(tui.footer()).toMatch(/^ ⏎ send {2}Esc cancel +ctrl\+p commands$/);
       yield* tui.press("Not yet.");
       yield* tui.renders("the reason typed", () => tui.text().includes("› Not yet."));
       yield* tui.press("\u001B");
@@ -727,7 +694,7 @@ describe("regent tui", () => {
       yield* tui.renders("the open item's hint", () => tui.footer().includes("i inbox 1"));
       yield* tui.press("i");
       yield* tui.renders("the Message's keys", () =>
-        /^ r reply {2}x mark read {2}o open Thread/.test(tui.footer()),
+        /^ r reply {2}x read {2}o open/.test(tui.footer()),
       );
       expect(tui.text()).toContain("The build is green.");
       const prompts = process.prompts.length;
@@ -797,7 +764,7 @@ describe("regent tui", () => {
       yield* tui.renders("the open item's hint", () => tui.footer().includes("i inbox 1"));
       yield* tui.press("i");
       yield* tui.renders("the spent budget's keys", () =>
-        /^ r message {2}b reset {2}v peek {2}o open/.test(tui.footer()),
+        /^ r message {2}b reset {2}o open/.test(tui.footer()),
       );
 
       yield* tui.press("b");
@@ -814,7 +781,7 @@ describe("regent tui", () => {
       // r messages the Thread instead, which a Message from you wakes, resetting its budget too.
       yield* spend("three", "four");
       yield* tui.renders("the spent budget's keys", () =>
-        /^ r message {2}b reset {2}v peek {2}o open/.test(tui.footer()),
+        /^ r message {2}b reset {2}o open/.test(tui.footer()),
       );
       yield* tui.press("r");
       yield* tui.renders("the composer", () => tui.text().includes("message b ›"));
@@ -865,7 +832,7 @@ describe("regent tui", () => {
   );
 
   it.effect(
-    "groups Threads outside any project under No project, which p reaches, and peeks and opens them",
+    "groups Threads outside any project under No project, which p reaches, and opens them",
     () =>
       Effect.gen(function* () {
         const fixture = yield* setupAttach();
@@ -892,18 +859,9 @@ describe("regent tui", () => {
         expect(lines[heading + 1]).toBe(tui.row("loose"));
         expect(tui.text()).not.toContain("~");
 
-        // v peeks on it with no project in the request.
         yield* tui.press(KEYS.down);
         yield* tui.renders("loose selected", () => tui.row("loose")?.startsWith("▌") === true);
-        yield* tui.press("v");
-        yield* tui.peeked(1);
-        expect(tui.rex.peeks[0]!.request).toMatchObject({
-          thread: { id: loose.id, name: "loose" },
-          project: null,
-          cwd: loose.cwd,
-        });
-
-        // Enter opens it beside the TUI's own tab.
+        // Enter opens it beside the TUI's own tab, with no project in the request.
         yield* tui.press(KEYS.enter);
         yield* tui.rex.opened(1);
         expect(tui.rex.opens[0]!.request).toMatchObject({ project: null, cwd: loose.cwd });
@@ -946,7 +904,9 @@ describe("regent tui", () => {
       const tui = yield* renderTui(fixture.world, { columns: 40 });
       yield* tui.renders(
         "greeter's open item",
-        () => tui.row("greeter")?.endsWith(" !1•") === true && / i v n /.test(tui.footer()),
+        () =>
+          tui.row("greeter")?.endsWith(" !1•") === true &&
+          / i inbox 1 {2}n next !/.test(tui.footer()),
       );
       // A header with no room for the tallies, a row per Thread with its glyph and its Request's
       // age, and a footer fitted to 40. The project's heading is left out, as the header names it.
@@ -962,8 +922,8 @@ describe("regent tui", () => {
           .lines()
           .filter((line) => line.trim() !== "")
           .at(-1),
-        // greeter needs you, so `n` joins the hints, and at 40 only keys fit, as the spec's 40 does.
-      ).toBe(` ⏎ i v n${" ".repeat(25)}? help`);
+        // greeter needs you, so `n` joins the hints, and at 40 the palette's hint gives up its label for theirs.
+      ).toBe(" ⏎ open  i inbox 1  n next !     ctrl+p");
       expect(Math.max(...tui.lines().map((line) => line.length))).toBeLessThanOrEqual(40);
 
       // Widening the pane adds the Request and the harness; narrowing it again drops them.
@@ -1128,75 +1088,6 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("opens peek through peek_layout, and says why a peek did not open", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupAttach();
-      const {
-        idleThread,
-        world: { layout, configDir },
-      } = fixture;
-      const { thread } = yield* idleThread;
-      const writeConfig = (toml: string) =>
-        NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), toml);
-      const tui = yield* renderTui(fixture.world);
-      yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
-
-      // A peek_layout gets the peek request instead; config.toml is read at each peek.
-      writeConfig(`peek_layout = ["peek-tab", "--narrow"]\n`);
-      yield* tui.press("v");
-      yield* tui.peeked(1);
-      expect(layout.peeks[0]).toMatchObject({
-        request: {
-          thread: { id: thread.id },
-          project: { name: "alpha", rexSession: "alpha-rex" },
-          origin: { block: "block:tui" },
-        },
-        layout: ["peek-tab", "--narrow"],
-      });
-      writeConfig(`peek_layout = "layouts/peek.sh"\n`);
-      yield* tui.press("v");
-      yield* tui.peeked(2);
-      expect(layout.peeks[1]!.layout).toEqual([NodePath.join(configDir, "layouts", "peek.sh")]);
-
-      // A failed peek, and a config.toml regent cannot read, say why on the status line.
-      layout.failWith = "peek.sh exited with code 1: no window";
-      yield* tui.press("v");
-      yield* tui.renders("the failed peek's error", () =>
-        tui.text().includes("Peek failed: peek.sh exited with code 1: no window"),
-      );
-      writeConfig(`peek_layout = 3\n`);
-      yield* tui.press("v");
-      yield* tui.renders("the config error", () =>
-        tui.text().includes("config.toml: peek_layout: "),
-      );
-      expect(layout.peeks).toHaveLength(3);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("outside Rex, says to run regent peek unless a peek_layout places peek", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupAttach();
-      const {
-        idleThread,
-        world: { layout, configDir },
-      } = fixture;
-      const { thread } = yield* idleThread;
-      const tui = yield* renderTui(fixture.world, { block: null });
-      yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
-
-      yield* tui.press("v");
-      yield* tui.renders("the advice to run regent peek", () =>
-        tui.text().includes(`Run regent peek alpha:${thread.name} instead.`),
-      );
-      expect(layout.peeks).toHaveLength(0);
-
-      NodeFS.writeFileSync(NodePath.join(configDir, "config.toml"), `peek_layout = ["peek-tab"]\n`);
-      yield* tui.press("v");
-      yield* tui.peeked(1);
-      expect(layout.peeks[0]).toMatchObject({ request: { origin: null }, layout: ["peek-tab"] });
-    }).pipe(Effect.scoped),
-  );
-
   it.effect("offers no key in the Fleet that stops, archives, sends, approves, or answers", () =>
     Effect.gen(function* () {
       const fixture = yield* setupAttach();
@@ -1207,7 +1098,7 @@ describe("regent tui", () => {
       const { thread } = yield* idleThread;
       const tui = yield* renderTui(fixture.world);
       yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
-      expect(tui.frame()).toContain("⏎ open  v peek");
+      expect(tui.frame()).toContain("⏎ open  p all projects");
       yield* drain();
       for (const key of ["x", "d", "y", "n", "m", "r", "\u007F"]) yield* tui.press(key);
       yield* tui.renders("the context menu", () => tui.text().includes("│ Archive…"));
@@ -1224,7 +1115,6 @@ describe("regent tui", () => {
       const after = yield* regent.show(thread.id);
       expect(after).toMatchObject({ archivedAt: null, mode: "headless" });
       expect(layout.opens).toHaveLength(0);
-      expect(layout.peeks).toHaveLength(0);
     }).pipe(Effect.scoped),
   );
 
@@ -1325,7 +1215,7 @@ describe("regent tui", () => {
 
       // Clicks off the list (the header, the footer, past the last row) do nothing.
       yield* tui.click(1);
-      yield* tui.click(tui.screenRow((line) => line.endsWith("? help")));
+      yield* tui.click(tui.screenRow((line) => line.endsWith("ctrl+p commands")));
       yield* tui.click(tui.rowOf(thread.name) + 1);
       // Input is read in order, so once `a` hides archived Threads again, the clicks were read.
       expect(tui.frame()).toContain("+archived");
@@ -1432,7 +1322,7 @@ describe("regent tui", () => {
       yield* tui.renders("t0's row", () => tui.row("t0") !== undefined);
       expect(tui.lines()).toHaveLength(8);
       expect(tui.row("t5")).toBeUndefined();
-      expect(tui.lines().at(-1)).toMatch(/^ ⏎ open {2}v peek {2}q quit +\? help$/);
+      expect(tui.lines().at(-1)).toMatch(/^ ⏎ open {2}q quit +ctrl\+p commands$/);
 
       for (const name of names.slice(1)) {
         yield* tui.press(KEYS.down);
@@ -1454,26 +1344,28 @@ describe("regent tui", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("fits the footer whole to every width from 30 to 140, with ? help on it", () =>
-    Effect.gen(function* () {
-      const fixture = yield* setupAttach();
-      const { thread } = yield* fixture.idleThread;
-      const tui = yield* renderTui(fixture.world);
-      yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
-      for (let width = 30; width <= 140; width++) {
-        yield* tui.resize(width);
-        // `? help` ends the footer one cell from the right edge.
-        yield* tui.renders(
-          `the footer at ${width} columns`,
-          () => cells(tui.footer()) === width - 1,
-        );
-        for (const line of tui.lines()) {
-          expect(cells(line), `${width}: ${line}`).toBeLessThanOrEqual(width);
+  it.effect(
+    "fits the footer whole to every width from 30 to 140, with the palette's hint on it",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* setupAttach();
+        const { thread } = yield* fixture.idleThread;
+        const tui = yield* renderTui(fixture.world);
+        yield* tui.renders("the Thread's row", () => tui.row(thread.name) !== undefined);
+        for (let width = 30; width <= 140; width++) {
+          yield* tui.resize(width);
+          // The palette's hint ends the footer one cell from the right edge.
+          yield* tui.renders(
+            `the footer at ${width} columns`,
+            () => cells(tui.footer()) === width - 1,
+          );
+          for (const line of tui.lines()) {
+            expect(cells(line), `${width}: ${line}`).toBeLessThanOrEqual(width);
+          }
+          expect(tui.footer(), `${width}`).not.toContain("…");
+          expect(tui.footer(), `${width}`).toMatch(/^ ⏎ /);
         }
-        expect(tui.footer(), `${width}`).not.toContain("…");
-        expect(tui.footer(), `${width}`).toMatch(/^ ⏎ /);
-      }
-    }).pipe(Effect.scoped),
+      }).pipe(Effect.scoped),
   );
 
   it.effect(
@@ -1489,7 +1381,7 @@ describe("regent tui", () => {
         yield* tui.press("?");
         yield* tui.renders("the help overlay", shown);
         expect(tui.row(thread.name)).toBeUndefined();
-        expect(tui.footer()).toMatch(/^ Esc close help +\? help$/);
+        expect(tui.footer()).toMatch(/^ Esc close help +ctrl\+p commands$/);
         // Taller than the pane, it scrolls a line at a time, and no further than its end.
         // The header and its rule, then help.
         expect(tui.lines()[2]).toMatch(/^ ╭─ Keys ─+╮$/);
@@ -1515,8 +1407,8 @@ describe("regent tui", () => {
           () => !tui.frame().includes("? or Esc closes"),
         );
 
-        // Enter and v act on nothing while help is open.
-        for (const key of [KEYS.enter, "v"]) yield* tui.press(key);
+        // Enter acts on nothing while help is open.
+        yield* tui.press(KEYS.enter);
         yield* tui.press("?");
         yield* tui.renders(
           "help closed on ?",
@@ -1524,7 +1416,6 @@ describe("regent tui", () => {
         );
         yield* fixture.world.drain();
         expect(tui.attaches).toEqual([]);
-        expect(fixture.world.layout.peeks).toEqual([]);
 
         // Esc closes help rather than quit; with nothing open, it quits.
         yield* tui.press("?");
@@ -1670,7 +1561,7 @@ describe("built-in Chat", () => {
         yield* tui.renders("the selected Thread", () => !!tui.row("reader"));
         yield* tui.press(KEYS.enter);
         yield* tui.renders("the newest line", () => tui.text().includes("Stop 32."));
-        expect(tui.lines().at(-1)).toContain("? help");
+        expect(tui.lines().at(-1)).toContain("ctrl+p");
         yield* tui.press("\u001b[200~East\nWest\u001b[201~");
         yield* tui.renders("the local draft", () => tui.text().includes("West"));
         yield* tui.press("\u001b[5~");
@@ -1679,17 +1570,19 @@ describe("built-in Chat", () => {
           () => tui.text().includes("↓") && !tui.text().includes("Stop 32."),
         );
         const reading = tui.lines().slice(2, 9);
-        yield* tui.press("\u000f");
+        yield* tui.press("\u0010keys\r");
         yield* tui.renders(
           "the beginning of the shortcuts",
           () => tui.text().includes("Chat keys") && tui.text().includes("Send or confirm"),
         );
         yield* tui.press("\u001b[6~");
-        yield* tui.renders("the last shortcut", () => tui.text().includes("Open or close"));
-        yield* tui.press("\u000f");
+        yield* tui.renders("the last shortcut", () => tui.text().includes("Back one level"));
+        yield* tui.press("\u001b");
+        yield* tui.renders("the search", () => tui.text().includes("› keys"));
+        yield* tui.press("\u001b");
         yield* tui.renders(
           "the same draft",
-          () => tui.text().includes("West") && !tui.text().includes("Chat keys"),
+          () => tui.text().includes("West") && !/Chat keys|› keys/.test(tui.text()),
         );
         expect(tui.lines().slice(2, 9)).toEqual(reading);
       }).pipe(Effect.scoped),
@@ -1847,11 +1740,13 @@ describe("built-in Chat", () => {
       yield* tui.renders("the conversation", () => tui.prompting());
       yield* tui.press("Unsent");
       yield* tui.renders("the draft", () => tui.text().includes("Unsent"));
-      yield* tui.press("\u000f");
+      yield* tui.press("\u0010keys\r");
       yield* tui.renders("the keys", () => tui.text().includes("Chat keys"));
       expect(tui.lines().at(-1)).toContain("Esc close");
       yield* tui.press("\u001b");
-      yield* tui.renders("the keys dismissed", () => !tui.text().includes("Chat keys"));
+      yield* tui.renders("the search", () => tui.text().includes("› keys"));
+      yield* tui.press("\u001b");
+      yield* tui.renders("the keys dismissed", () => !/Chat keys|› keys/.test(tui.text()));
       expect(tui.text()).toContain("Unsent");
       yield* tui.press("\u001b");
       yield* tui.renders("back to the list", () => !!tui.row("reader"));
@@ -1922,7 +1817,7 @@ describe("built-in Chat", () => {
         // The Fleet keeps serving its last good settings across an invalid edit.
         NodeFS.writeFileSync(
           path,
-          'wake_budget = 0\n[tui]\nopen = "attach"\nclick = "peek"\nchat_enter = "skip"\nchat_leave = "skip"\n',
+          'wake_budget = 0\n[tui]\nopen = "attach"\nclick = "select"\nchat_enter = "skip"\nchat_leave = "skip"\n',
         );
         yield* key === "click"
           ? tui.click(tui.rowOf("reader"))
@@ -1936,7 +1831,6 @@ describe("built-in Chat", () => {
         yield* tui.renders("the original list", () => !!tui.row("reader"));
         expect(visits).toEqual([]);
         expect(tui.attaches).toEqual([]);
-        expect(tui.rex.peeks).toEqual([]);
 
         // A broken lifecycle entry also invalidates the pair.
         NodeFS.writeFileSync(path, '[tui]\nchat_enter = []\nchat_leave = "skip"\n');

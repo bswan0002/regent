@@ -10,7 +10,6 @@ import { type Fields, INBOX_SAMPLE, NOW, sampleInbox, thread } from "./tuiSample
 
 const SHIFT_ENTER = "\u001B[13;2u";
 const LEGACY_SHIFT_ENTER = "\u001B[27;2;13~";
-const CTRL_O = "\u000F";
 const CTRL_R = "\u0012";
 const unknown = { ...err("Delivery unknown."), uncertain: true };
 
@@ -452,10 +451,10 @@ describe("the composer", () => {
       const chat = yield* openChat({ items: [steps(3)] });
       yield* chat.renders("the history", () => chat.text().includes("Step 3."));
       expect(chat.text()).not.toMatch(/Message|Write a|send|Esc|latest|↵|PgUp/);
-      expect(chat.lines().at(-1)!.trim()).toBe("? help");
+      expect(chat.lines().at(-1)!.trim()).toBe("ctrl+p commands");
       yield* chat.press("a");
       yield* chat.renders("the draft", () => chat.draft() === "a");
-      expect(chat.lines().at(-1)!.trim()).toMatch(/^\^J newline +\? help$/);
+      expect(chat.lines().at(-1)!.trim()).toMatch(/^\^J newline +ctrl\+p commands$/);
       yield* chat.press(KEYS.tab + "b");
       yield* chat.renders("an indent", () => /^a {4}b$/.test(chat.draft() ?? ""));
     }).pipe(Effect.scoped),
@@ -485,15 +484,20 @@ describe("the composer", () => {
   it.effect("lists Shift+Enter only in a terminal that tells it apart", () =>
     Effect.gen(function* () {
       const chat = yield* openChat({ size: [60, 30] });
-      yield* chat.press(CTRL_O);
+      yield* chat.press("\u0010keys\r");
       yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
       expect(chat.text()).toContain("Ctrl+J");
       expect(chat.text()).not.toContain("Shift+Enter");
-      for (const key of [/Enter +Send/, /Tab +Indent/, /Ctrl\+L +Jump to latest/, /Esc +Back/])
+      for (const key of [/Enter +Send/, /Tab +Indent/, /Ctrl\+L\/End +Jump to latest/, /Esc +Back/])
         expect(chat.text()).toMatch(key);
-      yield* chat.press(CTRL_O);
-      yield* chat.renders("the Chat", () => !chat.text().includes("Chat keys"));
-      yield* chat.press("\u001B[111;5u");
+      yield* chat.press("\u001B");
+      yield* chat.renders("the search", () => chat.text().includes("› keys"));
+      yield* chat.press("\u001B");
+      yield* chat.renders("the Chat", () => !/Chat keys|› keys/.test(chat.text()));
+      yield* chat.press("\u001B[120;1u");
+      yield* chat.press("\u001B[112;5u");
+      yield* chat.renders("the palette", () => chat.text().includes("Find a Thread"));
+      yield* chat.press("keys\r");
       yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
       expect(chat.text()).toMatch(/Shift\+Enter +New line/);
     }).pipe(Effect.scoped),
@@ -579,11 +583,13 @@ describe("Chat's reading position", () => {
         yield* chat.renders("older entries", () => chat.text() !== before);
       }
       const first = /Entry \d+\./.exec(chat.text())![0];
-      yield* chat.press(CTRL_O);
+      yield* chat.press("\u0010keys\r");
       yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
       yield* chat.tail(...Array.from({ length: 40 }, (_, i) => entry(i + 300)));
-      yield* chat.press(CTRL_O);
-      yield* chat.renders("the Chat", () => !chat.text().includes("Chat keys"));
+      yield* chat.press("\u001B");
+      yield* chat.renders("the search", () => chat.text().includes("› keys"));
+      yield* chat.press("\u001B");
+      yield* chat.renders("the Chat", () => !/Chat keys|› keys/.test(chat.text()));
       expect(/Entry \d+\./.exec(chat.text())![0]).toBe(first);
     }).pipe(Effect.scoped),
   );
@@ -673,22 +679,29 @@ describe("what the Thread is doing", () => {
         yield* chat.turn(before);
         yield* chat.renders(before, () => WORKING.test(above(chat)) === (before === "working"));
         yield* chat.turn("waiting");
-        yield* chat.renders("the wait", () => /^ {2}◐ Waiting +\? help$/.test(last()));
+        yield* chat.renders("the wait", () => /^ {2}◐ Waiting +ctrl\+p commands$/.test(last()));
         expect(chat.lines().slice(1, -1)).toEqual(idle.slice(1, -1));
         expect(last()).toHaveLength(idle.at(-1)!.length);
       }
-      // It is no button, and ? help beside it still is.
+      // It is no button, and the hint beside it still is.
       yield* chat.click(4, 20);
       yield* chat.press("My draft");
       yield* chat.renders("the draft and its key", () =>
-        /^ {2}◐ Waiting {2}\^J newline +\? help$/.test(last()),
+        /^ {2}◐ Waiting {2}\^J newline +ctrl\+p commands$/.test(last()),
       );
       expect(chat.draft()).toBe("My draft");
-      yield* chat.click(last().indexOf("? help") + 1, 20);
+      yield* chat.click(last().indexOf("ctrl+p commands") + 1, 20);
+      yield* chat.renders("the palette", () => chat.text().includes("Find a Thread"));
+      yield* chat.press("keys\r");
       yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
       expect(last()).not.toContain("Waiting");
-      yield* chat.press(CTRL_O);
-      yield* chat.renders("the wait again", () => last().includes("◐ Waiting"));
+      yield* chat.press("\u001B");
+      yield* chat.renders("the search", () => chat.text().includes("› keys"));
+      yield* chat.press("\u001B");
+      yield* chat.renders(
+        "the wait again",
+        () => last().includes("◐ Waiting") && !chat.text().includes("› keys"),
+      );
       yield* chat.turn("idle");
       yield* chat.renders("no wait", () => !last().includes("Waiting"));
       expect(chat.lines().slice(1, 16)).toEqual(idle.slice(1, 16));
@@ -894,7 +907,7 @@ describe("what the Thread is doing", () => {
   it.effect("stays still while the Thread waits, and says for what only when that is known", () =>
     Effect.gen(function* () {
       const chat = yield* openChat();
-      const footer = () => chat.lines().at(-1)!.replace("? help", "").trim();
+      const footer = () => chat.lines().at(-1)!.replace("ctrl+p commands", "").trim();
       yield* chat.turn("waiting");
       yield* chat.renders("the wait", () => footer() === "◐ Waiting");
       const frames = chat.frames().length;
@@ -961,29 +974,29 @@ describe("what the Thread is doing", () => {
       expect(chat.text()).toContain("Step 30.");
       expect(chat.lines()).toHaveLength(rows);
       // A hint shows whole or not at all.
-      expect(chat.lines().at(-1)!.trim()).toMatch(/^(?:\^J newline +)?\? help$/);
+      expect(chat.lines().at(-1)!.trim()).toMatch(/^(?:\^J newline +)?ctrl\+p(?: commands)?$/);
     }).pipe(Effect.scoped),
   );
 });
 
-describe("the help hint", () => {
-  it.effect("opens the keys on a click", () =>
+describe("the palette's hint", () => {
+  it.effect("opens the palette on a click", () =>
     Effect.gen(function* () {
       const chat = yield* openChat({ size: [60, 30] });
       yield* chat.press("My draft");
       yield* chat.renders("the draft", () => chat.draft() === "My draft");
       const line = () => chat.lines().at(-1)!;
-      expect(line()).toMatch(/\? help$/);
-      const column = line().indexOf("? help") + 1;
+      expect(line()).toMatch(/ctrl\+p commands$/);
+      const column = line().indexOf("ctrl+p commands") + 1;
       // Its right end lines up with the title's status.
       expect(line()).toHaveLength(chat.lines()[0]!.length);
-      for (const at of [column - 1, column + 6]) yield* chat.click(at, 30);
+      for (const at of [column - 1, column + 15]) yield* chat.click(at, 30);
       yield* chat.press("!");
       yield* chat.renders("still in Chat", () => chat.draft() === "My draft!");
       yield* chat.click(column + 5, 30);
-      yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
-      expect(chat.text()).toMatch(/Ctrl\+O +Open or close/);
-      yield* chat.press(CTRL_O);
+      yield* chat.renders("the palette", () => chat.text().includes("Find a Thread"));
+      yield* chat.press("\u001B");
+      yield* chat.renders("the palette gone", () => !chat.text().includes("Find a Thread"));
       yield* chat.renders("the draft again", () => chat.draft() === "My draft!");
     }).pipe(Effect.scoped),
   );
@@ -1008,7 +1021,7 @@ describe("the help hint", () => {
       expect(chat.lines().at(-1)!.trim()).toMatch(/^× .{11}…$/);
       yield* chat.resize(24, 7);
       yield* chat.renders("the wider pane", () => chat.lines()[1]?.length === 23);
-      yield* chat.press(CTRL_O);
+      yield* chat.press("\u0010keys\r");
       yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
       expect(chat.lines().at(-1)!.trim()).toBe("Esc close  ↑↓ scroll");
     }).pipe(Effect.scoped),

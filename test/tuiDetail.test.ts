@@ -28,7 +28,7 @@ const SPEC_80 = specFrame(`
  tui-design  ● working  worker · claude · regent/tui-design
  lead · 12m  Design task, not a ticket: Ben finds regent tui hideous and wants…
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ open  i inbox 3  v peek  ←→ fold  n next !  p scope  q quit           ? help
+ ⏎ open  i inbox 3  ←→ fold  n next !  p scope  q quit          ctrl+p commands
 `);
 
 const SPEC_100 = specFrame(`
@@ -48,7 +48,7 @@ const SPEC_100 = specFrame(`
  ! Bash wants approval: vp test run test/peek.test.ts
    Approve with regent approve, or deny with regent deny.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
- ⏎ open  i inbox 3  v peek  ←→ fold  n next !  p scope  a archived  R refresh  q quit        ? help
+ ⏎ open  i inbox 3  ←→ fold  n next !  p scope  a archived  R refresh  q quit       ctrl+p commands
 `);
 
 const SPEC_140 = specFrame(`
@@ -73,7 +73,7 @@ const SPEC_140 = specFrame(`
                                                                                            │
                                                                                            │
 ───────────────────────────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────
- ⏎ open  i inbox 6  v peek  ←→ fold  n next needing you  p this project  a archived  R refresh PRs  q quit                           ? help
+ ⏎ open  i inbox 6  ←→ fold  n next needing you  p this project  a archived  R refresh PRs  q quit                          ctrl+p commands
 `);
 
 /**

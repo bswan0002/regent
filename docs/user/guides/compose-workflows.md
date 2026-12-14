@@ -73,7 +73,7 @@ A Codex Thread starts headless, so the checks run without a pane each. Hand out 
 regent create --role ui-check "Check the new login form at http://localhost:3000/login." "Check the settings page at http://localhost:3000/settings."
 ```
 
-Each task gets its own [child](../reference/glossary.md#child), and their Replies come back together. An agent does the same with the `regent_create` tool. To watch one, [peek](../reference/glossary.md#peek) at it from `regent tui`.
+Each task gets its own [child](../reference/glossary.md#child), and their Replies come back together. An agent does the same with the `regent_create` tool. To watch one, [peek](../reference/glossary.md#peek) at it with `regent peek <thread>`.
 
 A script that builds a long task, such as a Markdown checklist, can pipe it in and give `-` as the only task: `make-checklist | regent create --role ui-check -`. `regent send` and `regent answer` read a `-` from stdin the same way.
 

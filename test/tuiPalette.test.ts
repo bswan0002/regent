@@ -118,7 +118,7 @@ describe("a custom palette", () => {
       expect(link).toContain("\u001B[4m");
       expect(styleOf(frame, "‹ Fleet")).toContain(fg(1));
       expect(styleOf(frame, "› ")).toContain(fg(1));
-      expect(styleOf(frame, "?")).toContain(fg(1));
+      expect(styleOf(frame, "commands")).toContain(fg(8));
     }).pipe(Effect.scoped),
   );
 
