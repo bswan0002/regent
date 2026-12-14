@@ -82,8 +82,6 @@ NodeRuntime.runMain(
       archive: () => new Promise<never>(() => {}),
       layouts: () => [],
       peek: () => new Promise<never>(() => {}),
-      settle: () => new Promise<never>(() => {}),
-      unsettle: () => new Promise<never>(() => {}),
       cancelWait: () => new Promise<never>(() => {}),
       refreshPullRequests: () => new Promise<never>(() => {}),
       inbox: NO_INBOX,

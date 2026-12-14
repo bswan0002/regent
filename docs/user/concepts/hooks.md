@@ -1,13 +1,12 @@
 # Hooks
 
-A hook is a command from your own config that Regent runs when something happens to a [Thread](../reference/glossary.md#thread). Rules such as "open the reviewer beside its implementor" or "settle a worker when it replies" aren't Regent features: they're hooks that run Regent's commands. [Compose workflows](../guides/compose-workflows.md) builds them.
+A hook is a command from your own config that Regent runs when something happens to a [Thread](../reference/glossary.md#thread). Rules such as "open the reviewer beside its implementor" or "review each pull request a worker opens" aren't Regent features: they're hooks that run Regent's commands. [Compose workflows](../guides/compose-workflows.md) builds them.
 
 ## Events
 
 Each hook names the event it runs on:
 
 - **`post-create`** and **`post-archive`** run after a Thread is created or archived.
-- **`post-settle`** and **`post-unsettle`** run after a Thread is [settled](../reference/glossary.md#settled) or back in play.
 - **`post-attach`** and **`post-detach`** run after the Thread's TUI opens or closes.
 - **`post-parent-attach`** and **`post-parent-detach`** run for each [child](../reference/glossary.md#child) when its [parent](../reference/glossary.md#parent)'s TUI opens or closes.
 - **`post-request-start`** and **`post-request-end`** run after a [Request](../reference/glossary.md#request) is sent to the Thread, or ends.
@@ -32,12 +31,8 @@ A hook never takes over your screen: its `regent attach` doesn't take focus.
 A hook can run twice for one event if the [daemon](../reference/glossary.md#daemon) stops while it runs. So:
 
 - Name the Thread by its id from the JSON, not by its name. A name stops working once its Thread is archived.
-- Use the commands that are safe to repeat. `regent attach` leaves an [attached](../reference/glossary.md#attached) Thread as it is, and `regent detach` a [headless](../reference/glossary.md#headless) one. `regent settle --if-idle` and `regent archive --if-idle` leave a Thread that still has work.
+- Use the commands that are safe to repeat. `regent attach` leaves an [attached](../reference/glossary.md#attached) Thread as it is, and `regent detach` a [headless](../reference/glossary.md#headless) one. `regent archive --if-idle` leaves a Thread that still has work.
 - Accept exit code 2. `regent detach` exits with 2 when it leaves open a TUI you opened or typed in, and `--if-idle` when the Thread still has work.
-
-## Settle a worker when it replies
-
-A worker's `post-request-end` hook can run `regent settle --if-idle`, as [Compose workflows](../guides/compose-workflows.md#_6-work-in-another-project) shows.
 
 ## When hooks fail or loop
 

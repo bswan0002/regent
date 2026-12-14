@@ -49,7 +49,6 @@ const thread = (name: string, turnState: string, fields: Partial<FleetThread> = 
     workspace: { provider: "shared" },
     servedRequest: null,
     archivedAt: null,
-    settledAt: null,
     attach: null,
     ...fields,
   }) as unknown as FleetThread;
@@ -104,8 +103,6 @@ const renderStates = (
             archive: () => Promise.resolve(err("unused")),
             layouts: () => [],
             peek: () => peekResult(),
-            settle: () => Promise.resolve({ message: "", done: true }),
-            unsettle: () => Promise.resolve({ message: "", done: true }),
             cancelWait: () => Promise.resolve(err("unused")),
             refreshPullRequests: () => Promise.resolve(err("unused")),
             inbox: options.inbox ?? NO_INBOX,
@@ -411,60 +408,50 @@ describe("regent tui's status line", () => {
 
 describe("regent tui's n and N", () => {
   // lead ┬ worker !1 ── review !1
-  //      └ done (settled) !1
+  //      └ done !1
   const TREE = [
     thread("lead", "working"),
     thread("worker", "working", { parent: "lead", attentionCount: 1 }),
     thread("review", "idle", { parent: "worker", attentionCount: 1 }),
-    thread("done", "idle", {
-      parent: "lead",
-      attentionCount: 1,
-      settledAt: "2026-12-04T00:00:00Z",
-    }),
+    thread("done", "idle", { parent: "lead", attentionCount: 1 }),
   ];
 
-  it.effect(
-    "go to the next and previous Thread that needs you, into a folded parent and a settled fold",
-    () =>
-      Effect.gen(function* () {
-        const tui = yield* renderStates();
-        const text = () => tui.lines().join("\n");
-        const selected = (name: string) =>
-          tui.renders(`${name} selected`, () =>
-            tui
-              .lines()
-              .some((line) => line.startsWith("▌") && new RegExp(` ${name}\\b`).test(line)),
-          );
-        yield* tui.emit({ type: "snapshot", threads: TREE, attention: [] });
-        yield* tui.renders("the tree", () => text().includes("worker"));
-        expect(tui.lines().findLast((line) => line.endsWith("? help"))).toContain("n next !");
-        // Fold worker over review, and leave done in its settled fold.
-        yield* tui.press(KEYS.down);
-        yield* selected("worker");
-        yield* tui.press(KEYS.left);
-        yield* tui.renders("worker folded", () => text().includes("worker +1"));
-        expect(text()).not.toContain("review");
-        expect(text()).not.toContain("done");
+  it.effect("go to the next and previous Thread that needs you, into a folded parent", () =>
+    Effect.gen(function* () {
+      const tui = yield* renderStates();
+      const text = () => tui.lines().join("\n");
+      const selected = (name: string) =>
+        tui.renders(`${name} selected`, () =>
+          tui.lines().some((line) => line.startsWith("▌") && new RegExp(` ${name}\\b`).test(line)),
+        );
+      yield* tui.emit({ type: "snapshot", threads: TREE, attention: [] });
+      yield* tui.renders("the tree", () => text().includes("worker"));
+      expect(tui.lines().findLast((line) => line.endsWith("? help"))).toContain("n next !");
+      // Fold worker over review.
+      yield* tui.press(KEYS.down);
+      yield* selected("worker");
+      yield* tui.press(KEYS.left);
+      yield* tui.renders("worker folded", () => text().includes("worker +1"));
+      expect(text()).not.toContain("review");
 
-        yield* tui.press("n");
-        yield* selected("review");
-        expect(text()).not.toContain("worker +1");
-        yield* tui.press("n");
-        yield* selected("done");
-        expect(text()).toContain("▾ 1 settled");
-        // Past the last, n wraps to the first, and N back.
-        yield* tui.press("n");
-        yield* selected("worker");
-        yield* tui.press("N");
-        yield* selected("done");
-        yield* tui.press("N");
-        yield* selected("review");
+      yield* tui.press("n");
+      yield* selected("review");
+      expect(text()).not.toContain("worker +1");
+      yield* tui.press("n");
+      yield* selected("done");
+      // Past the last, n wraps to the first, and N back.
+      yield* tui.press("n");
+      yield* selected("worker");
+      yield* tui.press("N");
+      yield* selected("done");
+      yield* tui.press("N");
+      yield* selected("review");
 
-        yield* tui.press("g");
-        yield* selected("lead");
-        yield* tui.press("G");
-        yield* selected("done");
-      }).pipe(Effect.scoped),
+      yield* tui.press("g");
+      yield* selected("lead");
+      yield* tui.press("G");
+      yield* selected("done");
+    }).pipe(Effect.scoped),
   );
 
   it.effect("are not offered while no Thread needs you", () =>

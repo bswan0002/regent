@@ -6,11 +6,11 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";
-import * as Config from "../config/Config.ts";
 import { eventDefinition } from "../engine/Event.ts";
 
 export const HookRunView = Schema.Struct({
-  event: Config.HookEvent,
+  /** A string, as history holds hook events Regent no longer has, such as `post-settle` (#891). */
+  event: Schema.String,
   hook: Schema.String,
   /** The file that defines the hook. */
   source: Schema.String,
@@ -24,7 +24,7 @@ export type HookRunView = typeof HookRunView.Type;
 /** The event a hook run's end records, ok or not: the `hook.finished` command's payload, unchanged. */
 export const HookFinished = eventDefinition("hook.finished", {
   payload: Schema.Struct({
-    event: Config.HookEvent,
+    event: Schema.String,
     name: Schema.String,
     source: Schema.String,
     /** Its dotted key in `source`; absent in a run enqueued before hook layers. */

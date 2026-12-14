@@ -7,7 +7,7 @@ An agent's shell runs every `regent` command the user's does, on any Thread in a
 So Regent drops every rule that limited an agent's reach. ADR-0018 listed three, and the code held more:
 
 - Human-only commands: `approve`, `deny`, `set`, `budget --reset`, `cancel`, `daemon stop` and `restart`, `attach --here`, `wait`, `tui`, `init`, `project add`, `rename` and `rm`, and `workspace rm`. The Daemon no longer takes some commands only from the CLI.
-- The descendant scope: an agent may rename, archive, unarchive, settle, unsettle, attach, detach, and stop any Thread, not only its descendants, and an attach no longer needs the agent to be attached itself. An attached agent's attach still opens beside its own block.
+- The descendant scope: an agent may rename, archive, unarchive, attach, detach, and stop any Thread, not only its descendants, and an attach no longer needs the agent to be attached itself. An attached agent's attach still opens beside its own block.
 - The permission cap: a Thread an agent creates gets the mode its role, flags, or Project say, as the user's does, even one broader than the agent's.
 - An agent answers any question, reads and lists any Request, cancels any Thread's wait, and interrupts a Thread that waits for an approval.
 

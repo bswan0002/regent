@@ -39,22 +39,11 @@
  *
  * `regent unarchive` (#566) follows t3code's `thread.unarchive` (`Orchestrator.ts:4723`,
  * `:5205-5206`, commit 73c1866); the next Message resumes the harness session. Deviations:
- * t3code clears `archivedAt` alone, where an unarchive here also unsettles a settled Thread, as
- * the user's attach does (#637), so it comes back in play and its `post-unsettle` hooks run; an
- * isolated workspace whose checkouts are gone is made again on unarchive (`workspaces.ts`),
+ * an isolated workspace whose checkouts are gone is made again on unarchive (`workspaces.ts`),
  * where t3code waits for the thread's next turn (`restoreMissingWorktree.ts`), so the unarchive
  * reports a failure; it unarchives one Thread, where t3code also restores the side chats its
  * archive took; and it refuses under an archived parent, which would leave a live child under
  * an archived one, unless `--parent` or `--no-parent` brings it back elsewhere (#850).
- *
- * `regent settle` (#511, `docs/research/settled-vs-archive.md`) marks a live Thread done for now,
- * beside archive: the default views leave it out, and nothing else changes. It follows t3code's
- * manual `thread.settle` (`Orchestrator.ts:4803-4887`, commit 73c1866), which refuses a thread
- * that is running, waits on an approval, or has a queued message, and its unsettle on a new
- * message (`:7669-7690`). Deviations: settle never cascades, stops no process, and leaves an
- * attached Thread's TUI open; t3code detaches the thread's sessions. Regent has no automatic
- * settle sweep, so it needs no `"active"` override (`orchestrationV2.ts:581-588`): a flag does.
- * A Hook settles a worker when its Request ends, as a recipe (ADR-0015).
  *
  * Deviation from #1: a bare `name` outside any project matches a live Thread of that name in
  * any project when exactly one exists. #1 names only "`name` in the current project", which
@@ -91,17 +80,14 @@ import {
   actorOf,
   UNIDENTIFIED_AGENT,
   DaemonEngine,
-  effect,
   hookSenderOf,
   HookPrincipal,
   type ModuleFactory,
   projector,
   query,
-  reaction,
   stream,
   stage,
 } from "../engine/Module.ts";
-import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { eventDefinition, newEvent } from "../engine/Event.ts";
 import type { PullRequestView } from "../pullRequests/pullRequests.ts";
 import { pullRequestViews } from "../pullRequests/store.ts";
@@ -157,16 +143,7 @@ import { liveDescendants } from "./tree.ts";
 import { archiveOrder, archiveSubtree, subtreeLocks, ThreadArchived } from "./archive.ts";
 import { recordModel, ThreadModelRecorded } from "./modelRecorded.ts";
 import { effortProblem } from "../harness/effort.ts";
-import {
-  isArchived,
-  isInPlay,
-  isLive,
-  isSettled,
-  readThread,
-  readThreads,
-  type ThreadRow,
-} from "./row.ts";
-import { ThreadUnsettled, unsettle } from "./unsettled.ts";
+import { isArchived, isLive, readThread, readThreads, type ThreadRow } from "./row.ts";
 import {
   type ChildWorkspace,
   type CreatedChild,
@@ -184,10 +161,8 @@ import {
   type RoleListResult,
   type MessageView,
   type ServedRequest,
-  type SettleResult,
   type ThreadMove,
   type UnarchiveResult,
-  type UnsettleResult,
   RECENT_HUMAN_PROMPT_MS,
   THREAD_ARCHIVE,
   THREAD_CREATE,
@@ -195,10 +170,8 @@ import {
   THREAD_RENAME,
   THREAD_RESOLVE,
   THREAD_SET,
-  THREAD_SETTLE,
   THREAD_SHOW,
   THREAD_UNARCHIVE,
-  THREAD_UNSETTLE,
   ThreadArchive,
   ThreadCreate,
   type ThreadDetail,
@@ -206,10 +179,8 @@ import {
   ThreadRename,
   ThreadResolve,
   ThreadSet,
-  ThreadSettle,
   ThreadShow,
   ThreadUnarchive,
-  ThreadUnsettle,
   type ThreadView,
   type WakePolicy,
 } from "./operations.ts";
@@ -251,21 +222,6 @@ const noProjectHome = (directory: string): Home => ({
 
 /** Why a child outside any project shares its parent's directory (ADR-0016). */
 const NO_PROVIDER = "A Thread outside any project has no workspace provider";
-
-/** The effect that unsettles a Thread a delivery woke, after the delivery commits (#511). */
-const UNSETTLE_ON_DELIVERY_EFFECT = "thread.unsettle-on-delivery";
-/** Its report: only the daemon's own effect sends it, so it is declared here, not in the catalogue. */
-const ThreadDeliveryUnsettle = commandOperation("thread.delivery-unsettle", {
-  /** The settle the delivery found, so a later settle stays. */
-  payload: Schema.Struct({ settledAt: Schema.Number }),
-  result: NoResult,
-});
-/** The hook whose command scheduled the delivery reports as itself, keeping its depth and cap. */
-const UnsettleOnDelivery = Schema.Struct({
-  threadId: Schema.String,
-  settledAt: Schema.Number,
-  hook: Schema.optionalKey(HookPrincipal),
-});
 
 /** Marks of committed events a `fleet` reader may fall behind by before a re-snapshot. */
 const FLEET_BUFFER = 1_000;
@@ -481,8 +437,6 @@ export const ThreadRenamed = eventDefinition("thread.renamed", {
 export const ThreadUnarchived = eventDefinition("thread.unarchived", {
   payload: Schema.Struct({}),
 });
-/** `regent settle` (#511): the Thread is done for now, and the default views leave it out. */
-export const ThreadSettled = eventDefinition("thread.settled", { payload: Schema.Struct({}) });
 /**
  * `by` is who changed them: `human`, or the changing agent's Thread id (#765, ADR-0020); absent in
  * events written before. `effort` (#808): null clears it; absent leaves it as it was, as in
@@ -528,7 +482,6 @@ type ViewedRow = Pick<
   | "workspace_reason"
   | "created_at"
   | "archived_at"
-  | "settled_at"
   | "pending_swap"
   | "swapped_from"
 >;
@@ -643,7 +596,6 @@ const toView = (
   wakeBudget: settings.wakeBudget,
   createdAt: DateTime.formatIso(DateTime.makeUnsafe(row.created_at)),
   archivedAt: iso(row.archived_at),
-  settledAt: iso(row.settled_at),
   ...(runtime.pullRequests.length === 0 ? {} : { pullRequests: runtime.pullRequests }),
   ...swapView(row),
 });
@@ -929,8 +881,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
    * The fleet: Threads in project order, then by creation, and every open attention item. `regent
    * list`, `regent_threads`, and the `fleet` stream all read it, so they never disagree (#44).
    * Archived Threads are left out unless asked for, except one with an open attention item, such
-   * as a kept workspace (#53): what waits on the user stays in sight. Settled ones are live, so
-   * they stay: clients hide them (`scopeFleet`), and the archive's wait for a TUI needs them (#689).
+   * as a kept workspace (#53): what waits on the user stays in sight.
    */
   const fleetOf = Effect.fn("ThreadsModule.fleetOf")(function* (
     settings: Config.DaemonSettings,
@@ -1164,15 +1115,14 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
   });
 
   /**
-   * The names of the Threads that count against `threadId`'s `max_live_children`. A settled child
-   * is done for now, so it leaves room (#511). A child with no parent counts against the agent that
-   * created it (#771). `except` is a Thread about to move, which its move counts itself.
+   * The names of the Threads that count against `threadId`'s `max_live_children`, one that has
+   * replied too. A child with no parent counts against the agent that created it (#771). `except` is a Thread about to move, which its move counts itself.
    */
   const countedChildren = (threadId: string, except = "") =>
     sql<Pick<ThreadRow, "name">>`
       SELECT name FROM threads
       WHERE (parent = ${threadId} OR (parent IS NULL AND creator = ${threadId}))
-        AND archived_at IS NULL AND settled_at IS NULL AND thread_id <> ${except}
+        AND archived_at IS NULL AND thread_id <> ${except}
     `.pipe(Effect.map((rows) => rows.map((row) => row.name)));
 
   /**
@@ -1223,9 +1173,9 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           );
         }
         const live = yield* countedChildren(parent.thread_id, row.thread_id);
-        if (!isSettled(row) && live.length + 1 > limits.maxLiveChildren) {
+        if (live.length + 1 > limits.maxLiveChildren) {
           return yield* reject(
-            `max_live_children (${limits.maxLiveChildren}) refuses this move: ${into} already has ${live.length} live ${live.length === 1 ? "child" : "children"} (${live.join(", ")}). Settle or archive finished children (\`regent settle <name>\` or \`regent archive <name>\`) to make room.`,
+            `max_live_children (${limits.maxLiveChildren}) refuses this move: ${into} already has ${live.length} live ${live.length === 1 ? "child" : "children"} (${live.join(", ")}). Archive finished children (\`regent archive <name>\`) to make room.`,
           );
         }
       }
@@ -1404,7 +1354,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       workspace_reason: null,
       created_at: input.now,
       archived_at: null,
-      settled_at: null,
       pending_swap: null,
       swapped_from: null,
     };
@@ -1425,8 +1374,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   /**
    * What keeps `archive --if-idle` from archiving these Threads (#174). Attachment counts only
-   * when the archive may not close the TUI (#513), and never for `settle` (#511): a settled
-   * Thread keeps its TUI. An attached Thread the human typed in since `humanTypedSince` counts
+   * when the archive may not close the TUI (#513). An attached Thread the human typed in since `humanTypedSince` counts
    * too (#566), whoever asks: an agent run with the human's environment reads as the human.
    */
   const busyWork = Effect.fn("ThreadsModule.busyWork")(function* (
@@ -1475,27 +1423,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
       }
     }
     return busy;
-  });
-
-  /**
-   * The live Thread a settle or unsettle names (#511). The user, a hook, and any agent may name
-   * any (ADR-0020); an agent's credentials are still checked.
-   */
-  const liveTarget = Effect.fn("ThreadsModule.liveTarget")(function* (
-    threadId: string | undefined,
-    from: AgentCredentials | undefined,
-    verb: "settle" | "unsettle",
-  ) {
-    if (threadId === undefined) return yield* reject(`A ${verb} needs a Thread.`);
-    const row = yield* threadById(threadId);
-    if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
-    if (from !== undefined) yield* callerOf(from);
-    if (isArchived(row)) {
-      return yield* reject(
-        `Thread ${qualifiedName(row)} (${row.thread_id}) is archived, so it cannot be ${verb}d.`,
-      );
-    }
-    return row;
   });
 
   /**
@@ -2042,7 +1969,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                   ? `, and ${adding === plans.length ? "its" : `${adding} of its`} ${plans.length} targets would make ${live.length + adding}`
                   : "";
                 return yield* reject(
-                  `max_live_children (${limits.maxLiveChildren}) refuses this create: ${namedParent === undefined ? "you already have" : `${namedParent} already has`} ${live.length} live children${live.length === 0 ? "" : ` (${live.join(", ")})`}${asked}. Settle or archive finished children (\`regent settle <name>\` or \`regent archive <name>\`) to make room.`,
+                  `max_live_children (${limits.maxLiveChildren}) refuses this create: ${namedParent === undefined ? "you already have" : `${namedParent} already has`} ${live.length} live children${live.length === 0 ? "" : ` (${live.join(", ")})`}${asked}. Archive finished children (\`regent archive <name>\`) to make room.`,
                 );
               }
             }
@@ -2555,66 +2482,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             threadId === undefined ? Effect.succeed([]) : subtreeLocks(sql, threadId),
         },
       ),
-      // Settle (#511) is a flag on one live Thread: it never cascades, stops nothing, fails
-      // nothing, frees no name, and leaves the workspace and any TUI as they are.
-      [THREAD_SETTLE]: command(ThreadSettle, ({ threadId, payload }, { now }) =>
-        Effect.gen(function* () {
-          const { settings } = yield* loadValidConfig;
-          const row = yield* liveTarget(threadId, payload.from, "settle");
-          const view = (settledAt: number | null) =>
-            viewOf({ ...row, settled_at: settledAt }, settings);
-          // A hook runs at least once, so its replay finds the work done (ADR-0015).
-          if (isSettled(row)) {
-            return {
-              result: {
-                outcome: "already-settled",
-                thread: yield* view(row.settled_at),
-                busy: [],
-              } satisfies SettleResult,
-            };
-          }
-          const busy = yield* busyWork([row], false);
-          if (busy.length > 0) {
-            if (payload.ifIdle === true) {
-              return {
-                result: { outcome: "busy", thread: yield* view(null), busy } satisfies SettleResult,
-              };
-            }
-            return yield* reject(
-              `${qualifiedName(row)} has work outstanding, so it was not settled. ${busy.map((item) => item.reason).join(" ")}`,
-            );
-          }
-          yield* stage([newEvent(ThreadSettled, {})]);
-          return {
-            result: {
-              outcome: "settled",
-              thread: yield* view(now),
-              busy: [],
-            } satisfies SettleResult,
-          };
-        }),
-      ),
-      [THREAD_UNSETTLE]: command(ThreadUnsettle, ({ threadId, payload }) =>
-        Effect.gen(function* () {
-          const { settings } = yield* loadValidConfig;
-          const row = yield* liveTarget(threadId, payload.from, "unsettle");
-          if (isInPlay(row)) {
-            return {
-              result: {
-                outcome: "not-settled",
-                thread: yield* viewOf(row, settings),
-              } satisfies UnsettleResult,
-            };
-          }
-          yield* stage([newEvent(ThreadUnsettled, { cause: "unsettle" })]);
-          return {
-            result: {
-              outcome: "unsettled",
-              thread: yield* viewOf({ ...row, settled_at: null }, settings),
-            } satisfies UnsettleResult,
-          };
-        }),
-      ),
       // What the archive ended (Requests, inbox, approvals, process) stays ended.
       [THREAD_UNARCHIVE]: command(
         ThreadUnarchive,
@@ -2648,14 +2515,13 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
                 `${named} is in project ${row.project}, which is no longer in the config, so it cannot be unarchived.`,
               );
             }
-            // It comes back in play, so it counts against a new parent's limits even if it was settled.
             const move =
               payload.parent === undefined
                 ? undefined
                 : yield* planMove({
                     sent,
                     caller,
-                    row: { ...row, settled_at: null },
+                    row,
                     to: payload.parent,
                     config,
                     settings,
@@ -2730,8 +2596,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
             );
             yield* stage([
               newEvent(ThreadUnarchived, {}),
-              // The Thread as this unarchive leaves it: live, and settled if it was.
-              ...unsettle({ archived_at: null, settled_at: row.settled_at }, "unarchive"),
               ...workspace.events,
               ...resolved,
               ...(move?.events ?? []),
@@ -2748,62 +2612,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
           }),
         { lockThreads: ({ threadId, payload }) => parentLocks(threadId, payload.parent) },
       ),
-      // A delivery woke a settled Thread (#511), from anyone: it is in play again. By the time
-      // this runs it may be archived, unsettled, or settled again since, and then that stands.
-      [ThreadDeliveryUnsettle.name]: command(ThreadDeliveryUnsettle, ({ threadId, payload }) =>
-        Effect.gen(function* () {
-          const row = threadId === undefined ? undefined : yield* threadById(threadId);
-          if (isLive(row) && row.settled_at === payload.settledAt) {
-            yield* stage([newEvent(ThreadUnsettled, { cause: "delivery" })]);
-          }
-          return {};
-        }),
-      ),
-    },
-    reactions: [
-      // A delivery that carries a Message other than a quiet one starts a turn, from a Message, a
-      // Reply, or a continuation: it unsettles the Thread, as t3code's `dispatchMessage` does
-      // (`Orchestrator.ts:7669-7690`, commit 73c1866). The unsettle is its own command, after
-      // this one commits, so its event runs the `post-unsettle` hooks.
-      reaction(
-        Decisions.DeliveryScheduled,
-        Effect.fn("ThreadsModule.deliveryScheduled")(function* (event, cause) {
-          const threadId = event.threadId;
-          if (threadId === undefined || threadId === null) return [];
-          const row = yield* threadById(threadId);
-          if (!isSettled(row)) return [];
-          const messages = yield* sql<{ readonly requested_mode: string | null }>`
-            SELECT requested_mode FROM messages
-            WHERE ${sql.in("message_id", event.payload.messageIds)}
-          `;
-          if (messages.every(isQuiet)) return [];
-          return [
-            {
-              id: `effect:unsettle:${event.payload.deliveryId}`,
-              type: UNSETTLE_ON_DELIVERY_EFFECT,
-              // No Thread's queue: the delivery's own effects run in that one.
-              threadId: null,
-              payload: {
-                threadId,
-                settledAt: row.settled_at,
-                ...(cause.hook === undefined ? {} : { hook: cause.hook }),
-              } satisfies typeof UnsettleOnDelivery.Type,
-            },
-          ];
-        }),
-      ),
-    ],
-    effects: {
-      [UNSETTLE_ON_DELIVERY_EFFECT]: effect(UnsettleOnDelivery, {
-        processBound: false,
-        execute: ({ payload }) =>
-          Effect.succeed({
-            type: ThreadDeliveryUnsettle.name,
-            threadId: payload.threadId,
-            payload: { settledAt: payload.settledAt },
-            ...(payload.hook === undefined ? {} : { hook: payload.hook }),
-          }),
-      }),
     },
     projectors: [
       projector(
@@ -2861,16 +2669,6 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         sql`
             UPDATE threads SET model = ${event.payload.model}
             WHERE thread_id = ${event.threadId!} AND model IS NULL
-          `.pipe(Effect.asVoid),
-      ),
-      projector(ThreadSettled, (event) =>
-        sql`
-            UPDATE threads SET settled_at = ${event.occurredAt} WHERE thread_id = ${event.threadId!}
-          `.pipe(Effect.asVoid),
-      ),
-      projector(ThreadUnsettled, (event) =>
-        sql`
-            UPDATE threads SET settled_at = NULL WHERE thread_id = ${event.threadId!}
           `.pipe(Effect.asVoid),
       ),
       projector(ThreadArchived, (event) =>

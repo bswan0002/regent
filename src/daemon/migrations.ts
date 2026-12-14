@@ -983,8 +983,8 @@ const humanIdentity = Effect.gen(function* () {
 });
 
 /**
- * Settled Threads (#511): when a live Thread was settled, done for now and hidden from the default
- * views, or null while it is in play. Every existing Thread starts live.
+ * Settled Threads (#511): when a live Thread was settled, or null while it was in play. Migration 55
+ * drops it.
  */
 const settled = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -1332,6 +1332,25 @@ const attentionSeen = Effect.gen(function* () {
   yield* sql`ALTER TABLE attention_items ADD COLUMN seen_at INTEGER`;
 });
 
+/**
+ * Drops settled Threads (#891): a Thread is live until it is archived, so each settled one is live
+ * again, or stays archived. Their events stay, as history. What an older build left to do for them
+ * is cancelled: this one has no executor for the unsettle, and no such hook events.
+ */
+const dropSettled = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`ALTER TABLE threads DROP COLUMN settled_at`;
+  yield* sql`
+    UPDATE effect_outbox SET status = 'cancelled', claim_owner = NULL,
+      last_error = 'Cancelled because settled Threads are gone.'
+    WHERE status IN ('pending', 'running') AND (
+      effect_type = 'thread.unsettle-on-delivery'
+      OR (effect_type IN ('hook.run', 'hook.chain')
+        AND json_extract(payload_json, '$.event') IN ('post-settle', 'post-unsettle'))
+    )
+  `;
+});
+
 export const migrations = {
   "1_engine_foundation": engineFoundation,
   "2_thread_identity": threadIdentity,
@@ -1387,4 +1406,5 @@ export const migrations = {
   "52_chat_history": chatHistory,
   "53_chat_final_items": chatFinalItems,
   "54_attention_seen": attentionSeen,
+  "55_drop_settled": dropSettled,
 };

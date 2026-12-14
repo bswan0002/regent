@@ -24,10 +24,6 @@ import { PermissionMode, ReplyTo } from "./vocabulary.ts";
 export const THREAD_CREATE = "thread.create";
 export const THREAD_RENAME = "thread.rename";
 export const THREAD_ARCHIVE = "thread.archive";
-/** `regent settle` (#511): done for now, hidden from the default views, and nothing else. */
-export const THREAD_SETTLE = "thread.settle";
-/** `regent unsettle` (#511). */
-export const THREAD_UNSETTLE = "thread.unsettle";
 /** `regent unarchive` (#566): an archived Thread is live again, on its harness session. */
 export const THREAD_UNARCHIVE = "thread.unarchive";
 export const THREAD_LIST = "thread.list";
@@ -143,12 +139,6 @@ const threadViewFields = {
   wakeBudget: Schema.Number,
   createdAt: Schema.String,
   archivedAt: Schema.NullOr(Schema.String),
-  /**
-   * When it was settled (#511): done for now, so the default views leave it out. Null while it is
-   * in play. Optional only because an older Daemon, which a newer CLI keeps using (#210), leaves
-   * it out.
-   */
-  settledAt: Schema.optionalKey(Schema.NullOr(Schema.String)),
   /**
    * The pull requests on its isolated workspace's branch (#792), with their last-known state: only
    * on the Thread that owns the workspace, never on its shared descendants. Absent when there are
@@ -725,10 +715,7 @@ const FailedMessage = Schema.Struct({
  */
 export const RECENT_HUMAN_PROMPT_MS = 30 * 60_000;
 
-/**
- * Work that keeps `archive --if-idle` from archiving a Thread (#174), or `settle` from settling
- * one (#511), which never counts `attached`.
- */
+/** Work that keeps `archive --if-idle` from archiving a Thread (#174). */
 const ArchiveBusy = Schema.Struct({
   id: Schema.String,
   /** `project:name`. */
@@ -814,47 +801,6 @@ export const ThreadArchive = commandOperation(THREAD_ARCHIVE, {
   result: ArchiveResult,
 });
 
-export const SettleResult = Schema.Struct({
-  /**
-   * `settled`; `already-settled` when there was nothing to do; or, only with `ifIdle`, `busy` when
-   * work kept it in play.
-   */
-  outcome: Schema.Literals(["settled", "busy", "already-settled"]),
-  /** The Thread as it is now. */
-  thread: ThreadView,
-  /** Why it was not settled. */
-  busy: Schema.Array(ArchiveBusy),
-});
-export type SettleResult = typeof SettleResult.Type;
-
-/**
- * `regent settle` (#511). Refused while the Thread has work outstanding: with `ifIdle`, it changes
- * nothing and says why. Settling a settled Thread changes nothing, so a hook may run it twice.
- */
-export const ThreadSettle = commandOperation(THREAD_SETTLE, {
-  payload: Schema.Struct({
-    ifIdle: Schema.optionalKey(Schema.Boolean),
-    /** An agent's credentials, when an agent asks. */
-    from: Schema.optionalKey(AgentCredentials),
-  }),
-  result: SettleResult,
-});
-
-export const UnsettleResult = Schema.Struct({
-  /** `unsettled`, or `not-settled` when there was nothing to do. */
-  outcome: Schema.Literals(["unsettled", "not-settled"]),
-  thread: ThreadView,
-});
-export type UnsettleResult = typeof UnsettleResult.Type;
-
-export const ThreadUnsettle = commandOperation(THREAD_UNSETTLE, {
-  payload: Schema.Struct({
-    /** An agent's credentials, when an agent asks. */
-    from: Schema.optionalKey(AgentCredentials),
-  }),
-  result: UnsettleResult,
-});
-
 export const UnarchiveResult = Schema.Struct({
   /** `unarchived`, or `not-archived` when there was nothing to do. */
   outcome: Schema.Literals(["unarchived", "not-archived"]),
@@ -898,8 +844,9 @@ export const ThreadList = queryOperation(THREAD_LIST, {
     /** Include archived Threads. */
     archived: Schema.optionalKey(Schema.Boolean),
     /**
-     * Ignored: the fleet holds settled Threads (#689). Kept so that an older client's call decodes;
-     * it goes at the next protocol bump.
+     * Ignored here. A Daemon from before #689 leaves settled Threads out of its list without it,
+     * so `regent daemon restart` asks, or an upgrade from one would not see their open TUIs. It
+     * goes at the next protocol bump.
      */
     settled: Schema.optionalKey(Schema.Boolean),
   }),
@@ -998,11 +945,6 @@ export const Fleet = streamOperation(FLEET, {
   input: Schema.Struct({
     /** Include archived Threads. */
     archived: Schema.optionalKey(Schema.Boolean),
-    /**
-     * Ignored: the fleet holds settled Threads (#689). Kept so that an older client's call decodes;
-     * it goes at the next protocol bump.
-     */
-    settled: Schema.optionalKey(Schema.Boolean),
   }),
   event: FleetEvent,
 });

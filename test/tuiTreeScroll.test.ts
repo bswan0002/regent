@@ -190,11 +190,11 @@ describe("scrolling the Fleet", () => {
     Effect.gen(function* () {
       const tui = yield* longTree();
       expect(tui.footer()).toContain("⏎ open");
-      for (const key of [KEYS.enter, "o", "C", "v", "s", "m", "X", " "]) {
+      for (const key of [KEYS.enter, "o", "C", "v", "m", "X", " "]) {
         yield* tui.press(KEYS.end);
         yield* tui.renders("the end", () => tui.shown().at(-1) === "t-29");
         yield* tui.renders("the hint", () => tui.footer().includes("⏎ show selection"));
-        expect(tui.footer()).not.toMatch(/open|peek|settle/);
+        expect(tui.footer()).not.toMatch(/open|peek/);
         yield* tui.press(key);
         yield* tui.top("t-00");
       }
@@ -364,34 +364,6 @@ describe("scrolling the Fleet", () => {
       yield* tui.click(8, tui.rowOf("b-09"));
       yield* tui.renders("the attach", () => tui.attached.length === 1);
       expect(tui.attached).toEqual(["b-09"]);
-    }).pipe(Effect.scoped),
-  );
-
-  it.effect("shows the next Thread after a settle whose row left first, unless scrolled away", () =>
-    Effect.gen(function* () {
-      for (const scrolledAway of [false, true]) {
-        let settled = () => {};
-        const tui = yield* longTree({
-          settle: () =>
-            new Promise((resolve) => {
-              settled = () => resolve({ message: "Settled.", done: true });
-            }),
-        });
-        yield* tui.press("G");
-        yield* tui.renders("t-29 selected", () => tui.selectedLine()?.includes("t-29") === true);
-        yield* tui.press("s");
-        yield* tui.renders("the settle", () => tui.lines().join(" ").includes("Settling t-29"));
-        yield* tui.update({ removed: ["t-29"] });
-        yield* tui.renders("the tree without it", () => tui.shown().at(-1) === "t-28");
-        if (scrolledAway) {
-          yield* tui.wheel("up");
-          yield* tui.renders("the tree scrolled", () => tui.shown().at(-1) === "t-25");
-        }
-        yield* Effect.sync(() => settled());
-        yield* tui.renders("the outcome", () => tui.lines().join(" ").includes("Settled."));
-        if (scrolledAway) expect(tui.footer()).toContain("show selection");
-        else yield* tui.top("t-00");
-      }
     }).pipe(Effect.scoped),
   );
 

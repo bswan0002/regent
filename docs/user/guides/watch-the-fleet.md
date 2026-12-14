@@ -11,17 +11,15 @@ Run `regent tui` in a Rex pane inside a project's directory. It shows that proje
 ────────────────────────────────────────────────────────────────────────────────
   ● lead ◆
 ▌ ├ ● general-1  Add tests for the date parser in src/dates.ts.              4m
-  ├ ■ reviewer-1 !1•  Review the date parser tests                           1m
-  └ ▸ 2 settled
-  ▸ settled · 1
+  └ ■ reviewer-1 !1•  Review the date parser tests                           1m
 ────────────────────────────────────────────────────────────────────────────────
  general-1  ● working  general · claude
  lead · 4m  Add tests for the date parser in src/dates.ts.
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ chat  i inbox 1  v peek  o attach  s settle  n next !  q quit         ? help
+ ⏎ chat  i inbox 1  v peek  o attach  n next !  q quit                   ? help
 ```
 
-The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle and settled Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item), then the ones that are new to you: `Inbox 4 · 1 new` is four open items, one of which you have yet to see. See [Read your inbox](#_7-read-your-inbox).
+The header names the projects shown and counts their Threads by state, such as `● 2 working  ■ 1 approval`. Idle Threads aren't counted. When the pane is too narrow, the counts shorten to `●2 ■1`, and then go. The Inbox tab counts the open [attention items](../reference/glossary.md#attention-item), then the ones that are new to you: `Inbox 4 · 1 new` is four open items, one of which you have yet to see. See [Read your inbox](#_7-read-your-inbox).
 
 Each project is a tree. A [child](../reference/glossary.md#child) sits under its [parent](../concepts/creating-threads.md#a-create-sets-a-parent). The tree updates live. When the TUI shows every project, each one gets a heading, such as `▾ demo  3  ●2 !1`: its Threads, how many are working, and its open attention items.
 
@@ -29,7 +27,7 @@ Each row leads with what you need most, so it reads at any width:
 
 | Part          | What it shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Mark          | `●` working, `◐` waiting on a Reply or a wait, `○` idle, `◌` cut off, `■` blocked on an [approval](../reference/glossary.md#approval), or `✓` settled. Each state has its own shape, so you can tell them apart without colour                                                                                                                                                                                                                                                                                                                                                                                                                |
+| Mark          | `●` working, `◐` waiting on a Reply or a wait, `○` idle, `◌` cut off, or `■` blocked on an [approval](../reference/glossary.md#approval). Each state has its own shape, so you can tell them apart without colour                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | Name          | The Thread's name, in bold when it needs you                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | Pull requests | On a Thread with its own [workspace](../reference/glossary.md#workspace), its branch's pull request on GitHub or a GitHub Enterprise host: a glyph for its state (open, draft, merged, or closed), then `#12`. Cmd-click `#12` to open it in your browser. Its shared children don't repeat it. It updates when a Thread in the workspace ends a turn, often while the pull request is open and active, less often once it is quiet or closed, never once it is merged, and at once on `R`, or on Refresh pull requests in its menu. With `--ascii`, the state is a letter instead: `O`, `D`, `M`, or `C`, for a terminal without a Nerd Font |
 | Badges        | `+3` children folded away, `◆` attached, `◇` attaching or detaching, `!2` open attention items (red when one is an approval), `!2•` when one of them is new to you, and `⏸1` [Messages](../reference/glossary.md#message) held by its [Wake budget](../concepts/messages-and-requests.md#the-wake-budget-stops-runaway-loops)                                                                                                                                                                                                                                                                                                                 |
@@ -39,9 +37,9 @@ Each row leads with what you need most, so it reads at any width:
 
 As the pane narrows, the role goes first, then the harness, the Request, and the age. Pull requests go next, last one first, before the name is cut too short to read. The mark, name, and the other badges always show. In a pane narrower than 72 columns, such as a side pane beside your orchestrator, the Request is left out.
 
-[Settled](../reference/glossary.md#settled) Threads fold away. A parent's settled children become one line under it, such as `└ ▸ 2 settled`, and a project's settled top-level Threads become `▸ settled · 1` at its bottom. Select the line and press → or Space to list them, each marked `✓`. A settled parent with a child still in play keeps its row. A collapsed Thread or fold counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
+Every Thread stays in the tree until you archive it, even after it replies. A collapsed Thread counts the attention items of every Thread inside it in its `!` badge, so a fold never hides something that needs you.
 
-The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model, and whether it's attached and its branch. Below those, it shows only what is present: each pull request, with its repo, state, and whole URL; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and each pending wait, with what it runs, how long it has run, and its timeout (`Waits`). In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request, if it has one. On a settled line, it says how many Threads the line holds and how to list them. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection and peeking leave Messages unread. Chat marks the Messages you see read. Press `a` to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
+The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model, and whether it's attached and its branch. Below those, it shows only what is present: each pull request, with its repo, state, and whole URL; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and each pending wait, with what it runs, how long it has run, and its timeout (`Waits`). In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request, if it has one. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection and peeking leave Messages unread. Chat marks the Messages you see read. Press `a` to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
 
 The footer shows the keys for the selected row, `R`, which refreshes the pull requests of every workspace in view, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, `R` first, and `? help` always stays. While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
@@ -62,15 +60,13 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | g, or G     | Select the first or last row                                                             |
 | PgUp, PgDn  | Scroll the tree a page, without moving the selection                                     |
 | Home, End   | Scroll to the top or bottom, without moving the selection                                |
-| s           | Settle the selected Thread and select the next one in play                               |
-| u           | Unsettle the selected Thread                                                             |
 | c           | Cancel the selected Thread's oldest wait, as `regent cancel <wait-id>` does              |
 | R           | Refresh the pull requests of every workspace in view: this project's, or every project's |
 | m           | Open the selected Thread's menu. See [Act from the menu](#act-from-the-menu)             |
 | X           | Archive the selected Thread, once you answer `y`                                         |
 | p           | Switch between this project and every project                                            |
 | a           | Show or hide the archived Threads that need nothing from you                             |
-| Enter       | Open the selected Thread, or expand a settled line                                       |
+| Enter       | Open the selected Thread                                                                 |
 | C           | Chat here                                                                                |
 | o           | [Attach](../reference/glossary.md#attach) or focus its native TUI                        |
 | v           | [Peek](../reference/glossary.md#peek) at the selected Thread                             |
@@ -79,7 +75,7 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 
 When the tree is longer than the pane, a `┃` at its right edge shows how far down you are. The wheel or a trackpad scrolls it a few rows at a time. You can scroll the selected row out of sight: ↑ ↓ still move from it and bring it back. Enter, or any other key that acts on the selected row, only brings it back the first time, so you never act on a row you can't see.
 
-Click a Thread to open it, a project or settled line to fold it, or `Fleet` or `Inbox` to switch views. Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Peek, Settle or Unsettle, Refresh pull requests or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
+Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch views. Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Peek, Refresh pull requests or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
 
 ## 3. Open a Thread
 
@@ -126,7 +122,7 @@ Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layo
 
 ### Act from the menu
 
-Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Open, Open in ▸, Peek, Settle or Unsettle, Refresh pull requests on a Thread with its own workspace, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
+Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Open, Open in ▸, Peek, Refresh pull requests on a Thread with its own workspace, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
 
 Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
 
@@ -136,11 +132,9 @@ Select a Thread and press `v`. Peek floats over the tree's tab and follows the T
 
 Outside Rex, the TUI can't float peek. Run `regent peek <thread>` in another terminal instead.
 
-## 5. Settle what's done
+## 5. Archive what's done
 
-Press `s` to settle the selected Thread when you're done with it for now. It folds away, unless a child is still in play, and the selection moves to the next Thread in play, so you can work down the tree. A Thread that is mid-turn or has work outstanding stays, and the status line says why.
-
-Press `u` on a settled Thread to put it back in the tree. A Message that wakes it or a native attach puts it back too.
+A Thread that has replied stays in the tree, idle, and a Message wakes it again. When you're done with it, select it, press `X`, then `y`. It leaves the tree with its children. Press `a` to show archived Threads.
 
 ## 6. List the open Requests
 
@@ -201,7 +195,7 @@ Deny is `d`, never `n`, so reaching for "next" can't deny a call. The footer sho
 `r` and `d` open a line above the footer to type in:
 
 ```text
- reply to lead › Merged. Retry band-dots now, and settle the reviewer when it's
+ reply to lead › Merged. Retry band-dots now, and archive the reviewer when it's
                  done.
 ────────────────────────────────────────────────────────────────────────────────
  ⏎ send  Esc cancel                                                      ? help

@@ -12,7 +12,7 @@
  * other half is the lint rule `regent/sender-through-verbs` (#641): outside this module, no client
  * builds or reads an agent's credentials, or sends an operation that carries them on the plain
  * client, but the adapter's own transport. The
- * one-call verbs (send, stop, rename, settle, unsettle, attach and its dry run, detach, message
+ * one-call verbs (send, stop, rename, attach and its dry run, detach, message
  * the human, show a Request, list Requests) are each one call over the path; the composed verbs
  * (answer, archive, unarchive, create) use its sender and resolution. Each returns a
  * structured outcome or a typed error, and its callers (the CLI, the agent tools, the tests) word
@@ -70,10 +70,8 @@ import {
   type ArchiveDetaching,
   type ArchiveDone,
   Fleet,
-  type SettleResult,
   type SetResult,
   type UnarchiveResult,
-  type UnsettleResult,
   type CreatedChild,
   type CreateResult,
   type CreateTargetInput,
@@ -84,10 +82,8 @@ import {
   ThreadArchive,
   ThreadRename,
   ThreadResolve,
-  ThreadSettle,
   ThreadSet,
   ThreadUnarchive,
-  ThreadUnsettle,
   type ThreadView,
 } from "../threads/operations.ts";
 import { qualifiedName } from "../threads/vocabulary.ts";
@@ -350,16 +346,6 @@ class StillAttached extends Schema.TaggedError<StillAttached>()("StillAttached",
   }
 }
 
-export interface SettleInput {
-  readonly thread: ThreadReference;
-  /** Settle only when the Thread has nothing outstanding; otherwise change nothing. */
-  readonly ifIdle?: boolean | undefined;
-}
-
-export interface UnsettleInput {
-  readonly thread: ThreadReference;
-}
-
 /** A Thread's new parent (#850), found as a create's is; null for none, omitted to leave it. */
 type NewParent = ThreadReference | null | undefined;
 
@@ -446,7 +432,6 @@ export type CreateError =
 export type StopError = SessionUnknown | ResolveError | CallError;
 export type RenameError = SessionUnknown | ResolveError | CallError;
 export type ArchiveError = SessionUnknown | ResolveError | StillAttached | CallError;
-export type SettleError = SessionUnknown | ResolveError | CallError;
 export type UnarchiveError =
   | SessionUnknown
   | ResolveError
@@ -595,14 +580,6 @@ export interface Verbs<E, R> extends Path<E, R> {
     ArchiveError | E,
     R
   >;
-  /** Settles a Thread: done for now (#511). */
-  readonly settle: (
-    input: SettleInput,
-  ) => Effect.Effect<
-    { readonly thread: ThreadView; readonly settled: SettleResult },
-    SettleError | E,
-    R
-  >;
   /**
    * Brings an archived Thread back (#566), and waits while its workspace is made again: a
    * workspace that could not be made is `WorkspaceFailed`, and the Thread is archived again.
@@ -621,14 +598,6 @@ export interface Verbs<E, R> extends Path<E, R> {
   readonly set: (
     input: SetInput,
   ) => Effect.Effect<{ readonly thread: ThreadView; readonly set: SetResult }, SetError | E, R>;
-  /** Puts a settled Thread back in play (#511). */
-  readonly unsettle: (
-    input: UnsettleInput,
-  ) => Effect.Effect<
-    { readonly thread: ThreadView; readonly unsettled: UnsettleResult },
-    SettleError | E,
-    R
-  >;
   /**
    * Creates a Thread, or several as a batch (#830), each with its task as a Request; opens the
    * TUI of each the create attaches, before its Request is sent; and waits for their workspaces.
@@ -878,8 +847,7 @@ export const make = <E = never, R = never>(
 
   /**
    * Waits until no Thread in `waiting` is attached, as the fleet shows them, deleting each as it
-   * detaches; a Thread archived, or gone from the fleet, waits no more. A settled Thread is live and
-   * keeps its TUI, so it waits (#689). A `dropped` marker is followed by a fresh snapshot.
+   * detaches; a Thread archived, or gone from the fleet, waits no more. A `dropped` marker is followed by a fresh snapshot.
    */
   const detachedAll = (client: DaemonClient, waiting: Set<string>) => {
     const ids = [...waiting];
@@ -963,11 +931,6 @@ export const make = <E = never, R = never>(
     }
   });
 
-  const settle = (input: SettleInput) =>
-    command(ThreadSettle, input.ifIdle === true ? { ifIdle: true } : {}, {
-      to: { reference: input.thread },
-    }).pipe(Effect.map(({ thread, result }) => ({ thread, settled: result })));
-
   const unarchive = Effect.fn("Verbs.unarchive")(function* (input: UnarchiveInput) {
     const { from, client, thread } = yield* reach({ reference: input.thread });
     const unarchived = yield* client.dispatch(
@@ -1010,11 +973,6 @@ export const make = <E = never, R = never>(
     );
     return { thread, set: result };
   });
-
-  const unsettle = (input: UnsettleInput) =>
-    command(ThreadUnsettle, {}, { to: { reference: input.thread } }).pipe(
-      Effect.map(({ thread, result }) => ({ thread, unsettled: result })),
-    );
 
   /** An attach's payload: only what was asked, so the daemon applies its own defaults. */
   const attachAsk = (ask: AttachAsk) =>
@@ -1158,10 +1116,8 @@ export const make = <E = never, R = never>(
     stop,
     rename,
     archive,
-    settle,
     unarchive,
     set,
-    unsettle,
     create: create as Verbs<E, R>["create"],
     attach,
     attachDryRun,

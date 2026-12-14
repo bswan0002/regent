@@ -1,6 +1,6 @@
 /**
  * What resumes a Thread after a verdict (`src/headless/resume.ts`, #697), a pure table. The
- * settle, settled, recovery, detach and attach suites cover the commands that ask it, at the
+ * settle, recovery, detach and attach suites cover the commands that ask it, at the
  * socket; this pins the branches no socket test reaches (#704), such as a turn open at a detach's
  * verdict or at recovery (#693).
  */

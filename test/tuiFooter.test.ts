@@ -19,7 +19,6 @@ const SPEC_HINTS: ReadonlyArray<Hint> = [
   { key: "⏎", label: "open", priority: 0 },
   { key: "i", label: "inbox 3", priority: 0 },
   { key: "v", label: "peek", priority: 1 },
-  { key: "s", label: "settle", priority: 2 },
   { key: "←→", label: "fold", priority: 4 },
   { key: "n", label: "next needing you", short: "next !", priority: 1 },
   { key: "p", label: "all projects", short: "scope", priority: 5 },
@@ -29,10 +28,10 @@ const SPEC_HINTS: ReadonlyArray<Hint> = [
 
 /** The spec's ladder, at each width. */
 const LADDER = `
-140 │  ⏎ open  i inbox 3  v peek  s settle  ←→ fold  n next needing you  p all projects  a archived  q quit                                ? help
-100 │  ⏎ open  i inbox 3  v peek  s settle  ←→ fold  n next !  p scope  a archived  q quit         ? help
- 80 │  ⏎ open  i inbox 3  v peek  s settle  ←→ fold  n next !  q quit          ? help
- 64 │  ⏎ open  i inbox 3  v peek  s settle  n next !  q quit   ? help
+140 │  ⏎ open  i inbox 3  v peek  ←→ fold  n next needing you  p all projects  a archived  q quit                                          ? help
+100 │  ⏎ open  i inbox 3  v peek  ←→ fold  n next needing you  p all projects  a archived  q quit  ? help
+ 80 │  ⏎ open  i inbox 3  v peek  ←→ fold  n next !  p scope  q quit           ? help
+ 64 │  ⏎ open  i inbox 3  v peek  ←→ fold  n next !  q quit    ? help
  52 │  ⏎ open  i inbox 3  v peek  n next !         ? help
  40 │  ⏎ i v n                         ? help
  30 │  ⏎ i v n               ? help
@@ -48,7 +47,6 @@ const thread = (fields: Partial<FleetThread> = {}) =>
     parent: "lead",
     mode: "headless",
     archivedAt: null,
-    settledAt: null,
     ...fields,
   }) as unknown as FleetThread;
 
@@ -82,16 +80,13 @@ describe("the footer", () => {
   });
 
   it.each([
-    [
-      140,
-      " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p all projects  a archived  R refresh PRs  q quit",
-    ],
-    [100, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p scope  a archived  R refresh  q quit"],
+    [140, " ⏎ open  i inbox 3  v peek  ←→ fold  p all projects  a archived  R refresh PRs  q quit"],
+    [100, " ⏎ open  i inbox 3  v peek  ←→ fold  p all projects  a archived  R refresh PRs  q quit"],
+    [90, " ⏎ open  i inbox 3  v peek  ←→ fold  p scope  a archived  R refresh  q quit"],
     // R goes first.
-    [90, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p scope  a archived  q quit"],
-    [80, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p scope  q quit"],
-    [64, " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  q quit"],
-    [52, " ⏎ open  i inbox 3  v peek  s settle"],
+    [80, " ⏎ open  i inbox 3  v peek  ←→ fold  p scope  a archived  q quit"],
+    [64, " ⏎ open  i inbox 3  v peek  ←→ fold  p scope  q quit"],
+    [52, " ⏎ open  i inbox 3  v peek  ←→ fold  q quit"],
     [40, " ⏎ open  i inbox 3  v peek"],
     [30, " ⏎ i v"],
   ])("keeps the spec's ladder for the table's own hints at %i columns", (width, kept) => {
@@ -130,13 +125,12 @@ describe("the footer", () => {
 
   it("hints i inbox N second, while any item is open", () => {
     expect(text(fitHints(tableHints, 100)).trimEnd()).toBe(
-      " ⏎ open  i inbox 3  v peek  s settle  ←→ fold  p scope  a archived  R refresh  q quit        ? help",
+      " ⏎ open  i inbox 3  v peek  ←→ fold  p all projects  a archived  R refresh PRs  q quit       ? help",
     );
     expect(text(fitHints(tableHints, 30)).trimEnd()).toBe(" ⏎ i v                 ? help");
     expect(hintsFor("fleet", selected, { ...CONTEXT, inbox: 0 }).map((hint) => hint.key)).toEqual([
       "⏎",
       "v",
-      "s",
       "←→",
       "p",
       "a",
@@ -167,19 +161,18 @@ const HELP_80 = `
  │ o      attach or focus native TUI       r      reply, or answer           │
  │ C      Chat here, Esc to return         x      mark a Message read        │
  │ v      peek at its live turns           b      reset the Wake budget      │
- │ s      settle; select the next in play  ⏎      open the item's Thread     │
- │ u      unsettle                         o      attach to its native TUI   │
- │ c      cancel its oldest wait           a      show read Messages         │
- │ m      menu (or right-click a row)                                        │
- │ X      archive, once you confirm        Legend                            │
- │                                         ●  working                        │
- │ View                                    ◐  waiting on a Reply or a wait   │
- │ p      this project / all projects      ○  idle                           │
- │ a      show archived Threads            ◌  cut off                        │
- │ R      refresh pull requests in view    ■  needs approval                 │
- │ r      reconnect to a lost Daemon now   ✓  settled                        │
- │ ?      this help                        ◆  attached in Rex                │
- │ q Esc  quit                             !2 open items in your inbox       │
+ │ c      cancel its oldest wait           ⏎      open the item's Thread     │
+ │ m      menu (or right-click a row)      o      attach to its native TUI   │
+ │ X      archive, once you confirm        a      show read Messages         │
+ │                                                                           │
+ │ View                                    Legend                            │
+ │ p      this project / all projects      ●  working                        │
+ │ a      show archived Threads            ◐  waiting on a Reply or a wait   │
+ │ R      refresh pull requests in view    ○  idle                           │
+ │ r      reconnect to a lost Daemon now   ◌  cut off                        │
+ │ ?      this help                        ■  needs approval                 │
+ │ q Esc  quit                             ◆  attached in Rex                │
+ │                                         !2 open items in your inbox       │
  │                                         •  new: you have yet to see it    │
  │                                         »  a Message to you               │
  │                                         ?  a question for you             │
@@ -205,8 +198,6 @@ const HELP_48 = `
  │ o      attach or focus native TUI          │
  │ C      Chat here, Esc to return            │
  │ v      peek at its live turns              │
- │ s      settle; select the next in play     │
- │ u      unsettle                            │
  │ c      cancel its oldest wait              │
  │ m      menu (or right-click a row)         │
  │ X      archive, once you confirm           │
@@ -242,7 +233,6 @@ const HELP_48 = `
  │ ○  idle                                    │
  │ ◌  cut off                                 │
  │ ■  needs approval                          │
- │ ✓  settled                                 │
  │ ◆  attached in Rex                         │
  │ !2 open items in your inbox                │
  │ •  new: you have yet to see it             │

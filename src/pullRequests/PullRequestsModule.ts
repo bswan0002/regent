@@ -7,8 +7,7 @@
  *
  * Ported from t3code at commit 73c1866 (MIT, see THIRD_PARTY_NOTICES.md):
  * - `apps/server/src/orchestration-v2/ThreadPullRequestService.ts` (`synchronize`, `start`,
- *   `refreshForEvent`): a lookup per branch at start for recently active settled Threads (64, five
- *   attempts each), on a Thread's own events at once, and each minute for Threads in play; a found
+ *   `refreshForEvent`): a lookup per branch on a Thread's own events at once, and each minute; a found
  *   pull request must be in the project's repository; one merged or closed before the Thread was
  *   made is not taken; and a result is confirmed against git again before it is saved, with the
  *   saved state it replaces (`expected`).
@@ -16,18 +15,19 @@
  *   a sweep looks up.
  * - `apps/server/src/orchestration-v2/PullRequestSyncReactor.ts`: when a saved pull request is read
  *   again (`isDue`, in `pullRequests.ts`), the `missing` set's slow cadence for a host that answered
- *   not found or cannot be read, a requested refresh past the cadence, a settled Thread's open or
- *   closed pull request read once, and a write only when a field changed.
+ *   not found or cannot be read, a requested refresh past the cadence, and a write only when a field
+ *   changed.
  *
  * Storage follows t3code's split: the snapshot of each pull request is recorded through a command
  * and outlives a restart; reads go through the lookup's own cache (`branchPullRequest.ts`). A failed
  * read records nothing, so a badge keeps its last-known state through an outage, a missing `gh`, a
  * missing login, or a rate limit, unless git now names another head for the branch.
  *
- * Deviations (ADR-0022): t3code runs discovery and the link sweep as two loops over two records (a
- * branch's pull request, and a Thread's links); regent has only the branch's, so one sweep applies
- * `isDue` to a branch that has one and `noPullRequestRechecks` to a branch that has none, and its
- * read is the branch lookup. regent sweeps whether or not a client is connected, as its Fleet is
+ * Deviations (ADR-0022): regent has no settled Threads (ADR-0027), so it sweeps every live one, and
+ * t3code's backfill of settled ones at start has nothing to do. t3code runs discovery and the link
+ * sweep as two loops over two records (a branch's pull request, and a Thread's links); regent has
+ * only the branch's, so one sweep applies `isDue` to a branch that has one and
+ * `noPullRequestRechecks` to a branch that has none, and its read is the branch lookup. regent sweeps whether or not a client is connected, as its Fleet is
  * read by the TUI, the CLI and the Claude band alike. There are no stacks, watches, tracked
  * repositories, or links made from a shell command's output: an isolated workspace's checkouts take
  * the place of tracked repositories, and a turn end refreshes in place of command matching.
@@ -53,9 +53,8 @@ import {
 } from "../engine/Module.ts";
 import { commandOperation, NoResult } from "../engine/Operation.ts";
 import { TurnEndedEvent } from "../headless/decisions.ts";
-import { ThreadRenamed, ThreadSettled, ThreadUnarchived } from "../threads/ThreadsModule.ts";
-import { ThreadUnsettled } from "../threads/unsettled.ts";
-import { isInPlay, isLive, isSettled, readThread, type ThreadRow } from "../threads/row.ts";
+import { ThreadRenamed, ThreadUnarchived } from "../threads/ThreadsModule.ts";
+import { isLive, readThread, type ThreadRow } from "../threads/row.ts";
 import { decodeCheckouts } from "../workspaces/providers.ts";
 import { workspaceOwner, WorkspaceReady } from "../workspaces/workspaces.ts";
 import {
@@ -89,8 +88,6 @@ const PULL_REQUESTS_REFRESH_EFFECT = "pull-requests.refresh";
 const WATCH_QUEUE = "pull-requests";
 /** t3code's sweep interval. */
 const SWEEP_INTERVAL = Duration.minutes(1);
-const BACKFILL_ATTEMPTS = 5;
-const BACKFILL_THREADS = 64;
 const LOOKUP_CONCURRENCY = 4;
 
 const StoredPullRequestSchema = Schema.Struct({
@@ -155,7 +152,6 @@ type Owner = Pick<
   | "project"
   | "workspace_branch"
   | "workspace_checkouts"
-  | "settled_at"
   | "archived_at"
   | "created_at"
 >;
@@ -208,9 +204,6 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
     const lastSyncedAt = new Map<string, number>();
     /** Groups the host answered not found for, or cannot read: read on the slow cadence. */
     const missing = new Set<string>();
-    /** Settled owners the start's backfill still looks up, with the attempts left. */
-    const pendingBackfill = new Map<string, number>();
-    let backfilled = false;
     /** Owners a Thread event or a refresh asked for, and whether past the read cache. */
     const requested = new Map<string, boolean>();
 
@@ -262,8 +255,8 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
 
     /** Live, ready isolated workspaces with a branch: the Threads that own them. */
     const owners = sql<Owner>`
-      SELECT thread_id, name, project, workspace_branch, workspace_checkouts, settled_at,
-        archived_at, created_at
+      SELECT thread_id, name, project, workspace_branch, workspace_checkouts, archived_at,
+        created_at
       FROM threads
       WHERE archived_at IS NULL AND workspace_provider IS NOT NULL
         AND workspace_provider != 'shared' AND workspace_state = 'ready'
@@ -304,16 +297,6 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         ORDER BY sequence DESC LIMIT 1
       `.pipe(Effect.map((rows) => rows[0]?.state ?? null));
 
-    const finishBackfill = (owner: string): undefined => {
-      pendingBackfill.delete(owner);
-    };
-    const failBackfill = (owner: string): undefined => {
-      const remaining = pendingBackfill.get(owner);
-      if (remaining === undefined) return;
-      if (remaining <= 1) pendingBackfill.delete(owner);
-      else pendingBackfill.set(owner, remaining - 1);
-    };
-
     const dispatchSync = (
       group: Group,
       expected: StoredPullRequest | undefined,
@@ -341,7 +324,6 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       scheduled: boolean,
       now: number,
     ) {
-      const owner = group.owner.thread_id;
       const input = { cwd: group.checkout, branch: group.branch };
       const read = yield* Effect.result(lookup!.branchPullRequest(input, { refresh }));
       if (read._tag === "Failure") {
@@ -351,7 +333,6 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
           missing.add(group.key);
           lastSyncedAt.set(group.key, now);
         }
-        failBackfill(owner);
         // A last-known result is reused only while git names the same head for the branch.
         if (stored !== undefined) {
           const current = yield* lookup!.currentHead(input);
@@ -365,7 +346,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       // no-pull-request budget.
       const settle = (found: boolean) => {
         if (scheduled) rechecks.record(group.key, now, found);
-        return finishBackfill(owner);
+        return undefined;
       };
       missing.delete(group.key);
       lastSyncedAt.set(group.key, now);
@@ -397,7 +378,7 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
           confirmed.repositoryKey !== project
         ) {
           if (scheduled) rechecks.record(group.key, now, false);
-          return failBackfill(owner);
+          return undefined;
         }
       }
       yield* dispatchSync(group, stored, next, pr?.baseRef ?? null);
@@ -405,8 +386,8 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
     });
 
     /**
-     * One round. A sweep reads each group in play that is due: a saved pull request by `isDue`, a
-     * branch without one by `noPullRequestRechecks`, and the start's backfill at once. A requested
+     * One round. A sweep reads each group that is due: a saved pull request by `isDue`, and a
+     * branch without one by `noPullRequestRechecks`. A requested
      * round reads every group of the owners asked for, whatever the cadence says.
      */
     const round = Effect.fn("PullRequestsModule.round")(function* (kind: "sweep" | "requested") {
@@ -423,8 +404,6 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       const storedOf = (group: Group) => stored.get(group.owner.thread_id)?.get(group.checkout);
       const groups = found.flatMap(groupsOf);
       const ownerIds = new Set(found.map((owner) => owner.thread_id));
-      for (const owner of pendingBackfill.keys())
-        if (!ownerIds.has(owner)) pendingBackfill.delete(owner);
 
       const reads: Array<{
         readonly group: Group;
@@ -439,42 +418,22 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       } else {
         const activity = yield* activityOf([...ownerIds]);
         const activityAt = (owner: Owner) => activity.get(owner.thread_id) ?? owner.created_at;
-        if (!backfilled) {
-          backfilled = true;
-          // Nothing records a lookup that found no pull request, so every start repeats this.
-          // Only the most recently active settled owners are read; others wait for their events.
-          const candidates = found.filter(
-            (owner) =>
-              isSettled(owner) && groupsOf(owner).some((group) => storedOf(group) === undefined),
-          );
-          for (const owner of candidates
-            .toSorted((left, right) => activityAt(right) - activityAt(left))
-            .slice(0, BACKFILL_THREADS))
-            pendingBackfill.set(owner.thread_id, BACKFILL_ATTEMPTS);
-        }
-        const swept = groups.filter(
-          (group) => isInPlay(group.owner) || pendingBackfill.has(group.owner.thread_id),
-        );
-        const scheduled = swept.filter(
-          (group) => storedOf(group) === undefined && !pendingBackfill.has(group.owner.thread_id),
-        );
+        const scheduled = groups.filter((group) => storedOf(group) === undefined);
         const selected = rechecks.select(
           now,
           scheduled.map((group) => ({ key: group.key, activityAtMs: activityAt(group.owner) })),
         );
-        for (const group of swept) {
+        for (const group of groups) {
           const snapshot = storedOf(group);
           const due =
-            pendingBackfill.has(group.owner.thread_id) && snapshot === undefined
-              ? true
-              : snapshot === undefined
-                ? selected.has(group.key)
-                : isDue({
-                    snapshot,
-                    lastSyncedAt: lastSyncedAt.get(group.key),
-                    missing: missing.has(group.key),
-                    now,
-                  });
+            snapshot === undefined
+              ? selected.has(group.key)
+              : isDue({
+                  snapshot,
+                  lastSyncedAt: lastSyncedAt.get(group.key),
+                  missing: missing.has(group.key),
+                  now,
+                });
           if (due) reads.push({ group, refresh: false, scheduled: snapshot === undefined });
         }
         const keys = new Set(groups.map((group) => group.key));
@@ -625,11 +584,8 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
       reactions: [
         // A Thread's turn end reads its workspace's pull requests past the read cache: it may have
         // opened, pushed to, merged, or closed one, in a harness whose tool calls the Daemon never
-        // sees. t3code reads when a run ends, and when a Thread is unsettled.
+        // sees. t3code reads when a run ends.
         reaction(TurnEndedEvent, (event) =>
-          onThreadEvent(event.threadId, true, `${event.commandId}:${event.sequence}`),
-        ),
-        reaction(ThreadUnsettled, (event) =>
           onThreadEvent(event.threadId, true, `${event.commandId}:${event.sequence}`),
         ),
         // A workspace made or restored, or a Thread unarchived or renamed, is read through the cache.
@@ -641,20 +597,6 @@ export const makePullRequestsModule: (options: PullRequestsModuleOptions) => Mod
         ),
         reaction(ThreadRenamed, (event) =>
           onThreadEvent(event.threadId, false, `${event.commandId}:${event.sequence}`),
-        ),
-        // Settled owners are not swept, so their open or closed pull requests are read once now.
-        reaction(ThreadSettled, (event) =>
-          Effect.gen(function* () {
-            if (lookup === undefined || event.threadId === undefined) return [];
-            const unmerged = [
-              ...((yield* storedPullRequests(sql, [event.threadId]))
-                .get(event.threadId)
-                ?.values() ?? []),
-            ].some((pull) => pull.state !== "merged");
-            return unmerged
-              ? yield* askRefresh([event.threadId], true, `${event.commandId}:${event.sequence}`)
-              : [];
-          }),
         ),
       ],
       projectors: [

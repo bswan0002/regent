@@ -13,12 +13,10 @@ import * as Verbs from "../client/Verbs.ts";
 import { MessageSend, WakeBudgetReset } from "../headless/operations.ts";
 import { PullRequestsRefresh } from "../pullRequests/operations.ts";
 import { QuestionAnswer, RequestGet } from "../requests/operations.ts";
-import { ThreadSettle, ThreadUnsettle } from "../threads/operations.ts";
 import { WaitCancel } from "../waits/operations.ts";
 import type { AppProps } from "./App.ts";
 import { attachFromTui } from "./attach.ts";
 import { inboxFromTui } from "./inboxSource.ts";
-import { settleFromTui } from "./settle.ts";
 import { err, ok } from "./statusLine.ts";
 
 export interface TuiDaemonOptions {
@@ -35,10 +33,7 @@ export interface TuiDaemonOptions {
 
 export const tuiDaemonCalls = (
   options: TuiDaemonOptions,
-): Pick<
-  AppProps,
-  "attach" | "archive" | "settle" | "unsettle" | "cancelWait" | "refreshPullRequests" | "inbox"
-> => {
+): Pick<AppProps, "attach" | "archive" | "cancelWait" | "refreshPullRequests" | "inbox"> => {
   const { current } = options;
   const speaker = options.speaker ?? { kind: "human" };
   const verbs = Verbs.make(speaker, () => Effect.sync(current));
@@ -69,12 +64,6 @@ export const tuiDaemonCalls = (
           ),
         ),
       ),
-    ...settleFromTui({
-      settle: (threadId, payload) =>
-        verbs.command(ThreadSettle, payload, to(threadId)).pipe(Effect.map(result)),
-      unsettle: (threadId) =>
-        verbs.command(ThreadUnsettle, {}, to(threadId)).pipe(Effect.map(result)),
-    }),
     // What `regent cancel <wait-id>` sends: a cancel of any Thread's wait (#718).
     cancelWait: (thread, wait) =>
       Effect.runPromise(

@@ -368,30 +368,6 @@ describe("30_human_identity", () => {
   );
 });
 
-describe("31_settled", () => {
-  it.live("adds settled_at, and every existing Thread starts live", () =>
-    withClient((sql) =>
-      Effect.gen(function* () {
-        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
-          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
-            Effect.provideService(SqlClient.SqlClient, sql),
-          );
-        yield* run(upTo(30));
-        yield* sql`
-          INSERT INTO threads (thread_id, project, name, harness, permission_mode, cwd, created_at)
-          VALUES ('t1', 'p', 'worker', 'pi', 'auto', '/w', 0)
-        `;
-
-        yield* run(migrations);
-
-        expect(yield* sql`SELECT thread_id, settled_at FROM threads`).toEqual([
-          { thread_id: "t1", settled_at: null },
-        ]);
-      }),
-    ),
-  );
-});
-
 describe("36_wait_timeouts", () => {
   it.live("takes a pending wait's timeout from its timer, and leaves one with no timer null", () =>
     withClient((sql) =>
@@ -505,6 +481,85 @@ describe("48_request_kind_create", () => {
           SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'requests'
         `;
         expect(schema!.sql).toContain("CHECK (kind IN ('create', 'question'))");
+      }),
+    ),
+  );
+});
+
+describe("55_drop_settled", () => {
+  it.live("turns every settled Thread into a plain one, and keeps its history", () =>
+    withClient((sql) =>
+      Effect.gen(function* () {
+        const run = (record: Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>) =>
+          migrate({ loader: Migrator.fromRecord(record), table: TABLE }).pipe(
+            Effect.provideService(SqlClient.SqlClient, sql),
+          );
+        yield* run(upTo(54));
+        yield* sql`
+          INSERT INTO threads (
+            thread_id, project, name, harness, permission_mode, cwd, created_at, parent,
+            workspace_state, settled_at, archived_at
+          ) VALUES
+            ('lead', 'p', 'lead', 'pi', 'auto', '/w', 0, NULL, NULL, NULL, NULL),
+            ('done', 'p', 'done', 'pi', 'auto', '/d', 1, 'lead', 'ready', 7, NULL),
+            ('gone', 'p', 'gone', 'pi', 'auto', '/g', 2, 'lead', 'kept', 8, 9)
+        `;
+        yield* sql`
+          INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at)
+          VALUES ('c1', 'done', 'thread.settled', '{}', 7),
+            ('c2', 'done', 'thread.unsettled', '{"cause":"delivery"}', 8)
+        `;
+        const effect = (id: string, type: string, status: string, payload: string) => sql`
+          INSERT INTO effect_outbox (
+            effect_id, command_id, thread_id, effect_type, payload_json, status, available_at,
+            created_at, updated_at
+          ) VALUES (${id}, 'c1', 'hooks:done', ${type}, ${payload}, ${status}, 0, 0, 0)
+        `;
+        yield* effect("wake", "thread.unsettle-on-delivery", "pending", '{"threadId":"done"}');
+        yield* effect("hook-settle", "hook.run", "pending", '{"event":"post-settle"}');
+        yield* effect("hook-unsettle", "hook.run", "running", '{"event":"post-unsettle"}');
+        yield* effect("chain", "hook.chain", "pending", '{"event":"post-settle"}');
+        yield* effect("hook-ran", "hook.run", "succeeded", '{"event":"post-settle"}');
+        yield* effect("hook-end", "hook.run", "pending", '{"event":"post-request-end"}');
+        // Another module's payload may hold an `event` of its own, or be no object.
+        yield* effect("other", "headless.deliver", "pending", '{"event":"post-settle"}');
+
+        yield* run(migrations);
+
+        expect(
+          yield* sql`
+            SELECT thread_id, parent, workspace_state, archived_at FROM threads ORDER BY created_at
+          `,
+        ).toEqual([
+          { thread_id: "lead", parent: null, workspace_state: null, archived_at: null },
+          { thread_id: "done", parent: "lead", workspace_state: "ready", archived_at: null },
+          { thread_id: "gone", parent: "lead", workspace_state: "kept", archived_at: 9 },
+        ]);
+        const columns = yield* sql<{ readonly name: string }>`PRAGMA table_info(threads)`;
+        expect(columns.map((column) => column.name)).not.toContain("settled_at");
+        const indexes = yield* sql<{ readonly name: string }>`PRAGMA index_list(threads)`;
+        expect(indexes.map((index) => index.name)).toEqual(
+          expect.arrayContaining(["threads_by_parent", "threads_live_name"]),
+        );
+        expect(
+          yield* sql`SELECT event_type, payload_json, occurred_at FROM events ORDER BY sequence`,
+        ).toEqual([
+          { event_type: "thread.settled", payload_json: "{}", occurred_at: 7 },
+          {
+            event_type: "thread.unsettled",
+            payload_json: '{"cause":"delivery"}',
+            occurred_at: 8,
+          },
+        ]);
+        expect(yield* sql`SELECT effect_id, status FROM effect_outbox ORDER BY rowid`).toEqual([
+          { effect_id: "wake", status: "cancelled" },
+          { effect_id: "hook-settle", status: "cancelled" },
+          { effect_id: "hook-unsettle", status: "cancelled" },
+          { effect_id: "chain", status: "cancelled" },
+          { effect_id: "hook-ran", status: "succeeded" },
+          { effect_id: "hook-end", status: "pending" },
+          { effect_id: "other", status: "pending" },
+        ]);
       }),
     ),
   );

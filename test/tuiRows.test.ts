@@ -8,12 +8,11 @@ import {
   type FleetState,
   type FleetThread,
   type Row,
-  settledKeyOf,
   type TreeView,
   treeRows,
 } from "../src/tui/fleetModel.ts";
 import { cells, type Line, TextLine } from "../src/tui/line.ts";
-import { rowLines, SETTLED_GLYPH, STATE_GLYPHS } from "../src/tui/rows.ts";
+import { rowLines, STATE_GLYPHS } from "../src/tui/rows.ts";
 import type { PullRequestView } from "../src/pullRequests/pullRequests.ts";
 import type { GlyphStyle } from "../src/tui/pullRequestBadge.ts";
 import { defaultTheme } from "../src/tui/theme.ts";
@@ -24,7 +23,6 @@ import { NOW, SAMPLE, thread } from "./tuiSample.ts";
 const view = (fields: Partial<TreeView> = {}): TreeView => ({
   collapsed: new Set(),
   collapsedProjects: new Set(),
-  expandedSettled: new Set(),
   project: "regent",
   ...fields,
 });
@@ -50,9 +48,7 @@ describe("rowLines", () => {
       "  │ └ ◐ tui-research-narrow                  9m",
       "  ├ ■ fix-peek-scroll !1                    31m",
       "  │ └ ○ reviewer-1",
-      "  ├ ◌ band-dots !1                           1h",
-      "  └ ▸ 2 settled",
-      "  ▸ settled · 2",
+      "  └ ◌ band-dots !1                           1h",
     ]);
   });
 
@@ -64,9 +60,7 @@ describe("rowLines", () => {
       "  │ └ ◐ tui-research-narrow                              9m",
       "  ├ ■ fix-peek-scroll !1                                31m",
       "  │ └ ○ reviewer-1",
-      "  ├ ◌ band-dots !1                                       1h",
-      "  └ ▸ 2 settled",
-      "  ▸ settled · 2",
+      "  └ ◌ band-dots !1                                       1h",
     ]);
   });
 
@@ -78,9 +72,7 @@ describe("rowLines", () => {
       "  │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow termin…    9m",
       "  ├ ■ fix-peek-scroll !1  Fix #540: peek loses its scroll position on re…   31m",
       "  │ └ ○ reviewer-1",
-      "  ├ ◌ band-dots !1  Show attach state in the Claude band                     1h",
-      "  └ ▸ 2 settled",
-      "  ▸ settled · 2",
+      "  └ ◌ band-dots !1  Show attach state in the Claude band                     1h",
     ]);
   });
 
@@ -102,9 +94,7 @@ describe("rowLines", () => {
       "  │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow terminals            pi        9m",
       "▌ ├ ■ fix-peek-scroll !1  Fix #540: peek loses its scroll position on resize           claude   31m",
       "  │ └ ○ reviewer-1                                                                     pi",
-      "  ├ ◌ band-dots !1  Show attach state in the Claude band                               claude    1h",
-      "  └ ▸ 2 settled",
-      "  ▸ settled · 2",
+      "  └ ◌ band-dots !1  Show attach state in the Claude band                               claude    1h",
     ]);
   });
 
@@ -118,9 +108,7 @@ describe("rowLines", () => {
       "  │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow terminals   pi        9m",
       "▌ ├ ■ fix-peek-scroll !1  Fix #540: peek loses its scroll position on resize  claude   31m",
       "  │ └ ○ reviewer-1                                                            pi",
-      "  ├ ◌ band-dots !1  Show attach state in the Claude band                      claude    1h",
-      "  └ ▸ 2 settled",
-      "  ▸ settled · 2",
+      "  └ ◌ band-dots !1  Show attach state in the Claude band                      claude    1h",
       " ▾ pi-package  2  ●1 !3",
       "  ◐ style-pass !2 ⏸1                                                          pi",
       "  └ ● footer-fit ◇ !1  Make the footer fit at 50 columns                      pi        3m",
@@ -136,23 +124,6 @@ describe("rowLines", () => {
     expect(Math.max(...lines.map(cells))).toBe(139);
   });
 
-  it("draws the spec's open settled fold, its Threads with ✓", () => {
-    const key = settledKeyOf("regent", "lead");
-    expect(frame(80, key, { expandedSettled: new Set([key]) })).toEqual([
-      "  ● lead ◆ !1",
-      "  ├ ● tui-design  Design task, not a ticket: Ben finds regent tui hideou…   12m",
-      "  │ ├ ● tui-research-agents  Research for a redesign of a terminal UI (T…    9m",
-      "  │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow termin…    9m",
-      "  ├ ■ fix-peek-scroll !1  Fix #540: peek loses its scroll position on re…   31m",
-      "  │ └ ○ reviewer-1",
-      "  ├ ◌ band-dots !1  Show attach state in the Claude band                     1h",
-      "▌ └ ▾ 2 settled",
-      "    ├ ✓ settle-key",
-      "    └ ✓ project-count",
-      "  ▸ settled · 2",
-    ]);
-  });
-
   it("draws the spec's two folded parents, +N and the subtree's attention", () => {
     expect(
       frame(80, "tui-design", { collapsed: new Set(["tui-design", "fix-peek-scroll"]) }),
@@ -160,15 +131,13 @@ describe("rowLines", () => {
       "  ● lead ◆ !1",
       "▌ ├ ● tui-design +2  Design task, not a ticket: Ben finds regent tui hid…   12m",
       "  ├ ■ fix-peek-scroll +1 !1  Fix #540: peek loses its scroll position on…   31m",
-      "  ├ ◌ band-dots !1  Show attach state in the Claude band                     1h",
-      "  └ ▸ 2 settled",
-      "  ▸ settled · 2",
+      "  └ ◌ band-dots !1  Show attach state in the Claude band                     1h",
     ]);
   });
 
-  it("draws an archived Thread's turn glyph, though it keeps its settled time (#688)", () => {
+  it("draws an archived Thread's turn glyph, faint (#688)", () => {
     const archived = {
-      ...thread("gone", { settled: true, attention: 1 }),
+      ...thread("gone", { attention: 1 }),
       archivedAt: "2026-12-04T00:00:00Z",
     };
     const state: FleetState = { ...SAMPLE, threads: [thread("boss"), archived] };
@@ -184,15 +153,14 @@ describe("rowLines", () => {
     });
   });
 
-  it("counts a hidden subtree's attention on the folded parent, the fold, and the heading", () => {
+  it("counts a hidden subtree's attention on the folded parent and the heading", () => {
     const state: FleetState = {
       ...SAMPLE,
       threads: [
         thread("boss"),
         thread("mid", { parent: "boss" }),
         thread("deep", { parent: "mid", attention: 2, approval: true }),
-        thread("done", { parent: "boss", settled: true, attention: 1 }),
-        thread("gone", { settled: true, attention: 3 }),
+        thread("done", { parent: "boss", attention: 1 }),
       ],
     };
     const draw = (fields: Partial<TreeView>) => {
@@ -200,18 +168,16 @@ describe("rowLines", () => {
       return rowLines(rows, { width: 60, now: NOW, selected: null, threads: state.threads });
     };
     expect(draw({ collapsed: new Set(["boss"]) }).map(text)).toEqual([
-      " ▾ regent  3  !6",
+      " ▾ regent  4  !3",
       "  ○ boss +2 !3",
-      "  ▸ settled · 1 !3",
     ]);
     // An approval among them makes the badge red.
     const folded = draw({ collapsed: new Set(["mid"]) });
     expect(folded.map(text)).toEqual([
-      " ▾ regent  3  !6",
+      " ▾ regent  4  !3",
       "  ○ boss",
       "  ├ ○ mid +1 !2",
-      "  └ ▸ 1 settled !1",
-      "  ▸ settled · 1 !3",
+      "  └ ○ done !1",
     ]);
     expect(folded[2]!.find((part) => part.text === "!2")).toMatchObject({ role: "err" });
     expect(folded[3]!.find((part) => part.text === "!1")).toMatchObject({ role: "warn" });
@@ -223,7 +189,7 @@ describe("rowLines", () => {
       const rows = treeRows(SAMPLE, view({ project }));
       // The glyph, name, and badges as the widest frame shows them.
       const heads = frame(140, null, { project }).map(
-        (line) => /^[▌ ] (?:[├└│] | {2})*[●◐○◌■✓] \S+/.exec(line)?.[0].slice(2) ?? "",
+        (line) => /^[▌ ] (?:[├└│] | {2})*[●◐○◌■] \S+/.exec(line)?.[0].slice(2) ?? "",
       );
       const marks = frame(140, null, { project }).map((line) => badges.exec(line)?.[0] ?? "");
       for (let width = 30; width <= 140; width++) {
@@ -240,7 +206,7 @@ describe("rowLines", () => {
   });
 
   it("gives each state its own glyph, so shape alone tells them apart under NO_COLOR", () => {
-    const glyphs = [...Object.values(STATE_GLYPHS), SETTLED_GLYPH];
+    const glyphs = Object.values(STATE_GLYPHS);
     expect(new Set(glyphs).size).toBe(glyphs.length);
     expect(glyphs.every((glyph) => cells(glyph) === 1)).toBe(true);
   });

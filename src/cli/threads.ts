@@ -49,7 +49,6 @@ import {
   Fleet,
   RECENT_HUMAN_PROMPT_MS,
   type ListResult,
-  type SettleResult,
   RoleList,
   ThreadList,
   ThreadResolve,
@@ -94,7 +93,7 @@ import { WorkspaceFind, WorkspaceRemove } from "../workspaces/operations.ts";
 import type { PendingWait } from "../waits/operations.ts";
 import { commandLine, durationText } from "../waits/waits.ts";
 import { type BatchView, RequestSummarize, type RequestView } from "../requests/operations.ts";
-import { isArchived, isSettled, projectWhere, scopeFleet, type Where } from "../fleet/scope.ts";
+import { isArchived, projectWhere, scopeFleet, type Where } from "../fleet/scope.ts";
 import { applyFleetEvent, emptyFleet } from "../tui/fleetModel.ts";
 import { CliHost, type CliHostShape, daemonClient, refuseInHookShell } from "./CliHost.ts";
 import { followDaemon, Resubscribe } from "./follow.ts";
@@ -607,19 +606,13 @@ const describeSend = (thread: ThreadView, sent: SendResult) => {
   }
 };
 
-/** A list as `regent list` prints it: settled Threads left out unless asked for, and counted (#511). */
-type Listed = ListResult & { readonly settledHidden: number };
+/** The part of the list in `where`. */
+const listed = (list: ListResult, where: Where): ListResult => ({
+  ...list,
+  threads: scopeFleet({ threads: list.threads, attention: [] }, where).threads,
+});
 
-/**
- * The list in `where`, settled Threads left out unless `settled` asks for them, and counted. The
- * daemon is asked for every Thread in scope, so the count is of those this list would show.
- */
-const listed = (list: ListResult, where: Where, settled: boolean): Listed => {
-  const scoped = scopeFleet({ threads: list.threads, attention: [] }, { where, settled });
-  return { ...list, threads: scoped.threads, settledHidden: scoped.settledHidden };
-};
-
-const printList = Effect.fn("cli/threads.printList")(function* (list: Listed, json: boolean) {
+const printList = Effect.fn("cli/threads.printList")(function* (list: ListResult, json: boolean) {
   if (json) return yield* printJson(list);
   for (const problem of list.problems) {
     yield* Console.error(`regent: Project disabled: ${problem}`);
@@ -644,16 +637,10 @@ const printList = Effect.fn("cli/threads.printList")(function* (list: Listed, js
       ]),
     );
   }
-  const hidden = list.settledHidden;
-  if (hidden > 0) {
-    yield* Console.log(
-      `${hidden} settled Thread${hidden === 1 ? "" : "s"} hidden; --settled lists ${hidden === 1 ? "it" : "them"}.`,
-    );
-  }
 });
 
 /** A list as `list --watch` compares it with the one it printed last. */
-const encodeList = (list: Listed) => JSON.stringify(list);
+const encodeList = (list: ListResult) => JSON.stringify(list);
 
 /**
  * `list --watch` (#491): the list, then the list again each time it changes, read from the `fleet`
@@ -663,12 +650,12 @@ const encodeList = (list: Listed) => JSON.stringify(list);
 const watchList = Effect.fn("cli/threads.watchList")(function* (
   first: ListResult,
   where: Where,
-  flags: { readonly archived: boolean; readonly settled: boolean; readonly json: boolean },
+  flags: { readonly archived: boolean; readonly json: boolean },
 ) {
   const { archived, json } = flags;
   const { stdoutClosed } = yield* CliHost;
   let last = "";
-  const print = (list: Listed) =>
+  const print = (list: ListResult) =>
     Effect.suspend(() => {
       const encoded = encodeList(list);
       if (encoded === last) return Effect.void;
@@ -685,13 +672,13 @@ const watchList = Effect.fn("cli/threads.watchList")(function* (
         Stream.runForEach((event) => {
           fleet = applyFleetEvent(fleet, event);
           if (event.type === "dropped") return Effect.void;
-          return print(listed({ ...first, threads: fleet.threads }, where, flags.settled));
+          return print(listed({ ...first, threads: fleet.threads }, where));
         }),
         // The fleet stream runs until the daemon goes away.
         Effect.andThen(Effect.fail(new Resubscribe())),
       );
     });
-  yield* print(listed(first, where, flags.settled));
+  yield* print(listed(first, where));
   yield* followDaemon(follow).pipe(Effect.raceFirst(stdoutClosed));
 });
 
@@ -705,12 +692,6 @@ const listCommand = Command.make("list", {
   ),
   archived: Flag.Boolean("archived").pipe(
     Flag.withDescription("Include archived Threads. Off by default."),
-    Flag.withDefault(false),
-  ),
-  settled: Flag.Boolean("settled").pipe(
-    Flag.withDescription(
-      "Include settled Threads, with `settled` as their mode. Without it, the list leaves them out and ends with a line that counts them. Off by default.",
-    ),
     Flag.withDefault(false),
   ),
   descendantsOf: Flag.String("descendants-of").pipe(
@@ -753,7 +734,7 @@ const listCommand = Command.make("list", {
         }),
       );
       const { list, where } = found;
-      if (!flags.watch) return yield* printList(listed(list, where, flags.settled), flags.json);
+      if (!flags.watch) return yield* printList(listed(list, where), flags.json);
       yield* watchList(list, where, flags);
     }),
   ),
@@ -789,7 +770,7 @@ const showCommand = Command.make("show", {
         const none = "(none)";
         yield* Console.log(
           [
-            `Thread ${qualifiedName(thread)}${isArchived(thread) ? " (archived)" : isSettled(thread) ? " (settled)" : ""}`,
+            `Thread ${qualifiedName(thread)}${isArchived(thread) ? " (archived)" : ""}`,
             `  id               ${thread.id}`,
             `  Project          ${thread.project === NO_PROJECT ? "none" : thread.project}`,
             `  Harness          ${thread.harness}`,
@@ -842,10 +823,6 @@ const showCommand = Command.make("show", {
             ),
             `  Wake budget left ${thread.wakeBudgetLeft} of ${thread.wakeBudget}`,
             `  created          ${localTime(thread.createdAt)}`,
-            // oxlint-disable-next-line regent/no-hand-written-thread-state -- prints the time, only when present.
-            ...(thread.settledAt == null
-              ? []
-              : [`  settled          ${localTime(thread.settledAt)}`]),
             // oxlint-disable-next-line regent/no-hand-written-thread-state -- prints the time, only when present.
             ...(thread.archivedAt === null ? [] : [`  archived         ${thread.archivedAt}`]),
             `  Harness session  ${thread.session.current ?? none}${
@@ -933,8 +910,7 @@ const renameCommand = Command.make("rename", {
 );
 
 /**
- * `archive --if-idle`'s exit code when outstanding work kept the Thread live (#174), and `settle
- * --if-idle`'s when it kept the Thread in play (#511): not 1, so a script can tell it from a failure.
+ * `archive --if-idle`'s exit code when outstanding work kept the Thread live (#174): not 1, so a script can tell it from a failure.
  */
 const ARCHIVE_BUSY_EXIT_CODE = 2;
 
@@ -1031,80 +1007,6 @@ const archiveCommand = Command.make("archive", {
   ),
 );
 
-/** `regent settle`'s text (#511). `target` is the Thread asked for. */
-const formatSettle = (result: SettleResult, target: ThreadView): ReadonlyArray<string> => {
-  const named = `${qualifiedName(target)} (${target.id})`;
-  if (result.outcome === "already-settled")
-    return [`${named} is already settled. Nothing changed.`];
-  if (result.outcome === "busy") {
-    return [
-      `Left ${named} in play: it has work outstanding.`,
-      ...result.busy.map((item) => `  ${item.reason}`),
-    ];
-  }
-  return [
-    `Settled ${named}. \`regent list\` leaves it out until a Message wakes it or you unsettle it.`,
-  ];
-};
-
-const settleCommand = Command.make("settle", {
-  thread: threadArgument,
-  ifIdle: Flag.Boolean("if-idle").pipe(
-    Flag.withDescription(
-      `If the Thread has work outstanding, change nothing, say why, and exit with code ${ARCHIVE_BUSY_EXIT_CODE} instead of failing. Off by default.`,
-    ),
-    Flag.withDefault(false),
-  ),
-  project: goneProjectFlag,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "Settle a Thread: mark it done for now, so `regent list` leaves it out. It keeps its name, inbox, Requests, workspace, and any open TUI, and its children stay as they are. A Message that wakes it, your attach, a prompt you type in its TUI, `regent unarchive` once it is archived, or `regent unsettle` puts it back in play. Refused while it is mid-turn, waits for an approval, has undelivered Messages, or has open Requests either way. Settling a settled Thread changes nothing.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
-      verbs.settle({ thread, ifIdle: flags.ifIdle }).pipe(
-        asCommand,
-        Effect.flatMap(({ thread: target, settled: result }) =>
-          Effect.gen(function* () {
-            if (flags.json) yield* printJson(result);
-            else for (const line of formatSettle(result, target)) yield* Console.log(line);
-            if (result.outcome === "busy") {
-              return yield* new ExitCode({ code: ARCHIVE_BUSY_EXIT_CODE });
-            }
-          }),
-        ),
-      ),
-    ),
-  ),
-);
-
-const unsettleCommand = Command.make("unsettle", {
-  thread: threadArgument,
-  project: goneProjectFlag,
-  json: jsonFlag,
-}).pipe(
-  Command.withDescription(
-    "Put a settled Thread back in play, so `regent list` shows it again. Unsettling a Thread that isn't settled changes nothing.",
-  ),
-  Command.withHandler((flags) =>
-    Effect.flatMap(verbsOn(flags.thread, flags.project), ([verbs, thread]) =>
-      verbs.unsettle({ thread }).pipe(
-        asCommand,
-        Effect.flatMap(({ thread: target, unsettled: result }) => {
-          if (flags.json) return printJson(result);
-          const named = `${qualifiedName(target)} (${target.id})`;
-          return Console.log(
-            result.outcome === "unsettled"
-              ? `Unsettled ${named}.`
-              : `${named} is not settled. Nothing changed.`,
-          );
-        }),
-      ),
-    ),
-  ),
-);
-
 const unarchiveCommand = Command.make("unarchive", {
   thread: threadArgument,
   parent: Flag.String("parent").pipe(
@@ -1123,7 +1025,7 @@ const unarchiveCommand = Command.make("unarchive", {
   json: jsonFlag,
 }).pipe(
   Command.withDescription(
-    "Bring an archived Thread back, named by its id, under its old name and parent, which must be live, or under --parent's Thread, or with --no-parent under none. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. A Thread that was settled comes back in play. Unarchiving a live Thread changes nothing; `regent set` moves one.",
+    "Bring an archived Thread back, named by its id, under its old name and parent, which must be live, or under --parent's Thread, or with --no-parent under none. Its next Message or attach resumes its harness session. An isolated workspace its archive removed is made again first, on its branch at its old path, and the project's restore command, if it has one, runs there: the wt preset's runs Worktrunk's creation hooks. What the archive ended stays ended: its Requests, its inbox, and its process. Unarchiving a live Thread changes nothing; `regent set` moves one.",
   ),
   Command.withHandler((flags) =>
     Effect.flatMap(
@@ -2364,8 +2266,6 @@ export const threadCommands = [
   renameCommand,
   archiveCommand,
   unarchiveCommand,
-  settleCommand,
-  unsettleCommand,
   stopCommand,
   attachCommand,
   detachCommand,

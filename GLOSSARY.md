@@ -42,20 +42,12 @@ A **harness session** with turns that the **harness** can no longer resume: its 
 A **Thread** waiting for the user because its session is **lost** but might still be running, so a new session could fork it. Its **Messages** wait in the **inbox** with outcome held. The user's next Message to it tells Regent to replace the session.
 
 **live** (a Thread):
-A **Thread** that is not **archived**. It holds its **Thread name**, can be sent **Messages**, and can be attached. A live Thread is either **in play** or **settled**.
+A **Thread** that is not **archived**. It holds its **Thread name**, can be sent **Messages**, and can be attached. It stays live, and in the default views, until it is archived, however long it has been idle.
 _Avoid_: Active, open, running; "live" for a session (say a session might still be running)
-
-**in play** (a Thread):
-A **live** **Thread** that is not **settled**: the default views show it.
-_Avoid_: Active, unsettled (unsettle is the act that puts a Thread back in play)
 
 **archived** (a Thread):
 A **Thread** that has been put away: its process is stopped, the Messages waiting in its **inbox** fail, the **Requests** it was to answer fail, the questions it asked and its **waits** are cancelled, and its **Thread name** is free for another Thread. Its record stays readable by id, and unarchive makes it **live** again.
 _Avoid_: Deleted, closed, settled
-
-**settled** (a Thread):
-A live **Thread** that is done for now: the default views leave it out, but it keeps its name, **inbox**, **Requests**, **workspace**, and any open TUI. A delivery that wakes it, the user's own **attach**, unarchive, or a prompt the user types in its TUI (in an attached Claude TUI, once its turn ends and the transcript shows it was typed, not a scheduled wakeup) puts it back in play.
-_Avoid_: Done, closed, idle, archived
 
 **fleet**:
 Every **live** **Thread**, every **archived** one that still holds an open **attention item**, and every open attention item: what `regent list`, `regent tui`, `regent_threads` and the Claude band read. A client shows a _scope_ of it: every project, one project, or one Thread's descendants.
@@ -238,7 +230,7 @@ Something only the user can unblock or should know, surfaced rather than left si
 _Avoid_: Notification, alert
 
 **hook**:
-A command from the user's own config that Regent runs when something happens to a **Thread**: it is created, attached, detached, settled, unsettled, or archived, a **Request** is sent to it or ends, the pull request on its branch is found or changes state, an **attention item** is raised, or its **parent** attaches or detaches. A hook acts as itself, neither the user nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless the user caused that event. One kind runs before a Thread's first turn, and Regent waits for it.
+A command from the user's own config that Regent runs when something happens to a **Thread**: it is created, attached, detached, or archived, a **Request** is sent to it or ends, the pull request on its branch is found or changes state, an **attention item** is raised, or its **parent** attaches or detaches. A hook acts as itself, neither the user nor an agent. The Threads it creates are no broader than the Thread whose event ran it, unless the user caused that event. One kind runs before a Thread's first turn, and Regent waits for it.
 _Avoid_: Trigger, callback, listener, automation
 
 ## Projects and workspaces

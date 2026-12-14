@@ -1,5 +1,7 @@
 # Settled versus archive: how Regent should treat finished Threads
 
+> Superseded: #891 removed settled Threads. See [ADR-0027](../adr/0027-a-thread-is-live-until-it-is-archived.md). The rest is kept as written.
+
 Written 2026-12-04 by a research agent for Ben's review. t3code was read at commit `73c1866`; unprefixed `path:line` citations are relative to the t3code repo root. Worktrunk was read at `00913fa` (`worktrunk:` prefix). `regent:` citations are relative to this repo at `4dab641`. Ben's live Daemon state was read, never written, to explain `skills-fork`.
 
 ## Summary

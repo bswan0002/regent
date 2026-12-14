@@ -18,12 +18,12 @@ import {
   type Selected,
   type View,
 } from "../src/tui/bindings.ts";
-import type { FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
+import type { FleetThread, ThreadRow } from "../src/tui/fleetModel.ts";
 import { type InboxRow, inboxRows, noDetails } from "../src/tui/inbox.ts";
 import { APPROVAL, INBOX_SAMPLE } from "./tuiSample.ts";
 
 const thread = (name: string, parent: string | null = null) =>
-  ({ id: name, name, parent, archivedAt: null, settledAt: null }) as unknown as FleetThread;
+  ({ id: name, name, parent, archivedAt: null }) as unknown as FleetThread;
 
 const threadRow = (fields: Partial<ThreadRow> = {}): ThreadRow => ({
   kind: "thread",
@@ -31,17 +31,6 @@ const threadRow = (fields: Partial<ThreadRow> = {}): ThreadRow => ({
   depth: 1,
   children: 2,
   collapsed: false,
-  ...fields,
-});
-
-const settledRow = (fields: Partial<SettledRow> = {}): SettledRow => ({
-  kind: "settled",
-  key: "settled:alpha:lead",
-  project: "alpha",
-  parent: "lead",
-  depth: 1,
-  count: 2,
-  collapsed: true,
   ...fields,
 });
 
@@ -89,13 +78,10 @@ const press = (
     toggleScope: record("toggleScope"),
     select: record("select"),
     foldThread: record("foldThread"),
-    foldSettled: record("foldSettled"),
     open: record("open"),
     native: record("native"),
     chat: record("chat"),
     peek: record("peek"),
-    settle: record("settle"),
-    unsettle: record("unsettle"),
     cancelWait: record("cancelWait"),
     refreshPullRequests: record("refreshPullRequests"),
     refreshShownPullRequests: record("refreshShownPullRequests"),
@@ -124,11 +110,7 @@ const press = (
 };
 
 const rowName = (row: Selected) =>
-  row.kind === "thread"
-    ? row.thread.name
-    : row.kind === "item"
-      ? `${row.what}:${row.name}`
-      : row.key;
+  row.kind === "thread" ? row.thread.name : `${row.what}:${row.name}`;
 
 const ink = (fields: Partial<Parameters<typeof keyOf>[1]> = {}) =>
   ({
@@ -194,20 +176,9 @@ describe("the binding table", () => {
       "a",
       "p",
     ];
-    const onThread: ReadonlyArray<KeyName> = [
-      "left",
-      "h",
-      "right",
-      "l",
-      "space",
-      "return",
-      "s",
-      "u",
-      "v",
-    ];
-    const onSettled: ReadonlyArray<KeyName> = ["left", "h", "right", "l", "space", "return"];
+    const onThread: ReadonlyArray<KeyName> = ["left", "h", "right", "l", "space", "return", "v"];
     for (const key of anywhere) {
-      for (const selected of [undefined, threadRow(), settledRow()]) {
+      for (const selected of [undefined, threadRow()]) {
         expect(
           bindingFor("fleet", key, selected, CALM),
           `${key} on ${selected?.kind}`,
@@ -216,18 +187,14 @@ describe("the binding table", () => {
     }
     for (const key of onThread)
       expect(bindingFor("fleet", key, threadRow(), CALM), key).toBeDefined();
-    for (const key of onSettled) {
-      expect(bindingFor("fleet", key, settledRow(), CALM), key).toBeDefined();
-    }
   });
 
-  it("binds a Thread's keys to nothing on a fold line or with nothing selected", () => {
-    for (const key of ["s", "u", "v"]) {
-      expect(bindingFor("fleet", key, settledRow(), CALM)).toBeUndefined();
+  it("binds a Thread's keys to nothing with nothing selected", () => {
+    for (const key of ["v", "return"])
       expect(bindingFor("fleet", key, undefined, CALM)).toBeUndefined();
-    }
-    expect(bindingFor("fleet", "return", undefined, CALM)).toBeUndefined();
-    expect(bindingFor("fleet", "x", threadRow(), CALM)).toBeUndefined();
+    // `s` and `u` once settled and unsettled a Thread (#891).
+    for (const key of ["x", "s", "u"])
+      expect(bindingFor("fleet", key, threadRow(), CALM)).toBeUndefined();
   });
 
   it("runs what each key did on the selected row", () => {
@@ -240,11 +207,8 @@ describe("the binding table", () => {
     expect(press("p", row)).toEqual(["toggleScope"]);
     expect(press("return", row)).toEqual(["open worker"]);
     expect(press("v", row)).toEqual(["peek worker"]);
-    expect(press("s", row)).toEqual(["settle worker"]);
-    expect(press("u", row)).toEqual(["unsettle worker"]);
     // Every workspace's pull requests in the Fleet's scope, now, whatever row is selected.
     expect(press("R", row)).toEqual(["refreshShownPullRequests"]);
-    expect(press("R", settledRow())).toEqual(["refreshShownPullRequests"]);
     expect(press("R", undefined)).toEqual(["refreshShownPullRequests"]);
   });
 
@@ -258,16 +222,6 @@ describe("the binding table", () => {
     expect(press("space", threadRow({ children: 0 }))).toEqual([]);
   });
 
-  it("folds a settled line, or goes to its parent", () => {
-    const key = "settled:alpha:lead";
-    expect(press("left", settledRow({ collapsed: false }))).toEqual([`foldSettled ${key} true`]);
-    expect(press("h", settledRow())).toEqual(["select lead"]);
-    expect(press("left", settledRow({ parent: null }))).toEqual([]);
-    expect(press("right", settledRow())).toEqual([`foldSettled ${key} false`]);
-    expect(press("space", settledRow())).toEqual([`foldSettled ${key} false`]);
-    expect(press("return", settledRow({ collapsed: false }))).toEqual([`foldSettled ${key} true`]);
-  });
-
   it("opens help on ?, and in help closes it on ? or Esc, scrolls, and quits on q", () => {
     expect(press("?", threadRow())).toEqual(["toggleHelp"]);
     expect(press("?", undefined, "help")).toEqual(["toggleHelp"]);
@@ -277,13 +231,13 @@ describe("the binding table", () => {
     expect(press("q", threadRow(), "help")).toEqual(["quit"]);
     expect(press("ctrl+c", threadRow(), "help")).toEqual(["quit"]);
     // Nothing else acts behind the overlay.
-    for (const key of ["return", "s", "u", "v", "a", "p", "left", "space"]) {
+    for (const key of ["return", "v", "a", "p", "left", "space"]) {
       expect(press(key, threadRow(), "help"), key).toEqual([]);
     }
   });
 
   it("goes to the next or previous Thread that needs you on n and N, and the first or last row on g and G", () => {
-    for (const selected of [undefined, threadRow(), settledRow()]) {
+    for (const selected of [undefined, threadRow()]) {
       expect(press("n", selected)).toEqual(["nextNeedingYou 1"]);
       expect(press("N", selected)).toEqual(["nextNeedingYou -1"]);
       expect(press("g", selected)).toEqual(["selectEnd first"]);
@@ -298,13 +252,10 @@ describe("the binding table", () => {
 
   it("while the Daemon is lost, moves, folds, switches scope, and quits, but waits for it to act on a Thread", () => {
     const row = threadRow();
-    for (const key of ["return", "v", "s", "u", "a"]) {
+    for (const key of ["return", "v", "a"]) {
       expect(press(key, row, "fleet", LOST), key).toEqual([]);
     }
-    // Showing a fold's Threads and switching the scope need no Daemon.
-    expect(press("return", settledRow(), "fleet", LOST)).toEqual([
-      "foldSettled settled:alpha:lead false",
-    ]);
+    // Switching the scope needs no Daemon.
     expect(press("p", row, "fleet", LOST)).toEqual(["toggleScope"]);
     expect(press("j", row, "fleet", LOST)).toEqual(["move 1"]);
     expect(press("left", row, "fleet", LOST)).toEqual(["foldThread worker true"]);
@@ -332,10 +283,8 @@ describe("the binding table", () => {
       threadRow({
         thread: { ...thread("worker"), waits: [{ id: "w" }] } as unknown as FleetThread,
       }),
-      settledRow(),
     ];
-    const acts =
-      /^(open|native|chat|peek|settle|unsettle|cancelWait|openMenu|askArchive|fold|select )/;
+    const acts = /^(open|native|chat|peek|cancelWait|openMenu|askArchive|fold|select )/;
     for (const row of rows) {
       const keys = new Set(BINDINGS.flatMap((binding) => binding.keys));
       const acting = [...keys].filter((key) => press(key, row).some((call) => acts.test(call)));
@@ -353,13 +302,10 @@ describe("the binding table", () => {
     expect(priorities).toEqual([
       "fleet ⏎: 0",
       "fleet ⏎: 0",
-      "fleet ⏎: 0",
       "fleet i: 0",
       "fleet o: 2",
       "fleet,inbox C: 1",
       "fleet v: 1",
-      "fleet s: 2",
-      "fleet u: 1",
       "fleet c: 2",
       "fleet m: undefined",
       "fleet X: undefined",
@@ -412,7 +358,7 @@ const hints = (selected: Selected | undefined, everyProject = false, context = C
 describe("the footer's hints", () => {
   it("are those for the selected Thread, in table order", () => {
     expect(hints(threadRow())).toBe(
-      "⏎ open  v peek  s settle  ←→ fold  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
+      "⏎ open  v peek  ←→ fold  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
   });
 
@@ -424,26 +370,15 @@ describe("the footer's hints", () => {
     expect(hints(attached, true)).toContain("p this project (scope)");
   });
 
-  it("offer unsettle, not settle, on a settled Thread, and fold only on a row with children", () => {
-    const settled = threadRow({
-      children: 0,
-      thread: { ...thread("worker", "lead"), settledAt: "2026-01-01T00:00:00Z" } as FleetThread,
-    });
-    expect(hints(settled)).toBe(
-      "⏎ open  v peek  u unsettle  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
+  it("offer fold only on a row with children", () => {
+    expect(hints(threadRow({ children: 0 }))).toBe(
+      "⏎ open  v peek  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
-  });
-
-  it("offer show or hide on a fold line", () => {
-    expect(hints(settledRow())).toBe(
-      "⏎ show settled (show)  ←→ fold  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
-    );
-    expect(hints(settledRow({ collapsed: false }))).toContain("⏎ hide settled (hide)");
   });
 
   it("offer n while a Thread needs you, short next !", () => {
     expect(hints(threadRow(), false, { ...CALM, needsYou: true })).toBe(
-      "⏎ open  v peek  s settle  ←→ fold  n next needing you (next !)  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
+      "⏎ open  v peek  ←→ fold  n next needing you (next !)  p all projects (scope)  a archived  R refresh PRs (refresh)  q quit",
     );
   });
 
@@ -496,7 +431,7 @@ describe("the help's entries", () => {
       ),
     ).toEqual([
       "Move: ↑↓ jk: ←→ hl: n  N: g  G: Pg↑↓: Home",
-      "Act on the selected Thread: ⏎: o: C: v: s: u: c: m: X",
+      "Act on the selected Thread: ⏎: o: C: v: c: m: X",
       "Menu: ↑↓ jk: ⏎: → ←: Esc",
       "View: p: a: R: r: ?: q Esc",
       "Inbox: i Tab: y  Y: d: r: x: b: ⏎: o: a",
@@ -528,7 +463,7 @@ describe("the Inbox's bindings", () => {
   it("switch views on i and Tab, at the selected Thread's items", () => {
     expect(keyOf("\t", { ...ink(), tab: true })).toBe("tab");
     expect(press("i", threadRow(), "fleet", IN_INBOX)).toEqual(["showInbox worker"]);
-    expect(press("tab", settledRow(), "fleet", IN_INBOX)).toEqual(["showInbox null"]);
+    expect(press("tab", undefined, "fleet", IN_INBOX)).toEqual(["showInbox null"]);
     expect(press("i", itemOf("message"), "inbox", IN_INBOX)).toEqual(["showFleet"]);
     expect(press("tab", itemOf("approval"), "inbox", IN_INBOX)).toEqual(["showFleet"]);
     // Switching needs no Daemon.

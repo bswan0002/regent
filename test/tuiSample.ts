@@ -44,7 +44,6 @@ export interface Fields {
     readonly minutes: number;
     readonly requester?: string;
   };
-  readonly settled?: boolean;
   /** Its directory: `/work/<name>` unless set. */
   readonly cwd?: string;
   /** The pull requests on its isolated workspace's branch (#792). */
@@ -94,7 +93,6 @@ export const thread = (name: string, fields: Fields = {}): FleetThread =>
           },
     createdAt: `2026-12-04T10:00:${String(created++).padStart(2, "0")}Z`,
     archivedAt: null,
-    settledAt: fields.settled === true ? ago(1) : null,
     ...(fields.pullRequests === undefined ? {} : { pullRequests: fields.pullRequests }),
   }) as unknown as FleetThread;
 
@@ -172,10 +170,6 @@ const threads = [
     attention: 1,
     request: { text: "Show attach state in the Claude band", minutes: 60 },
   }),
-  thread("settle-key", { parent: "lead", settled: true }),
-  thread("project-count", { parent: "lead", settled: true }),
-  thread("old-1", { settled: true }),
-  thread("old-2", { settled: true }),
   thread("style-pass", {
     project: "pi-package",
     role: "general",

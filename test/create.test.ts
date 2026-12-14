@@ -513,7 +513,7 @@ describe("Create refusals", () => {
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain("max_live_children (1)");
       expect(refused.text).toContain("general-1");
-      expect(refused.text).toContain("Settle or archive finished children");
+      expect(refused.text).toContain("Archive finished children");
     }).pipe(Effect.scoped),
   );
 
@@ -559,7 +559,7 @@ describe("Create refusals", () => {
             'launch = { env = { TOKEN = "s3cret" } }',
             "attach = true",
             "[hooks]",
-            'post-settle = ["true"]',
+            'post-archive = ["true"]',
             'post-create = { a = ["true"], b = ["true"] }',
             "",
           ].join("\n"),
@@ -570,7 +570,7 @@ describe("Create refusals", () => {
       const lines = (yield* parent.link.roles).text.split("\n");
       expect(lines).toContain("- plain: Plain. harness yours, isolation shared.");
       expect(lines).toContain(
-        "- full: Does it all. harness pi, model big, effort high, permission_mode acceptEdits, isolation isolated, layout split, reply [parent, human], attach true, launch [env], hooks [post-create, post-settle].",
+        "- full: Does it all. harness pi, model big, effort high, permission_mode acceptEdits, isolation isolated, layout split, reply [parent, human], attach true, launch [env], hooks [post-create, post-archive].",
       );
       expect(lines).toContain(
         "- silent: Replies to nobody. harness yours, isolation shared, reply nobody.",

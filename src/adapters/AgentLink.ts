@@ -56,7 +56,7 @@ import {
 } from "../requests/operations.ts";
 import { createGuidance } from "../requests/guidance.ts";
 import { ageOf } from "../fleet/age.ts";
-import { isArchived, isSettled } from "../fleet/scope.ts";
+import { isArchived } from "../fleet/scope.ts";
 import { modelLabel, nameSeenFrom, scopePhrase } from "../threads/vocabulary.ts";
 import { WaitCancel, WaitStart } from "../waits/operations.ts";
 import { WAIT_ID_PREFIX } from "../waits/waits.ts";
@@ -1157,8 +1157,6 @@ export const make = (options: AgentLinkOptions): AgentLink => {
   const threads = Effect.gen(function* () {
     const scope = yield* ownProject;
     if (!scope.ok) return failed(scope.text);
-    // The fleet holds settled Threads (#689): a parent may still send its settled child a
-    // follow-up.
     const listed = yield* call((daemon) => daemon.query(ThreadList, { project: scope.value }));
     if (!listed.ok) return failed(listed.text);
     const list = listed.value;
@@ -1172,9 +1170,6 @@ export const make = (options: AgentLinkOptions): AgentLink => {
           [
             `- ${thread.name}${thread.id === options.threadId ? " (you)" : ""}${thread.parent === options.threadId ? " (your child)" : ""}: ${thread.harness}, ${thread.mode}, ${thread.blockedOnApproval ? "blocked-on-approval (the human answers approvals; do not wait on it)" : thread.turnState}, ${thread.inboxCount} waiting in its inbox`,
             ...(isArchived(thread) ? ["archived"] : []),
-            ...(isSettled(thread)
-              ? ["settled (done for now; a Message wakes it and puts it back in play)"]
-              : []),
             ...(thread.role === null ? [] : [`role ${thread.role}`]),
             ...(thread.parent === null
               ? []

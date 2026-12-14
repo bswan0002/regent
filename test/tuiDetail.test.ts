@@ -7,7 +7,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import { detailLayout, paneLines, stripLines, waitLabel } from "../src/tui/detail.ts";
-import type { FleetState, FleetThread, SettledRow, ThreadRow } from "../src/tui/fleetModel.ts";
+import type { FleetState, FleetThread, ThreadRow } from "../src/tui/fleetModel.ts";
 import { cells, type Line } from "../src/tui/line.ts";
 import { KEYS, renderTui, specFrame } from "./tuiRender.ts";
 import { item, NOW, SAMPLE, thread } from "./tuiSample.ts";
@@ -21,14 +21,14 @@ const SPEC_80 = specFrame(`
   │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow termin…    9m
   ├ ■ fix-peek-scroll !1  Fix #540: peek loses its scroll position on re…   31m
   │ └ ○ reviewer-1
-  ├ ◌ band-dots !1  Show attach state in the Claude band                     1h
-  └ ▸ 2 settled
-  ▸ settled · 2
+  └ ◌ band-dots !1  Show attach state in the Claude band                     1h
+
+
 ────────────────────────────────────────────────────────────────────────────────
  tui-design  ● working  worker · claude · regent/tui-design
  lead · 12m  Design task, not a ticket: Ben finds regent tui hideous and wants…
 ────────────────────────────────────────────────────────────────────────────────
- ⏎ open  i inbox 3  v peek  s settle  ←→ fold  n next !  q quit          ? help
+ ⏎ open  i inbox 3  v peek  ←→ fold  n next !  p scope  q quit           ? help
 `);
 
 const SPEC_100 = specFrame(`
@@ -40,15 +40,15 @@ const SPEC_100 = specFrame(`
   │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow terminals            pi        9m
 ▌ ├ ■ fix-peek-scroll !1  Fix #540: peek loses its scroll position on resize           claude   31m
   │ └ ○ reviewer-1                                                                     pi
-  ├ ◌ band-dots !1  Show attach state in the Claude band                               claude    1h
-  └ ▸ 2 settled
-  ▸ settled · 2
+  └ ◌ band-dots !1  Show attach state in the Claude band                               claude    1h
+
+
 ────────────────────────────────────────────────────────────────────────────────────────────────────
  fix-peek-scroll  ■ needs approval  worker · claude · regent/fix-peek-scroll
  ! Bash wants approval: vp test run test/peek.test.ts
    Approve with regent approve, or deny with regent deny.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
- ⏎ open  i inbox 3  v peek  s settle  ←→ fold  n next !  p scope  a archived  q quit         ? help
+ ⏎ open  i inbox 3  v peek  ←→ fold  n next !  p scope  a archived  R refresh  q quit        ? help
 `);
 
 const SPEC_140 = specFrame(`
@@ -61,19 +61,19 @@ const SPEC_140 = specFrame(`
   │ └ ◐ tui-research-narrow  Research how good TUIs handle narrow terminals   pi        9m │ Request  from lead · 31m
 ▌ ├ ■ fix-peek-scroll !1  Fix #540: peek loses its scroll position on resize  claude   31m │ Fix #540: peek loses its scroll position on
   │ └ ○ reviewer-1                                                            pi           │ resize
-  ├ ◌ band-dots !1  Show attach state in the Claude band                      claude    1h │
-  └ ▸ 2 settled                                                                            │ Needs You  i to act
-  ▸ settled · 2                                                                            │ ! Bash wants approval: vp test run
- ▾ pi-package  2  ●1 !3                                                                    │   test/peek.test.ts
-  ◐ style-pass !2 ⏸1                                                          pi           │   Approve with regent approve, or deny with
-  └ ● footer-fit ◇ !1  Make the footer fit at 50 columns                      pi        3m │   regent deny.
+  └ ◌ band-dots !1  Show attach state in the Claude band                      claude    1h │
+ ▾ pi-package  2  ●1 !3                                                                    │ Needs You  i to act
+  ◐ style-pass !2 ⏸1                                                          pi           │ ! Bash wants approval: vp test run
+  └ ● footer-fit ◇ !1  Make the footer fit at 50 columns                      pi        3m │   test/peek.test.ts
+                                                                                           │   Approve with regent approve, or deny with
+                                                                                           │   regent deny.
                                                                                            │
                                                                                            │
                                                                                            │
                                                                                            │
                                                                                            │
 ───────────────────────────────────────────────────────────────────────────────────────────┴────────────────────────────────────────────────
- ⏎ open  i inbox 6  v peek  s settle  ←→ fold  n next needing you  p this project  a archived  R refresh PRs  q quit                 ? help
+ ⏎ open  i inbox 6  v peek  ←→ fold  n next needing you  p this project  a archived  R refresh PRs  q quit                           ? help
 `);
 
 /**
@@ -244,7 +244,6 @@ const threadRow = (of: FleetThread): ThreadRow => ({
 const context = (state: FleetState = SAMPLE) => ({
   now: NOW,
   attention: state.attention,
-  threads: state.threads,
 });
 
 describe("the detail's lines", () => {
@@ -381,10 +380,8 @@ describe("the detail's lines", () => {
     ).toHaveLength(2);
   });
 
-  it("calls an archived Thread archived, though it keeps its settled time (#688)", () => {
-    const settled = { ...thread("gone"), settledAt: "2026-12-03T00:00:00Z" };
-    const archived = { ...settled, archivedAt: "2026-12-04T00:00:00Z" };
-    expect(text(stripLines(threadRow(settled), context(), 80))[0]).toMatch(/^ gone {2}✓ settled/);
+  it("calls an archived Thread archived (#688)", () => {
+    const archived = { ...thread("gone"), archivedAt: "2026-12-04T00:00:00Z" };
     expect(text(stripLines(threadRow(archived), context(), 80))[0]).toMatch(/^ gone {2}○ archived/);
   });
 
@@ -602,34 +599,6 @@ describe("the detail's lines", () => {
     expect(text(paneLines(threadRow(fix), context(state), 48, 7)).slice(5)).toEqual([
       " Needs You  i to act",
       " +3 more",
-    ]);
-  });
-
-  it("says how many settled Threads a fold holds and how to show or hide them", () => {
-    const fold: SettledRow = {
-      kind: "settled",
-      key: "settled:regent/lead",
-      project: "regent",
-      parent: "lead",
-      depth: 1,
-      count: 2,
-      collapsed: true,
-    };
-    expect(text(paneLines(fold, context(), 48))).toEqual([
-      " ▸ 2 settled under lead",
-      "",
-      " Settled Threads are done for now. ⏎ shows",
-      " them; u on one puts it back in play.",
-    ]);
-    expect(text(stripLines({ ...fold, collapsed: false }, context(), 80))).toEqual([
-      " ▾ 2 settled under lead",
-      " ⏎ hides them; u on one puts it back in play.",
-    ]);
-    expect(
-      text(stripLines({ ...fold, parent: null, key: "settled:regent" }, context(), 80)),
-    ).toEqual([
-      " ▸ 2 settled in regent",
-      " Settled Threads are done for now. ⏎ shows them; u on one puts it back in play.",
     ]);
   });
 });
