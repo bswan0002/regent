@@ -114,7 +114,8 @@ const asBefore55 = (stateDir: string, kid: string, old: string) => {
   const db = new NodeSqlite.DatabaseSync(statePaths(stateDir).database);
   try {
     db.exec("ALTER TABLE threads ADD COLUMN settled_at INTEGER");
-    db.exec("DELETE FROM regent_migrations WHERE migration_id = 55");
+    db.exec("ALTER TABLE messages DROP COLUMN mentions"); // 56
+    db.exec("DELETE FROM regent_migrations WHERE migration_id >= 55");
     db.prepare("UPDATE threads SET settled_at = 7 WHERE thread_id IN (?, ?)").run(kid, old);
     const event = db.prepare(
       "INSERT INTO events (command_id, thread_id, event_type, payload_json, occurred_at) VALUES ('old', ?, ?, ?, 7)",
