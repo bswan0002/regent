@@ -630,12 +630,142 @@ describe("the way back", () => {
   );
 });
 
-describe("the activity above the composer", () => {
+describe("what the Thread is doing", () => {
   const WORKING = new RegExp(`^ *${SPINNER.source} Working$`);
   type Opened = Effect.Success<ReturnType<typeof openChat>>;
-  /** The line right above the composer's upper rule. */
-  const above = (chat: Opened) =>
-    chat.lines()[chat.lines().findIndex((line) => /^ *›/.test(line)) - 2] ?? "";
+  /** Where the line right above the composer's upper rule is. */
+  const aboveIndex = (chat: Opened) => chat.lines().findIndex((line) => /^ *›/.test(line)) - 2;
+  const above = (chat: Opened) => chat.lines()[aboveIndex(chat)] ?? "";
+  const work = (chat: Opened) =>
+    Effect.gen(function* () {
+      yield* chat.turn("working");
+      yield* chat.renders("the spinner", () => WORKING.test(above(chat)));
+    });
+  /** The conversation's rows, under the header and above the activity. */
+  const shown = (chat: Opened) =>
+    chat
+      .lines()
+      .slice(2, aboveIndex(chat))
+      .map((line) => line.trim());
+
+  it.effect("has one blank row above it, and none below", () =>
+    Effect.gen(function* () {
+      const ping = { ...said("ping", 2, "ping"), kind: "message", author: "human" } as const;
+      const chat = yield* openChat({ items: [steps(30), ping] });
+      yield* chat.renders("the end", () => above(chat).includes("┃ ping"));
+      const idle = chat.lines();
+      yield* work(chat);
+      expect(shown(chat).slice(-3)).toEqual([expect.stringMatching(/^┃ You /), "┃ ping", ""]);
+      expect(chat.lines().slice(-4)).toEqual(idle.slice(-4));
+      yield* chat.turn("idle");
+      yield* chat.renders("no activity", () => above(chat).includes("┃ ping"));
+      expect(chat.lines()).toEqual(idle);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("waits in the last row, and moves nothing else", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ items: [steps(30)] });
+      yield* chat.renders("the end", () => above(chat).includes("Step 30."));
+      const idle = chat.lines();
+      const last = () => chat.lines().at(-1)!;
+      for (const before of ["working", "idle"] as const) {
+        yield* chat.turn(before);
+        yield* chat.renders(before, () => WORKING.test(above(chat)) === (before === "working"));
+        yield* chat.turn("waiting");
+        yield* chat.renders("the wait", () => /^ {2}◐ Waiting +\? help$/.test(last()));
+        expect(chat.lines().slice(1, -1)).toEqual(idle.slice(1, -1));
+        expect(last()).toHaveLength(idle.at(-1)!.length);
+      }
+      // It is no button, and ? help beside it still is.
+      yield* chat.click(4, 20);
+      yield* chat.press("My draft");
+      yield* chat.renders("the draft and its key", () =>
+        /^ {2}◐ Waiting {2}\^J newline +\? help$/.test(last()),
+      );
+      expect(chat.draft()).toBe("My draft");
+      yield* chat.click(last().indexOf("? help") + 1, 20);
+      yield* chat.renders("the keys", () => chat.text().includes("Chat keys"));
+      expect(last()).not.toContain("Waiting");
+      yield* chat.press(CTRL_O);
+      yield* chat.renders("the wait again", () => last().includes("◐ Waiting"));
+      yield* chat.turn("idle");
+      yield* chat.renders("no wait", () => !last().includes("Waiting"));
+      expect(chat.lines().slice(1, 16)).toEqual(idle.slice(1, 16));
+    }).pipe(Effect.scoped),
+  );
+
+  describe("under typed blank lines in a pane too narrow for the bar", () => {
+    const open = (text: string) =>
+      Effect.gen(function* () {
+        const ping = { ...said("ping", 2, text), kind: "message", author: "human" } as const;
+        const chat = yield* openChat({ items: [steps(30), ping], size: [22, 14] });
+        yield* chat.renders("the end", () => chat.text().includes("ping"));
+        return chat;
+      });
+
+    it.effect("adds no second blank row", () =>
+      Effect.gen(function* () {
+        const chat = yield* open("ping\n");
+        yield* work(chat);
+        expect(shown(chat).slice(-2)).toEqual(["ping", ""]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps the place of someone reading a row up", () =>
+      Effect.gen(function* () {
+        const chat = yield* open("ping\n\n\n");
+        const end = chat.lines()[2];
+        yield* chat.press("\u001B[1;5A");
+        yield* chat.renders("a row up", () => chat.lines()[2] !== end);
+        const top = chat.lines().slice(2, 8);
+        yield* work(chat);
+        expect(chat.lines().slice(2, 8)).toEqual(top);
+        yield* chat.save(said("more", 3, "More.\n\nLines."));
+        yield* chat.press("x");
+        yield* chat.renders("the draft", () => chat.draft() === "x");
+        expect(chat.lines().slice(2, 8)).toEqual(top);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("keeps a selection, and parts the activity from text further up", () =>
+      Effect.gen(function* () {
+        const chat = yield* open("ping\n\n\n");
+        const row = chat.lines().findIndex((line) => line.includes("ping")) + 1;
+        yield* chat.click(1, row);
+        yield* chat.drag(20, row);
+        yield* chat.renders("the selection", () => chat.text().includes("^G copy"));
+        yield* work(chat);
+        expect(chat.text()).toContain("^G copy");
+        yield* chat.press("\u0007");
+        yield* chat.renders("the copy", () => chat.copied().length > 0);
+        expect(chat.copied()).toEqual(["ping"]);
+        yield* chat.press(KEYS.pageUp);
+        yield* chat.renders("earlier steps", () => !chat.text().includes("ping"));
+        expect(shown(chat).slice(-2)).toEqual([expect.stringMatching(/^Step \d+\.$/), ""]);
+      }).pipe(Effect.scoped),
+    );
+  });
+
+  it.effect("takes no press on its blank row for the conversation", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ items: [steps(30)] });
+      yield* work(chat);
+      const gap = aboveIndex(chat);
+      yield* chat.click(3, gap);
+      yield* chat.drag(20, gap - 2);
+      yield* chat.press("x");
+      yield* chat.renders("the draft", () => chat.draft() === "x");
+      expect(chat.frames().some((frame) => frame.includes("^G copy"))).toBe(false);
+      // A drag that ends there still reaches the last line.
+      yield* chat.click(3, gap - 2);
+      yield* chat.drag(20, gap);
+      yield* chat.renders("the selection", () => chat.text().includes("^G copy"));
+      yield* chat.press("\u0007");
+      yield* chat.renders("the copy", () => chat.copied().length > 0);
+      expect(chat.copied()).toEqual(["Step 29.\nStep 30."]);
+    }).pipe(Effect.scoped),
+  );
 
   it.effect("spins while the Thread works, and takes no row once it is idle", () =>
     Effect.gen(function* () {
@@ -646,8 +776,7 @@ describe("the activity above the composer", () => {
       yield* chat.renders("the draft", () => chat.draft() === "My draft");
       const idle = chat.lines();
 
-      yield* chat.turn("working");
-      yield* chat.renders("the spinner", () => WORKING.test(above(chat)));
+      yield* work(chat);
       expect(above(chat).indexOf("Working")).toBe(4);
       expect(chat.lines()[0]).toMatch(/working$/);
       expect(chat.lines()).toHaveLength(20);
@@ -672,8 +801,7 @@ describe("the activity above the composer", () => {
       yield* chat.press(KEYS.enter);
       yield* chat.renders("the Message", () => chat.text().includes("┃ ping"));
       expect(chat.text()).not.toContain("Working");
-      yield* chat.turn("working");
-      yield* chat.renders("the spinner", () => WORKING.test(above(chat)));
+      yield* work(chat);
     }).pipe(Effect.scoped),
   );
 
@@ -684,8 +812,7 @@ describe("the activity above the composer", () => {
       yield* chat.press(KEYS.pageUp);
       yield* chat.renders("the jump", () => chat.text().includes("Jump to latest"));
       const top = chat.lines().slice(2, 10);
-      yield* chat.turn("working");
-      yield* chat.renders("the spinner", () => WORKING.test(above(chat)));
+      yield* work(chat);
       expect(chat.lines().slice(2, 10)).toEqual(top);
       const rule = chat.lines().findIndex((line) => line.includes("Jump to latest"));
       yield* chat.click(chat.lines()[rule]!.indexOf("↓") + 1, rule + 1);
@@ -744,11 +871,32 @@ describe("the activity above the composer", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("selects up into a line that work gives back mid-press", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ items: [steps(30)], size: [60, 9] });
+      yield* chat.renders("the end", () => chat.text().includes("Step 30."));
+      yield* work(chat);
+      const rowOf = (text: string) => chat.lines().findIndex((line) => line.includes(text)) + 1;
+      expect(rowOf("Step 28.")).toBe(0);
+      yield* chat.click(20, rowOf("Step 30."));
+      yield* chat.turn("idle");
+      yield* chat.renders("the line above", () => rowOf("Step 28.") > 0);
+      const idle = chat.lines();
+      yield* chat.drag(3, rowOf("Step 28."));
+      yield* chat.renders("the selection", () => chat.text().includes("^G copy"));
+      expect(chat.lines().slice(0, -1)).toEqual(idle.slice(0, -1));
+      yield* chat.press("\u0007");
+      yield* chat.renders("the copy", () => chat.copied().length > 0);
+      expect(chat.copied()).toEqual(["Step 28.\nStep 29.\nStep 30."]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("stays still while the Thread waits, and says for what only when that is known", () =>
     Effect.gen(function* () {
       const chat = yield* openChat();
+      const footer = () => chat.lines().at(-1)!.replace("? help", "").trim();
       yield* chat.turn("waiting");
-      yield* chat.renders("the wait", () => above(chat).trim() === "◐ Waiting");
+      yield* chat.renders("the wait", () => footer() === "◐ Waiting");
       const frames = chat.frames().length;
       // Several frames of the spinner, had there been one.
       yield* realDeadline(300);
@@ -762,12 +910,9 @@ describe("the activity above the composer", () => {
       });
       const one = wait("a", "gh", "pr", "checks", "12");
       yield* chat.turn("waiting", { waits: [one] });
-      yield* chat.renders(
-        "the command",
-        () => above(chat).trim() === "◐ Waiting for gh pr checks 12",
-      );
+      yield* chat.renders("the command", () => footer() === "◐ Waiting for gh pr checks 12");
       yield* chat.turn("waiting", { waits: [one, wait("b", "vp", "test")] });
-      yield* chat.renders("several waits", () => above(chat).trim() === "◐ Waiting");
+      yield* chat.renders("several waits", () => footer() === "◐ Waiting");
     }).pipe(Effect.scoped),
   );
 
@@ -778,8 +923,7 @@ describe("the activity above the composer", () => {
   ] as const)("shows nothing for a Thread that is %s", ([, state, fields]) =>
     Effect.gen(function* () {
       const chat = yield* openChat();
-      yield* chat.turn("working");
-      yield* chat.renders("the spinner", () => WORKING.test(above(chat)));
+      yield* work(chat);
       yield* chat.turn(state, fields);
       yield* chat.renders("no activity", () => !/Working|Waiting/.test(chat.text()));
     }).pipe(Effect.scoped),
@@ -788,8 +932,7 @@ describe("the activity above the composer", () => {
   it.effect("claims no work once the history connection is lost", () =>
     Effect.gen(function* () {
       const chat = yield* openChat();
-      yield* chat.turn("working");
-      yield* chat.renders("the spinner", () => WORKING.test(above(chat)));
+      yield* work(chat);
       yield* chat.lose("Chat disconnected");
       yield* chat.renders("the loss", () => chat.text().includes("Chat disconnected"));
       expect(chat.lines()[0]).toMatch(/offline$/);
@@ -798,16 +941,17 @@ describe("the activity above the composer", () => {
   );
 
   it.effect.each([
-    [60, 7],
-    [24, 10],
-    [16, 7],
-  ] as const)("fits a pane of %i by %i", ([columns, rows]) =>
+    [60, 7, ["Step 30."]],
+    [60, 8, ["Step 29.", "Step 30."]],
+    [60, 9, ["Step 29.", "Step 30.", ""]],
+    [24, 10, ["Step 28.", "Step 29.", "Step 30.", ""]],
+    [16, 7, ["Step 30."]],
+  ] as const)("fits a pane of %i by %i, where the blank row goes first", ([columns, rows, text]) =>
     Effect.gen(function* () {
       const chat = yield* openChat({ items: [steps(30)], size: [columns, rows] });
       yield* chat.renders("the end", () => chat.text().includes("Step 30."));
-      yield* chat.turn("working");
-      yield* chat.renders("the spinner", () => WORKING.test(above(chat)));
-      expect(chat.text()).toContain("Step 30.");
+      yield* work(chat);
+      expect(shown(chat)).toEqual(text);
       expect(chat.lines()).toHaveLength(rows);
       // With no room for both, the conversation and the draft come first.
       yield* chat.press("a\nb\nc");

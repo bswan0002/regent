@@ -91,7 +91,7 @@ You'll see recent [Messages](../reference/glossary.md#message) and replies, plus
 
 What agents write is formatted, whether it's a live reply, saved history or a report from another Thread. Your own prompts, code and command output stay as written. A `┃` bar marks what was sent to the Thread, labelled with who sent it. The Thread's own replies have no bar, and its tools are indented. In a very narrow pane, the labels stand alone.
 
-While the Thread works, a spinner and `Working` appear right above the composer, even while you read earlier turns. `◐ Waiting` means the Thread waits for something to come back. It says what for when that's your answer or a single command. In a very short pane, only the title shows the state.
+While the Thread works, a spinner and `Working` appear right above the composer, even while you read earlier turns. In a very short pane, only the title shows it. `◐ Waiting` at the bottom left means the Thread waits for something to come back. It says what for when that's your answer or a single command. In a narrow pane, errors and keys take its place.
 
 Chat uses the pane's full width. Zoom the pane to give tables, code and command output more room. Paragraphs stop at a readable length. Tables wrap inside their columns, and in a narrow pane each row becomes a list of labelled values. Resizing keeps your place.
 

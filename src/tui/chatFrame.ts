@@ -4,6 +4,7 @@ import type { FleetThread } from "./fleetModel.ts";
 import { safeChatText } from "./chatMarkdown.ts";
 import { cells, clipLine, clipMiddle, flat, type Line, type Seg, seg } from "./line.ts";
 import { HELP_HINT } from "./footer.ts";
+import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 import { activeTab } from "./header.ts";
 import type { Role } from "./theme.ts";
 
@@ -132,6 +133,32 @@ const hintLine = (width: number, labels: readonly string[], status: Line) => {
   return clipLine(line, width);
 };
 
+/** Parts of the last row are this far apart, as Fleet's hints are. */
+const GAP = "  ";
+
+const beside = (a: Line, b: Line): Line =>
+  a.length && b.length ? [...a, seg(GAP), ...b] : [...a, ...b];
+
+/** The fewest cells that show a useful start of what a Thread waits for. */
+const REASON_MIN = 24;
+
+interface Waiting {
+  /** What for, or empty when that is not known. */
+  readonly reason: string;
+  /** Not for a screen reader, which the word serves better. */
+  readonly glyph: boolean;
+}
+
+/** The still `◐ Waiting` and what for, as far as `room` allows. */
+const waitingLine = (room: number, { reason, glyph }: Waiting): Line => {
+  const mark = glyph ? [seg(STATE_GLYPHS.waiting, STATE_ROLES.waiting), seg(" ")] : [];
+  const whole = [...mark, seg("Waiting" + (reason && " for " + reason), "muted")];
+  if (cells(whole) <= room) return whole;
+  if (room >= REASON_MIN) return clipLine(whole, room, { ellipsis: true });
+  const short = [...mark, seg("Waiting", "muted")];
+  return cells(short) <= room ? short : [];
+};
+
 /** Chat's last row: what it says now, and Fleet's `? help` flush right, which a click opens. */
 export const keyLine = (
   width: number,
@@ -140,19 +167,20 @@ export const keyLine = (
     /** Whether to offer a new line, where every other part leaves it room. */
     readonly newline: boolean;
     readonly status: Line;
+    /** Null unless the Thread waits. It takes only the room every other part leaves. */
+    readonly waiting: Waiting | null;
     readonly help: { readonly hovered: boolean } | null;
   },
 ) => {
   const needed = hintLine(width, now.hints, now.status);
-  const gap = needed.length ? 2 : 0;
   const start = width - cells(HELP_HINT);
-  const help = now.help && cells(needed) + gap <= start ? now.help : null;
-  const room = (help ? start - 2 : width) - cells(needed) - gap;
+  const help =
+    now.help && cells(needed) + (needed.length ? GAP.length : 0) <= start ? now.help : null;
+  const roomBeside = (line: Line) =>
+    (help ? start - GAP.length : width) - cells(line) - (line.length ? GAP.length : 0);
   const newline = now.newline ? hintLine(width, ["^J newline"], []) : [];
-  const left = [
-    ...needed,
-    ...(newline.length && cells(newline) <= room ? [seg(" ".repeat(gap)), ...newline] : []),
-  ];
+  const keys = cells(newline) <= roomBeside(needed) ? beside(needed, newline) : needed;
+  const left = beside(now.waiting ? waitingLine(roomBeside(keys), now.waiting) : [], keys);
   if (!help) return { line: left, help: null };
   const hint = HELP_HINT.map((part) => (help.hovered ? { ...part, tint: "hover" as const } : part));
   return {

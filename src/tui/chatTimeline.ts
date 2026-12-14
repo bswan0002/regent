@@ -39,7 +39,9 @@ export interface ChatLine extends Anchor, MarkdownRow {
 const clock = (at: number) => {
   // @effect-diagnostics-next-line globalDate:off -- Format a recorded timestamp in the local terminal's time zone.
   const date = new Date(at);
-  return [date.getHours(), date.getMinutes()].map((n) => String(n).padStart(2, "0")).join(":");
+  const hours = date.getHours();
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${hours % 12 || 12}:${minutes} ${hours < 12 ? "AM" : "PM"}`;
 };
 
 const tool = (entry: ConversationRow): Line => {
@@ -138,7 +140,8 @@ const entryLines = (
         ...(unread ? { unread } : {}),
       });
     const tag = [seg(label, role, true), ...details];
-    if (cells(tag) + 7 <= room) tag.push(seg("  " + clock(at), "muted"));
+    const time = seg("  " + clock(at), "muted");
+    if (cells([...tag, time]) <= room) tag.push(time);
     push({ line: clipLine(tag, room, { ellipsis: true }), offset: -1 });
     // A blank end shows nothing in Markdown. What was typed or printed stays whole.
     for (const item of chatMarkdown(mode === "markdown" ? text.trimEnd() : text, room, mode))
@@ -204,6 +207,9 @@ export const makeTimeline = () => {
     return result;
   };
 };
+
+export const isBlank = ({ line }: ChatLine): boolean =>
+  line.every((part) => part.text.trim() === "");
 
 export const anchorAt = (lines: readonly ChatLine[], index: number): Anchor | null => {
   const row = lines[Math.max(0, index)];
