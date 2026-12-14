@@ -1345,9 +1345,8 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             prompt: messagesPrompt,
             headline,
             skill: messageSkill,
+            skills: messageSkills,
           } = yield* inbox.promptFor(threadId, messages);
-          const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
-          const seeded = seed === undefined ? noted : `${seed.text}\n\n${noted}`;
           // The Thread's first Message opens with its role's instructions (#44, story 87), unless
           // a turn the user typed took them first (`Inbox.joinPrompt`, #842) or the session holds
           // them already (the registry's `roleInstructions`, #844).
@@ -1358,7 +1357,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             !(yield* decisions.roleDue(threadId))
               ? undefined
               : threadRoleBlock(options, thread);
-          const prompt = role === undefined ? seeded : `${role}\n\n${seeded}`;
+          const opened = (text: string) =>
+            [role, seed?.text, note, text]
+              .filter((part) => part !== undefined && part !== null)
+              .join("\n\n");
+          const prompt = opened(messagesPrompt);
           // A skill the Message opens with keeps its arguments first, and regent's notes after them.
           const skill: SkillInvocation | undefined = messageSkill && {
             name: messageSkill.name,
@@ -1420,7 +1423,18 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               payload: { deliveryId: payload.deliveryId, cwd: thread.cwd },
             };
           }
-          const said = { text: prompt, ...(skill === undefined ? {} : { skill }) };
+          const said: Supervisor.Prompt = {
+            text: prompt,
+            ...(skill === undefined ? {} : { skill }),
+            ...(messageSkills === undefined
+              ? {}
+              : {
+                  skills: {
+                    selected: messageSkills.selected,
+                    write: (form) => opened(messageSkills.write(form)),
+                  },
+                }),
+          };
           const sent = yield* Effect.result(
             kind === "steer"
               ? supervisor.steer(threadId, payload.deliveryId, said)

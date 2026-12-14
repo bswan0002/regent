@@ -63,12 +63,47 @@ const codeSpan = (path: string) => {
   return `${fence} ${path} ${fence}`;
 };
 
+/** A skill a prompt's author selected, with its file where its harness has several of that name. */
+export interface SelectedSkill {
+  readonly name: string;
+  readonly path?: string;
+}
+
+/**
+ * How a prompt's text names its author's skills (#904). The default is the text that works by
+ * itself: names in code spans, and a note that asks the agent to load them. A Driver that loads
+ * them its harness's own way says so here, so the agent does not load them a second time.
+ */
+export interface SkillForm {
+  /** How the harness itself writes a skill's name. */
+  readonly name?: (name: string) => string;
+  /** What follows the text: `load` asks for the skills, and `loaded` says they are there. */
+  readonly note?: "load" | "loaded" | "none";
+  /** The files of skills by name, for an agent that its harness may not tell of them. */
+  readonly files?: ReadonlyMap<string, string>;
+}
+
+/** The skills selected in `mentions`, each once, in the order the text first names them. */
+export const selectedSkills = (mentions: ReadonlyArray<Mention>): ReadonlyArray<SelectedSkill> => {
+  const found = new Map<string, SelectedSkill>();
+  for (const { kind, target, path } of mentions) {
+    const key = `${target}\n${path ?? ""}`;
+    if (kind !== "skill" || found.has(key)) continue;
+    found.set(key, { name: target, ...(path === undefined ? {} : { path }) });
+  }
+  return [...found.values()];
+};
+
 /**
  * The body with each selected path and skill in a code span, without its `@`, which would make
  * Claude Code attach a file's contents. A body cut short for display keeps a mention it no longer
  * holds whole as text.
  */
-export const inlineMentions = (body: string, mentions: ReadonlyArray<Mention>): string => {
+export const inlineMentions = (
+  body: string,
+  mentions: ReadonlyArray<Mention>,
+  form: SkillForm = {},
+): string => {
   const skills = new Set(mentions.flatMap(({ kind, target }) => (kind === "skill" ? target : [])));
   let text = "";
   let from = 0;
@@ -78,36 +113,47 @@ export const inlineMentions = (body: string, mentions: ReadonlyArray<Mention>): 
     const name = kind !== "skill" && skills.has(target) ? `./${target}` : target;
     // Each use says its file, or a later one of two skills with one name could be either.
     const file = path === undefined ? "" : ` (${codeSpan(path)})`;
-    text += body.slice(from, start) + codeSpan(name) + file;
+    const written = kind === "skill" && form.name !== undefined ? form.name(name) : codeSpan(name);
+    text += body.slice(from, start) + written + file;
     from = end;
   }
   return text + body.slice(from);
 };
 
 /**
- * Asks for the skills a Message's author selected (#903), in the order its text names them. Text
- * alone starts no skill, so this says what to do with the names.
+ * Asks for the skills a Message's author selected (#903), in the order its text names them, or
+ * says that they are loaded. Text alone starts no skill, so this says what to do with the names.
  */
-const skillNote = (mentions: ReadonlyArray<Mention>): string | undefined => {
-  const named = new Set(
-    mentions.flatMap(({ kind, target, path }) =>
-      kind !== "skill"
-        ? []
-        : path === undefined
-          ? codeSpan(target)
-          : `${codeSpan(target)} (${codeSpan(path)})`,
-    ),
-  );
-  if (named.size === 0) return undefined;
-  const names = [...named].join(", ");
-  return named.size === 1
-    ? `[regent: ${names} above is a skill of yours that the author of this Message selected. Load it and use it as the Message says.]`
-    : `[regent: ${names} above are skills of yours that the author of this Message selected. Load each one and use it where the Message names it, in the Message's order.]`;
+const skillNote = (mentions: ReadonlyArray<Mention>, form: SkillForm): string | undefined => {
+  const { note = "load", files } = form;
+  const skills = selectedSkills(mentions);
+  if (skills.length === 0 || note === "none") return undefined;
+  const names = skills
+    .map(({ name, path = files?.get(name) }) =>
+      path === undefined ? codeSpan(name) : `${codeSpan(name)} (${codeSpan(path)})`,
+    )
+    .join(", ");
+  const what =
+    skills.length === 1
+      ? `${names} above is a skill of yours that the author of this Message selected.`
+      : `${names} above are skills of yours that the author of this Message selected.`;
+  if (note === "loaded") {
+    return skills.length === 1
+      ? `[regent: ${what} It is loaded already, so don't load it again. Use it as the Message says.]`
+      : `[regent: ${what} They are loaded already, so don't load them again. Use each one where the Message names it, in the Message's order.]`;
+  }
+  return skills.length === 1
+    ? `[regent: ${what} Load it and use it as the Message says. If you can't load it, say so.]`
+    : `[regent: ${what} Load each one and use it where the Message names it, in the Message's order. If you can't load one, say so.]`;
 };
 
 /** The body as its harness reads it: its mentions as text, then what to do with its skills. */
-export const deliveredBody = (body: string, mentions: ReadonlyArray<Mention>): string => {
-  const note = skillNote(mentions);
-  const text = inlineMentions(body, mentions);
+export const deliveredBody = (
+  body: string,
+  mentions: ReadonlyArray<Mention>,
+  form: SkillForm = {},
+): string => {
+  const note = skillNote(mentions, form);
+  const text = inlineMentions(body, mentions, form);
   return note === undefined ? text : `${text}\n\n${note}`;
 };

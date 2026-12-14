@@ -924,15 +924,23 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
         Effect.map((exit) => exit._tag === "Some"),
       );
 
-    /** Whether Claude takes `/name`: one it does not list would answer with an error, unread. */
-    const listsCommand = (name: string) =>
+    /**
+     * Whether `/name` runs the skill of that name: Claude would answer one it does not list with
+     * an error, unread. A skill from claude.ai has a command of a shorter name, and its own name as
+     * an alias (#904). A name with several commands can be another's, so it goes as text.
+     */
+    const runsAsCommand = (skill: string) =>
       Effect.tryPromise({
         try: () => running.supportedCommands(),
         catch: (cause) =>
           new DriverError({ operation: "list Claude's commands", detail: String(cause) }),
       }).pipe(
         Effect.timeout(COMMANDS_TIMEOUT),
-        Effect.map((commands) => commands.some((command) => command.name === name)),
+        Effect.map((commands) => {
+          const named = commands.filter(({ name }) => name === skill);
+          if (named.length > 0) return named.length === 1;
+          return commands.filter(({ aliases }) => aliases?.includes(skill) === true).length === 1;
+        }),
         Effect.orElseSucceed(() => false),
       );
 
@@ -952,7 +960,7 @@ export const makeClaudeDriver = (options: ClaudeDriverOptions = {}): HeadlessDri
       // Claude takes no command into a running turn: a steered one would wait for the next (#900).
       const steers = priority === "next" && inTurn;
       const text =
-        skill !== undefined && !steers && (yield* listsCommand(skill.name))
+        skill !== undefined && !steers && (yield* runsAsCommand(skill.name))
           ? `/${skill.name} ${skill.args}`.trimEnd()
           : readable;
       // The send is recorded just before the offer onto the input stream (#412). It can take a

@@ -260,45 +260,72 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
           : undefined;
     };
 
-    /** Whether pi can expand the skill: it passes one it lacks to the model as bare text. */
-    const listsSkill = (name: string) =>
+    /**
+     * The skills pi can expand, with their files: it passes one it lacks to the model as bare text.
+     * Undefined when pi does not say.
+     */
+    const listedSkills =
       connection.request({ type: "get_commands" }, COMMANDS_TIMEOUT_MS).pipe(
         Effect.map((data) => {
           const commands = piRecordField(data, "commands");
-          return (
-            Array.isArray(commands) &&
-            commands.some((command) => piRecordString(command, "name") === `skill:${name}`)
+          if (!Array.isArray(commands)) return undefined;
+          return new Map(
+            commands.flatMap((command): ReadonlyArray<readonly [string, string | undefined]> => {
+              const name = piRecordString(command, "name");
+              return name?.startsWith("skill:") === true
+                ? [
+                    [
+                      name.slice("skill:".length),
+                      piRecordString(piRecordField(command, "sourceInfo"), "path"),
+                    ],
+                  ]
+                : [];
+            }),
           );
         }),
-        Effect.orElseSucceed(() => false),
+        Effect.orElseSucceed(() => undefined),
       );
+
+    /**
+     * What to write for a prompt with selected skills: pi's own command, which pi expands
+     * (`./skill.ts`), for the one skill that opens it. pi expands no other, and does not tell the
+     * model of a skill that only a user may start, so the text gives their files (#904).
+     */
+    const textFor = ({ text, skill, skills }: PromptInput) =>
+      skills === undefined && skill === undefined
+        ? Effect.succeed(text)
+        : listedSkills.pipe(
+            Effect.map((listed) => {
+              if (skill !== undefined && listed?.has(skill.name) === true) {
+                return skillCommand(skill.name, skill.args);
+              }
+              if (skills === undefined || listed === undefined) return text;
+              const files = new Map<string, string>();
+              for (const [name, file] of listed) if (file !== undefined) files.set(name, file);
+              return skills.write({ files });
+            }),
+          );
 
     /**
      * Hands pi a prompt after the running run (`followUp`, the `queue` mode) or into it
      * (`steer`). The send is recorded just before the request goes onto the RPC queue (#412). A
      * `success:false` reply is a refusal; a timeout or a lost transport leaves the prompt's fate
      * unknown.
-     * Registered before the request: pi can echo a steer before its reply is read. A skill goes as
-     * pi's own command, which pi expands (`./skill.ts`).
+     * Registered before the request: pi can echo a steer before its reply is read.
      */
-    const offer = (
-      { deliveryId, text: readable, skill, handOver }: PromptInput,
-      streamingBehavior: "followUp" | "steer",
-    ) => {
+    const offer = (input: PromptInput, streamingBehavior: "followUp" | "steer") => {
+      const { deliveryId, handOver } = input;
       const ref = SecureRandom.uuidV4Unsafe();
       const queue = streamingBehavior === "steer" ? "steering" : "followUp";
       return Effect.gen(function* () {
-        const text =
-          skill !== undefined && (yield* listsSkill(skill.name))
-            ? skillCommand(skill.name, skill.args)
-            : readable;
+        const text = yield* textFor(input);
         yield* handOver(text);
-        const input = yield* inputs.write({ ref, deliveryId, text, queue });
+        const held = yield* inputs.write({ ref, deliveryId, text, queue });
         const data = yield* connection
           .request({ type: "prompt", message: text, streamingBehavior })
           .pipe(
             Effect.tapError((error) =>
-              error._tag === "PiRpcRefusedError" ? input.refused : Effect.void,
+              error._tag === "PiRpcRefusedError" ? held.refused : Effect.void,
             ),
             Effect.mapError((error) => {
               const operation = streamingBehavior === "steer" ? "steer" : "deliver a prompt";
@@ -308,7 +335,7 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
             }),
           );
         const accepted = disposition(data);
-        yield* input.answered(accepted);
+        yield* held.answered(accepted);
         return { disposition: accepted, ref };
       });
     };

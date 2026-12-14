@@ -24,6 +24,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 import type { PermissionMode } from "../threads/vocabulary.ts";
+import type { SelectedSkill, SkillForm } from "./mentions.ts";
 import type { TurnFailure } from "./turnFailure.ts";
 
 export class DriverError extends Schema.TaggedError<DriverError>()("DriverError", {
@@ -321,6 +322,13 @@ export interface SkillInvocation {
   readonly args: string;
 }
 
+/** The skills a prompt's authors selected, and the whole prompt with them written another way. */
+export interface SkillSelection {
+  /** Each once, in the order the prompt first names them. Never empty. */
+  readonly selected: ReadonlyArray<SelectedSkill>;
+  readonly write: (form: SkillForm) => string;
+}
+
 /**
  * A prompt or steer, and the delivery it carries. A harness that records an id with each prompt
  * (Claude's message `uuid`, Codex's `clientUserMessageId`) is given one derived from the
@@ -336,6 +344,11 @@ export interface PromptInput {
    * before the write, and never sends the other form after it.
    */
   readonly skill?: SkillInvocation;
+  /**
+   * Every skill selected in the prompt, wherever its text names them (#904). A driver whose
+   * harness takes skills beside the text gives it all of them, or else sends `text`: never some.
+   */
+  readonly skills?: SkillSelection;
   /**
    * Records the delivery's send (ADR-0017), with the text the driver writes. The driver runs it,
    * and waits for it, immediately before the write that may put bytes in the process. When it fails, the driver writes nothing
