@@ -23,6 +23,12 @@ import { CallFailed } from "../client/Connection.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
 import { loadSettings, type TuiSettings } from "../config/Config.ts";
+import {
+  savePreference,
+  type SavedPreference,
+  type TuiPreferenceKey,
+  type TuiPreferences,
+} from "../config/editSettings.ts";
 import type { Mention } from "../headless/mentions.ts";
 import { MessageSend } from "../headless/operations.ts";
 import { QuestionAnswer } from "../requests/operations.ts";
@@ -54,6 +60,12 @@ export interface ChatConnection {
 
 export interface ChatSource {
   readonly settings: () => TuiSettings | null;
+  /** Saves one preference in the user's config (`savePreference`). */
+  readonly save?: <K extends TuiPreferenceKey>(
+    key: K,
+    shown: TuiPreferences[K],
+    next: TuiPreferences[K],
+  ) => SavedPreference;
   readonly lifecycle?: ChatLifecycle;
   readonly speaker: "human" | "agent" | "unidentified";
   readonly follow: (
@@ -152,6 +164,7 @@ export const makeChatSource = (options: Options): ChatSource => {
       const settings = loadSettings(options.configDir);
       return "problem" in settings ? null : settings.tui;
     },
+    save: (key, shown, next) => savePreference(options.configDir, key, shown, next),
     speaker: human ? "human" : speaker.kind === "agent" ? "agent" : "unidentified",
     ...(human && options.lifecycle ? { lifecycle: options.lifecycle } : {}),
     ...(human

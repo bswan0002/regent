@@ -70,6 +70,7 @@ describe("Chat's last row while the Thread waits", () => {
   const row = (width: number, now: Partial<Parameters<typeof keyLine>[1]> = {}) =>
     keyLine(width, {
       hints: [],
+      reminders: true,
       newline: false,
       status: [],
       waiting: { reason: "gh pr checks 12", glyph: true },
@@ -108,6 +109,7 @@ describe("Chat's last row while the Thread waits", () => {
   it("is a muted word after the glyph Fleet gives a wait", () => {
     const { line } = keyLine(40, {
       hints: [],
+      reminders: true,
       newline: false,
       status: [],
       waiting: { reason: "", glyph: true },

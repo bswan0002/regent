@@ -10,16 +10,24 @@
  * The first half is a model and its geometry, which draws no frame. `usePalette` holds the state
  * and the input.
  */
-import { Box, type Key } from "ink";
-import { createElement as h, type ReactElement } from "react";
+import type { Key } from "ink";
+import { createElement as h } from "react";
 import { isLive } from "../fleet/scope.ts";
 import { deliberatePress, type PaletteCommand } from "./bindings.ts";
 import { editDraft, emptyDraft, editorView, type Draft, pasteDraft } from "./chatEditor.ts";
 import { oneLine } from "./chatFrame.ts";
+import {
+  contentRowAt,
+  type DialogBox,
+  dialogBox,
+  DialogView,
+  framedLines,
+  type Screen,
+  useDialogState,
+} from "./dialog.ts";
 import type { FleetThread } from "./fleetModel.ts";
 import type { InboxRow, ItemWhat } from "./inboxRows.ts";
-import { useInputState } from "./inputState.ts";
-import { cells, clipLine, fitLine, type Line, seg, TextLine } from "./line.ts";
+import { cells, fitLine, type Line, seg } from "./line.ts";
 import type { Motion, MouseHandlers } from "./mouse.ts";
 import { STATE_GLYPHS, STATE_ROLES } from "./rows.ts";
 
@@ -184,6 +192,7 @@ const paletteSections = (model: PaletteModel, state: PaletteState): ReadonlyArra
         .sort((a, b) => a.tier - b.tier || recentAt(a.thread.id) - recentAt(b.thread.id));
   const commands = model.commands
     .flatMap((command) => {
+      if (command.searchOnly && text === "") return [];
       const tier = rank(text, [command.title, ...command.aliases], []);
       return tier === null ? [] : [{ command, tier }];
     })
@@ -268,16 +277,16 @@ const merged = (model: PaletteModel, state: PaletteState) => {
 };
 
 /** A line of the dialog: what it says, and the row or the control a click on it is for. */
-interface DialogLine {
+interface PaletteLine {
   readonly line: Line;
   readonly row?: PaletteRow;
 }
 
 interface Dialog {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly lines: ReadonlyArray<DialogLine>;
+  readonly box: DialogBox;
+  readonly lines: ReadonlyArray<Line>;
+  /** The row each line of content lists. */
+  readonly rows: ReadonlyArray<PaletteRow | undefined>;
   /** The scope's hint, by 0-based screen cells, or null when it is not shown. */
   readonly scope: { readonly row: number; readonly start: number; readonly end: number } | null;
 }
@@ -328,22 +337,17 @@ const rowLine = (row: PaletteRow, width: number, showProject: boolean): Line => 
 const paletteDialog = (
   model: PaletteModel,
   state: PaletteState,
-  screen: { readonly columns: number; readonly rows: number },
+  screen: Screen,
   hovered: string | null = null,
 ): Dialog => {
-  const width = screen.columns < 24 ? screen.columns : Math.min(64, screen.columns - 2);
-  const height = screen.rows <= 12 ? screen.rows : Math.min(screen.rows - 4, 24);
-  const top = Math.floor((screen.rows - height) / 2);
-  const left = Math.floor((screen.columns - width) / 2);
-  const bordered = height >= 5 && width >= 12;
+  const box = dialogBox(screen);
+  const { height, inner } = box;
   const footed = height >= 7;
   const spaced = height >= 12;
-  const pad = bordered ? 2 : 0;
-  const inner = Math.max(1, width - 2 * pad);
   const everywhere = state.everyProject || model.home === null;
 
-  const listed: DialogLine[] = [];
-  const row = (each: PaletteRow): DialogLine => {
+  const listed: PaletteLine[] = [];
+  const row = (each: PaletteRow): PaletteLine => {
     const tint =
       each.id === state.selected
         ? ("selection" as const)
@@ -364,7 +368,7 @@ const paletteDialog = (
   }
   if (!listed.length) listed.push({ line: [seg("No matches", "muted")] });
 
-  const room = Math.max(1, height - 1 - (bordered ? 2 : 0) - (footed ? 1 : 0) - (spaced ? 2 : 0));
+  const room = Math.max(1, box.room - 1 - (footed ? 1 : 0) - (spaced ? 2 : 0));
   const count = listed.filter((line) => line.row).length;
   const place = listed.findIndex((line) => line.row?.id === state.selected);
   const centre = place >= 0 ? place : Math.min(state.at, count);
@@ -412,59 +416,36 @@ const paletteDialog = (
   }
   const footer: Line = state.notice ? [seg(state.notice, "warn")] : foot.flat();
 
-  const content: DialogLine[] = [
+  const content: PaletteLine[] = [
     { line: query },
     ...(spaced ? [{ line: [] }] : []),
     ...list,
     ...(spaced ? [{ line: [] }] : []),
     ...(footed ? [{ line: footer }] : []),
   ];
-  const scopeRow = top + (bordered ? 1 : 0) + content.length - 1;
-  const title = everywhere ? "All projects" : oneLine(model.home ?? "");
-  const head = clipLine([seg(` ${title} `, "muted")], Math.max(0, width - 4));
-  const lines: DialogLine[] = bordered
-    ? [
-        {
-          line: [
-            seg("╭─", "muted"),
-            ...head,
-            seg(`${"─".repeat(width - 3 - cells(head))}╮`, "muted"),
-          ],
-        },
-        ...content.map((each) => ({
-          ...each,
-          line: [seg("│ ", "muted"), ...fitLine(each.line, inner), seg(" │", "muted")],
-        })),
-        { line: [seg(`╰${"─".repeat(width - 2)}╯`, "muted")] },
-      ]
-    : content.map((each) => ({ ...each, line: fitLine(each.line, inner) }));
+  const inset = box.bordered ? 1 : 0;
+  const from = box.left + 2 * inset;
   return {
-    left,
-    top,
-    width,
-    lines: lines.slice(0, height),
+    box,
+    lines: framedLines(
+      box,
+      everywhere ? "All projects" : oneLine(model.home ?? ""),
+      content.map(({ line }) => line),
+    ),
+    rows: content.map((each) => each.row),
     scope:
       scope && footed && !state.notice
-        ? { row: scopeRow, start: left + pad + scope.start, end: left + pad + scope.end }
+        ? {
+            row: box.top + inset + content.length - 1,
+            start: from + scope.start,
+            end: from + scope.end,
+          }
         : null,
   };
 };
 
-const PaletteView = ({ dialog }: { readonly dialog: Dialog }): ReactElement =>
-  h(
-    Box,
-    {
-      position: "absolute",
-      top: dialog.top,
-      left: dialog.left,
-      width: dialog.width,
-      flexDirection: "column",
-    },
-    ...dialog.lines.map(({ line }, at) => h(TextLine, { key: at, line, width: dialog.width })),
-  );
-
 interface PaletteOptions {
-  readonly screen: { readonly columns: number; readonly rows: number };
+  readonly screen: Screen;
   /** What to list, read again for every event so that a command that no longer applies is gone. */
   readonly read: () => PaletteModel;
   /** Opens the Thread, or says why it could not. The palette closes first only on success. */
@@ -476,15 +457,10 @@ interface PaletteOptions {
 }
 
 export const usePalette = ({ screen, read, open, run, dismissed }: PaletteOptions) => {
-  const [shown, set, latest] = useInputState<PaletteState | null>(null);
-  const [hovered, setHovered] = useInputState<string | null>(null);
-  // Counts openings and closings, as both in one read leave `shown` as it was.
-  const [turns, setTurns, latestTurns] = useInputState(0);
-  const turn = (to: PaletteState | null) => {
-    setHovered(null);
-    setTurns(latestTurns.current + 1);
-    set(to);
-  };
+  const { shown, set, latest, hovered, setHovered, turn, isOpen, turned } = useDialogState<
+    PaletteState,
+    string
+  >();
   const close = () => turn(null);
   const dismiss = () => {
     close();
@@ -558,15 +534,13 @@ export const usePalette = ({ screen, read, open, run, dismissed }: PaletteOption
   };
 
   const dialog = shown && paletteDialog(read(), shown, screen, hovered);
-  const hit = ({ column, row }: Motion) => {
-    if (!dialog) return undefined;
-    const x = column - 1;
-    const y = row - 1;
-    if (x < dialog.left || x >= dialog.left + dialog.width) return undefined;
-    if (y < dialog.top || y >= dialog.top + dialog.lines.length) return undefined;
+  const hit = (at: Motion) => {
+    const row = dialog ? contentRowAt(dialog.box, at) : undefined;
+    if (!dialog || row === undefined) return undefined;
     const { scope } = dialog;
-    if (scope && y === scope.row && x >= scope.start && x < scope.end) return "scope";
-    return dialog.lines[y - dialog.top]?.row?.id ?? null;
+    const x = at.column - 1;
+    if (scope && at.row - 1 === scope.row && x >= scope.start && x < scope.end) return "scope";
+    return dialog.rows[row]?.id ?? null;
   };
   const mouse: MouseHandlers = {
     viewport: screen,
@@ -588,10 +562,8 @@ export const usePalette = ({ screen, read, open, run, dismissed }: PaletteOption
   return {
     /** Whether the frame on the screen shows it. */
     shown: shown !== null,
-    /** Whether it is open, as the latest key left it. */
-    isOpen: () => latest.current !== null,
-    /** Whether it opened or closed since that frame, so later input was typed at what is gone. */
-    turned: () => latestTurns.current !== turns,
+    isOpen,
+    turned,
     /** Opens it on the current project, or as it was when a command led away from it. */
     show: (from: PaletteState | null = null) => {
       const model = read();
@@ -605,6 +577,6 @@ export const usePalette = ({ screen, read, open, run, dismissed }: PaletteOption
     onInput,
     onPaste: type,
     mouse,
-    view: dialog && h(PaletteView, { key: "palette", dialog }),
+    view: dialog && h(DialogView, { key: "palette", box: dialog.box, lines: dialog.lines }),
   };
 };

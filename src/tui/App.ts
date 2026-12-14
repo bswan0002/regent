@@ -40,6 +40,7 @@ import { chatField, chatFits, firstTarget, type Visit } from "./chatTarget.ts";
 import { pasteDraft } from "./chatEditor.ts";
 import { useInputState } from "./inputState.ts";
 import type { FleetEvent } from "../fleet/fleetStream.ts";
+import { DEFAULT_SETTINGS } from "../config/Config.ts";
 import { isLive, projectWhere, scopeFleet } from "../fleet/scope.ts";
 import {
   applyFleetEvent,
@@ -104,6 +105,7 @@ import {
 } from "./menu.ts";
 import { currentViewport, type MouseHandlers, useMouse } from "./mouse.ts";
 import { type PaletteModel, type PaletteState, usePalette } from "./palette.ts";
+import { useSettings } from "./settings.ts";
 import { useProgramStatus } from "./programStatus.ts";
 import type { GlyphStyle } from "./pullRequestBadge.ts";
 import type { PendingWait } from "../waits/operations.ts";
@@ -288,7 +290,18 @@ export const App = ({
   const theme = useContext(ThemeContext);
   const dimmed = useMemo(() => dimmedTheme(theme), [theme]);
   const guardEscapeUntil = useRef(0);
-  const [openHint, setOpenHint] = useState(() => chat && (chat.settings()?.open ?? "chat"));
+  // The preferences last saved or read, which a config that became invalid does not change.
+  const [preferences, setPreferences, preferencesNow] = useInputState(
+    useState(() => chat?.settings() ?? DEFAULT_SETTINGS.tui)[0],
+  );
+  // With an invalid config, Enter opens Chat whatever it did before.
+  const [configured, setConfigured] = useState(true);
+  const readSettings = () => {
+    const settings = chat?.settings() ?? null;
+    if (settings) setPreferences(settings);
+    setConfigured(settings !== null);
+    return settings;
+  };
   const chatError = useCallback((message: string) => setStatus(err(message)), []);
   const [drafts] = useState(() => makeDrafts(chatError));
   const [lost, setLost] = useState<Lost | null>(null);
@@ -296,8 +309,8 @@ export const App = ({
   const [clock, setClock] = useState(now);
   const [opening, setOpening] = useState<Opening | null>(null);
   const [help, setHelp, helpNow] = useInputState(false);
-  // The palette the keys were opened from, which closing them goes back to.
-  const behindHelp = useRef<PaletteState | null>(null);
+  // The palette the keys or Settings were opened from, which closing them goes back to.
+  const behind = useRef<PaletteState | null>(null);
   const [menu, setMenuState] = useState<Menu | null>(null);
   // The menu as the latest key left it: keys typed faster than a render each see the last.
   const menuNow = useRef(menu);
@@ -649,9 +662,9 @@ export const App = ({
       return null;
     };
     if (!chat) return via !== "click" || !origin ? native() : null;
-    const settings = chat.settings();
-    setOpenHint(settings?.open ?? "chat");
-    const action = via === "chat" ? "chat" : (settings?.[via] ?? "chat");
+    const settings = readSettings();
+    const { open: entered = "chat", click = entered } = settings ?? {};
+    const action = via === "chat" ? "chat" : via === "click" ? click : entered;
     if (action === "select") return null;
     if (lost) return "The Daemon is disconnected.";
     if (action === "attach") return native();
@@ -703,8 +716,11 @@ export const App = ({
       if (selectable.some((row) => row.thread.id === id)) return choose(id);
     }
   };
-  const closeChat = () => {
+  const guardEscape = () => {
     guardEscapeUntil.current = now() + ESCAPE_GUARD_MS;
+  };
+  const closeChat = () => {
+    guardEscape();
     const left = visitNow.current;
     const origin = left?.origin;
     if (origin && !items.some((row) => row.key === origin.key)) {
@@ -723,21 +739,30 @@ export const App = ({
     setHelp(true);
     setHelpOffset(0);
   };
-  /** Closes the keys, and goes back to the search they were found with. */
+  /** Goes back to the search that a dialog was found with, if it was. */
+  const backToSearch = () => {
+    const from = behind.current;
+    behind.current = null;
+    if (from) palette.show(from);
+    return from !== null;
+  };
   const closeHelp = () => {
     setHelp(false);
-    const from = behindHelp.current;
-    behindHelp.current = null;
-    if (from) palette.show(from);
+    backToSearch();
   };
   /** Opens the palette over any screen, but never over a choice that waits to be confirmed. */
   const togglePalette = () => {
     if (palette.isOpen()) return palette.dismiss();
+    if (settings.isOpen()) {
+      settings.close();
+      if (!backToSearch()) palette.show();
+      return;
+    }
     if (archivingNow.current !== null) return;
     if (visit && visitNow.current === visit && controls.current?.confirming()) return;
     setMenu(null);
     setHover(null);
-    if (helpNow.current && behindHelp.current) return closeHelp();
+    if (helpNow.current && behind.current) return closeHelp();
     setHelp(false);
     palette.show();
   };
@@ -788,6 +813,7 @@ export const App = ({
     native: open,
     toggleHelp: () => (helpNow.current ? closeHelp() : showHelp()),
     togglePalette,
+    openSettings: (key) => settings.show(key),
     get conversation() {
       return (visitNow.current && controls.current?.actions) || null;
     },
@@ -960,6 +986,7 @@ export const App = ({
       return;
     }
     if (palette.isOpen()) return palette.onInput(input, key);
+    if (settings.isOpen()) return settings.onInput(input, key);
     const next = visitNow.current;
     if (next && next !== visit) {
       if (key.escape) return closeChat();
@@ -967,8 +994,8 @@ export const App = ({
       else if (!key.ctrl && !key.meta) openingText(input);
       return;
     }
-    // Typed at the palette, before the frame without it.
-    if (palette.turned()) return;
+    // Typed at a dialog, before the frame without it.
+    if (turned()) return;
     if (visit) {
       setStatus(afterKey);
       return controls.current?.onInput(input, key);
@@ -1018,8 +1045,9 @@ export const App = ({
   // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
   usePaste((pasted) => {
     if (palette.isOpen()) return palette.onPaste(pasted);
+    if (settings.isOpen()) return;
     if (visitNow.current && visitNow.current !== visit) return openingText(pasted);
-    if (palette.turned()) return;
+    if (turned()) return;
     if (visit) return controls.current?.onPaste(pasted);
     const open = helpNow.current ? null : composingNow.current;
     if (open !== null) setComposing({ ...open, text: withTyped(open.text, pasted) });
@@ -1081,7 +1109,9 @@ export const App = ({
         ? strip.slice(1)
         : null;
   const basic: BindingContext = {
-    ...(openHint ? { open: openHint } : {}),
+    ...(chat ? { open: configured ? preferences.open : "chat" } : {}),
+    settings: chat?.save !== undefined,
+    hints: preferences.hints,
     everyProject,
     needsYou: shown.threads.some(needsYou),
     lost: lost !== null,
@@ -1127,12 +1157,29 @@ export const App = ({
     },
     run: (command, from) => {
       command.run(actions);
-      if (helpNow.current) behindHelp.current = from;
+      if (helpNow.current || settings.isOpen()) behind.current = from;
+    },
+    dismissed: guardEscape,
+  });
+  const settings = useSettings({
+    screen: { columns, rows: screenRows },
+    read: () => preferencesNow.current,
+    refresh: () =>
+      readSettings() ? null : "config.toml is not valid, so nothing can be saved until you fix it.",
+    save: (key, shown, next) => {
+      if (!chat?.save) return null;
+      const { problem, settings } = chat.save(key, shown, next);
+      if (settings) setPreferences(settings);
+      setConfigured(settings !== null);
+      return problem;
     },
     dismissed: () => {
-      guardEscapeUntil.current = now() + ESCAPE_GUARD_MS;
+      if (!backToSearch()) guardEscape();
     },
   });
+  /** A dialog on the screen covers the view under it. */
+  const covered = palette.shown || settings.shown;
+  const turned = () => palette.turned() || settings.turned();
   // The selected item's own keys, which its pane lists after it, the composer open or not.
   const itemKeys = (options: BindingContext): Line =>
     hintsFor("inbox", chosen, options)
@@ -1182,7 +1229,7 @@ export const App = ({
   const viewed =
     legible &&
     !help &&
-    !palette.shown &&
+    !covered &&
     connected &&
     currentItem?.key === inboxSelected &&
     currentItem.key !== landedOn
@@ -1233,7 +1280,7 @@ export const App = ({
       return view === null ? null : { kind: "tab", view };
     }
     if (screenRow === screenRows) {
-      const { start, end } = paletteHintAt(hints, columns);
+      const { start, end } = paletteHintAt(hints, columns, preferences.hints);
       return column > start && column <= end ? { kind: "palette" } : null;
     }
     if (column > listWidth || helpNow.current || composingNow.current !== null) return null;
@@ -1374,8 +1421,9 @@ export const App = ({
   // the interval between the first frame and React’s passive effects.
   useMouse(() => {
     if (palette.isOpen()) return palette.mouse;
-    // A click that closed the palette does nothing more, before the frame without it.
-    if (palette.turned()) return null;
+    if (settings.isOpen()) return settings.mouse;
+    // A click that closed a dialog does nothing more, before the frame without it.
+    if (turned()) return null;
     if (!visit) return visitNow.current ? null : fleetMouse;
     return visitNow.current && visitNow.current !== visit
       ? null
@@ -1383,13 +1431,14 @@ export const App = ({
   });
 
   useProgramStatus(fleet.loaded ? attentionCount : undefined);
-  /** The view under the palette: the theme dims it, and it stays mounted. */
+  /** The view under a dialog: the theme dims it, and it stays mounted. */
   const framed = (under: ReactElement) =>
     h(
       Box,
       { width: columns, height: screenRows, overflow: "hidden" },
-      h(ThemeContext, { key: "under", value: palette.shown ? dimmed : theme }, under),
+      h(ThemeContext, { key: "under", value: covered ? dimmed : theme }, under),
       palette.view,
+      settings.view,
     );
   if (visit && chat)
     return framed(
@@ -1415,7 +1464,8 @@ export const App = ({
           return binding !== undefined;
         },
         openPalette: togglePalette,
-        covered: palette.shown,
+        covered,
+        reminders: preferences.hints,
         keys: help,
         keysNow: () => helpNow.current,
         status,
@@ -1522,7 +1572,12 @@ export const App = ({
               split: paneSplit,
             }),
         h(Rule, { width: columns, split: shownComposing === null ? paneSplit : null }),
-        h(Footer, { hints, columns, hovered: hovered?.kind === "palette" }),
+        h(Footer, {
+          hints,
+          columns,
+          reminders: preferences.hints,
+          hovered: hovered?.kind === "palette",
+        }),
       ),
       boxes === null
         ? null

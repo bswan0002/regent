@@ -1642,7 +1642,7 @@ describe("built-in Chat", () => {
         yield* tui.renders("the smallest confirmation", () => tui.lines().length === 7);
         expect(tui.text()).toContain("make test");
         expect(directories()).toEqual(["In  /other/project"]);
-        expect(tui.text()).toContain("PgUp review");
+        expect(tui.lines().at(-1)).toMatch(/↵ confirm {2}PgUp +ctrl\+p$/);
         yield* tui.press("\u001B[5~");
         yield* tui.renders("the tool above its command", () =>
           tui.text().includes("┌ Approval · command"),
@@ -3319,7 +3319,7 @@ describe("built-in Chat", () => {
         }
         const source = chatFrom(world);
         const tui = yield* renderTui(world, {
-          chat: { ...source, settings: () => ({ open: "chat", click: "select" }) },
+          chat: { ...source, settings: () => ({ open: "chat", click: "select", hints: true }) },
           columns: 48,
         });
         yield* tui.renders("the second Thread", () => !!tui.row("other"));

@@ -9,38 +9,43 @@ import { makeChatLifecycle } from "../src/tui/chatLifecycle.ts";
 import { tempStateDir } from "./harness.ts";
 
 describe("the user's [tui] settings", () => {
-  it.effect("defaults to Chat, follows open on click, and resolves the commands like layouts", () =>
-    Effect.gen(function* () {
-      const dir = yield* tempStateDir;
-      expect(loadSettings(dir)).toMatchObject({ tui: { open: "chat", click: "chat" } });
-      const settings = (lines: string) => {
-        NodeFS.writeFileSync(NodePath.join(dir, "config.toml"), `[tui]\n${lines}`);
-        return loadSettings(dir);
-      };
-      expect(settings('open = "attach"')).toMatchObject({
-        tui: { open: "attach", click: "attach" },
-      });
-      expect(
-        settings(
-          'open = "attach"\nclick = "select"\nchat_enter = "on entry"\nchat_leave = ["./restore", "--back"]',
-        ),
-      ).toMatchObject({
-        tui: {
-          open: "attach",
-          click: "select",
-          chatEnter: [NodePath.join(dir, "on entry")],
-          chatLeave: [NodePath.join(dir, "restore"), "--back"],
-        },
-      });
-      expect(settings('click = "attach"\nchat_enter = ["on-path", "one argument"]')).toMatchObject({
-        tui: { open: "chat", click: "attach", chatEnter: ["on-path", "one argument"] },
-      });
-      expect(settings('open = "select"')).toMatchObject({ key: "tui.open" });
-      expect(settings('open = "peek"')).toMatchObject({ key: "tui.open" });
-      expect(settings('click = "typo"')).toMatchObject({ key: "tui.click" });
-      expect(settings("chat_enter = []")).toMatchObject({ key: "tui.chat_enter.0" });
-      expect(settings('chat_exit = "x"')).toMatchObject({ key: "tui.chat_exit" });
-    }).pipe(Effect.scoped),
+  it.effect(
+    "defaults to Chat, leaves click unset to follow open, and resolves the commands like layouts",
+    () =>
+      Effect.gen(function* () {
+        const dir = yield* tempStateDir;
+        expect(loadSettings(dir)).toMatchObject({ tui: { open: "chat", hints: true } });
+        const settings = (lines: string) => {
+          NodeFS.writeFileSync(NodePath.join(dir, "config.toml"), `[tui]\n${lines}`);
+          return loadSettings(dir);
+        };
+        expect(settings('open = "attach"')).toMatchObject({ tui: { open: "attach" } });
+        expect(settings('open = "attach"')).not.toHaveProperty("tui.click");
+        expect(settings("hints = false")).toMatchObject({ tui: { hints: false } });
+        expect(settings('hints = "off"')).toMatchObject({ key: "tui.hints" });
+        expect(
+          settings(
+            'open = "attach"\nclick = "select"\nchat_enter = "on entry"\nchat_leave = ["./restore", "--back"]',
+          ),
+        ).toMatchObject({
+          tui: {
+            open: "attach",
+            click: "select",
+            chatEnter: [NodePath.join(dir, "on entry")],
+            chatLeave: [NodePath.join(dir, "restore"), "--back"],
+          },
+        });
+        expect(
+          settings('click = "attach"\nchat_enter = ["on-path", "one argument"]'),
+        ).toMatchObject({
+          tui: { open: "chat", click: "attach", chatEnter: ["on-path", "one argument"] },
+        });
+        expect(settings('open = "select"')).toMatchObject({ key: "tui.open" });
+        expect(settings('open = "peek"')).toMatchObject({ key: "tui.open" });
+        expect(settings('click = "typo"')).toMatchObject({ key: "tui.click" });
+        expect(settings("chat_enter = []")).toMatchObject({ key: "tui.chat_enter.0" });
+        expect(settings('chat_exit = "x"')).toMatchObject({ key: "tui.chat_exit" });
+      }).pipe(Effect.scoped),
   );
 
   it.effect("reads any part of a palette beside the Chat commands, and names a bad colour", () =>

@@ -41,7 +41,7 @@ Every Thread stays in the tree until you archive it, even after it replies. A co
 
 The selected row explains itself. In a wide pane, a column on the right shows the selected Thread's state, role, harness, and model, and whether it's attached and its branch. Below those, it shows only what is present: each pull request, with its repo, state, and whole URL; the Request it serves, who sent it (`you` for you), and when; each attention item, with how to resolve it; and each pending wait, with what it runs, how long it has run, and its timeout (`Waits`). In a narrower pane, a strip under the tree shows the state, role, harness, and branch, then the first item that needs you, or else the Request, if it has one. In a pane too short or too narrow for both, the tree keeps the room and the detail goes. Moving the selection leaves Messages unread. Chat marks the Messages you see read. Press `a` to see them again. A reply with `r` or `x` also marks the selected Message read. `regent inbox` reads the Messages it lists. Opening a Thread's native TUI reads every Message it sent you.
 
-The footer shows the keys for the selected row, `R`, which refreshes the pull requests of every workspace in view, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, `R` first. `ctrl+p commands` always stays at the bottom right, and [finds a Thread or runs a command](#_3-find-a-thread-or-run-a-command). While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
+The footer shows the keys for the selected row, `R`, which refreshes the pull requests of every workspace in view, and `i inbox 1` while attention items are open in the projects shown. While a Thread needs you, it offers `n`, which selects that Thread, unfolding what hides it. In a narrower pane it shortens labels, then drops the hints you need least, `R` first. `ctrl+p commands` stays at the bottom right, unless you [turn hints off](#change-a-setting), and [finds a Thread or runs a command](#_3-find-a-thread-or-run-a-command). While any items are open, the TUI tells Rex it needs you, so its tab, Rex's Activity sidebar, and Rex's notifications show it while the tree is out of sight.
 
 Until the tree arrives, the TUI says `◌ Connecting to the Daemon…`. A project with no Threads yet says how to start one with `regent create`.
 
@@ -106,11 +106,23 @@ Enter or a click opens the Thread as [Enter does in the tree](../reference/confi
 
 If another Thread starts waiting for you while the list is open, nothing moves. Choose `↓ Show 1 new result` to add it.
 
+### Change a setting
+
+Press Ctrl+P and choose Settings, or search for a setting by its name.
+
+| Setting        | What it does                                                        |
+| -------------- | ------------------------------------------------------------------- |
+| Enter opens    | Chat, or Attach for the native TUI                                  |
+| Click          | Follow Enter, Chat, Attach, or Select to move the selection only    |
+| Shortcut hints | Whether screens remind you of keys. Approvals and dialogs always do |
+
+Enter or → takes the next value, and ← the one before. Each change applies at once and is saved in [`config.toml`](../reference/config.md#tui). If it can't be saved, Settings says why and keeps the saved value. Esc or Ctrl+P goes back to your search.
+
 ## 4. Open a Thread
 
 ### Chat
 
-Click a Thread or press Enter. You can do the same on an Inbox item that names a Thread. Chat fills this pane. Esc returns to your place. If the key list is open, Esc closes it first. If the item has gone, the selection moves to a nearby one. [Configure Enter and clicks](../reference/config.md#tui) separately, or press `C` for chat regardless of your settings.
+Click a Thread or press Enter. You can do the same on an Inbox item that names a Thread. Chat fills this pane. Esc returns to your place. If the key list is open, Esc closes it first. If the item has gone, the selection moves to a nearby one. [Set Enter and clicks](#change-a-setting) separately, or press `C` for chat regardless of your settings.
 
 You'll see recent [Messages](../reference/glossary.md#message) and replies, plus what the current harness session has saved. Reading leaves the Thread in its current mode. A running agent can stream text and tool updates. With a separate native TUI, new text may appear only after the harness saves it. Chat flags missing or shortened history. Older sessions show Regent history only.
 

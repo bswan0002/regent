@@ -67,7 +67,7 @@ const open = (
     const visits: Array<string> = [];
     const sent: Array<{ readonly thread: string; readonly body: unknown }> = [];
     const chat: ChatSource = {
-      settings: () => ({ open: "chat", click: "chat", ...options.settings }),
+      settings: () => ({ open: "chat", hints: true, ...options.settings }),
       speaker: "human",
       read: () => Promise.resolve(),
       lifecycle: {
