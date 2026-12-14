@@ -40,8 +40,8 @@ export interface PaletteModel {
 export interface PaletteState {
   readonly query: Draft;
   readonly everyProject: boolean;
-  /** The Threads under Waiting for you, in the order they were in when the list was made. */
-  readonly waiting: ReadonlyArray<string>;
+  /** What Waiting for you listed when the list was made, in the order it had then. */
+  readonly waiting: ReadonlyArray<InboxRow>;
   /** Those that joined it since, which stay marked until the palette closes. */
   readonly fresh: ReadonlySet<string>;
   /** The selected row's id. It stays when that row goes, so no other takes its place. */
@@ -118,16 +118,26 @@ const reasonOf = (model: PaletteModel, id: string) => {
 
 type Search = Pick<PaletteState, "query" | "everyProject">;
 
-/** The Threads that wait and match, most urgent first: the order their first items are in. */
+/** The items of the Threads that wait and match, most urgent first. */
 const waitingNow = (model: PaletteModel, { query, everyProject }: Search) => {
   const { commands, text } = parsed(query.text);
   if (commands) return [];
   const byId = new Map(model.threads.map((thread) => [thread.id, thread]));
-  const ids = new Set(model.items.flatMap((row) => (row.item && row.threadId) || []));
-  return [...ids].filter((id) => {
-    const thread = byId.get(id);
+  return model.items.filter(({ item, threadId }) => {
+    const thread = item && threadId ? byId.get(threadId) : undefined;
     return thread && inScope(thread, model, everyProject) && rankThread(text, thread) !== null;
   });
+};
+
+const threadsOf = (items: ReadonlyArray<InboxRow>) => [
+  ...new Set(items.flatMap(({ threadId }) => threadId ?? [])),
+];
+
+/** The Threads listed as waiting that still wait for what they did, in their first order. */
+const stillWaiting = (model: PaletteModel, { waiting }: PaletteState) => {
+  const unresolved = new Set(model.items.flatMap(({ item, key }) => (item ? [key] : [])));
+  const held = new Set(threadsOf(waiting.filter(({ key }) => unresolved.has(key))));
+  return threadsOf(waiting).filter((id) => held.has(id));
 };
 
 /** What the palette lists now. */
@@ -141,12 +151,12 @@ const paletteSections = (model: PaletteModel, state: PaletteState): ReadonlyArra
     reason: reasonOf(model, thread.id),
     fresh: state.fresh.has(thread.id),
   });
-  const listed = new Set(state.waiting);
-  const held = state.waiting.flatMap((id) => {
+  const listed = new Set(stillWaiting(model, state));
+  const held = [...listed].flatMap((id) => {
     const thread = byId.get(id);
     return thread && isLive(thread) ? [thread] : [];
   });
-  const count = waitingNow(model, state).filter((id) => !listed.has(id)).length;
+  const count = threadsOf(waitingNow(model, state)).filter((id) => !listed.has(id)).length;
   const waiting: Section = {
     title: "Waiting for you",
     rows: [
@@ -251,7 +261,8 @@ const moved = (model: PaletteModel, state: PaletteState, by: number) => {
 /** Lets the arrivals in, in the usual order, with the first of them selected. */
 const merged = (model: PaletteModel, state: PaletteState) => {
   const waiting = waitingNow(model, state);
-  const arrived = waiting.filter((id) => !state.waiting.includes(id));
+  const listed = stillWaiting(model, state);
+  const arrived = threadsOf(waiting).filter((id) => !listed.includes(id));
   const next = { ...state, waiting, fresh: new Set([...state.fresh, ...arrived]) };
   return select(model, next, `thread:${arrived[0]}`);
 };
@@ -467,10 +478,14 @@ interface PaletteOptions {
 export const usePalette = ({ screen, read, open, run, dismissed }: PaletteOptions) => {
   const [shown, set, latest] = useInputState<PaletteState | null>(null);
   const [hovered, setHovered] = useInputState<string | null>(null);
-  const close = () => {
+  // Counts openings and closings, as both in one read leave `shown` as it was.
+  const [turns, setTurns, latestTurns] = useInputState(0);
+  const turn = (to: PaletteState | null) => {
     setHovered(null);
-    set(null);
+    setTurns(latestTurns.current + 1);
+    set(to);
   };
+  const close = () => turn(null);
   const dismiss = () => {
     close();
     dismissed();
@@ -575,10 +590,12 @@ export const usePalette = ({ screen, read, open, run, dismissed }: PaletteOption
     shown: shown !== null,
     /** Whether it is open, as the latest key left it. */
     isOpen: () => latest.current !== null,
+    /** Whether it opened or closed since that frame, so later input was typed at what is gone. */
+    turned: () => latestTurns.current !== turns,
     /** Opens it on the current project, or as it was when a command led away from it. */
     show: (from: PaletteState | null = null) => {
       const model = read();
-      set(
+      turn(
         from
           ? search(model, from, from.selected)
           : search(model, { query: emptyDraft, everyProject: false }),

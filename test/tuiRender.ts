@@ -83,6 +83,8 @@ export interface RenderOptions {
   readonly all?: boolean;
   /** The TUI's own project: `regent` unless set. */
   readonly home?: string | null;
+  /** Attaches succeed. Otherwise they fail with `failure`. */
+  readonly attaches?: boolean;
   /** What an attach resolves with: a failure that says this. */
   readonly failure?: string;
   readonly inbox?: InboxSource;
@@ -104,6 +106,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
     };
     const attached: Array<string> = [];
     const archived: Array<string> = [];
+    const cancelled: Array<string> = [];
     const app = yield* Effect.acquireRelease(
       Effect.sync(() =>
         render(
@@ -115,14 +118,19 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
               ...(options.chat ? { chat: options.chat } : {}),
               attach: (thread, layout) => {
                 attached.push(layout === undefined ? thread.name : `${thread.name} in ${layout}`);
-                return Promise.resolve(err(options.failure ?? "unused"));
+                return Promise.resolve(
+                  options.attaches ? ok("Opened.") : err(options.failure ?? "unused"),
+                );
               },
               archive: (thread) => {
                 archived.push(thread.name);
                 return Promise.resolve(ok(`Archived ${thread.name}.`));
               },
               layouts: () => ["tab", "float"],
-              cancelWait: () => Promise.resolve(err("unused")),
+              cancelWait: (_thread, wait) => {
+                cancelled.push(wait.id);
+                return Promise.resolve(ok("Cancelled."));
+              },
               refreshPullRequests: () => Promise.resolve(err("unused")),
               inbox: options.inbox ?? NO_INBOX,
               homeDir: HOME_DIR,
@@ -171,6 +179,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
       flushes,
       attached,
       archived,
+      cancelled,
       lines,
       frames,
       /** The text of each copy to the terminal's clipboard. */

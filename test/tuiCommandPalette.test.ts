@@ -65,15 +65,11 @@ const open = (
 ) =>
   Effect.gen(function* () {
     const visits: Array<string> = [];
-    const read: Array<string> = [];
     const sent: Array<{ readonly thread: string; readonly body: unknown }> = [];
     const chat: ChatSource = {
       settings: () => ({ open: "chat", click: "chat", ...options.settings }),
       speaker: "human",
-      read: (ids) => {
-        read.push(...ids);
-        return Promise.resolve();
-      },
+      read: () => Promise.resolve(),
       lifecycle: {
         enter: (_settings, { name }) => {
           visits.push(`enter ${name}`);
@@ -121,7 +117,6 @@ const open = (
       ...tui,
       text,
       visits,
-      read,
       sent,
       isOpen,
       listed,
@@ -283,6 +278,7 @@ describe("the command palette", () => {
       yield* tui.palette;
       expect(tui.text()).not.toContain("tab ");
       expect(tui.text()).toContain("All projects");
+      expect(tui.text()).not.toContain("in Fleet");
       yield* tui.type("style");
       expect(tui.rawRow("◐ style-pass")).toContain("pi-package");
       yield* tui.press(ESC);
@@ -415,7 +411,70 @@ describe("results while the palette is open", () => {
   );
 });
 
+describe("results that end while the palette is open", () => {
+  const waits = (...ids: ReadonlyArray<string>) => ({
+    ...thread("alpha", { state: "waiting" }),
+    waits: ids.map((id) => ({ id, command: ["true"], startedAt: NOW, timeoutMs: 1000 })),
+  });
+
+  it.effect("cancels no other wait than the one the command was listed for", () =>
+    Effect.gen(function* () {
+      const tui = yield* open({
+        fleet: { loaded: true, threads: [waits("wait-a", "wait-b") as never], attention: [] },
+      });
+      yield* tui.palette;
+      yield* tui.type("cancel");
+      yield* tui.update({ threads: [waits("wait-b") as never] });
+      const chosen = () => tui.rawRow("Cancel oldest").includes(SELECTION);
+      yield* tui.renders("another wait in its place", () => !chosen());
+      yield* tui.press(KEYS.enter);
+      yield* tui.shows("That result is gone.");
+      expect(tui.cancelled).toEqual([]);
+      yield* tui.press(KEYS.down);
+      yield* tui.renders("the next wait", chosen);
+      yield* tui.press(KEYS.enter);
+      yield* tui.renders("the cancel", () => tui.cancelled.length === 1);
+      expect(tui.cancelled).toEqual(["wait-b"]);
+    }),
+  );
+
+  it.effect("drops a Thread whose last Question closed, and announces its next one", () =>
+    Effect.gen(function* () {
+      const { inbox, fleet } = asking();
+      const tui = yield* open({ inbox, fleet });
+      yield* tui.palette;
+      yield* tui.shows("○ alpha  asks you");
+      yield* tui.update({ attention: [] });
+      yield* tui.renders("no waiting Thread", () => !tui.text().includes("Waiting for you"));
+      yield* tui.press(KEYS.enter);
+      yield* tui.shows("That result is gone.");
+      expect(tui.visits).toEqual([]);
+      const next = raise("alpha", "question-unanswered", "question-unanswered:q2", 1);
+      yield* tui.update({ attention: [next] });
+      yield* tui.shows("↓ Show 1 new result");
+      expect(tui.text()).not.toContain("○ alpha  asks you");
+    }),
+  );
+});
+
 describe("switching Threads", () => {
+  it.effect("lists a Thread as recent once its TUI opens, and not when that fails", () =>
+    Effect.gen(function* () {
+      const { fleet } = asking();
+      const quiet = { ...fleet, attention: [] };
+      const failing = yield* open({ fleet: quiet, failure: "No layout." });
+      yield* failing.press("o");
+      yield* failing.shows("No layout.");
+      yield* failing.palette;
+      expect(failing.listed()).not.toContain("Recent");
+      const tui = yield* open({ fleet: quiet, attaches: true });
+      yield* tui.press("o");
+      yield* tui.shows("Opened.");
+      yield* tui.palette;
+      expect(tui.listed().slice(0, 2)).toEqual(["Recent", "○ alpha"]);
+    }),
+  );
+
   it.effect("leaves and enters each Chat once, and none to stay or cancel", () =>
     Effect.gen(function* () {
       const { inbox, fleet } = asking();
@@ -591,6 +650,23 @@ describe("input at the palette", () => {
     }),
   );
 
+  it.effect("gives nothing beneath it the keys after it opens and closes in one read", () =>
+    Effect.gen(function* () {
+      const { source, sent } = sampleInbox();
+      const tui = yield* open({ inbox: source, fleet: INBOX_SAMPLE, all: true });
+      yield* tui.press("i");
+      yield* tui.shows("Bash: vp test run");
+      yield* tui.press("g");
+      yield* tui.renders("the approval", () => tui.selectedLine()?.includes("■") === true);
+      yield* tui.shows("y allow");
+      yield* tui.press(`${CTRL_P}${CTRL_P}y`);
+      yield* tui.palette;
+      yield* tui.press(ESC);
+      yield* tui.closed();
+      expect(sent).toEqual([]);
+    }),
+  );
+
   it.effect("searches for a paste, its line breaks as spaces, and never runs it", () =>
     Effect.gen(function* () {
       const tui = yield* open();
@@ -638,6 +714,13 @@ describe("input at the palette", () => {
       const { inbox, fleet } = asking();
       const approval = raise("beta", "approval-pending", "approval:ap-9", 1);
       const tui = yield* open({ inbox, fleet: { ...fleet, attention: [approval] } });
+      yield* tui.goTo("gamma");
+      yield* tui.press("\u0014");
+      yield* tui.shows("resume mouse");
+      yield* tui.resize(20, 12);
+      yield* tui.shows("^T mouse");
+      expect(tui.lines().at(-1)).toMatch(/ctrl\+p$/);
+      yield* tui.resize(80, 30);
       yield* tui.goTo("beta");
       yield* tui.press("\u0014");
       yield* tui.shows("resume mouse");

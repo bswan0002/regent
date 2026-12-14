@@ -7,7 +7,7 @@
  * prints `…`.
  */
 import { createElement as h, type ReactElement } from "react";
-import type { Hint } from "./bindings.ts";
+import { type Hint, PALETTE } from "./bindings.ts";
 import { cells, clipLine, type Line, seg, TextLine } from "./line.ts";
 
 /** The footer's rule, then its line of hints. */
@@ -17,7 +17,7 @@ export const FOOTER_LINES = 2;
 const GAP = "  ";
 
 /** The way to every Thread and command, which Chat's last row ends in too (#897). */
-export const PALETTE_HINT: Line = [seg("ctrl+p", "text"), seg(" commands", "muted")];
+export const PALETTE_HINT: Line = [seg(PALETTE.hint, "text"), seg(` ${PALETTE.label}`, "muted")];
 /** The hint where its label would push out what the keys beside it do. */
 export const PALETTE_KEY: Line = PALETTE_HINT.slice(0, 1);
 

@@ -821,7 +821,7 @@ export const Chat = ({
   const keyHints = keys
     ? ["Esc close", "↑↓ scroll"]
     : !mouse
-      ? ["^T resume mouse"]
+      ? [columns < 24 ? "^T mouse" : "^T resume mouse"]
       : highlight || draft.anchor !== draft.cursor
         ? ["^G copy", "^T terminal select"]
         : !target.ready

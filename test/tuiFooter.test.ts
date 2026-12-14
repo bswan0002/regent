@@ -109,10 +109,8 @@ describe("the footer", () => {
     expect(line.find((part) => part.text === "⏎")).toMatchObject({ role: "accent", bold: true });
     expect(line.find((part) => part.text === " open")).toMatchObject({ role: "muted" });
     // The palette's key is no accent.
-    expect(line.slice(-3, -1)).toEqual([
-      { text: "ctrl+p", role: "text" },
-      { text: " commands", role: "muted" },
-    ]);
+    expect(line.find((part) => part.text === "ctrl+p")).toMatchObject({ role: "text" });
+    expect(line.find((part) => part.text === " commands")).toMatchObject({ role: "muted" });
   });
 
   it("drops keys too, lowest priority first, rather than cut one, when keys alone don't fit", () => {

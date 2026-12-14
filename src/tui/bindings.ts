@@ -200,6 +200,8 @@ export interface BindingContext {
   readonly showRead: boolean;
   /** The Fleet's tree is scrolled off the selected row (#868). */
   readonly outOfSight?: boolean;
+  /** The TUI has no project of its own to show. */
+  readonly outsideProject?: boolean;
   /** The Fleet follows archived Threads too. */
   readonly archived?: boolean;
   readonly conversation?: ChatState;
@@ -231,6 +233,8 @@ interface Command {
   readonly aliases: ReadonlyArray<string>;
   /** It acts on the selection, which the palette names beside it. */
   readonly onSelection?: boolean;
+  /** What of the selection it acts on, when the selection alone does not say. */
+  readonly part?: (selected: Selected | undefined) => string | undefined;
   /** Whether it is offered, beside its binding's own `when`. */
   readonly when?: (selected: Selected | undefined, context: BindingContext) => boolean;
 }
@@ -325,6 +329,21 @@ const ATTACH: Command = {
   aliases: ["open", "tui", "attach", "focus", "terminal"],
   onSelection: true,
 };
+/**
+ * Ctrl+P, the same in every view. The app takes it before any view's own keys, where it would be
+ * `p` or move a draft's caret, and the last row pins its hint at the right edge.
+ */
+export const PALETTE = {
+  keys: ["ctrl+p"],
+  hint: "ctrl+p",
+  label: "commands",
+  help: { group: "View", keys: "Ctrl+P", text: "find a Thread or command" },
+  view: ["fleet", "inbox", "help", "compose", "menu", "chat", "chat-keys"],
+  whileLost: "run",
+  when: () => true,
+  run: (actions) => actions.togglePalette(),
+} as const satisfies Binding;
+
 const KEYS: Command = {
   id: "keys",
   title: "Keyboard shortcuts",
@@ -477,6 +496,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
       title: "Cancel oldest wait",
       aliases: ["stop"],
       onSelection: true,
+      part: (selected) => (hasWait(selected) ? selected.thread.waits?.[0]?.id : undefined),
     },
     run: (actions, selected) => {
       if (hasWait(selected)) actions.cancelWait(selected.thread);
@@ -678,6 +698,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
       title: (_selected, { everyProject }) =>
         everyProject ? "Show this project in Fleet" : "Show all projects in Fleet",
       aliases: ["scope", "filter"],
+      when: (_selected, { outsideProject }) => outsideProject !== true,
     },
     run: (actions) => actions.toggleScope(),
   },
@@ -891,18 +912,7 @@ export const BINDINGS: ReadonlyArray<Binding> = [
     command: { id: "reconnect", title: "Reconnect to the Daemon", aliases: ["retry", "lost"] },
     run: (actions) => actions.reconnect(),
   },
-  {
-    // The footer pins it at its right edge rather than fitting it as a hint. Taken before any
-    // view's own keys, where Ctrl+P would be `p` or move a draft's caret.
-    keys: ["ctrl+p"],
-    hint: "ctrl+p",
-    label: "commands",
-    help: { group: "View", keys: "Ctrl+P", text: "find a Thread or command" },
-    view: ["fleet", "inbox", "help", "compose", "menu", "chat", "chat-keys"],
-    whileLost: "run",
-    when: always,
-    run: (actions) => actions.togglePalette(),
-  },
+  PALETTE,
   {
     keys: ["?"],
     hint: "?",
@@ -1234,7 +1244,7 @@ export const paletteCommands = (
     const target = named === undefined ? "" : named.kind === "item" ? named.key : named.thread.id;
     return [
       {
-        id: `command:${command.id}:${target}`,
+        id: ["command", command.id, target, command.part?.(selected) ?? ""].join(":"),
         title: labelOf(command.title, selected, context),
         aliases: command.aliases,
         target: named === undefined ? null : named.kind === "item" ? named.name : named.thread.name,

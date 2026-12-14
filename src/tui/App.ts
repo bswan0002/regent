@@ -63,6 +63,7 @@ import {
   helpEntries,
   hintsFor,
   keyOf,
+  PALETTE,
   paletteCommands,
   type Selected,
   type View,
@@ -388,6 +389,7 @@ export const App = ({
     }
     if (phase === "headless" && !opening.caughtUp) return;
     setOpening(null);
+    if (phase === "running") visited(opening.threadId);
     const next = phase === "running" ? ok(`Opened ${opening.name}.`) : null;
     setStatus((shown) => (shown === opening.status || shown === null ? next : shown));
   }, [fleet, opening]);
@@ -578,6 +580,7 @@ export const App = ({
     const earlierFailures = new Set(attachFailures(fleet, thread.id));
     void (layout === undefined ? attach(thread) : attach(thread, layout)).then((replied) => {
       follow(asked, replied);
+      if (replied.kind === "ok") visited(thread.id);
       if (replied.kind === "busy") {
         setOpening({
           threadId: thread.id,
@@ -643,7 +646,6 @@ export const App = ({
     if (!thread) return "This item no longer has a Thread in the Fleet.";
     const native = () => {
       open(thread);
-      visited(thread.id);
       return null;
     };
     if (!chat) return via !== "click" || !origin ? native() : null;
@@ -946,10 +948,15 @@ export const App = ({
       return;
     drafts.edit(chatField(next.thread.id, next.initial), (draft) => pasteDraft(draft, text));
   };
+  /** What the view's keys act on, as the latest key left the selection. */
+  const focusNow = () =>
+    modeNow.current === "inbox"
+      ? (itemNow() ?? undefined)
+      : selectable[fleetIndex(selectedNow.current)];
   const onKey = (input: string, key: Key) => {
-    if (key.ctrl && input === "p" && !key.meta) {
+    if (keyOf(input, key) === PALETTE.keys[0]) {
       // Held, it must not open and close the palette in turn.
-      if (key.eventType !== "repeat") togglePalette();
+      if (key.eventType !== "repeat") PALETTE.run(actions);
       return;
     }
     if (palette.isOpen()) return palette.onInput(input, key);
@@ -961,7 +968,7 @@ export const App = ({
       return;
     }
     // Typed at the palette, before the frame without it.
-    if (palette.shown) return;
+    if (palette.turned()) return;
     if (visit) {
       setStatus(afterKey);
       return controls.current?.onInput(input, key);
@@ -985,10 +992,7 @@ export const App = ({
       if (binding !== undefined) return binding.run(actions, open.row, name!);
       return setComposing({ ...open, text: edited(open.text, input, key) });
     }
-    const focus =
-      modeNow.current === "inbox"
-        ? (itemNow() ?? undefined)
-        : selectable[fleetIndex(selectedNow.current)];
+    const focus = focusNow();
     // A permission shortcut must always refer to the approval actually on screen.
     if (
       (input === "y" || input === "Y") &&
@@ -1015,7 +1019,7 @@ export const App = ({
   usePaste((pasted) => {
     if (palette.isOpen()) return palette.onPaste(pasted);
     if (visitNow.current && visitNow.current !== visit) return openingText(pasted);
-    if (palette.shown) return;
+    if (palette.turned()) return;
     if (visit) return controls.current?.onPaste(pasted);
     const open = helpNow.current ? null : composingNow.current;
     if (open !== null) setComposing({ ...open, text: withTyped(open.text, pasted) });
@@ -1085,6 +1089,7 @@ export const App = ({
     showRead,
     archived,
     outOfSight: outOfSight(),
+    outsideProject: home === null,
   };
   const withApproval = { ...basic, approvals: details.approvals };
   /** Chat's Thread as the fleet has it now. */
@@ -1104,13 +1109,7 @@ export const App = ({
       const commands = on
         ? // Chat's own commands reach it only once it has drawn.
           paletteCommands(view, visitedNow(on), chatContext())
-        : paletteCommands(
-            view,
-            modeNow.current === "inbox"
-              ? (itemNow() ?? undefined)
-              : selectable[fleetIndex(selectedNow.current)],
-            basic,
-          );
+        : paletteCommands(view, focusNow(), basic);
       return {
         threads: fleet.threads,
         items: allItems,
@@ -1376,7 +1375,7 @@ export const App = ({
   useMouse(() => {
     if (palette.isOpen()) return palette.mouse;
     // A click that closed the palette does nothing more, before the frame without it.
-    if (palette.shown) return null;
+    if (palette.turned()) return null;
     if (!visit) return visitNow.current ? null : fleetMouse;
     return visitNow.current && visitNow.current !== visit
       ? null
