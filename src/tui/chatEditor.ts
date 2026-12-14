@@ -76,6 +76,8 @@ const boundary = (text: string, offset: number, left = false) => {
 
 /** Text right after a mention that makes it read as another name, such as `s` or `.bak`. */
 const EXTENDS = /^\.*(?:[\p{Script=Latin}\p{M}\p{N}_/\\-]|\u200D)/u;
+/** A skill's name can also go on after a colon, as `plugin:name` does. A path's `:12` is a line. */
+const EXTENDS_SKILL = /^[.:]*(?:[\p{Script=Latin}\p{M}\p{N}_/\\-]|\u200D)/u;
 /** Text right before it that does, as in an email address. */
 const PRECEDES = /[\p{L}\p{N}_@/]$/u;
 
@@ -91,7 +93,8 @@ const remaining = (d: Draft, start: number, end: number, size: number, text: str
       mention.start >= end
         ? { ...mention, start: mention.start + by, end: mention.end + by }
         : mention;
-    return EXTENDS.test(text.slice(moved.end, moved.end + 64)) ||
+    const extended = moved.kind === "skill" ? EXTENDS_SKILL : EXTENDS;
+    return extended.test(text.slice(moved.end, moved.end + 64)) ||
       PRECEDES.test(text.slice(Math.max(0, moved.start - 2), moved.start))
       ? []
       : [moved];

@@ -1,10 +1,7 @@
 /**
  * The list `@` opens over Chat's composer (#902, #903), after OpenCode's prompt autocomplete
- * (`packages/tui/src/component/prompt/autocomplete.tsx`): Enter accepts, Tab opens a directory,
- * the ends wrap. Skills match on their names alone and come before paths, which keep the search's
- * order. Accepting only edits the draft. Deviations:
- * - Skills and paths load apart, and each can fail alone. Rows that come late never move the
- *   choice to another item.
+ * (`packages/tui/src/component/prompt/autocomplete.tsx`). Deviations:
+ * - Skills and paths load apart. Rows that come late never move the choice to another item.
  * - A skill can be mentioned more than once: its place in the text says when to use it.
  * - Pasting an `@name` never opens it, so the Enter after a paste still sends.
  * - With nothing to accept, Enter closes it, where OpenCode's does nothing. The next one sends.
@@ -14,7 +11,6 @@
 import fuzzysort from "fuzzysort";
 import type { Key } from "ink";
 import { useEffect, useRef } from "react";
-import type { ThreadSkill } from "../threads/operations.ts";
 import { deliberatePress } from "./bindings.ts";
 import {
   acceptMention,
@@ -69,7 +65,7 @@ const search = async (source: ChatSource, threadId: string, query: string): Prom
 const listSkills = async (source: ChatSource, threadId: string): Promise<Skills> => {
   try {
     const found = (await source.skills?.(threadId)) ?? [];
-    const items = found.map(({ name, ...rest }: ThreadSkill): Suggestion => ({
+    const items = found.map(({ name, ...rest }): Suggestion => ({
       kind: "skill",
       target: name,
       ...rest,
@@ -130,8 +126,8 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
   const answers = (results: Found | null, query: string): results is Found =>
     results?.threadId === threadId && results.query === query;
   /**
-   * Skills, then paths. `live` says how many can be accepted: skills always match the text as it
-   * is, and paths only once their search has answered for it. The last answer's stay on screen.
+   * Skills, then paths, and the chosen one's `index`. The first `live` rows can be accepted:
+   * skills always match the text as it is, and paths only once their search has answered for it.
    */
   const rowsFor = (
     query: string,
@@ -144,9 +140,13 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
     const all = [...named, ...here];
     const items = query === "" ? all : all.slice(0, MAX_ROWS);
     // Late skills can push the chosen row past the last one. It stays, in the last one's place.
-    const index = indexFor(picked, query, all);
-    if (index >= items.length && index > 0) items.splice(-1, 1, all[index]!);
-    return { items, live: answers(paths, query) ? items.length : named.length };
+    const chosen = indexFor(picked, query, all);
+    const index = Math.min(chosen, Math.max(0, items.length - 1));
+    if (index !== chosen) items.splice(-1, 1, all[chosen]!);
+    const live = answers(paths, query)
+      ? items.length
+      : items.filter(({ kind }) => kind === "skill").length;
+    return { items, index, live };
   };
   const trigger = triggerIn(draft, session);
   const query = trigger?.query;
@@ -162,6 +162,8 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
   }, [source, threadId, query, setFound]);
   const at = trigger?.at;
   useEffect(() => {
+    // Each `@` asks again: a skill may have gone since the last one.
+    setSkills(null);
     if (at === undefined) return;
     let stale = false;
     void listSkills(source, threadId).then((result) => {
@@ -170,13 +172,12 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
       // a move, nobody has asked for that row yet.
       const wanted = triggerIn(current(), openNow.current)?.query;
       if (wanted !== undefined) {
-        const { items, live } = rowsFor(
+        const { items, index, live } = rowsFor(
           wanted,
           foundNow.current,
           skillsNow.current,
           choiceNow.current,
         );
-        const index = indexFor(choiceNow.current, wanted, items);
         const { query, item } = choiceNow.current;
         const asked = wanted !== "" || (query === wanted && item !== undefined);
         if (asked && index < live) choose({ query: wanted, item: items[index]! });
@@ -186,7 +187,7 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
     return () => {
       stale = true;
     };
-  }, [source, threadId, at]);
+  }, [source, threadId, at, setSkills]);
 
   /** The chosen row, or the first once a later answer no longer has it. */
   const indexFor = (picked: typeof choice, wanted: string, items: readonly Suggestion[]) => {
@@ -232,7 +233,7 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
     const entering = key.return || key.tab;
     if (!entering && !key.upArrow && !key.downArrow) return false;
     const answered = answers(foundNow.current, now.query);
-    const { items, live } = rowsFor(
+    const { items, index, live } = rowsFor(
       now.query,
       foundNow.current,
       skillsNow.current,
@@ -243,7 +244,6 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
       if (answered && key.return && deliberatePress(key)) close(now.at);
       return true;
     }
-    const index = indexFor(choiceNow.current, now.query, items);
     if (!entering) {
       const by = key.upArrow ? -1 : 1;
       const from = Math.min(index, live - 1);
@@ -264,8 +264,7 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
     if (!trigger) return null;
     const shown = found?.threadId === threadId ? found : null;
     const known = skills?.threadId === threadId ? skills : null;
-    const { items, live } = rowsFor(trigger.query, found, skills, choice);
-    const index = indexFor(choice, trigger.query, items);
+    const { items, index, live } = rowsFor(trigger.query, found, skills, choice);
     // A source that is missing says so beside the other's rows, where there is a row to spare.
     const gap = known?.failed
       ? "Skills unavailable"

@@ -199,6 +199,9 @@ describe("Claude's skills", () => {
         { name: "plugin:docs", description: "Write docs" },
         { name: "hidden" },
       ]);
+      const own = { name: "plugin:docs", description: "The plugin's", argumentHint: "" };
+      const exact = yield* fake([...COMMANDS, own]).read(spec());
+      expect(exact[1]).toEqual({ name: "plugin:docs", description: "The plugin's" });
       expect(seen.prompts).toEqual(["/reload-skills"]);
       expect(seen.closed).toBe(1);
       expect(seen.options).toMatchObject({

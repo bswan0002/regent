@@ -455,6 +455,38 @@ describe("skills in the @ picker", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("moves around the rows shown while files are still searched", () =>
+    Effect.gen(function* () {
+      const many = Array.from({ length: 12 }, (_, i) => ({ name: `chat-${i}` }));
+      const chat = yield* openChat({
+        skills: () => Promise.resolve(many),
+        paths: () => new Promise(() => {}),
+      });
+      yield* chat.search("@chat", "@chat-0");
+      yield* chat.press(KEYS.up);
+      yield* chat.renders("the last row", () => chat.chosen() === "@chat-9");
+      yield* chat.press(KEYS.down);
+      yield* chat.renders("the first row", () => chat.chosen() === "@chat-0");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("asks again for each @, and never offers a skill from the last answer", () =>
+    Effect.gen(function* () {
+      let asked = 0;
+      const chat = yield* openChat({
+        paths: () => Promise.resolve([]),
+        skills: () => (asked++ === 0 ? listed() : new Promise(() => {})),
+      });
+      yield* openList(chat, "@td");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the mention", () => chat.draft() === "@tdd");
+      yield* chat.press("@td");
+      yield* chat.renders("the next search", () => chat.text().includes("Finding skills…"));
+      expect(asked).toBe(2);
+      expect(chat.rows()).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("says which source is missing, and works with the other", () =>
     Effect.gen(function* () {
       const broken = () => Promise.reject(new Error("gone"));

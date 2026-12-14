@@ -151,13 +151,15 @@ describe("a mentioned skill", () => {
       named(body, "tdd", "skill", 12),
     ]);
     expect(twice).toMatch(/^`tdd` on `\.\/tdd` then `tdd`\n\n\[regent: `tdd` above is a skill /);
-    const both = "@tdd and @tdd";
-    expect(
-      deliveredBody(both, [
-        { ...named(both, "tdd", "skill"), path: "/a/SKILL.md" },
-        { ...named(both, "tdd", "skill", 5), path: "/b/SKILL.md" },
-      ]),
-    ).toContain("`tdd` (`/a/SKILL.md`), `tdd` (`/b/SKILL.md`) above are skills");
+    const several = "@tdd, @tdd, @tdd";
+    const [a, b] = ["/a/SKILL.md", "/b/SKILL.md"];
+    const files = deliveredBody(several, [
+      { ...named(several, "tdd", "skill"), path: a },
+      { ...named(several, "tdd", "skill", 5), path: b },
+      { ...named(several, "tdd", "skill", 11), path: a },
+    ]);
+    expect(files).toContain(`\`tdd\` (\`${a}\`), \`tdd\` (\`${b}\`), \`tdd\` (\`${a}\`)\n\n`);
+    expect(files).toContain(`[regent: \`tdd\` (\`${a}\`), \`tdd\` (\`${b}\`) above are skills`);
   });
 
   it.effect("reaches the harness as that instruction, and stays as authored", () =>

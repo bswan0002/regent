@@ -29,10 +29,15 @@ const LOCAL_COMMAND = "reload-skills";
 const failed = (detail: string) => new DriverError({ operation: "read", detail });
 
 /** A plugin's skill can be listed as `plugin:name`, and its command as `name`. */
-const describes = (skill: string) => (command: SlashCommand) =>
-  command.name === skill ||
-  command.aliases?.includes(skill) === true ||
-  (command.builtin !== true && skill.endsWith(`:${command.name}`));
+const commandOf = (
+  skill: string,
+  skills: ReadonlyArray<string>,
+  commands: ReadonlyArray<SlashCommand>,
+) =>
+  commands.find(({ name, aliases }) => name === skill || aliases?.includes(skill) === true) ??
+  commands.find(
+    ({ name, builtin }) => builtin !== true && skill.endsWith(`:${name}`) && !skills.includes(name),
+  );
 
 export interface ClaudeSkillsOptions {
   /** The SDK's `query`. Tests pass a fake. */
@@ -109,7 +114,7 @@ export const claudeSkills =
         });
         if (names === undefined) return yield* failed("Claude Code sent no skill list");
         return names.map((name): HarnessSkill => {
-          const description = commands.find(describes(name))?.description;
+          const description = commandOf(name, names, commands)?.description;
           return { name, ...(description ? { description } : {}) };
         });
       }),

@@ -265,6 +265,16 @@ describe("mentions", () => {
     expect(key(inside, {}, "x").mentions).toEqual([]);
   });
 
+  it("names another skill once a colon and more follow, and not another path", () => {
+    const after = (target: ReturnType<typeof path> | { kind: "skill"; target: string }) => {
+      const d = draft("@re");
+      const bare = key(acceptMention(d, triggerOf(d)!, target), { backspace: true });
+      return [":", ":docs", ":12"].map((text) => named(pasteDraft(bare, text)).length);
+    };
+    expect(after({ kind: "skill", target: "review" })).toEqual([1, 0, 0]);
+    expect(after(path("re.ts"))).toEqual([1, 1, 1]);
+  });
+
   it("comes back before what was written since", () => {
     const sent = picked("see @a", "a.ts");
     const d = restoreDraft(sent, picked("@b", "b/"));

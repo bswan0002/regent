@@ -72,11 +72,13 @@ export const inlineMentions = (body: string, mentions: ReadonlyArray<Mention>): 
   const skills = new Set(mentions.flatMap(({ kind, target }) => (kind === "skill" ? target : [])));
   let text = "";
   let from = 0;
-  for (const { kind, target, start, end } of mentions) {
+  for (const { kind, target, path, start, end } of mentions) {
     if (end > body.length) continue;
     // A path with a selected skill's name must not read as the skill.
     const name = kind !== "skill" && skills.has(target) ? `./${target}` : target;
-    text += body.slice(from, start) + codeSpan(name);
+    // Each use says its file, or a later one of two skills with one name could be either.
+    const file = path === undefined ? "" : ` (${codeSpan(path)})`;
+    text += body.slice(from, start) + codeSpan(name) + file;
     from = end;
   }
   return text + body.slice(from);

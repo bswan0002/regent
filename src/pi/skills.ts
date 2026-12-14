@@ -4,7 +4,7 @@ import * as Queue from "effect/Queue";
 import type { HarnessSkill, SkillReader } from "../harness/HarnessDefinition.ts";
 import { readingSkills } from "../harness/skills.ts";
 import { DriverError } from "../headless/Driver.ts";
-import { DIALOG_METHODS, type PiConnect } from "./PiDriver.ts";
+import { blockingDialog, type PiConnect } from "./PiDriver.ts";
 import { makePiRpcConnection, piRecordField, piRecordString } from "./rpc.ts";
 
 /** pi names a skill's command after the skill, with this in front. */
@@ -26,12 +26,8 @@ export const piSkills =
         // An extension that asks something as it starts would hold pi up. Nobody is there to answer.
         yield* Queue.take(pi.events).pipe(
           Effect.flatMap((record) => {
-            const id = piRecordString(record, "id");
-            return record["type"] === "extension_ui_request" &&
-              id !== undefined &&
-              DIALOG_METHODS.has(piRecordString(record, "method") ?? "")
-              ? pi.send({ type: "extension_ui_response", id, cancelled: true })
-              : Effect.void;
+            const dialog = blockingDialog(record);
+            return dialog === undefined ? Effect.void : pi.send(dialog.cancel);
           }),
           Effect.forever,
           Effect.ignore,

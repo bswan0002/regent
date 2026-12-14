@@ -13,7 +13,7 @@ import { startOpenCodeServer } from "./server.ts";
  * its own two, then all 56 within 300 ms, and only a session waits for them. So regent reads until
  * the list has stayed the same for this many reads.
  */
-const SAME_READS = 5;
+const SAME_READS = 10;
 const BETWEEN_READS = Duration.millis(100);
 /** Some skill list is always there, OpenCode's own, so an empty one is given longer. */
 const EMPTY_READS = 50;

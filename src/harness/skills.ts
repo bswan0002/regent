@@ -1,12 +1,7 @@
 /**
- * What every harness's skill reader shares (#903). A reader asks the harness itself, so overrides,
- * plugins and disabled skills are as a session in the Thread's workspace has them. It runs a
- * process of its own, as the evidence readers do: the Thread's may be gone, or be a TUI regent
- * cannot ask. It starts no agent turn.
- *
- * As in t3code's `CodexProvider` (`listCodexSkills`, commit 73c1866), each harness gives names and
- * descriptions. t3code finds Claude's by scanning its folders (`discoverClaudeSkills`), which
- * misses what Claude Code's own precedence and plugins decide, so regent asks Claude Code.
+ * A skill reader asks the harness itself (#903), on a process of its own: the Thread's may be gone,
+ * or be a TUI. t3code scans Claude's folders instead (`discoverClaudeSkills`, commit 73c1866), which
+ * misses what Claude Code's own precedence and plugins decide.
  */
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
