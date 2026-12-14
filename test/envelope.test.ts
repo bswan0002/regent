@@ -83,6 +83,14 @@ describe("a Message that opens with a skill (#900)", () => {
     });
   });
 
+  it("stays whole as text when its author selected several skills", () => {
+    const several = JSON.stringify([
+      { kind: "skill", target: "review", start: 0, end: 7 },
+      { kind: "skill", target: "tdd", start: 12, end: 16 },
+    ]);
+    expect(skill({ body: "@review and @tdd it", mentions: several })).toBeUndefined();
+  });
+
   it("is no skill when its author selected none", () => {
     expect(skill({ mentions: null })).toBeUndefined();
   });

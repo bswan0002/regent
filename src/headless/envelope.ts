@@ -303,7 +303,8 @@ export const formatPrompt = (
 /**
  * The same prompt as the skill its Message opens with and that skill's arguments (#900), or
  * undefined when it opens with none. Only a skill its author selected counts, never text that
- * looks like one. Several Messages in one prompt have no one skill, so each stays text. The notes
+ * looks like one. Several Messages in one prompt, or several skills in one Message, have no one
+ * skill, so the text goes whole and in order, and the Message keeps every mention. The notes
  * follow the arguments, as they follow any leading command.
  */
 export const formatSkill = (
@@ -314,8 +315,8 @@ export const formatSkill = (
 ): SkillInvocation | undefined => {
   const [message] = sent;
   if (message === undefined || sent.length !== 1) return undefined;
-  const [first] = storedMentions(message.mentions);
-  if (first?.kind !== "skill" || message.body.slice(0, first.start).trim() !== "") {
+  const [first, ...more] = storedMentions(message.mentions).filter(({ kind }) => kind === "skill");
+  if (first === undefined || more.length > 0 || message.body.slice(0, first.start).trim() !== "") {
     return undefined;
   }
   const command = `/${first.target}`;
