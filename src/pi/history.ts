@@ -14,19 +14,7 @@ import {
   type Row,
 } from "../harness/historyPage.ts";
 import { jsonlPage } from "../harness/jsonlHistory.ts";
-
-// pi 1.10 agent-session.js expands /skill:name to a user message containing
-// the skill's local path and entire file. Keep the invocation and arguments.
-const userText = (content: unknown) => {
-  const text = promptText(contentText(content));
-  if (!text.startsWith("<skill ")) return text;
-  const name = idOf(/^<skill name="([^"]+)" location="/.exec(text)?.[1]);
-  const close = "\n</skill>";
-  const end = text.lastIndexOf(close);
-  if (!name || end === -1) return "";
-  const args = text.slice(end + close.length).trim();
-  return args ? `/skill:${name} ${args}` : `/skill:${name}`;
-};
+import { authoredText, piInputId } from "./skill.ts";
 
 // pi saves no sender. It creates the prompt that opens a turn, waits while Regent's extension
 // reports the turn, then saves it. That took under 100 ms on a real install. A prompt added
@@ -50,12 +38,14 @@ const items = (row: Row, id: string): ReadonlyArray<NativeHistoryItem> => {
   }
   if (message?.role !== "user") return [];
   const created = message.timestamp;
+  const inputId = piInputId(created);
   return [
     {
       id,
       at,
       kind: "user",
-      text: userText(message.content),
+      text: authoredText(promptText(contentText(message.content))),
+      ...(inputId === undefined ? {} : { inputId }),
       ...(typeof created === "number" && at - created <= OPENS_WITHIN
         ? { openedTurnBetween: [created, at] as const }
         : {}),

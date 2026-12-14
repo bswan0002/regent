@@ -74,6 +74,7 @@ import * as ReadModel from "./readModel.ts";
 import {
   ApprovalRequest,
   ApprovalWithdrawn,
+  DeliveryEvidence,
   DeliverySend,
   HeadlessContextCompacted,
   HeadlessDialogCancelled,
@@ -153,6 +154,9 @@ interface Silence {
   /** The latest watch reported the silence; the turn's next event or end resolves its item. */
   reported: boolean;
 }
+
+/** What a delivery says, before its driver chooses how to say it to the harness. */
+export type Prompt = Pick<PromptInput, "text" | "skill">;
 
 interface Live {
   readonly chat: ReturnType<typeof turnActivity>;
@@ -561,6 +565,19 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
           threadId,
           { generation, sessionRef: event.sessionRef },
         );
+      case "input-evidence": {
+        const { deliveryId, inputId, skillLoaded } = event;
+        return yield* report(
+          DeliveryEvidence,
+          `${generation}:evidence:${deliveryId}:${inputId ?? ""}:${skillLoaded ?? ""}`,
+          threadId,
+          {
+            deliveryId,
+            ...(inputId === undefined ? {} : { inputId }),
+            ...(skillLoaded === undefined ? {} : { skillLoaded }),
+          },
+        );
+      }
       case "context-compacted":
         return yield* report(
           HeadlessContextCompacted,
@@ -874,23 +891,24 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const writeTo = Effect.fn("Supervisor.writeTo")(function* <A>(
     entry: Live,
     deliveryId: string,
-    text: string,
+    prompt: Prompt,
     write: (input: PromptInput) => Effect.Effect<A, DriverError | InputRefused>,
   ) {
     let sent = false;
-    const handOver = recordSend(engine, {
-      threadId: entry.threadId,
-      deliveryId,
-      text,
-      generation: entry.generation,
-    }).pipe(
-      Effect.tap(() =>
-        Effect.sync(() => {
-          sent = true;
-        }),
-      ),
-    );
-    return yield* write({ deliveryId, text, handOver }).pipe(
+    const handOver = (text: string) =>
+      recordSend(engine, {
+        threadId: entry.threadId,
+        deliveryId,
+        text,
+        generation: entry.generation,
+      }).pipe(
+        Effect.tap(() =>
+          Effect.sync(() => {
+            sent = true;
+          }),
+        ),
+      );
+    return yield* write({ deliveryId, ...prompt, handOver }).pipe(
       Effect.tapError((error) =>
         !sent || error._tag === "InputRefused"
           ? Effect.void
@@ -915,7 +933,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
   const deliverLocked = Effect.fn("Supervisor.deliverLocked")(function* (
     threadId: string,
     deliveryId: string,
-    prompt: string,
+    prompt: Prompt,
   ): Effect.fn.Return<
     { readonly disposition: "started" | "queued" | "handled"; readonly ref?: string },
     DriverError | InputRefused | SessionLost
@@ -965,7 +983,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     deliver: (
       threadId: string,
       deliveryId: string,
-      prompt: string,
+      prompt: Prompt,
     ): Effect.Effect<HandOff, DriverError | InputRefused | SessionLost> =>
       lock.withLock(
         threadId,
@@ -981,7 +999,7 @@ export const make = Effect.fn("Supervisor.make")(function* (options: SupervisorO
     steer: (
       threadId: string,
       deliveryId: string,
-      prompt: string,
+      prompt: Prompt,
     ): Effect.Effect<HandOff, DriverError | InputRefused | SessionLost> =>
       lock.withLock(
         threadId,

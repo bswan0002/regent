@@ -112,13 +112,49 @@ describe("the Claude driver", () => {
   it.effect("gives each prompt a UUIDv5 of its delivery id, as its message uuid", () =>
     Effect.gen(function* () {
       const { claude, sdk, process } = yield* start();
-      yield* process.prompt({ deliveryId: "delivery:a", text: "One.", handOver: Effect.void });
-      yield* process.prompt({ deliveryId: "delivery:b", text: "Two.", handOver: Effect.void });
+      yield* process.prompt({
+        deliveryId: "delivery:a",
+        text: "One.",
+        handOver: () => Effect.void,
+      });
+      yield* process.prompt({
+        deliveryId: "delivery:b",
+        text: "Two.",
+        handOver: () => Effect.void,
+      });
       yield* claude.received(2);
       const [one, two] = sdk.received.map((message) => message.uuid);
       expect(one).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-5[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
       expect(one).toBe(claudePromptUuid("delivery:a"));
       expect(two).not.toBe(one);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends a skill Claude lists as its slash command, and any other as text", () =>
+    Effect.gen(function* () {
+      const { claude, sdk, process } = yield* start();
+      sdk.commands.push("review");
+      const recorded: Array<string> = [];
+      for (const name of ["review", "nope"]) {
+        yield* process.prompt({
+          deliveryId: `delivery:${name}`,
+          text: `@${name} the diff`,
+          skill: { name, args: "the diff" },
+          handOver: (sent) => Effect.sync(() => void recorded.push(sent)),
+        });
+      }
+      yield* claude.received(2);
+      expect(sdk.received.map(({ message, uuid }) => [message.content, uuid])).toEqual([
+        ["/review the diff", claudePromptUuid("delivery:review")],
+        ["@nope the diff", claudePromptUuid("delivery:nope")],
+      ]);
+      expect(recorded).toEqual(["/review the diff", "@nope the diff"]);
+      // Steered into the running turn, a command would wait for the next one.
+      yield* process.steer(
+        delivering("@review the docs", undefined, { name: "review", args: "the docs" }),
+      );
+      yield* claude.received(3);
+      expect(sdk.received[2]?.message.content).toBe("@review the docs");
     }).pipe(Effect.scoped),
   );
 

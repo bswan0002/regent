@@ -170,7 +170,7 @@ import * as Phase from "../attach/phase.ts";
 import { threadLaunchSettings, threadRoleBlock } from "../roles/Roles.ts";
 import { threadEnv } from "./launchEnv.ts";
 import { encodeMentions, mentionsProblem } from "./mentions.ts";
-import { DriverError, type InputRefused, lostReport } from "./Driver.ts";
+import { DriverError, type InputRefused, lostReport, type SkillInvocation } from "./Driver.ts";
 import { AttachSignal } from "./Interrupter.ts";
 import { makeAttachedRecovery } from "./attachedRecovery.ts";
 import { isSameProcess } from "./processIdentity.ts";
@@ -189,6 +189,7 @@ import {
   AccountPaused,
   ContinuationCounted,
   DeliveryScheduled,
+  DeliveryEvidenceRecorded,
   DeliverySendRecorded,
   DeliverySent,
   DeliverySettled,
@@ -225,6 +226,7 @@ import * as ReadModel from "./readModel.ts";
 import type { DeliveryKind } from "./readModel.ts";
 import * as Reports from "./reports.ts";
 import {
+  DeliveryEvidence,
   DeliverySend,
   HeadlessContextCompacted,
   HeadlessDialogCancelled,
@@ -411,7 +413,13 @@ const DeliverEffectPayload = Schema.Struct({ deliveryId: Schema.String });
 
 const SettleEffectPayload = Schema.Struct({ plan: SettlePlan });
 const DeliverySettlePayload = Schema.Struct({
-  verdicts: Schema.Array(Schema.Struct({ deliveryId: Schema.String, verdict: DeliveryVerdict })),
+  verdicts: Schema.Array(
+    Schema.Struct({
+      deliveryId: Schema.String,
+      verdict: DeliveryVerdict,
+      inputId: Schema.optionalKey(Schema.String),
+    }),
+  ),
   plan: SettlePlan,
 });
 
@@ -514,6 +522,12 @@ const peekEvent = (event: StoredEvent): PeekEvent | undefined => {
       messageIds,
       ...(possibleRepeat === true ? { possibleRepeat } : {}),
     };
+  }
+  if (isEvent(DeliveryEvidenceRecorded, event)) {
+    const { deliveryId, skillLoaded } = event.payload;
+    return skillLoaded === undefined
+      ? undefined
+      : { type: "skill-loaded", at, deliveryId, skill: skillLoaded };
   }
   if (isEvent(DeliverySettled, event)) {
     const { messageIds, verdict } = event.payload;
@@ -1251,6 +1265,7 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               deliveryId: delivery.delivery_id,
               text: delivery.sent_text,
               sentAt: delivery.sent_at,
+              ...(delivery.input_id === null ? {} : { inputId: delivery.input_id }),
             },
           ],
     );
@@ -1268,10 +1283,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
             ...(live ? { live } : {}),
             deliveries: asked,
           }).pipe(Effect.catch((error) => (lastAttempt ? Effect.succeed({}) : Effect.fail(error))));
-    return deliveries.map((delivery) => ({
-      deliveryId: delivery.delivery_id,
-      verdict: read[delivery.delivery_id] ?? ("unknown" as const),
-    }));
+    return deliveries.map((delivery) => {
+      const finding = read[delivery.delivery_id] ?? ("unknown" as const);
+      return {
+        deliveryId: delivery.delivery_id,
+        ...(typeof finding === "string" ? { verdict: finding } : finding),
+      };
+    });
   });
 
   /**
@@ -1323,7 +1341,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const seed = yield* seedOpening(sql, options, threadId);
           // A stopped Thread hears why with whatever next wakes it (#50).
           const note = thread?.pending_note ?? null;
-          const { prompt: messagesPrompt, headline } = yield* inbox.promptFor(threadId, messages);
+          const {
+            prompt: messagesPrompt,
+            headline,
+            skill: messageSkill,
+          } = yield* inbox.promptFor(threadId, messages);
           const noted = note === null ? messagesPrompt : `${note}\n\n${messagesPrompt}`;
           const seeded = seed === undefined ? noted : `${seed.text}\n\n${noted}`;
           // The Thread's first Message opens with its role's instructions (#44, story 87), unless
@@ -1337,6 +1359,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               ? undefined
               : threadRoleBlock(options, thread);
           const prompt = role === undefined ? seeded : `${role}\n\n${seeded}`;
+          // A skill the Message opens with keeps its arguments first, and regent's notes after them.
+          const skill: SkillInvocation | undefined = messageSkill && {
+            name: messageSkill.name,
+            args: [messageSkill.args, role, seed?.text, note]
+              .filter((part) => part !== undefined && part !== null && part !== "")
+              .join("\n\n"),
+          };
           if (yield* phases.is(threadId, Phase.takenFromHeadless)) {
             // Attached: through the TUI's adapter, the send recorded for the TUI's lease just
             // before the push. If it has no adapter, the Messages go back to the inbox, and the
@@ -1391,10 +1420,11 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
               payload: { deliveryId: payload.deliveryId, cwd: thread.cwd },
             };
           }
+          const said = { text: prompt, ...(skill === undefined ? {} : { skill }) };
           const sent = yield* Effect.result(
             kind === "steer"
-              ? supervisor.steer(threadId, payload.deliveryId, prompt)
-              : supervisor.deliver(threadId, payload.deliveryId, prompt),
+              ? supervisor.steer(threadId, payload.deliveryId, said)
+              : supervisor.deliver(threadId, payload.deliveryId, said),
           );
           if (sent._tag === "Success") {
             return {
@@ -1622,6 +1652,17 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           return {};
         }),
       ),
+      // Recorded whatever the delivery's status: it can come after the turn that read it ended.
+      [Reports.DELIVERY_EVIDENCE]: command(DeliveryEvidence, ({ threadId, payload }) =>
+        Effect.gen(function* () {
+          const known = yield* sql`
+            SELECT 1 FROM deliveries
+            WHERE delivery_id = ${payload.deliveryId} AND thread_id = ${threadId}
+          `;
+          if (known.length > 0) yield* stage([newEvent(DeliveryEvidenceRecorded, payload)]);
+          return {};
+        }),
+      ),
       // A settle's verdict (#413, ADR-0017). It moves only deliveries still sent, so a replay
       // or a second settle changes nothing, then resumes the Thread as its plan says.
       [DELIVERY_SETTLE]: command(DeliverySettle, ({ commandId, threadId, payload }, { now }) =>
@@ -1632,10 +1673,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
           const events: Array<NewEvent> = [];
           const requeued = new Set<string>();
           let cutTurnId: string | undefined;
-          for (const { deliveryId, verdict } of payload.verdicts) {
+          for (const { deliveryId, verdict, inputId } of payload.verdicts) {
             const settled = yield* moves.settle(deliveryId, verdict);
             if (settled === undefined || settled.delivery.thread_id !== threadId) continue;
             events.push(...settled.events);
+            if (inputId !== undefined) {
+              events.push(newEvent(DeliveryEvidenceRecorded, { deliveryId, inputId }));
+            }
             for (const id of settled.messageIds) requeued.add(id);
             if (settled.cause !== "settled-read") continue;
             // A turn's start would have made it done, so the ledger has no turn for it.
@@ -2254,6 +2298,13 @@ export const makeHeadlessModule: (options: HeadlessModuleOptions) => ModuleFacto
       ),
       // The events that move a delivery, guarded by the transition table.
       ...Transitions.projectors(sql),
+      projector(DeliveryEvidenceRecorded, ({ payload }) =>
+        sql`
+          UPDATE deliveries SET input_id = COALESCE(input_id, ${payload.inputId ?? null}),
+            skill_loaded = COALESCE(skill_loaded, ${payload.skillLoaded ?? null})
+          WHERE delivery_id = ${payload.deliveryId}
+        `.pipe(Effect.asVoid),
+      ),
       projector(DeliverySettled, (event) => {
         const p = event.payload;
         return p.verdict !== "unknown" || p.messageIds.length === 0

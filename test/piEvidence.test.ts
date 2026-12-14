@@ -8,8 +8,10 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { piEvidence } from "../src/pi/evidence.ts";
+import type { SentDelivery } from "../src/harness/HarnessDefinition.ts";
+import { piEvidence as findings } from "../src/pi/evidence.ts";
 import { tempStateDir } from "./harness.ts";
+import { expandedSkill } from "./scriptedPi.ts";
 
 const SENT_AT = Date.parse("2026-12-03T10:00:00.000Z");
 const at = (seconds: number) => DateTime.formatIso(DateTime.makeUnsafe(SENT_AT + seconds * 1000));
@@ -37,6 +39,20 @@ const write = (dir: string, rows: ReadonlyArray<unknown>) => {
   const path = NodePath.join(dir, "session.jsonl");
   NodeFS.writeFileSync(path, rows.map((row) => JSON.stringify(row)).join("\n") + "\n");
   return path;
+};
+
+/** The verdicts alone. */
+const piEvidence = (path: string, deliveries: ReadonlyArray<SentDelivery>) => {
+  const found = findings(path, deliveries);
+  return (
+    found &&
+    Object.fromEntries(
+      Object.entries(found).map(([id, finding]) => [
+        id,
+        typeof finding === "string" ? finding : finding.verdict,
+      ]),
+    )
+  );
 };
 
 const delivery = (deliveryId: string, text: string, sentAt = SENT_AT) => ({
@@ -92,13 +108,68 @@ describe("Headless pi's settle evidence", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is unknown when a user row after the send matches no delivery", () =>
+  it.effect("is read when pi expanded the skill the delivery asked for (#900)", () =>
     Effect.gen(function* () {
       const path = write(yield* tempStateDir, [
         ...header,
-        user(2, '<skill name="review">expanded by pi</skill>'),
+        user(2, expandedSkill("review", "Read the diff.", "the docs")),
       ]);
-      expect(piEvidence(path, [delivery("d1", "/skill:review")])).toEqual({ d1: "unknown" });
+      const asked = delivery("d1", "/skill:review the docs");
+      expect(piEvidence(path, [asked])).toEqual({ d1: "read" });
+      // The same skill with other arguments is not this delivery, and no proof against it.
+      expect(piEvidence(path, [delivery("d1", "/skill:review the diff")])).toEqual({
+        d1: "unknown",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("is unknown when a user row after the send matches no delivery", () =>
+    Effect.gen(function* () {
+      const path = write(yield* tempStateDir, [...header, user(2, "Rewritten by an extension.")]);
+      expect(piEvidence(path, [delivery("d1", "Open a PR.")])).toEqual({ d1: "unknown" });
+      // The Driver saw pi take it, whatever the text became.
+      expect(
+        piEvidence(path, [{ ...delivery("d1", "Open a PR."), inputId: `pi:${SENT_AT + 2}` }]),
+      ).toEqual({ d1: "read" });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives a row that could be either of two alike to neither", () =>
+    Effect.gen(function* () {
+      const dir = yield* tempStateDir;
+      const alike = [delivery("d1", "Again."), delivery("d2", "Again.")];
+      const neither = { d1: "unknown", d2: "unknown" };
+      // Sent in one millisecond.
+      expect(piEvidence(write(dir, [...header, user(2, "Again.")]), alike)).toEqual(neither);
+      // pi gave no creation time.
+      const undated = (seconds: number) => ({
+        ...user(seconds, "Again."),
+        message: { role: "user", content: "Again." },
+      });
+      expect(piEvidence(write(dir, [...header, undated(2)]), alike)).toEqual(neither);
+      expect(piEvidence(write(dir, [...header, undated(2), undated(3)]), alike)).toEqual({
+        d1: "read",
+        d2: "read",
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("names the row it read, for Chat to pair after a restart", () =>
+    Effect.gen(function* () {
+      const path = write(yield* tempStateDir, [...header, user(2, "Again.")]);
+      expect(findings(path, [delivery("d1", "Again.")])).toEqual({
+        d1: { verdict: "read", inputId: `pi:${SENT_AT + 2}` },
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("gives a row to the one of two alike that was sent when pi created it", () =>
+    Effect.gen(function* () {
+      // pi lost the first unread, and took the second.
+      const path = write(yield* tempStateDir, [...header, user(2, "Again.")]);
+      expect(
+        piEvidence(path, [delivery("d1", "Again."), delivery("d2", "Again.", SENT_AT + 1)]),
+      ).toEqual({ d1: "unread", d2: "read" });
     }).pipe(Effect.scoped),
   );
 

@@ -40,6 +40,8 @@ export interface FakeProcess {
   readonly spec: StartSpec;
   readonly sessionRef: string;
   readonly prompts: Array<string>;
+  /** Prompts and steers in order, as the driver was handed them. */
+  readonly inputs: Array<PromptInput>;
   /** Steers in order, with the ref each got. */
   readonly steers: Array<{ readonly text: string; readonly ref: string }>;
   /**
@@ -113,6 +115,10 @@ export interface FakeProcess {
   readonly reportModel: (model: string) => Effect.Effect<void>;
   /** The harness compacted its context, as the Codex driver reports it. */
   readonly compact: Effect.Effect<void>;
+  /** What the harness showed about a delivery's prompt. */
+  readonly showInput: (
+    evidence: Omit<Extract<DriverEvent, { readonly type: "input-evidence" }>, "type">,
+  ) => Effect.Effect<void>;
   /**
    * The harness asks a person a question of its own (Claude's AskUserQuestion, Codex's
    * `request_user_input`), and is told what the driver answers: a child is sent to `regent_ask`
@@ -230,7 +236,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
    */
   const write = <A>(
     operation: string,
-    handOver: Effect.Effect<void, DriverError>,
+    input: PromptInput,
     record: Effect.Effect<A>,
   ): Effect.Effect<A, DriverError | InputRefused> =>
     Effect.gen(function* () {
@@ -249,7 +255,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
       if (failure === "before-send") {
         return yield* new DriverError({ operation, detail: "fake failure before the send" });
       }
-      yield* handOver;
+      yield* input.handOver(input.text);
       if (failure === "refused") {
         return yield* new InputRefused({ operation, detail: "fake refusal" });
       }
@@ -367,6 +373,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           spec,
           sessionRef,
           prompts: [],
+          inputs: [],
           steers: [],
           steered: steerCount.reached,
           interrupts: 0,
@@ -415,6 +422,7 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
           changeSession: (ref) => emit({ type: "session-changed", sessionRef: ref }),
           reportModel: (model) => emit({ type: "model-reported", model }),
           compact: emit({ type: "context-compacted" }),
+          showInput: (evidence) => emit({ type: "input-evidence", ...evidence }),
           ask: (question) =>
             spec.hasParent === true && options.noAskRedirect !== true
               ? Effect.succeed(ASK_REDIRECT)
@@ -464,13 +472,15 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
               ? (processStart(fake.pid) ?? "")
               : `fake-start-${fake.pid}`,
           sessionRef,
-          prompt: ({ deliveryId, text, handOver }: PromptInput) =>
+          prompt: (input: PromptInput) =>
             fake.exited
               ? Effect.fail(new DriverError({ operation: "deliver a prompt", detail: "exited" }))
               : write(
                   "deliver a prompt",
-                  handOver,
+                  input,
                   Effect.gen(function* () {
+                    const { deliveryId, text } = input;
+                    fake.inputs.push(input);
                     fake.prompts.push(text);
                     const ref =
                       options.promptId?.(deliveryId) ?? `ref-${fake.pid}-${fake.prompts.length}`;
@@ -487,16 +497,18 @@ export const makeFakeDriver = (options: FakeDriverOptions = {}) => {
                     return { disposition: "started" as const, ref };
                   }),
                 ),
-          steer: ({ deliveryId, text, handOver }: PromptInput) =>
+          steer: (input: PromptInput) =>
             fake.exited
               ? Effect.fail(new DriverError({ operation: "steer", detail: "exited" }))
               : write(
                   "steer",
-                  handOver,
+                  input,
                   Effect.gen(function* () {
+                    const { deliveryId, text } = input;
                     const ref =
                       options.promptId?.(deliveryId) ??
                       `steer-${fake.pid}-${fake.steers.length + 1}`;
+                    fake.inputs.push(input);
                     fake.steers.push({ text, ref });
                     if (options.echoSteersEarly === true) {
                       yield* fake.readSteer(ref);

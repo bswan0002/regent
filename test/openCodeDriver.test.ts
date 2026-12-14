@@ -189,6 +189,30 @@ describe("the OpenCode driver", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("loads a skill OpenCode lists beside the text, and sends any other as text alone", () =>
+    Effect.gen(function* () {
+      const { opencode, server, process } = yield* runningTurn();
+      opencode.servers.home.skills.push("review");
+      const asking = (name: string) =>
+        delivering(`@${name} the diff`, undefined, { name, args: "the diff" });
+      const listed = yield* process.steer(asking("review"));
+      const unlisted = yield* process.prompt(asking("nope"));
+      expect(
+        server.requests("POST /api/session/:id/prompt").map((request) => request.body),
+      ).toMatchObject([
+        { text: "Work." },
+        {
+          text: "@review the diff",
+          delivery: "steer",
+          skills: [{ id: "review" }],
+          metadata: { regent: listed.ref },
+        },
+        { text: "@nope the diff", delivery: "queue", metadata: { regent: unlisted.ref } },
+      ]);
+      expect(server.requests("POST /api/session/:id/prompt")[2]?.body).not.toHaveProperty("skills");
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("reports the model each step runs, once per change", () =>
     Effect.gen(function* () {
       const { server, events } = yield* start();

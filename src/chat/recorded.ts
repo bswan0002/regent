@@ -42,6 +42,7 @@ interface RecordRow extends Position {
   readonly reply_text: string | null;
   readonly started_at: number | null;
   readonly final_item_id: string | null;
+  readonly input_id: string | null;
 }
 
 const entry = (row: RecordRow): ChatEntry => {
@@ -73,7 +74,12 @@ const entry = (row: RecordRow): ChatEntry => {
       author,
       text,
       ...deliveryFields(
-        { status: row.status!, repeat: !!row.possible_repeat, deliveredAt: row.paired_at },
+        {
+          status: row.status!,
+          repeat: !!row.possible_repeat,
+          deliveredAt: row.paired_at,
+          ...(row.input_id === null ? {} : { inputId: row.input_id }),
+        },
         row.request_part === null &&
           barePrompt({ sender, body, requested_mode: row.requested_mode! }),
       ),
@@ -164,7 +170,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       UNION ALL SELECT * FROM decisions
       ORDER BY at DESC, source DESC, row DESC LIMIT ${PAGE_ROWS + 1}
     )
-    SELECT r.*, t.name, t.project, m.requested_mode, m.request_part, m.mentions,
+    SELECT r.*, t.name, t.project, m.requested_mode, m.request_part, m.mentions, d.input_id,
       CASE WHEN r.source=2 THEN final.turn_id END AS reply_turn_id,
       CASE WHEN r.source=2 THEN substr(final.final_text, 1, ${ITEM_CHARS + 1}) END AS reply_text,
       CASE WHEN final.session_ref IS ${thread.session_ref} THEN final.started_at END AS started_at,
@@ -173,6 +179,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       CASE WHEN length(q.task)>4096 THEN substr(q.task,1,4096) || '…' ELSE q.task END AS question
     FROM recent r LEFT JOIN threads t ON t.thread_id = r.sender
     LEFT JOIN messages m ON r.source=0 AND m.rowid=r.row
+    LEFT JOIN deliveries d ON d.delivery_id=m.delivery_id
     LEFT JOIN requests q ON q.request_id=r.question_id AND q.kind='question' AND q.requester=${id}
     -- Only the single Request's own Inbox item names its implicit Reply. Look up the
     -- verified turn by key even if it lands on the next page. Never parse Message text.
@@ -220,21 +227,29 @@ export const chatReceipts = (sql: SqlClient.SqlClient) =>
         readonly status: string | null;
         readonly possible_repeat: number;
         readonly delivered_at: number | null;
+        readonly input_id: string | null;
       }>`
-        SELECT m.rowid AS row, m.status, m.possible_repeat, m.delivered_at
+        SELECT m.rowid AS row, m.status, m.possible_repeat, m.delivered_at, d.input_id
         FROM json_each(${positions("message")}) AS k
         CROSS JOIN messages m ON m.rowid = k.value
+        LEFT JOIN deliveries d ON d.delivery_id = m.delivery_id
         WHERE m.thread_id = ${threadId}
         UNION ALL
-        SELECT h.rowid, NULL, 0, NULL
+        SELECT h.rowid, NULL, 0, NULL, NULL
         FROM json_each(${positions("reply")}) AS k
         CROSS JOIN human_messages h ON h.rowid = k.value
         WHERE h.sender_thread_id = ${threadId} AND h.read_at IS NOT NULL
       `;
-      return rows.map(({ row, status, possible_repeat, delivered_at }) =>
+      return rows.map(({ row, status, possible_repeat, delivered_at, input_id }) =>
         status === null
           ? { row, read: true as const }
-          : { row, status, repeat: !!possible_repeat, deliveredAt: delivered_at },
+          : {
+              row,
+              status,
+              repeat: !!possible_repeat,
+              deliveredAt: delivered_at,
+              ...(input_id === null ? {} : { inputId: input_id }),
+            },
       );
     }),
   );

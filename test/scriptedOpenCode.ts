@@ -74,6 +74,8 @@ export interface OpenCodeHome {
   readonly sessions: Map<string, ScriptedSession>;
   /** The model a session with none runs (`GET /api/model/default`). */
   defaultModel: OpenCodeModel | undefined;
+  /** The ids of the skills it lists (`GET /api/skill`). */
+  readonly skills: Array<string>;
   /** Shell jobs by session (`GET /api/experimental/job`). */
   readonly jobs: Map<string, Array<Json>>;
 }
@@ -81,6 +83,7 @@ export interface OpenCodeHome {
 export const makeOpenCodeHome = (): OpenCodeHome => ({
   sessions: new Map(),
   defaultModel: { providerID: "opencode", id: "default-model" },
+  skills: [],
   jobs: new Map(),
 });
 
@@ -263,6 +266,8 @@ export const makeScriptedOpenCodeServers = (home: OpenCodeHome = makeOpenCodeHom
           session.model = request.body?.["model"];
           yield* emit("session.model.selected", { sessionID: sid, model: session.model });
           return ok({ data: null });
+        case "GET /api/skill":
+          return ok({ data: home.skills.map((id) => ({ id })) });
         case "GET /api/model/default":
           return ok({
             data:

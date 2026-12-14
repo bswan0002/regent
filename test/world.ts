@@ -22,7 +22,7 @@ import { makeClaudeHarness } from "../src/claude/harness.ts";
 import { makeCodexHarness } from "../src/codex/harness.ts";
 import { makeOpenCodeHarness } from "../src/opencode/harness.ts";
 import type {
-  DeliveryVerdict,
+  DeliveryFinding,
   HarnessDefinition,
   HarnessName,
   SentDelivery,
@@ -74,7 +74,7 @@ export interface WorldFakes {
  */
 export type SettleScript = (
   delivery: SentDelivery,
-) => DeliveryVerdict | undefined | Effect.Effect<DeliveryVerdict | undefined, DriverError>;
+) => DeliveryFinding | undefined | Effect.Effect<DeliveryFinding | undefined, DriverError>;
 
 export interface WorldOptions {
   /**
@@ -265,9 +265,9 @@ export const makeWorld = (options: WorldOptions = {}) =>
             }),
         evidence: (spec) =>
           Effect.gen(function* () {
-            const own: Readonly<Record<string, DeliveryVerdict>> =
+            const own: Readonly<Record<string, DeliveryFinding>> =
               definition.evidence === undefined ? {} : yield* definition.evidence(spec);
-            const verdicts: Record<string, DeliveryVerdict> = {};
+            const verdicts: Record<string, DeliveryFinding> = {};
             for (const delivery of spec.deliveries) {
               const scripted = settle(delivery);
               const verdict = Effect.isEffect(scripted) ? yield* scripted : scripted;

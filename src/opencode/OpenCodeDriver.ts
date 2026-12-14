@@ -61,6 +61,7 @@ import {
   type LiveSettings,
   type ProcessExit,
   type PromptInput,
+  type SkillInvocation,
   SessionLost,
   type StartSpec,
   type TurnOutcome,
@@ -100,6 +101,8 @@ export const openCodePromptRef = (deliveryId: string): string => `regent:${deliv
 
 /** How long an interrupt waits for a turn regent just started to report its start. */
 const TURN_START_WAIT = Duration.seconds(10);
+/** How long a prompt waits to learn whether a skill is there, before it goes as text. */
+const SKILLS_TIMEOUT = Duration.seconds(10);
 const TOOL_SUMMARY_MAX_CHARS = 200;
 /** How many of the newest user messages show whether the model read an input regent cancelled. */
 const RECENT_MESSAGES = 50;
@@ -731,15 +734,41 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
       );
     }
 
+    /**
+     * The skill to load beside the text, which names it already. OpenCode refuses a prompt with a
+     * skill it does not have, so one it does not list goes as text alone.
+     */
+    const skillsOf = (skill: SkillInvocation | undefined): Effect.Effect<ReadonlyArray<string>> =>
+      skill === undefined
+        ? Effect.succeed([])
+        : server
+            .request(
+              "GET",
+              `/api/skill?${new URLSearchParams({ "location[directory]": spec.cwd }).toString()}`,
+            )
+            .pipe(
+              Effect.timeout(SKILLS_TIMEOUT),
+              Effect.map((listed) => {
+                const data = field(listed, "data");
+                const known =
+                  Array.isArray(data) &&
+                  data.some((item) => stringField(item, "id") === skill.name);
+                return known ? [skill.name] : [];
+              }),
+              Effect.orElseSucceed(() => []),
+            );
+
     /** Puts input in the session's inbox: `steer` when idle, so it runs at once; `queue` otherwise. */
     const deliverInput = Effect.fn("OpenCodeDriver.deliverInput")(function* (
       text: string,
       ref: string,
       delivery: "steer" | "queue",
+      skills: ReadonlyArray<string>,
     ) {
       const response = yield* server.request("POST", `${sessionPath}/prompt`, {
         text,
         delivery,
+        ...(skills.length === 0 ? {} : { skills: skills.map((id) => ({ id })) }),
         metadata: { [REGENT_KEY]: ref },
       });
       const inboxId = stringField(field(response, "data"), "id");
@@ -753,12 +782,13 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
     const prompt = Effect.fn("OpenCodeDriver.prompt")(function* (
       text: string,
       ref: string,
-      handOver: Effect.Effect<void, DriverError>,
+      skills: ReadonlyArray<string>,
+      handOver: PromptInput["handOver"],
     ) {
-      yield* handOver;
+      yield* handOver(text);
       if (!running && !startingTurn) {
         startingTurn = true;
-        yield* deliverInput(text, ref, "steer").pipe(
+        yield* deliverInput(text, ref, "steer", skills).pipe(
           Effect.tapError(() =>
             Effect.sync(() => {
               startingTurn = false;
@@ -767,7 +797,7 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
         );
         return { disposition: "started" as const, ref };
       }
-      yield* deliverInput(text, ref, "queue");
+      yield* deliverInput(text, ref, "queue", skills);
       return { disposition: "queued" as const, ref };
     });
 
@@ -819,18 +849,20 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
       processStart: started,
       sessionRef: sessionId,
       attachEndpoint: endpointUrl(server.url, server.password),
-      prompt: ({ deliveryId, text, handOver }) =>
-        prompt(text, openCodePromptRef(deliveryId), handOver).pipe(
+      prompt: ({ deliveryId, text, skill, handOver }) =>
+        skillsOf(skill).pipe(
+          Effect.flatMap((skills) => prompt(text, openCodePromptRef(deliveryId), skills, handOver)),
           Effect.mapError(toInputError("deliver a prompt")),
         ),
-      steer: ({ deliveryId, text, handOver }: PromptInput) => {
+      steer: ({ deliveryId, text, skill, handOver }: PromptInput) => {
         const ref = openCodePromptRef(deliveryId);
         return Effect.gen(function* () {
-          if (!running) return yield* prompt(text, ref, handOver);
-          yield* handOver;
+          const skills = yield* skillsOf(skill);
+          if (!running) return yield* prompt(text, ref, skills, handOver);
+          yield* handOver(text);
           // Registered first: OpenCode can deliver the steer before it answers the request.
           pendingSteers.add(ref);
-          yield* deliverInput(text, ref, "steer").pipe(
+          yield* deliverInput(text, ref, "steer", skills).pipe(
             Effect.tapError(() => Effect.sync(() => pendingSteers.delete(ref))),
           );
           return { disposition: "queued" as const, ref };

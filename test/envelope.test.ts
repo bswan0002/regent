@@ -8,6 +8,7 @@ import {
   type EnvelopeRequest,
   formatHeadline,
   formatPrompt,
+  formatSkill,
 } from "../src/headless/envelope.ts";
 
 const senders = new Map([["t-a", { project: "alpha", name: "a" }]]);
@@ -61,6 +62,64 @@ describe("a Message settling could not account for (#413)", () => {
     );
     expect(prompt).toContain("[1] From the human (it may be a repeat:");
     expect(prompt).toContain("[2] From the human:\nThen rest.");
+  });
+});
+
+describe("a Message that opens with a skill (#900)", () => {
+  const mentions = JSON.stringify([{ kind: "skill", target: "review", start: 0, end: 7 }]);
+  const skill = (message: Partial<EnvelopeMessage>) =>
+    formatSkill(
+      [{ sender: "human", body: "@review the diff", mentions, ...message }],
+      senders,
+      "alpha",
+    );
+
+  it("is the skill and the rest of the text, with regent's notes after it", () => {
+    expect(skill({})).toEqual({ name: "review", args: "the diff" });
+    expect(skill({ body: "@review" })).toEqual({ name: "review", args: "" });
+    expect(skill({ possible_repeat: 1 })).toEqual({
+      name: "review",
+      args: expect.stringMatching(/^the diff\n\n\[regent: This Message may be a repeat\./),
+    });
+  });
+
+  it("keeps a path selected in its arguments as the path its harness reads", () => {
+    const withPath = JSON.stringify([
+      { kind: "skill", target: "review", start: 0, end: 7 },
+      { kind: "file", target: "src/a.ts", start: 8, end: 17 },
+    ]);
+    const expected = { name: "review", args: "`src/a.ts` now" };
+    expect(skill({ body: "@review @src/a.ts now", mentions: withPath })).toEqual(expected);
+    const indented = JSON.stringify([
+      { kind: "skill", target: "review", start: 2, end: 9 },
+      { kind: "file", target: "src/a.ts", start: 10, end: 19 },
+    ]);
+    expect(skill({ body: "  @review @src/a.ts now", mentions: indented })).toEqual(expected);
+  });
+
+  it("stays whole as text when its author selected several skills", () => {
+    const several = JSON.stringify([
+      { kind: "skill", target: "review", start: 0, end: 7 },
+      { kind: "skill", target: "tdd", start: 12, end: 16 },
+    ]);
+    expect(skill({ body: "@review and @tdd it", mentions: several })).toBeUndefined();
+  });
+
+  it("stays as text, with the skill's file, when its harness has several of that name", () => {
+    const path = "/skills/b/SKILL.md";
+    const ambiguous = JSON.stringify([{ kind: "skill", target: "review", path, start: 0, end: 7 }]);
+    expect(skill({ mentions: ambiguous })).toBeUndefined();
+    expect(
+      formatPrompt(
+        [{ sender: "human", body: "@review the diff", mentions: ambiguous }],
+        senders,
+        "alpha",
+      ),
+    ).toContain(path);
+  });
+
+  it("is no skill when its author selected none", () => {
+    expect(skill({ mentions: null })).toBeUndefined();
   });
 });
 
