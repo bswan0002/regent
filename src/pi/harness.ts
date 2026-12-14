@@ -89,6 +89,11 @@ export const makePiHarness = (options: PiHarnessOptions = {}): HarnessDefinition
             )
           : Effect.succeed(verdicts);
       }),
+    // Loaded on demand, as the driver is: the reader runs pi.
+    skills: (spec) =>
+      Effect.promise(() => import("./skills.ts")).pipe(
+        Effect.flatMap((module) => module.piSkills()(spec)),
+      ),
     // pi has no permission prompts: it records the mode only.
     enforcesPermissionModes: false,
     // The extension steers and stops turns while attached (#1, stories 71-72).

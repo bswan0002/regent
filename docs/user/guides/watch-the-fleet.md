@@ -139,7 +139,7 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 | Enter               | Send, or answer the question                                            |
 | Shift+Enter, Ctrl+J | Add a line. You can also paste several lines.                           |
 | Tab                 | Go to the next question, approval or Message. Indent if none is waiting |
-| @                   | Find a file or directory to mention                                     |
+| @                   | Find a skill, file or directory to mention                              |
 | Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                                    |
 | Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52                   |
 | Ctrl+T              | Toggle mouse handling to use your terminal's own selection              |
@@ -148,7 +148,11 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 
 To see every key, press Ctrl+P and choose Keyboard shortcuts. In chat, typing `?` adds it to your draft.
 
-Type `@` in a Message to find files and directories in that Thread's workspace, new files included. Use ↑ ↓ to choose, Enter or a click to insert, and Esc to close the list. Tab opens a directory to search inside it. Git-ignored files stay out unless you type the path of the directory that holds them, such as `@node_modules/`. The agent gets the path, not the contents. A path you select is colored. Change its text and it's plain text again, as is any `@` you type or paste yourself.
+Type `@` in a Message to find files and directories in that Thread's workspace, new files included, and the skills its harness has there. Use ↑ ↓ to choose, Enter or a click to insert, and Esc to close the list. Tab opens a directory to search inside it. Git-ignored files stay out unless you type the path of the directory that holds them, such as `@node_modules/`.
+
+The agent gets a path, not the contents. Selecting a skill asks the agent to use it where your Message names it, so `Use @diagnosing-bugs to investigate, then @tdd to fix it` works as it reads. Skills come first and match on their names. They can take a few seconds to appear, and files keep working if the harness can't list them.
+
+What you select is colored. Change its text and it's plain text again, as is any `@` you type or paste yourself.
 
 Some terminals can't tell Shift+Enter from Enter. The key list shows Shift+Enter only where it works. Ctrl+J and Alt+Enter always add a line.
 

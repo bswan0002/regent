@@ -76,6 +76,8 @@ const boundary = (text: string, offset: number, left = false) => {
 
 /** Text right after a mention that makes it read as another name, such as `s` or `.bak`. */
 const EXTENDS = /^\.*(?:[\p{Script=Latin}\p{M}\p{N}_/\\-]|\u200D)/u;
+/** A skill's name can also go on after a colon, as `plugin:name` does. A path's `:12` is a line. */
+const EXTENDS_SKILL = /^[.:]*(?:[\p{Script=Latin}\p{M}\p{N}_/\\-]|\u200D)/u;
 /** Text right before it that does, as in an email address. */
 const PRECEDES = /[\p{L}\p{N}_@/]$/u;
 
@@ -91,7 +93,8 @@ const remaining = (d: Draft, start: number, end: number, size: number, text: str
       mention.start >= end
         ? { ...mention, start: mention.start + by, end: mention.end + by }
         : mention;
-    return EXTENDS.test(text.slice(moved.end, moved.end + 64)) ||
+    const extended = moved.kind === "skill" ? EXTENDS_SKILL : EXTENDS;
+    return extended.test(text.slice(moved.end, moved.end + 64)) ||
       PRECEDES.test(text.slice(Math.max(0, moved.start - 2), moved.start))
       ? []
       : [moved];
@@ -159,15 +162,14 @@ export const triggerOf = (d: Draft, opened?: Trigger): Trigger | null => {
   return /\s/.test(query) ? null : { at, query };
 };
 
+/** What a mention names, before it has a place in the text. */
+export type Selection = Omit<Mention, "start" | "end">;
+
 /** Replace what was typed with the selection, as one step to undo. */
-export const acceptMention = (
-  d: Draft,
-  { at }: Trigger,
-  { kind, target }: Pick<Mention, "kind" | "target">,
-): Draft => {
-  const name = "@" + target;
+export const acceptMention = (d: Draft, { at }: Trigger, selected: Selection): Draft => {
+  const name = "@" + selected.target;
   const space = /^\s/.test(d.text.slice(d.cursor)) ? "" : " ";
-  return replace(d, name + space, at, [{ kind, target, start: 0, end: name.length }]);
+  return replace(d, name + space, at, [{ ...selected, start: 0, end: name.length }]);
 };
 
 /** Write a directory's path, still as text, to go on searching inside it. */

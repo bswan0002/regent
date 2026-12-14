@@ -196,7 +196,9 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
   for (const result of rows) {
     const item = entry(result);
     size += item.text.length + (item.question?.length ?? 0);
-    for (const { target } of item.mentions ?? []) size += target.length;
+    for (const { target, path } of item.mentions ?? []) {
+      size += target.length + (path?.length ?? 0);
+    }
     if (items.length >= PAGE_ROWS || size > PAGE_CHARS) break;
     items.push(item);
   }

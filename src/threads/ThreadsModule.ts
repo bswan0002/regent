@@ -112,6 +112,7 @@ import {
   type RoleCreator,
   type RoleOverrides,
   threadLaunchArgs,
+  threadLaunchSettings,
 } from "../roles/Roles.ts";
 import * as Requests from "../requests/requests.ts";
 import { AgentCredentials, authenticateAgent } from "../adapters/agentIdentity.ts";
@@ -171,6 +172,7 @@ import {
   THREAD_RESOLVE,
   THREAD_SET,
   THREAD_SHOW,
+  THREAD_SKILLS,
   THREAD_UNARCHIVE,
   ThreadArchive,
   ThreadCreate,
@@ -180,10 +182,12 @@ import {
   ThreadResolve,
   ThreadSet,
   ThreadShow,
+  ThreadSkills,
   ThreadUnarchive,
   type ThreadView,
   type WakePolicy,
 } from "./operations.ts";
+import { makeSkillSearch } from "./skills.ts";
 import {
   ADDRESS_SYNTAX,
   branchProblem,
@@ -643,6 +647,7 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
 
   const readModel = ReadModel.make(sql);
   const accounts = Accounts.make(sql, options.configDir, harnesses);
+  const searchSkills = yield* makeSkillSearch(harnesses);
   const harnessSwap = HarnessSwap.make(
     sql,
     options.configDir,
@@ -2720,6 +2725,16 @@ export const makeThreadsModule: (options: ThreadsModuleOptions) => ModuleFactory
         Effect.gen(function* () {
           const { config, settings } = yield* loadValidConfig;
           return yield* detailOf(yield* resolve(config, input), settings);
+        }),
+      ),
+      [THREAD_SKILLS]: query(ThreadSkills, ({ threadId }) =>
+        Effect.gen(function* () {
+          const row = yield* readThread(sql, threadId);
+          if (row === undefined) return yield* reject(`No Thread has id ${threadId}.`);
+          const { args, env } = threadLaunchSettings(options, row);
+          return yield* searchSkills({ harness: row.harness, cwd: row.cwd, args, env }).pipe(
+            Effect.catch((error) => reject(error.message)),
+          );
         }),
       ),
       [THREAD_LIST]: query(ThreadList, (input) =>

@@ -12,7 +12,7 @@ import { OPENCODE_SUBAGENT_TOOL } from "./policy.ts";
 export interface OpenCodeHarnessOptions {
   /** The `opencode` CLI. Defaults to `opencode` on PATH. */
   readonly command?: string;
-  /** Starts the server the evidence reader asks. Defaults to `opencode serve`. */
+  /** Starts the server the evidence and skill readers ask. Defaults to `opencode serve`. */
   readonly server?: OpenCodeServerFactory;
 }
 
@@ -42,6 +42,15 @@ export const makeOpenCodeHarness = (options: OpenCodeHarnessOptions = {}): Harne
       Effect.promise(() => import("./evidence.ts")).pipe(
         Effect.flatMap((module) =>
           module.openCodeEvidence({
+            command,
+            ...(options.server === undefined ? {} : { server: options.server }),
+          })(spec),
+        ),
+      ),
+    skills: (spec) =>
+      Effect.promise(() => import("./skills.ts")).pipe(
+        Effect.flatMap((module) =>
+          module.openCodeSkills({
             command,
             ...(options.server === undefined ? {} : { server: options.server }),
           })(spec),
