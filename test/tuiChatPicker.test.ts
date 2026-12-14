@@ -160,6 +160,13 @@ describe("the @ picker", () => {
       yield* chat.press(KEYS.enter);
       yield* chat.renders("the send", () => chat.sent.length === 1);
       expect(chat.sent[0]!.input).toEqual({ kind: "message", body: "@readme @chat" });
+      // The next Message's @ is another one, even where the last one was dismissed.
+      yield* chat.search("@read", "@my docs/read me.md");
+      yield* chat.press(ESCAPE);
+      yield* chat.renders("no list at the start", () => chat.rows().length === 0);
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the second send", () => chat.sent.length === 2);
+      yield* chat.search("@chat", "@src/tui/Chat.ts");
     }).pipe(Effect.scoped),
   );
 
@@ -232,7 +239,7 @@ describe("the @ picker", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("says when it cannot search, and Enter still sends the text", () =>
+  it.effect("says when it cannot search, and Enter closes it before one sends the text", () =>
     Effect.gen(function* () {
       const chat = yield* openChat({
         paths: (_, query) =>
@@ -242,6 +249,9 @@ describe("the @ picker", () => {
       yield* chat.renders("the failure", () => chat.text().includes("Could not search files."));
       yield* chat.press("y");
       yield* chat.renders("no match", () => chat.text().includes("No matching files"));
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("no list", () => !chat.text().includes("No matching files"));
+      expect(chat.sent).toEqual([]);
       yield* chat.press(KEYS.enter);
       yield* chat.renders("the send", () => chat.sent.length === 1);
       expect(chat.sent[0]!.input).toEqual({ kind: "message", body: "ask @xy" });
@@ -262,6 +272,25 @@ describe("the @ picker", () => {
       const row = chat.lines().findIndex((line) => line.includes("@file-8.ts"));
       yield* chat.click(10, row + 1);
       yield* chat.renders("the mention", () => chat.draft() === "@file-8.ts");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a row chosen when the same text finds fewer", () =>
+    Effect.gen(function* () {
+      let found = paths("a1.ts", "a2.ts", "a3.ts");
+      const chat = yield* openChat({ paths: () => Promise.resolve(found) });
+      yield* chat.search("@a", "@a1.ts");
+      yield* chat.press(KEYS.up);
+      yield* chat.renders("the last", () => chat.chosen() === "@a3.ts");
+      found = paths("a1.ts");
+      yield* chat.press(ESCAPE);
+      yield* chat.renders("no list", () => chat.rows().length === 0);
+      yield* chat.press("\u007F\u007F");
+      yield* chat.press("\u007F");
+      yield* chat.renders("no draft", () => !chat.draft());
+      yield* chat.search("@a", "@a1.ts");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the mention", () => chat.draft() === "@a1.ts");
     }).pipe(Effect.scoped),
   );
 

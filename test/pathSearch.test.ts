@@ -68,7 +68,21 @@ describe("searching a workspace's paths", () => {
       const { root, find } = yield* repo;
       write(NodePath.dirname(root), "outside/secret.txt");
       NodeFS.symlinkSync("../outside", NodePath.join(root, "link"));
-      for (const query of ["../outside/", "/etc/", "link/", "src/../../outside/", ".git/", "HEAD"])
+      NodeFS.symlinkSync("../outside/secret.txt", NodePath.join(root, "leak.txt"));
+      NodeFS.symlinkSync(".git", NodePath.join(root, "internals"));
+      NodeFS.symlinkSync("README.md", NodePath.join(root, "readable.md"));
+      expect(yield* find("")).toEqual(["readable.md", "README.md"]);
+      for (const query of [
+        "link",
+        "leak",
+        "internals/",
+        "../outside/",
+        "/etc/",
+        "link/",
+        "src/../../outside/",
+        ".git/",
+        "HEAD",
+      ])
         expect(yield* find(query)).toEqual([]);
     }).pipe(Effect.scoped),
   );

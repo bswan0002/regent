@@ -7,7 +7,6 @@ import * as NodeUtil from "node:util";
 import type { Key } from "ink";
 import type { Mention } from "../headless/mentions.ts";
 import { cells, type Line, seg, type Seg } from "./line.ts";
-import type { Role } from "./theme.ts";
 
 /** Both ends of the selection are UTF-16 offsets on grapheme boundaries. */
 interface Snapshot {
@@ -134,6 +133,8 @@ const replace = (
 export const restoreDraft = ({ text, mentions }: Authored, d: Draft = emptyDraft): Draft =>
   replace(replace(emptyDraft, text, 0, mentions), d.text, undefined, d.mentions);
 
+const covers = ({ start, end }: Mention, offset: number) => start <= offset && offset < end;
+
 /** Where the `@` being completed stands, and what follows it up to the cursor. */
 export interface Trigger {
   readonly at: number;
@@ -147,7 +148,7 @@ export interface Trigger {
 export const triggerOf = (d: Draft, opened?: Trigger): Trigger | null => {
   if (d.cursor !== d.anchor) return null;
   const before = d.text.slice(0, d.cursor);
-  const unselected = (at: number) => !d.mentions.some(({ start, end }) => start <= at && at < end);
+  const unselected = (at: number) => !d.mentions.some((mention) => covers(mention, at));
   if (opened && before.startsWith("@" + opened.query, opened.at) && unselected(opened.at)) {
     const query = before.slice(opened.at + 1);
     if (!/\s/.test(query.slice(opened.query.length))) return { at: opened.at, query };
@@ -267,9 +268,9 @@ const renderRow = (d: Draft, row: Row): Line => {
     if (!cursor && !selected && last && (offset === d.text.length || d.text[offset] === "\n"))
       break;
     const tint = selected ? "selection" : undefined;
-    const role: Role | undefined = cursor
+    const role = cursor
       ? "cursor"
-      : d.mentions.some((mention) => mention.start <= offset && offset < mention.end)
+      : d.mentions.some((mention) => covers(mention, offset))
         ? "link"
         : undefined;
     if (!cursor && last && last.role === role && last.tint === tint) {

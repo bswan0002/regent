@@ -60,7 +60,8 @@ const entry = (row: RecordRow): ChatEntry => {
         : isWaitSender(sender)
           ? "regent"
           : sender;
-    const mentions = storedMentions(row.mentions);
+    // Those past a clipped body would only fill the page.
+    const mentions = storedMentions(row.mentions).filter(({ end }) => end <= ITEM_CHARS);
     return {
       ...clip,
       ...(mentions.length ? { mentions } : {}),
@@ -188,6 +189,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
   for (const result of rows) {
     const item = entry(result);
     size += item.text.length + (item.question?.length ?? 0);
+    for (const { target } of item.mentions ?? []) size += target.length;
     if (items.length >= PAGE_ROWS || size > PAGE_CHARS) break;
     items.push(item);
   }

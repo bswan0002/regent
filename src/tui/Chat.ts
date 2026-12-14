@@ -530,6 +530,7 @@ export const Chat = ({
     if (data.warning) return notify("Edit before sending · paste skipped");
     if (!data.text.trim() || blocked()) return;
     const undo = drafts.send(field, source, id, now());
+    picker.track("other");
     latest();
     // Keyboard and mouse use separate Ink/Node listeners. A click on the way back, read with
     // this Enter, takes the Message back.
@@ -615,8 +616,7 @@ export const Chat = ({
     select(null);
     drafts.edit(chatField(id, next), (d) => pasteDraft(d, text));
     if (next) return;
-    if (pasted) picker.pasted();
-    else picker.track(true);
+    picker.track(pasted ? "paste" : "typing");
   };
   const toggleKeys = () => {
     decide(null);
@@ -726,7 +726,7 @@ export const Chat = ({
     if (!editable) return;
     const before = drafts.get(field).draft.text;
     drafts.edit(field, (d) => editDraft(d, input, key, size, maxRows));
-    picker.track(drafts.get(field).draft.text !== before);
+    picker.track(drafts.get(field).draft.text === before ? "other" : "typing");
   };
 
   const editorStart = 3 + room;
@@ -745,7 +745,7 @@ export const Chat = ({
         extend,
       ),
     );
-    picker.track(false);
+    picker.track("other");
   };
   const dragTo = (pos: Motion) => {
     if (drag.current === "draft") moveCaret(pos, true);

@@ -107,26 +107,27 @@ const rank = (listing: Listing, query: string) => {
   return found.map(({ target }) => target);
 };
 
+/** Where a path leads, links followed, when that is in the workspace and not one of git's files. */
+const inside = async (root: string, path: string) => {
+  const real = await NodeFSP.realpath(NodePath.join(root, path));
+  const steps = NodePath.relative(root, real).split(NodePath.sep);
+  return steps[0] === ".." || steps.includes(".git")
+    ? undefined
+    : { real, directory: (await NodeFSP.stat(real)).isDirectory() };
+};
+
 /** git's index can name a file that is gone, and a submodule or a link to a directory as a file. */
 const onDisk = (root: string, path: string) =>
-  attempt(() => NodeFSP.stat(NodePath.join(root, path)).then((stat) => stat.isDirectory())).pipe(
-    Effect.catch(() => attempt(() => NodeFSP.lstat(NodePath.join(root, path)).then(() => false))),
-    Effect.map((directory): WorkspacePath => {
+  attempt(() => inside(root, path)).pipe(
+    Effect.map((found): WorkspacePath | undefined => {
       const plain = path.replace(/\/$/, "");
-      return directory ? { kind: "directory", path: `${plain}/` } : { kind: "file", path: plain };
+      if (found === undefined) return undefined;
+      return found.directory
+        ? { kind: "directory", path: `${plain}/` }
+        : { kind: "file", path: plain };
     }),
-    Effect.option,
+    Effect.orElseSucceed(() => undefined),
   );
-
-const within = (root: string, path: string) =>
-  path === root || path.startsWith(root + NodePath.sep);
-
-/** The directory a query's typed prefix names, or undefined when it names none. */
-const scopeOf = (root: string, prefix: string) =>
-  attempt(async () => {
-    const dir = await NodeFSP.realpath(NodePath.join(root, prefix));
-    return (await NodeFSP.stat(dir)).isDirectory() ? dir : undefined;
-  }).pipe(Effect.orElseSucceed(() => undefined));
 
 export const makePathSearch = Effect.gen(function* () {
   const listings = yield* Cache.makeWith(list, {
@@ -138,21 +139,23 @@ export const makePathSearch = Effect.gen(function* () {
     const query = typed.replace(/^(?:\.\/+)+/, "");
     const prefix = query.slice(0, query.lastIndexOf("/") + 1);
     const steps = prefix.split("/");
-    // Nothing outside the workspace, and none of git's own files.
-    if (query.startsWith("/") || steps.includes("..") || steps.includes(".git")) return [];
-    const scope = prefix === "" ? root : yield* scopeOf(root, prefix);
-    if (scope !== undefined && !within(root, scope)) return [];
+    if (query.startsWith("/") || steps.includes("..")) return [];
+    // A prefix that names no directory is only part of what to match.
+    const scope = yield* attempt(() => inside(root, prefix)).pipe(
+      Effect.orElseSucceed(() => "missing" as const),
+    );
+    if (scope === undefined) return [];
     const ranked =
-      scope === undefined
+      scope === "missing" || !scope.directory
         ? rank(yield* Cache.get(listings, root), query)
-        : rank(yield* Cache.get(listings, scope), query.slice(prefix.length)).map(
+        : rank(yield* Cache.get(listings, scope.real), query.slice(prefix.length)).map(
             (path) => prefix + path,
           );
     const found: Array<WorkspacePath> = [];
     for (const path of ranked) {
       if (found.length === LIMIT) break;
       const entry = yield* onDisk(root, path);
-      if (entry._tag === "Some") found.push(entry.value);
+      if (entry !== undefined) found.push(entry);
     }
     return found;
   });

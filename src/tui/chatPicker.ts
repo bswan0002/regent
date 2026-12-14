@@ -3,7 +3,7 @@
  * (`packages/tui/src/component/prompt/autocomplete.tsx`): Enter accepts, Tab opens a directory,
  * the ends wrap. Accepting only edits the draft. Deviations:
  * - Pasting an `@name` never opens it, so the Enter after a paste still sends.
- * - With nothing to accept, Enter closes it and sends, where OpenCode's does nothing.
+ * - With nothing to accept, Enter closes it, where OpenCode's does nothing. The next one sends.
  * - Once dismissed it stays closed for that `@`.
  * - Ctrl+P and Ctrl+N do not move in it: Ctrl+P is the palette's (#896).
  */
@@ -83,21 +83,26 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
     };
   }, [source, threadId, query, setFound]);
 
-  const indexFor = (picked: typeof choice, wanted: string) =>
-    picked.query === wanted ? picked.index : 0;
-  /** Follow the draft after a key. Only typing opens the list: the cursor may pass an old `@`. */
-  const track = (typed: boolean) => {
+  /** The chosen row. A later answer to the same text can have fewer. */
+  const indexFor = (picked: typeof choice, wanted: string, count: number) =>
+    picked.query === wanted ? Math.min(picked.index, Math.max(0, count - 1)) : 0;
+  const close = (at: number) => {
+    open(null);
+    dismissed.current = at;
+  };
+  /**
+   * Follow the draft after what changed it. Only typing opens the list: the cursor may pass an old
+   * `@`, and a pasted one is text.
+   */
+  const track = (by: "typing" | "paste" | "other") => {
     const held = openNow.current;
     const next = enabled ? triggerOf(current(), held?.opened) : null;
     if (!next) {
       open(null);
       dismissed.current = null;
     } else if (next.at === dismissed.current) open(null);
-    else if (held?.at !== next.at) open(typed ? { threadId, at: next.at } : null);
-  };
-  const close = (at: number) => {
-    open(null);
-    dismissed.current = at;
+    else if (held?.at !== next.at && by === "paste") close(next.at);
+    else if (held?.at !== next.at) open(by === "typing" ? { threadId, at: next.at } : null);
   };
   const accept = (trigger: Trigger, item: Suggestion) => {
     open(null);
@@ -120,11 +125,10 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
     if (!answers(results, now.query)) return true;
     const { items } = results;
     if (!items.length) {
-      if (!key.return || !deliberatePress(key)) return true;
-      close(now.at);
-      return false;
+      if (key.return && deliberatePress(key)) close(now.at);
+      return true;
     }
-    const index = indexFor(choiceNow.current, now.query);
+    const index = indexFor(choiceNow.current, now.query, items.length);
     if (!entering) {
       const by = key.upArrow ? -1 : 1;
       choose({ query: now.query, index: (index + by + items.length) % items.length });
@@ -145,7 +149,7 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
     // The last answer stays on screen while the next is on its way.
     const shown = found?.threadId === threadId ? found : null;
     const items = shown?.items ?? [];
-    const index = Math.min(indexFor(choice, trigger.query), Math.max(0, items.length - 1));
+    const index = indexFor(choice, trigger.query, items.length);
     const height = Math.max(1, Math.min(room, items.length));
     const top = Math.max(0, index - height + 1);
     const status = !shown
@@ -189,16 +193,5 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
     };
   };
 
-  return {
-    onKey,
-    track,
-    /** Text that was pasted is literal. One already open goes on searching for it. */
-    pasted: () => {
-      const held = openNow.current;
-      const next = enabled ? triggerOf(current(), held?.opened) : null;
-      if (next && held?.at !== next.at) close(next.at);
-      else track(false);
-    },
-    view,
-  };
+  return { onKey, track, view };
 };
