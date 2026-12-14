@@ -27,6 +27,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useEffectEvent,
   useMemo,
   useRef,
   useState,
@@ -103,7 +104,23 @@ import {
   menuKey,
   MenuView,
 } from "./menu.ts";
-import { currentViewport, type MouseHandlers, useMouse } from "./mouse.ts";
+import {
+  describeDrop,
+  type Drop,
+  dropOn,
+  marksOf,
+  moveRequest,
+  type MoveRequest,
+  planMove,
+  sameSlot,
+  type Slot,
+  slotIn,
+  slotOf,
+  slotOut,
+  slotsOf,
+} from "./move.ts";
+import { useMoveDialog } from "./moveDialog.ts";
+import { currentViewport, type Motion, type MouseHandlers, useMouse } from "./mouse.ts";
 import { type PaletteModel, type PaletteState, usePalette } from "./palette.ts";
 import { useSettings } from "./settings.ts";
 import { useProgramStatus } from "./programStatus.ts";
@@ -115,6 +132,7 @@ import {
   ask,
   busy,
   err,
+  moving as movingStatus,
   ok,
   type Status,
   StatusLine,
@@ -122,7 +140,15 @@ import {
 } from "./statusLine.ts";
 import { Strip } from "./strip.ts";
 import { dimmedTheme, ThemeContext } from "./theme.ts";
-import { firstShownFor, placeScroll, scrollThumb, scrollTree, topOfTree } from "./treeScroll.ts";
+import { nameCells } from "./rows.ts";
+import {
+  firstShownFor,
+  placeScroll,
+  scrollThumb,
+  scrollTree,
+  topOfTree,
+  type TreeScroll,
+} from "./treeScroll.ts";
 
 /** What the app hears from the `fleet` stream. */
 export interface FeedListener {
@@ -171,6 +197,8 @@ export interface AppProps {
   readonly attach: (thread: FleetThread, layout?: string) => Promise<Status>;
   /** Archives the Thread and every Thread below it, resolving with what the status line says. */
   readonly archive: (thread: FleetThread) => Promise<Status>;
+  /** Moves the Thread in the tree, resolving with what the status line says. */
+  readonly move: (thread: FleetThread, request: MoveRequest) => Promise<Status>;
   /** The named layouts the menu's **Open in ▸** lists, read from config at each menu (#782). */
   readonly layouts: () => ReadonlyArray<string>;
   /**
@@ -198,6 +226,31 @@ export interface AppProps {
   readonly openingGraceMs?: number;
   /** How long an Inbox item's details stay chosen and in view before it counts as seen. */
   readonly seenAfterMs?: number;
+  /** How long a dragged Thread rests on a fold before it opens, in milliseconds. */
+  readonly unfoldAfterMs?: number;
+  /** How often the tree scrolls a row while a Thread is dragged past its edge, in milliseconds. */
+  readonly edgeScrollMs?: number;
+}
+
+/** Where the pointer holds a Thread: a 1-based screen cell, its column null beside the list. */
+interface Pointer {
+  readonly column: number | null;
+  readonly row: number;
+}
+
+/** A Thread that moves in the tree, until it is dropped or the move is cancelled. */
+interface Moving {
+  readonly threadId: string;
+  /** Null when the keys place it. */
+  readonly pointer: Pointer | null;
+  /** Where the keys have it, or where it was dropped while the question is open. */
+  readonly slot: Slot | null;
+  /** The tree as it was, which a cancel brings back. */
+  readonly before: {
+    readonly collapsed: ReadonlySet<string>;
+    readonly collapsedProjects: ReadonlySet<string>;
+    readonly scroll: TreeScroll;
+  };
 }
 
 const toggled = (set: ReadonlySet<string>, id: string, collapse: boolean) => {
@@ -258,6 +311,7 @@ export const App = ({
   feed,
   attach,
   archive,
+  move,
   layouts,
   cancelWait,
   refreshPullRequests,
@@ -270,6 +324,8 @@ export const App = ({
   refreshMs = 5_000,
   openingGraceMs = 2_000,
   seenAfterMs = 500,
+  unfoldAfterMs = 700,
+  edgeScrollMs = 80,
 }: AppProps) => {
   const { exit } = useApp();
   const { stdout } = useStdout();
@@ -325,6 +381,9 @@ export const App = ({
     archivingNow.current = next;
     setArchivingState(next);
   };
+  const [moving, setMoving, movingNow] = useInputState<Moving | null>(null);
+  // A left press on a Thread's row: a click once let go there, a drag once on another row.
+  const pressed = useRef<{ readonly threadId: string; readonly row: number } | null>(null);
   // The clickable element under the pointer (#788). Set only when it changes, so motion within
   // one target draws nothing.
   const [hover, setHoverState] = useState<Hover | null>(null);
@@ -645,9 +704,79 @@ export const App = ({
         return open(thread, action.layout);
       case "refresh-pull-requests":
         return actions.refreshPullRequests(thread);
+      case "move":
+        return actions.moveThread(thread);
       case "archive":
         return actions.askArchive(thread);
     }
+  };
+
+  const movingThread = fleet.threads.find((thread) => thread.id === moving?.threadId);
+  /** What letting go at a 1-based cell would do. Past the list's ends it scrolls, and holds on. */
+  const dropAt = (thread: FleetThread, { column, row }: Pointer): Drop => {
+    const line = row - 1 - listStart;
+    if (column === null || line < 0 || line >= listHeight) return { kind: "none" };
+    const at = firstShown + line;
+    const over = rows[at];
+    const [from, to] = over?.kind === "thread" ? nameCells(over) : [0, 0];
+    return dropOn(fleet, rows, thread, at, column - 1 >= from && column - 1 < to);
+  };
+  const dropOf = (thread: FleetThread, { pointer, slot }: Moving): Drop =>
+    slot !== null
+      ? { kind: "slot", slot }
+      : pointer !== null
+        ? dropAt(thread, pointer)
+        : { kind: "none" };
+  const beginMove = (thread: FleetThread, pointer: Pointer | null) => {
+    if (!isLive(thread) || lost !== null) return;
+    setHover(null);
+    setMenu(null);
+    setStatus(null);
+    setMoving({
+      threadId: thread.id,
+      pointer,
+      slot: pointer === null ? slotOf(fleet, thread) : null,
+      before: { collapsed, collapsedProjects, scroll: scrollNow.current },
+    });
+  };
+  const endMove = (next: Status | null) => {
+    const was = movingNow.current;
+    if (was === null) return;
+    setMoving(null);
+    setCollapsed(was.before.collapsed);
+    setCollapsedProjects(was.before.collapsedProjects);
+    setScroll(was.before.scroll);
+    setStatus(next);
+  };
+  const commitMove = (thread: FleetThread, slot: Slot) => {
+    setMoving(null);
+    // What it goes inside is open, so the user sees where it went.
+    if (slot.parent !== null) setCollapsed(toggled(collapsed, slot.parent, false));
+    choose(thread.id);
+    writing(`Moving ${thread.name}…`, () => move(thread, moveRequest(fleet, thread, slot)));
+  };
+  const drop = (thread: FleetThread, to: Drop) => {
+    const was = movingNow.current;
+    if (was === null) return;
+    if (to.kind === "invalid") return endMove(err(describeDrop(fleet, thread, to)));
+    if (to.kind === "none" || sameSlot(to.slot, slotOf(fleet, thread))) return endMove(null);
+    const plan = planMove(fleet, thread.id, to.slot);
+    if ("problem" in plan) return endMove(err(plan.problem));
+    if (to.slot.parent === thread.parent) return commitMove(thread, to.slot);
+    setMoving({ ...was, pointer: null, slot: to.slot });
+    moveDialog.ask(thread.id, to.slot, plan);
+  };
+  /** Keeps the rows either side of the insertion line in sight. */
+  const revealSlot = (thread: FleetThread, slot: Slot, inView: ReadonlyArray<Row>) => {
+    const marks = marksOf(fleet, inView, thread, { kind: "slot", slot });
+    const rowOf = (id: string | null) =>
+      inView.findIndex((row) => row.kind === "thread" && row.thread.id === id);
+    const at = marks.line?.above ?? rowOf(marks.parent ?? thread.id);
+    const bottom = Math.max(0, Math.min(inView.length - 1, at));
+    const height = Math.max(1, listHeight);
+    const down = firstShownFor(scrollNow.current.first, bottom, height, inView.length);
+    const first = firstShownFor(down, Math.max(0, at - 1), height, inView.length);
+    setScroll({ keys: inView.map(hoverKeyOf), first, follows: false });
   };
 
   /** Goes to the Thread as `via` is configured to, or says why it can't. */
@@ -758,7 +887,7 @@ export const App = ({
       if (!backToSearch()) palette.show();
       return;
     }
-    if (archivingNow.current !== null) return;
+    if (archivingNow.current !== null || movingNow.current !== null) return;
     if (visit && visitNow.current === visit && controls.current?.confirming()) return;
     setMenu(null);
     setHover(null);
@@ -928,6 +1057,46 @@ export const App = ({
       if (!yes) return setStatus(ok(`Kept ${thread.name}.`));
       writing(`Archiving ${thread.name}…`, () => archive(thread));
     },
+    moveThread: (thread) => {
+      choose(thread.id);
+      beginMove(thread, null);
+    },
+    moveStep: (step) => {
+      const was = movingNow.current;
+      const thread = was && fleet.threads.find((each) => each.id === was.threadId);
+      if (!was?.slot || !thread) return;
+      const { slot } = was;
+      // Going in opens a fold first: the places inside it are then in the tree.
+      const inside = slot.before === null ? slot.parent : null;
+      const opens = step === "in" && inside !== null && collapsed.has(inside);
+      const open = opens ? toggled(collapsed, inside, false) : collapsed;
+      const slots = slotsOf(fleet, { collapsed: open }, thread);
+      const at = slots.findIndex((each) => sameSlot(each, slot));
+      const next = opens
+        ? slot
+        : step === "in"
+          ? slotIn(fleet, thread, slot)
+          : step === "out"
+            ? slotOut(fleet, thread, slot)
+            : step === "first"
+              ? slots[0]!
+              : step === "last"
+                ? slots.at(-1)!
+                : slots[Math.max(0, Math.min(slots.length - 1, at + step))]!;
+      if (opens) setCollapsed(open);
+      setMoving({ ...was, slot: next });
+      revealSlot(
+        thread,
+        next,
+        opens ? treeRows(fleet, { collapsed: open, collapsedProjects, project }) : rows,
+      );
+    },
+    dropMove: () => {
+      const was = movingNow.current;
+      const thread = was && fleet.threads.find((each) => each.id === was.threadId);
+      if (was?.slot && thread) drop(thread, { kind: "slot", slot: was.slot });
+    },
+    cancelMove: () => endMove(null),
   };
 
   const inInbox = mode === "inbox";
@@ -949,9 +1118,11 @@ export const App = ({
           ? "compose"
           : archivingNow.current !== null
             ? "confirm"
-            : menuTarget(menuNow.current) !== undefined
-              ? "menu"
-              : modeNow.current;
+            : movingNow.current !== null
+              ? "move"
+              : menuTarget(menuNow.current) !== undefined
+                ? "menu"
+                : modeNow.current;
   const view = viewNow();
   const chosen = inInbox ? currentItem : current;
   // Chat cannot act on a Tab before its first frame. Text after one was meant for
@@ -987,6 +1158,7 @@ export const App = ({
     }
     if (palette.isOpen()) return palette.onInput(input, key);
     if (settings.isOpen()) return settings.onInput(input, key);
+    if (moveDialog.isOpen()) return moveDialog.onInput(input, key);
     const next = visitNow.current;
     if (next && next !== visit) {
       if (key.escape) return closeChat();
@@ -1008,6 +1180,10 @@ export const App = ({
       }
     }
     guardEscapeUntil.current = 0;
+    // Pressed, but not yet a drag: the key takes its place, and Esc is for the press alone.
+    const held = pressed.current !== null && movingNow.current === null;
+    pressed.current = null;
+    if (held && key.escape) return;
     setStatus(afterKey);
     // A key may move what is under the pointer, which reports nothing until it moves again.
     setHover(null);
@@ -1045,7 +1221,7 @@ export const App = ({
   // A paste is text for the composer, and never a key: pasted `Y` must not allow a call.
   usePaste((pasted) => {
     if (palette.isOpen()) return palette.onPaste(pasted);
-    if (settings.isOpen()) return;
+    if (settings.isOpen() || moveDialog.isOpen()) return;
     if (visitNow.current && visitNow.current !== visit) return openingText(pasted);
     if (turned()) return;
     if (visit) return controls.current?.onPaste(pasted);
@@ -1054,12 +1230,16 @@ export const App = ({
   });
 
   // The archive's question holds the status line until the next key answers it.
+  const held = isLive(movingThread) ? movingThread : null;
+  const heldDrop = held && moving ? dropOf(held, moving) : null;
   const shownStatus =
-    archiving === null
-      ? status
-      : ask(
-          `Archive ${archiving.name}? It stops it and its children, and fails what waits on them. y/n`,
-        );
+    held && heldDrop
+      ? movingStatus(describeDrop(fleet, held, heldDrop))
+      : archiving === null
+        ? status
+        : ask(
+            `Archive ${archiving.name}? It stops it and its children, and fails what waits on them. y/n`,
+          );
 
   // Worked out from the screen's size, not measured, so showing the detail can't hide it again.
   const detailContext = {
@@ -1120,6 +1300,7 @@ export const App = ({
     archived,
     outOfSight: outOfSight(),
     outsideProject: home === null,
+    dragging: moving?.pointer != null,
   };
   const withApproval = { ...basic, approvals: details.approvals };
   /** Chat's Thread as the fleet has it now. */
@@ -1177,9 +1358,71 @@ export const App = ({
       if (!backToSearch()) guardEscape();
     },
   });
+  const moveDialog = useMoveDialog({
+    screen: { columns, rows: screenRows },
+    read: (threadId, slot) => planMove(fleet, threadId, slot),
+    confirmed: (threadId, slot) => {
+      const thread = fleet.threads.find((each) => each.id === threadId);
+      if (thread) commitMove(thread, slot);
+    },
+    cancelled: (problem) => {
+      endMove(problem === null ? null : err(`Nothing was moved. ${problem}`));
+      guardEscape();
+    },
+  });
   /** A dialog on the screen covers the view under it. */
-  const covered = palette.shown || settings.shown;
-  const turned = () => palette.turned() || settings.turned();
+  const covered = palette.shown || settings.shown || moveDialog.shown;
+  const turned = () => palette.turned() || settings.turned() || moveDialog.turned();
+
+  // A move needs the Daemon and its Thread. Without either, the tree goes back as it was.
+  const moveEnded =
+    moving === null || (lost === null && held !== null)
+      ? null
+      : lost !== null
+        ? "The Daemon is disconnected."
+        : "The Thread is no longer live.";
+  const stopMove = useEffectEvent((problem: string) => {
+    if (moveDialog.isOpen()) moveDialog.cancel(problem);
+    else endMove(err(`Nothing was moved. ${problem}`));
+  });
+  useEffect(() => {
+    if (moveEnded !== null) stopMove(moveEnded);
+  }, [moveEnded]);
+
+  // Held on a fold for a while, it opens, so the Thread can go between what is inside.
+  const dragLine = moving?.pointer ? moving.pointer.row - 1 - listStart : null;
+  const overRow =
+    dragLine !== null && dragLine >= 0 && dragLine < listHeight
+      ? rows[firstShown + dragLine]
+      : undefined;
+  const foldUnder =
+    overRow === undefined || !overRow.collapsed || heldDrop?.kind !== "slot"
+      ? null
+      : overRow.kind === "project"
+        ? overRow.project
+        : overRow.children > 0 && heldDrop.slot.parent === overRow.thread.id
+          ? overRow.thread.id
+          : null;
+  const unfold = useEffectEvent((fold: string) => {
+    if (overRow?.kind === "project") setCollapsedProjects((set) => toggled(set, fold, false));
+    else setCollapsed((set) => toggled(set, fold, false));
+  });
+  useEffect(() => {
+    if (foldUnder === null) return;
+    // @effect-diagnostics-next-line globalTimers:off -- A React effect's timer, cleared on unmount; no Effect runtime runs here.
+    const timer = setTimeout(() => unfold(foldUnder), unfoldAfterMs);
+    return () => clearTimeout(timer);
+  }, [foldUnder, unfoldAfterMs]);
+
+  // Held past an end of the list, the tree scrolls under it.
+  const edge = dragLine === null ? 0 : dragLine < 0 ? -1 : dragLine >= listHeight ? 1 : 0;
+  const scrollEdge = useEffectEvent(() => scrollBy(edge));
+  useEffect(() => {
+    if (edge === 0) return;
+    // @effect-diagnostics-next-line globalTimers:off -- A React effect's timer, cleared on unmount; no Effect runtime runs here.
+    const timer = setInterval(() => scrollEdge(), edgeScrollMs);
+    return () => clearInterval(timer);
+  }, [edge, edgeScrollMs]);
   // The selected item's own keys, which its pane lists after it, the composer open or not.
   const itemKeys = (options: BindingContext): Line =>
     hintsFor("inbox", chosen, options)
@@ -1301,6 +1544,7 @@ export const App = ({
   const hintClickable = () =>
     !visitNow.current &&
     modeNow.current === mode &&
+    movingNow.current === null &&
     menuNow.current?.threadId === menu?.threadId &&
     archivingNow.current === null;
   const clickedAt = (column: number, screenRow: number): Target => {
@@ -1337,12 +1581,49 @@ export const App = ({
   // Cleared, not only hidden, so the old layout coming back does not bring back its hover.
   if (hover !== null && hovered === null) setHover(null);
 
+  const pointerAt = ({ column, row }: Motion): Pointer => ({
+    column: column > listWidth ? null : column,
+    row,
+  });
   const fleetMouse: MouseHandlers = {
     viewport: { columns, rows: screenRows },
     onWheel: (direction) => {
-      if (scrollable()) scrollBy(WHEEL_ROWS * direction);
+      if (scrollable() || movingNow.current !== null) scrollBy(WHEEL_ROWS * direction);
+    },
+    onDrag: (at) => {
+      const was = movingNow.current;
+      if (was !== null) {
+        if (was.pointer !== null) setMoving({ ...was, pointer: pointerAt(at) });
+        return;
+      }
+      const press = pressed.current;
+      // Until it is on another row it is still a click, however it shakes.
+      if (press === null) return fleetMouse.onMotion?.(at);
+      if (press.row === at.row) return;
+      pressed.current = null;
+      const thread = fleet.threads.find((each) => each.id === press.threadId);
+      if (thread) beginMove(thread, pointerAt(at));
+    },
+    onRelease: (at) => {
+      const was = movingNow.current;
+      if (was !== null) {
+        const thread = fleet.threads.find((each) => each.id === was.threadId);
+        if (was.pointer !== null && thread) drop(thread, dropAt(thread, pointerAt(at)));
+        return;
+      }
+      const press = pressed.current;
+      pressed.current = null;
+      if (press === null || press.row !== at.row || !clickable()) return;
+      const thread = fleet.threads.find((each) => each.id === press.threadId);
+      if (!thread) return;
+      choose(thread.id);
+      // Opening needs the Daemon, as Enter does.
+      if (lost === null) visitThread(thread, "click");
     },
     onMotion: ({ column, row: screenRow }) => {
+      // No button is held, so a release was lost, as when it came outside the window.
+      pressed.current = null;
+      if (movingNow.current?.pointer != null) endMove(null);
       const target = clickedAt(column, screenRow);
       const over: HoverTarget | null =
         target === null
@@ -1362,6 +1643,12 @@ export const App = ({
       setHover(hoverStep(hoverNow.current, over, layoutKey));
     },
     onClick: ({ row: screenRow, column, button }) => {
+      pressed.current = null;
+      if (movingNow.current !== null) {
+        // Another press while one is held: the release was lost, or the user wants out.
+        if (movingNow.current.pointer !== null) endMove(null);
+        return;
+      }
       const target = clickedAt(column, screenRow);
       if (target?.kind === "palette") return button === "left" ? togglePalette() : undefined;
       // While the composer is open, the selection stays on the item it answers.
@@ -1405,9 +1692,7 @@ export const App = ({
             if (!row.collapsed) setScroll({ ...scrollNow.current, follows: false });
             return setCollapsedProjects((set) => toggled(set, row.project, !row.collapsed));
           }
-          choose(row.thread.id);
-          // Opening needs the Daemon, as Enter does.
-          if (lost === null) visitThread(row.thread, "click");
+          pressed.current = { threadId: row.thread.id, row: screenRow };
           return;
         }
         case "menu":
@@ -1422,6 +1707,7 @@ export const App = ({
   useMouse(() => {
     if (palette.isOpen()) return palette.mouse;
     if (settings.isOpen()) return settings.mouse;
+    if (moveDialog.isOpen()) return moveDialog.mouse;
     // A click that closed a dialog does nothing more, before the frame without it.
     if (turned()) return null;
     if (!visit) return visitNow.current ? null : fleetMouse;
@@ -1439,6 +1725,7 @@ export const App = ({
       h(ThemeContext, { key: "under", value: covered ? dimmed : theme }, under),
       palette.view,
       settings.view,
+      moveDialog.view,
     );
   if (visit && chat)
     return framed(
@@ -1519,7 +1806,8 @@ export const App = ({
           firstShown,
           listHeight,
           thumb: scrollThumb(firstShown, listHeight, rows.length),
-          selected: current === undefined ? null : current.thread.id,
+          selected: held || current === undefined ? null : current.thread.id,
+          marks: held && heldDrop ? marksOf(fleet, rows, held, heldDrop) : null,
           hovered: hovered?.kind === "line" ? hovered.key : null,
           columns: listWidth,
           now: clock,

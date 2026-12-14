@@ -745,7 +745,7 @@ describe("what the Thread is doing", () => {
       Effect.gen(function* () {
         const chat = yield* open("ping\n\n\n");
         const row = chat.lines().findIndex((line) => line.includes("ping")) + 1;
-        yield* chat.click(1, row);
+        yield* chat.hold(1, row);
         yield* chat.drag(20, row);
         yield* chat.renders("the selection", () => chat.text().includes("^G copy"));
         yield* work(chat);
@@ -765,13 +765,13 @@ describe("what the Thread is doing", () => {
       const chat = yield* openChat({ items: [steps(30)] });
       yield* work(chat);
       const gap = aboveIndex(chat);
-      yield* chat.click(3, gap);
+      yield* chat.hold(3, gap);
       yield* chat.drag(20, gap - 2);
       yield* chat.press("x");
       yield* chat.renders("the draft", () => chat.draft() === "x");
       expect(chat.frames().some((frame) => frame.includes("^G copy"))).toBe(false);
       // A drag that ends there still reaches the last line.
-      yield* chat.click(3, gap - 2);
+      yield* chat.hold(3, gap - 2);
       yield* chat.drag(20, gap);
       yield* chat.renders("the selection", () => chat.text().includes("^G copy"));
       yield* chat.press("\u0007");
@@ -844,7 +844,7 @@ describe("what the Thread is doing", () => {
       const chat = yield* openChat({ items: [steps(30)] });
       yield* chat.renders("the end", () => chat.text().includes("Step 30."));
       const row = chat.lines().findIndex((line) => line.includes("Step 30.")) + 1;
-      yield* chat.click(3, row - 1);
+      yield* chat.hold(3, row - 1);
       yield* chat.drag(20, row);
       yield* chat.renders("the selection", () => chat.text().includes("^G copy"));
       for (const state of ["working", "idle"] as const) {
@@ -856,7 +856,7 @@ describe("what the Thread is doing", () => {
         expect(chat.copied().at(-1)).toBe("Step 29.\nStep 30.");
         yield* chat.renders("no selection", () => !chat.text().includes("^G copy"));
         const at = chat.lines().findIndex((line) => line.includes("Step 30.")) + 1;
-        yield* chat.click(3, at - 1);
+        yield* chat.hold(3, at - 1);
         yield* chat.drag(20, at);
         yield* chat.renders("the selection again", () => chat.text().includes("^G copy"));
       }
@@ -873,7 +873,7 @@ describe("what the Thread is doing", () => {
       const shows = (state: string) => WORKING.test(above(chat)) === (state === "working");
       yield* chat.renders(from, () => chat.text().includes("Step 30.") && shows(from));
       const rowOf = (text: string) => chat.lines().findIndex((line) => line.includes(text)) + 1;
-      yield* chat.click(3, rowOf("Step 27."));
+      yield* chat.hold(3, rowOf("Step 27."));
       yield* chat.turn(to);
       yield* chat.renders(to, () => shows(to));
       yield* chat.drag(20, rowOf("Step 29."));
@@ -891,7 +891,7 @@ describe("what the Thread is doing", () => {
       yield* work(chat);
       const rowOf = (text: string) => chat.lines().findIndex((line) => line.includes(text)) + 1;
       expect(rowOf("Step 28.")).toBe(0);
-      yield* chat.click(20, rowOf("Step 30."));
+      yield* chat.hold(20, rowOf("Step 30."));
       yield* chat.turn("idle");
       yield* chat.renders("the line above", () => rowOf("Step 28.") > 0);
       const idle = chat.lines();

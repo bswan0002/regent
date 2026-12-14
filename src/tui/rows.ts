@@ -20,7 +20,8 @@ import {
   type Row,
   type ThreadRow,
 } from "./fleetModel.ts";
-import { cells, clipLine, type Line, padCells, type Seg, seg } from "./line.ts";
+import { cells, clipLine, fitLine, type Line, padCells, type Seg, seg } from "./line.ts";
+import type { MoveMarks } from "./move.ts";
 import { type GlyphStyle, pullRequestBadge } from "./pullRequestBadge.ts";
 import type { Role } from "./theme.ts";
 
@@ -288,6 +289,75 @@ const threadLine = (
   // Nothing after the last visible text: a row with no facts ends at its badges.
   return trimEnd(line);
 };
+
+/** The 0-based cells of a Thread row that hold its name, up to the second, which is not one. */
+export const nameCells = ({ thread, depth }: ThreadRow): readonly [number, number] => {
+  // The bar, two cells of guides a level, and the glyph with its space.
+  const from = 2 + 2 * depth + 2;
+  return [from, from + cells(thread.name)];
+};
+
+/** The line from its cell `from` on, with the cells before it. */
+const splitLine = (line: Line, from: number): readonly [Line, Line] => {
+  const head = clipLine(line, from);
+  let left = head.reduce((sum, { text }) => sum + text.length, 0);
+  const tail = line.flatMap((part) => {
+    const text = part.text.slice(left);
+    left = Math.max(0, left - part.text.length);
+    return text === "" ? [] : [{ ...part, text }];
+  });
+  return [head, tail];
+};
+
+/**
+ * The rows' lines while a Thread moves. Each mark is a shape in the two cells at the left, so it
+ * shows on a terminal with no styles: `≡` the Thread that moves, `▸` the parent it would have, `✗` a
+ * row that can't take it. The insertion line is an underline between two rows, so no row shifts under
+ * the pointer, with `▔` on the row below it, or `▁` on the row above when that one has no room.
+ */
+export const markedLines = (
+  lines: ReadonlyArray<Line>,
+  rows: ReadonlyArray<Row>,
+  marks: MoveMarks,
+  options: { readonly firstShown: number; readonly height: number; readonly width: number },
+): ReadonlyArray<Line> =>
+  lines.map((line, at) => {
+    const row = rows[at]!;
+    const id = row.kind === "thread" ? row.thread.id : null;
+    const key = row.kind === "thread" ? row.thread.id : `project:${row.project}`;
+    const moving = id !== null && marks.moving.has(id);
+    const { line: insertion } = marks;
+    const ruled = insertion !== null && insertion.above === at + 1;
+    const below = insertion === null ? undefined : rows[insertion.above];
+    const roomBelow =
+      below !== undefined &&
+      insertion!.above < options.firstShown + options.height &&
+      (below.kind === "project" ||
+        (below.thread.id !== marks.thread && below.thread.id !== marks.parent));
+    const mark =
+      key === marks.invalid
+        ? seg("✗ ", "err", true)
+        : id === marks.thread
+          ? seg("≡ ", "accent", true)
+          : id !== null && id === marks.parent
+            ? seg("▸ ", "accent", true)
+            : roomBelow && insertion?.above === at
+              ? seg("▔▔", "accent", true)
+              : ruled && !roomBelow
+                ? seg("▁▁", "accent", true)
+                : undefined;
+    if (mark === undefined && !moving && !ruled) return line;
+    const [bar, rest] = splitLine(line, 2);
+    const text = moving ? rest.map((part) => ({ ...part, role: "faint" as const })) : rest;
+    const marked: Line = [...(mark === undefined ? bar : [mark]), ...text];
+    const tinted =
+      id !== null && id === marks.parent
+        ? fitLine(marked, options.width).map((part) => ({ ...part, tint: "hover" as const }))
+        : marked;
+    if (!ruled) return tinted;
+    const [before, under] = splitLine(fitLine(tinted, options.width - 1), 2 + 2 * insertion.depth);
+    return [...before, ...under.map((part) => ({ ...part, underline: true }))];
+  });
 
 /** The line without trailing spaces, so a row with no facts on its right ends at its text. */
 const trimEnd = (line: Line): Line => {

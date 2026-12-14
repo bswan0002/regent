@@ -63,6 +63,7 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 | c           | Cancel the selected Thread's oldest wait, as `regent cancel <wait-id>` does              |
 | R           | Refresh the pull requests of every workspace in view: this project's, or every project's |
 | m           | Open the selected Thread's menu. See [Act from the menu](#act-from-the-menu)             |
+| M           | Move the selected Thread. See [Move a Thread](#move-a-thread)                            |
 | X           | Archive the selected Thread, once you answer `y`                                         |
 | p           | Switch between this project and every project                                            |
 | a           | Show or hide the archived Threads that need nothing from you                             |
@@ -75,7 +76,7 @@ If the [daemon](../reference/glossary.md#daemon) goes away, such as while it res
 
 When the tree is longer than the pane, a `┃` at its right edge shows how far down you are. The wheel or a trackpad scrolls it a few rows at a time. You can scroll the selected row out of sight: ↑ ↓ still move from it and bring it back. Enter, or any other key that acts on the selected row, only brings it back the first time, so you never act on a row you can't see.
 
-Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch views. Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Refresh pull requests or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
+Click a Thread to open it, a project to fold it, or `Fleet` or `Inbox` to switch views. Drag a Thread to [move it](#move-a-thread). Right-click a Thread or press `m`. Choose Chat, Attach or Focus, Refresh pull requests, Move Thread or Archive. Use ↑ ↓ to move, Enter or a click to choose, and Esc or a click outside to close. On Open in ▸, press → to attach through a [named layout](../reference/config.md#named-layouts) just this time.
 
 ## 3. Find a Thread or run a command
 
@@ -179,9 +180,27 @@ Press `o` for the harness's native TUI. Its [layout](../reference/config.md#layo
 
 ### Act from the menu
 
-Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in ▸, Refresh pull requests on a Thread with its own workspace, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
+Right-click a Thread, or select it and press `m`, for a menu of what you can do to it: Chat, Attach or Focus, Open in ▸, Refresh pull requests on a Thread with its own workspace, Move Thread, and Archive. Move with ↑ ↓, open Open in ▸ with →, run an item with Enter or a click, and close the menu with Esc or a click outside it. Open in ▸ lists your [named layouts](../reference/config.md#named-layouts), such as `float`, and opens the Thread through the one you pick, this time only.
 
 Archive, from the menu or `X`, asks on the status line first, since archiving stops the Thread and its children, and fails the Messages and Requests waiting on them. Press `y` to archive, or `n` to keep it.
+
+### Move a Thread
+
+Drag a Thread's row to change its order or its [parent](../reference/glossary.md#parent). The Threads below it go along. Where you let go decides where it lands:
+
+| Let go on                                | The Thread goes                                            |
+| ---------------------------------------- | ---------------------------------------------------------- |
+| Another Thread's name                    | Inside that Thread, last                                   |
+| The rest of that row, left or right      | Beside that Thread: above it going up, below it going down |
+| Its project's heading, or under the tree | To the project root, with no parent                        |
+
+The status line says what letting go would do. `≡` marks the Thread you hold, `▸` the parent it would have, and a line the place. `✗` marks a row that can't take it: one below it, archived, or in another project. Rest on a folded Thread's name to unfold it, and hold past the top or bottom of the list to scroll. Until the pointer reaches another row, a press is still a click.
+
+With the keys, press `M`, or choose Move Thread in the menu or Ctrl+P. Use ↑ ↓ to go through the places, ← and → to go a level out or in, and Enter to move it there.
+
+A new order under the same parent applies at once. A new parent asks first, and says whose stop or archive will reach the Thread after. Cancel is chosen: press → then Enter to move it. Esc at any point puts the tree back.
+
+Regent keeps the order for every client. A new Thread goes last.
 
 ## 5. Archive what's done
 

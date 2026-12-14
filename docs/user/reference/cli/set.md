@@ -2,7 +2,7 @@
 
 # regent set
 
-Change a Thread's harness, model, effort, permission mode, or parent. For the model, effort, and permission mode, a running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them. A Thread that moves to a new parent, or to none, takes the Threads below it along and keeps its session, open TUI, inbox, project, and workspace, and a Reply it owes still goes where it was promised. Stopping or archiving the old parent no longer reaches it. An agent's move is limited by the new parent's max_child_depth and max_live_children; yours is not.
+Change a Thread's harness, model, effort, permission mode, parent, or place among its siblings. For the model, effort, and permission mode, a running headless process takes what its harness can change live (Claude and OpenCode all three, pi and Codex a new effort), and restarts when idle for the rest. Every later launch uses them. A Thread that moves to a new parent, or to none, takes the Threads below it along and keeps its session, open TUI, inbox, project, and workspace, and a Reply it owes still goes where it was promised. It goes last among its new siblings without --before or --after. Stopping or archiving the old parent no longer reaches it, unless that is still above its new one. An agent's move is limited by the new parent's max_child_depth and max_live_children; yours is not.
 
 ```sh
 regent set [flags] <thread>
@@ -26,6 +26,8 @@ regent set [flags] <thread>
 | `--permission-mode` | `manual \| acceptEdits \| auto \| plan \| dontAsk \| bypassPermissions` | The new permission mode. pi records it but does not enforce it. |
 | `--parent` | `string` | Move the Thread under this live Thread of its project (name, project:name, :name, or id), which may not be below it. |
 | `--no-parent` |  | Move the Thread out from under its parent, to none. Off by default. |
+| `--before` | `string` | Place the Thread just before this live Thread (name, project:name, :name, or id), which must have the same parent, or the one --parent or --no-parent gives. Every client shows Threads in this order. |
+| `--after` | `string` | Place the Thread just after this live Thread, as --before does. |
 | `--json` |  | Print JSON instead of human-readable output. Off by default. |
 
 Every command also takes the [global flags](./#global-flags).

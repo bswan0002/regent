@@ -147,7 +147,7 @@ The one **Thread** that supervises another: stopping it stops its children, and 
 _Avoid_: Owner, supervisor
 
 **move**:
-To give a **Thread** another **parent** in its **project**, or none, with `regent set`, or with `regent unarchive` as it comes back. The Threads below it go along. Its **harness session**, **workspace**, **inbox**, and open **Requests** stay as they are, each Request with the recipients it had (ADR-0024).
+To give a **Thread** another **parent** in its **project**, or none, with `regent set`, in the Fleet's tree, or with `regent unarchive` as it comes back. The Threads below it go along. Its **harness session**, **workspace**, **inbox**, and open **Requests** stay as they are, each Request with the recipients it had (ADR-0024). A new place among the children of the same parent is an _order_, not a move: it tells nobody.
 _Avoid_: Reparent, transfer, adopt
 
 **child**:
