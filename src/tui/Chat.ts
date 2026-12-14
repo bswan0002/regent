@@ -30,11 +30,12 @@ import {
   deliberatePress,
   type KeyName,
   keyOf,
+  type PaletteCommand,
 } from "./bindings.ts";
 import { isWorking, waitingFor, WorkingLine } from "./chatActivity.ts";
 import { useDecision } from "./chatDecision.ts";
 import { type Drafts, isFailed, useField, useOutgoing } from "./chatDrafts.ts";
-import { clickDraft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
+import { clickDraft, type Draft, editDraft, editorView, pasteDraft } from "./chatEditor.ts";
 import {
   approvalLine,
   type Behind,
@@ -48,6 +49,7 @@ import {
 } from "./chatFrame.ts";
 import { useHistory, useReceipts } from "./chatHistory.ts";
 import { usePicker } from "./chatPicker.ts";
+import { useSlash } from "./chatSlash.ts";
 import { approvalCard, cardContinues, operationEnd, showsOperation } from "./chatApproval.ts";
 import { chatMarkdown, showsText, type TextMode } from "./chatMarkdown.ts";
 import type { ChatSource, Submission } from "./chatSource.ts";
@@ -99,6 +101,9 @@ interface ChatProps {
   readonly close: () => void;
   /** Runs the binding of a key here (`bindings.ts`), if one applies. */
   readonly runKey: (key: KeyName) => boolean;
+  /** The commands that apply here now, as the palette lists them, and how to run one. */
+  readonly commands: () => readonly PaletteCommand[];
+  readonly runCommand: (command: PaletteCommand) => void;
   /** Opens the palette. */
   readonly openPalette: () => void;
   /** The palette is over Chat and takes every event. */
@@ -150,6 +155,8 @@ export const Chat = ({
   reconnect,
   close,
   runKey,
+  commands,
+  runCommand,
   openPalette,
   covered,
   reminders,
@@ -228,13 +235,18 @@ export const Chat = ({
   const showEditor = !approval || decision === "deny" || unsentReason;
   const editable = showEditor && !unsentReason && status?.kind !== "busy";
   const offline = !connected || !!history.lost;
-  const picker = usePicker({
-    source,
-    threadId: id,
+  const composer = {
     enabled: !selected && editable && !tiny && !keys,
     draft,
     current: () => drafts.get(field).draft,
-    edit: (change) => drafts.edit(field, change),
+    edit: (change: (draft: Draft) => Draft) => drafts.edit(field, change),
+  };
+  const picker = usePicker({ ...composer, source, threadId: id });
+  const slash = useSlash({
+    ...composer,
+    enabledNow: () => !target.current() && !keysNow(),
+    commands,
+    run: runCommand,
   });
   const title = chatTitle(current, visit.from, width, offline, hovered === "back");
   const inputHeight = showEditor ? editor.lines.length : target.ready ? 1 : 0;
@@ -280,7 +292,7 @@ export const Chat = ({
   // Its rows come out of the conversation, so the composer and the pointer's targets stay put.
   const aboveWork = room - (working ? 1 : 0);
   // It covers the conversation's last rows, so nothing moves when it opens or its rows change.
-  const list = picker.view(width, aboveWork);
+  const list = picker.view(width, aboveWork) ?? slash.view(width, aboveWork);
   const uncovered = aboveWork - (list?.lines.length ?? 0);
   // A blank row parts them where that leaves two lines to read: an approval's operation and its
   // directory.
@@ -564,6 +576,11 @@ export const Chat = ({
   const isChoice = (input: string) => input === "y" || input === "Y" || input === "d";
   const tab = "Tab " + (target.next === "message" ? "to write a message" : "for " + target.next);
 
+  /** Both lists follow the draft after what changed it. */
+  const track = (by: "typing" | "paste" | "other") => {
+    picker.track(by);
+    slash.track();
+  };
   const blocked = () => {
     if (active && thread && !thread.archivedAt && target.ready && !keys) return false;
     notify("Cannot send here. Check the connection and target.");
@@ -575,7 +592,7 @@ export const Chat = ({
     if (data.warning) return notify("Edit before sending · paste skipped");
     if (!data.text.trim() || blocked()) return;
     const undo = drafts.send(field, source, id, now());
-    picker.track("other");
+    track("other");
     latest();
     // Keyboard and mouse use separate Ink/Node listeners. A click on the way back, read with
     // this Enter, takes the Message back.
@@ -655,7 +672,7 @@ export const Chat = ({
     select(null);
     drafts.edit(chatField(id, next), (d) => pasteDraft(d, text));
     if (next) return;
-    picker.track(pasted ? "paste" : "typing");
+    track(pasted ? "paste" : "typing");
   };
   /** Chat's part of its bindings. */
   const chatActions: ChatActions = {
@@ -690,7 +707,13 @@ export const Chat = ({
     if (closed.current) return;
     // Only a terminal with the Kitty protocol reports the type of event.
     if (key.eventType !== undefined) setShiftEnter(true);
-    if (!tiny && !keysNow() && currentViewport(stdout, columns, rows) && picker.onKey(key)) return;
+    if (
+      !tiny &&
+      !keysNow() &&
+      currentViewport(stdout, columns, rows) &&
+      (picker.onKey(key) || slash.onKey(key))
+    )
+      return;
     const name = keyOf(input, key);
     if (key.escape) return void runKey("escape");
     if (tiny || !currentViewport(stdout, columns, rows)) return;
@@ -717,7 +740,7 @@ export const Chat = ({
       return notify("Nothing sent. Choose y, Y or d · " + tab);
     }
     if (key.return && !key.shift && deliberatePress(key)) {
-      if (!selected) return sendMessage();
+      if (!selected) return slash.submit() ? undefined : sendMessage();
       // Keyboard and mouse use separate Ink/Node listeners. Let both process
       // this chunk so Back can invalidate an Enter regardless of listener order.
       const initial = drafts.get(field);
@@ -755,7 +778,7 @@ export const Chat = ({
     if (!editable) return;
     const before = drafts.get(field).draft.text;
     drafts.edit(field, (d) => editDraft(d, input, key, size, maxRows));
-    picker.track(drafts.get(field).draft.text === before ? "other" : "typing");
+    track(drafts.get(field).draft.text === before ? "other" : "typing");
   };
 
   const editorStart = 3 + room;
@@ -774,7 +797,7 @@ export const Chat = ({
         extend,
       ),
     );
-    picker.track("other");
+    track("other");
   };
   const dragTo = (pos: Motion) => {
     if (drag.current === "draft") moveCaret(pos, true);

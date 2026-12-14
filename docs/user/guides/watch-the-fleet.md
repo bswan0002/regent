@@ -140,6 +140,7 @@ Chat uses the pane's full width. Zoom the pane to give tables, code and command 
 | Shift+Enter, Ctrl+J | Add a line. You can also paste several lines.                           |
 | Tab                 | Go to the next question, approval or Message. Indent if none is waiting |
 | @                   | Find a skill, file or directory to mention                              |
+| /                   | Run a Regent command, at the start of a Message                         |
 | Ctrl+Z, Ctrl+Y      | Undo or redo an edit                                                    |
 | Ctrl+G              | Copy a drag selection if your terminal accepts OSC 52                   |
 | Ctrl+T              | Toggle mouse handling to use your terminal's own selection              |
@@ -153,6 +154,14 @@ Type `@` in a Message to find files and directories in that Thread's workspace, 
 The agent gets a path, not the contents. A skill you select is started the harness's own way where that fits your Message. Otherwise the agent is asked to load it. Either way, `Use @diagnosing-bugs to investigate, then @tdd to fix it` works as it reads. In Claude Code, a skill that only you can start works only as the first thing in a Message, with no other skill, while the Thread is headless and between turns. Skills come first and match on their names. They can take a few seconds to appear, and files keep working if the harness can't list them.
 
 What you select is colored. Change its text and it's plain text again, as is any `@` you type or paste yourself.
+
+Type `/` at the start of a Message for Regent's own commands:
+
+- `/attach` opens this Thread's native TUI.
+- `/settings` opens [Settings](#change-a-setting).
+- `/keys` lists every key.
+
+Tab completes the highlighted name without running it. Enter runs a full name, or a row you moved to with ↑ ↓, and so does a click. Esc closes the list and keeps your text. Anything else, such as `/compact` or a half-typed name, goes to the agent as you wrote it, and what that does depends on the harness. An answer to a question is always sent as text. These commands take no arguments. To send one of these names to the agent, put a space before it.
 
 Some terminals can't tell Shift+Enter from Enter. The key list shows Shift+Enter only where it works. Ctrl+J and Alt+Enter always add a line.
 

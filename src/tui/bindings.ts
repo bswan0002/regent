@@ -245,6 +245,8 @@ interface Command {
   readonly part?: (selected: Selected | undefined) => string | undefined;
   /** Listed only for a query that finds it. */
   readonly searchOnly?: boolean;
+  /** Its `/name` in Chat's composer, which takes no arguments. */
+  readonly slash?: string;
   /** Whether it is offered, beside its binding's own `when`. */
   readonly when?: (selected: Selected | undefined, context: BindingContext) => boolean;
 }
@@ -340,6 +342,7 @@ const ATTACH: Command = {
   title: attachTitle,
   aliases: ["open", "tui", "attach", "focus", "terminal"],
   onSelection: true,
+  slash: "attach",
 };
 /**
  * Ctrl+P, the same in every view. The app takes it before any view's own keys, where it would be
@@ -360,10 +363,16 @@ const KEYS: Command = {
   id: "keys",
   title: "Keyboard shortcuts",
   aliases: ["keys", "help", "shortcuts", "bindings"],
+  slash: "keys",
 };
 /** Settings, then each preference, which only a search finds: choosing it changes nothing. */
 const SETTINGS: ReadonlyArray<Binding> = [
-  { id: "settings", title: "Settings", aliases: ["preferences", "config", "options"] },
+  {
+    id: "settings",
+    title: "Settings",
+    aliases: ["preferences", "config", "options"],
+    slash: "settings",
+  },
   ...PREFERENCES.map(({ key, title, aliases }) => ({
     id: `settings-${key}`,
     title: `Setting: ${title}`,
@@ -1263,6 +1272,8 @@ export interface PaletteCommand {
   readonly shortcut: string;
   /** Listed only for a query that finds it. */
   readonly searchOnly: boolean;
+  /** Its `/name` in Chat's composer, if it has one. */
+  readonly slash?: string;
   readonly run: (actions: FleetActions) => void;
 }
 
@@ -1293,6 +1304,7 @@ export const paletteCommands = (
         target: named === undefined ? null : named.kind === "item" ? named.name : named.thread.name,
         shortcut: binding.hint,
         searchOnly: command.searchOnly === true,
+        ...(command.slash === undefined ? {} : { slash: command.slash }),
         run: (actions) => binding.run(actions, selected, binding.keys[0] ?? ""),
       },
     ];
