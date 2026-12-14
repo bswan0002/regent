@@ -110,9 +110,15 @@ let deliveries = 0;
 export const delivering = (
   text: string,
   handOver: Effect.Effect<void, DriverError> = Effect.void,
+  skill?: PromptInput["skill"],
 ): PromptInput => {
   deliveries++;
-  return { deliveryId: `delivery:test-${deliveries}`, text, handOver };
+  return {
+    deliveryId: `delivery:test-${deliveries}`,
+    text,
+    ...(skill === undefined ? {} : { skill }),
+    handOver: () => handOver,
+  };
 };
 
 /** The fake driver's trait options that make it behave as a harness with these facts. */

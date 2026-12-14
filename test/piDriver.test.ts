@@ -183,7 +183,8 @@ describe("the pi driver", () => {
   it.effect("reports pi's tool calls and text as activity, and its last text as the result", () =>
     Effect.gen(function* () {
       const { scripted, process, pi, events } = yield* start();
-      yield* process.prompt(delivering("hello"));
+      const hello = delivering("hello");
+      yield* process.prompt(hello);
       yield* scripted.harness.beginTurn;
       pi.state.isStreaming = false;
       yield* pi.write(
@@ -201,6 +202,7 @@ describe("the pi driver", () => {
       yield* process.stop;
       expect((yield* events.all).filter((event) => event.type !== "model-reported")).toEqual([
         { type: "turn-started" },
+        { type: "input-evidence", deliveryId: hello.deliveryId, inputId: "pi:0" },
         {
           type: "activity",
           activity: {

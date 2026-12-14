@@ -43,18 +43,20 @@ const sameFinal = (entry: ChatEntry, candidate: ChatEntry) =>
   (candidate.completedAt ?? candidate.at) <= entry.at + 2000 &&
   sameBody(entry, candidate);
 
+/** A Message's native echo holds its selected paths as the harness got them. */
+const asDelivered = (entry: ChatEntry): ChatEntry =>
+  entry.mentions ? { ...entry, text: deliveredBody(entry.text, entry.mentions) } : entry;
+
 const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
   entry.deliveredAt !== undefined &&
+  // Two ids that did not pair belong to different prompts, however alike.
+  (entry.inputId === undefined || candidate.inputId === undefined) &&
   entry.kind === "message" &&
   candidate.kind === "user" &&
   // What a person typed into the TUI is never the echo of a delivery.
   candidate.author === undefined &&
   Math.abs(candidate.at - entry.deliveredAt) <= 5000 &&
-  sameBody(entry, candidate);
-
-/** A Message's native echo holds its selected paths as the harness got them. */
-const asDelivered = (entry: ChatEntry): ChatEntry =>
-  entry.mentions ? { ...entry, text: deliveredBody(entry.text, entry.mentions) } : entry;
+  sameBody(asDelivered(entry), candidate);
 
 const liveKey = (entry: ChatEntry) =>
   entry.kind === "tool"
@@ -184,6 +186,17 @@ export const pairRows = (
     linked.set(id, i);
     used.add(i);
   };
+  // A prompt's own id says which Message it is, whatever the harness made of the text (#900).
+  const byInput = new Map<string, number[]>();
+  for (const [i, row] of other.entries()) {
+    if (row.kind !== "user" || !row.inputId) continue;
+    byInput.set(row.inputId, [...(byInput.get(row.inputId) ?? []), i]);
+  }
+  for (const entry of entries) {
+    if (entry.kind !== "message" || !entry.inputId) continue;
+    const matches = byInput.get(entry.inputId);
+    if (matches?.length === 1 && !used.has(matches[0]!)) claim(entry.id, matches[0]!);
+  }
   for (const entry of entries) {
     if (!entry.nativeId) continue;
     const i = byItem.get(entry.nativeId);
@@ -199,16 +212,40 @@ export const pairRows = (
     )
       claim(entry.id, i);
   }
+  /**
+   * The entry that text and time give a Message without an id: the nearest one, whose own nearest
+   * Message it is. A tie is settled only where each alike Message has an entry of its own:
+   * otherwise a guess would hide a Message's echo, or a prompt typed into the harness.
+   */
+  const nearestEcho = (entry: ChatEntry, alike: readonly number[]) => {
+    const away = (message: ChatEntry, i: number) =>
+      Math.abs(other[i]!.at - (message.deliveredAt ?? 0));
+    const free = alike.filter((i) => !used.has(i) && sameDelivery(entry, other[i]!));
+    const near = Math.min(...free.map((i) => away(entry, i)));
+    const rows = free.filter((i) => away(entry, i) === near);
+    const found = rows.at(-1);
+    if (found === undefined) return undefined;
+    const rivals = entries.filter(
+      (rival) =>
+        !linked.has(rival.id) && sameDelivery(rival, other[found]!) && away(rival, found) <= near,
+    );
+    if (rivals.some((rival) => away(rival, found) < near)) return undefined;
+    return rows.length === rivals.length ? found : undefined;
+  };
   for (const exact of [true, false]) {
     for (const entry of entries) {
       if (linked.has(entry.id) || (exact && !entry.turnId)) continue;
       const final = entry.kind === "assistant" || entry.finalId !== undefined;
       if (!final && entry.kind !== "message") continue;
-      const sent = asDelivered(entry);
-      const index = byBody.get(key(sent))?.findLast((i) => {
+      const alike = byBody.get(key(final ? entry : asDelivered(entry))) ?? [];
+      if (!final) {
+        const echo = nearestEcho(entry, alike);
+        if (echo !== undefined) claim(entry.id, echo);
+        continue;
+      }
+      const index = alike.findLast((i) => {
         if (used.has(i)) return false;
         const candidate = other[i]!;
-        if (!final) return sameDelivery(sent, candidate);
         if (candidate.kind !== "assistant" || candidate.status === "streaming") return false;
         if (entry.nativeId && candidate.nativeId) return false;
         if (entry.turnId && candidate.turnId)

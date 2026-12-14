@@ -15,6 +15,7 @@ import * as Row from "../threads/row.ts";
 import { PermissionMode } from "../threads/vocabulary.ts";
 import { Mentions } from "./mentions.ts";
 import * as ReadModel from "./readModel.ts";
+import { DeliveryEvidencePayload } from "./reports.ts";
 import { TurnFailure } from "./turnFailure.ts";
 
 /**
@@ -115,6 +116,10 @@ export const DeliverySendRecorded = eventDefinition("delivery.send-recorded", {
     /** It carries a Message settling could not account for (#413). */
     possibleRepeat: Schema.optionalKey(Schema.Boolean),
   }),
+});
+/** What the harness showed about a delivery's prompt (#900), which moves no status. */
+export const DeliveryEvidenceRecorded = eventDefinition("delivery.evidence-recorded", {
+  payload: DeliveryEvidencePayload,
 });
 /** What a harness's record says of a sent delivery (`HarnessDefinition.DeliveryVerdict`). */
 export const DeliveryVerdict = Schema.Literals(["read", "unread", "unknown", "lost"]);

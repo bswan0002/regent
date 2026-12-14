@@ -159,6 +159,19 @@ export type DriverEvent =
    */
   | { readonly type: "input-dropped"; readonly ref: string }
   /**
+   * What the harness showed about an input it took (#900): the id its own record gives the
+   * prompt, and the skill it loaded for it. Neither says how the delivery stands, so it moves no
+   * status, and its absence means nothing.
+   */
+  | {
+      readonly type: "input-evidence";
+      readonly deliveryId: string;
+      /** The `NativeHistoryItem.inputId` of the prompt's entry in the harness's history. */
+      readonly inputId?: string;
+      /** Only on the harness's own evidence that it loaded the skill, never on a request for it. */
+      readonly skillLoaded?: string;
+    }
+  /**
    * The model the harness runs, once the driver learns it: Claude's `init`, pi's state, Codex's
    * thread. A Thread with no model records it (#245).
    */
@@ -302,6 +315,12 @@ export interface ProcessExit {
   readonly resumeFailed?: SessionLost;
 }
 
+/** A skill by the harness's own name for it, and the rest of the prompt. */
+export interface SkillInvocation {
+  readonly name: string;
+  readonly args: string;
+}
+
 /**
  * A prompt or steer, and the delivery it carries. A harness that records an id with each prompt
  * (Claude's message `uuid`, Codex's `clientUserMessageId`) is given one derived from the
@@ -309,14 +328,21 @@ export interface ProcessExit {
  */
 export interface PromptInput {
   readonly deliveryId: string;
+  /** What to send, complete and readable on its own. */
   readonly text: string;
   /**
-   * Records the delivery's send (ADR-0017). The driver runs it, and waits for it, immediately
-   * before the write that may put bytes in the process. When it fails, the driver writes nothing
+   * The same prompt as the skill its author selected and that skill's arguments (#900). A driver
+   * that can start the skill its harness's own way sends this instead of `text`. It chooses
+   * before the write, and never sends the other form after it.
+   */
+  readonly skill?: SkillInvocation;
+  /**
+   * Records the delivery's send (ADR-0017), with the text the driver writes. The driver runs it,
+   * and waits for it, immediately before the write that may put bytes in the process. When it fails, the driver writes nothing
    * and fails with its error. After it, the driver fails with `InputRefused` only on the
    * harness's explicit refusal; the Supervisor stops a process that fails any other way.
    */
-  readonly handOver: Effect.Effect<void, DriverError>;
+  readonly handOver: (sent: string) => Effect.Effect<void, DriverError>;
 }
 
 export interface HeadlessProcess {

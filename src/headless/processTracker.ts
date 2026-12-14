@@ -65,7 +65,7 @@ export interface State {
   readonly promptDeliveries: ReadonlyMap<string, string>;
   /** Steers the harness holds for the running turn and has not read, to their delivery. */
   readonly pendingSteers: ReadonlyMap<string, string>;
-  /** Steer refs the harness read or dropped before the steer call returned with them. */
+  /** Refs the harness read or dropped before the write returned with them. */
   readonly earlyReads: ReadonlySet<string>;
   readonly earlyDrops: ReadonlySet<string>;
   /** How the last turn ended, so an interrupt can tell it stopped the turn from it ending. */
@@ -274,6 +274,18 @@ const apply = (s: Draft, input: Input, out: Array<Output>): void => {
       if (s.pendingDeliveryId === input.deliveryId) s.pendingDeliveryId = undefined;
       return;
     case "prompt-written":
+      // As with a steer, the harness can drop it before the write's answer is read.
+      if (input.ref !== undefined && s.earlyDrops.delete(input.ref)) {
+        if (s.pendingDeliveryId === input.deliveryId) s.pendingDeliveryId = undefined;
+        s.lastActiveAt = input.now;
+        out.push(
+          report(InputDropped, `${generation}:dropped:${input.ref}`, {
+            deliveryId: input.deliveryId,
+          }),
+        );
+        if (s.openTurnId === undefined) out.push({ type: "arm-idle" });
+        return;
+      }
       if (s.pendingDeliveryId === input.deliveryId) s.pendingAccepted = true;
       if (input.ref !== undefined) s.promptDeliveries.set(input.ref, input.deliveryId);
       s.lastActiveAt = input.now;

@@ -34,6 +34,7 @@
  *   channel content in `<channel>` and never parses a command in it.
  */
 
+import type { SkillInvocation } from "./Driver.ts";
 import { firstLine } from "../requests/requests.ts";
 import { REPLY_HOLD_GUIDANCE } from "../requests/guidance.ts";
 import { hookNameOf, isHookSender, UNIDENTIFIED_AGENT } from "../engine/Module.ts";
@@ -301,6 +302,47 @@ export const formatPrompt = (
   return LEADING_COMMAND.test(prompt)
     ? `${prompt}\n\n${REPEAT_NOTE}`
     : `${REPEAT_NOTE}\n\n${prompt}`;
+};
+
+/**
+ * The same prompt as the skill its Message opens with and that skill's arguments (#900), or
+ * undefined when it opens with none. Only a skill its author selected counts, never text that
+ * looks like one. Several Messages in one prompt, or several skills in one Message, have no one
+ * skill, so the text goes whole and in order, and the Message keeps every mention. The notes
+ * follow the arguments, as they follow any leading command.
+ */
+export const formatSkill = (
+  sent: ReadonlyArray<EnvelopeMessage>,
+  senders: ReadonlyMap<string, SenderLabel>,
+  recipientProject: string,
+  requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
+): SkillInvocation | undefined => {
+  const [message] = sent;
+  if (message === undefined || sent.length !== 1) return undefined;
+  const mentions = storedMentions(message.mentions);
+  const [first, ...more] = mentions.filter(({ kind }) => kind === "skill");
+  if (first === undefined || more.length > 0 || message.body.slice(0, first.start).trim() !== "") {
+    return undefined;
+  }
+  const command = `/${first.target}`;
+  // The paths among the arguments are rendered here, since the command moves their positions.
+  const rest = deliveredBody(
+    message.body.slice(first.end),
+    mentions
+      .filter(({ start }) => start >= first.end)
+      .map((mention) => ({
+        ...mention,
+        start: mention.start - first.end,
+        end: mention.end - first.end,
+      })),
+  );
+  const asCommand = { ...message, body: `${command}${rest}`, mentions: null };
+  return {
+    name: first.target,
+    args: formatPrompt([asCommand], senders, recipientProject, requests)
+      .slice(command.length)
+      .trim(),
+  };
 };
 
 const formatMessages = (

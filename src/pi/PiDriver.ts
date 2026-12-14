@@ -34,8 +34,8 @@
  *   retry or compaction succeeds (`:2427,2497,2543-2560`). regent takes the run's last reply,
  *   which covers both, and also a follow-up that succeeds after a failure pi did not retry.
  *   Its `errorMessage` is classed by `failure.ts` (#423).
- * - t3code matches an echoed steer to the oldest unread one (`:2367`); regent matches it by
- *   text, so the turn's own prompt, echoed late, is never taken for a steer.
+ * - t3code matches an echoed steer to the oldest unread one (`:2367`); regent matches it by the
+ *   evidence in `./inputs.ts`, so the turn's own prompt, echoed late, is never taken for a steer.
  * - During compaction t3code terminates pi instead of aborting (`:3770-3800`). regent aborts;
  *   if pi does not acknowledge, the Supervisor's acknowledgement timeout kills it.
  */
@@ -62,8 +62,10 @@ import {
 } from "../headless/Driver.ts";
 import { processStart } from "../headless/processIdentity.ts";
 import { piFailure } from "./failure.ts";
+import { makePiInputs } from "./inputs.ts";
 import { buildPiRpcLaunch, PI_ADAPTER_EXTENSION } from "./launch.ts";
 import { piDefaultThinking } from "./sessionFile.ts";
+import { piInputId, skillCommand } from "./skill.ts";
 import {
   makePiRpcConnection,
   piRecordField,
@@ -81,6 +83,7 @@ const SETTLE_PROBE_ATTEMPTS = 3;
 const SETTLE_PROBE_TIMEOUT_MS = 2_000;
 const START_STATE_TIMEOUT_MS = 30_000;
 const CLEAR_QUEUE_TIMEOUT_MS = 2_000;
+const COMMANDS_TIMEOUT_MS = 10_000;
 const SET_THINKING_TIMEOUT_MS = 10_000;
 /** Long: the Supervisor's acknowledgement timeout decides when pi has taken too long. */
 const ABORT_TIMEOUT_MS = 120_000;
@@ -110,16 +113,6 @@ const userText = (message: unknown): string | undefined => {
     .filter((block) => piRecordString(block, "type") === "text")
     .map((block) => piRecordString(block, "text") ?? "")
     .join("");
-};
-
-/** Removes and returns the ref of the first entry holding `text`. */
-const takeByText = (entries: Map<string, string>, text: string): string | undefined => {
-  for (const [ref, held] of entries) {
-    if (held !== text) continue;
-    entries.delete(ref);
-    return ref;
-  }
-  return undefined;
 };
 
 const disposition = (data: unknown): "handled" | "queued" | "started" => {
@@ -210,9 +203,8 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
     let aborted = false;
     /** regent sent `abort` for the running turn. */
     let abortRequested = false;
-    /** Steers and queued prompts pi holds unread, by ref, with their text. */
-    const pendingSteers = new Map<string, string>();
-    const pendingPrompts = new Map<string, string>();
+    /** What regent gave pi and pi has not echoed yet. */
+    const inputs = makePiInputs();
     /** The run's last reply failed, with this `errorMessage`, if pi gave one. */
     let failure: { readonly errorMessage: string | undefined } | undefined;
     let finalText: string | undefined;
@@ -256,26 +248,46 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
           : undefined;
     };
 
+    /** Whether pi can expand the skill: it passes one it lacks to the model as bare text. */
+    const listsSkill = (name: string) =>
+      connection.request({ type: "get_commands" }, COMMANDS_TIMEOUT_MS).pipe(
+        Effect.map((data) => {
+          const commands = piRecordField(data, "commands");
+          return (
+            Array.isArray(commands) &&
+            commands.some((command) => piRecordString(command, "name") === `skill:${name}`)
+          );
+        }),
+        Effect.orElseSucceed(() => false),
+      );
+
     /**
      * Hands pi a prompt after the running run (`followUp`, the `queue` mode) or into it
      * (`steer`). The send is recorded just before the request goes onto the RPC queue (#412). A
      * `success:false` reply is a refusal; a timeout or a lost transport leaves the prompt's fate
      * unknown.
-     * Registered before the request: pi can echo a steer before its reply is read.
+     * Registered before the request: pi can echo a steer before its reply is read. A skill goes as
+     * pi's own command, which pi expands (`./skill.ts`).
      */
-    const offer = ({ text, handOver }: PromptInput, streamingBehavior: "followUp" | "steer") => {
+    const offer = (
+      { deliveryId, text: readable, skill, handOver }: PromptInput,
+      streamingBehavior: "followUp" | "steer",
+    ) => {
       const ref = SecureRandom.uuidV4Unsafe();
-      const pending = streamingBehavior === "steer" ? pendingSteers : pendingPrompts;
-      return handOver.pipe(
-        Effect.andThen(() => {
-          pending.set(ref, text);
-          return connection.request({ type: "prompt", message: text, streamingBehavior }).pipe(
-            Effect.map((data) => {
-              const accepted = disposition(data);
-              if (accepted !== "queued") pending.delete(ref);
-              return { disposition: accepted, ref };
-            }),
-            Effect.tapError(() => Effect.sync(() => pending.delete(ref))),
+      const queue = streamingBehavior === "steer" ? "steering" : "followUp";
+      return Effect.gen(function* () {
+        const text =
+          skill !== undefined && (yield* listsSkill(skill.name))
+            ? skillCommand(skill.name, skill.args)
+            : readable;
+        yield* handOver(text);
+        const input = yield* inputs.write({ ref, deliveryId, text, queue });
+        const data = yield* connection
+          .request({ type: "prompt", message: text, streamingBehavior })
+          .pipe(
+            Effect.tapError((error) =>
+              error._tag === "PiRpcRefusedError" ? input.refused : Effect.void,
+            ),
             Effect.mapError((error) => {
               const operation = streamingBehavior === "steer" ? "steer" : "deliver a prompt";
               return error._tag === "PiRpcRefusedError"
@@ -283,8 +295,10 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
                 : toDriverError(operation)(error);
             }),
           );
-        }),
-      );
+        const accepted = disposition(data);
+        yield* input.answered(accepted);
+        return { disposition: accepted, ref };
+      });
     };
 
     const handle: (record: PiRpcRecord) => Effect.Effect<void> = Effect.fn("PiDriver.handle")(
@@ -305,9 +319,22 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
             if (role !== "user") return;
             const text = userText(message);
             if (text === undefined) return;
-            const steered = takeByText(pendingSteers, text);
-            if (steered !== undefined) return yield* emit({ type: "steer-read", ref: steered });
-            takeByText(pendingPrompts, text);
+            const created = piRecordNumber(message, "timestamp");
+            const echo = inputs.echoed(text, created);
+            if (echo === undefined) return;
+            const { input, reading } = echo;
+            const inputId = piInputId(created);
+            if (inputId !== undefined || reading.skillLoaded !== undefined) {
+              yield* emit({
+                type: "input-evidence",
+                deliveryId: input.deliveryId,
+                ...(inputId === undefined ? {} : { inputId }),
+                ...reading,
+              });
+            }
+            if (input.queue === "steering" && input.opener !== true) {
+              yield* emit({ type: "steer-read", ref: input.ref });
+            }
             return;
           }
           case "message_update": {
@@ -429,17 +456,15 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
       interrupt: Effect.gen(function* () {
         abortRequested = true;
         // pi before 0.84.4 rejects clear_queue; then the abort alone still stops the turn.
+        const dropped = inputs.clearing();
         const cleared = yield* connection
           .request({ type: "clear_queue" }, CLEAR_QUEUE_TIMEOUT_MS)
           .pipe(Effect.orElseSucceed(() => undefined));
-        for (const key of ["steering", "followUp"]) {
-          const texts = piRecordField(cleared, key);
+        for (const queue of ["steering", "followUp"] as const) {
+          const texts = piRecordField(cleared, queue);
           if (!Array.isArray(texts)) continue;
-          for (const text of texts) {
-            if (typeof text !== "string") continue;
-            const ref = takeByText(pendingSteers, text) ?? takeByText(pendingPrompts, text);
-            if (ref !== undefined) yield* emit({ type: "input-dropped", ref });
-          }
+          const held = texts.filter((text): text is string => typeof text === "string");
+          for (const { ref } of dropped(queue, held)) yield* emit({ type: "input-dropped", ref });
         }
         yield* connection
           .request({ type: "abort" }, ABORT_TIMEOUT_MS)

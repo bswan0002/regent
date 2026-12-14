@@ -198,12 +198,19 @@ export interface TranscriptTurnEnd {
  */
 export type DeliveryVerdict = typeof DeliveryVerdictSchema.Type;
 
+/** A verdict, with the harness's id for the prompt where the record gives one (#900). */
+export type DeliveryFinding =
+  | DeliveryVerdict
+  | { readonly verdict: "read"; readonly inputId: string };
+
 /** A delivery a settle asks about: sent, with the exact text regent wrote, and when. */
 export interface SentDelivery {
   readonly deliveryId: string;
   readonly text: string;
   /** In epoch milliseconds. */
   readonly sentAt: number;
+  /** The harness's id for its prompt, when the Driver saw the harness take it (#900). */
+  readonly inputId?: string;
 }
 
 export interface EvidenceSpec extends TranscriptSpec {
@@ -225,7 +232,7 @@ export interface EvidenceSpec extends TranscriptSpec {
  */
 export type EvidenceReader = (
   spec: EvidenceSpec,
-) => Effect.Effect<Readonly<Record<string, DeliveryVerdict>>, DriverError>;
+) => Effect.Effect<Readonly<Record<string, DeliveryFinding>>, DriverError>;
 
 /**
  * The environment variables a harness sets in the shells its own tools run for the model, naming
