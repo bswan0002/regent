@@ -68,7 +68,7 @@ export const projectWithRoot = (config: LoadedConfig, root: string): string | un
   config.projects.find((project) => project.root === root || project.repos.includes(root))?.name ??
   config.projectProblems.find((problem) => problem.root === root)?.project;
 
-const projectFilePath = (configDir: string, name: string) =>
+export const projectFilePath = (configDir: string, name: string) =>
   NodePath.join(configDir, "projects", `${name}.toml`);
 
 /** Why `name` cannot be a new project's name, or undefined when it can. */

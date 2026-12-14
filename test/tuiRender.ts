@@ -7,6 +7,7 @@ import { render } from "ink-testing-library";
 import { createElement } from "react";
 import type { FleetEvent } from "../src/fleet/fleetStream.ts";
 import { App, type FleetFeed } from "../src/tui/App.ts";
+import type { ConfigFiles } from "../src/tui/configFiles.ts";
 import type { ChatSource } from "../src/tui/chatSource.ts";
 import type { FleetState, FleetThread } from "../src/tui/fleetModel.ts";
 import type { InboxSource } from "../src/tui/inboxSource.ts";
@@ -92,6 +93,7 @@ export interface RenderOptions {
   /** `App`'s `seenAfterMs`. */
   readonly seenAfterMs?: number;
   readonly theme?: Theme;
+  readonly configFiles?: ConfigFiles;
 }
 
 /** `regent tui` over a feed the test drives, at `columns` by `rows`, in project `regent`. */
@@ -133,6 +135,7 @@ export const renderTui = (columns: number, rows: number, options: RenderOptions 
               },
               refreshPullRequests: () => Promise.resolve(err("unused")),
               inbox: options.inbox ?? NO_INBOX,
+              ...(options.configFiles ? { configFiles: options.configFiles } : {}),
               homeDir: HOME_DIR,
               home: options.home === undefined ? "regent" : options.home,
               all: options.all ?? false,

@@ -27,7 +27,7 @@ A [Thread outside any project](../concepts/projects-and-workspaces.md#threads-ou
 | `turn_silent_tool_after_seconds`   | `1800`                   | The same, while a tool runs                                                                                                                             |
 | `resume_after_usage_limit`         | `true`                   | Whether a Thread cut off by its account's usage limit continues by itself once the limit resets                                                         |
 | `usage_limit_fallback_seconds`     | `1800`                   | How long an account waits at its usage limit when its harness gives no reset time. It grows if the limit holds                                          |
-| `[tui]`                            | [chat](glossary.md#chat) | How Enter and clicks open a Thread, whether keys are hinted, commands to run when chat opens and closes, and colours. See [TUI](#tui)                   |
+| `[tui]`                            | [chat](glossary.md#chat) | How Enter and clicks open a Thread, whether keys are hinted, commands to run when chat opens and closes, your editor, and colours. See [TUI](#tui)      |
 | `[layouts]`                        | none                     | Named layouts, which `regent attach --layout` and a role's `layout` name. See [Named layouts](#named-layouts)                                           |
 
 The two child limits apply to what agents create only. What you create isn't limited.
@@ -81,6 +81,21 @@ chat_leave = "chat-zoom.sh"
 ```
 
 <<< @/examples/rex/chat-zoom.sh{sh}
+
+#### Choose your editor {#tui-editor}
+
+`editor` is what the TUI [opens config files](../guides/watch-the-fleet.md#edit-a-config-file) with. Without it, Regent uses `VISUAL`, then `EDITOR`.
+
+```toml
+[tui]
+editor = "code --reuse-window"
+```
+
+Write a command with its arguments, quoted as in a shell, or a list such as `["code", "--reuse-window"]`. No shell runs it, so `$HOME` and `*` stay as written. A relative path with a `/` starts in the config directory.
+
+Regent adds `--wait` to VS Code, VSCodium, Cursor, Windsurf, Zed, Sublime Text and TextMate when you edit a file, so it can check the file once you close it. The TUI stays usable meanwhile. Any other editor has the terminal until it exits.
+
+Only `config.toml` can set this. A project file or a repository's `.regent.toml` can't.
 
 #### Choose colours {#tui-colors}
 

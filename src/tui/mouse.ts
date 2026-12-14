@@ -4,8 +4,9 @@
  * Ink drops mouse reports before `useInput`, so this listens for `data` beside Ink's `readable`
  * listener, which sees each chunk Ink reads.
  */
-import { useStdin, useStdout } from "ink";
+import { useApp, useStdin, useStdout } from "ink";
 import { useEffect, useEffectEvent, useLayoutEffect } from "react";
+import type { Lend } from "./editor.ts";
 
 /** A left- or right-button press, at a 1-based terminal cell. */
 export interface Click {
@@ -111,16 +112,28 @@ export interface MouseHandlers {
   readonly viewport?: { readonly columns: number; readonly rows: number };
 }
 
+/** What Regent asked of each terminal, and whether another program has it. */
+const reporting = new WeakMap<NodeJS.WritableStream, { on: boolean; lent: boolean }>();
+const reportingOn = (stdout: NodeJS.WritableStream) => {
+  const known = reporting.get(stdout) ?? { on: false, lent: false };
+  reporting.set(stdout, known);
+  return known;
+};
+/** Turns reporting on or off, once the terminal is back if it is lent. */
+const report = (stdout: NodeJS.WritableStream, on: boolean) => {
+  const state = reportingOn(stdout);
+  state.on = on;
+  if (!state.lent) stdout.write(on ? MOUSE_ON : MOUSE_OFF);
+};
+
 /** Give the terminal native selection while Chat is open. Restore Fleet's mode
  * in the layout cleanup, before the app's final listener cleanup on exit. */
 export const useTerminalSelection = (enabled: boolean) => {
   const { stdout } = useStdout();
   useLayoutEffect(() => {
     if (!enabled) return;
-    stdout.write(MOUSE_OFF);
-    return () => {
-      stdout.write(MOUSE_ON);
-    };
+    report(stdout, false);
+    return () => report(stdout, true);
   }, [enabled, stdout]);
 };
 
@@ -129,10 +142,15 @@ export const useTerminalSelection = (enabled: boolean) => {
  * `onMotion`, while the component is mounted, with mouse reporting on. Unmounting turns it off:
  * Ink unmounts on exit, on SIGTERM and SIGHUP, and on an uncaught error, so no exit leaves the
  * terminal reporting.
+ *
+ * Returns the way to lend the terminal to another program, with Ink's `suspendTerminal`. That drops
+ * Ink's own listener, after which the one here would have Node read on, and take the keys typed at
+ * that program, so stdin is paused too. Ink's listener starts it again.
  */
-export const useMouse = (current: () => MouseHandlers | null): void => {
+export const useMouse = (current: () => MouseHandlers | null): Lend => {
   const { stdin } = useStdin();
   const { stdout } = useStdout();
+  const { suspendTerminal } = useApp();
   const handle = useEffectEvent((report: MouseReport) => {
     const handlers = current();
     if (!handlers) return;
@@ -162,11 +180,32 @@ export const useMouse = (current: () => MouseHandlers | null): void => {
     const onData = (chunk: string | Buffer) => {
       for (const report of parser.push(String(chunk))) handle(report);
     };
-    stdout.write(MOUSE_ON);
+    report(stdout, true);
     stdin.on("data", onData);
     return () => {
       stdin.off("data", onData);
-      stdout.write(MOUSE_OFF);
+      report(stdout, false);
     };
   }, [stdin, stdout]);
+  return async (use) => {
+    const state = reportingOn(stdout);
+    if (state.on) stdout.write(MOUSE_OFF);
+    state.lent = true;
+    try {
+      let result!: Awaited<ReturnType<typeof use>>;
+      await suspendTerminal(async () => {
+        // Node decides how to go on without Ink's listener on the next tick, and stops the read
+        // under way on the tick after a pause.
+        await new Promise(setImmediate);
+        stdin.pause();
+        await new Promise(setImmediate);
+        result = await use();
+      });
+      return result;
+    } finally {
+      state.lent = false;
+      // Off by now if the TUI ended meanwhile.
+      if (state.on) stdout.write(MOUSE_ON);
+    }
+  };
 };
