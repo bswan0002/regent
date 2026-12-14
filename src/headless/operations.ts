@@ -8,6 +8,7 @@ import * as Schema from "effect/Schema";
 import { AgentCredentials } from "../adapters/agentIdentity.ts";
 import { Dropped } from "../engine/boundedFeed.ts";
 import { commandOperation, queryOperation, streamOperation } from "../engine/Operation.ts";
+import { type Mention, Mentions } from "./mentions.ts";
 import { FailureView } from "./turnFailure.ts";
 
 export const MESSAGE_SEND = "message.send";
@@ -65,6 +66,8 @@ export const parseAfter = (text: string): number | undefined => {
 
 const SendPayload = Schema.Struct({
   body: Schema.String.check(Schema.isNonEmpty()),
+  /** What the author selected in `body`. Text alone never makes one. */
+  mentions: Schema.optionalKey(Mentions),
   deliveryMode: Schema.optionalKey(DeliveryMode),
   afterMs: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThan(0))),
   /** An agent sender's credentials. Absent, the sender is `human`. */
@@ -74,11 +77,15 @@ const SendPayload = Schema.Struct({
 /** A send's payload, as the CLI and the agent tools build it. */
 export const messagePayload = (input: {
   readonly body: string;
+  readonly mentions?: ReadonlyArray<Mention> | undefined;
   readonly mode?: DeliveryMode | undefined;
   readonly afterMs?: number | undefined;
   readonly from?: AgentCredentials | undefined;
 }): typeof SendPayload.Encoded => ({
   body: input.body,
+  ...(input.mentions === undefined || input.mentions.length === 0
+    ? {}
+    : { mentions: input.mentions }),
   ...(input.mode === undefined ? {} : { deliveryMode: input.mode }),
   ...(input.afterMs === undefined ? {} : { afterMs: input.afterMs }),
   ...(input.from === undefined ? {} : { from: input.from }),

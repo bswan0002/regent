@@ -23,14 +23,20 @@ import { CallFailed } from "../client/Connection.ts";
 import type { DaemonClient } from "../client/DaemonClient.ts";
 import * as Verbs from "../client/Verbs.ts";
 import { loadSettings, type TuiSettings } from "../config/Config.ts";
+import type { Mention } from "../headless/mentions.ts";
 import { MessageSend } from "../headless/operations.ts";
 import { QuestionAnswer } from "../requests/operations.ts";
+import { type WorkspacePath, WorkspacePaths } from "../workspaces/operations.ts";
 import type { ChatLifecycle } from "./chatLifecycle.ts";
 import type { ApprovalChoice } from "./inboxSource.ts";
 import { err, ok, type Status } from "./statusLine.ts";
 
 export type Submission =
-  | { readonly kind: "message"; readonly body: string }
+  | {
+      readonly kind: "message";
+      readonly body: string;
+      readonly mentions?: ReadonlyArray<Mention>;
+    }
   | { readonly kind: "question"; readonly questionId: string; readonly answer: string }
   | { readonly kind: "approval"; readonly approvalId: string; readonly choice: ApprovalChoice };
 
@@ -62,6 +68,8 @@ export interface ChatSource {
     commandId?: string,
   ) => () => Promise<Submitted>;
   readonly read?: (ids: readonly string[]) => Promise<void>;
+  /** What the Thread's own workspace holds that matches. Rejects when it cannot be searched. */
+  readonly paths?: (threadId: string, query: string) => Promise<readonly WorkspacePath[]>;
 }
 
 interface Options {
@@ -155,13 +163,19 @@ export const makeChatSource = (options: Options): ChatSource => {
         }
       : {}),
     follow: followChat(options.connect),
+    paths: (threadId, query) =>
+      Effect.runPromise(current().query(WorkspacePaths, { threadId, query })),
     prepare: (threadId, input, commandId = SecureRandom.uuidV4Unsafe()) => {
       const address = { to: { threadId }, commandId };
       const send = () => {
         switch (input.kind) {
           case "message":
             return verbs
-              .command(MessageSend, { body: input.body }, address)
+              .command(
+                MessageSend,
+                { body: input.body, ...(input.mentions ? { mentions: input.mentions } : {}) },
+                address,
+              )
               .pipe(
                 Effect.map(({ result }) => ({ ...ok("Accepted"), messageId: result.messageId })),
               );

@@ -1,12 +1,16 @@
 import { describe, expect, it } from "@effect/vitest";
 import type { Key } from "ink";
 import {
+  acceptMention,
   clickDraft,
   type Draft,
   editDraft,
   editorView,
   emptyDraft,
+  openDirectory,
   pasteDraft,
+  restoreDraft,
+  triggerOf,
 } from "../src/tui/chatEditor.ts";
 import { cells, type Line } from "../src/tui/line.ts";
 
@@ -187,5 +191,84 @@ describe("draft layout and hit testing", () => {
         current = key(current, { leftArrow: true }, "", width, 3);
       }
     }
+  });
+});
+
+describe("mentions", () => {
+  const path = (target: string) => ({
+    kind: target.endsWith("/") ? ("directory" as const) : ("file" as const),
+    target,
+  });
+  /** Types `before`, accepts `target` for its `@`, then goes on with `after`. */
+  const picked = (before: string, target: string, after = "") => {
+    const d = draft(before);
+    return pasteDraft(acceptMention(d, triggerOf(d)!, path(target)), after);
+  };
+  const named = (d: Draft) => d.mentions.map(({ start, end }) => d.text.slice(start, end));
+
+  it("starts at an @ that begins a word, and never from text alone", () => {
+    expect(triggerOf(draft("see @src/ch"))).toEqual({ at: 4, query: "src/ch" });
+    expect(triggerOf(draft("@"))).toEqual({ at: 0, query: "" });
+    for (const none of ["mail ben@example", "@one two", "plain", "@日本 "])
+      expect(triggerOf(draft(none))).toBeNull();
+    expect(draft("@src/tui/Chat.ts").mentions).toEqual([]);
+  });
+
+  it("replaces only what was typed, and keeps the text around it", () => {
+    let d = draft("修 @ch then 👩🏽‍💻");
+    d = { ...d, cursor: 5, anchor: 5 };
+    d = acceptMention(d, triggerOf(d)!, path("my docs/日本 語.md"));
+    expect(d.text).toBe("修 @my docs/日本 語.md then 👩🏽‍💻");
+    expect(named(d)).toEqual(["@my docs/日本 語.md"]);
+    expect(triggerOf(d)).toBeNull();
+    expect(picked("@a", "a.ts").text).toBe("@a.ts ");
+    const line = editorView(picked("see @a", "a.ts"), 30, 1).lines[0]!;
+    expect(line.find(({ role }) => role === "link")?.text).toBe("@a.ts");
+  });
+
+  it("goes on searching inside a directory whose name has a space", () => {
+    const d = draft("see @my");
+    const at = triggerOf(d)!;
+    const inside = openDirectory(d, at, "my docs/");
+    expect(inside.mentions).toEqual([]);
+    const opened = { at: at.at, query: "my docs/" };
+    expect(triggerOf(inside)).toBeNull();
+    expect(triggerOf(pasteDraft(inside, "re"), opened)).toEqual({ at: 4, query: "my docs/re" });
+    expect(triggerOf(pasteDraft(inside, "re a"), opened)).toBeNull();
+  });
+
+  it("moves with the text around it, and repeats", () => {
+    let d = picked("@a", "a.ts", "and @a");
+    d = pasteDraft(acceptMention(d, triggerOf(d)!, path("a.ts")), "ok.");
+    expect(named(d)).toEqual(["@a.ts", "@a.ts"]);
+    d = pasteDraft(key(d, { home: true }), "Read ");
+    expect(named(d)).toEqual(["@a.ts", "@a.ts"]);
+    expect(d.mentions.map(({ start }) => start)).toEqual([5, 15]);
+  });
+
+  it("is text again once its own text changes, until an undo", () => {
+    const d = picked("@a", "a.ts");
+    const atEnd = key(d, { backspace: true });
+    expect(named(atEnd)).toEqual(["@a.ts"]);
+    expect(named(key(atEnd, {}, ","))).toEqual(["@a.ts"]);
+    expect(named(key(atEnd, {}, "を"))).toEqual(["@a.ts"]);
+    const cut = key(atEnd, { backspace: true });
+    expect(cut.text).toBe("@a.t");
+    expect(cut.mentions).toEqual([]);
+    // Typing the same text back selects nothing.
+    expect(key(cut, {}, "s").mentions).toEqual([]);
+    expect(named(ctrl(cut, "z"))).toEqual(["@a.ts"]);
+    expect(key(atEnd, {}, "x").mentions).toEqual([]);
+    expect(key(key(atEnd, {}, "."), {}, "bak").mentions).toEqual([]);
+    expect(key(key(d, { home: true }), {}, "x").mentions).toEqual([]);
+    const inside = key(key(d, { home: true }), { rightArrow: true });
+    expect(key(inside, {}, "x").mentions).toEqual([]);
+  });
+
+  it("comes back before what was written since", () => {
+    const sent = picked("see @a", "a.ts");
+    const d = restoreDraft(sent, picked("@b", "b/"));
+    expect(d.text).toBe("see @a.ts @b/ ");
+    expect(named(d)).toEqual(["@a.ts", "@b/"]);
   });
 });

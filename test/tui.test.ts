@@ -1576,6 +1576,7 @@ describe("built-in Chat", () => {
           () => tui.text().includes("Chat keys") && tui.text().includes("Send or confirm"),
         );
         yield* tui.press("\u001b[6~");
+        yield* tui.press("\u001b[6~");
         yield* tui.renders("the last shortcut", () => tui.text().includes("Back one level"));
         yield* tui.press("\u001b");
         yield* tui.renders("the search", () => tui.text().includes("› keys"));

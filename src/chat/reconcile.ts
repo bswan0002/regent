@@ -1,4 +1,5 @@
 import { cleanText } from "../harness/historyPage.ts";
+import { deliveredBody } from "../headless/mentions.ts";
 import type { ChatEntry } from "./operations.ts";
 
 /** Alternate keys let a reading anchor follow a streamed row onto the transcript. */
@@ -50,6 +51,10 @@ const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
   candidate.author === undefined &&
   Math.abs(candidate.at - entry.deliveredAt) <= 5000 &&
   sameBody(entry, candidate);
+
+/** A Message's native echo holds its selected paths as the harness got them. */
+const asDelivered = (entry: ChatEntry): ChatEntry =>
+  entry.mentions ? { ...entry, text: deliveredBody(entry.text, entry.mentions) } : entry;
 
 const liveKey = (entry: ChatEntry) =>
   entry.kind === "tool"
@@ -199,10 +204,11 @@ export const pairRows = (
       if (linked.has(entry.id) || (exact && !entry.turnId)) continue;
       const final = entry.kind === "assistant" || entry.finalId !== undefined;
       if (!final && entry.kind !== "message") continue;
-      const index = byBody.get(key(entry))?.findLast((i) => {
+      const sent = asDelivered(entry);
+      const index = byBody.get(key(sent))?.findLast((i) => {
         if (used.has(i)) return false;
         const candidate = other[i]!;
-        if (!final) return sameDelivery(entry, candidate);
+        if (!final) return sameDelivery(sent, candidate);
         if (candidate.kind !== "assistant" || candidate.status === "streaming") return false;
         if (entry.nativeId && candidate.nativeId) return false;
         if (entry.turnId && candidate.turnId)

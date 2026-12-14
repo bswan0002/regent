@@ -4,6 +4,7 @@
  * The row number breaks ties even for a batch committed in the same millisecond.
  */
 import { barePrompt } from "../headless/envelope.ts";
+import { storedMentions } from "../headless/mentions.ts";
 import { correlationId, fingerprint } from "../harness/historyPage.ts";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
@@ -28,6 +29,7 @@ interface RecordRow extends Position {
   readonly sender: string | null;
   readonly requested_mode: string | null;
   readonly request_part: string | null;
+  readonly mentions: string | null;
   readonly project: string | null;
   readonly name: string | null;
   readonly status: string | null;
@@ -58,8 +60,11 @@ const entry = (row: RecordRow): ChatEntry => {
         : isWaitSender(sender)
           ? "regent"
           : sender;
+    // Those past a clipped body would only fill the page.
+    const mentions = storedMentions(row.mentions).filter(({ end }) => end <= ITEM_CHARS);
     return {
       ...clip,
+      ...(mentions.length ? { mentions } : {}),
       ...(row.question ? { question: row.question } : {}),
       id: "message:" + row.id,
       receiptRow: row.row,
@@ -159,7 +164,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
       UNION ALL SELECT * FROM decisions
       ORDER BY at DESC, source DESC, row DESC LIMIT ${PAGE_ROWS + 1}
     )
-    SELECT r.*, t.name, t.project, m.requested_mode, m.request_part,
+    SELECT r.*, t.name, t.project, m.requested_mode, m.request_part, m.mentions,
       CASE WHEN r.source=2 THEN final.turn_id END AS reply_turn_id,
       CASE WHEN r.source=2 THEN substr(final.final_text, 1, ${ITEM_CHARS + 1}) END AS reply_text,
       CASE WHEN final.session_ref IS ${thread.session_ref} THEN final.started_at END AS started_at,
@@ -184,6 +189,7 @@ export const recordedPage = Effect.fn("Chat.recordedPage")(function* (
   for (const result of rows) {
     const item = entry(result);
     size += item.text.length + (item.question?.length ?? 0);
+    for (const { target } of item.mentions ?? []) size += target.length;
     if (items.length >= PAGE_ROWS || size > PAGE_CHARS) break;
     items.push(item);
   }
