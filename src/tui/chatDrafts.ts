@@ -2,7 +2,7 @@
  * Keep an outstanding write across Escape. Re-opening must never submit it a second time. */
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { useSyncExternalStore } from "react";
-import { emptyDraft, type Draft, pasteDraft } from "./chatEditor.ts";
+import { type Authored, emptyDraft, type Draft, restoreDraft } from "./chatEditor.ts";
 import type { ChatSource, Submission, Submitted } from "./chatSource.ts";
 import type { InboxRow } from "./inboxRows.ts";
 import { busy, err, type Status } from "./statusLine.ts";
@@ -32,11 +32,10 @@ const blank: Field = { draft: emptyDraft };
  * the client picks the Message's id, so the saved row replaces this one even when the
  * acknowledgement is late or lost.
  */
-export interface Outgoing {
+export interface Outgoing extends Authored {
   /** The Message's id: its command's, unless an older Daemon picked another. */
   readonly id: string;
   readonly command: Prepared;
-  readonly text: string;
   readonly at: number;
   readonly state: "waiting" | "sending" | "accepted" | "refused" | "unknown";
   readonly reason?: string;
@@ -55,10 +54,17 @@ const prepare = (source: Sender, threadId: string, input: Submission): Prepared 
   return { id, input: JSON.stringify(input), run: source.prepare(threadId, input, id) };
 };
 
-const waiting = (command: Prepared, text: string, at: number): Outgoing => ({
+const submission = ({ text, mentions }: Authored): Submission => ({
+  kind: "message",
+  body: text,
+  ...(mentions.length ? { mentions } : {}),
+});
+
+const waiting = (command: Prepared, { text, mentions }: Authored, at: number): Outgoing => ({
   id: command.id,
   command,
   text,
+  mentions,
   at,
   state: "waiting",
 });
@@ -197,16 +203,15 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
     /** Move the draft to the outbox, for `dispatch`. Returns how to take it back before that. */
     send: (key: string, source: Sender, threadId: string, at: number) => {
       const { draft, retry } = get(key);
-      const input: Submission = { kind: "message", body: draft.text };
-      const command = reuse(retry, source, threadId, input);
-      const message = waiting(command, draft.text, at);
+      const command = reuse(retry, source, threadId, submission(draft));
+      const message = waiting(command, draft, at);
       set(key, { draft: emptyDraft, sent: true });
       setOutgoing(threadId, [...outgoing(threadId), message]);
       return () => {
         if (!outgoing(threadId).includes(message)) return;
         replace(threadId, message.id);
         set(key, {
-          draft: pasteDraft(pasteDraft(emptyDraft, message.text), get(key).draft.text),
+          draft: restoreDraft(message, get(key).draft),
           ...(retry ? { retry } : {}),
         });
       };
@@ -219,12 +224,11 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
         threadId,
         messages.map((message) => {
           if (!isFailed(message)) return message;
-          const { text, at, state } = message;
           const command =
-            state === "unknown"
+            message.state === "unknown"
               ? message.command
-              : prepare(source, threadId, { kind: "message", body: text });
-          return waiting(command, text, at);
+              : prepare(source, threadId, submission(message));
+          return waiting(command, message, message.at);
         }),
       );
       void dispatch(threadId);
@@ -234,10 +238,10 @@ export const makeDrafts = (onFailure: (message: string) => void = () => {}) => {
     recall: (key: string, threadId: string) => {
       const message = outgoing(threadId).findLast(isFailed);
       if (!message || get(key).draft.text) return;
-      const { command, text, state } = message;
+      const { command, state } = message;
       replace(threadId, message.id);
       set(key, {
-        draft: pasteDraft(emptyDraft, text),
+        draft: restoreDraft(message),
         ...(state === "unknown" ? { retry: command } : {}),
       });
     },

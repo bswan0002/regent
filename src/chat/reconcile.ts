@@ -1,4 +1,5 @@
 import { cleanText } from "../harness/historyPage.ts";
+import { deliveredBody } from "../headless/mentions.ts";
 import type { ChatEntry } from "./operations.ts";
 
 /** Alternate keys let a reading anchor follow a streamed row onto the transcript. */
@@ -42,6 +43,10 @@ const sameFinal = (entry: ChatEntry, candidate: ChatEntry) =>
   (candidate.completedAt ?? candidate.at) <= entry.at + 2000 &&
   sameBody(entry, candidate);
 
+/** A Message's native echo holds its selected paths as the harness got them. */
+const asDelivered = (entry: ChatEntry): ChatEntry =>
+  entry.mentions ? { ...entry, text: deliveredBody(entry.text, entry.mentions) } : entry;
+
 const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
   entry.deliveredAt !== undefined &&
   // Two ids that did not pair belong to different prompts, however alike.
@@ -51,7 +56,7 @@ const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
   // What a person typed into the TUI is never the echo of a delivery.
   candidate.author === undefined &&
   Math.abs(candidate.at - entry.deliveredAt) <= 5000 &&
-  sameBody(entry, candidate);
+  sameBody(asDelivered(entry), candidate);
 
 const liveKey = (entry: ChatEntry) =>
   entry.kind === "tool"
@@ -232,7 +237,7 @@ export const pairRows = (
       if (linked.has(entry.id) || (exact && !entry.turnId)) continue;
       const final = entry.kind === "assistant" || entry.finalId !== undefined;
       if (!final && entry.kind !== "message") continue;
-      const alike = byBody.get(key(entry)) ?? [];
+      const alike = byBody.get(key(final ? entry : asDelivered(entry))) ?? [];
       if (!final) {
         const echo = nearestEcho(entry, alike);
         if (echo !== undefined) claim(entry.id, echo);

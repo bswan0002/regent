@@ -1,6 +1,7 @@
 /** Chat reads one Thread without acquiring its Lease. Only the Daemon knows its transcript path. */
 import * as Schema from "effect/Schema";
 import { queryOperation, streamOperation } from "../engine/Operation.ts";
+import { Mentions } from "../headless/mentions.ts";
 
 const Entry = Schema.Struct({
   id: Schema.String,
@@ -8,6 +9,8 @@ const Entry = Schema.Struct({
   kind: Schema.Literals(["user", "assistant", "tool", "notice", "message", "reply"]),
   text: Schema.String,
   author: Schema.optionalKey(Schema.String),
+  /** What a Message's author selected in its text (#900). */
+  mentions: Schema.optionalKey(Mentions),
   /** Only for a Message carrying the answer back to the Thread that asked. */
   question: Schema.optionalKey(Schema.String),
   status: Schema.optionalKey(Schema.String),

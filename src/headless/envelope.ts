@@ -35,11 +35,11 @@
  */
 
 import type { SkillInvocation } from "./Driver.ts";
-import { storedMentions } from "./mentions.ts";
 import { firstLine } from "../requests/requests.ts";
 import { REPLY_HOLD_GUIDANCE } from "../requests/guidance.ts";
 import { hookNameOf, isHookSender, UNIDENTIFIED_AGENT } from "../engine/Module.ts";
 import { isWaitSender } from "../waits/waits.ts";
+import { deliveredBody, storedMentions } from "./mentions.ts";
 import { isQuiet } from "./operations.ts";
 import type { ThreadRow } from "../threads/row.ts";
 import { listed, nameSeenFrom, threadLabel } from "../threads/vocabulary.ts";
@@ -107,7 +107,7 @@ export interface EnvelopeMessage {
   readonly request_part?: "request" | "ending" | null;
   /** 1: it may already have reached the agent (#413). */
   readonly possible_repeat?: number;
-  /** What its author selected in `body`, as stored (#900). */
+  /** What its author selected in `body`, as its row stores it (#900). */
   readonly mentions?: string | null;
 }
 
@@ -287,11 +287,15 @@ const REPEAT_NOTE =
 const isRepeat = (message: EnvelopeMessage) => message.possible_repeat === 1;
 
 export const formatPrompt = (
-  sent: ReadonlyArray<EnvelopeMessage>,
+  authored: ReadonlyArray<EnvelopeMessage>,
   senders: ReadonlyMap<string, SenderLabel>,
   recipientProject: string,
   requests: ReadonlyMap<string, EnvelopeRequest> = new Map(),
 ): string => {
+  const sent = authored.map((message) => ({
+    ...message,
+    body: deliveredBody(message.body, storedMentions(message.mentions)),
+  }));
   const prompt = formatMessages(sent, senders, recipientProject, requests);
   if (sent.length !== 1 || !isRepeat(sent[0]!)) return prompt;
   // A leading slash command or skill stays first, so the harness still parses it.
@@ -315,12 +319,24 @@ export const formatSkill = (
 ): SkillInvocation | undefined => {
   const [message] = sent;
   if (message === undefined || sent.length !== 1) return undefined;
-  const [first, ...more] = storedMentions(message.mentions).filter(({ kind }) => kind === "skill");
+  const mentions = storedMentions(message.mentions);
+  const [first, ...more] = mentions.filter(({ kind }) => kind === "skill");
   if (first === undefined || more.length > 0 || message.body.slice(0, first.start).trim() !== "") {
     return undefined;
   }
   const command = `/${first.target}`;
-  const asCommand = { ...message, body: `${command}${message.body.slice(first.end)}` };
+  // The paths among the arguments are rendered here, since the command moves their positions.
+  const rest = deliveredBody(
+    message.body.slice(first.end),
+    mentions
+      .filter(({ start }) => start >= first.end)
+      .map((mention) => ({
+        ...mention,
+        start: mention.start - first.end,
+        end: mention.end - first.end,
+      })),
+  );
+  const asCommand = { ...message, body: `${command}${rest}`, mentions: null };
   return {
     name: first.target,
     args: formatPrompt([asCommand], senders, recipientProject, requests)

@@ -98,6 +98,22 @@ describe("a Chat conversation", () => {
     }
   });
 
+  it("shows a Message with a mentioned path once, as it was written", () => {
+    const mentions = [{ kind: "file", target: "a.ts", start: 4, end: 9 }] as const;
+    const text = "fix @a.ts now";
+    const sent = row("sent", 10, {
+      kind: "message",
+      text,
+      author: "human",
+      mentions,
+      deliveredAt: 12,
+    });
+    const echo = row("native", 12, { kind: "user", text: "fix `a.ts` now" });
+    const typed = row("typed", 13, { kind: "user", text });
+    const rows = conversationRows(viewOf(recorded([sent]), native([echo, typed])));
+    expect(rows).toMatchObject([{ id: "sent", text, aliases: ["native"] }, { id: "typed" }]);
+  });
+
   it("keeps a prompt the human typed beside an agent's identical command", () => {
     const text = "/check quality";
     const sent = row("sent", 10, { kind: "message", text, author: "reviewer", deliveredAt: 12 });

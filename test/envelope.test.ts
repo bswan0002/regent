@@ -83,6 +83,20 @@ describe("a Message that opens with a skill (#900)", () => {
     });
   });
 
+  it("keeps a path selected in its arguments as the path its harness reads", () => {
+    const withPath = JSON.stringify([
+      { kind: "skill", target: "review", start: 0, end: 7 },
+      { kind: "file", target: "src/a.ts", start: 8, end: 17 },
+    ]);
+    const expected = { name: "review", args: "`src/a.ts` now" };
+    expect(skill({ body: "@review @src/a.ts now", mentions: withPath })).toEqual(expected);
+    const indented = JSON.stringify([
+      { kind: "skill", target: "review", start: 2, end: 9 },
+      { kind: "file", target: "src/a.ts", start: 10, end: 19 },
+    ]);
+    expect(skill({ body: "  @review @src/a.ts now", mentions: indented })).toEqual(expected);
+  });
+
   it("stays whole as text when its author selected several skills", () => {
     const several = JSON.stringify([
       { kind: "skill", target: "review", start: 0, end: 7 },
