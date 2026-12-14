@@ -176,6 +176,10 @@ export const acceptMention = (d: Draft, { at }: Trigger, selected: Selection): D
 export const openDirectory = (d: Draft, { at }: Trigger, path: string): Draft =>
   replace(d, "@" + path, at);
 
+/** Put other text in place of the whole draft, as one step to undo. */
+export const writeDraft = (d: Draft, text: string): Draft =>
+  replace({ ...d, cursor: d.text.length }, text, 0);
+
 /** A paste, including a lone Return, can only insert text. Never silently send a prefix. */
 export const pasteDraft = (d: Draft, input: string): Draft => {
   if (input.length > maxLength * 2) return tooLong(d);

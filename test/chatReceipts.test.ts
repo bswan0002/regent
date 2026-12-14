@@ -416,7 +416,7 @@ describe("An input id that comes after the Message reads delivered", () => {
       const history = yield* mount(
         {
           speaker: "human",
-          settings: () => ({ open: "chat", click: "chat" }),
+          settings: () => ({ open: "chat", click: "chat", hints: true }),
           prepare: () => {
             throw new Error("read-only visit");
           },
@@ -537,7 +537,7 @@ describe("An input id that comes after the Message reads delivered", () => {
       const history = yield* mount(
         {
           speaker: "human",
-          settings: () => ({ open: "chat", click: "chat" }),
+          settings: () => ({ open: "chat", click: "chat", hints: true }),
           prepare: () => {
             throw new Error("read-only visit");
           },
