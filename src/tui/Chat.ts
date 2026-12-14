@@ -963,19 +963,9 @@ export const Chat = ({
     : target.ready
       ? [approvalLine(width, decision)]
       : [];
-  const nothingSelected = draft.anchor === draft.cursor && !highlight;
   const foot = keyLine(width, {
     hints: keyHints,
     reminders,
-    newline:
-      reminders &&
-      !keys &&
-      !list &&
-      mouse &&
-      nothingSelected &&
-      target.ready &&
-      showEditor &&
-      draft.text !== "",
     status: outcome && !keys ? [outcome] : [],
     waiting: waiting === null ? null : { reason: waiting, glyph: !plain },
     hovered: hovered === "palette",

@@ -71,7 +71,6 @@ describe("Chat's last row while the Thread waits", () => {
     keyLine(width, {
       hints: [],
       reminders: true,
-      newline: false,
       status: [],
       waiting: { reason: "gh pr checks 12", glyph: true },
       hovered: false,
@@ -103,14 +102,12 @@ describe("Chat's last row while the Thread waits", () => {
     expect(row(59, failed)).toBe("◐ Waiting  × It could not be saved.         ctrl+p commands");
     expect(row(43, failed)).toBe("× It could not be saved.    ctrl+p commands");
     expect(row(34, failed)).toBe("× It could not be saved.    ctrl+p");
-    expect(row(28, { newline: true })).toBe("^J newline   ctrl+p commands");
   });
 
   it("is a muted word after the glyph Fleet gives a wait", () => {
     const { line } = keyLine(40, {
       hints: [],
       reminders: true,
-      newline: false,
       status: [],
       waiting: { reason: "", glyph: true },
       hovered: false,
