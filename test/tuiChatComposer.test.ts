@@ -455,7 +455,7 @@ describe("the composer", () => {
       expect(chat.lines().at(-1)!.trim()).toBe("ctrl+p commands");
       yield* chat.press("a");
       yield* chat.renders("the draft", () => chat.draft() === "a");
-      expect(chat.lines().at(-1)!.trim()).toMatch(/^\^J newline +ctrl\+p commands$/);
+      expect(chat.lines().at(-1)!.trim()).toBe("ctrl+p commands");
       yield* chat.press(KEYS.tab + "b");
       yield* chat.renders("an indent", () => /^a {4}b$/.test(chat.draft() ?? ""));
     }).pipe(Effect.scoped),
@@ -685,12 +685,11 @@ describe("what the Thread is doing", () => {
         expect(last()).toHaveLength(idle.at(-1)!.length);
       }
       // It is no button, and the hint beside it still is.
+      const waiting = last();
       yield* chat.click(4, 20);
       yield* chat.press("My draft");
-      yield* chat.renders("the draft and its key", () =>
-        /^ {2}◐ Waiting {2}\^J newline +ctrl\+p commands$/.test(last()),
-      );
-      expect(chat.draft()).toBe("My draft");
+      yield* chat.renders("the draft", () => chat.draft() === "My draft");
+      expect(last()).toBe(waiting);
       yield* chat.click(last().indexOf("ctrl+p commands") + 1, 20);
       yield* chat.renders("the palette", () => chat.text().includes("Find a Thread"));
       yield* chat.press("keys\r");
@@ -975,7 +974,7 @@ describe("what the Thread is doing", () => {
       expect(chat.text()).toContain("Step 30.");
       expect(chat.lines()).toHaveLength(rows);
       // A hint shows whole or not at all.
-      expect(chat.lines().at(-1)!.trim()).toMatch(/^(?:\^J newline +)?ctrl\+p(?: commands)?$/);
+      expect(chat.lines().at(-1)!.trim()).toMatch(/^ctrl\+p(?: commands)?$/);
     }).pipe(Effect.scoped),
   );
 });

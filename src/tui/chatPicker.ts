@@ -291,7 +291,8 @@ export const usePicker = ({ source, threadId, enabled, draft, current, edit }: P
     const lines = items.length
       ? items.slice(top, top + height).map(({ kind, target, path, description }, i) => {
           const selected = top + i === index;
-          const label = width >= 40 ? kind : "";
+          // A path says what it is: a directory's ends in a slash.
+          const label = kind === "skill" && width >= 40 ? kind : "";
           const spare = width - 2 - (label ? cells(label) + 3 : 0);
           const name = clipMiddle("@" + oneLine(target), spare);
           // Only the file tells two skills of one name apart.

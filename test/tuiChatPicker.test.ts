@@ -71,13 +71,17 @@ const openChat = (
     yield* tui.press(KEYS.enter);
     const text = () => tui.lines().join("\n");
     yield* tui.renders("the Chat", () => text().includes("‹") && text().includes("›"));
-    const rows = () =>
-      tui.lines().filter((line) => /^ +(› )?@.* (file|directory|skill)$/.test(line));
+    /** The list is over the draft, which is the last line with a prompt. */
+    const rows = () => {
+      const lines = tui.lines();
+      const draft = lines.findLastIndex((line) => /^ *›/.test(line));
+      return lines.slice(0, draft).filter((line) => /^ +(› )?@/.test(line));
+    };
     const chosen = () =>
       rows()
         .find((line) => line.includes("› @"))
         ?.replace(/^ *› /, "")
-        .replace(/(  .*)? +(file|directory|skill)$/, "");
+        .replace(/ {2,}.*$/, "");
     return {
       ...tui,
       sent,
@@ -361,6 +365,31 @@ describe("skills in the @ picker", () => {
       // Only a description has this, and only the paths match it.
       yield* chat.search("src/tui", "@src/tui/Chat.ts");
       expect(chat.rows()).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    [60, 53, true],
+    [44, 39, true],
+    // Too narrow for a kind.
+    [36, 31, false],
+  ] as const)("at %i columns, gives a path the whole row", ([columns, fits, named]) =>
+    Effect.gen(function* () {
+      const whole = "x".repeat(fits);
+      const chat = yield* openChat({
+        size: [columns, 24],
+        skills: listed,
+        paths: () => Promise.resolve(paths("src/", whole, whole + "y")),
+      });
+      yield* openList(chat, "@");
+      yield* chat.renders("the paths", () => chat.rows().length === 6);
+      const rows = chat.rows().map((row) => row.trim());
+      expect(rows[0]).toMatch(/^› @tdd {2}Write the test/);
+      expect(rows[1]).toMatch(/^@diagnosing-bugs {2}Find why/);
+      expect(rows.slice(0, 3).map((row) => row.endsWith(" skill"))).toEqual([named, named, named]);
+      expect(rows.slice(3, 5)).toEqual(["@src/", "@" + whole]);
+      expect(rows[5]).toMatch(/^@x+…x+y$/);
+      expect(rows[5]).toHaveLength(fits + 1);
     }).pipe(Effect.scoped),
   );
 

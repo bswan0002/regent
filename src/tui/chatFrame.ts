@@ -182,8 +182,6 @@ export const keyLine = (
     readonly hints: readonly KeyHint[];
     /** Whether to end in the palette's hint. */
     readonly reminders: boolean;
-    /** Whether to offer a new line, where every other part leaves it room. */
-    readonly newline: boolean;
     readonly status: Line;
     /** Null unless the Thread waits. It takes only the room every other part leaves. */
     readonly waiting: Waiting | null;
@@ -212,11 +210,8 @@ export const keyLine = (
   const room = pin ? beforePin(pin) : width;
   const needed = hintLine(room, fittedLabels(room, now.hints), now.status);
   const start = width - (pin ? cells(pin) : 0);
-  const roomBeside = (line: Line) =>
-    (pin ? start - GAP.length : width) - cells(line) - (line.length ? GAP.length : 0);
-  const newline = now.newline ? hintLine(width, ["^J newline"], []) : [];
-  const keys = cells(newline) <= roomBeside(needed) ? beside(needed, newline) : needed;
-  const left = beside(now.waiting ? waitingLine(roomBeside(keys), now.waiting) : [], keys);
+  const spare = room - cells(needed) - (needed.length ? GAP.length : 0);
+  const left = beside(now.waiting ? waitingLine(spare, now.waiting) : [], needed);
   if (!pin) return { line: left, palette: null };
   return {
     line: [
