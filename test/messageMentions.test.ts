@@ -73,11 +73,10 @@ describe("a mentioned path", () => {
   };
 
   it("reads as a path, and leaves every other @ as it was written", () => {
-    const body = "修 @my docs/read me.md, not @src/a.ts; see @src/a.ts and @src/ with @tdd";
+    const body = "修 @my docs/read me.md, not @src/a.ts; see @src/a.ts and @src/, not @tdd";
     const [spaced, , ...rest] = inBody(body, "my docs/read me.md", "src/a.ts", "src/a.ts", "src/");
-    const tdd = body.indexOf("@tdd");
-    expect(deliveredBody(body, [spaced!, ...rest, skill(tdd, tdd + 4)])).toBe(
-      "修 `my docs/read me.md`, not @src/a.ts; see `src/a.ts` and `src/` with @tdd",
+    expect(deliveredBody(body, [spaced!, ...rest])).toBe(
+      "修 `my docs/read me.md`, not @src/a.ts; see `src/a.ts` and `src/`, not @tdd",
     );
     expect(deliveredBody("@a`b", inBody("@a`b", "a`b"))).toBe("`` a`b ``");
     // A body cut short for display no longer holds the mention.
@@ -119,6 +118,66 @@ describe("a mentioned path", () => {
       );
       const row = recorded!.items.find(({ text }) => text === first);
       expect(row).toMatchObject({ mentions: inBody(first, "README.md", "docs/") });
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("a mentioned skill", () => {
+  const named = (body: string, target: string, kind: Mention["kind"], from = 0): Mention => {
+    const start = body.indexOf(`@${target}`, from);
+    return { kind, target, start, end: start + target.length + 1 };
+  };
+
+  it("is asked for by name, in order, with the instructions around it whole", () => {
+    const body =
+      "Use @diagnosing-bugs to investigate, then @tdd to fix @src/tui/Chat.ts, not @land";
+    expect(
+      deliveredBody(body, [
+        named(body, "diagnosing-bugs", "skill"),
+        named(body, "tdd", "skill"),
+        named(body, "src/tui/Chat.ts", "file"),
+      ]),
+    ).toBe(
+      "Use `diagnosing-bugs` to investigate, then `tdd` to fix `src/tui/Chat.ts`, not @land\n\n" +
+        "[regent: `diagnosing-bugs`, `tdd` above are skills of yours that the author of this Message selected. Load each one and use it where the Message names it, in the Message's order.]",
+    );
+  });
+
+  it("is named once for several uses, apart from a path and a skill of its name", () => {
+    const body = "@tdd on @tdd then @tdd";
+    const twice = deliveredBody(body, [
+      named(body, "tdd", "skill"),
+      named(body, "tdd", "file", 5),
+      named(body, "tdd", "skill", 12),
+    ]);
+    expect(twice).toMatch(/^`tdd` on `\.\/tdd` then `tdd`\n\n\[regent: `tdd` above is a skill /);
+    const both = "@tdd and @tdd";
+    expect(
+      deliveredBody(both, [
+        { ...named(both, "tdd", "skill"), path: "/a/SKILL.md" },
+        { ...named(both, "tdd", "skill", 5), path: "/b/SKILL.md" },
+      ]),
+    ).toContain("`tdd` (`/a/SKILL.md`), `tdd` (`/b/SKILL.md`) above are skills");
+  });
+
+  it.effect("reaches the harness as that instruction, and stays as authored", () =>
+    Effect.gen(function* () {
+      const { thread, client, pi, drain, subscribe } = yield* setup;
+      const body = "@tdd the fix, not $land or @land";
+      yield* client.dispatch(
+        MessageSend,
+        { body, mentions: [skill(0, 4)] },
+        { threadId: thread.id },
+      );
+      yield* drain();
+      expect(pi.latest.prompts).toEqual([deliveredBody(body, [skill(0, 4)])]);
+      const [recorded] = yield* subscribe(ThreadChat, { threadId: thread.id }).pipe(
+        Stream.take(1),
+        Stream.runCollect,
+      );
+      expect(recorded!.items.find(({ text }) => text === body)).toMatchObject({
+        mentions: [skill(0, 4)],
+      });
     }).pipe(Effect.scoped),
   );
 });

@@ -82,6 +82,11 @@ export const makeClaudeHarness = (options: ClaudeHarnessOptions = {}): HarnessDe
           ? Effect.fail(new DriverError({ operation: "read the transcript", detail: path }))
           : Effect.succeed(verdicts);
       }),
+    // Loaded on demand, as the driver is: the reader runs Claude Code.
+    skills: (spec) =>
+      Effect.promise(() => import("./skills.ts")).pipe(
+        Effect.flatMap((module) => module.claudeSkills()(spec)),
+      ),
     enforcesPermissionModes: true,
     // Its channel cannot steer or interrupt a running turn, so those queue while attached.
     steersWhileAttached: false,

@@ -85,7 +85,7 @@ const SET_THINKING_TIMEOUT_MS = 10_000;
 /** Long: the Supervisor's acknowledgement timeout decides when pi has taken too long. */
 const ABORT_TIMEOUT_MS = 120_000;
 const TOOL_SUMMARY_MAX_CHARS = 200;
-const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
+export const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
 
 const toDriverError = (operation: string) => (cause: { readonly message: string }) =>
   new DriverError({ operation, detail: cause.message });

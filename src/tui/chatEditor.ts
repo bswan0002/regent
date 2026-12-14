@@ -159,15 +159,14 @@ export const triggerOf = (d: Draft, opened?: Trigger): Trigger | null => {
   return /\s/.test(query) ? null : { at, query };
 };
 
+/** What a mention names, before it has a place in the text. */
+export type Selection = Omit<Mention, "start" | "end">;
+
 /** Replace what was typed with the selection, as one step to undo. */
-export const acceptMention = (
-  d: Draft,
-  { at }: Trigger,
-  { kind, target }: Pick<Mention, "kind" | "target">,
-): Draft => {
-  const name = "@" + target;
+export const acceptMention = (d: Draft, { at }: Trigger, selected: Selection): Draft => {
+  const name = "@" + selected.target;
   const space = /^\s/.test(d.text.slice(d.cursor)) ? "" : " ";
-  return replace(d, name + space, at, [{ kind, target, start: 0, end: name.length }]);
+  return replace(d, name + space, at, [{ ...selected, start: 0, end: name.length }]);
 };
 
 /** Write a directory's path, still as text, to go on searching inside it. */

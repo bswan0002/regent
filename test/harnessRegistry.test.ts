@@ -46,6 +46,7 @@ describe("the built-in harness registry", () => {
           expect(typeof harness.transcript.endedByHuman).toBe("function");
         }
         expect(typeof harness.history).toBe("function");
+        expect(typeof harness.skills).toBe("function");
         expect(typeof harness.enforcesPermissionModes).toBe("boolean");
         expect(typeof harness.steersWhileAttached).toBe("boolean");
         expect(harness.subagentTool === undefined || harness.subagentTool !== "").toBe(true);
@@ -109,6 +110,7 @@ const DEFINITION_KEYS = [
   "roleInstructions",
   "roleLaunch",
   "shellSession",
+  "skills",
   "steersWhileAttached",
   "subagentTool",
   "transcript",
@@ -127,6 +129,7 @@ const FAKE_HARNESS: HarnessDefinition = {
   transcript: undefined,
   history: undefined,
   evidence: undefined,
+  skills: undefined,
   enforcesPermissionModes: false,
   steersWhileAttached: false,
   subagentTool: undefined,

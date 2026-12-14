@@ -14,6 +14,7 @@ import * as Cache from "effect/Cache";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import fuzzysort from "fuzzysort";
+import { UNWRITABLE } from "../headless/mentions.ts";
 import { git, gitExit, WorkspaceCommandFailed } from "./git.ts";
 import type { WorkspacePath } from "./operations.ts";
 
@@ -22,9 +23,6 @@ const WALK_LIMIT = 100_000;
 const GIT_TIMEOUT_MS = 15_000;
 /** Typing searches one listing. A file made since shows up once it expires. */
 const LISTING_TTL = "3 seconds";
-
-/** The composer drops these characters, so a path that holds one cannot be written in it. */
-const UNWRITABLE = /[\x00-\x1f\x7f-\x9f�\p{Bidi_Control}]/u;
 
 /** Paths relative to the listed directory. A directory's ends in a slash. */
 interface Listing {

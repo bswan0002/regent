@@ -15,11 +15,16 @@ export const Mention = Schema.Struct({
    * Thread's workspace. A directory's path ends in a slash.
    */
   target: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(4096)),
+  /** A skill's file, only where its harness has several skills of that name (#903). */
+  path: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4096))),
   /** Where its `@target` stands in the Message's body, in UTF-16 code units; `end` is exclusive. */
   start: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   end: Schema.Int.check(Schema.isGreaterThan(0)),
 });
 export type Mention = typeof Mention.Type;
+
+/** The composer drops these characters, so nothing named with one can be mentioned. */
+export const UNWRITABLE = /[\x00-\x1f\x7f-\x9f�\p{Bidi_Control}]/u;
 
 export const Mentions = Schema.Array(Mention).check(Schema.isMaxLength(256));
 
@@ -59,17 +64,48 @@ const codeSpan = (path: string) => {
 };
 
 /**
- * The body as its harness reads it (#902): each selected path in a code span, without its `@`,
- * which would make Claude Code attach the file's contents. A skill's `@name` stays. A body cut
- * short for display keeps a mention it no longer holds whole as text.
+ * The body with each selected path and skill in a code span, without its `@`, which would make
+ * Claude Code attach a file's contents. A body cut short for display keeps a mention it no longer
+ * holds whole as text.
  */
-export const deliveredBody = (body: string, mentions: ReadonlyArray<Mention>): string => {
+export const inlineMentions = (body: string, mentions: ReadonlyArray<Mention>): string => {
+  const skills = new Set(mentions.flatMap(({ kind, target }) => (kind === "skill" ? target : [])));
   let text = "";
   let from = 0;
   for (const { kind, target, start, end } of mentions) {
-    if (kind === "skill" || end > body.length) continue;
-    text += body.slice(from, start) + codeSpan(target);
+    if (end > body.length) continue;
+    // A path with a selected skill's name must not read as the skill.
+    const name = kind !== "skill" && skills.has(target) ? `./${target}` : target;
+    text += body.slice(from, start) + codeSpan(name);
     from = end;
   }
   return text + body.slice(from);
+};
+
+/**
+ * Asks for the skills a Message's author selected (#903), in the order its text names them. Text
+ * alone starts no skill, so this says what to do with the names.
+ */
+const skillNote = (mentions: ReadonlyArray<Mention>): string | undefined => {
+  const named = new Set(
+    mentions.flatMap(({ kind, target, path }) =>
+      kind !== "skill"
+        ? []
+        : path === undefined
+          ? codeSpan(target)
+          : `${codeSpan(target)} (${codeSpan(path)})`,
+    ),
+  );
+  if (named.size === 0) return undefined;
+  const names = [...named].join(", ");
+  return named.size === 1
+    ? `[regent: ${names} above is a skill of yours that the author of this Message selected. Load it and use it as the Message says.]`
+    : `[regent: ${names} above are skills of yours that the author of this Message selected. Load each one and use it where the Message names it, in the Message's order.]`;
+};
+
+/** The body as its harness reads it: its mentions as text, then what to do with its skills. */
+export const deliveredBody = (body: string, mentions: ReadonlyArray<Mention>): string => {
+  const note = skillNote(mentions);
+  const text = inlineMentions(body, mentions);
+  return note === undefined ? text : `${text}\n\n${note}`;
 };

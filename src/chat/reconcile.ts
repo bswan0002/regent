@@ -1,5 +1,5 @@
 import { cleanText } from "../harness/historyPage.ts";
-import { deliveredBody } from "../headless/mentions.ts";
+import { deliveredBody, inlineMentions } from "../headless/mentions.ts";
 import type { ChatEntry } from "./operations.ts";
 
 /** Alternate keys let a reading anchor follow a streamed row onto the transcript. */
@@ -52,9 +52,14 @@ const sameDelivery = (entry: ChatEntry, candidate: ChatEntry) =>
   Math.abs(candidate.at - entry.deliveredAt) <= 5000 &&
   sameBody(entry, candidate);
 
-/** A Message's native echo holds its selected paths as the harness got them. */
+/** A Message's native echo holds its mentions as the harness got them. A clipped one ends early. */
 const asDelivered = (entry: ChatEntry): ChatEntry =>
-  entry.mentions ? { ...entry, text: deliveredBody(entry.text, entry.mentions) } : entry;
+  entry.mentions
+    ? {
+        ...entry,
+        text: (entry.clipped ? inlineMentions : deliveredBody)(entry.text, entry.mentions),
+      }
+    : entry;
 
 const liveKey = (entry: ChatEntry) =>
   entry.kind === "tool"

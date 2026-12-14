@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import type { ChatEntry } from "../src/chat/operations.ts";
 import type { ChatSource, Submission, Submitted } from "../src/tui/chatSource.ts";
 import { err, ok } from "../src/tui/statusLine.ts";
+import type { ThreadSkill } from "../src/threads/operations.ts";
 import type { WorkspacePath } from "../src/workspaces/operations.ts";
 import { KEYS, renderTui } from "./tuiRender.ts";
 import { thread } from "./tuiSample.ts";
@@ -22,6 +23,8 @@ const matching = (query: string) =>
 const openChat = (
   options: {
     readonly paths?: (threadId: string, query: string) => Promise<readonly WorkspacePath[]>;
+    /** The skills of every Thread here, or of each. None: a Daemon with no list to give. */
+    readonly skills?: (threadId: string) => Promise<readonly ThreadSkill[]>;
     readonly items?: readonly ChatEntry[];
     readonly send?: (count: number) => Submitted;
     readonly size?: readonly [number, number];
@@ -43,6 +46,7 @@ const openChat = (
         asked.push([threadId, query]);
         return options.paths?.(threadId, query) ?? Promise.resolve(matching(query));
       },
+      ...(options.skills ? { skills: options.skills } : {}),
       follow: (_thread, event) => {
         event({
           type: "recorded",
@@ -67,12 +71,13 @@ const openChat = (
     yield* tui.press(KEYS.enter);
     const text = () => tui.lines().join("\n");
     yield* tui.renders("the Chat", () => text().includes("‹") && text().includes("›"));
-    const rows = () => tui.lines().filter((line) => /^ +(› )?@.* (file|directory)$/.test(line));
+    const rows = () =>
+      tui.lines().filter((line) => /^ +(› )?@.* (file|directory|skill)$/.test(line));
     const chosen = () =>
       rows()
         .find((line) => line.includes("› @"))
         ?.replace(/^ *› /, "")
-        .replace(/ +(file|directory)$/, "");
+        .replace(/(  .*)? +(file|directory|skill)$/, "");
     return {
       ...tui,
       sent,
@@ -328,6 +333,196 @@ describe("the @ picker", () => {
         mentions: [{ kind: "file", target: "src/tui/Chat.ts", start: 0, end: 16 }],
       });
       expect(chat.sent[2]!.id).not.toBe(chat.sent[0]!.id);
+    }).pipe(Effect.scoped),
+  );
+});
+
+describe("skills in the @ picker", () => {
+  const SKILLS: readonly ThreadSkill[] = [
+    { name: "tdd", description: "Write the test first, in red and green" },
+    { name: "diagnosing-bugs", description: "Find why src/tui broke" },
+    { name: "plugin:chat", description: "Talk" },
+  ];
+  const listed = () => Promise.resolve(SKILLS);
+  /** Opens the list where `typed` ends, and waits for the skills, which a later query then has. */
+  const openList = (chat: Effect.Success<ReturnType<typeof openChat>>, typed: string) =>
+    chat.search(typed, "@tdd");
+
+  it.effect("shows them before paths, with descriptions it does not search", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ skills: listed });
+      yield* openList(chat, "@");
+      expect(chat.text()).toContain("@tdd  Write the test first");
+      expect(chat.rows()).toHaveLength(8);
+      yield* chat.search("chat", "@plugin:chat");
+      yield* chat.renders("the file too", () => chat.rows().length === 2);
+      expect(chat.rows()[1]).toContain("@src/tui/Chat.ts");
+      yield* chat.press("\u007F\u007F\u007F\u007F");
+      // Only a description has this, and only the paths match it.
+      yield* chat.search("src/tui", "@src/tui/Chat.ts");
+      expect(chat.rows()).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends the ones selected, in order, and leaves typed names as text", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({ skills: listed });
+      yield* openList(chat, "Use @");
+      yield* chat.search("diag", "@diagnosing-bugs");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the skill", () => chat.draft() === "Use @diagnosing-bugs");
+      expect(chat.sent).toEqual([]);
+      yield* openList(chat, "then @");
+      yield* chat.press(KEYS.enter);
+      yield* chat.search("on @Chat.ts", "@src/tui/Chat.ts");
+      yield* chat.press(KEYS.enter);
+      yield* chat.press(paste("not @tdd"));
+      yield* chat.press(" nor @tdd ");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the send", () => chat.sent.length === 1);
+      expect(chat.sent[0]!.input).toEqual({
+        kind: "message",
+        body: "Use @diagnosing-bugs then @tdd on @src/tui/Chat.ts not @tdd nor @tdd ",
+        mentions: [
+          { kind: "skill", target: "diagnosing-bugs", start: 4, end: 20 },
+          { kind: "skill", target: "tdd", start: 26, end: 30 },
+          { kind: "file", target: "src/tui/Chat.ts", start: 34, end: 50 },
+        ],
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("drops a skill whose name is edited, and keeps one through an uncertain retry", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({
+        skills: listed,
+        send: (count) => (count === 1 ? { ...err("Unknown."), uncertain: true } : ok("Accepted")),
+      });
+      yield* openList(chat, "@");
+      yield* chat.press(KEYS.enter);
+      yield* openList(chat, "@");
+      yield* chat.search("diag", "@diagnosing-bugs");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("both", () => chat.draft() === "@tdd @diagnosing-bugs");
+      yield* chat.press("\u007F\u007F");
+      yield* chat.renders("the edit", () => chat.draft() === "@tdd @diagnosing-bug");
+      yield* chat.press(ESCAPE);
+      yield* chat.renders("no list", () => chat.rows().length === 0);
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("unknown", () => chat.text().includes("Delivery unknown"));
+      yield* chat.press(CTRL_R);
+      yield* chat.renders("the retry", () => chat.sent.length === 2);
+      expect(chat.sent[1]).toEqual(chat.sent[0]);
+      expect(chat.sent[0]!.input).toEqual({
+        kind: "message",
+        body: "@tdd @diagnosing-bug",
+        mentions: [{ kind: "skill", target: "tdd", start: 0, end: 4 }],
+      });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps the chosen file when skills come late, however many match", () =>
+    Effect.gen(function* () {
+      let late: (found: readonly ThreadSkill[]) => void = () => {};
+      const chat = yield* openChat({ skills: () => new Promise((resolve) => (late = resolve)) });
+      yield* chat.search("@chat", "@src/tui/Chat.ts");
+      expect(chat.text()).toContain("Finding skills…");
+      late(Array.from({ length: 12 }, (_, i) => ({ name: `chat-${i}` })));
+      yield* chat.renders("the skills", () => chat.rows().length === 10);
+      expect(chat.chosen()).toBe("@src/tui/Chat.ts");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the file", () => chat.draft() === "@src/tui/Chat.ts");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the send", () => chat.sent.length === 1);
+      expect(chat.sent[0]!.input).toMatchObject({ mentions: [{ kind: "file" }] });
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("accepts a skill while files are still searched, and never a file found before", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({
+        skills: listed,
+        paths: (_, query) =>
+          query.startsWith("td") ? new Promise(() => {}) : Promise.resolve(matching(query)),
+      });
+      yield* openList(chat, "@");
+      yield* chat.press("t");
+      yield* chat.press("d");
+      yield* chat.renders("the next search", () => chat.asked.at(-1)![1] === "td");
+      yield* chat.press(KEYS.up);
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the skill", () => chat.draft() === "@tdd");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("says which source is missing, and works with the other", () =>
+    Effect.gen(function* () {
+      const broken = () => Promise.reject(new Error("gone"));
+      const files = yield* openChat({ skills: broken });
+      yield* files.search("@chat", "@src/tui/Chat.ts");
+      yield* files.renders("the gap", () => files.text().includes("Skills unavailable"));
+      yield* files.press(KEYS.enter);
+      yield* files.renders("the file", () => files.draft() === "@src/tui/Chat.ts");
+
+      const skills = yield* openChat({ skills: listed, paths: broken });
+      yield* openList(skills, "@");
+      yield* skills.renders("the gap", () => skills.text().includes("Could not search files."));
+      yield* skills.press(KEYS.enter);
+      yield* skills.renders("the skill", () => skills.draft() === "@tdd");
+
+      const neither = yield* openChat({ skills: broken, paths: broken });
+      yield* neither.press("@x");
+      yield* neither.renders("both", () => neither.text().includes("Could not search files or sk"));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("lists another Thread's own, not a late answer for the last one", () =>
+    Effect.gen(function* () {
+      let late: (found: readonly ThreadSkill[]) => void = () => {};
+      const chat = yield* openChat({
+        paths: () => Promise.resolve([]),
+        skills: (id) =>
+          id === thread("reader").id
+            ? new Promise((resolve) => (late = resolve))
+            : Promise.resolve([{ name: "writer-only" }]),
+      });
+      yield* chat.press("@on");
+      yield* chat.renders("the search", () => chat.text().includes("Finding skills…"));
+      yield* chat.press(ESCAPE);
+      yield* chat.renders("no list", () => !chat.text().includes("Finding skills…"));
+      yield* chat.press(ESCAPE);
+      yield* chat.renders("Fleet", () => chat.selectedLine() !== undefined);
+      yield* chat.press(KEYS.down);
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the other Chat", () => chat.lines()[0]!.includes("writer"));
+      yield* chat.search("@on", "@writer-only");
+      late([{ name: "on-reader" }]);
+      yield* chat.press("l");
+      yield* chat.renders("the next query", () => chat.asked.at(-1)![1] === "onl");
+      expect(chat.rows().join()).not.toContain("on-reader");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("tells two of one name apart by their files", () =>
+    Effect.gen(function* () {
+      const chat = yield* openChat({
+        paths: () => Promise.resolve([]),
+        skills: () =>
+          Promise.resolve([
+            { name: "tdd", description: "One", path: "/a/SKILL.md" },
+            { name: "tdd", description: "Two", path: "/b/SKILL.md" },
+          ]),
+      });
+      yield* chat.search("@tdd", "@tdd");
+      yield* chat.press(KEYS.down);
+      yield* chat.renders("the second", () => /› @tdd {2}\/b\/SKILL.md/.test(chat.text()));
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the mention", () => chat.draft() === "@tdd");
+      yield* chat.press(KEYS.enter);
+      yield* chat.renders("the send", () => chat.sent.length === 1);
+      expect(chat.sent[0]!.input).toMatchObject({
+        mentions: [{ kind: "skill", target: "tdd", path: "/b/SKILL.md" }],
+      });
     }).pipe(Effect.scoped),
   );
 });

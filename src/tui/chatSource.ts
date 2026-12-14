@@ -26,6 +26,7 @@ import { loadSettings, type TuiSettings } from "../config/Config.ts";
 import type { Mention } from "../headless/mentions.ts";
 import { MessageSend } from "../headless/operations.ts";
 import { QuestionAnswer } from "../requests/operations.ts";
+import { type ThreadSkill, ThreadSkills } from "../threads/operations.ts";
 import { type WorkspacePath, WorkspacePaths } from "../workspaces/operations.ts";
 import type { ChatLifecycle } from "./chatLifecycle.ts";
 import type { ApprovalChoice } from "./inboxSource.ts";
@@ -70,6 +71,8 @@ export interface ChatSource {
   readonly read?: (ids: readonly string[]) => Promise<void>;
   /** What the Thread's own workspace holds that matches. Rejects when it cannot be searched. */
   readonly paths?: (threadId: string, query: string) => Promise<readonly WorkspacePath[]>;
+  /** The skills the Thread's harness has there. Rejects when the harness cannot be asked. */
+  readonly skills?: (threadId: string) => Promise<readonly ThreadSkill[]>;
 }
 
 interface Options {
@@ -165,6 +168,7 @@ export const makeChatSource = (options: Options): ChatSource => {
     follow: followChat(options.connect),
     paths: (threadId, query) =>
       Effect.runPromise(current().query(WorkspacePaths, { threadId, query })),
+    skills: (threadId) => Effect.runPromise(current().query(ThreadSkills, { threadId })),
     prepare: (threadId, input, commandId = SecureRandom.uuidV4Unsafe()) => {
       const address = { to: { threadId }, commandId };
       const send = () => {
