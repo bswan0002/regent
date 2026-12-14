@@ -7,7 +7,7 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";
 import type { DriverEvent, PromptInput } from "../src/headless/Driver.ts";
-import { delivering, watchEvents } from "./driverContract.ts";
+import { delivering, selecting, watchEvents } from "./driverContract.ts";
 import { scriptPi } from "./scriptedPi.ts";
 
 const REVIEW = "Read the diff.\n\n</skill>\n\nthe diff";
@@ -54,8 +54,7 @@ const steersRead = (events: ReadonlyArray<DriverEvent>) =>
 const dropped = (events: ReadonlyArray<DriverEvent>) =>
   events.flatMap((event) => (event.type === "input-dropped" ? [event.ref] : []));
 
-const skill = (args: string): PromptInput =>
-  delivering(`@review ${args}`, undefined, { name: "review", args });
+const skill = (args: string): PromptInput => selecting(`@review ${args}`, "review");
 
 describe("pi's inputs", () => {
   it.effect("sends a selected skill as pi's command, and records the text it sent", () =>
@@ -92,11 +91,37 @@ describe("pi's inputs", () => {
     Effect.gen(function* () {
       const { process, pi, told } = yield* running;
       pi.skills.clear();
-      const { ref } = yield* process.steer(skill("the diff"));
-      expect(pi.commands.at(-1)).toMatchObject({ message: "@review the diff" });
+      const asked = skill("the diff");
+      const { ref } = yield* process.steer(asked);
+      expect(pi.commands.at(-1)).toMatchObject({ message: asked.text });
       yield* pi.take("steering");
       const events = yield* told;
       expect(steersRead(events)).toEqual([ref]);
+      expect(events.some((event) => "skillLoaded" in event)).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
+  // pi expands only a command that opens a prompt, and tells its model of no user-only skill.
+  it.effect("sends any other selection whole as text, with the files pi gives", () =>
+    Effect.gen(function* () {
+      const { process, pi, told } = yield* running;
+      pi.skills.set("tdd", "Test first.");
+      const steer = selecting("@review it, then @tdd the fix", "review", "tdd");
+      const { ref } = yield* process.steer(steer);
+      yield* process.prompt(selecting("Use @tdd here", "tdd"));
+      const sent = pi.commands.filter((command) => command["type"] === "prompt");
+      expect(sent.slice(-2).map((command) => command["message"])).toEqual([
+        expect.stringMatching(
+          /^`review` it, then `tdd` the fix\n\n\[regent: `review` \(`\/skills\/review\/SKILL\.md`\), `tdd` \(`\/skills\/tdd\/SKILL\.md`\) above are skills/,
+        ),
+        expect.stringMatching(
+          /^Use `tdd` here\n\n\[regent: `tdd` \(`\/skills\/tdd\/SKILL\.md`\) above/,
+        ),
+      ]);
+      yield* pi.take("steering");
+      const events = yield* told;
+      expect(steersRead(events)).toEqual([ref]);
+      expect(evidence(events)).toContain(steer.deliveryId);
       expect(events.some((event) => "skillLoaded" in event)).toBe(false);
     }).pipe(Effect.scoped),
   );

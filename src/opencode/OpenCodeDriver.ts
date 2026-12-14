@@ -778,7 +778,9 @@ export const makeOpenCodeDriver = (options: OpenCodeDriverOptions = {}): Headles
         Effect.timeout(SKILLS_TIMEOUT),
         Effect.orElseSucceed(() => false),
       );
-      return listed ? { text: skills.write({ note: "loaded" }), skills: ids } : { text, skills: [] };
+      return listed
+        ? { text: skills.write({ note: "loaded" }), skills: ids }
+        : { text, skills: [] };
     });
 
     /** Puts input in the session's inbox: `steer` when idle, so it runs at once; `queue` otherwise. */

@@ -902,9 +902,7 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
                 const files = new Map(chosen.map(({ name, path }) => [name, path]));
                 return { ...textInput(skills.write({ files })), native: false };
               }
-              const written = textInput(
-                skills.write({ name: (name) => `$${name}`, note: "none" }),
-              );
+              const written = textInput(skills.write({ name: (name) => `$${name}`, note: "none" }));
               return {
                 text: written.text,
                 items: [
@@ -1029,7 +1027,9 @@ export const makeCodexDriver = (options: CodexDriverOptions = {}): HeadlessDrive
           Effect.mapError(toInputError("deliver a prompt")),
         ),
       steer: Effect.fn("CodexDriver.steer")(
-        function* (given: PromptInput): Effect.fn.Return<
+        function* (
+          given: PromptInput,
+        ): Effect.fn.Return<
           { readonly disposition: "started" | "queued"; readonly ref: string },
           CodexError.CodexAppServerError | DriverError
         > {

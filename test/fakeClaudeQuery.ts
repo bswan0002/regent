@@ -16,7 +16,7 @@ export interface FakeQuery {
   push: (message: unknown) => void;
   interrupts: number;
   /** The slash commands Claude lists, skills among them. */
-  readonly commands: Array<string>;
+  readonly commands: Array<{ readonly name: string; readonly aliases?: string[] }>;
   closed: boolean;
   /** What `setModel`, `setPermissionMode`, and `applyFlagSettings` were called with, in order. */
   readonly settings: Array<string>;
@@ -154,7 +154,7 @@ export const makeFakeQuery = (options: { readonly cli?: FakeCli } = {}) => {
         fake.closed = true;
         child.kill(ignoresStop ? "SIGTERM" : "SIGKILL");
       },
-      supportedCommands: () => Promise.resolve(fake.commands.map((name) => ({ name }))),
+      supportedCommands: () => Promise.resolve([...fake.commands]),
       setModel: (model: string) => {
         fake.settings.push(`model ${model}`);
         return Promise.resolve();

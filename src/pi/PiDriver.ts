@@ -264,27 +264,28 @@ export const makePiDriver = (options: PiDriverOptions = {}): HeadlessDriver => (
      * The skills pi can expand, with their files: it passes one it lacks to the model as bare text.
      * Undefined when pi does not say.
      */
-    const listedSkills =
-      connection.request({ type: "get_commands" }, COMMANDS_TIMEOUT_MS).pipe(
-        Effect.map((data) => {
-          const commands = piRecordField(data, "commands");
-          if (!Array.isArray(commands)) return undefined;
-          return new Map(
-            commands.flatMap((command): ReadonlyArray<readonly [string, string | undefined]> => {
-              const name = piRecordString(command, "name");
-              return name?.startsWith("skill:") === true
-                ? [
-                    [
-                      name.slice("skill:".length),
-                      piRecordString(piRecordField(command, "sourceInfo"), "path"),
-                    ],
-                  ]
-                : [];
-            }),
-          );
-        }),
-        Effect.orElseSucceed(() => undefined),
-      );
+    const listedSkills = Effect.suspend(() =>
+      connection.request({ type: "get_commands" }, COMMANDS_TIMEOUT_MS),
+    ).pipe(
+      Effect.map((data) => {
+        const commands = piRecordField(data, "commands");
+        if (!Array.isArray(commands)) return undefined;
+        return new Map(
+          commands.flatMap((command): ReadonlyArray<readonly [string, string | undefined]> => {
+            const name = piRecordString(command, "name");
+            return name?.startsWith("skill:") === true
+              ? [
+                  [
+                    name.slice("skill:".length),
+                    piRecordString(piRecordField(command, "sourceInfo"), "path"),
+                  ],
+                ]
+              : [];
+          }),
+        );
+      }),
+      Effect.orElseSucceed(() => undefined),
+    );
 
     /**
      * What to write for a prompt with selected skills: pi's own command, which pi expands

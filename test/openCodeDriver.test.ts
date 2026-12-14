@@ -6,6 +6,8 @@
  */
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
 import { ASK_REDIRECT, type StartSpec } from "../src/headless/Driver.ts";
 import { buildAttachArgs, serverConfig } from "../src/opencode/launch.ts";
 import {
@@ -19,7 +21,7 @@ import {
   openCodePermissions,
   parseOpenCodeModel,
 } from "../src/opencode/policy.ts";
-import { delivering, watchEvents } from "./driverContract.ts";
+import { delivering, selecting, watchEvents } from "./driverContract.ts";
 import { OPENCODE_ENV, scriptOpenCode } from "./scriptedOpenCode.ts";
 
 const start = (spec: Partial<StartSpec> = {}) =>
@@ -189,27 +191,69 @@ describe("the OpenCode driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("loads a skill OpenCode lists beside the text, and sends any other as text alone", () =>
+  it.effect("loads every selected skill beside the text, started, steered and queued", () =>
     Effect.gen(function* () {
-      const { opencode, server, process } = yield* runningTurn();
-      opencode.servers.home.skills.push("review");
-      const asking = (name: string) =>
-        delivering(`@${name} the diff`, undefined, { name, args: "the diff" });
-      const listed = yield* process.steer(asking("review"));
-      const unlisted = yield* process.prompt(asking("nope"));
+      const { opencode, server, process, events } = yield* start();
+      opencode.servers.home.skills.push("review", "tdd");
+      const recorded: Array<string> = [];
+      const asking = () => ({
+        ...selecting("Use @tdd, then @review it with @tdd", "tdd", "review", "tdd"),
+        handOver: (sent: string) => Effect.sync(() => void recorded.push(sent)),
+      });
+      const started = yield* process.prompt(asking());
+      yield* opencode.harness.beginTurn;
+      yield* events.next("turn-started");
+      const steered = yield* process.steer(asking());
+      const queued = yield* process.prompt(asking());
+      const text =
+        "Use `tdd`, then `review` it with `tdd`\n\n[regent: `tdd`, `review` above are skills of yours that the author of this Message selected. They are loaded already, so don't load them again. Use each one where the Message names it, in the Message's order.]";
+      const sent = { text, skills: [{ id: "tdd" }, { id: "review" }] };
       expect(
         server.requests("POST /api/session/:id/prompt").map((request) => request.body),
-      ).toMatchObject([
-        { text: "Work." },
-        {
-          text: "@review the diff",
-          delivery: "steer",
-          skills: [{ id: "review" }],
-          metadata: { regent: listed.ref },
-        },
-        { text: "@nope the diff", delivery: "queue", metadata: { regent: unlisted.ref } },
+      ).toEqual([
+        { ...sent, delivery: "steer", metadata: { regent: started.ref } },
+        { ...sent, delivery: "steer", metadata: { regent: steered.ref } },
+        { ...sent, delivery: "queue", metadata: { regent: queued.ref } },
       ]);
-      expect(server.requests("POST /api/session/:id/prompt")[2]?.body).not.toHaveProperty("skills");
+      expect(recorded).toEqual([text, text, text]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not send as text a prompt whose skill OpenCode then refuses", () =>
+    Effect.gen(function* () {
+      const { opencode, server, process } = yield* start();
+      opencode.servers.home.skills.push("review");
+      const route = "POST /api/session/:id/prompt";
+      server.answerNext([route], () => ({ status: 404, body: { name: "SkillNotFoundError" } }));
+      const refused = yield* Effect.flip(process.prompt(selecting("@review it", "review")));
+      expect(refused._tag).toBe("InputRefused");
+      expect(server.requests(route)).toHaveLength(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("waits for a new server to list its skills, then sends all as text without one", () =>
+    Effect.gen(function* () {
+      const { opencode, server, process } = yield* start();
+      const late = yield* process
+        .prompt(selecting("@review it", "review"))
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("300 millis");
+      expect(server.requests("POST /api/session/:id/prompt")).toEqual([]);
+      opencode.servers.home.skills.push("review");
+      yield* TestClock.adjust("100 millis");
+      yield* Fiber.join(late);
+      const lacking = selecting("@review, then @nope", "review", "nope");
+      const asText = yield* process
+        .prompt(lacking)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(asText);
+      const [first, second] = server
+        .requests("POST /api/session/:id/prompt")
+        .map((request) => request.body);
+      expect(first).toMatchObject({ skills: [{ id: "review" }] });
+      expect(second).toMatchObject({ text: lacking.text });
+      expect(second).not.toHaveProperty("skills");
     }).pipe(Effect.scoped),
   );
 

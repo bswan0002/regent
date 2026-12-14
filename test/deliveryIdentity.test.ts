@@ -84,6 +84,38 @@ describe("a delivery's identity", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect(
+    "hands the Driver every selected skill, with its whole prompt to write its own way",
+    () =>
+      Effect.gen(function* () {
+        const { fake, ask, drain } = yield* setup;
+        yield* ask("Work.", []);
+        yield* drain();
+        yield* fake.latest.startTurn;
+        yield* fake.latest.handled;
+        yield* ask("@review the diff");
+        yield* ask("Then @tdd and @review, not @land", [
+          { ...REVIEW, target: "tdd", start: 5, end: 9 },
+          { ...REVIEW, start: 14, end: 21 },
+        ]);
+        yield* fake.latest.endTurn("completed", "Done.");
+        yield* fake.latest.handled;
+        yield* drain();
+        const [first, both] = fake.latest.inputs;
+        expect(first).not.toHaveProperty("skills");
+        // Two Messages in one prompt have no one skill to open with.
+        expect(both).not.toHaveProperty("skill");
+        expect(both!.skills?.selected).toEqual([{ name: "review" }, { name: "tdd" }]);
+        const written = both!.skills!.write({ name: (name) => `$${name}`, note: "none" });
+        expect(written).toBe(
+          "2 Messages arrived while you were working. Read them all before you answer.\n\n" +
+            "[1] From the human:\n$review the diff\n\n" +
+            "[2] From the human:\nThen $tdd and $review, not @land",
+        );
+        expect(both!.skills!.write({})).toBe(both!.text);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("says a skill loaded only when the harness shows it, even after the turn", () =>
     Effect.gen(function* () {
       const { fake, thread, ask, regent, drain } = yield* setup;

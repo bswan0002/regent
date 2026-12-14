@@ -229,6 +229,7 @@ const makeScriptedPi = (
             commands: [...skills.keys()].map((name) => ({
               name: `skill:${name}`,
               source: "skill",
+              sourceInfo: { path: `/skills/${name}/SKILL.md` },
             })),
           });
         case "set_thinking_level":

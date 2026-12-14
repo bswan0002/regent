@@ -16,7 +16,7 @@ import { CODEX_MCP_SERVER } from "../src/codex/CodexDriver.ts";
 import { makeCodexHarness } from "../src/codex/harness.ts";
 import { codexPolicy } from "../src/codex/policy.ts";
 import type { ApprovalAnswer, DriverEvent, StartSpec } from "../src/headless/Driver.ts";
-import { delivering, watchEvents } from "./driverContract.ts";
+import { delivering, selecting, watchEvents } from "./driverContract.ts";
 import { CODEX_ENV, scriptCodex } from "./scriptedCodex.ts";
 
 const start = (spec: Partial<StartSpec> = {}) =>
@@ -159,36 +159,134 @@ describe("the Codex driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("sends a skill Codex lists as its input item, and a steer or any other as text", () =>
-    Effect.gen(function* () {
-      const { server, process } = yield* start();
-      server.answer("skills/list", () => ({
+  describe("selected skills", () => {
+    const file = (name: string) => `/skills/${name}/SKILL.md`;
+    const item = (name: string, path = file(name)) => ({ type: "skill", name, path });
+    const text = (said: string) => ({ type: "text", text: said, text_elements: [] });
+    const withSkills = Effect.gen(function* () {
+      const setup = yield* start();
+      const skill = (name: string, path = file(name), enabled = true) => ({ name, path, enabled });
+      setup.server.answer("skills/list", () => ({
         result: {
-          data: [{ skills: [{ name: "review", path: "/skills/review/SKILL.md", enabled: true }] }],
+          data: [
+            {
+              skills: [
+                skill("review"),
+                skill("tdd"),
+                skill("tdd", "/old/tdd/SKILL.md", false),
+                skill("lint", "/a/SKILL.md"),
+                skill("lint", "/b/SKILL.md"),
+              ],
+            },
+          ],
         },
       }));
-      const asking = (name: string) =>
-        delivering(`@${name} the diff`, undefined, { name, args: "the diff" });
-      const started = yield* withRef(process.prompt(asking("review")));
-      expect(server.requests("turn/start")[0]).toMatchObject({
-        input: [
-          { type: "text", text: "$review the diff" },
-          { type: "skill", name: "review", path: "/skills/review/SKILL.md" },
-        ],
-        clientUserMessageId: started.ref,
-      });
-      yield* server.startTurn({ text: "$review the diff", clientId: started.ref });
-      yield* process.prompt(asking("nope"));
-      expect(server.requests("thread/queue/add")[0]?.["input"]).toEqual([
-        { type: "text", text: "@nope the diff", text_elements: [] },
-      ]);
-      // Codex takes a skill in `turn/steer` and loads nothing.
-      yield* process.steer(asking("review"));
-      expect(server.requests("turn/steer")[0]?.["input"]).toEqual([
-        { type: "text", text: "@review the diff", text_elements: [] },
-      ]);
-    }).pipe(Effect.scoped),
-  );
+      return setup;
+    });
+
+    it.effect("go as Codex's own items beside the whole text, at once and queued", () =>
+      Effect.gen(function* () {
+        const { server, process } = yield* withSkills;
+        const recorded: Array<string> = [];
+        const started = yield* withRef(
+          process.prompt({
+            ...selecting("Use @tdd, then @review it with @tdd", "tdd", "review", "tdd"),
+            handOver: (sent) => Effect.sync(() => void recorded.push(sent)),
+          }),
+        );
+        const said = "Use $tdd, then $review it with $tdd";
+        expect(server.requests("turn/start")[0]).toMatchObject({
+          input: [text(said), item("tdd"), item("review")],
+          clientUserMessageId: started.ref,
+        });
+        expect(recorded).toEqual([said]);
+        yield* server.startTurn({ text: said, clientId: started.ref });
+        yield* process.prompt(selecting("@review the diff", "review"));
+        expect(server.requests("thread/queue/add")[0]?.["input"]).toEqual([
+          text("$review the diff"),
+          item("review"),
+        ]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("of one name are the file their author chose, or text when nothing says which", () =>
+      Effect.gen(function* () {
+        const { server, process } = yield* withSkills;
+        const started = yield* withRef(
+          process.prompt(selecting("@lint it", { name: "lint", path: "/b/SKILL.md" })),
+        );
+        expect(server.requests("turn/start")[0]?.["input"]).toEqual([
+          text("$lint (`/b/SKILL.md`) it"),
+          item("lint", "/b/SKILL.md"),
+        ]);
+        yield* server.startTurn({ text: "", clientId: started.ref });
+        const gone = selecting("@lint it", { name: "lint", path: "/gone/SKILL.md" });
+        // Selected when Codex had one of that name.
+        for (const input of [selecting("@lint it", "lint"), gone]) yield* process.prompt(input);
+        const queued = server.requests("thread/queue/add").map(({ input }) => input);
+        expect(queued).toEqual([[text(selecting("@lint it", "lint").text)], [text(gone.text)]]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("all go as text when Codex lacks one, and in a steer, with the files it gave", () =>
+      Effect.gen(function* () {
+        const { server, process } = yield* withSkills;
+        const started = yield* withRef(
+          process.prompt(selecting("@review, then @nope", "review", "nope")),
+        );
+        const first = server.requests("turn/start")[0]?.["input"];
+        expect(first).toEqual([
+          text(
+            expect.stringMatching(/^`review`, then `nope`\n\n\[regent: .*Load each one/) as string,
+          ),
+        ]);
+        yield* server.startTurn({ text: "", clientId: started.ref });
+        // Codex takes a skill in `turn/steer` and loads nothing.
+        yield* process.steer(selecting("@review the diff", "review"));
+        expect(server.requests("turn/steer")[0]?.["input"]).toEqual([
+          text(
+            expect.stringContaining(
+              "`review` the diff\n\n[regent: `review` (`/skills/review/SKILL.md`) above is a skill",
+            ) as string,
+          ),
+        ]);
+        expect(server.requests("turn/start")).toHaveLength(1);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("are not sent again as text when Codex does not take them", () =>
+      Effect.gen(function* () {
+        const { server, process } = yield* withSkills;
+        server.answer("turn/start", () => ({ error: { code: -32600, message: "no" } }));
+        const recorded: Array<string> = [];
+        yield* Effect.flip(
+          process.prompt({
+            ...selecting("@review it", "review"),
+            handOver: (sent) => Effect.sync(() => void recorded.push(sent)),
+          }),
+        );
+        expect(recorded).toEqual(["$review it"]);
+        expect(server.requests("turn/start")).toHaveLength(1);
+        expect(server.requests("thread/queue/add")).toEqual([]);
+      }).pipe(Effect.scoped),
+    );
+
+    it.effect("wait for a turn that starts while their steer is recorded", () =>
+      Effect.gen(function* () {
+        const { server, process } = yield* withSkills;
+        const started = yield* withRef(process.prompt(delivering("Work.")));
+        yield* process.steer({
+          ...selecting("@review it", "review"),
+          handOver: () => server.startTurn({ text: "Work.", clientId: started.ref }),
+        });
+        expect(server.requests("turn/steer")).toEqual([]);
+        expect(server.requests("thread/queue/add")[0]?.["input"]).toEqual([
+          text("$review it"),
+          item("review"),
+        ]);
+      }).pipe(Effect.scoped),
+    );
+  });
 
   it.effect("reports the model it passed as the one Codex runs (#245)", () =>
     Effect.gen(function* () {

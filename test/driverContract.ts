@@ -12,6 +12,8 @@ import * as Stream from "effect/Stream";
 import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import { codexPromptId } from "../src/codex/CodexDriver.ts";
 import { openCodePromptRef } from "../src/opencode/OpenCodeDriver.ts";
+import { formatPrompt, formatSkill, formatSkills } from "../src/headless/envelope.ts";
+import { encodeMentions, type SelectedSkill } from "../src/headless/mentions.ts";
 import type {
   DriverError,
   LiveSetting,
@@ -110,14 +112,34 @@ let deliveries = 0;
 export const delivering = (
   text: string,
   handOver: Effect.Effect<void, DriverError> = Effect.void,
-  skill?: PromptInput["skill"],
 ): PromptInput => {
   deliveries++;
+  return { deliveryId: `delivery:test-${deliveries}`, text, handOver: () => handOver };
+};
+
+/**
+ * The prompt of a Message whose author selected `skills`, as the Daemon composes it: each is the
+ * next `@name` in `body`, or the next `@name` with a file.
+ */
+export const selecting = (
+  body: string,
+  ...skills: ReadonlyArray<string | SelectedSkill>
+): PromptInput => {
+  let from = 0;
+  const mentions = skills.map((skill) => {
+    const { name, path } = typeof skill === "string" ? { name: skill, path: undefined } : skill;
+    const start = body.indexOf(`@${name}`, from);
+    from = start + name.length + 1;
+    const at = { kind: "skill" as const, target: name, start, end: from };
+    return path === undefined ? at : { ...at, path };
+  });
+  const sent = [{ sender: "human", body, mentions: encodeMentions(mentions) }];
+  const skill = formatSkill(sent, new Map(), "alpha");
+  const selection = formatSkills(sent, new Map(), "alpha");
   return {
-    deliveryId: `delivery:test-${deliveries}`,
-    text,
+    ...delivering(formatPrompt(sent, new Map(), "alpha")),
     ...(skill === undefined ? {} : { skill }),
-    handOver: () => handOver,
+    ...(selection === undefined ? {} : { skills: selection }),
   };
 };
 

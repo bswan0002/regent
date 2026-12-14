@@ -14,7 +14,7 @@ import { ADAPTER_PLUGIN_DIR } from "../src/claude/launch.ts";
 import { claudePromptUuid } from "../src/claude/promptUuid.ts";
 import type { DriverEvent, StartSpec } from "../src/headless/Driver.ts";
 import { processStart } from "../src/headless/processIdentity.ts";
-import { delivering, watchEvents } from "./driverContract.ts";
+import { delivering, selecting, watchEvents } from "./driverContract.ts";
 import { type FakeQuery, result } from "./fakeClaudeQuery.ts";
 import { CONVERSATION, scriptClaude } from "./scriptedClaude.ts";
 
@@ -130,31 +130,57 @@ describe("the Claude driver", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("sends a skill Claude lists as its slash command, and any other as text", () =>
+  it.effect("sends a skill with a command of its own as that command, and any other as text", () =>
     Effect.gen(function* () {
       const { claude, sdk, process } = yield* start();
-      sdk.commands.push("review");
-      const recorded: Array<string> = [];
-      for (const name of ["review", "nope"]) {
-        yield* process.prompt({
-          deliveryId: `delivery:${name}`,
-          text: `@${name} the diff`,
-          skill: { name, args: "the diff" },
-          handOver: (sent) => Effect.sync(() => void recorded.push(sent)),
-        });
-      }
-      yield* claude.received(2);
-      expect(sdk.received.map(({ message, uuid }) => [message.content, uuid])).toEqual([
-        ["/review the diff", claudePromptUuid("delivery:review")],
-        ["@nope the diff", claudePromptUuid("delivery:nope")],
-      ]);
-      expect(recorded).toEqual(["/review the diff", "@nope the diff"]);
-      // Steered into the running turn, a command would wait for the next one.
-      yield* process.steer(
-        delivering("@review the docs", undefined, { name: "review", args: "the docs" }),
+      sdk.commands.push(
+        { name: "review" },
+        { name: "plugin:tdd", aliases: ["tdd"] },
+        // A skill from claude.ai: the session lists it as `anthropic-skills:docx` (2.1.346).
+        { name: "docx", aliases: ["anthropic-skills:docx"] },
+        // Two commands of one name: `/status` runs Claude Code's own.
+        { name: "status" },
+        { name: "status" },
+        { name: "a:lint", aliases: ["lint"] },
+        { name: "b:lint", aliases: ["lint"] },
       );
+      const recorded: Array<string> = [];
+      const send = (name: string) => {
+        const input = selecting(`@${name} the diff`, name);
+        return process
+          .prompt({ ...input, handOver: (sent) => Effect.sync(() => void recorded.push(sent)) })
+          .pipe(Effect.as(input.text));
+      };
+      const native = ["review", "plugin:tdd", "anthropic-skills:docx"];
+      for (const name of native) yield* send(name);
+      const texts: Array<string> = [];
+      for (const name of ["status", "lint", "nope"]) texts.push(yield* send(name));
+      yield* claude.received(6);
+      const sent = [...native.map((name) => `/${name} the diff`), ...texts];
+      expect(sdk.received.map(({ message }) => message.content)).toEqual(sent);
+      expect(recorded).toEqual(sent);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("sends a skill as text in a steer, beside another, and after other words", () =>
+    Effect.gen(function* () {
+      const { claude, sdk, process } = yield* start();
+      sdk.commands.push({ name: "review" }, { name: "tdd" });
+      const whole = [
+        selecting("Use @review on it", "review"),
+        selecting("@review it, then @tdd the fix", "review", "tdd"),
+      ];
+      for (const input of whole) yield* process.prompt(input);
+      // Steered into the running turn, a command would wait for the next one.
+      const steer = selecting("@review the docs", "review");
+      yield* process.steer(steer);
       yield* claude.received(3);
-      expect(sdk.received[2]?.message.content).toBe("@review the docs");
+      expect(sdk.received.map(({ message }) => message.content)).toEqual(
+        [...whole, steer].map(({ text }) => text),
+      );
+      expect(whole[1]!.text).toMatch(
+        /^`review` it, then `tdd` the fix\n\n\[regent: .*Load each one/,
+      );
     }).pipe(Effect.scoped),
   );
 
