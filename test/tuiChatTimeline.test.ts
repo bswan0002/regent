@@ -29,6 +29,21 @@ const last: ConversationRow = {
   text: "later\n".repeat(20),
 };
 
+const localTime = (hours: number, minutes: number) =>
+  // @effect-diagnostics-next-line globalDate:off -- Chat shows the machine's own time zone, so this builds a time in it.
+  new Date(2026, 11, 4, hours, minutes).getTime();
+
+/** What the first line of a typed Message shows. */
+const heading = (at: number, width: number) =>
+  words(
+    makeTimeline()(
+      [{ id: "m", at, kind: "message", author: "human", text: "ping" }],
+      width,
+      "reader",
+      true,
+    )[0]!.line,
+  );
+
 describe("reading a Chat", () => {
   it("follows the same words through prepends, a tool completion, a wider page and a saved final", () => {
     const layout = makeTimeline();
@@ -60,6 +75,24 @@ describe("reading a Chat", () => {
     expect(label(typed, true)).toMatch(/^┃ You /);
     expect(label(typed, false)).toMatch(/^┃ Human /);
     for (const human of [true, false]) expect(label(prompt, human)).toMatch(/^┃ Prompt /);
+  });
+
+  it.each([
+    [0, 0, "12:00 AM"],
+    [0, 5, "12:05 AM"],
+    [9, 7, "9:07 AM"],
+    [12, 0, "12:00 PM"],
+    [17, 3, "5:03 PM"],
+    [23, 59, "11:59 PM"],
+  ])("labels a Message sent at %i h %i min local time with %s", (hours, minutes, shown) => {
+    expect(heading(localTime(hours, minutes), 60)).toBe("┃ You  " + shown);
+  });
+
+  it("shows a time whole or not at all", () => {
+    expect(heading(localTime(17, 3), 12)).toBe("You  5:03 PM");
+    expect(heading(localTime(17, 3), 11)).toBe("You");
+    expect(heading(localTime(22, 3), 13)).toBe("You  10:03 PM");
+    expect(heading(localTime(22, 3), 12)).toBe("You");
   });
 
   it("formats what an agent wrote alike however it arrived, and leaves typed text alone", () => {
@@ -158,7 +191,7 @@ describe("reading a Chat", () => {
       { id: "f", at: 6, kind: "reply", text: "Done." },
     ];
     const lines = makeTimeline()(rows, 40, "worker", true);
-    const shown = lines.map((row) => words(row.line).replace(/  \d\d:\d\d$/, ""));
+    const shown = lines.map((row) => words(row.line).replace(/  \d?\d:\d\d [AP]M$/, ""));
     expect(shown).toEqual([
       "┃ You",
       "┃ Please check",
@@ -240,7 +273,7 @@ describe("reading a Chat", () => {
     ]);
     const typed = at({ author: "human", text: "one  \n  two\n\n" });
     expect(copy(typed.slice(1))).toBe("one  \n  two\n\n");
-    expect(copy(typed)).toMatch(/^You  \d\d:\d\d\none/);
+    expect(copy(typed)).toMatch(/^You  \d?\d:\d\d [AP]M\none/);
     expect(selectText(typed, { row: 0, col: 0 }, { row: 0, col: 1 }).text).toBe("");
   });
 

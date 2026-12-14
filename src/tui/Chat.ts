@@ -53,6 +53,7 @@ import {
   selectText,
   type TimelineRow,
   topIndex,
+  withoutBlankEnd,
 } from "./chatTimeline.ts";
 import { type FleetThread, isNew } from "./fleetModel.ts";
 import type { InboxDetails, InboxRow } from "./inboxRows.ts";
@@ -225,8 +226,12 @@ export const Chat = ({
   const room = Math.max(1, rows - (keys ? 3 : 4 + inputHeight + closing + problemLines.length));
   const asked = target.pending.some((item) => item.what === "question");
   const activity = keys || !thread || offline || room < 2 ? null : activityOf(thread, asked);
-  // Its row comes out of the conversation, so the composer and the pointer's targets stay put.
-  const linesAvailable = room - (activity ? 1 : 0);
+  const showsActivity = activity !== null;
+  // A blank row parts it from the conversation where that leaves two lines to read: an approval's
+  // operation and its directory.
+  const gap = showsActivity && room >= 4 ? 1 : 0;
+  // Both rows come out of the conversation, so the composer and the pointer's targets stay put.
+  const linesAvailable = room - (showsActivity ? 1 : 0) - gap;
   const [timeline] = useState(makeTimeline);
   // The Daemon's own row for a Message takes over from the one shown when it was sent. Older
   // pages can hold it too.
@@ -367,8 +372,10 @@ export const Chat = ({
         "",
         "markdown",
       );
-    return [...above, ...threadLines, ...add];
+    const all = [...above, ...threadLines, ...add];
+    return showsActivity ? withoutBlankEnd(all) : all;
   }, [
+    showsActivity,
     keys,
     shiftEnter,
     target.pending.length,
@@ -862,7 +869,7 @@ export const Chat = ({
     help: !keys && mouse ? { hovered: hovered === "help" } : null,
   });
   const body = [...(highlight?.lines.slice(0, linesAvailable) ?? content)];
-  while (body.length < linesAvailable) body.push(blank);
+  while (body.length < linesAvailable + gap) body.push(blank);
   const upper: Line[] = keys
     ? [
         title.line,
