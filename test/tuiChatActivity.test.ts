@@ -72,7 +72,7 @@ describe("Chat's last row while the Thread waits", () => {
       hints: [],
       newline: false,
       status: [],
-      waiting: "gh pr checks 12",
+      waiting: { reason: "gh pr checks 12", glyph: true },
       help: { hovered: false },
       ...now,
     })
@@ -85,11 +85,15 @@ describe("Chat's last row while the Thread waits", () => {
     expect(row(31)).toBe("◐ Waiting                ? help");
     expect(row(17)).toBe("◐ Waiting  ? help");
     expect(row(16)).toBe("          ? help");
-    expect(row(40, { waiting: "" })).toBe("◐ Waiting" + " ".repeat(25) + "? help");
+    const spoken = { waiting: { reason: "your answer", glyph: false }, help: null };
+    expect(row(40, spoken)).toBe("Waiting for your answer");
+    expect(row(40, { waiting: { reason: "", glyph: true } })).toBe(
+      "◐ Waiting" + " ".repeat(25) + "? help",
+    );
   });
 
   it("gives its room to errors and keys", () => {
-    const keys = { hints: ["↵ answer"], waiting: "your answer" };
+    const keys = { hints: ["↵ answer"], waiting: { reason: "your answer", glyph: true } };
     expect(row(50, keys)).toBe("◐ Waiting for your answer  ↵ answer         ? help");
     expect(row(28, keys)).toBe("◐ Waiting  ↵ answer   ? help");
     expect(row(26, keys)).toBe("↵ answer            ? help");
@@ -104,7 +108,7 @@ describe("Chat's last row while the Thread waits", () => {
       hints: [],
       newline: false,
       status: [],
-      waiting: "",
+      waiting: { reason: "", glyph: true },
       help: null,
     });
     expect(line.filter((part) => part.text.trim())).toEqual([

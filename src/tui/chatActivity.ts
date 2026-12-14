@@ -16,7 +16,7 @@ import { ThemeContext } from "./theme.ts";
 const FRAMES = [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"];
 const FRAME_MS = 80;
 
-export const isWorking = (thread: FleetThread) =>
+export const isWorking = (thread: FleetThread): boolean =>
   !thread.archivedAt && thread.turnState === "working";
 
 /**

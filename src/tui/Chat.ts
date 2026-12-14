@@ -225,14 +225,14 @@ export const Chat = ({
       : [];
   const room = Math.max(1, rows - (keys ? 3 : 4 + inputHeight + closing + problemLines.length));
   const asked = target.pending.some((item) => item.what === "question");
-  const live = !keys && !offline ? thread : undefined;
-  const waiting = live ? waitingFor(live, asked) : null;
-  const working = !!live && isWorking(live) && room >= 2;
+  const reported = !keys && !offline ? thread : undefined;
+  const waiting = reported ? waitingFor(reported, asked) : null;
+  const working = !!reported && isWorking(reported) && room >= 2;
   // Its rows come out of the conversation, so the composer and the pointer's targets stay put.
   const aboveWork = room - (working ? 1 : 0);
   // A blank row parts them where that leaves two lines to read: an approval's operation and its
   // directory.
-  const parted = working && room >= 4;
+  const needsGap = working && room >= 4;
   const [timeline] = useState(makeTimeline);
   // The Daemon's own row for a Message takes over from the one shown when it was sent. Older
   // pages can hold it too.
@@ -397,7 +397,7 @@ export const Chat = ({
   const session = view.recorded?.session;
   const lastLine = lines.at(-1);
   // A typed blank line at the very end already parts the work from what is above it.
-  const linesAvailable = aboveWork - (parted && !(lastLine && isBlank(lastLine)) ? 1 : 0);
+  const linesAvailable = aboveWork - (needsGap && !(lastLine && isBlank(lastLine)) ? 1 : 0);
   const end = Math.max(0, lines.length - linesAvailable);
   const held = selection?.session === session ? selection : null;
   const topOf = ({ start, height }: Press) =>
@@ -409,7 +409,7 @@ export const Chat = ({
       : topIndex(lines, linesAvailable, anchor);
   const inView = lines.slice(start, start + linesAvailable);
   // Further up, the line in that row is not blank, and gives way.
-  const touches = parted && inView.length === aboveWork && !isBlank(inView.at(-1)!);
+  const touches = needsGap && inView.length === aboveWork && !isBlank(inView.at(-1)!);
   const visible = touches ? inView.slice(0, -1) : inView;
   const detached = view.until !== undefined;
   const behind: Behind | undefined = detached
@@ -729,7 +729,20 @@ export const Chat = ({
   const dragTo = (pos: Motion) => {
     if (drag.current === "draft") moveCaret(pos, true);
     else if (drag.current) {
-      const press = drag.current;
+      const held = drag.current;
+      const top = topOf(held);
+      const first = anchorAt(lines, start);
+      // Work that ended since the press gave back rows above it. Count from the first of them.
+      const press =
+        first && start < top
+          ? {
+              ...held,
+              from: { ...held.from, row: held.from.row + top - start },
+              start: first,
+              height: linesAvailable,
+            }
+          : held;
+      drag.current = press;
       const { row, col } = point(pos);
       const to = { row: row + start - topOf(press), col };
       select(press.from.col !== to.col || press.from.row !== to.row ? { ...press, to } : null);
@@ -871,7 +884,7 @@ export const Chat = ({
     hints: keyHints,
     newline: !keys && mouse && nothingSelected && target.ready && showEditor && draft.text !== "",
     status: outcome && !keys ? [outcome] : [],
-    waiting,
+    waiting: waiting === null ? null : { reason: waiting, glyph: !plain },
     help: !keys && mouse ? { hovered: hovered === "help" } : null,
   });
   const body = [...(highlight?.lines.slice(0, visible.length) ?? content)];

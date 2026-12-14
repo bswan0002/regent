@@ -208,7 +208,8 @@ export const makeTimeline = () => {
   };
 };
 
-export const isBlank = ({ line }: ChatLine) => line.every((part) => part.text.trim() === "");
+export const isBlank = ({ line }: ChatLine): boolean =>
+  line.every((part) => part.text.trim() === "");
 
 export const anchorAt = (lines: readonly ChatLine[], index: number): Anchor | null => {
   const row = lines[Math.max(0, index)];
