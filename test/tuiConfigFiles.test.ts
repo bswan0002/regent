@@ -143,7 +143,7 @@ describe("config files in the palette", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("is found by what people call it, and is not there without an editor to start", () =>
+  it.effect("is found by what people call it, and only in a TUI given config files", () =>
     Effect.gen(function* () {
       const tui = yield* open();
       yield* tui.emit({ loaded: true, attention: [], threads: [at(tui.dir, "alpha")] });
@@ -185,6 +185,33 @@ describe("config files in the palette", () => {
       yield* tui.find("edit");
       yield* tui.shows("Edit project config  regent");
       expect(tui.text()).not.toMatch(/Edit (role|workspace)/);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stays with the Thread a reply is written to once its item is gone", () =>
+    Effect.gen(function* () {
+      const tui = yield* open({ inbox: sampleInbox().source, all: true });
+      const item = (id: string) => ({
+        ...INBOX_SAMPLE.attention.find(({ kind }) => kind === "headless-failure")!,
+        id: `item-${id}` as (typeof INBOX_SAMPLE.attention)[number]["id"],
+        threadId: id,
+        thread: `regent:${id}`,
+      });
+      const threads = [at(tui.dir, "alpha"), at(tui.dir, "beta", { project: "other" })];
+      yield* tui.emit({ loaded: true, attention: [item("alpha"), item("beta")], threads });
+      yield* tui.press("i");
+      yield* tui.renders("alpha's item", () => tui.selectedLine()?.includes("alpha") === true);
+      yield* tui.press("r");
+      yield* tui.shows("⏎ send");
+      yield* tui.press("half a reply");
+      yield* tui.shows("half a reply");
+      yield* tui.emit({ loaded: true, attention: [item("beta")], threads });
+      yield* tui.renders("beta's item", () => tui.selectedLine()?.includes("beta") === true);
+      yield* tui.find("project config");
+      yield* tui.shows("Edit project config  regent");
+      yield* tui.press(KEYS.enter);
+      expect(yield* tui.opened).toBe(tui.project);
+      yield* tui.shows("half a reply");
     }).pipe(Effect.scoped),
   );
 

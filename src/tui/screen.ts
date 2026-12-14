@@ -36,6 +36,8 @@ export const runFullScreen = (app: ReactElement, options: RenderOptions = {}) =>
         const instance = render(app, {
           maxFps: 120,
           incrementalRendering: true,
+          // Ink would otherwise take a terminal for a log when `CI` is set, and lend it as it is.
+          interactive: "isTTY" in stdout && stdout.isTTY,
           ...options,
           alternateScreen: true,
           // Only a terminal that answers for this protocol tells Shift+Enter from Enter.

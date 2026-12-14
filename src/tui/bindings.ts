@@ -1401,9 +1401,21 @@ export interface PaletteCommand {
 export const paletteCommands = (
   view: View,
   selected: Selected | undefined,
-  context: BindingContext,
-): ReadonlyArray<PaletteCommand> =>
-  BINDINGS.flatMap((binding) => {
+  given: BindingContext,
+): ReadonlyArray<PaletteCommand> => {
+  const { configFiles } = given;
+  let roles: ReturnType<ConfigFiles["roles"]> | undefined;
+  // One look at the role's files, so that a command opens the file its row was listed for.
+  const context = configFiles
+    ? {
+        ...given,
+        configFiles: {
+          ...configFiles,
+          roles: (thread: FleetThread) => (roles ??= configFiles.roles(thread)),
+        },
+      }
+    : given;
+  return BINDINGS.flatMap((binding) => {
     const { command } = binding;
     if (
       command === undefined ||
@@ -1428,3 +1440,4 @@ export const paletteCommands = (
       },
     ];
   });
+};

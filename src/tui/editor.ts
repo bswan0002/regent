@@ -1,9 +1,6 @@
 /**
- * The user's editor, started from the TUI. Follows bitshelf's `src/editor.rs`: the configured
- * argv, else `VISUAL`, else `EDITOR`, split without a shell; and a known GUI editor waits for an
- * edit but not to open a directory. OpenCode's `packages/tui/src/editor.ts` lends the terminal as
- * this does. Deviation from both: a GUI editor needs no terminal, so it runs beside the TUI,
- * which stays usable while the editor waits.
+ * The user's editor, started from the TUI, after bitshelf's `src/editor.rs` (ADR-0026). A GUI
+ * editor needs no terminal, so it runs beside the TUI. Any other has the terminal until it exits.
  */
 // @effect-diagnostics nodeBuiltinImport:off -- Starts the editor from React, outside any Effect runtime.
 import * as NodeChildProcess from "node:child_process";
@@ -113,12 +110,12 @@ export const launchEditor = ({
 }: Launch): Promise<{ readonly problem: string | null; readonly beside: boolean }> => {
   const name = NodePath.basename(program);
   if (GUI.has(name)) {
-    const waits = purpose === "open" || args.includes("--wait") || args.includes("-w");
+    const needsWait = purpose === "edit" && !args.includes("--wait") && !args.includes("-w");
     return new Promise((resolve) => {
       const child = NodeChildProcess.spawn(
         program,
         // First, as what follows a `--` is a file.
-        [...(waits ? [] : ["--wait"]), ...args, path],
+        [...(needsWait ? ["--wait"] : []), ...args, path],
         // Its own process group, so that it outlives the TUI and its terminal.
         { env, stdio: "ignore", detached: true },
       );

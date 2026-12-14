@@ -1160,7 +1160,8 @@ export const App = ({
       const commands = on
         ? // Chat's own commands reach it only once it has drawn.
           paletteCommands(view, visitedNow(on), chatContext())
-        : paletteCommands(view, focusNow(), basic);
+        : // The item a draft answers may have left the Inbox.
+          paletteCommands(view, composingNow.current?.row ?? focusNow(), basic);
       return {
         threads: fleet.threads,
         items: allItems,

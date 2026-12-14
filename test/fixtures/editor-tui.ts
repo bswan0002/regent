@@ -33,7 +33,6 @@ NodeRuntime.runMain(
       now: () => 0,
       refreshMs: 0,
     }),
-    // Ink is not interactive when it sees CI in the environment.
-    { interactive: true, patchConsole: false },
+    { patchConsole: false },
   ),
 );

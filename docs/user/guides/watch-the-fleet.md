@@ -131,7 +131,7 @@ Press Ctrl+P and search for `config` or `edit`. The list names what each command
 | Edit workspace .regent.toml | [`.regent.toml`](../reference/config.md#regent-toml) in the selected Thread's workspace          |
 | Open config directory       | Regent's whole config directory                                                                  |
 
-Regent starts [your editor](../reference/config.md#tui-editor). An editor that runs in the terminal takes over this pane, and the TUI comes back as you left it, drafts included, when you quit the editor. A GUI editor such as VS Code opens beside the TUI. A file that doesn't exist yet is created only if you save it. If `config.toml` or the project file has a mistake when you finish, the TUI names it.
+Regent starts [your editor](../reference/config.md#tui-editor). An editor that runs in the terminal takes over this pane, and the TUI comes back as you left it, drafts included, when you quit the editor. A GUI editor such as VS Code opens beside the TUI. A file that doesn't exist yet is created only if you save it. If a mistake in `config.toml` or the project file stops Regent from using it, the TUI names the mistake when you finish.
 
 ## 4. Open a Thread
 

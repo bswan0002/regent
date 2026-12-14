@@ -43,7 +43,16 @@ const startTui = (editor: string) =>
             SCRIPT,
             NodePath.join(dir, "config"),
           ],
-          { env: { ...process.env, EDITOR: program, VISUAL: "", TERM: "xterm-256color" } },
+          // CI alone makes Ink think that there is no terminal.
+          {
+            env: {
+              ...process.env,
+              CI: "true",
+              EDITOR: program,
+              VISUAL: "",
+              TERM: "xterm-256color",
+            },
+          },
         );
         const state = {
           child,
